@@ -58,6 +58,20 @@
           "title": "Ordinal",
           "type": "integer"
         },
+        "sampling_step": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sampling Step"
+        },
         "source": {
           "anyOf": [
             {
@@ -2514,6 +2528,20 @@
           "title": "Ordinal",
           "type": "integer"
         },
+        "sampling_step": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sampling Step"
+        },
         "source": {
           "anyOf": [
             {
@@ -2694,6 +2722,19 @@
         },
         "sampling": {
           "$ref": "#/$defs/FrameSampling"
+        },
+        "target_fps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Fps"
         },
         "task_ids": {
           "anyOf": [

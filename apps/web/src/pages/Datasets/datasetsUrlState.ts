@@ -109,16 +109,105 @@ export function datasetFilterSignature(filters: DatasetItemFilters): string {
   return JSON.stringify(values);
 }
 
-export type DatasetTab = "data" | "sources" | "quality" | "projects" | "versions";
-export function parseDatasetDetailUrl(params: URLSearchParams) {
+export const DATASET_SECTION_VALUES = [
+  "data",
+  "sources",
+  "quality",
+  "projects",
+  "analytics",
+  "versions",
+] as const;
+export type DatasetTab = (typeof DATASET_SECTION_VALUES)[number];
+
+export const DATASET_SECTION_LABELS: Record<DatasetTab, string> = {
+  data: "数据样本",
+  sources: "来源与同步",
+  quality: "质量检测",
+  projects: "项目关联",
+  analytics: "标签统计",
+  versions: "关联训练版本",
+};
+
+export function normalizeDatasetSection(raw: string | null | undefined): DatasetTab | null {
+  if (!raw) return null;
+  return DATASET_SECTION_VALUES.includes(raw as DatasetTab) ? (raw as DatasetTab) : null;
+}
+
+export function datasetSectionPath(datasetId: string, section: DatasetTab, search = ""): string {
+  const encodedId = encodeURIComponent(datasetId);
+  const params = new URLSearchParams(search);
+  params.delete("tab");
+  const query = params.toString();
+  const base = section === "data" ? `/datasets/${encodedId}` : `/datasets/${encodedId}/${section}`;
+  return query ? `${base}?${query}` : base;
+}
+
+export function resolveDatasetSection(
+  routeSection: string | undefined,
+  params: URLSearchParams,
+): { section: DatasetTab; canonicalRedirect: string | null; datasetQuery: URLSearchParams } {
+  const next = new URLSearchParams(params);
+  const rawTab = next.get("tab");
+  const normalizedRoute = normalizeDatasetSection(routeSection);
+  const normalizedTab = normalizeDatasetSection(rawTab);
+
+  if (normalizedRoute) {
+    const hadTabParam = next.has("tab");
+    next.delete("tab");
+    if (normalizedRoute === "data") {
+      return {
+        section: "data",
+        canonicalRedirect: "",
+        datasetQuery: next,
+      };
+    }
+    return {
+      section: normalizedRoute,
+      canonicalRedirect: hadTabParam ? normalizedRoute : null,
+      datasetQuery: next,
+    };
+  }
+
+  if (routeSection) {
+    next.delete("tab");
+    return {
+      section: "data",
+      canonicalRedirect: "",
+      datasetQuery: next,
+    };
+  }
+
+  if (normalizedTab) {
+    next.delete("tab");
+    if (normalizedTab === "projects" && next.has("stats_project")) {
+      return { section: "analytics", canonicalRedirect: "analytics", datasetQuery: next };
+    }
+    return {
+      section: normalizedTab,
+      canonicalRedirect: normalizedTab === "data" ? "" : normalizedTab,
+      datasetQuery: next,
+    };
+  }
+
+  if (next.has("source") || next.has("scan")) {
+    return { section: "sources", canonicalRedirect: "sources", datasetQuery: next };
+  }
+
+  if (next.has("stats_project")) {
+    return { section: "analytics", canonicalRedirect: "analytics", datasetQuery: next };
+  }
+
+  return { section: "data", canonicalRedirect: null, datasetQuery: next };
+}
+
+export function parseDatasetDetailUrl(params: URLSearchParams, routeSection?: string) {
+  const normalizedRoute = normalizeDatasetSection(routeSection);
   const rawTab = params.get("tab");
-  const tab: DatasetTab = ["data", "sources", "quality", "projects", "versions"].includes(
-    rawTab ?? "",
-  )
-    ? (rawTab as DatasetTab)
-    : params.has("source") || params.has("scan")
-      ? "sources"
-      : "data";
+  const normalizedTab = normalizeDatasetSection(rawTab);
+  const tab: DatasetTab =
+    normalizedRoute ??
+    normalizedTab ??
+    (params.has("source") || params.has("scan") ? "sources" : "data");
   const availability = params.get("availability") as DatasetAvailabilityState | null;
   return {
     tab,

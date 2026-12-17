@@ -4,12 +4,16 @@ import type {
   SourceExternalProtectionOut,
   SourceExternalProtectionUpdate,
 } from "@/api/generated/types.gen";
-import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { ApiError } from "@/api/client";
+import { datasetSourcesApi as api } from "@/api/datasetSources";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
+import { formatDateTimeZh } from "@/pages/Datasets/datasetPresentation";
 
 const methods = {
   external_backup: "外部备份恢复",
@@ -18,7 +22,8 @@ const methods = {
   unknown: "尚未确认",
 };
 const field =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
+  "h-(--sc-ctrl-h-md) w-full min-w-0 rounded-md border border-input bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground aria-invalid:border-status-danger";
+const labelClass = "block text-xs font-medium text-muted-foreground";
 
 export function ExternalProtectionSummary({
   value,
@@ -30,16 +35,18 @@ export function ExternalProtectionSummary({
   }
   return (
     <div className="min-w-0 space-y-1 text-sm">
-      <p className="break-words">
-        责任方：{value.responsible_party} ·{" "}
-        <span className={value.recovery_method === "unrecoverable" ? "text-status-caution" : ""}>
-          {methods[value.recovery_method]}
-        </span>
-        （已声明）
-      </p>
-      <p className="break-words text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="break-words font-medium">责任方：{value.responsible_party}</span>
+        <Badge
+          variant={value.recovery_method === "unrecoverable" ? "warning" : "outline"}
+          dot={value.recovery_method === "unrecoverable"}
+        >
+          {methods[value.recovery_method]}（已声明）
+        </Badge>
+      </div>
+      <p className="break-words text-xs tabular-nums text-muted-foreground">
         内部编号：{value.recovery_reference ?? "未填写"} · 更新于{" "}
-        {new Date(value.recorded_at).toLocaleString()}
+        {formatDateTimeZh(value.recorded_at)}
       </p>
     </div>
   );
@@ -55,17 +62,21 @@ export function DirectorySourceProtection({
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <section aria-label="来源原件保护责任" className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">来源原件保护责任</h3>
+    <section aria-label="来源原件保护责任" className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <h3 className="text-sm font-semibold">来源原件保护责任</h3>
+          <InfoHint
+            kind="help"
+            label="查看保护责任说明"
+            content="由责任方保护来源原件。引用索引、缓存和责任声明都不能证明外部原件已备份或可恢复。"
+          />
+        </div>
         <Button ref={trigger} size="sm" onClick={() => setOpen(true)}>
           {source.external_protection ? "编辑保护责任" : "登记保护责任"}
         </Button>
       </div>
       <ExternalProtectionSummary value={source.external_protection} />
-      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        由责任方保护来源原件。引用索引、缓存和责任声明都不能证明外部原件已备份或可恢复。
-      </p>
       <Modal
         open={open}
         onClose={() => setOpen(false)}
@@ -90,6 +101,8 @@ function ProtectionEditor({
   onClose: () => void;
 }) {
   const hint = useId();
+  const partyRef = useRef<HTMLInputElement>(null);
+  const methodRef = useRef<HTMLSelectElement>(null);
   const capture = useSessionGuard();
   const [revision, setRevision] = useState(source.external_protection?.revision ?? 0);
   const [party, setParty] = useState(source.external_protection?.responsible_party ?? "");
@@ -97,9 +110,12 @@ function ProtectionEditor({
     source.external_protection?.recovery_method ?? "",
   );
   const [reference, setReference] = useState(source.external_protection?.recovery_reference ?? "");
+  const [partyError, setPartyError] = useState("");
+  const [methodError, setMethodError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+
   const reload = async () => {
     const current = capture();
     setBusy(true);
@@ -118,13 +134,27 @@ function ProtectionEditor({
       if (current()) setBusy(false);
     }
   };
+
   return (
     <form
+      noValidate
       className="space-y-4 text-sm"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!party.trim() || !method || busy || conflict) return;
+        if (busy || conflict) return;
+        if (!party.trim()) {
+          setPartyError("请填写责任方名称");
+          partyRef.current?.focus();
+          return;
+        }
+        if (!method) {
+          setMethodError("请选择恢复方式");
+          methodRef.current?.focus();
+          return;
+        }
         const current = capture();
+        setPartyError("");
+        setMethodError("");
         setBusy(true);
         setError("");
         void api
@@ -151,78 +181,100 @@ function ProtectionEditor({
       }}
     >
       <p className="text-xs leading-relaxed text-muted-foreground">
-        为“{source.name}”登记责任。记录不会修改源文件、扫描规则或已有任务。
+        为「{source.name}」登记责任。记录不会修改源文件、扫描规则或已有任务。
       </p>
-      <label className="grid gap-1">
-        责任方
+      <div className="space-y-1.5">
+        <label htmlFor={`${hint}-party`} className={labelClass}>
+          责任方
+        </label>
         <input
+          ref={partyRef}
+          id={`${hint}-party`}
           className={field}
-          required
           maxLength={100}
           value={party}
           disabled={busy}
-          onChange={(event) => setParty(event.target.value)}
+          aria-invalid={Boolean(partyError) || undefined}
+          aria-describedby={partyError ? `${hint}-party-err` : undefined}
+          onChange={(event) => {
+            setParty(event.target.value);
+            if (partyError) setPartyError("");
+          }}
         />
-      </label>
-      <div>
-        <label className="grid gap-1">
+        {partyError && (
+          <p id={`${hint}-party-err`} role="alert" className="text-xs text-status-danger">
+            {partyError}
+          </p>
+        )}
+      </div>
+      <div className="space-y-1.5">
+        <label htmlFor={`${hint}-method-select`} className={labelClass}>
           恢复方式
-          <select
-            className={field}
-            required
-            aria-describedby={`${hint}-method`}
-            value={method}
-            disabled={busy}
-            onChange={(event) => setMethod(event.target.value as typeof method)}
-          >
-            <option value="" disabled hidden />
-            {Object.entries(methods).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
         </label>
-        <p id={`${hint}-method`} className="mt-2 text-xs leading-relaxed text-muted-foreground">
+        <NativeSelect
+          ref={methodRef}
+          id={`${hint}-method-select`}
+          wrapperClassName="w-full"
+          aria-describedby={methodError ? `${hint}-method-err ${hint}-method` : `${hint}-method`}
+          aria-invalid={Boolean(methodError) || undefined}
+          value={method}
+          disabled={busy}
+          onChange={(event) => {
+            setMethod(event.target.value as typeof method);
+            if (methodError) setMethodError("");
+          }}
+        >
+          <option value="" disabled hidden>
+            选择恢复方式…
+          </option>
+          {Object.entries(methods).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </NativeSelect>
+        {methodError && (
+          <p id={`${hint}-method-err`} role="alert" className="text-xs text-status-danger">
+            {methodError}
+          </p>
+        )}
+        <p id={`${hint}-method`} className="text-xs leading-relaxed text-muted-foreground">
           选择责任方当前声明的恢复方式；这不是平台的备份验证结果。
         </p>
       </div>
-      <div>
-        <label className="grid gap-1">
+      <div className="space-y-1.5">
+        <label htmlFor={`${hint}-ref`} className={labelClass}>
           内部参考编号（可选）
-          <input
-            className={field}
-            maxLength={100}
-            pattern="[A-Za-z0-9_.:\-]+"
-            value={reference}
-            disabled={busy}
-            aria-describedby={`${hint}-reference`}
-            onChange={(event) => setReference(event.target.value)}
-          />
         </label>
-        <p id={`${hint}-reference`} className="mt-2 text-xs leading-relaxed text-muted-foreground">
+        <input
+          id={`${hint}-ref`}
+          className={field}
+          maxLength={100}
+          pattern="[A-Za-z0-9_.:\-]+"
+          value={reference}
+          disabled={busy}
+          aria-describedby={`${hint}-reference`}
+          onChange={(event) => setReference(event.target.value)}
+        />
+        <p id={`${hint}-reference`} className="text-xs leading-relaxed text-muted-foreground">
           填写内部恢复说明或工单编号，仅用字母、数字及 . _ : -，不要填写路径、链接或凭据。
         </p>
       </div>
       {error && (
-        <p role="alert" className="text-sm text-status-danger">
+        <p role="alert" className="text-xs text-status-danger">
           {error}
         </p>
       )}
       {conflict && (
-        <Button type="button" disabled={busy} onClick={() => void reload()}>
+        <Button type="button" size="sm" disabled={busy} onClick={() => void reload()}>
           载入最新记录
         </Button>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" onClick={onClose}>
+      <div className="flex flex-wrap justify-end gap-2 pt-2">
+        <Button type="button" size="sm" onClick={onClose}>
           取消
         </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={busy || conflict || !party.trim() || !method}
-        >
+        <Button type="submit" size="sm" variant="primary" disabled={busy || conflict}>
           {busy ? "正在保存…" : "保存责任声明"}
         </Button>
       </div>

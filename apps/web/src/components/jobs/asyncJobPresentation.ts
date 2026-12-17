@@ -42,6 +42,7 @@ export const JOB_KIND_LABEL: Record<string, string> = {
   point_cloud_cross_frame: "3D 跨帧传播",
   scene_cross_frame: "场景跨帧传播",
   point_cloud_quality: "点云质量检查",
+  video_track_quality: "视频轨迹质检",
 };
 
 export const JOB_STATUS_LABEL: Record<AsyncJobStatus, string> = {

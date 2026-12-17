@@ -18,10 +18,11 @@ export function useBulkPreannotateClear() {
   });
 }
 
-export function useAIPreProjectSummary() {
+export function useAIPreProjectSummary(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: SUMMARY_KEY,
     queryFn: () => adminPreannotateApi.summary(),
+    enabled: options.enabled ?? true,
     staleTime: 1000 * 30,
   });
 }

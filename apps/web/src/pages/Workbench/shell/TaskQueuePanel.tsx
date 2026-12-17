@@ -48,6 +48,8 @@ interface TaskQueuePanelProps {
   onSelectBatch?: (batchId: string | null) => void;
   totalCount?: number;
   isOwner?: boolean;
+  canCreateClass?: boolean;
+  onCreateClass?: (triggerEl?: HTMLButtonElement | null) => void;
   onGoToBatchSettings?: () => void;
   width: number;
   onResize: (w: number) => void;
@@ -225,6 +227,8 @@ export function TaskQueuePanel({
   onSelectBatch,
   totalCount,
   isOwner,
+  canCreateClass = false,
+  onCreateClass,
   onGoToBatchSettings,
   width,
   onResize,
@@ -246,6 +250,7 @@ export function TaskQueuePanel({
   const floating = Boolean(floatingSection);
   const showQueue = floatingSection ? floatingSection === "queue" : !detachedQueue;
   const showPalette = floatingSection ? floatingSection === "palette" : !detachedPalette;
+  const showCreateClass = Boolean(isOwner && canCreateClass && onCreateClass);
 
   const onPaletteResize = useCallback((next: number) => {
     const clamped = Math.max(PALETTE_HEIGHT_MIN, Math.min(PALETTE_HEIGHT_MAX, Math.round(next)));
@@ -493,16 +498,32 @@ export function TaskQueuePanel({
               </span>
               <span className="shrink-0">· {classes.length} 个类别</span>
             </div>
-            {onDetachPalette && !floating && (
-              <button
-                type="button"
-                className="inline-flex shrink-0 items-center justify-center size-(--sc-ctrl-h-xs) p-0 appearance-none border border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground cursor-pointer hover:border-strong hover:text-foreground"
-                onClick={onDetachPalette}
-                title="分离类别面板"
-                aria-label="分离类别面板"
-              >
-                <Icon name="pictureInPicture2" size={13} />
-              </button>
+            {(showCreateClass || (onDetachPalette && !floating)) && (
+              <div className="inline-flex shrink-0 items-center gap-1">
+                {showCreateClass && (
+                  <button
+                    type="button"
+                    data-testid="class-palette-create-btn"
+                    className="inline-flex size-(--sc-ctrl-h-xs) shrink-0 cursor-pointer appearance-none items-center justify-center rounded-[var(--radius-sm)] border border-border bg-background p-0 text-muted-foreground hover:border-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    onClick={(e) => onCreateClass?.(e.currentTarget)}
+                    title="新增类别"
+                    aria-label="新增类别"
+                  >
+                    <Icon name="plus" size={13} />
+                  </button>
+                )}
+                {onDetachPalette && !floating && (
+                  <button
+                    type="button"
+                    className="inline-flex size-(--sc-ctrl-h-xs) shrink-0 cursor-pointer appearance-none items-center justify-center rounded-[var(--radius-sm)] border border-border bg-background p-0 text-muted-foreground hover:border-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    onClick={onDetachPalette}
+                    title="分离类别面板"
+                    aria-label="分离类别面板"
+                  >
+                    <Icon name="pictureInPicture2" size={13} />
+                  </button>
+                )}
+              </div>
             )}
           </div>
           <div className="flex min-h-(--sc-ctrl-h-sm) items-center text-muted-foreground text-xs">
@@ -519,6 +540,8 @@ export function TaskQueuePanel({
               enableSearch={classes.length > 9}
               onPick={onPickClass}
               readOnly={!classPickable}
+              isOwner={isOwner}
+              onCreateClass={showCreateClass ? onCreateClass : undefined}
             />
           )}
         </ScrollArea>

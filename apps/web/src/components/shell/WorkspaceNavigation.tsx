@@ -1,14 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useMatch } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardApi } from "@/api/dashboard";
@@ -18,17 +8,13 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useAuthStore } from "@/stores/authStore";
 import { AccountMenu } from "./AccountMenu";
 import { getVisibleNavSections, resolveSidebarRoutePanel } from "./navigation";
-import { RailContext, RailUtilityTrigger, type RailUtility } from "./RailUtilities";
+import { RailContext, type RailUtility } from "./RailUtilities";
 import { Sidebar } from "./Sidebar";
 import { SidebarDrawer } from "./SidebarDrawer";
 import { TopBar } from "./TopBar";
 import { useSidebarLayout } from "./useSidebarLayout";
 
-const NotificationsPopover = lazy(() =>
-  import("./NotificationsPopover").then((module) => ({ default: module.NotificationsPopover })),
-);
-
-const PAGE_TITLE: Record<RailUtility, string> = { notifications: "通知", account: "账户菜单" };
+const PAGE_TITLE: Record<RailUtility, string> = { account: "账户菜单" };
 
 const EDITABLE_SELECTOR =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]';
@@ -82,7 +68,6 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
   if (surface && !page) setSurface(null);
   const active = page === "navigation" ? null : page;
   const drawerOpen = compact && page !== null;
-  const [notifications, setNotifications] = useState<HTMLDivElement | null>(null);
   const [account, setAccount] = useState<HTMLDivElement | null>(null);
   const [drawerBody, setDrawerBody] = useState<HTMLDivElement | null>(null);
   const backButton = useRef<HTMLButtonElement>(null);
@@ -98,7 +83,7 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
     },
     [compact, key],
   );
-  const slots = { notifications, account };
+  const slots = { account };
   const back = () => {
     if (!active) return;
     returnTo.current = slots[active]?.querySelector("button") ?? null;
@@ -146,7 +131,6 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
       layout={sidebarLayout}
       panelId={sidebarPanelId}
       onDismiss={compact ? dismissNavigation : undefined}
-      notificationsSlot={<div ref={setNotifications} />}
       accountSlot={<div ref={setAccount} />}
     />
   );
@@ -211,21 +195,6 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
           dismissNavigation,
         }}
       >
-        <Suspense
-          fallback={
-            <RailUtilityTrigger
-              utility="notifications"
-              label="通知加载中"
-              shortLabel="通知"
-              open={false}
-              disabled
-            >
-              <Icon name="bell" size={18} />
-            </RailUtilityTrigger>
-          }
-        >
-          <NotificationsPopover />
-        </Suspense>
         <AccountMenu />
       </RailContext.Provider>
     </>

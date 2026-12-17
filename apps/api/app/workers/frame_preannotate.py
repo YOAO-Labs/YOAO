@@ -29,9 +29,96 @@ from app.services.jobs_lifecycle_data import job_lock_statement
 from app.workers.celery_app import celery_app
 
 _WRITE_ATTEMPTS = 5
+_GPU_PREDICT_MAX_ATTEMPTS = 4
+_GPU_PREDICT_MAX_RETRY_DELAY_SECONDS = 5.0
+_RETRYABLE_GPU_ADMISSION_ERROR_CODES = frozenset(
+    {
+        "gpu_arbiter_not_ready",
+        "gpu_capacity_unavailable",
+        "gpu_backend_concurrency_saturated",
+        "gpu_drain_timeout",
+        "gpu_arbiter_unavailable",
+    }
+)
 _RECEIPTS_FIELD = "frame_segment_receipts"
 _LEGACY_RECEIPTS_UNAVAILABLE = "frame_segment_receipts_unavailable"
 log = logging.getLogger(__name__)
+
+
+def _gpu_admission_retry_delay(
+    error: Exception,
+    gpu_error: dict | None,
+    *,
+    attempt: int,
+    max_attempts: int = _GPU_PREDICT_MAX_ATTEMPTS,
+) -> float | None:
+    """Return bounded retry delay for retryable pre-execution GPU 503 admission failures."""
+    if attempt >= max_attempts or gpu_error is None:
+        return None
+    if getattr(getattr(error, "failure", None), "uncertain", False):
+        return None
+    if gpu_error.get("error_code") not in _RETRYABLE_GPU_ADMISSION_ERROR_CODES:
+        return None
+    status_code = gpu_error.get("status_code")
+    if status_code is not None and status_code != 503:
+        return None
+    retry_after_s = gpu_error.get("retry_after_s")
+    if (
+        isinstance(retry_after_s, int)
+        and not isinstance(retry_after_s, bool)
+        and retry_after_s > 0
+    ):
+        base = min(float(retry_after_s), _GPU_PREDICT_MAX_RETRY_DELAY_SECONDS)
+    else:
+        base = min(
+            _GPU_PREDICT_MAX_RETRY_DELAY_SECONDS,
+            0.5 * (2 ** (attempt - 1)),
+        )
+    return max(0.25, base * random.uniform(0.85, 1.15))
+
+
+async def _execute_frame_prediction_with_gpu_retry(
+    *,
+    execution_port,
+    build_operation,
+    db,
+    job_id: str,
+    task_id: str,
+    frame_index: int,
+    classify_gpu_error,
+    is_cancelled,
+    max_attempts: int = _GPU_PREDICT_MAX_ATTEMPTS,
+):
+    """Execute one frame prediction, retrying bounded transient GPU 503 admission rejections."""
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await execution_port.execute(build_operation(uuid.uuid4())), False
+        except Exception as exc:  # noqa: BLE001
+            await db.rollback()
+            gpu_error = classify_gpu_error(exc)
+            retry_delay = _gpu_admission_retry_delay(
+                exc,
+                gpu_error,
+                attempt=attempt,
+                max_attempts=max_attempts,
+            )
+            if retry_delay is None:
+                raise
+            log.info(
+                "Frame prediction retrying transient GPU error "
+                "job=%s task=%s frame=%s code=%s attempt=%s/%s delay=%.2fs",
+                job_id,
+                task_id,
+                frame_index,
+                gpu_error.get("error_code"),
+                attempt,
+                max_attempts,
+                retry_delay,
+            )
+            await asyncio.sleep(retry_delay)
+            if await is_cancelled(db, job_id):
+                return None, True
+    raise AssertionError("unreachable")
 
 
 class _FrameWriteDeferred(Exception):
@@ -840,6 +927,12 @@ async def _run_segment(
                         f"accepted_video_timebase_{exc.code}",
                     )
                     return stats
+                hint_frames = getattr(gateway, "hint_frame_entries", None)
+                if callable(hint_frames):
+                    hint_frames(
+                        plan,
+                        tuple(entries[ordinal] for ordinal in frame_ordinals),
+                    )
                 source_failure = None
                 try:
                     verified = await gateway.verify(
@@ -882,7 +975,7 @@ async def _run_segment(
                 except Exception:
                     source_pool_id = None
                 context = build_predict_context(
-                    prompt=None,
+                    prompt=stage0.get("prompt") or payload.get("prompt"),
                     output_mode="box",
                     params=stage0.get("params"),
                     model_id=stage0.get("model_id"),
@@ -1136,12 +1229,12 @@ async def _run_segment(
                                 task_id=task_uuid,
                                 project_id=project_uuid,
                                 ml_backend_id=(
-                                    uuid.UUID(failure["ml_backend_id"])
+                                    uuid.UUID(str(failure["ml_backend_id"]))
                                     if failure.get("ml_backend_id")
                                     else None
                                 ),
                                 ml_backend_pool_id=(
-                                    uuid.UUID(failure["ml_backend_pool_id"])
+                                    uuid.UUID(str(failure["ml_backend_pool_id"]))
                                     if failure.get("ml_backend_pool_id")
                                     else None
                                 ),
@@ -1249,43 +1342,58 @@ async def _run_segment(
                             await record_failure(ordinal, entries[ordinal], error)
                             continue
                         ready = video_evidence.ready_evidence(plan, frame_record)
-                        try:
-                            frame_task_id = f"{task_id}:{reference.entry.frame_index}"
-                            operation_result = await execution_port.execute(
-                                FrozenModelOperation(
-                                    request_id=uuid.uuid4(),
-                                    operation="batch_predict",
-                                    task_inputs=(
-                                        {
-                                            "id": frame_task_id,
-                                            "file_path": reference.url,
-                                        },
-                                    ),
-                                    context=context,
-                                    project_id=str(project_uuid),
-                                    requested_registry_id=str(backend_uuid),
-                                    requested_pool_id=(
-                                        str(source_pool_id)
-                                        if source_pool_id is not None
-                                        else None
-                                    ),
-                                    endpoint_registry_id=None,
-                                    required_instance_id=None,
-                                    route_owner=f"frame:{job_id}:{task_id}",
-                                    route_operation="frame_predict",
-                                    correlation={
-                                        "accepted_video_input_job_id": str(
-                                            input_job_uuid
-                                        ),
-                                        "accepted_video_plan_digest": plan_digest,
-                                        "frame_ordinal": ordinal,
-                                        "frame_index": reference.entry.frame_index,
+                        frame_task_id = f"{task_id}:{reference.entry.frame_index}"
+
+                        def _build_frame_operation(request_id: uuid.UUID):
+                            return FrozenModelOperation(
+                                request_id=request_id,
+                                operation="batch_predict",
+                                task_inputs=(
+                                    {
+                                        "id": frame_task_id,
+                                        "file_path": reference.url,
                                     },
-                                    input_provenance=ready.model_dump(
-                                        mode="json", by_alias=True
-                                    ),
-                                )
+                                ),
+                                context=context,
+                                project_id=str(project_uuid),
+                                requested_registry_id=str(backend_uuid),
+                                requested_pool_id=(
+                                    str(source_pool_id)
+                                    if source_pool_id is not None
+                                    else None
+                                ),
+                                endpoint_registry_id=None,
+                                required_instance_id=None,
+                                route_owner=f"frame:{job_id}:{task_id}",
+                                route_operation="frame_predict",
+                                correlation={
+                                    "accepted_video_input_job_id": str(input_job_uuid),
+                                    "accepted_video_plan_digest": plan_digest,
+                                    "frame_ordinal": ordinal,
+                                    "frame_index": reference.entry.frame_index,
+                                },
+                                input_provenance=ready.model_dump(
+                                    mode="json", by_alias=True
+                                ),
                             )
+
+                        try:
+                            (
+                                operation_result,
+                                cancelled_during_retry,
+                            ) = await _execute_frame_prediction_with_gpu_retry(
+                                execution_port=execution_port,
+                                build_operation=_build_frame_operation,
+                                db=db,
+                                job_id=job_id,
+                                task_id=task_id,
+                                frame_index=reference.entry.frame_index,
+                                classify_gpu_error=model_gpu_failure_record,
+                                is_cancelled=_job_cancelled,
+                            )
+                            if cancelled_during_retry:
+                                stats["skipped"] += len(frame_ordinals) - index
+                                break
                             if (
                                 len(operation_result.results) != 1
                                 or operation_result.results[0].task_id != frame_task_id
@@ -1750,6 +1858,9 @@ async def _settle_frame_receipts(
             for failure_id in item.get("failed_prediction_ids", [])
         ],
         "skipped": skipped,
+        "success_count": frames_done,
+        "failed_count": failed,
+        "skipped_count": skipped,
         "execution_unit": "frame",
     }
     gpu_arbiter_failures = summarize_gpu_arbiter_failures(
@@ -1773,8 +1884,7 @@ async def _settle_frame_receipts(
     else:
         status = "completed"
         await async_job_svc.mark_complete(db, job.id, result=merged)
-    if status in {"cancelled", "failed"}:
-        from app.services.async_job_notify import notify_job_terminal
+    from app.services.async_job_notify import notify_job_terminal
 
-        await notify_job_terminal(db, job_id=job.id)
+    await notify_job_terminal(db, job_id=job.id)
     return status

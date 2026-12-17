@@ -967,6 +967,7 @@ async def force_release_lease(
     async_job_id = row.get("async_job_id")
     if async_job_id is not None:
         await jobs.mark_failed(db, async_job_id, error=error)
+        await notify_job_terminal(db, job_id=async_job_id)
     return {
         "resource_id": resource_id,
         "fence_epoch": int(row["fence_epoch"]),

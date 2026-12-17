@@ -251,11 +251,12 @@ async def signal_world(test_db_url, apply_migrations, monkeypatch):
         await engine.dispose()
 
 
-async def test_mark_failed_marks_job_and_notifies_once(signal_world):
+@pytest.mark.parametrize("kind", ["batch_predict", "create_tasks"])
+async def test_mark_failed_marks_job_and_notifies_once(signal_world, kind):
     user_id = await signal_world.user()
     project_id = await signal_world.project(user_id)
     job_id, task_id = await signal_world.job(
-        kind="batch_predict", user_id=user_id, project_id=project_id
+        kind=kind, user_id=user_id, project_id=project_id
     )
 
     await signals._mark_failed(task_id, "RuntimeError: boom")
@@ -289,14 +290,22 @@ async def test_mark_failed_never_overwrites_terminal_job(signal_world):
 
 
 async def test_mark_failed_unknown_task_id_is_silent(signal_world):
+    user_id = await signal_world.user()
+    job_id, _ = await signal_world.job(kind="batch_predict", user_id=user_id)
+
     await signals._mark_failed("does-not-exist", "boom")
+
+    assert (
+        await signal_world.scalar_job(job_id)
+    ).status == AsyncJobStatus.RUNNING.value
+    assert await signal_world.notification_types(user_id) == []
 
 
 async def test_mark_failed_unknown_kind_marks_generic_without_notification(
     signal_world,
 ):
     user_id = await signal_world.user()
-    job_id, task_id = await signal_world.job(kind="create_tasks", user_id=user_id)
+    job_id, task_id = await signal_world.job(kind="unknown_test_kind", user_id=user_id)
 
     await signals._mark_failed(task_id, "boom")
 

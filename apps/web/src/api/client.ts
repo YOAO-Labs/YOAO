@@ -1,5 +1,6 @@
 import { getTabMetrics } from "../stores/tabMetrics";
 import { authSessionToken, type AuthSessionOwner, useAuthStore } from "../stores/authStore";
+import { translateInferenceErrorMessage } from "../utils/inferenceErrorCopy";
 
 const BASE = "/api/v1";
 
@@ -56,13 +57,18 @@ function validationIssueMessage(issue: unknown): string | undefined {
 }
 
 export function apiErrorDetailMessage(rawDetail: unknown): string | undefined {
-  if (typeof rawDetail === "string") return rawDetail;
+  if (typeof rawDetail === "string") {
+    return translateInferenceErrorMessage(rawDetail);
+  }
   if (Array.isArray(rawDetail)) {
     return rawDetail.map(validationIssueMessage).find(Boolean);
   }
-  if (rawDetail && typeof rawDetail === "object" && "message" in rawDetail) {
-    const message = String((rawDetail as { message?: unknown }).message ?? "");
-    return message || undefined;
+  if (rawDetail && typeof rawDetail === "object") {
+    const record = rawDetail as { message?: unknown; error_code?: unknown };
+    const code = typeof record.error_code === "string" ? record.error_code : undefined;
+    const message =
+      "message" in record && record.message != null ? String(record.message) : undefined;
+    return translateInferenceErrorMessage(message || undefined, code) ?? message ?? code;
   }
   return undefined;
 }

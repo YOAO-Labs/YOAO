@@ -327,7 +327,7 @@ test("image job search keeps spaces and debounces the first cursor page", async 
     if (url.pathname === "/api/v1/async-jobs" && url.searchParams.has("kind"))
       seen.push(url.search);
   });
-  const search = page.getByPlaceholder("搜索提示词...", { exact: true });
+  const search = page.getByPlaceholder("例如 抛洒物、car…", { exact: true });
   await search.press(query[0]);
   const typedAt = seen.length;
   await search.pressSequentially(query.slice(1), { delay: 15 });

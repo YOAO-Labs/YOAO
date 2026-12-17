@@ -1,5 +1,5 @@
 import { useEffect, lazy, useRef, useState, Suspense } from "react";
-import { Link, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { createWorkbenchImageRead, WorkbenchImageReadContext } from "@/hooks/workbenchImageRead";
 import { WorkbenchOpening } from "@/components/routing/WorkbenchOpening";
 import { buttonVariants } from "@/components/shadcn/ui/button";
@@ -218,6 +218,14 @@ const AIPreAnnotateJobsPage = lazy(() =>
 );
 const GlobalPipelineLibraryPage = lazy(() =>
   import("@/pages/AIPreAnnotate/GlobalPipelineLibraryPage").then((m) => ({ default: m.default })),
+);
+const GlobalFailuresImportPage = lazy(() =>
+  import("@/pages/AIPreAnnotate/GlobalFailuresImportPage").then((m) => ({ default: m.default })),
+);
+const ProjectPreannotatePage = lazy(() =>
+  import("@/pages/AIPreAnnotate/ProjectPreannotatePage").then((m) => ({
+    default: m.ProjectPreannotatePage,
+  })),
 );
 const AdminPeoplePage = lazy(() =>
   import("@/pages/Admin/AdminPeoplePage").then((m) => ({ default: m.AdminPeoplePage })),
@@ -463,29 +471,26 @@ export function App() {
           }
         />
         <Route
-          path="/projects/:id/data-manager"
-          element={
-            <RequireAuth>
-              <RequireProjectAccess capability="project.read">
-                <LazyAppShell />
-              </RequireProjectAccess>
-            </RequireAuth>
-          }
-        >
-          <Route index element={<ProjectDataManagerRoute />} />
-          <Route path="overview" element={<ProjectDataManagerOverviewPage />} />
-          <Route path="data" element={<ProjectDataManagerPage />} />
-          <Route path="members" element={<ProjectDataManagerMembersPage />} />
-          <Route path="*" element={<Navigate replace to="data" />} />
-        </Route>
-
-        <Route
           element={
             <RequireAuth>
               <LazyAppShell />
             </RequireAuth>
           }
         >
+          <Route
+            path="/projects/:id/data-manager"
+            element={
+              <RequireProjectAccess capability="project.read">
+                <Outlet />
+              </RequireProjectAccess>
+            }
+          >
+            <Route index element={<ProjectDataManagerRoute />} />
+            <Route path="overview" element={<ProjectDataManagerOverviewPage />} />
+            <Route path="data" element={<ProjectDataManagerPage />} />
+            <Route path="members" element={<ProjectDataManagerMembersPage />} />
+            <Route path="*" element={<Navigate replace to="data" />} />
+          </Route>
           <Route index element={<Navigate to={NAV.overview.path} replace />} />
           <Route path="/dashboard" element={<DashboardRouter />} />
           <Route path={NAV.overview.path} element={<OverviewRoute />} />
@@ -548,6 +553,14 @@ export function App() {
             }
           />
           <Route
+            path="/datasets/:datasetId/:section"
+            element={
+              <RequirePagePermission pageKey="datasets">
+                <DatasetDetailPage />
+              </RequirePagePermission>
+            }
+          />
+          <Route
             path="/datasets/:datasetId"
             element={
               <RequirePagePermission pageKey="datasets">
@@ -581,7 +594,16 @@ export function App() {
           >
             <Route index element={<AIPreAnnotatePage />} />
             <Route path="pipelines" element={<GlobalPipelineLibraryPage />} />
+            <Route
+              path="pipelines/new"
+              element={<GlobalPipelineLibraryPage initialPanelMode="create" />}
+            />
+            <Route
+              path="pipelines/:pipelineId/edit"
+              element={<GlobalPipelineLibraryPage initialPanelMode="edit" />}
+            />
             <Route path="jobs" element={<AIPreAnnotateJobsPage />} />
+            <Route path="failures" element={<GlobalFailuresImportPage />} />
           </Route>
           <Route
             path="/model-market"
@@ -657,6 +679,41 @@ export function App() {
               <RequirePagePermission pageKey="settings">
                 <SettingsSystemPage />
               </RequirePagePermission>
+            }
+          />
+          <Route
+            path="/projects/:id/preannotate"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectPreannotatePage />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/preannotate/pipeline/new"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectPreannotatePage
+                  forcedSection="pipeline"
+                  initialPipelineModalMode="create"
+                />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/preannotate/pipeline/:pipelineId/edit"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectPreannotatePage forcedSection="pipeline" initialPipelineModalMode="edit" />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/preannotate/:section"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectPreannotatePage />
+              </RequireProjectAccess>
             }
           />
           <Route

@@ -1,6 +1,4 @@
 import { normalizeTask } from "@/api/generated/capabilityVocab.gen";
-
-import type { Node, Edge } from "@xyflow/react";
 import { inputLabel, INPUT_BBOX_PROMPT_ID, INPUT_CROP_ID } from "@/api/capabilityInputs";
 import {
   TASKS,
@@ -34,9 +32,10 @@ export function producesGeometry(payload: PipelineStagePayload | null | undefine
 
 export function roleOf(payload: PipelineStagePayload | null | undefined): StageRole {
   if (producesGeometry(payload)) {
+    const isIntermediate = payload?.write?.target === "intermediate";
     return payload?.input?.mode === INPUT_CROP_ID
-      ? { label: "检测", variant: "accent", icon: "box" }
-      : { label: "分割", variant: "ai", icon: "sparkles" };
+      ? { label: isIntermediate ? "中间检测" : "检测", variant: "accent", icon: "box" }
+      : { label: isIntermediate ? "中间分割" : "分割", variant: "ai", icon: "sparkles" };
   }
   if (payload?.task === "ocr") {
     return { label: "识别", variant: "success", icon: "tag" };
@@ -160,9 +159,11 @@ export function sourceNodeShape(
   source: PipelineSource | null | undefined,
   model: SourceModelLike | null | undefined,
 ): SourceNodeShape {
-  const task = normalizeTask(model?.task ?? "");
-  const meta = isTaskId(task) ? TASKS[task] : undefined;
   const sourceType = (source?.data_type as ModalityId | undefined) ?? "image";
+  const fallbackTask =
+    sourceType === "video" && source?.execution_unit === "video" ? "tracker" : "";
+  const task = normalizeTask(model?.task || fallbackTask);
+  const meta = isTaskId(task) ? TASKS[task] : undefined;
   const isTracker = task === "tracker";
   return {
     role: { label: meta?.label ?? "检测", variant: "accent", icon: "box" },
@@ -248,12 +249,17 @@ function sidProducesGeometry(
   payloadBySid: Record<string, PipelineStagePayload | null>,
   sid: string,
 ): boolean {
+  const p = payloadBySid[sid];
+  const normalizedTask = p?.task ? normalizeTask(p.task) : "";
+  if (normalizedTask === "obb" || normalizedTask === "pose" || normalizedTask === "tracker") {
+    return false;
+  }
   const e = graph.find((x) => x.sid === sid);
-  if (!e) return producesGeometry(payloadBySid[sid]);
+  if (!e) return producesGeometry(p);
   if (e.parentSid == null) return true;
   const parent = graph.find((x) => x.sid === e.parentSid);
   if (parent && parent.parentSid == null) return true;
-  return producesGeometry(payloadBySid[sid]);
+  return producesGeometry(p);
 }
 
 export function canAddChild(
@@ -322,61 +328,176 @@ export interface GraphNodeModel {
   variantInfo?: string;
 }
 
-export interface StageNodeData extends GraphNodeModel {
-  selected: boolean;
-  [key: string]: unknown;
+export function detectStagesKeyConflicts(
+  stages: readonly (PipelineStagePayload | null | undefined)[],
+): {
+  conflictFinals: Set<string>;
+  displayFinals: Set<string>;
+} {
+  const counts = new Map<string, number>();
+  for (const p of stages) {
+    if (!p || p.parent_stage === null || p.write?.target !== "attributes") continue;
+    const prefix = p.label ? `${p.label}_` : "";
+    for (const k of p.write.keys ?? []) {
+      const finalKey = prefix + k;
+      counts.set(finalKey, (counts.get(finalKey) ?? 0) + 1);
+    }
+  }
+  const conflictFinals = new Set(
+    Array.from(counts)
+      .filter(([, n]) => n >= 2)
+      .map(([k]) => k),
+  );
+  return { conflictFinals, displayFinals: new Set(conflictFinals) };
 }
 
-const COL_W = 230;
-const ROW_H = 116;
+export interface TopologicalOrderResult {
+  orderedModelEntries: StageEntry[];
+  stageNumberBySid: Record<string, number>;
+}
 
-export function buildFlow(
-  models: GraphNodeModel[],
-  selectedSid: string | null,
-): { nodes: Node<StageNodeData>[]; edges: Edge[] } {
-  const bySid = new Map(models.map((m) => [m.sid, m]));
-  const depth: Record<string, number> = {};
-  const computeDepth = (sid: string, seen: Set<string>): number => {
-    if (depth[sid] != null) return depth[sid];
-    const m = bySid.get(sid);
-    const p = m?.parentSid;
-    if (p == null || seen.has(sid)) return (depth[sid] = 1);
-    seen.add(sid);
-    return (depth[sid] = computeDepth(p, seen) + 1);
+export function computeTopologicalOrder(
+  stagesGraph: readonly StageEntry[],
+): TopologicalOrderResult {
+  const rootIds = new Set(stagesGraph.filter((e) => e.parentSid == null).map((e) => e.sid));
+  const modelRoots = stagesGraph.filter((e) => e.parentSid != null && rootIds.has(e.parentSid));
+  const orderedModelEntries: StageEntry[] = [];
+  const stageNumberBySid: Record<string, number> = {};
+  const visited = new Set<string>();
+  const queue: StageEntry[] = [...modelRoots];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (visited.has(cur.sid)) continue;
+    visited.add(cur.sid);
+    stageNumberBySid[cur.sid] = orderedModelEntries.length;
+    orderedModelEntries.push(cur);
+    for (const child of stagesGraph) {
+      if (child.parentSid === cur.sid && !visited.has(child.sid)) {
+        queue.push(child);
+      }
+    }
+  }
+
+  return { orderedModelEntries, stageNumberBySid };
+}
+
+function sanitizeStagePayload(
+  raw: Omit<PipelineStagePayload, "stage" | "parent_stage"> | PipelineStagePayload,
+  stage: number,
+  parentStage: number | undefined,
+): PipelineStagePayload {
+  const clampedRoi =
+    raw.roi != null
+      ? {
+          mode: raw.roi.mode,
+          ...(raw.roi.pad != null ? { pad: Math.min(0.5, Math.max(0, raw.roi.pad)) } : {}),
+        }
+      : undefined;
+  const normalizedOnFailure =
+    parentStage != null && raw.on_failure === "drop_box"
+      ? parentStage === 0
+        ? ("drop_box" as const)
+        : ("keep_parent" as const)
+      : raw.on_failure === "keep_parent"
+        ? ("keep_parent" as const)
+        : undefined;
+
+  const out: PipelineStagePayload = {
+    stage,
+    ml_backend_id: raw.ml_backend_id,
+    ...(raw.source != null ? { source: raw.source } : {}),
+    ...(raw.model_id != null ? { model_id: raw.model_id } : {}),
+    ...(raw.task != null ? { task: raw.task } : {}),
+    ...(raw.prompt_type != null ? { prompt_type: raw.prompt_type } : {}),
+    ...(raw.model_variants != null ? { model_variants: raw.model_variants } : {}),
+    ...(raw.params != null ? { params: raw.params } : {}),
+    ...(raw.class_filter != null ? { class_filter: raw.class_filter } : {}),
+    ...(parentStage != null ? { parent_stage: parentStage } : {}),
+    ...(raw.parent_class_filter != null ? { parent_class_filter: raw.parent_class_filter } : {}),
+    ...(clampedRoi != null ? { roi: clampedRoi } : {}),
+    ...(raw.write != null ? { write: raw.write } : {}),
+    ...(normalizedOnFailure != null ? { on_failure: normalizedOnFailure } : {}),
+    ...(raw.label != null ? { label: raw.label } : {}),
+    ...(raw.input != null ? { input: raw.input } : {}),
   };
-  models.forEach((m) => computeDepth(m.sid, new Set()));
+  return out;
+}
 
-  const rowInCol: Record<number, number> = {};
-  const yBySid: Record<string, number> = {};
-  const childrenOf = (sid: string | null) => models.filter((m) => m.parentSid === sid);
-  const visit = (m: GraphNodeModel) => {
-    const col = depth[m.sid] - 1;
-    rowInCol[col] = rowInCol[col] ?? 0;
-    yBySid[m.sid] = rowInCol[col] * ROW_H;
-    rowInCol[col] += 1;
-    childrenOf(m.sid).forEach(visit);
+export interface SerializeTopologicalInput {
+  stagesGraph: readonly StageEntry[];
+  sourceStage: Omit<PipelineStagePayload, "stage" | "parent_stage"> | PipelineStagePayload;
+  downstreamBySid: Readonly<
+    Record<
+      string,
+      Omit<PipelineStagePayload, "stage" | "parent_stage"> | PipelineStagePayload | null | undefined
+    >
+  >;
+}
+
+export function serializePipelineStagesTopologically(
+  input: SerializeTopologicalInput,
+): { stages: PipelineStagePayload[]; stageNumberBySid: Record<string, number> } | null {
+  const { stagesGraph, sourceStage, downstreamBySid } = input;
+  const { orderedModelEntries, stageNumberBySid } = computeTopologicalOrder(stagesGraph);
+  if (orderedModelEntries.length === 0) return null;
+
+  const stages: PipelineStagePayload[] = [];
+  for (const entry of orderedModelEntries) {
+    const stageNum = stageNumberBySid[entry.sid];
+    if (entry.sid === SOURCE_SID || stageNum === 0) {
+      stages.push(sanitizeStagePayload(sourceStage, 0, undefined));
+      continue;
+    }
+    const raw = downstreamBySid[entry.sid];
+    if (!raw) return null;
+    const parentStageNum =
+      entry.parentSid != null ? (stageNumberBySid[entry.parentSid] ?? 0) : undefined;
+    stages.push(sanitizeStagePayload(raw, stageNum, parentStageNum));
+  }
+  return { stages, stageNumberBySid };
+}
+
+export interface HydratedPipelineGraph {
+  graph: StageEntry[];
+  sourceSeed: PipelineStagePayload | null;
+  downstreamSeeds: Record<string, PipelineStagePayload>;
+}
+
+export function hydrateGraphFromStages(
+  stages: readonly PipelineStagePayload[] | null | undefined,
+): HydratedPipelineGraph {
+  const baseGraph: StageEntry[] = [
+    { sid: ROOT_SID, parentSid: null },
+    { sid: SOURCE_SID, parentSid: ROOT_SID },
+  ];
+  if (!stages || stages.length === 0) {
+    return { graph: baseGraph, sourceSeed: null, downstreamSeeds: {} };
+  }
+  const root = stages.find((s) => s.parent_stage == null) ?? stages[0];
+  const rest = stages
+    .filter((s) => s !== root)
+    .slice()
+    .sort((a, b) => a.stage - b.stage);
+
+  const sidByStage = new Map<number, string>();
+  sidByStage.set(root.stage, SOURCE_SID);
+  for (const s of rest) {
+    sidByStage.set(s.stage, `loaded-${s.stage}`);
+  }
+
+  const downstreamSeeds: Record<string, PipelineStagePayload> = {};
+  for (const s of rest) {
+    const sid = sidByStage.get(s.stage)!;
+    const parentSid =
+      s.parent_stage == null ? SOURCE_SID : (sidByStage.get(s.parent_stage) ?? SOURCE_SID);
+    baseGraph.push({ sid, parentSid });
+    downstreamSeeds[sid] = s;
+  }
+
+  return {
+    graph: baseGraph,
+    sourceSeed: root,
+    downstreamSeeds,
   };
-  const roots = models.filter((m) => m.parentSid == null);
-  roots.forEach(visit);
-
-  const nodes: Node<StageNodeData>[] = models.map((m) => ({
-    id: m.sid,
-    type: "stage",
-    position: { x: (depth[m.sid] - 1) * COL_W, y: yBySid[m.sid] ?? 0 },
-    data: { ...m, selected: m.sid === selectedSid },
-    selected: m.sid === selectedSid,
-    draggable: false,
-  }));
-
-  const edges: Edge[] = models
-    .filter((m) => m.parentSid != null)
-    .map((m) => ({
-      id: `${m.parentSid}->${m.sid}`,
-      source: m.parentSid as string,
-      target: m.sid,
-      type: "smoothstep",
-      reconnectable: true,
-    }));
-
-  return { nodes, edges };
 }

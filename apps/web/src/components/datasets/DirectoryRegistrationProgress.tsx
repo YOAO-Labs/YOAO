@@ -1,27 +1,32 @@
-import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { asyncJobsApi } from "@/api/asyncJobs";
-import { listStyles } from "@/components/ui/listStyles";
+import { datasetSourcesApi as api } from "@/api/datasetSources";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { listStyles } from "@/components/ui/listStyles";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
-import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { cn } from "@/lib/utils";
+import { formatDateTimeZh, type BadgeStatusVariant } from "@/pages/Datasets/datasetPresentation";
+import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
 import { DirectorySourceChanges } from "./DirectorySourceChanges";
 
-const statusLabels: Record<string, string> = {
-  pending: "等待执行",
-  running: "进行中",
-  completed: "已完成",
-  failed: "已中断",
-  cancelled: "已取消",
-  ready: "已核验，待登记",
-  registered: "本轮已登记",
-  unchanged: "已登记，内容相同",
-  error: "异常",
+const statusLabels: Record<string, { label: string; variant: BadgeStatusVariant }> = {
+  pending: { label: "等待执行", variant: "warning" },
+  running: { label: "进行中", variant: "warning" },
+  completed: { label: "已完成", variant: "success" },
+  failed: { label: "已中断", variant: "danger" },
+  cancelled: { label: "已取消", variant: "default" },
+  ready: { label: "已核验，待登记", variant: "accent" },
+  registered: { label: "本轮已登记", variant: "success" },
+  unchanged: { label: "已登记，内容相同", variant: "outline" },
+  error: { label: "异常", variant: "danger" },
 };
 const errorLabels: Record<string, string> = {
   invalid_image: "图片损坏或无法解码",
@@ -64,6 +69,7 @@ export function DirectoryRegistrationProgress({
   const [reviewed, setReviewed] = useState(false);
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [changeKind, setChangeKind] = useState("");
+
   const registration = useQuery({
     queryKey: ["directory-registration", owner, scanId],
     queryFn: ({ signal }) => api.registration(scanId, signal),
@@ -74,6 +80,7 @@ export function DirectoryRegistrationProgress({
   const revisionMismatch = !!run && run.source_revision !== sourceRevision;
   const stale = readOnly || revisionMismatch;
   const active = !!run && ["pending", "running"].includes(run.status);
+
   const entries = useInfiniteQuery({
     queryKey: ["directory-registration-entries", owner, run?.id, errorsOnly],
     initialPageParam: undefined as string | undefined,
@@ -105,6 +112,7 @@ export function DirectoryRegistrationProgress({
     scrollElementRef: entriesScrollRef,
     enabled: Boolean(run && !entries.isLoading),
   });
+
   const changes = useInfiniteQuery({
     queryKey: [
       "directory-source-changes",
@@ -127,6 +135,7 @@ export function DirectoryRegistrationProgress({
   );
   const changesMeta = changes.data?.pages[0];
   const registeredCount = (run?.counts.registered_count ?? 0) + (run?.counts.unchanged_count ?? 0);
+
   useEffect(() => {
     if (!run?.id) return;
     void client.invalidateQueries({ queryKey: ["directory-registration-entries", owner, run.id] });
@@ -153,6 +162,7 @@ export function DirectoryRegistrationProgress({
     owner,
     scanId,
   ]);
+
   const act = async (work: () => Promise<unknown>) => {
     if (busyRef.current) return false;
     const current = capture();
@@ -194,130 +204,141 @@ export function DirectoryRegistrationProgress({
       }
     }
   };
+
+  const runStatusMeta = run
+    ? (statusLabels[run.status] ?? { label: run.status, variant: "outline" as const })
+    : null;
+
   return (
     <section
       aria-label="批量预检与登记"
-      className="rounded-lg border border-border bg-card p-4 text-sm"
+      className="min-w-0 space-y-4 border-t border-border pt-4 text-sm"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-sm font-semibold">预检与登记</h2>
-        {!run && !registration.isPending && !registration.error && (
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy || stale}
-            onClick={() => void act(() => api.preflight(scanId))}
-          >
-            运行接入预检
-          </Button>
-        )}
-        {run && (
-          <span role="status">
-            {run.phase === "preflight" ? "接入预检" : "正式登记"} ·{" "}
-            {statusLabels[run.status] ?? run.status}
-          </span>
-        )}
-        {run && (
-          <Button
-            size="sm"
-            onClick={() => {
-              void registration.refetch();
-              void entries.refetch();
-              if (run.comparison_complete) void changes.refetch();
-            }}
-          >
-            刷新登记进度
-          </Button>
-        )}
-        {active && run.async_job_id && (
-          <Button
-            size="sm"
-            disabled={busy || stale}
-            onClick={() => void act(() => asyncJobsApi.cancel(run.async_job_id!))}
-          >
-            取消当前阶段
-          </Button>
-        )}
-        {run &&
-          (["failed", "cancelled"].includes(run.status) ||
-            (run.status === "pending" && run.error_code)) && (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-semibold">预检与登记</h3>
+          <InfoHint
+            kind="help"
+            label="查看预检与登记说明"
+            content="预检仅核验图片并比较差异，确认后才正式登记样本；关闭页面或取消会保留已提交结果。"
+          />
+          {run && runStatusMeta && (
+            <Badge variant={runStatusMeta.variant} dot>
+              {run.phase === "preflight" ? "接入预检" : "正式登记"} · {runStatusMeta.label}
+            </Badge>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {!run && !registration.isPending && !registration.error && (
             <Button
               size="sm"
               disabled={busy || stale}
-              onClick={() => void act(() => api.resumeRegistration(run.id))}
+              onClick={() => void act(() => api.preflight(scanId))}
             >
-              继续执行
+              运行接入预检
             </Button>
           )}
+          {run && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                void registration.refetch();
+                void entries.refetch();
+                if (run.comparison_complete) void changes.refetch();
+              }}
+            >
+              刷新进度
+            </Button>
+          )}
+          {active && run.async_job_id && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || stale}
+              onClick={() => void act(() => asyncJobsApi.cancel(run.async_job_id!))}
+            >
+              取消当前阶段
+            </Button>
+          )}
+          {run &&
+            (["failed", "cancelled"].includes(run.status) ||
+              (run.status === "pending" && run.error_code)) && (
+              <Button
+                size="sm"
+                disabled={busy || stale}
+                onClick={() => void act(() => api.resumeRegistration(run.id))}
+              >
+                继续执行
+              </Button>
+            )}
+        </div>
       </div>
+
       {revisionMismatch && (
-        <p role="status" className="mt-2 text-status-caution">
+        <p
+          role="status"
+          className="border-s-2 border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution"
+        >
           来源或位置已变更，本轮历史保留。请重新扫描和预检；旧尝试不能继续。
         </p>
       )}
       {readOnly && (
-        <p className="mt-2 text-muted-foreground">本轮历史仅供查看，不能继续或接纳变更。</p>
+        <p className="text-xs text-muted-foreground">本轮历史仅供查看，不能继续或接纳变更。</p>
       )}
-      {registration.isPending && <p role="status">正在读取登记进度…</p>}
-      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-        预检只核验图片并比较差异，确认后才登记样本。关闭页面或取消会保留已提交结果。
-      </p>
+      {registration.isPending && (
+        <p role="status" className="text-xs text-muted-foreground">
+          正在读取登记进度…
+        </p>
+      )}
+
       {run && (
         <>
-          <details className="my-4">
-            <summary className="cursor-pointer text-sm font-medium">
-              预检统计与体量{" "}
-              <span className="ml-2 text-xs font-normal text-muted-foreground">
-                已索引 {run.counts.indexed_count ?? 0} · 已核验 {run.counts.ready_count ?? 0} · 异常{" "}
-                {run.counts.error_count ?? 0}
-              </span>
+          <StatStrip className="mb-0 lg:grid-cols-4">
+            <StatCard label="已索引" value={run.counts.indexed_count ?? 0} />
+            <StatCard label="已核验待登记" value={run.counts.ready_count ?? 0} />
+            <StatCard label="本轮登记与保留" value={registeredCount} />
+            <StatCard label="异常" value={run.counts.error_count ?? 0} />
+          </StatStrip>
+
+          <details>
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+              详细统计与体量估算
             </summary>
-            <dl className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs sm:grid-cols-4">
               {[
-                ["已索引", run.counts.indexed_count],
-                ["待核验", run.counts.pending_count],
-                ["已核验待登记", run.counts.ready_count],
-                ["本轮登记与保留", registeredCount],
-                ["原已登记路径", run.counts.existing_count],
-                ["预计新增", run.counts.estimated_new_count],
-                ["异常", run.counts.error_count],
-                ["扫描排除", run.counts.skipped_count],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="font-medium">{value ?? 0}</dd>
-                </div>
-              ))}
-            </dl>
-            <dl className="grid gap-3 pt-3 sm:grid-cols-2 xl:grid-cols-4">
-              {[
+                ["待核验", String(run.counts.pending_count ?? 0)],
+                ["原已登记路径", String(run.counts.existing_count ?? 0)],
+                ["预计新增", String(run.counts.estimated_new_count ?? 0)],
+                ["扫描排除", String(run.counts.skipped_count ?? 0)],
                 ["扫描观测体量", bytes(run.counts.indexed_bytes ?? 0)],
                 [
-                  "原图复制 · 预计 / 已新增",
+                  "原图复制（预计 / 已新增）",
                   `${bytes(run.counts.original_estimated_bytes ?? 0)} / ${bytes(run.counts.original_copy_bytes ?? 0)}`,
                 ],
                 [
-                  "预览 · 预计 / 已存",
+                  "预览（预计 / 已存）",
                   `${bytes(run.counts.preview_estimated_bytes ?? 0)} / ${bytes(run.counts.preview_retained_bytes ?? 0)}`,
                 ],
                 [
-                  "预览估算 · 已测 / 未知 / 失败",
+                  "预览估算（已测 / 未知 / 失败）",
                   `${run.counts.preview_estimated_count ?? 0} / ${run.counts.preview_estimate_error_count ?? 0} / ${run.counts.preview_failed_count ?? 0}`,
                 ],
               ].map(([label, value]) => (
                 <div key={label}>
-                  <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="mt-1 font-medium tabular-nums">{value}</dd>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="mt-1 font-medium tabular-nums text-foreground">{value}</dd>
                 </div>
               ))}
             </dl>
-            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
               {run.ownership_mode === "managed_copy" ? "托管复制" : "原地引用"} ·{" "}
               {cachePolicyLabels[run.cache_policy as CachePolicy] ?? run.cache_policy} · 观测于{" "}
-              {new Date(run.created_at).toLocaleString()}
+              {formatDateTimeZh(run.created_at)}
               。体量与新增数为本轮估算，正式登记时重新读取；修复重试保留已有内容身份。
             </p>
           </details>
+
           {run.comparison_available && (
             <DirectorySourceChanges
               key={`${owner}:${run.id}:${run.generation}:${run.phase}:${run.status}`}
@@ -367,8 +388,9 @@ export function DirectoryRegistrationProgress({
               onKind={setChangeKind}
             />
           )}
+
           {run.comparison_complete && !!changesMeta?.counts.changed && (
-            <p className="mt-2 text-status-caution">
+            <p className="text-xs text-status-caution">
               接纳新内容或重新核验需在预检阶段逐项确认；如还需登记新增，请先处理变化项。开始仅新增登记后，未处理的变化需重新扫描和预检。
             </p>
           )}
@@ -376,13 +398,13 @@ export function DirectoryRegistrationProgress({
             run.status === "completed" &&
             run.comparison_complete &&
             changesMeta?.remaining_added_count === 0 && (
-              <p className="mt-2 text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 没有待登记的新增路径；已用于重定位的目标保留原样本。
               </p>
             )}
           {run.phase === "preflight" && run.status === "completed" && (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
+              <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={reviewed}
@@ -415,103 +437,121 @@ export function DirectoryRegistrationProgress({
             </div>
           )}
           {run.phase === "registering" && run.status === "completed" && (
-            <p role="status" className="mt-2 text-status-positive">
+            <p
+              role="status"
+              className="border-s-2 border-status-positive bg-status-positive-soft px-3 py-2 text-xs text-status-positive tabular-nums"
+            >
               本轮登记结束：已登记或保留 {registeredCount}，异常 {run.counts.error_count}
               。已登记样本可关联项目并开始标注。
             </p>
           )}
-          <details className="mt-4">
-            <summary className="cursor-pointer text-sm font-medium">
-              预检与登记明细{" "}
-              <span className="ml-2 text-xs font-normal text-muted-foreground">
+
+          <details className="border-t border-border pt-3">
+            <summary className="cursor-pointer text-sm font-medium text-foreground">
+              预检与登记明细
+              <span className="ms-2 text-xs font-normal text-muted-foreground">
                 逐项结果与异常重试
               </span>
             </summary>
-            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-              保留原预检与登记记录；新修订的接纳结果见上方差异表，原记录和异常计数保留。
-            </p>
-            <div className="mt-3 flex items-center gap-2">
-              <label className="flex items-center gap-1">
-                <input
-                  type="checkbox"
-                  checked={errorsOnly}
-                  onChange={(e) => setErrorsOnly(e.target.checked)}
-                />
-                只看异常
-              </label>
-              <span>
-                {entries.isPending ? "正在加载结果…" : `${entryTotal ?? entryItems.length} 条`}
-              </span>
+            <div className="mt-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <label className="flex items-center gap-1.5 text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={errorsOnly}
+                    onChange={(e) => setErrorsOnly(e.target.checked)}
+                  />
+                  只看异常
+                </label>
+                <span className="tabular-nums">
+                  {entries.isPending ? "正在加载结果…" : `${entryTotal ?? entryItems.length} 条`}
+                </span>
+              </div>
+              <VirtualTableViewport
+                items={entryItems}
+                getItemKey={(entry) => entry.path_digest}
+                columnCount={3}
+                estimateSize={48}
+                className="max-h-96 overflow-x-auto border-t border-border"
+                tableClassName={cn(listStyles.table, "min-w-[540px]")}
+                scrollElementRef={entriesScrollRef}
+                sentinelRef={entriesSentinelRef}
+                onVisibleRangeChange={handleEntriesVisibleRange}
+                header={
+                  <tr>
+                    <th scope="col">相对路径</th>
+                    <th scope="col">结果</th>
+                    <th scope="col">错误与处理</th>
+                  </tr>
+                }
+                renderRow={(entry) => {
+                  const st = statusLabels[entry.state] ?? {
+                    label: entry.state,
+                    variant: "outline" as const,
+                  };
+                  return (
+                    <tr key={entry.path_digest}>
+                      <td className="max-w-md break-all font-mono text-xs">
+                        {entry.relative_path}
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <Badge variant={st.variant} dot>
+                          {st.label}
+                        </Badge>
+                      </td>
+                      <td>
+                        {entry.error_code && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs text-status-danger">
+                              {errorLabels[entry.error_code] ?? entry.error_code}
+                            </span>
+                            <Button
+                              size="xs"
+                              disabled={
+                                busy ||
+                                active ||
+                                stale ||
+                                entry.error_code === "reference_content_changed"
+                              }
+                              onClick={() =>
+                                void act(() =>
+                                  api.retryRegistrationEntry(run.id, entry.path_digest),
+                                )
+                              }
+                            >
+                              修复后重试
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                }}
+                footer={
+                  <VirtualListFooter
+                    loadedCount={entryItems.length}
+                    total={entryTotal}
+                    hasNextPage={Boolean(entries.hasNextPage)}
+                    isFetchingNextPage={entries.isFetchingNextPage}
+                    isFetchNextPageError={entries.isFetchNextPageError}
+                    onRetryNextPage={() => void entries.fetchNextPage()}
+                    onLoadMore={triggerEntriesNextPage}
+                    loadMoreLabel="加载更多登记结果"
+                  />
+                }
+              />
             </div>
-            <VirtualTableViewport
-              items={entryItems}
-              getItemKey={(entry) => entry.path_digest}
-              columnCount={3}
-              estimateSize={48}
-              className="mt-2 max-h-96 overflow-x-auto"
-              tableClassName={listStyles.table}
-              scrollElementRef={entriesScrollRef}
-              sentinelRef={entriesSentinelRef}
-              onVisibleRangeChange={handleEntriesVisibleRange}
-              header={
-                <tr className="text-muted-foreground">
-                  <th className="p-2">相对路径</th>
-                  <th>结果</th>
-                  <th>错误与处理</th>
-                </tr>
-              }
-              renderRow={(entry) => (
-                <tr key={entry.path_digest} className="border-t border-border">
-                  <td className="p-2">{entry.relative_path}</td>
-                  <td>{statusLabels[entry.state] ?? entry.state}</td>
-                  <td>
-                    {entry.error_code && (
-                      <>
-                        <span className="text-status-danger">
-                          {errorLabels[entry.error_code] ?? entry.error_code}
-                        </span>{" "}
-                        <Button
-                          size="sm"
-                          disabled={
-                            busy ||
-                            active ||
-                            stale ||
-                            entry.error_code === "reference_content_changed"
-                          }
-                          onClick={() =>
-                            void act(() => api.retryRegistrationEntry(run.id, entry.path_digest))
-                          }
-                        >
-                          修复后重试此项
-                        </Button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              )}
-              footer={
-                <VirtualListFooter
-                  loadedCount={entryItems.length}
-                  total={entryTotal}
-                  hasNextPage={Boolean(entries.hasNextPage)}
-                  isFetchingNextPage={entries.isFetchingNextPage}
-                  isFetchNextPageError={entries.isFetchNextPageError}
-                  onRetryNextPage={() => void entries.fetchNextPage()}
-                  onLoadMore={triggerEntriesNextPage}
-                  loadMoreLabel="加载更多登记结果"
-                />
-              }
-            />
           </details>
         </>
       )}
+
       {run?.error_code && (
-        <p role="status" className="mt-2 text-status-caution">
+        <p role="status" className="text-xs text-status-caution">
           {errorLabels[run.error_code] ?? run.error_code}
         </p>
       )}
       {(error || registration.error || entries.error) && (
-        <p role="alert" className="mt-2 text-status-danger">
+        <p role="alert" className="text-xs text-status-danger">
           {error || verifiedContentError(registration.error || entries.error)}
         </p>
       )}

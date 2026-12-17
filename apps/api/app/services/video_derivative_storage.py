@@ -488,6 +488,7 @@ def _read(
     receipt,
     *,
     collect=False,
+    sink=None,
     accounting_attempt=None,
     saved_version=None,
     saved_etag=None,
@@ -496,6 +497,8 @@ def _read(
     from app.services import saved_media_io
 
     if isinstance(client, saved_media_io.Derivative):
+        if sink is not None:
+            return client.copy_checked(owner, key, receipt, sink)
         return client.read(owner, key, receipt, collect=collect)
     _receipt(receipt)
     params = {"Bucket": owner.bucket, "Key": key}
@@ -536,6 +539,8 @@ def _read(
             if size > receipt["size_bytes"]:
                 _reject("integrity_mismatch")
             checksum.update(chunk)
+            if sink is not None:
+                sink.write(chunk)
             if collect:
                 chunks.append(chunk)
         if size != receipt["size_bytes"] or checksum.hexdigest() != receipt["sha256"]:
@@ -714,7 +719,7 @@ def write_result(storage, output, result, *, accounting=None):
         raise _translate(exc) from None
 
 
-def verify_file(storage, output, key, expected=None):
+def verify_file(storage, output, key, expected=None, *, sink=None):
     """Verify complete binary content without collecting chunk/playback bytes."""
     owner = resolve(output)
     receipt = _expected(output, owner, key, expected)
@@ -722,7 +727,13 @@ def verify_file(storage, output, key, expected=None):
     try:
         version, etag = cache_version(output, key) if expected is None else (None, None)
         return _read(
-            client, owner, key, receipt, saved_version=version, saved_etag=etag
+            client,
+            owner,
+            key,
+            receipt,
+            saved_version=version,
+            saved_etag=etag,
+            sink=sink,
         )
     except Exception as exc:
         raise _translate(exc) from None

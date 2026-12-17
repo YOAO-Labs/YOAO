@@ -93,6 +93,8 @@ class TaskCreationJobs:
         return result
 
     async def finish(self, job_id: UUID, operation_id: UUID) -> CreationJobFinished:
+        from app.services import jobs_lifecycle_data as jobs
+
         payload = await self.db.scalar(
             text(
                 "SELECT yoao_jobs_v1.finish_task_creation_job("
@@ -100,13 +102,17 @@ class TaskCreationJobs:
             ),
             {"job_id": job_id, "operation_id": operation_id},
         )
-        return decode_creation_reply(
+        finished = decode_creation_reply(
             payload, "aap-task-creation-job-finish/v1", CreationJobFinished
         )
+        await jobs.get_job(self.db, job_id, populate_existing=True)
+        return finished
 
     async def fail(
         self, job_id: UUID, operation_id: UUID | None, code: str
     ) -> CreationJobFinished:
+        from app.services import jobs_lifecycle_data as jobs
+
         payload = await self.db.scalar(
             text(
                 "SELECT yoao_jobs_v1.fail_task_creation_job("
@@ -114,11 +120,15 @@ class TaskCreationJobs:
             ),
             {"job_id": job_id, "operation_id": operation_id, "code": code},
         )
-        return decode_creation_reply(
+        finished = decode_creation_reply(
             payload, "aap-task-creation-job-finish/v1", CreationJobFinished
         )
+        await jobs.get_job(self.db, job_id, populate_existing=True)
+        return finished
 
     async def cancel(self, actor_id: UUID, job_id: UUID) -> CreationJobFinished:
+        from app.services import jobs_lifecycle_data as jobs
+
         payload = await self.db.scalar(
             text(
                 "SELECT yoao_jobs_v1.cancel_task_creation_job("
@@ -126,6 +136,8 @@ class TaskCreationJobs:
             ),
             {"actor_id": actor_id, "job_id": job_id},
         )
-        return decode_creation_reply(
+        finished = decode_creation_reply(
             payload, "aap-task-creation-job-finish/v1", CreationJobFinished
         )
+        await jobs.get_job(self.db, job_id, populate_existing=True)
+        return finished

@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 826,
+  "operation_count": 829,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -3765,6 +3765,34 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/admin/ml-integrations/inference-readiness",
+      "method": "GET",
+      "path": "/api/v1/admin/ml-integrations/inference-readiness",
+      "operation_id": "get_inference_readiness_api_v1_admin_ml_integrations_inference_readiness_get",
+      "summary": "Get Inference Readiness",
+      "description": "Return 5-item plain-Chinese readiness checklists for all active inference backends.",
+      "tags": [
+        "admin-ml-integrations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceReadinessResponse"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/ml-integrations/managed-auth",
@@ -9383,6 +9411,65 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/datasets/{dataset_id}/backfill-media/{job_id}",
+      "method": "GET",
+      "path": "/api/v1/datasets/{dataset_id}/backfill-media/{job_id}",
+      "operation_id": "get_media_backfill_status_api_v1_datasets__dataset_id__backfill_media__job_id__get",
+      "summary": "Get Media Backfill Status",
+      "description": "Only the submitting manager may read this receipt, never the job's delegations.",
+      "tags": [
+        "datasets"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "dataset_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Dataset Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetImageBackfillResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/datasets/{dataset_id}/items",
@@ -34362,6 +34449,54 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Submission"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger",
+      "operation_id": "reset_gpu_arbiter_resource_ledger_api_v1_admin_ml_integrations_gpu_arbiter_resources_reset_ledger_post",
+      "summary": "Reset Gpu Arbiter Resource Ledger",
+      "description": "Clear stale Redis GPU Arbiter ledger keys for a configured GPU and re-trigger repair.",
+      "tags": [
+        "admin-ml-integrations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GPUArbiterLedgerResetResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/GPUArbiterLedgerResetRequest"
             }
           }
         }

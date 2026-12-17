@@ -12,6 +12,13 @@ it("only returns to dataset surfaces while retaining filter/source/scan context"
   const target =
     "/datasets/11111111-1111-1111-1111-111111111111?tab=sources&source=s&scan=r&page=3";
   expect(safeDatasetReturn(target)).toBe(target);
+  const subRouteTarget =
+    "/datasets/11111111-1111-1111-1111-111111111111/sources?source=s&scan=r&source_tab=history";
+  expect(safeDatasetReturn(subRouteTarget)).toBe(subRouteTarget);
+  expect(
+    safeDatasetReturn("/datasets/11111111-1111-1111-1111-111111111111/analytics?stats_project=p1"),
+  ).toBe("/datasets/11111111-1111-1111-1111-111111111111/analytics?stats_project=p1");
+  expect(safeDatasetReturn("/datasets/11111111-1111-1111-1111-111111111111/unknown")).toBeNull();
   for (const value of [
     "https://evil.test/datasets",
     "//evil.test/datasets",

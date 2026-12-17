@@ -9,7 +9,9 @@ import {
   canReparent,
   depthBySid,
   descendantsOf,
+  hydrateGraphFromStages,
   reparent,
+  type HydratedPipelineGraph,
   type StageCaps,
   type StageEntry,
 } from "../utils/pipelineGraph";
@@ -53,6 +55,12 @@ export interface UsePipelineComposerReturn {
   };
   hasKeyConflict: boolean;
 
+  hydrate: (stages: readonly PipelineStagePayload[] | null | undefined) => HydratedPipelineGraph;
+  hydrateDraft: (
+    graph: readonly StageEntry[],
+    seeds: Record<string, PipelineStagePayload | null>,
+    selectedSid?: string,
+  ) => void;
   reset: () => void;
 }
 
@@ -197,7 +205,51 @@ export function usePipelineComposer(args: UsePipelineComposerArgs): UsePipelineC
     stagePayloadsRef.current = {};
     stageCapsRef.current = {};
     seqRef.current = 0;
+    setStageTick((n) => n + 1);
   }, []);
+
+  const hydrate = useCallback(
+    (stages: readonly PipelineStagePayload[] | null | undefined): HydratedPipelineGraph => {
+      const hydrated = hydrateGraphFromStages(stages);
+      stageCapsRef.current = {};
+      stagePayloadsRef.current = { ...hydrated.downstreamSeeds };
+      if (hydrated.sourceSeed) {
+        stagePayloadsRef.current[SOURCE_SID] = hydrated.sourceSeed;
+      }
+      seqRef.current = Math.max(seqRef.current, hydrated.graph.length + 1);
+      setStagesGraph(hydrated.graph);
+      setSelectedSid(SOURCE_SID);
+      setStageTick((n) => n + 1);
+      return hydrated;
+    },
+    [],
+  );
+
+  const hydrateDraft = useCallback(
+    (
+      graph: readonly StageEntry[],
+      seeds: Record<string, PipelineStagePayload | null>,
+      nextSelectedSid?: string,
+    ) => {
+      const copy = graph.map((e) => ({ sid: e.sid, parentSid: e.parentSid }));
+      stageCapsRef.current = {};
+      stagePayloadsRef.current = { ...seeds };
+      let maxSeq = copy.length + 1;
+      for (const e of copy) {
+        const m = /^stage-(\d+)$/.exec(e.sid);
+        if (m) maxSeq = Math.max(maxSeq, Number(m[1]) + 1);
+      }
+      seqRef.current = Math.max(seqRef.current, maxSeq);
+      setStagesGraph(copy);
+      setSelectedSid(
+        nextSelectedSid && copy.some((e) => e.sid === nextSelectedSid)
+          ? nextSelectedSid
+          : SOURCE_SID,
+      );
+      setStageTick((n) => n + 1);
+    },
+    [],
+  );
 
   return {
     stagesGraph,
@@ -217,6 +269,8 @@ export function usePipelineComposer(args: UsePipelineComposerArgs): UsePipelineC
     canAddChildAt,
     conflictInfo,
     hasKeyConflict,
+    hydrate,
+    hydrateDraft,
     reset,
   };
 }

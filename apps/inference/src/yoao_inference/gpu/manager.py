@@ -40,6 +40,7 @@ from yoao_inference.gpu.diagnostics import (
 )
 from yoao_inference.gpu.ledger import (
     GPUArbiterStore,
+    GPUArbiterStoreError,
     GPUBackendDomainMember,
 )
 from yoao_inference.gpu.membership_activation import (
@@ -83,6 +84,7 @@ from yoao_inference_contract.gpu import (
     GPUDispatchAcquireRequest,
     GPUDispatchSettleReply,
     GPUDispatchSettleRequest,
+    GPULedgerResetReply,
     GPURetiredMembershipReply,
     GPURolloutControlResult,
     GPURolloutControlReply,
@@ -404,6 +406,22 @@ class GPUAuthorityManager:
                     resource_id,
                 )
         return GPUResourceRuntimeObservationReply.model_validate(observation.__dict__)
+
+    async def reset_resource_ledger(self, resource_id: str) -> GPULedgerResetReply:
+        if resource_id not in self._config.gpu_arbiter_resources:
+            raise GPUArbiterDispatchError(
+                GPUArbiterErrorCode.CONFIG_INVALID,
+                message="GPU resource is not configured on the authority",
+            )
+        try:
+            async with self._open_store() as store:
+                deleted = await store.reset_resource_ledger(resource_id)
+        except (GPUArbiterStoreError, ValueError):
+            raise GPUArbiterDispatchError(
+                GPUArbiterErrorCode.UNAVAILABLE,
+                message="GPU authority could not reset the ledger",
+            ) from None
+        return GPULedgerResetReply(resource_id=resource_id, deleted_keys=deleted)
 
     async def repair_resource(
         self,

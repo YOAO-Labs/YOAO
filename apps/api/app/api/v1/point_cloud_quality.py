@@ -18,6 +18,7 @@ from app.core.cursor import (
     should_include_total,
 )
 from app.services import task_access
+from app.services.async_job_notify import notify_job_terminal
 from app.db.models.point_cloud_quality import (
     PointCloudQualityEvaluation,
     PointCloudQualityIssue,
@@ -260,6 +261,7 @@ async def create_run(
         except PointCloudQualityError as exc:
             await record_dispatch_failure(db, run_id=run_id, error=str(exc.detail))
             await async_job_svc.mark_failed(db, job_id, error=str(exc.detail))
+            await notify_job_terminal(db, job_id=job_id)
             await db.commit()
             raise HTTPException(
                 status_code=exc.status_code,

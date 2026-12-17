@@ -307,6 +307,7 @@ async def embedded_tracker_video_input_gateway(
                 database=TrackerVideoInputExecutorDatabase(worker_database),
                 storage=storage,
             )
+            resources.push_async_callback(executor.close)
         yield TrackerVideoInputGateway(control, executor=executor)
 
 

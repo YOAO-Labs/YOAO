@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.application.dataset_task_creation import DatasetTaskCreationWorkflow
 from app.config import settings
+from app.services.async_job_notify import notify_job_terminal
 from app.services.task_creation_contract import TaskCreationFailure
 from app.services.task_creation_jobs import TaskCreationJobs
 from app.workers.celery_app import celery_app
@@ -73,10 +74,12 @@ async def _run_create_tasks(*, job_id: str, celery_task_id: str | None) -> None:
                     return
                 if claim.cancel_requested:
                     await jobs.fail(job_uuid, operation_id, "creation_cancelled")
+                    await notify_job_terminal(db, job_id=job_uuid)
                     await db.commit()
                     return
                 await DatasetTaskCreationWorkflow(db).resume_creation(operation_id)
                 await jobs.finish(job_uuid, operation_id)
+                await notify_job_terminal(db, job_id=job_uuid)
                 await db.commit()
             except Exception as exc:
                 await db.rollback()
@@ -90,6 +93,7 @@ async def _run_create_tasks(*, job_id: str, celery_task_id: str | None) -> None:
                     code = "creation_execution_failed"
                 try:
                     await jobs.fail(job_uuid, operation_id, code)
+                    await notify_job_terminal(db, job_id=job_uuid)
                     await db.commit()
                 except Exception as recording_error:
                     await db.rollback()

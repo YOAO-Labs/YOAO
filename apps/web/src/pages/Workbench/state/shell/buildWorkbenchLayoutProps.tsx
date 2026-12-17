@@ -63,6 +63,7 @@ import type { useMaskMutationWorkflows } from "../useMaskMutationWorkflows";
 import type { useIssuePins } from "../useIssuePins";
 import type { buildWorkbenchDialogProps } from "./buildWorkbenchDialogProps";
 import type { useWorkbenchAiExecution, useWorkbenchAiRouting } from "./useWorkbenchAiRouting";
+import type { useWorkbenchClassCreation } from "./useWorkbenchClassCreation";
 import type { useWorkbenchDiscussionAndPet } from "./useWorkbenchDiscussionAndPet";
 import type { useWorkbenchInteractiveAi } from "./useWorkbenchInteractiveAi";
 import type { useWorkbenchMaskAndVideoSam } from "./useWorkbenchMaskAndVideoSam";
@@ -108,6 +109,7 @@ export interface BuildWorkbenchLayoutPropsParams {
   discussionAndPet: ReturnType<typeof useWorkbenchDiscussionAndPet>;
   workspaceUi: ReturnType<typeof useWorkbenchWorkspaceUi>;
   selectionAndContinuous: ReturnType<typeof useWorkbenchSelectionAndContinuous>;
+  classCreation?: ReturnType<typeof useWorkbenchClassCreation>;
   dialogProps: ReturnType<typeof buildWorkbenchDialogProps>;
   imageActions: ReturnType<typeof useImageAnnotationActions>;
   videoActions: ReturnType<typeof useVideoAnnotationActions>;
@@ -374,6 +376,7 @@ export function buildWorkbenchLayoutProps(
     discussionAndPet,
     workspaceUi,
     selectionAndContinuous,
+    classCreation,
     dialogProps,
     imageActions,
     videoActions,
@@ -619,6 +622,8 @@ export function buildWorkbenchLayoutProps(
       onSelectBatch: handleSelectBatch,
       totalCount: tasksTotal,
       isOwner,
+      canCreateClass: classCreation?.canCreateClass,
+      onCreateClass: classCreation?.openCreateClassModal,
       onGoToBatchSettings: () => {
         if (projectId) navigate(`/projects/${projectId}/settings/batches`);
       },
@@ -1790,5 +1795,6 @@ export function buildWorkbenchLayoutProps(
       projectId: projectId ?? null,
       annotationClassById: discussionAndPet.discussionAnnotationClassById,
     },
+    classCreateModal: classCreation?.modalProps,
   };
 }

@@ -89,6 +89,7 @@ _GPU_RUNTIME_MIN_TOKEN_WINDOW_SECONDS = 5
 _GPU_RUNTIME_RETRY_AFTER_SECONDS = 1
 _GPU_RUNTIME_COLD_INTENT_TTL_MS = 30_000
 _GPU_RUNTIME_MAX_EVICTION_ATTEMPTS = 128
+_GPU_RUNTIME_MAX_COLD_CONTENTION_ATTEMPTS = 8
 _GPU_RUNTIME_QUEUE_POLL_INTERVAL_SECONDS = 0.05
 _GPU_RUNTIME_MAX_ADMISSION_TIMEOUT_SECONDS = 3600
 _GPU_RUNTIME_MAX_RESIDENCY_COOLDOWN_SECONDS = 3600
@@ -124,6 +125,15 @@ class _GPUVictimCooldownActive(RuntimeError):
     def __init__(self, retry_at_ms: int) -> None:
         self.retry_at_ms = retry_at_ms
         super().__init__("GPU victim residency cooldown is active")
+
+
+class _GPUColdRuntimeContended(RuntimeError):
+    """Another concurrent dispatch is already warming or has warmed this backend."""
+
+    def __init__(self, reason: str, *, wait_for_warm: bool) -> None:
+        self.reason = reason
+        self.wait_for_warm = wait_for_warm
+        super().__init__(reason)
 
 
 def _dispatch_error(
@@ -1116,6 +1126,19 @@ def _eviction_victim_hint(
         GPUAllocationState.UNLOADED,
         GPUAllocationState.CPU_FALLBACK,
     }:
+        if requester_allocation.state in {
+            GPUAllocationState.RESERVING,
+            GPUAllocationState.LOADING,
+        }:
+            raise _GPUColdRuntimeContended(
+                "requester_warming",
+                wait_for_warm=True,
+            )
+        if requester_allocation.state is GPUAllocationState.RESIDENT:
+            raise _GPUColdRuntimeContended(
+                "requester_resident",
+                wait_for_warm=False,
+            )
         raise _dispatch_error(
             GPUArbiterErrorCode.NOT_READY,
             "GPU cold runtime already has an active allocation",
@@ -2505,6 +2528,87 @@ async def _ensure_cold_capacity(
     )
 
 
+async def _wait_for_peer_cold_transition(
+    store_factory: GPUArbiterStoreFactory,
+    clock: GPUDispatchClock,
+    request: GPUDispatchRequest,
+    *,
+    deadline: float,
+    poll_interval_seconds: float,
+    only_if_warming: bool = False,
+) -> Literal["resident", "cold", "not_ready", "not_warming"]:
+    """Wait without holding a card FIFO ticket while a peer warms the same backend."""
+    try:
+        store = store_factory()
+    except Exception as exc:
+        if only_if_warming:
+            return "not_warming"
+        raise _dispatch_error(
+            GPUArbiterErrorCode.UNAVAILABLE,
+            "GPU arbiter store is unavailable",
+        ) from exc
+
+    saw_warming = False
+    try:
+        while True:
+            try:
+                snapshot = await store.snapshot(request.gpu_resource_id)
+            except Exception as exc:
+                if only_if_warming and not saw_warming:
+                    return "not_warming"
+                raise _dispatch_error(
+                    GPUArbiterErrorCode.UNAVAILABLE,
+                    "GPU card snapshot is unavailable",
+                ) from exc
+            if not snapshot.ready:
+                if only_if_warming and not saw_warming:
+                    return "not_warming"
+                raise _dispatch_error(
+                    GPUArbiterErrorCode.NOT_READY,
+                    "GPU card ledger is not ready",
+                )
+            allocation = next(
+                (
+                    item
+                    for item in snapshot.allocations
+                    if item.backend_id == request.backend_id
+                ),
+                None,
+            )
+            if allocation is not None and allocation.state in {
+                GPUAllocationState.RESERVING,
+                GPUAllocationState.LOADING,
+            }:
+                saw_warming = True
+                remaining = deadline - clock.monotonic()
+                if remaining <= 0:
+                    raise _capacity_unavailable("GPU cold runtime warm-up timed out")
+                await clock.sleep(min(poll_interval_seconds, remaining))
+                continue
+            if (
+                allocation is not None
+                and allocation.state is GPUAllocationState.RESIDENT
+            ):
+                if only_if_warming and not saw_warming:
+                    return "not_warming"
+                return "resident"
+            if allocation is None or allocation.state in {
+                GPUAllocationState.UNLOADED,
+                GPUAllocationState.CPU_FALLBACK,
+            }:
+                if only_if_warming and not saw_warming:
+                    return "not_warming"
+                return "cold"
+            if only_if_warming and not saw_warming:
+                return "not_warming"
+            return "not_ready"
+    finally:
+        try:
+            await store.aclose()
+        except Exception:  # noqa: BLE001 - do not mask dispatch outcome
+            logger.warning("gpu_runtime_store_close_failed", exc_info=True)
+
+
 @asynccontextmanager
 async def _dispatch_cold_runtime(
     data_provider: GPUAuthorityDataProvider,
@@ -2521,6 +2625,7 @@ async def _dispatch_cold_runtime(
     heartbeat_ttl_ms: int,
     heartbeat_interval_seconds: float,
     admission_timeout_seconds: float | None,
+    admission_deadline: float | None = None,
     residency_cooldown_seconds: float | None,
     queue_poll_interval_seconds: float,
 ):
@@ -2576,7 +2681,11 @@ async def _dispatch_cold_runtime(
             ) from exc
 
         card_ticket_may_exist = True
-        queue_deadline = clock.monotonic() + admission_timeout_ms / 1000
+        queue_deadline = (
+            admission_deadline
+            if admission_deadline is not None
+            else clock.monotonic() + admission_timeout_ms / 1000
+        )
         card_ticket = await _enqueue_fifo_ticket(
             store,
             clock,
@@ -2611,6 +2720,11 @@ async def _dispatch_cold_runtime(
         except GPUArbiterDispatchError:
             raise
         except GPUColdRuntimeSubjectError as exc:
+            if exc.reason == "cold_runtime_not_ready":
+                raise _GPUColdRuntimeContended(
+                    "cold_runtime_changed_while_queued",
+                    wait_for_warm=False,
+                ) from exc
             raise _dispatch_error(
                 GPUArbiterErrorCode.NOT_READY,
                 "GPU cold runtime changed while queued",
@@ -2753,6 +2867,11 @@ async def _dispatch_cold_runtime(
         except GPUArbiterDispatchError:
             raise
         except GPUColdRuntimeSubjectError as exc:
+            if exc.reason in {"runtime_subject_changed", "cold_runtime_not_ready"}:
+                raise _GPUColdRuntimeContended(
+                    exc.reason,
+                    wait_for_warm=True,
+                ) from exc
             raise _dispatch_error(
                 GPUArbiterErrorCode.NOT_READY,
                 "GPU cold runtime changed before generation issuance",
@@ -3028,54 +3147,128 @@ def build_gpu_dispatch_context_factory(
     @asynccontextmanager
     async def dispatch(request: GPUDispatchRequest):
         _validate_runtime_request(request)
-        for refreshed in (False, True):
-            try:
-                subject = await _read_runtime_subject(data_provider, request)
-                break
-            except GPUResidentRuntimeSubjectError as exc:
-                logger.info(
-                    "gpu_runtime_subject_not_ready",
-                    gpu_arbiter={
-                        "backend_id": request.backend_id,
-                        "resource_id": request.gpu_resource_id,
-                        "reason": exc.reason,
-                    },
-                )
+        admission_timeout_ms = _admission_timeout_ms(
+            config,
+            override_seconds=admission_timeout_seconds,
+        )
+        admission_deadline = clock.monotonic() + admission_timeout_ms / 1000
+
+        subject: GPUResidentRuntimeSubject | None = None
+        expect_resident = False
+        for attempt in range(_GPU_RUNTIME_MAX_COLD_CONTENTION_ATTEMPTS):
+            cold_subject: GPUColdRuntimeSubject | None = None
+            waited_for_peer = False
+            for refreshed in (False, True):
                 try:
-                    cold_subject = await _read_cold_runtime_subject(
-                        data_provider,
-                        request,
+                    subject = await _read_runtime_subject(data_provider, request)
+                    break
+                except GPUResidentRuntimeSubjectError as exc:
+                    logger.info(
+                        "gpu_runtime_subject_not_ready",
+                        gpu_arbiter={
+                            "backend_id": request.backend_id,
+                            "resource_id": request.gpu_resource_id,
+                            "reason": exc.reason,
+                        },
                     )
-                except GPUColdRuntimeSubjectError as cold_exc:
-                    if (
-                        refreshed
-                        or exc.reason != "resident_runtime_not_ready"
-                        or cold_exc.reason != "cold_runtime_not_ready"
-                    ):
+                    if expect_resident:
+                        if not refreshed and exc.reason == "resident_runtime_not_ready":
+                            try:
+                                refreshed_health = await health_refresher(
+                                    uuid.UUID(request.backend_id), secrets.token_hex(32)
+                                )
+                            except Exception as refresh_exc:
+                                raise _dispatch_error(
+                                    GPUArbiterErrorCode.UNAVAILABLE,
+                                    "GPU runtime health refresh is unavailable",
+                                ) from refresh_exc
+                            if not refreshed_health:
+                                raise _dispatch_error(
+                                    GPUArbiterErrorCode.UNAVAILABLE,
+                                    "GPU runtime health refresh is unavailable",
+                                )
+                            continue
+                        expect_resident = False
+                        peer_state = await _wait_for_peer_cold_transition(
+                            store_factory,
+                            clock,
+                            request,
+                            deadline=admission_deadline,
+                            poll_interval_seconds=float(queue_poll_interval_seconds),
+                        )
+                        if peer_state == "cold":
+                            waited_for_peer = True
+                            break
+                        raise _dispatch_error(
+                            GPUArbiterErrorCode.NOT_READY,
+                            "GPU cold runtime already has an active allocation",
+                        ) from exc
+                    try:
+                        cold_subject = await _read_cold_runtime_subject(
+                            data_provider,
+                            request,
+                        )
+                        break
+                    except GPUColdRuntimeSubjectError as cold_exc:
+                        if (
+                            not refreshed
+                            and exc.reason == "resident_runtime_not_ready"
+                            and cold_exc.reason == "cold_runtime_not_ready"
+                        ):
+                            try:
+                                refreshed_health = await health_refresher(
+                                    uuid.UUID(request.backend_id), secrets.token_hex(32)
+                                )
+                            except Exception as refresh_exc:
+                                raise _dispatch_error(
+                                    GPUArbiterErrorCode.UNAVAILABLE,
+                                    "GPU runtime health refresh is unavailable",
+                                ) from refresh_exc
+                            if not refreshed_health:
+                                raise _dispatch_error(
+                                    GPUArbiterErrorCode.UNAVAILABLE,
+                                    "GPU runtime health refresh is unavailable",
+                                )
+                            continue
+                        if (
+                            exc.reason == "resident_runtime_not_ready"
+                            and cold_exc.reason == "cold_runtime_not_ready"
+                        ):
+                            peer_state = await _wait_for_peer_cold_transition(
+                                store_factory,
+                                clock,
+                                request,
+                                deadline=admission_deadline,
+                                poll_interval_seconds=float(
+                                    queue_poll_interval_seconds
+                                ),
+                                only_if_warming=True,
+                            )
+                            if peer_state in {"resident", "cold"}:
+                                expect_resident = peer_state == "resident"
+                                waited_for_peer = True
+                                break
                         raise _dispatch_error(
                             GPUArbiterErrorCode.NOT_READY,
                             "GPU runtime subject is not ready",
                         ) from cold_exc
-                    try:
-                        refreshed_health = await health_refresher(
-                            uuid.UUID(request.backend_id), secrets.token_hex(32)
-                        )
-                    except Exception as refresh_exc:
+                    except Exception as cold_exc:
                         raise _dispatch_error(
                             GPUArbiterErrorCode.UNAVAILABLE,
-                            "GPU runtime health refresh is unavailable",
-                        ) from refresh_exc
-                    if not refreshed_health:
-                        raise _dispatch_error(
-                            GPUArbiterErrorCode.UNAVAILABLE,
-                            "GPU runtime health refresh is unavailable",
-                        )
-                    continue
-                except Exception as cold_exc:
+                            "GPU cold runtime subject is unavailable",
+                        ) from cold_exc
+                except Exception as exc:
                     raise _dispatch_error(
                         GPUArbiterErrorCode.UNAVAILABLE,
-                        "GPU cold runtime subject is unavailable",
-                    ) from cold_exc
+                        "GPU runtime subject is unavailable",
+                    ) from exc
+
+            if subject is not None:
+                break
+            if waited_for_peer:
+                continue
+            assert cold_subject is not None
+            try:
                 async with _dispatch_cold_runtime(
                     data_provider,
                     endpoint_source,
@@ -3090,21 +3283,49 @@ def build_gpu_dispatch_context_factory(
                     heartbeat_ttl_ms=heartbeat_ttl_ms,
                     heartbeat_interval_seconds=float(heartbeat_interval_seconds),
                     admission_timeout_seconds=admission_timeout_seconds,
+                    admission_deadline=admission_deadline,
                     residency_cooldown_seconds=residency_cooldown_seconds,
                     queue_poll_interval_seconds=float(queue_poll_interval_seconds),
                 ) as grant:
                     yield grant
                 return
-            except Exception as exc:
+            except _GPUColdRuntimeContended as contended:
+                logger.info(
+                    "gpu_cold_runtime_contended_waiting",
+                    gpu_arbiter={
+                        "backend_id": request.backend_id,
+                        "resource_id": request.gpu_resource_id,
+                        "reason": contended.reason,
+                        "attempt": attempt + 1,
+                    },
+                )
+                peer_state = await _wait_for_peer_cold_transition(
+                    store_factory,
+                    clock,
+                    request,
+                    deadline=admission_deadline,
+                    poll_interval_seconds=float(queue_poll_interval_seconds),
+                )
+                if peer_state == "resident":
+                    expect_resident = True
+                    continue
+                if peer_state == "cold":
+                    expect_resident = False
+                    continue
                 raise _dispatch_error(
-                    GPUArbiterErrorCode.UNAVAILABLE,
-                    "GPU runtime subject is unavailable",
-                ) from exc
+                    GPUArbiterErrorCode.NOT_READY,
+                    "GPU cold runtime already has an active allocation",
+                ) from contended
 
-        admission_timeout_ms = _admission_timeout_ms(
-            config,
-            override_seconds=admission_timeout_seconds,
+        if subject is None:
+            raise _capacity_unavailable("GPU cold runtime contention did not converge")
+
+        remaining_timeout_ms = math.ceil(
+            (admission_deadline - clock.monotonic()) * 1000
         )
+        if remaining_timeout_ms <= 0:
+            raise _capacity_unavailable("GPU admission timed out")
+        resident_timeout_ms = min(admission_timeout_ms, remaining_timeout_ms)
 
         try:
             signer = signer_factory()
@@ -3162,7 +3383,7 @@ def build_gpu_dispatch_context_factory(
                     membership_epoch=subject.membership_epoch,
                     owner_id=owner_id,
                     admission_kwargs=admission_kwargs,
-                    timeout_ms=admission_timeout_ms,
+                    timeout_ms=resident_timeout_ms,
                     poll_interval_seconds=float(queue_poll_interval_seconds),
                 )
             except GPUArbiterDispatchError:

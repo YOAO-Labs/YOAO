@@ -14,6 +14,7 @@ import { Icon } from "@/components/ui/Icon";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { useToastStore } from "@/components/ui/Toast";
 import { isCpuFallback } from "@/utils/mlBackendCompute";
+import { gpuSchedulingModeDescription, gpuSchedulingModeLabel } from "@/utils/inferenceErrorCopy";
 
 import {
   GlobalBackendFormModal,
@@ -31,10 +32,12 @@ import {
 } from "../ModelMarket/runtimeTopology";
 import {
   useDrainPoolMember,
+  useInferenceReadiness,
   useRegistryHealth,
   useRegistryUnload,
   useResumePoolMember,
 } from "../ModelMarket/useGlobalRegistry";
+import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import type { InstalledPluginEntry } from "./pluginMarketTypes";
 
 export interface PluginInferenceRuntimeSectionProps {
@@ -106,6 +109,13 @@ export function PluginInferenceRuntimeSection({
   const drainMutation = useDrainPoolMember();
   const resumeMutation = useResumePoolMember();
   const unloadMutation = useRegistryUnload();
+  const readinessQuery = useInferenceReadiness(entries.length > 0);
+  const readinessByRegistry = useMemo(() => {
+    const map = new Map(
+      (readinessQuery.data?.items ?? []).map((item) => [item.registry_id, item] as const),
+    );
+    return map;
+  }, [readinessQuery.data]);
 
   const [editTarget, setEditTarget] = useState<GlobalRegistryEditTarget | null>(null);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
@@ -530,7 +540,9 @@ export function PluginInferenceRuntimeSection({
                               MiB
                             </span>
                             <span>·</span>
-                            <span className="font-mono">{arbiterMode}</span>
+                            <span title={gpuSchedulingModeDescription(arbiterMode)}>
+                              {gpuSchedulingModeLabel(arbiterMode)}
+                            </span>
                           </span>
                         </>
                       ) : (
@@ -590,6 +602,18 @@ export function PluginInferenceRuntimeSection({
                       </Link>
                     </>
                   )}
+                </div>
+
+                <div className="border-t border-border/60">
+                  <InferenceReadinessChecklist
+                    readiness={readinessByRegistry.get(registryId) ?? null}
+                    loading={readinessQuery.isLoading}
+                    onRefresh={() => {
+                      void readinessQuery.refetch();
+                      onRefresh();
+                    }}
+                    compact
+                  />
                 </div>
 
                 {instanceDiagnostics.length > 0 && (

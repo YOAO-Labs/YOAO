@@ -26,12 +26,14 @@
 .select {
   width: 100%;
   min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--sc-border);
+  height: var(--sc-ctrl-h-sm);
+  padding: 0 var(--sc-ctrl-px-sm);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-sm);
   background: var(--sc-background);
   color: var(--sc-foreground);
-  font-size: var(--sc-workbench-body, var(--sc-text-xs));
+  font-size: var(--sc-workbench-body, var(--sc-text-sm));
+  line-height: 1;
 }
 
 .select:disabled {
@@ -50,37 +52,37 @@
   display: inline-flex;
   align-items: center;
   min-height: 18px;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-pill);
   background: var(--sc-muted);
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
-  line-height: 1.4;
+  line-height: 1;
 }
 
 .tierFast {
-  border-color: var(--sc-chart-2);
-  background: color-mix(in srgb, var(--sc-chart-2) 14%, transparent);
-  color: var(--sc-chart-2);
+  border-color: var(--sc-status-positive);
+  background: var(--sc-status-positive-soft);
+  color: var(--sc-status-positive);
 }
 
 .tierBalanced {
-  border-color: var(--sc-chart-1);
-  background: color-mix(in srgb, var(--sc-chart-1) 12%, transparent);
-  color: var(--sc-chart-1);
+  border-color: var(--sc-status-info);
+  background: var(--sc-status-info-soft);
+  color: var(--sc-status-info);
 }
 
 .tierAccurate {
-  border-color: var(--sc-chart-4);
-  background: color-mix(in srgb, var(--sc-chart-4) 14%, transparent);
-  color: var(--sc-chart-4);
+  border-color: var(--sc-status-info-alt);
+  background: var(--sc-status-info-alt-soft);
+  color: var(--sc-status-info-alt);
 }
 
 .recommended {
-  border-color: var(--sc-caution);
-  background: color-mix(in srgb, var(--sc-caution) 14%, transparent);
-  color: var(--sc-caution);
+  border-color: var(--sc-status-caution);
+  background: var(--sc-status-caution-soft);
+  color: var(--sc-status-caution);
 }
 
 .note {

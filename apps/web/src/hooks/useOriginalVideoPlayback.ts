@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/client";
+import type { VideoPlaybackIdentity } from "@/api/generated";
 import {
   captureOriginalOwner,
   describeOriginal,
@@ -346,6 +347,7 @@ class VideoSession {
     private owner: OriginalOwner,
     private publish: (value: Snapshot) => void,
     private invalidated: () => void,
+    private playback?: VideoPlaybackIdentity | null,
   ) {
     liveSessions.add(this);
     this.unsubscribe = useAuthStore.subscribe(this.checkOwner);
@@ -354,7 +356,10 @@ class VideoSession {
     window.addEventListener("pagehide", this.onPageHide);
     document.addEventListener("visibilitychange", this.onVisibilityChange);
 
-    if (this.identityPath === `/api/v1${originalResourcePath(this.resource)}-identity`) {
+    if (
+      !this.playback &&
+      this.identityPath === `/api/v1${originalResourcePath(this.resource)}-identity`
+    ) {
       const warm = takeWarmVideoLeaseSync(this.owner, this.resource);
       if (warm) {
         this.lease = warm.lease;
@@ -502,7 +507,7 @@ class VideoSession {
         this.assertCurrent(controller.signal);
         if (this.identityPath !== `/api/v1${originalResourcePath(this.resource)}-identity`)
           throw new ApiError(409, "原视频身份查询路径无效，请刷新任务后重试");
-        if (!refreshIdentity && !this.lease) {
+        if (!this.playback && !refreshIdentity && !this.lease) {
           const warm =
             takeWarmVideoLeaseSync(this.owner, this.resource) ??
             (await takeInflightVideoPrefetch(this.owner, this.resource, controller.signal));
@@ -545,6 +550,7 @@ class VideoSession {
               this.resource,
               identity.content_id,
               identity.sha256,
+              ...(this.playback ? [this.playback.generation_id] : []),
             ]),
           });
         }
@@ -552,6 +558,7 @@ class VideoSession {
           owner: this.owner,
           signal: controller.signal,
           identity,
+          playback: this.playback,
         });
         this.assertCurrent(controller.signal);
         if (this.waitingForVisibility && this.backgroundIdle()) {
@@ -753,11 +760,13 @@ if (import.meta.hot)
 export function useOriginalVideoPlayback({
   resource,
   identityPath,
+  playback,
   video,
   playbackActive,
 }: {
   resource: VideoOriginalResource | null;
   identityPath: string | null | undefined;
+  playback?: VideoPlaybackIdentity | null;
   video: HTMLVideoElement | null;
   playbackActive: boolean;
 }) {
@@ -773,7 +782,15 @@ export function useOriginalVideoPlayback({
         ? JSON.stringify(["item", resource.datasetId, resource.itemId])
         : "null";
   const enabled = !!resource && !!identityPath && !!owner && !!token;
-  const key = JSON.stringify([userId, sessionId, resourceKey, identityPath, enabled, revision]);
+  const key = JSON.stringify([
+    userId,
+    sessionId,
+    resourceKey,
+    identityPath,
+    playback,
+    enabled,
+    revision,
+  ]);
   const session = useRef<VideoSession | null>(null);
   const [rendered, setRendered] = useState<{ key: string; value: Snapshot }>({ key, value: idle });
 
@@ -794,6 +811,7 @@ export function useOriginalVideoPlayback({
         if (session.current === owned) setRendered({ key, value });
       },
       () => setRevision((value) => value + 1),
+      playback,
     );
     session.current = owned;
     owned.bind(video);

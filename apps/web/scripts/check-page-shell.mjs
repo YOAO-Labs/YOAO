@@ -6,6 +6,7 @@ const standaloneDirectories = new Set(["Login", "Register", "Unauthorized", "Wor
 const embeddedPages = new Set([
   "pages/AIPreAnnotate/AIPreAnnotateJobsPage.tsx",
   "pages/AIPreAnnotate/AIPreAnnotatePage.tsx",
+  "pages/AIPreAnnotate/GlobalFailuresImportPage.tsx",
   "pages/AIPreAnnotate/GlobalPipelineLibraryPage.tsx",
   "pages/Dashboard/AnnotatorDashboard.tsx",
   "pages/Dashboard/ReviewerDashboard.tsx",

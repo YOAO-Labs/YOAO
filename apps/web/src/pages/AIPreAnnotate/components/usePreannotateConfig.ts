@@ -3,7 +3,13 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useToastStore } from "@/components/ui/Toast";
 import { useProject, useUpdateProject } from "@/hooks/useProjects";
-import { type TextOutputMode, type PredictMode } from "@/hooks/usePreannotation";
+import type { AttributeField, ToolBinding, ToolBindings } from "@/api/projects";
+import type { ToolUnitId } from "@/constants/toolUnits";
+import {
+  type PipelineStagePayload,
+  type TextOutputMode,
+  type PredictMode,
+} from "@/hooks/usePreannotation";
 import { aliasFrequencyApi } from "@/api/aliasFrequency";
 import { hasInput, INPUT_CROP_ID, INPUT_FULL_IMAGE_ID } from "@/api/capabilityInputs";
 import { mlBackendsApi, mlBackendSetupQueryKey, type MLModelCapability } from "@/api/ml-backends";
@@ -22,7 +28,7 @@ import {
   type VariantSource,
 } from "../utils/panelShape";
 import { useAiParamPresets } from "../utils/useAiParamPresets";
-import { isImageDetectionEntry, useProjectDetectionCatalog } from "@/api/modelCatalog";
+import { isImageBatchCatalogEntry, useProjectDetectionCatalog } from "@/api/modelCatalog";
 import { useAuthStore } from "@/stores/authStore";
 
 export type PreannotateTaskType = "text" | "ocr" | "doc_layout";
@@ -31,7 +37,7 @@ export const GEOMETRIC_TASKS = ["detect", "segment", "pose", "obb"];
 
 const EMPTY_CLASS_SELECTION = new Set<number>();
 
-export function supportsFullImageInput(m: MLModelCapability): boolean {
+export function supportsFullImageInput(m: Pick<MLModelCapability, "supported_inputs">): boolean {
   const inputs = m.supported_inputs;
   return !inputs || inputs.length === 0 || hasInput(inputs, INPUT_FULL_IMAGE_ID);
 }
@@ -67,6 +73,7 @@ function useBackendPreannotateConfig({
   projectId,
   backendId,
   executionUnit,
+  inputMode = "full_image",
   skipBackendDiscovery,
 }: UsePreannotateConfigArgs) {
   const pushToast = useToastStore((s) => s.push);
@@ -82,6 +89,9 @@ function useBackendPreannotateConfig({
         data_type?: string[] | string | null;
         classes_config?: Record<string, { alias?: string | null }>;
         default_variants?: Record<string, Record<string, string>>;
+        box_threshold?: number | null;
+        text_threshold?: number | null;
+        tool_bindings?: ToolBindings;
       }
     | undefined;
 
@@ -174,17 +184,23 @@ function useBackendPreannotateConfig({
     ? project.data_type.includes("video")
     : project?.data_type === "video";
   const isVideoTracking = isVideoProject && executionUnit !== "frame";
+  const isVideoFrame = isVideoProject && executionUnit === "frame";
+  const [preferredPath, setPreferredPath] = useState<"auto" | "geometric" | "text">("auto");
+  useEffect(() => {
+    setPreferredPath("auto");
+  }, [backendId, executionUnit]);
+
   const geometricModels = useMemo<MLModelCapability[]>(
     () =>
-      (capabilitiesQ.data?.models ?? []).filter((m) =>
-        isVideoTracking ? m.task === "tracker" : GEOMETRIC_TASKS.includes(m.task ?? ""),
-      ),
-    [capabilitiesQ.data, isVideoTracking],
+      (capabilitiesQ.data?.models ?? []).filter((m) => {
+        if (m.is_interactive) return false;
+        if ((m.supported_prompts ?? []).includes("text")) return false;
+        if (isVideoTracking) return m.task === "tracker";
+        if (isVideoFrame) return m.task === "detect" && supportsFullImageInput(m);
+        return GEOMETRIC_TASKS.includes(m.task ?? "") && supportsFullImageInput(m);
+      }),
+    [capabilitiesQ.data, isVideoTracking, isVideoFrame],
   );
-  const isGeometricBackend =
-    !isDocMode &&
-    geometricModels.length > 0 &&
-    !(primaryModel?.supported_prompts ?? []).includes("text");
   const [geometricTaskId, setGeometricTaskId] = useState<string | null>(null);
   useEffect(() => {
     setGeometricTaskId((prev) =>
@@ -196,25 +212,42 @@ function useBackendPreannotateConfig({
 
   const textModels = useMemo<MLModelCapability[]>(
     () =>
-      (capabilitiesQ.data?.models ?? []).filter(
-        (m) =>
-          !m.is_interactive &&
-          (m.supported_prompts ?? []).includes("text") &&
-          GEOMETRIC_TASKS.includes(m.task ?? ""),
-      ),
-    [capabilitiesQ.data],
+      (capabilitiesQ.data?.models ?? []).filter((m) => {
+        if (m.is_interactive || isVideoTracking) return false;
+        if (!(m.supported_prompts ?? []).includes("text")) return false;
+        if (!GEOMETRIC_TASKS.includes(m.task ?? "") || !supportsFullImageInput(m)) return false;
+        if (isVideoFrame) {
+          const outs = m.supported_text_outputs;
+          return (
+            m.task === "detect" ||
+            !outs ||
+            outs.length === 0 ||
+            outs.includes("box") ||
+            outs.includes("both")
+          );
+        }
+        return true;
+      }),
+    [capabilitiesQ.data, isVideoTracking, isVideoFrame],
   );
   const [textTaskId, setTextTaskId] = useState<string | null>(null);
   useEffect(() => {
-    const preferSeg = project?.type_key !== "image-det";
+    const preferSeg = project?.type_key !== "image-det" && !isVideoFrame;
     setTextTaskId((prev) => {
       if (prev && textModels.some((m) => m.id === prev)) return prev;
       const seg = textModels.find((m) => m.task === "segment");
       const det = textModels.find((m) => m.task === "detect");
       return (preferSeg ? (seg ?? det) : (det ?? seg))?.id ?? textModels[0]?.id ?? null;
     });
-  }, [backendId, textModels, project?.type_key]);
+  }, [backendId, textModels, project?.type_key, isVideoFrame]);
   const textModel = textModels.find((m) => m.id === textTaskId) ?? textModels[0];
+
+  const isGeometricBackend =
+    !isDocMode &&
+    geometricModels.length > 0 &&
+    (preferredPath === "geometric" ||
+      (preferredPath === "auto" &&
+        (textModels.length === 0 || !(primaryModel?.supported_prompts ?? []).includes("text"))));
 
   const isTextPath = !isDocMode && !isGeometricBackend;
 
@@ -230,6 +263,19 @@ function useBackendPreannotateConfig({
         continue;
       }
       if (!supportsFullImageInput(m)) continue;
+      if (isVideoFrame) {
+        const isText = (m.supported_prompts ?? []).includes("text");
+        const outs = m.supported_text_outputs;
+        const okFrame =
+          m.task === "detect" ||
+          (isText &&
+            GEOMETRIC_TASKS.includes(m.task ?? "") &&
+            (!outs || outs.length === 0 || outs.includes("box") || outs.includes("both")));
+        if (!okFrame || seen.has(m.id)) continue;
+        seen.add(m.id);
+        out.push(m);
+        continue;
+      }
       const isGeo = GEOMETRIC_TASKS.includes(m.task ?? "");
       const isDoc = m.task === "ocr" || m.task === "doc_layout";
       if ((!isGeo && !isDoc) || seen.has(m.id)) continue;
@@ -237,7 +283,7 @@ function useBackendPreannotateConfig({
       out.push(m);
     }
     return out;
-  }, [capabilitiesQ.data, isVideoTracking]);
+  }, [capabilitiesQ.data, isVideoTracking, isVideoFrame]);
   const selectedModelId = isDocMode
     ? (activeDocModel?.id ?? null)
     : isGeometricBackend
@@ -249,10 +295,14 @@ function useBackendPreannotateConfig({
     if (m.task === "ocr" || m.task === "doc_layout") {
       setTaskType(m.task as PreannotateTaskType);
       setDocTaskId(id);
+    } else if ((m.supported_prompts ?? []).includes("text")) {
+      setTaskType("text");
+      setPreferredPath("text");
+      setTextTaskId(id);
     } else {
       setTaskType("text");
+      setPreferredPath("geometric");
       setGeometricTaskId(id);
-      setTextTaskId(id);
     }
   };
 
@@ -263,10 +313,14 @@ function useBackendPreannotateConfig({
     if (first.task === "ocr" || first.task === "doc_layout") {
       setTaskType(first.task as PreannotateTaskType);
       setDocTaskId(first.id);
+    } else if ((first.supported_prompts ?? []).includes("text")) {
+      setTaskType("text");
+      setPreferredPath("text");
+      setTextTaskId(first.id);
     } else {
       setTaskType("text");
+      setPreferredPath("geometric");
       setGeometricTaskId(first.id);
-      setTextTaskId(first.id);
     }
   }, [backendId, selectableModels, selectedModelId]);
 
@@ -293,17 +347,34 @@ function useBackendPreannotateConfig({
   );
 
   const panelShape = useMemo(() => {
+    if (isVideoFrame && !isDocMode) {
+      return {
+        showOutputMode: false,
+        forcedOutputMode: "box" as const,
+        promptKind: isGeometricBackend ? ("class_filter" as const) : ("prompt" as const),
+      };
+    }
     if (isTextPath) {
       return deriveTextPanelShape(textModel?.supported_text_outputs);
     }
-    return derivePanelShape(primaryModel, isDocMode);
-  }, [isTextPath, isDocMode, primaryModel, textModel]);
+    return derivePanelShape(isGeometricBackend ? geometricModel : primaryModel, isDocMode);
+  }, [
+    isVideoFrame,
+    isTextPath,
+    isDocMode,
+    isGeometricBackend,
+    geometricModel,
+    primaryModel,
+    textModel,
+  ]);
 
   const textOutputOptions = useMemo<TextOutputMode[]>(() => {
-    if (!isTextPath || textModel?.task !== "segment") return [];
+    if (!isTextPath) return [];
+    if (isVideoFrame) return ["box"];
+    if (textModel?.task !== "segment") return [];
     const outs = new Set(textModel?.supported_text_outputs ?? ["mask", "both"]);
-    return (["mask", "both"] as TextOutputMode[]).filter((o) => outs.has(o));
-  }, [isTextPath, textModel]);
+    return (["box", "mask", "both"] as TextOutputMode[]).filter((o) => outs.has(o));
+  }, [isTextPath, isVideoFrame, textModel]);
 
   const paramsSchema = (
     isDocMode
@@ -441,10 +512,19 @@ function useBackendPreannotateConfig({
   }, [projectId, project?.type_key]);
 
   useEffect(() => {
-    if (isTextPath && textModel?.task === "segment" && outputMode === "box") {
-      setOutputMode("mask");
+    if (isVideoFrame) {
+      if (outputMode !== "box") setOutputMode("box");
+      return;
     }
-  }, [isTextPath, textModel, outputMode]);
+    if (
+      isTextPath &&
+      textModel?.task === "segment" &&
+      textOutputOptions.length > 0 &&
+      !textOutputOptions.includes(outputMode)
+    ) {
+      setOutputMode(textOutputOptions[0]);
+    }
+  }, [isVideoFrame, isTextPath, textModel, textOutputOptions, outputMode]);
 
   const defaultPromptAppliedRef = useRef<string>("");
   useEffect(() => {
@@ -466,16 +546,34 @@ function useBackendPreannotateConfig({
     isGeometricBackend ? geometricModel?.id : null,
     currentVariantSlice,
   ]);
-  const [classSelection, setClassSelection] = useState(() => ({
-    identity: classIdentity,
-    indices: new Set<number>(),
-  }));
+  const [classSelection, setClassSelection] = useState<{
+    identity: string | null;
+    indices: Set<number>;
+  }>(() => ({ identity: classIdentity, indices: new Set() }));
+  if (classSelection.identity === null) {
+    setClassSelection({ ...classSelection, identity: classIdentity });
+  }
   const selectedClassIdx =
     classSelection.identity === classIdentity ? classSelection.indices : EMPTY_CLASS_SELECTION;
   const setSelectedClassIdx = (indices: Set<number>) =>
     setClassSelection({ identity: classIdentity, indices });
 
-  const configReady = !!backendId && (isDocMode || isGeometricBackend || !!prompt.trim());
+  const applyStageSeed = (stage: PipelineStagePayload) => {
+    if (stage.model_id) {
+      selectTaskModel(stage.model_id);
+    } else if (stage.task === "ocr" || stage.task === "doc_layout") {
+      setTaskType(stage.task);
+    }
+    const mergedParams = {
+      ...(stage.params ?? {}),
+      ...(stage.model_variants ?? {}),
+    };
+    if (Object.keys(mergedParams).length > 0) {
+      saveParams(mergedParams);
+    }
+    const available = !stage.model_id || geometricModels.some((m) => m.id === stage.model_id);
+    setClassSelection({ identity: null, indices: new Set(available ? stage.class_filter : []) });
+  };
 
   const buildArgs = (predictMode: PredictMode): PreannotateArgs | null => {
     if (!backendId) return null;
@@ -525,6 +623,90 @@ function useBackendPreannotateConfig({
       ? "该模型为交互/有状态模型（batchable=false），不能用于批量预标流水线"
       : null;
 
+  const isCropInput = inputMode === "crop";
+  const allDeclaredModels = capabilitiesQ.data?.models ?? [];
+  const capabilitiesLoaded = !!backendId && !capabilitiesQ.isLoading && capabilitiesQ.data != null;
+  const classifyOnlyWarning =
+    !isCropInput &&
+    capabilitiesLoaded &&
+    selectableModels.length === 0 &&
+    allDeclaredModels.some((m) => m.task === "classify")
+      ? "当前模型服务仅包含分类模型，不能单独作为整图源阶段；请前往「流水线编排」将其挂载在检测阶段之后。"
+      : null;
+  const noTrackerWarning =
+    !isCropInput &&
+    capabilitiesLoaded &&
+    isVideoTracking &&
+    allDeclaredModels.length > 0 &&
+    selectableModels.length === 0
+      ? allDeclaredModels.some((m) => m.task === "tracker")
+        ? "当前模型服务声明的视频追踪模型仅支持视频工作台内的「AI 追踪」（交互分窗模式，batchable=false），不支持整段视频批量预标；可切换至「逐帧检测」模式，或更换支持批量追踪的模型服务（如 YOLO）。"
+        : "当前模型服务未声明视频追踪模型（tracker）；可切换至「逐帧检测」模式或更换支持追踪的模型服务。"
+      : null;
+
+  const enabledToolUnits = useMemo<Set<string> | null>(() => {
+    const tb = project?.tool_bindings;
+    if (!tb) return null;
+    const units = Object.entries(tb)
+      .filter(([, b]) => Boolean(b?.enabled))
+      .map(([u]) => u);
+    return units.length > 0 ? new Set(units) : null;
+  }, [project?.tool_bindings]);
+
+  const fillProjectAttributeField = (field: AttributeField) => {
+    const tb = project?.tool_bindings;
+    if (!tb) {
+      pushToast({ msg: "当前项目未配置工具绑定，请在项目设置中添加属性字段", kind: "warning" });
+      return;
+    }
+    const nextTb: ToolBindings = {};
+    let touched = 0;
+    for (const [unit, binding] of Object.entries(tb) as [ToolUnitId, ToolBinding][]) {
+      if (!binding) continue;
+      if (!binding.enabled) {
+        nextTb[unit] = binding;
+        continue;
+      }
+      touched += 1;
+      const merged = ((binding.attribute_schema?.fields ?? []) as AttributeField[]).slice();
+      const idx = merged.findIndex((f) => f.key === field.key);
+      if (idx >= 0) merged[idx] = field;
+      else merged.push(field);
+      nextTb[unit] = { ...binding, attribute_schema: { fields: merged } };
+    }
+    if (touched === 0) {
+      pushToast({ msg: "当前项目没有启用的标注工具，无法自动补全属性", kind: "warning" });
+      return;
+    }
+    updateProjectMu.mutate(
+      { tool_bindings: nextTb },
+      {
+        onSuccess: () =>
+          pushToast({ msg: `已为启用工具补全「${field.label}」属性字段`, kind: "success" }),
+        onError: (err) =>
+          pushToast({ msg: "补全属性字段失败", sub: (err as Error).message, kind: "error" }),
+      },
+    );
+  };
+
+  const projectClassNames = useMemo(
+    () => Object.keys(project?.classes_config ?? {}),
+    [project?.classes_config],
+  );
+  const fallbackThresholds = useMemo(
+    () => ({
+      boxThreshold: project?.box_threshold ?? null,
+      textThreshold: project?.text_threshold ?? null,
+    }),
+    [project?.box_threshold, project?.text_threshold],
+  );
+
+  const configReady =
+    !!backendId &&
+    !classifyOnlyWarning &&
+    !noTrackerWarning &&
+    (isDocMode || isGeometricBackend || !!prompt.trim());
+
   return {
     backendId,
     setupQ,
@@ -551,6 +733,7 @@ function useBackendPreannotateConfig({
     textOutputOptions,
     selectedClassIdx,
     setSelectedClassIdx,
+    applyStageSeed,
     warmMut,
     primaryModel,
     panelShape,
@@ -575,7 +758,19 @@ function useBackendPreannotateConfig({
     outputMode,
     setOutputMode,
     sourceBatchableWarning,
+    classifyOnlyWarning,
+    noTrackerWarning,
+    activeCapabilityModel:
+      classifyOnlyWarning || noTrackerWarning ? undefined : (sourceModel ?? primaryModel),
+    enabledToolUnits,
+    toolBindings: project?.tool_bindings,
+    fillProjectAttributeField,
+    fillingAttribute: updateProjectMu.isPending,
+    projectClassNames,
+    fallbackThresholds,
     isVideoProject,
+    isVideoFrame,
+    projectId,
     configReady,
     buildArgs,
     currentVariantSlice,
@@ -647,8 +842,8 @@ export function usePreannotateConfig(args: UsePreannotateConfigArgs) {
         ? catalogQ.isLoading
           ? "正在读取模型…"
           : "所选模型已不可见，请重新选择"
-        : !isImageDetectionEntry(selectedCatalogEntry)
-          ? "此目录入口目前只支持闭集图片检测；其他任务请使用后端配置"
+        : !isImageBatchCatalogEntry(selectedCatalogEntry)
+          ? "此目录入口目前仅支持闭集图像几何模型（检测/分割/关键点/旋转框）；其他任务请使用模型服务配置"
           : !selectedCatalogEntry.operations[operation]?.allowed
             ? (selectedCatalogEntry.operations[operation]?.reason ?? "该模型不适用于此操作")
             : !placement
@@ -657,12 +852,22 @@ export function usePreannotateConfig(args: UsePreannotateConfigArgs) {
   const catalogModels =
     catalogQ.data?.items.filter(
       (entry) =>
-        isImageDetectionEntry(entry) &&
+        isImageBatchCatalogEntry(entry) &&
         entry.publication !== "candidate" &&
         entry.publication !== "archived" &&
         entry.capabilities.resource_profile?.batchable !== false &&
         (args.inputMode !== "crop" || entry.capabilities.composition !== "composite"),
     ) ?? [];
+  const applyStageSeed = (stage: PipelineStagePayload) => {
+    if (stage.model_id === "project-release") {
+      setCatalogModel("project-release");
+      if (stage.params) setValues(stage.params);
+      setClasses(new Set(stage.class_filter ?? []));
+      return;
+    }
+    setCatalogModel("");
+    legacy.applyStageSeed(stage);
+  };
   const catalogFields = {
     catalogQ,
     catalogModels,
@@ -670,6 +875,7 @@ export function usePreannotateConfig(args: UsePreannotateConfigArgs) {
     selectedCatalogEntry,
     setCatalogModel,
     catalogReason,
+    applyStageSeed,
   };
   if (!selectedCatalogId) return { ...legacy, ...catalogFields };
   const capability = selectedCatalogEntry?.capabilities as MLModelCapability | undefined;
@@ -688,7 +894,10 @@ export function usePreannotateConfig(args: UsePreannotateConfigArgs) {
     isTextPath: false,
     primaryModel: capability,
     geometricModel: capability,
+    activeCapabilityModel: capability,
     sourceBatchableWarning: null,
+    classifyOnlyWarning: null,
+    noTrackerWarning: null,
     selectedModelId: selectedCatalogEntry?.model_id ?? null,
     paramsSchema: schema,
     paramsValue: values,
@@ -708,7 +917,7 @@ export function usePreannotateConfig(args: UsePreannotateConfigArgs) {
       if (!ready || !selectedCatalogEntry || !backendId) return null;
       return {
         ml_backend_id: backendId,
-        task: "detect",
+        task: selectedCatalogEntry.task || "detect",
         model_id:
           selectedCatalogId === "project-release"
             ? "project-release"
@@ -793,25 +1002,25 @@ export function useCropRecognitionConfig(
     savePreset: presets.save,
     removePreset: presets.remove,
     applyPreset: change,
-    buildArgs: (predictMode: PredictMode): PreannotateArgs | null =>
-      backendId &&
-      model &&
-      hasInput(model.supported_inputs, INPUT_CROP_ID) &&
-      Object.keys(currentVariantSlice).length === axisKeys.size
-        ? {
-            ml_backend_id: backendId,
-            model_id: model.id,
-            task: model.task,
-            model_variants: currentVariantSlice,
-            params: Object.fromEntries(
-              properties
-                .filter(
-                  ([name, field]) => name in paramsValue && !(field as JsonSchemaField)?.readOnly,
-                )
-                .map(([name]) => [name, paramsValue[name]]),
-            ),
-            predict_mode: predictMode,
-          }
-        : null,
+    buildArgs: (predictMode: PredictMode): PreannotateArgs | null => {
+      if (!backendId || !model) return null;
+      const inputs = model.supported_inputs;
+      const supportsCrop = !inputs || inputs.length === 0 || hasInput(inputs, INPUT_CROP_ID);
+      if (!supportsCrop || Object.keys(currentVariantSlice).length !== axisKeys.size) {
+        return null;
+      }
+      return {
+        ml_backend_id: backendId,
+        model_id: model.id,
+        task: model.task,
+        model_variants: currentVariantSlice,
+        params: Object.fromEntries(
+          properties
+            .filter(([name, field]) => name in paramsValue && !(field as JsonSchemaField)?.readOnly)
+            .map(([name]) => [name, paramsValue[name]]),
+        ),
+        predict_mode: predictMode,
+      };
+    },
   };
 }

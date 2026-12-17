@@ -10,6 +10,9 @@ import {
 export const projectPipelinesQueryKey = (params?: ProjectPipelineListParams) =>
   ["project-pipelines", params ?? {}] as const;
 
+export const projectPipelineQueryKey = (id: string | undefined) =>
+  ["project-pipelines", "detail", id ?? ""] as const;
+
 export function useProjectPipelines(
   params?: ProjectPipelineListParams,
   options?: { enabled?: boolean },
@@ -21,10 +24,33 @@ export function useProjectPipelines(
   });
 }
 
+export function useProjectPipeline(id: string | undefined, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: projectPipelineQueryKey(id),
+    queryFn: () => {
+      if (!id) throw new Error("Missing pipeline id");
+      return projectPipelinesApi.get(id);
+    },
+    enabled: Boolean(id) && (options?.enabled ?? true),
+    retry: false,
+  });
+}
+
 export function useCreateProjectPipeline() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (payload: ProjectPipelineCreatePayload) => projectPipelinesApi.create(payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["project-pipelines"] });
+    },
+  });
+}
+
+export function useUpdateProjectPipeline() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: ProjectPipelineUpdatePayload }) =>
+      projectPipelinesApi.update(id, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["project-pipelines"] });
     },

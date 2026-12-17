@@ -753,15 +753,48 @@ async def inspect_node_readiness(
             }
         )
     elif not missing_gpus:
-        checks.append(
-            {
-                "key": "gpu_arbiter",
-                "label": "GPU Arbiter 显存账本",
-                "status": "ok",
-                "message": f"全部 {len(available_gpus)} 张 GPU 已注册且物理 UUID 一致。",
-                "remediation": None,
-            }
-        )
+        non_enforce_gpus = [
+            str(slot.get("gpu_resource_id") or "")
+            for slot in available_gpus
+            if (
+                registered_resources.get(str(slot.get("gpu_resource_id") or ""))
+                is not None
+                and registered_resources[
+                    str(slot.get("gpu_resource_id") or "")
+                ].mode.value
+                != "enforce"
+            )
+        ]
+        if (
+            settings.gpu_arbiter_mode.value != "enforce"
+            or not settings.gpu_arbiter_rollout_enabled
+            or non_enforce_gpus
+        ):
+            checks.append(
+                {
+                    "key": "gpu_arbiter",
+                    "label": "显存自动调度与准入",
+                    "status": "action_required",
+                    "message": (
+                        f"全部 {len(available_gpus)} 张 GPU 已注册，但显存调度未处于「自动调度」模式"
+                        "（当前为仅监控或未启用自动切换）；受管 GPU 插件部署后会拒绝无凭证推理请求（403 gpu_admission_denied）。"
+                    ),
+                    "remediation": (
+                        "在 .env 与推理服务配置中设置 GPU_ARBITER_MODE=enforce、"
+                        "GPU_ARBITER_ROLLOUT_ENABLED=true 并将对应显卡 mode 设为 enforce，随后重启推理服务与 API。"
+                    ),
+                }
+            )
+        else:
+            checks.append(
+                {
+                    "key": "gpu_arbiter",
+                    "label": "显存自动调度与准入",
+                    "status": "ok",
+                    "message": f"全部 {len(available_gpus)} 张 GPU 已注册且已开启显存自动调度。",
+                    "remediation": None,
+                }
+            )
     else:
         missing_ids = ", ".join(
             str(slot.get("gpu_resource_id") or "") for slot in missing_gpus

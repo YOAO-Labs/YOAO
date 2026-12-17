@@ -2,9 +2,11 @@ import { useId, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Link2, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/shadcn/ui/button";
 import { Input } from "@/components/shadcn/ui/input";
+import { Select } from "@/components/shadcn/ui/select";
 import { Modal } from "@/components/ui/Modal";
 import { Switch } from "@/components/ui/Switch";
 import { listStyles } from "@/components/ui/listStyles";
+import type { ToolUnitId } from "@/constants/toolUnits";
 import { cn } from "@/lib/utils";
 import { classColorForCanvas } from "@/pages/Workbench/stage/colors";
 import { ClassInheritancePicker, type ClassLinkTargetGroup } from "./ClassInheritancePicker";
@@ -25,6 +27,32 @@ export interface ClassRowEditPayload {
   alias?: string;
   aliasTo?: ClassRefLite | null;
   syncAllUnits: boolean;
+}
+
+export interface ClassEditTargetUnitOption {
+  unitId: ToolUnitId;
+  label: string;
+  existingNames: readonly string[];
+  linkTargets?: readonly ClassLinkTargetGroup[];
+}
+
+export interface ClassEditModalProps {
+  mode: "create" | "edit";
+  row: ClassRow;
+  existingNames: readonly string[];
+  allowRename?: boolean;
+  isPersisted?: boolean;
+  sharedUnitLabels?: readonly string[];
+  linkTargets?: readonly ClassLinkTargetGroup[];
+  resolveLinked?: (ref: ClassRefLite) => { color?: string; alias?: string };
+  canLink?: boolean;
+  persistImmediately?: boolean;
+  targetUnits?: readonly ClassEditTargetUnitOption[];
+  defaultTargetUnitId?: ToolUnitId;
+  backdropBlur?: boolean;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
+  onClose: () => void;
+  onSubmit: (payload: ClassRowEditPayload, targetUnitId?: ToolUnitId) => Promise<boolean>;
 }
 
 const ALIAS_PATTERN = /^[a-zA-Z0-9 ,_-]*$/;
@@ -414,35 +442,31 @@ export function ClassEditor({
   );
 }
 
-function ClassEditModal({
+export function ClassEditModal({
   mode,
   row,
   existingNames,
-  allowRename,
-  isPersisted,
-  sharedUnitLabels,
-  linkTargets,
+  allowRename = true,
+  isPersisted = false,
+  sharedUnitLabels = [],
+  linkTargets = [],
   resolveLinked,
-  canLink,
+  canLink = false,
+  persistImmediately = false,
+  targetUnits,
+  defaultTargetUnitId,
+  backdropBlur,
   returnFocusRef,
   onClose,
   onSubmit,
-}: {
-  mode: "create" | "edit";
-  row: ClassRow;
-  existingNames: readonly string[];
-  allowRename: boolean;
-  isPersisted: boolean;
-  sharedUnitLabels: readonly string[];
-  linkTargets: readonly ClassLinkTargetGroup[];
-  resolveLinked?: (ref: ClassRefLite) => { color?: string; alias?: string };
-  canLink: boolean;
-  returnFocusRef: React.RefObject<HTMLButtonElement | null>;
-  onClose: () => void;
-  onSubmit: (payload: ClassRowEditPayload) => Promise<boolean>;
-}) {
+}: ClassEditModalProps) {
   const idPrefix = useId();
   const nameRef = useRef<HTMLInputElement>(null);
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const submittingRef = useRef(false);
+  const [selectedUnitId, setSelectedUnitId] = useState<ToolUnitId | undefined>(
+    () => defaultTargetUnitId ?? targetUnits?.[0]?.unitId,
+  );
   const [name, setName] = useState(row.name);
   const [color, setColor] = useState(row.color);
   const [customColor, setCustomColor] = useState(mode === "edit");
@@ -453,6 +477,13 @@ function ClassEditModal({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const selectedUnit =
+    targetUnits && targetUnits.length > 0
+      ? (targetUnits.find((unit) => unit.unitId === selectedUnitId) ?? targetUnits[0])
+      : undefined;
+  const activeExistingNames = selectedUnit ? selectedUnit.existingNames : existingNames;
+  const activeLinkTargets = selectedUnit?.linkTargets ?? linkTargets;
+
   const linked = Boolean(aliasTo);
   const linkedVisual = aliasTo ? resolveLinked?.(aliasTo) : undefined;
   const trimmedName = name.trim();
@@ -460,16 +491,17 @@ function ClassEditModal({
     mode === "create" && !customColor && trimmedName ? classColorForCanvas(trimmedName) : color;
   const isRenaming = mode === "edit" && trimmedName.length > 0 && trimmedName !== row.name;
   const sourceLabel = aliasTo
-    ? `${linkTargets.find((g) => g.unitId === aliasTo.tool_unit_id)?.unitLabel ?? aliasTo.tool_unit_id} / ${aliasTo.class_name}`
+    ? `${activeLinkTargets.find((g) => g.unitId === aliasTo.tool_unit_id)?.unitLabel ?? aliasTo.tool_unit_id} / ${aliasTo.class_name}`
     : "不继承";
 
   const handleSave = async () => {
+    if (submitting || submittingRef.current) return;
     if (!trimmedName) {
       setError("类别名称不能为空。");
       nameRef.current?.focus();
       return;
     }
-    if (existingNames.includes(trimmedName)) {
+    if (activeExistingNames.includes(trimmedName)) {
       setError(`当前工具中已存在「${trimmedName}」，请使用其他名称。`);
       nameRef.current?.focus();
       return;
@@ -480,17 +512,24 @@ function ClassEditModal({
     }
     const normalizedAlias = linked ? undefined : normalizeAlias(alias) || undefined;
     setError("");
+    submittingRef.current = true;
     setSubmitting(true);
     try {
-      const ok = await onSubmit({
-        name: trimmedName,
-        color: effectiveColor,
-        alias: normalizedAlias,
-        aliasTo,
-        syncAllUnits,
-      });
+      const ok = await onSubmit(
+        {
+          name: trimmedName,
+          color: effectiveColor,
+          alias: normalizedAlias,
+          aliasTo,
+          syncAllUnits,
+        },
+        selectedUnit?.unitId,
+      );
       if (ok) onClose();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "保存类别失败，请稍后重试。");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -501,6 +540,7 @@ function ClassEditModal({
         open
         onClose={submitting ? () => {} : onClose}
         title={mode === "create" ? "新增类别" : `编辑类别「${row.name}」`}
+        backdropBlur={backdropBlur}
         initialFocusRef={nameRef}
         returnFocusRef={returnFocusRef}
         footer={
@@ -527,6 +567,54 @@ function ClassEditModal({
         }
       >
         <div className="space-y-4">
+          {targetUnits && targetUnits.length > 0 && selectedUnit && (
+            <div>
+              {targetUnits.length >= 2 ? (
+                <>
+                  <label htmlFor={`${idPrefix}-unit`} className={FORM_LABEL_CLASS}>
+                    目标工具
+                  </label>
+                  <Select
+                    id={`${idPrefix}-unit`}
+                    label="目标工具"
+                    aria-describedby={`${idPrefix}-unit-hint`}
+                    className="w-full"
+                    disabled={submitting}
+                    value={selectedUnit.unitId}
+                    items={targetUnits.map((unit) => ({
+                      value: unit.unitId,
+                      label: unit.label,
+                    }))}
+                    onValueChange={(nextUnitId) => {
+                      setSelectedUnitId(nextUnitId);
+                      if (aliasTo?.tool_unit_id === nextUnitId) {
+                        setAliasTo(null);
+                      }
+                      if (error) {
+                        setError("");
+                      }
+                    }}
+                  />
+                </>
+              ) : (
+                <>
+                  <span className={FORM_LABEL_CLASS}>目标工具</span>
+                  <div
+                    data-testid="class-edit-target-unit-readonly"
+                    className="text-sm font-medium text-foreground"
+                  >
+                    {selectedUnit.label}
+                  </div>
+                </>
+              )}
+              <p id={`${idPrefix}-unit-hint`} className={cn(FORM_HINT_CLASS, "wrap-anywhere")}>
+                {activeExistingNames.length > 0
+                  ? `已有类别（${activeExistingNames.length}）：${activeExistingNames.join("、")}`
+                  : "当前工具尚未配置类别。"}
+              </p>
+            </div>
+          )}
+
           <div>
             <label htmlFor={`${idPrefix}-name`} className={FORM_LABEL_CLASS}>
               类别名称
@@ -553,7 +641,9 @@ function ClassEditModal({
             />
             <p id={`${idPrefix}-name-hint`} className={FORM_HINT_CLASS}>
               {mode === "create"
-                ? "同一工具下的类别名称不可重复，添加后点击页面底部「保存更改」生效。"
+                ? persistImmediately
+                  ? "同一工具下的类别名称不可重复，添加后立即保存到当前项目。"
+                  : "同一工具下的类别名称不可重复，添加后点击页面底部「保存更改」生效。"
                 : isPersisted
                   ? "修改已生效类别的名称会弹出确认，并立即同步迁移已有标注。"
                   : "尚未保存到服务的新增类别，可直接修改名称。"}
@@ -659,10 +749,11 @@ function ClassEditModal({
                     </Button>
                   )}
                   <Button
+                    ref={pickerTriggerRef}
                     type="button"
                     size="xs"
                     variant="outline"
-                    disabled={submitting || (!aliasTo && linkTargets.length === 0)}
+                    disabled={submitting || (!aliasTo && activeLinkTargets.length === 0)}
                     onClick={() => setPickerOpen(true)}
                   >
                     选择来源
@@ -684,8 +775,8 @@ function ClassEditModal({
         <ClassInheritancePicker
           rowName={trimmedName || row.name || "新类别"}
           value={aliasTo}
-          targets={linkTargets}
-          returnFocusRef={returnFocusRef}
+          targets={activeLinkTargets}
+          returnFocusRef={pickerTriggerRef}
           onApply={(nextRef) => {
             setAliasTo(nextRef);
             setPickerOpen(false);

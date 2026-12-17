@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToastStore } from "@/components/ui/Toast";
 import { asyncJobsApi, type AsyncJob, type AsyncJobStatus } from "@/api/asyncJobs";
 import { ApiError } from "@/api/client";
@@ -12,10 +12,8 @@ import {
 } from "@/hooks/useGlobalPreannotationJobs";
 
 const POLL_INTERVAL_MS = 5000;
-const FILTER_KEY = "wb:jobsbell:filter";
-const DISMISSED_KEY = "wb:jobsbell:dismissed";
-
-export type JobFilter = "all" | "active";
+const IDLE_PROBE_INTERVAL_MS = 30_000;
+const TRANSIENT_TERMINAL_WINDOW_MS = 60_000;
 
 const TERMINAL_STATUSES: AsyncJobStatus[] = ["completed", "failed", "cancelled"];
 
@@ -84,49 +82,6 @@ export function exportResultDetail(result: Record<string, unknown>): string | nu
   return parts.filter(Boolean).join(" · ");
 }
 
-function scopedStorageKey(key: string, userId: string | null): string {
-  return `${key}:${userId ?? "anonymous"}`;
-}
-
-function readFilter(userId: string | null): JobFilter {
-  try {
-    return localStorage.getItem(scopedStorageKey(FILTER_KEY, userId)) === "active"
-      ? "active"
-      : "all";
-  } catch {
-    return "all";
-  }
-}
-
-function persistFilter(filter: JobFilter, userId: string | null) {
-  try {
-    localStorage.setItem(scopedStorageKey(FILTER_KEY, userId), filter);
-  } catch {
-    return;
-  }
-}
-
-function readDismissed(userId: string | null): Set<string> {
-  try {
-    const raw = localStorage.getItem(scopedStorageKey(DISMISSED_KEY, userId));
-    if (!raw) return new Set();
-    const arr: unknown = JSON.parse(raw);
-    return Array.isArray(arr)
-      ? new Set(arr.filter((x): x is string => typeof x === "string"))
-      : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function persistDismissed(set: Set<string>, userId: string | null) {
-  try {
-    localStorage.setItem(scopedStorageKey(DISMISSED_KEY, userId), JSON.stringify([...set]));
-  } catch {
-    return;
-  }
-}
-
 interface AuthOwner {
   userId: string | null;
   token: string | null;
@@ -155,6 +110,20 @@ function isCurrentOwner(owner: AuthOwner): boolean {
   );
 }
 
+async function loadJobsPage(cursor: string | undefined, signal: AbortSignal) {
+  const recent = cursor
+    ? undefined
+    : await asyncJobsApi.list({ limit: 20, include_total: false }, { signal });
+  if (recent && !recent.has_more) return { ...recent, activeTotal: undefined };
+
+  const active = await asyncJobsApi.list(
+    { status: ["pending", "running"], limit: 20, cursor, include_total: !cursor },
+    { signal },
+  );
+  const terminal = recent?.items.filter((job) => isTerminalJobStatus(job.status)) ?? [];
+  return { ...active, items: [...active.items, ...terminal], activeTotal: active.total };
+}
+
 export function useBackgroundJobsOwnerKey(): {
   ownerKey: string;
   userId: string | null;
@@ -174,16 +143,11 @@ export function useBackgroundJobsOwnerKey(): {
 export interface BackgroundJobsFeed {
   ownerKey: string;
   jobs: AsyncJob[];
-  visibleJobs: AsyncJob[];
-  visibleTerminalCount: number;
-  runningPreannotationJobs: GlobalJobProgress[];
+  livePreannotationMap: ReadonlyMap<string, GlobalJobProgress>;
+  terminalFallbackJobIds: ReadonlySet<string>;
+  clearTerminalFallback: (jobId?: string) => void;
   activeJobsCount: number;
   hasActiveJobs: boolean;
-  total: number | null;
-  filter: JobFilter;
-  setFilter: (next: JobFilter) => void;
-  dismissOne: (id: string) => void;
-  dismissAllTerminal: () => void;
   cancelJob: (id: string) => void;
   cancelingJobId: string | null;
   denied: boolean;
@@ -199,38 +163,72 @@ export interface BackgroundJobsFeed {
 
 export function useBackgroundJobsFeed({
   ownerKey,
-  userId,
   signedIn,
   open,
-  trackInBackground,
 }: {
   ownerKey: string;
-  userId: string | null;
   signedIn: boolean;
   open: boolean;
-  trackInBackground: boolean;
 }): BackgroundJobsFeed {
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const [observedActiveIds, setObservedActiveIds] = useState<Set<string>>(() => new Set());
+  const [suppressedFallbackIds, setSuppressedFallbackIds] = useState<Set<string>>(() => new Set());
+  const prevActiveLoadedCountRef = useRef(0);
   const queryClient = useQueryClient();
   const pushToast = useToastStore((state) => state.push);
 
-  const queryEnabled = signedIn && !permissionDenied && (trackInBackground || open);
-  const { runningJobs } = useGlobalPreannotationJobs(queryEnabled);
+  const baseEnabled = signedIn && !permissionDenied;
+  const { runningJobs } = useGlobalPreannotationJobs(baseEnabled);
+
+  const activeProbeQuery = useQuery({
+    queryKey: ["async-jobs", "active-probe", ownerKey],
+    queryFn: ({ signal }) =>
+      asyncJobsApi.list(
+        { status: ["pending", "running"], limit: 1, include_total: true },
+        { signal },
+      ),
+    enabled: baseEnabled && !open,
+    refetchInterval: !open ? IDLE_PROBE_INTERVAL_MS : false,
+    refetchOnWindowFocus: !open,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+  const probeAccessDenied =
+    activeProbeQuery.error instanceof ApiError &&
+    [401, 403].includes(activeProbeQuery.error.status);
+
+  const probeActiveCount = useMemo(() => {
+    if (probeAccessDenied || !activeProbeQuery.data) return 0;
+    if (typeof activeProbeQuery.data.total === "number") return activeProbeQuery.data.total;
+    return activeProbeQuery.data.items.length;
+  }, [activeProbeQuery.data, probeAccessDenied]);
+
+  const shouldPollRecent = baseEnabled && (open || probeActiveCount > 0 || runningJobs.length > 0);
+
   const jobsQuery = useInfiniteQuery({
     queryKey: ["async-jobs", "recent", ownerKey],
-    queryFn: ({ pageParam, signal }) =>
-      asyncJobsApi.list({ limit: 20, ...(pageParam ? { cursor: pageParam } : {}) }, { signal }),
+    queryFn: ({ pageParam, signal }) => loadJobsPage(pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) =>
       lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
-    enabled: queryEnabled,
-    refetchInterval: queryEnabled ? POLL_INTERVAL_MS : false,
+    enabled: shouldPollRecent,
+    refetchInterval: (query) => {
+      const hasLoadedActive =
+        query.state.data?.pages.some((page) =>
+          page.items.some((job) => !isTerminalJobStatus(job.status)),
+        ) ?? false;
+      return shouldPollRecent || hasLoadedActive ? POLL_INTERVAL_MS : false;
+    },
     refetchIntervalInBackground: false,
+    retry: false,
   });
 
-  const accessDenied =
+  const recentAccessDenied =
     jobsQuery.error instanceof ApiError && [401, 403].includes(jobsQuery.error.status);
+  const accessDenied = probeAccessDenied || recentAccessDenied;
   const denied = permissionDenied || accessDenied;
+
   useEffect(() => {
     if (accessDenied) setPermissionDenied(true);
   }, [accessDenied]);
@@ -246,15 +244,114 @@ export function useBackgroundJobsFeed({
     [data],
   );
 
-  const activeAsyncJobsCount = useMemo(
-    () => jobs.filter((job) => !isTerminalJobStatus(job.status)).length,
+  const livePreannotationMap = useMemo(() => {
+    const map = new Map<string, GlobalJobProgress>();
+    for (const liveJob of runningJobs) {
+      map.set(liveJob.job_id, liveJob);
+    }
+    return map;
+  }, [runningJobs]);
+
+  const activeAsyncJobIds = useMemo(
+    () => new Set(jobs.filter((job) => !isTerminalJobStatus(job.status)).map((job) => job.id)),
     [jobs],
   );
-  const activeJobsCount = runningJobs.length + activeAsyncJobsCount;
+
+  useEffect(() => {
+    if (activeAsyncJobIds.size === 0 && runningJobs.length === 0) return;
+    setObservedActiveIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const id of activeAsyncJobIds) {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      }
+      for (const liveJob of runningJobs) {
+        if (!next.has(liveJob.job_id)) {
+          next.add(liveJob.job_id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeAsyncJobIds, runningJobs]);
+
+  useEffect(() => {
+    const prevCount = prevActiveLoadedCountRef.current;
+    const currentCount = activeAsyncJobIds.size;
+    prevActiveLoadedCountRef.current = currentCount;
+    if (prevCount > currentCount) {
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      if (currentCount === 0) {
+        void queryClient.invalidateQueries({ queryKey: ["async-jobs", "active-probe", ownerKey] });
+      }
+    }
+  }, [activeAsyncJobIds.size, ownerKey, queryClient]);
+
+  const activeJobsCount = useMemo(() => {
+    if (jobs.length > 0) {
+      const mergedActive = new Set(activeAsyncJobIds);
+      for (const liveJob of runningJobs) {
+        const loaded = jobs.find((item) => item.id === liveJob.job_id);
+        if (!loaded || !isTerminalJobStatus(loaded.status)) {
+          mergedActive.add(liveJob.job_id);
+        }
+      }
+      return Math.max(data?.pages[0]?.activeTotal ?? 0, mergedActive.size);
+    }
+    return Math.max(probeActiveCount, runningJobs.length);
+  }, [activeAsyncJobIds, data, jobs, probeActiveCount, runningJobs]);
+
   const hasActiveJobs = activeJobsCount > 0;
 
-  const [filter, setFilterState] = useState<JobFilter>(() => readFilter(userId));
-  const [dismissed, setDismissed] = useState<Set<string>>(() => readDismissed(userId));
+  const terminalFallbackJobIds = useMemo(() => {
+    const nowMs = Date.now();
+    const eligible = new Set<string>();
+    for (const job of jobs) {
+      if (!isTerminalJobStatus(job.status)) continue;
+      if (suppressedFallbackIds.has(job.id)) continue;
+      const finishedMs = Date.parse(job.completed_at ?? job.updated_at);
+      const isRecent =
+        Number.isFinite(finishedMs) &&
+        Math.max(0, nowMs - finishedMs) <= TRANSIENT_TERMINAL_WINDOW_MS;
+      if (observedActiveIds.has(job.id) || isRecent) {
+        eligible.add(job.id);
+      }
+    }
+    return eligible;
+  }, [jobs, observedActiveIds, suppressedFallbackIds]);
+
+  const clearTerminalFallback = useCallback(
+    (jobId?: string) => {
+      if (jobId) {
+        setSuppressedFallbackIds((prev) => (prev.has(jobId) ? prev : new Set(prev).add(jobId)));
+        setObservedActiveIds((prev) => {
+          if (!prev.has(jobId)) return prev;
+          const next = new Set(prev);
+          next.delete(jobId);
+          return next;
+        });
+        return;
+      }
+      setSuppressedFallbackIds((prev) => {
+        const next = new Set(prev);
+        for (const job of jobs) {
+          if (isTerminalJobStatus(job.status)) next.add(job.id);
+        }
+        return next;
+      });
+      setObservedActiveIds((prev) => {
+        const next = new Set(prev);
+        for (const job of jobs) {
+          if (isTerminalJobStatus(job.status)) next.delete(job.id);
+        }
+        return next;
+      });
+    },
+    [jobs],
+  );
 
   const cancelMut = useMutation({
     mutationFn: (jobId: string) => asyncJobsApi.cancel(jobId),
@@ -265,7 +362,8 @@ export function useBackgroundJobsFeed({
         msg: result.status === "cancel_requested" ? "已请求取消后台任务" : "后台任务已取消",
         kind: "success",
       });
-      queryClient.invalidateQueries({ queryKey: ["async-jobs"] });
+      void queryClient.invalidateQueries({ queryKey: ["async-jobs"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: (error, _jobId, context) => {
       if (!context || !isCurrentOwner(context.owner)) return;
@@ -273,83 +371,24 @@ export function useBackgroundJobsFeed({
     },
   });
 
-  const setFilter = (next: JobFilter) => {
-    setFilterState(next);
-    persistFilter(next, userId);
-  };
-
-  const dismissOne = (id: string) => {
-    setDismissed((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev).add(id);
-      persistDismissed(next, userId);
-      return next;
-    });
-  };
-
-  useEffect(() => {
-    if (!data) return;
-    setDismissed((prev) => {
-      if (prev.size === 0) return prev;
-      const windowIds = new Set(jobs.map((job) => job.id));
-      const next = new Set([...prev].filter((id) => windowIds.has(id)));
-      if (next.size === prev.size) return prev;
-      persistDismissed(next, userId);
-      return next;
-    });
-  }, [data, jobs, userId]);
-
-  const visibleJobs = useMemo(
-    () =>
-      jobs.filter((job) => {
-        if (filter === "active" && isTerminalJobStatus(job.status)) return false;
-        if (isTerminalJobStatus(job.status) && dismissed.has(job.id)) return false;
-        return true;
-      }),
-    [jobs, filter, dismissed],
-  );
-
-  const visibleTerminalIds = useMemo(
-    () => visibleJobs.filter((job) => isTerminalJobStatus(job.status)).map((job) => job.id),
-    [visibleJobs],
-  );
-
-  const dismissAllTerminal = () => {
-    if (visibleTerminalIds.length === 0) return;
-    setDismissed((prev) => {
-      const next = new Set(prev);
-      visibleTerminalIds.forEach((id) => next.add(id));
-      persistDismissed(next, userId);
-      return next;
-    });
-  };
-
-  const firstPageTotal = data?.pages[0]?.total;
-  const total = typeof firstPageTotal === "number" ? firstPageTotal : null;
-
   return {
     ownerKey,
     jobs,
-    visibleJobs,
-    visibleTerminalCount: visibleTerminalIds.length,
-    runningPreannotationJobs: runningJobs,
+    livePreannotationMap,
+    terminalFallbackJobIds,
+    clearTerminalFallback,
     activeJobsCount,
     hasActiveJobs,
-    total,
-    filter,
-    setFilter,
-    dismissOne,
-    dismissAllTerminal,
     cancelJob: (jobId: string) => cancelMut.mutate(jobId),
     cancelingJobId: cancelMut.isPending ? (cancelMut.variables ?? null) : null,
     denied,
-    isError: jobsQuery.isError,
-    isPending: jobsQuery.isPending,
+    isError: shouldPollRecent ? jobsQuery.isError : activeProbeQuery.isError,
+    isPending: shouldPollRecent ? jobsQuery.isPending : false,
     isPaused: jobsQuery.fetchStatus === "paused",
     hasNextPage: !denied && Boolean(jobsQuery.hasNextPage),
     isFetchingNextPage: jobsQuery.isFetchingNextPage,
     isFetchNextPageError: jobsQuery.isFetchNextPageError,
     fetchNextPage: () => jobsQuery.fetchNextPage(),
-    refetch: () => jobsQuery.refetch(),
+    refetch: () => (shouldPollRecent ? jobsQuery.refetch() : activeProbeQuery.refetch()),
   };
 }

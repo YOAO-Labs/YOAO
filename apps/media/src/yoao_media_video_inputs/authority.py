@@ -7,7 +7,14 @@ import json
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictBool, field_validator, model_validator
+from pydantic import (
+    Field,
+    StrictBool,
+    StrictFloat,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from .values import (
     Digest,
@@ -52,6 +59,14 @@ class VideoSelection(Value):
     predict_mode: Literal["skip_predicted", "overwrite", "append"]
     execution_scope: Literal["bulk", "workbench"]
     sampling: FrameSampling
+    target_fps: Annotated[StrictFloat, Field(gt=0)] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_selection(self, handler):
+        data = handler(self)
+        if self.target_fps is None:
+            data.pop("target_fps", None)
+        return data
 
     @field_validator("task_ids", mode="after")
     @classmethod
@@ -59,7 +74,9 @@ class VideoSelection(Value):
         return tuple(sorted(set(values), key=str)) if values is not None else None
 
     @model_validator(mode="after")
-    def workbench_target(self):
+    def valid_selection(self):
+        if self.target_fps is not None and self.sampling.step != 1:
+            raise ValueError("FPS sampling requires a unit fallback step")
         if self.execution_scope == "workbench" and (
             self.task_ids is None or len(self.task_ids) != 1
         ):

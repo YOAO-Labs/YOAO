@@ -12,7 +12,9 @@ import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface SelectProps<T extends string> {
+  id?: string;
   label: string;
+  "aria-describedby"?: string;
   items: { value: T; label: string; disabled?: boolean }[];
   value: T | null;
   onValueChange: (value: T) => void;
@@ -22,7 +24,9 @@ interface SelectProps<T extends string> {
 }
 
 export function Select<T extends string>({
+  id,
   label,
+  "aria-describedby": ariaDescribedBy,
   items,
   value,
   onValueChange,
@@ -41,7 +45,9 @@ export function Select<T extends string>({
       disabled={disabled}
     >
       <SelectTrigger
+        id={id}
         aria-label={label}
+        aria-describedby={ariaDescribedBy}
         className={cn(
           "flex h-(--sc-ctrl-h-md) w-fit items-center justify-between gap-(--sc-ctrl-gap-md) rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none whitespace-nowrap enabled:hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive data-placeholder:text-muted-foreground",
           className,

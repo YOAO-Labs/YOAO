@@ -1,5 +1,5 @@
 import { apiClient, ApiError } from "./client";
-import type { OriginalPlaybackLease } from "./generated";
+import type { OriginalPlaybackLease, VideoPlaybackIdentity } from "./generated";
 import {
   captureOriginalOwner,
   describeOriginal,
@@ -25,13 +25,21 @@ interface PrepareOptions {
   owner?: OriginalOwner;
   signal?: AbortSignal;
   identity?: OriginalIdentity;
+  playback?: VideoPlaybackIdentity | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RETIREMENT_PREFIX = "yoao:original-video-retirement:";
 const SHA = /^[0-9a-f]{64}$/;
 const MAX_BYTES = 5 * 1024 ** 3;
-const leases = new WeakMap<OriginalVideoLease, { released: boolean; token: string }>();
+const leases = new WeakMap<
+  OriginalVideoLease,
+  {
+    released: boolean;
+    token: string;
+    representation: Pick<OriginalIdentity, "size_bytes" | "sha256">;
+  }
+>();
 const attemptedRetirements = new Map<string, Promise<void> | null>();
 
 export function originalVideoBusyMessage(error: unknown): string | undefined {
@@ -273,6 +281,17 @@ export async function prepareOriginalVideo(
     path,
     options.identity ?? (await describeOriginal(ownedResource, { owner, signal: options.signal })),
   );
+  const playback = options.playback && Object.freeze({ ...options.playback });
+  if (
+    playback &&
+    (resource.kind !== "task" ||
+      !UUID.test(playback.generation_id) ||
+      !SHA.test(playback.sha256) ||
+      !Number.isSafeInteger(playback.size_bytes) ||
+      playback.size_bytes <= 0 ||
+      playback.size_bytes > MAX_BYTES)
+  )
+    invalid();
   const recovery = recoverRetirements(owner, current(owner, options.signal));
   if (recovery) await recovery;
   let tokenRetries = 0;
@@ -284,7 +303,12 @@ export async function prepareOriginalVideo(
     try {
       result = await apiClient.silentPost<OriginalPlaybackLease>(
         `${path}-playback`,
-        { content_id: identity.content_id, sha256: identity.sha256, session_id: owner.sessionId },
+        {
+          content_id: identity.content_id,
+          sha256: identity.sha256,
+          session_id: owner.sessionId,
+          playback_generation_id: playback?.generation_id,
+        },
         {
           cache: "no-store",
           redirect: "error",
@@ -332,7 +356,7 @@ export async function prepareOriginalVideo(
       if (release) void release.release();
       invalid();
     }
-    const state = { released: false, token };
+    const state = { released: false, token, representation: playback ?? identity };
     const lease: OriginalVideoLease = Object.freeze({
       leaseId: id,
       mediaPath: result.media_path,
@@ -373,9 +397,9 @@ export async function probeOriginalVideo(
   if (response.status !== 200)
     throw new ApiError(response.status, "原视频播放校验失败，请检查访问权限后重试");
   if (
-    response.headers.get("Content-Length") !== String(lease.identity.size_bytes) ||
-    response.headers.get("X-Content-SHA256") !== lease.identity.sha256 ||
-    response.headers.get("ETag") !== `"sha256:${lease.identity.sha256}"`
+    response.headers.get("Content-Length") !== String(state.representation.size_bytes) ||
+    response.headers.get("X-Content-SHA256") !== state.representation.sha256 ||
+    response.headers.get("ETag") !== `"sha256:${state.representation.sha256}"`
   )
     throw new ApiError(409, "原视频播放内容身份不匹配，请刷新后重试");
   return "valid";

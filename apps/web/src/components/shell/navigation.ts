@@ -318,8 +318,8 @@ export const navSectionsForRole = (role: PlatformRole): NavSection[] => [
     label: "工作区",
     items:
       role === "super_admin"
-        ? ["projectsAdmin", "annotate", "review"]
-        : ["projects", "annotate", "review"],
+        ? ["overview", "projectsAdmin", "annotate", "review"]
+        : ["overview", "projects", "annotate", "review"],
   },
   {
     id: "ai",
@@ -358,6 +358,7 @@ export interface SidebarSection extends Omit<NavSection, "items"> {
 export type SidebarPanel =
   | { kind: "none" }
   | { kind: "project"; projectId: string }
+  | { kind: "dataset"; datasetId: string }
   | { kind: "system"; title: string; flatSettingsOnly: boolean }
   | { kind: "section"; section: SidebarSection };
 
@@ -410,6 +411,7 @@ export function resolveSidebarRoutePanel({
   allowedPages,
   sections,
   projectId,
+  datasetId,
 }: {
   pathname: string;
   search?: string;
@@ -417,8 +419,10 @@ export function resolveSidebarRoutePanel({
   allowedPages: readonly PageKey[];
   sections: readonly SidebarSection[];
   projectId?: string;
+  datasetId?: string;
 }): SidebarPanel {
   if (projectId) return { kind: "project", projectId };
+  if (datasetId) return { kind: "dataset", datasetId };
   const systemDestinations = getVisibleSystemDestinations(role, allowedPages);
   if (systemDestinations.some(({ path }) => matchPath({ path, end: false }, pathname))) {
     const meta = getSystemRailMeta(role, allowedPages);
@@ -564,7 +568,6 @@ export function buildSectionTreeItems({
   reviewCount,
   preAnnotatedTotal,
   failedTotal,
-  datasetId,
 }: {
   section: SidebarSection;
   pathname: string;
@@ -573,7 +576,6 @@ export function buildSectionTreeItems({
   reviewCount: number;
   preAnnotatedTotal: number;
   failedTotal: number;
-  datasetId?: string;
 }): SidebarTreeItem[] {
   const cleanPathname = pathname.replace(/\/+$/, "") || "/";
   if (section.id === "plugins") {
@@ -595,6 +597,16 @@ export function buildSectionTreeItems({
   const isEmployee = role === "employee";
 
   return section.items.map((dest): SidebarTreeItem => {
+    if (dest.path === NAV.overview.path) {
+      return {
+        id: "nav-overview",
+        label: dest.label,
+        icon: dest.icon,
+        to: dest.path,
+        active: Boolean(matchPath({ path: dest.path, end: false }, cleanPathname)),
+      };
+    }
+
     if (dest.page === "dashboard") {
       const onDashboard = cleanPathname === "/dashboard";
       if (isEmployee) {
@@ -677,9 +689,11 @@ export function buildSectionTreeItems({
 
     if (dest.page === "ai-pre") {
       const onAiPre = Boolean(matchPath({ path: "/ai-pre", end: false }, cleanPathname));
-      const onPipelines = cleanPathname === "/ai-pre/pipelines";
+      const onPipelines = Boolean(
+        matchPath({ path: "/ai-pre/pipelines", end: false }, cleanPathname),
+      );
       const onJobs = cleanPathname === "/ai-pre/jobs";
-      const jobsTab = params.get("tab") === "video" ? "video" : "image";
+      const onFailures = cleanPathname === "/ai-pre/failures";
       const collapsedBadges: SidebarBadge[] = [];
       if (preAnnotatedTotal > 0) {
         collapsedBadges.push({
@@ -706,9 +720,9 @@ export function buildSectionTreeItems({
         children: [
           {
             id: "ai-pre-run",
-            label: "执行预标注",
+            label: "执行预标",
             to: "/ai-pre",
-            active: onAiPre && !onPipelines && !onJobs,
+            active: onAiPre && !onPipelines && !onJobs && !onFailures,
             badge:
               preAnnotatedTotal > 0
                 ? { text: `${preAnnotatedTotal} 待接管`, tone: "info" }
@@ -716,26 +730,22 @@ export function buildSectionTreeItems({
           },
           {
             id: "ai-pre-pipelines",
-            label: "编排库",
+            label: "流水线编排",
             to: "/ai-pre/pipelines",
             active: onPipelines,
           },
           {
-            id: "ai-pre-jobs-image",
-            label: "图像任务历史",
-            to: onJobs
-              ? withTabParam("/ai-pre/jobs", search, "tab", "image")
-              : "/ai-pre/jobs?tab=image",
-            active: onJobs && jobsTab === "image",
-            badge: failedTotal > 0 ? { text: `${failedTotal} 失败`, tone: "danger" } : undefined,
+            id: "ai-pre-jobs",
+            label: "队列与历史",
+            to: "/ai-pre/jobs",
+            active: onJobs,
           },
           {
-            id: "ai-pre-jobs-video",
-            label: "视频追踪历史",
-            to: onJobs
-              ? withTabParam("/ai-pre/jobs", search, "tab", "video")
-              : "/ai-pre/jobs?tab=video",
-            active: onJobs && jobsTab === "video",
+            id: "ai-pre-failures",
+            label: "失败与导入",
+            to: "/ai-pre/failures",
+            active: onFailures,
+            badge: failedTotal > 0 ? { text: `${failedTotal} 失败`, tone: "danger" } : undefined,
           },
         ],
       };
@@ -744,10 +754,7 @@ export function buildSectionTreeItems({
     if (dest.page === "model-market") {
       const onMarket = Boolean(matchPath({ path: "/model-market", end: false }, cleanPathname));
       const rawTab = params.get("tab");
-      const activeTab =
-        rawTab === "protocol" || rawTab === "registry" || (rawTab === "runtime" && isSuperAdmin)
-          ? rawTab
-          : "models";
+      const activeTab = rawTab === "protocol" || rawTab === "registry" ? rawTab : "models";
       const children: SidebarTreeSubItem[] = [
         {
           id: "mm-models",
@@ -761,16 +768,6 @@ export function buildSectionTreeItems({
           to: "/model-market?tab=protocol",
           active: onMarket && activeTab === "protocol",
         },
-        ...(isSuperAdmin
-          ? [
-              {
-                id: "mm-runtime",
-                label: "运行时观测",
-                to: "/model-market?tab=runtime",
-                active: onMarket && activeTab === "runtime",
-              },
-            ]
-          : []),
         {
           id: "mm-registry",
           label: "注册管理",
@@ -823,56 +820,6 @@ export function buildSectionTreeItems({
 
     if (dest.page === "datasets") {
       const onDatasets = Boolean(matchPath({ path: "/datasets", end: false }, cleanPathname));
-      if (datasetId) {
-        const rawTab = params.get("tab");
-        const activeTab =
-          rawTab === "sources" ||
-          rawTab === "quality" ||
-          rawTab === "projects" ||
-          rawTab === "versions"
-            ? rawTab
-            : "data";
-        const base = `/datasets/${datasetId}`;
-        return {
-          id: "nav-datasets",
-          label: dest.label,
-          icon: dest.icon,
-          to: "/datasets",
-          active: onDatasets,
-          children: [
-            {
-              id: "ds-data",
-              label: "数据样本",
-              to: `${base}?tab=data`,
-              active: activeTab === "data",
-            },
-            {
-              id: "ds-sources",
-              label: "来源与同步",
-              to: `${base}?tab=sources`,
-              active: activeTab === "sources",
-            },
-            {
-              id: "ds-quality",
-              label: "质量概览",
-              to: `${base}?tab=quality`,
-              active: activeTab === "quality",
-            },
-            {
-              id: "ds-projects",
-              label: "项目关联",
-              to: `${base}?tab=projects`,
-              active: activeTab === "projects",
-            },
-            {
-              id: "ds-versions",
-              label: "关联训练版本",
-              to: `${base}?tab=versions`,
-              active: activeTab === "versions",
-            },
-          ],
-        };
-      }
       return {
         id: "nav-datasets",
         label: dest.label,

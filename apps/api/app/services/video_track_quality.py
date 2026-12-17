@@ -21,6 +21,8 @@ from app.db.models.video_track_quality import (
 )
 from app.schemas.task import VideoMetadata
 from app.services import jobs_lifecycle_data as async_job_svc
+from app.services.async_job_notify import notify_job_terminal
+from app.services.async_job_terminal import JobTerminal
 from app.services.jobs_lifecycle_data import create_job
 from app.services.mask_formats.image_codecs import rasterize_normalized_polygon
 from app.services.mask_qc.service import canonical_digest
@@ -348,6 +350,7 @@ async def dispatch_quality_run(
                 completed_at=datetime.now(timezone.utc).isoformat(),
             )
         await async_job_svc.mark_failed(db, async_job_id, error=str(exc))
+        await notify_job_terminal(db, job_id=async_job_id)
         await db.commit()
         raise VideoTrackQualityError(
             503, "video_track_quality_dispatch_failed"
@@ -1105,3 +1108,29 @@ async def execute_run(
     if run.async_job_id:
         await job_lifecycle.notify_terminal(job_id=run.async_job_id)
     await db.commit()
+
+
+async def reconcile_job_terminal(db: AsyncSession, terminal: JobTerminal) -> None:
+    from sqlalchemy import select
+    from app.services.labeling_core_read_relations import (
+        execute_core_read,
+        video_track_quality_run_row,
+    )
+
+    run = (
+        await execute_core_read(
+            db,
+            select(video_track_quality_run_row).where(
+                video_track_quality_run_row.async_job_id == terminal.job_id
+            ),
+        )
+    ).scalar_one_or_none()
+    if run is not None and run.status in {"pending", "running"}:
+        message = "cancelled" if terminal.cancelled else (terminal.error or "failed")
+        await _update_video_run(
+            db,
+            run,
+            "failed",
+            error_message=message[:4000],
+            completed_at=datetime.now(timezone.utc).isoformat(),
+        )

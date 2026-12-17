@@ -23,6 +23,7 @@ from app.services import (
     mask_repair,
     training_dataset_data,
     training_datasets,
+    video_track_quality,
 )
 from app.services.async_job_notify import notify_job_terminal
 from app.services.async_job_terminal import JobTerminal
@@ -51,6 +52,7 @@ async def _reconcile_dataset_quality_review(
 _DOMAIN_RECONCILERS: dict[str, _DomainReconciler] = {
     "mask_qc": mask_qc.reconcile_job_terminal,
     "point_cloud_quality": point_cloud_quality.reconcile_job_terminal,
+    "video_track_quality": video_track_quality.reconcile_job_terminal,
     "mask_repair": mask_repair.reconcile_job_terminal,
     "mask_repair_rollback": mask_repair.reconcile_job_terminal,
     "mask_format_import": mask_formats.reconcile_job_terminal,

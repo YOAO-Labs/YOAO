@@ -278,6 +278,22 @@ class Derivative:
         self.payload = subject(output.id, permit, kind=kind)
         self.token = getattr(output, "lease_token", None)
 
+    def copy_checked(self, owner, key, receipt, sink):
+        """Stream a playback stage without retaining a second copy in memory."""
+        payload = {**self.payload, "relative": key[len(owner.prefix) :]}
+        remaining, digest = receipt["size_bytes"], sha256()
+        with download("cache-download", payload, timeout=30) as response:
+            while remaining:
+                chunk = response.read(min(remaining, 256 * 1024))
+                if not chunk or len(chunk) > remaining:
+                    raise SavedIOError("media_content_mismatch")
+                digest.update(chunk)
+                sink.write(chunk)
+                remaining -= len(chunk)
+            if response.read(1) or digest.hexdigest() != receipt["sha256"]:
+                raise SavedIOError("media_content_mismatch")
+        return dict(receipt)
+
     def read(self, owner, key, receipt, *, collect):
         payload = {**self.payload, "relative": key[len(owner.prefix) :]}
         if collect:

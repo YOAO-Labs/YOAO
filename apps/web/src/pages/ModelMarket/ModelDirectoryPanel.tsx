@@ -558,7 +558,7 @@ function ModelActions({ entry, projectId }: { entry: CatalogEntry; projectId: st
       {entry.operations.preannotate.allowed && project && isImageDetectionEntry(entry) && (
         <Link
           className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-          to={`/ai-pre?project=${encodeURIComponent(project)}&catalog_model=${encodeURIComponent(entry.id)}`}
+          to={`/projects/${encodeURIComponent(project)}/preannotate/run?catalog_model=${encodeURIComponent(entry.id)}`}
         >
           用于预标注 / 管线
         </Link>

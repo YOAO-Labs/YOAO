@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { BookmarkPlus, ChevronDown, Pencil, RotateCcw, Save, Trash2 } from "lucide-react";
 import type { DatasetItemFilters, DatasetSavedView } from "@/api/datasets";
 import {
   useDatasetSavedViews,
@@ -7,9 +8,18 @@ import {
 } from "@/hooks/useDatasets";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/shadcn/ui/dropdown-menu";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { InfoHint } from "@/components/ui/InfoHint";
+import { Modal } from "@/components/ui/Modal";
 import { datasetFilterSignature } from "./datasetsUrlState";
 
 export function DatasetSavedViews({
@@ -27,12 +37,17 @@ export function DatasetSavedViews({
   onApply: (filters: DatasetItemFilters, id?: string) => void;
   onSelect: (id?: string) => void;
 }) {
+  const formId = useId();
+  const nameInputId = useId();
+  const nameErrorId = useId();
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const views = useDatasetSavedViews(datasetId);
   const save = useSaveDatasetView(datasetId);
   const remove = useDeleteDatasetView(datasetId);
   const capture = useSessionGuard();
   const [dialog, setDialog] = useState<"save" | "rename" | "delete" | "update" | null>(null);
   const [name, setName] = useState("");
+  const [nameError, setNameError] = useState("");
   const [error, setError] = useState("");
   const identity = `${datasetId}/${selectedId ?? ""}/${datasetFilterSignature(filters)}`;
   const identityRef = useRef(identity);
@@ -46,6 +61,7 @@ export function DatasetSavedViews({
     if (target && target.identity !== identity) {
       setDialog(null);
       setTarget(null);
+      setNameError("");
       setError("");
     }
   }, [identity, target]);
@@ -60,14 +76,17 @@ export function DatasetSavedViews({
     datasetFilterSignature(filters) !==
       datasetFilterSignature(selected.query as DatasetItemFilters);
   const pending = save.isPending || remove.isPending;
-  const open = (kind: typeof dialog, target: HTMLElement) => {
+
+  const open = (kind: NonNullable<typeof dialog>, triggerEl?: HTMLElement | null) => {
     if (pending) return;
     setTarget({ identity, view: selected, filters: { ...filters } });
-    trigger.current = target;
+    if (triggerEl) trigger.current = triggerEl;
     setName(kind === "save" ? "" : (selected?.name ?? ""));
+    setNameError("");
     setError("");
     setDialog(kind);
   };
+
   const apply = (view: DatasetSavedView) => onApply(view.query as DatasetItemFilters, view.id);
   const hasFilters = Object.keys(filters).length > 0;
   const viewOptions = useMemo<FilterComboboxOption[]>(
@@ -77,77 +96,145 @@ export function DatasetSavedViews({
     ],
     [views.data?.items],
   );
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pending || !dialog || !target || target.identity !== identityRef.current) return;
+    if ((dialog === "save" || dialog === "rename") && !name.trim()) {
+      setNameError("请输入视图名称");
+      nameInputRef.current?.focus();
+      return;
+    }
+    const session = capture();
+    const current = () => session() && target.identity === identityRef.current;
+    const targetView = target.view;
+    setNameError("");
+    setError("");
+    try {
+      if (dialog === "delete" && targetView) {
+        await remove.mutateAsync(targetView.id);
+        if (!current()) return;
+        onSelect(undefined);
+      } else {
+        if (dialog !== "save" && !targetView) return;
+        const view = await save.mutateAsync({
+          viewId: dialog === "save" ? undefined : targetView?.id,
+          payload: {
+            name: dialog === "update" ? targetView!.name : name.trim(),
+            query: dialog === "rename" ? targetView!.query : target.filters,
+          },
+        });
+        if (!current()) return;
+        onSelect(view.id);
+      }
+      setDialog(null);
+    } catch (err) {
+      if (current()) setError(err instanceof Error ? err.message : "视图保存失败");
+    }
+  };
+
   return (
-    <div className="space-y-2 p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-auto">
-          <FilterCombobox
-            id="dataset-saved-view"
-            label="个人视图"
-            placeholder={hasFilters && !selectedId ? "自定义筛选" : "全部样本"}
-            options={viewOptions}
-            value={selectedId ?? (hasFilters ? null : "")}
-            emptyValue=""
-            clearable={Boolean(selectedId)}
-            selectedFallbackLabel={selectedId && !selected ? "视图不可用" : undefined}
-            disabled={!views.data}
-            describedBy="dataset-saved-view-hint"
-            onValueChange={(next) => {
-              const view = views.data?.items.find((v) => v.id === next);
-              if (view) apply(view);
-              else onApply({});
-            }}
-            className="w-full"
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="w-36 max-w-full min-w-0">
+        <FilterCombobox
+          id="dataset-saved-view"
+          label="个人视图"
+          placeholder={hasFilters && !selectedId ? "自定义筛选" : "全部样本"}
+          options={viewOptions}
+          value={selectedId ?? (hasFilters ? null : "")}
+          emptyValue=""
+          clearable={Boolean(selectedId)}
+          selectedFallbackLabel={selectedId && !selected ? "视图不可用" : undefined}
+          disabled={!views.data}
+          onValueChange={(next) => {
+            const view = views.data?.items.find((v) => v.id === next);
+            if (view) apply(view);
+            else onApply({});
+          }}
+          className="w-full"
+        />
+      </div>
+      <InfoHint
+        kind="help"
+        label="查看个人视图说明"
+        content="仅自己可见，保存筛选条件；每次打开按当前样本实时匹配。"
+      />
+      {modified && <Badge variant="warning">有未保存修改</Badge>}
+      {selected ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size="sm"
+                variant="default"
+                disabled={restore || pending}
+                onClick={(e) => {
+                  trigger.current = e.currentTarget;
+                }}
+              >
+                视图操作
+                <ChevronDown aria-hidden="true" className="size-3.5" />
+              </Button>
+            }
           />
-        </div>
-        <Button size="sm" disabled={restore} onClick={(e) => open("save", e.currentTarget)}>
+          <DropdownMenuContent align="start">
+            {modified && (
+              <DropdownMenuItem onSelect={() => open("update")}>
+                <Save aria-hidden="true" className="me-1.5 size-3.5" />
+                更新当前视图
+              </DropdownMenuItem>
+            )}
+            {modified && (
+              <DropdownMenuItem onSelect={() => apply(selected)}>
+                <RotateCcw aria-hidden="true" className="me-1.5 size-3.5" />
+                恢复已存条件
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => open("save")}>
+              <BookmarkPlus aria-hidden="true" className="me-1.5 size-3.5" />
+              另存为新视图
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => open("rename")}>
+              <Pencil aria-hidden="true" className="me-1.5 size-3.5" />
+              重命名视图
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-status-danger focus:text-status-danger"
+              onSelect={() => open("delete")}
+            >
+              <Trash2 aria-hidden="true" className="me-1.5 size-3.5" />
+              删除视图
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <Button
+          size="sm"
+          disabled={restore || pending}
+          onClick={(e) => open("save", e.currentTarget)}
+        >
+          <BookmarkPlus aria-hidden="true" className="size-3.5" />
           保存为新视图
         </Button>
-        {selected && (
-          <>
-            {modified && (
-              <Button size="sm" onClick={(e) => open("update", e.currentTarget)}>
-                更新条件
-              </Button>
-            )}
-            <Button size="sm" onClick={(e) => open("rename", e.currentTarget)}>
-              重命名
-            </Button>
-            <Button size="sm" onClick={(e) => open("delete", e.currentTarget)}>
-              删除视图
-            </Button>
-            {modified && (
-              <Button size="sm" onClick={() => apply(selected)}>
-                恢复已存条件
-              </Button>
-            )}
-          </>
-        )}
-        {Object.keys(filters).length > 0 && (
-          <Button size="sm" variant="ghost" onClick={() => onApply({})}>
-            清除筛选
-          </Button>
-        )}
-      </div>
-      <p id="dataset-saved-view-hint" className="text-xs leading-relaxed text-muted-foreground">
-        仅自己可见，保存筛选条件；每次打开显示当前匹配样本。
-        {modified && <span> 当前条件有未保存修改。</span>}
-      </p>
+      )}
+
       {selectedId && views.data && !selected && (
-        <p role="alert" className="text-xs text-status-danger">
-          此个人视图已删除或不属于当前账号。当前链接中的筛选条件仍保留。
-        </p>
+        <span role="alert" className="text-xs text-status-danger">
+          此个人视图已删除或不属于当前账号，当前筛选仍保留。
+        </span>
       )}
       {views.error && (
         <div role="alert" className="flex items-center gap-2 text-xs text-status-danger">
           <CopyableError
             message={views.error instanceof Error ? views.error.message : "个人视图加载失败"}
           />
-          <Button size="sm" onClick={() => void views.refetch()}>
-            重试视图
+          <Button size="xs" onClick={() => void views.refetch()}>
+            重试
           </Button>
         </div>
       )}
+
       <Modal
         open={dialog !== null}
         onClose={() => {
@@ -162,74 +249,65 @@ export function DatasetSavedViews({
             update: "更新视图条件",
           }[dialog ?? "save"]
         }
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button type="button" size="sm" disabled={pending} onClick={() => setDialog(null)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form={formId}
+              size="sm"
+              variant={dialog === "delete" ? "danger" : "primary"}
+              disabled={pending}
+            >
+              {pending ? "处理中…" : dialog === "delete" ? "删除视图" : "保存视图"}
+            </Button>
+          </div>
+        }
       >
-        <form
-          className="space-y-4"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (pending || !dialog || !target || target.identity !== identityRef.current) return;
-            const session = capture();
-            const current = () => session() && target.identity === identityRef.current;
-            const selected = target.view;
-            try {
-              if (dialog === "delete" && selected) {
-                await remove.mutateAsync(selected.id);
-                if (!current()) return;
-                onSelect(undefined);
-              } else {
-                if (dialog !== "save" && !selected) return;
-                const view = await save.mutateAsync({
-                  viewId: dialog === "save" ? undefined : selected?.id,
-                  payload: {
-                    name: name.trim(),
-                    query: dialog === "rename" ? selected!.query : target.filters,
-                  },
-                });
-                if (!current()) return;
-                onSelect(view.id);
-              }
-              setDialog(null);
-            } catch (err) {
-              if (current()) setError(err instanceof Error ? err.message : "视图保存失败");
-            }
-          }}
-        >
+        <form id={formId} noValidate className="space-y-4" onSubmit={handleSubmit}>
           {dialog === "delete" ? (
-            <p className="text-sm">删除“{target?.view?.name}”？样本与当前筛选条件会保留。</p>
+            <p className="text-sm">删除「{target?.view?.name}」？样本与当前筛选条件会保留。</p>
           ) : dialog === "update" ? (
             <p className="text-sm">
-              用当前筛选条件更新“{target?.view?.name}”？此视图仍随数据变化动态匹配。
+              用当前筛选条件更新「{target?.view?.name}」？此视图仍随数据变化动态匹配。
             </p>
           ) : (
-            <label className="block space-y-1 text-xs text-muted-foreground">
-              视图名称
+            <div className="space-y-1.5">
+              <label
+                htmlFor={nameInputId}
+                className="block text-xs font-medium text-muted-foreground"
+              >
+                视图名称
+              </label>
               <input
+                ref={nameInputRef}
+                id={nameInputId}
                 autoFocus
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                className="h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground placeholder:text-muted-foreground aria-invalid:border-status-danger"
                 maxLength={120}
-                required
+                placeholder="例如 待核验高清图"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                aria-invalid={Boolean(nameError) || undefined}
+                aria-describedby={nameError ? nameErrorId : undefined}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError) setNameError("");
+                }}
               />
-            </label>
+              {nameError && (
+                <p id={nameErrorId} role="alert" className="text-xs text-status-danger">
+                  {nameError}
+                </p>
+              )}
+            </div>
           )}
           {error && (
             <div role="alert" className="text-xs text-status-danger">
               <CopyableError message={error} />
             </div>
           )}
-          <div className="flex justify-end gap-2">
-            <Button type="button" disabled={pending} onClick={() => setDialog(null)}>
-              取消
-            </Button>
-            <Button
-              type="submit"
-              variant={dialog === "delete" ? "danger" : "primary"}
-              disabled={pending || (dialog !== "delete" && !name.trim())}
-            >
-              {pending ? "处理中…" : dialog === "delete" ? "确认删除" : "保存视图"}
-            </Button>
-          </div>
         </form>
       </Modal>
     </div>

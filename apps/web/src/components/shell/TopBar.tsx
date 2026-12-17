@@ -14,6 +14,10 @@ const CommandPalette = lazy(() =>
   import("@/components/CommandPalette").then((module) => ({ default: module.CommandPalette })),
 );
 
+const NotificationsPopover = lazy(() =>
+  import("./NotificationsPopover").then((module) => ({ default: module.NotificationsPopover })),
+);
+
 const ICON_BTN_CLASS =
   "inline-flex size-(--sc-ctrl-h-sm) cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground sc-press hover:bg-accent hover:text-foreground";
 const WHATS_NEW_LABEL = `YOAO：查看 v${appVersion} 更新内容`;
@@ -218,6 +222,21 @@ export function TopBar({
               </span>
             </span>
           </button>
+
+          <Suspense
+            fallback={
+              <button
+                type="button"
+                aria-label="通知加载中"
+                disabled
+                className={clsx(ICON_BTN_CLASS, "disabled:cursor-not-allowed disabled:opacity-50")}
+              >
+                <Icon name="bell" size={15} />
+              </button>
+            }
+          >
+            <NotificationsPopover />
+          </Suspense>
         </div>
       </header>
       {searchOpener && (

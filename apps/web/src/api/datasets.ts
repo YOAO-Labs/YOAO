@@ -415,6 +415,9 @@ export const datasetsApi = {
       headers: { "Idempotency-Key": options?.idempotencyKey ?? crypto.randomUUID() },
     }),
 
+  mediaBackfillStatus: (id: string, jobId: string, init?: RequestInit) =>
+    datasetGet<DatasetImageBackfillResponse>(`/datasets/${id}/backfill-media/${jobId}`, init),
+
   deleteItem: (id: string, itemId: string, options?: { idempotencyKey?: string }) =>
     apiClient.delete<void>(`/datasets/${id}/items/${itemId}`, undefined, {
       headers: { "Idempotency-Key": options?.idempotencyKey ?? crypto.randomUUID() },

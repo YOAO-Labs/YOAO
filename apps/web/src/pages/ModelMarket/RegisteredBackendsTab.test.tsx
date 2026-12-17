@@ -349,8 +349,8 @@ describe("RegisteredBackendsTab consolidated view", () => {
     });
 
     const summary = await screen.findByTestId("registry-summary");
-    expect(within(summary).getByText("路由模式")).toBeVisible();
-    expect(within(summary).getByText("off")).toBeVisible();
+    expect(within(summary).getByText("显存调度")).toBeVisible();
+    expect(within(summary).getByText("已关闭")).toBeVisible();
     expect(within(summary).getByRole("button", { name: /待处理问题/ })).toBeVisible();
 
     const poolTable = await screen.findByRole("table", { name: "服务池与实例" });

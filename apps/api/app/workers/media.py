@@ -260,10 +260,10 @@ async def _generate_thumbnail(item_id: str) -> None:
             raise
 
 
-async def _generate_video_metadata(item_id: str, *, delegation=None) -> None:
+async def _generate_video_metadata(item_id: str, *, delegation=None) -> str | None:
     from app.workers.media_derivatives import run_legacy
 
-    await run_legacy("metadata", item_id, delegation=delegation)
+    return await run_legacy("metadata", item_id, delegation=delegation)
 
 
 async def _backfill_media(
@@ -345,15 +345,19 @@ async def _backfill_media(
                 ) from None
             raise
 
+    first_error = None
     for item_id, file_type in items:
         if file_type == "image":
             await _generate_thumbnail(item_id)
         elif file_type == "video":
-            await _generate_video_metadata(
+            error = await _generate_video_metadata(
                 item_id, delegation=(video_delegations or {}).get(item_id)
             )
+            first_error = first_error or error
         if on_item_processed is not None:
             await on_item_processed()
+    if first_error:
+        raise RuntimeError(first_error)
 
 
 MEDIA_BACKFILL_LEASE_SECONDS = 300
@@ -369,6 +373,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
 
     from app.services import jobs_lifecycle_data as async_job_svc
     from app.services import storage_access
+    from app.services.async_job_notify import notify_job_terminal
 
     engine = create_async_engine(settings.database_url, echo=False)
     SessionLocal = async_sessionmaker(
@@ -404,6 +409,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
                     await async_job_svc.mark_failed(
                         db, job_id, error="invalid media backfill payload"
                     )
+                    await notify_job_terminal(db, job_id=job_id)
                     await db.commit()
                 return
             now_dt = datetime.now(timezone.utc)
@@ -455,6 +461,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
                         job_id,
                         error=(str(exc) or type(exc).__name__)[:4000],
                     )
+                    await notify_job_terminal(db, job_id=job_id)
                     await db.commit()
             except BaseException as settlement_error:
                 raise builtins.BaseExceptionGroup(
@@ -468,6 +475,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
                 job_id,
                 result={"dataset_id": dataset_id, "purpose": purpose},
             )
+            await notify_job_terminal(db, job_id=job_id)
             await db.commit()
     finally:
         failure = sys.exception()

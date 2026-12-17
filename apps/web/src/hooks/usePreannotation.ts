@@ -84,6 +84,7 @@ export interface PipelineStagePayload {
   source?: PipelineSource;
   model_id?: string;
   task?: string;
+  prompt_type?: "text" | null;
   model_variants?: Record<string, string>;
   params?: Record<string, unknown>;
   class_filter?: number[];

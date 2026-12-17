@@ -57,6 +57,7 @@ from app.modules.notifications.channel_store_postgres import (
 )
 from app.modules.notifications.delivery_read import (
     GLOBAL_ASYNC_JOB_KINDS,
+    KNOWN_ASYNC_JOB_KINDS,
     PRIVATE_MIGRATION_JOB_KINDS,
     NotificationDeliveryReadPolicy,
     Pair,
@@ -81,6 +82,10 @@ _INBOX_CURSOR_ORDER = (CursorSortField("created_at", "desc"),)
 _VALID_ACTOR_ROLES = ("super_admin", "project_admin", "employee", "viewer")
 _VALID_MEMBER_ROLES = ("annotator", "reviewer", "viewer")
 _JOB_TARGET_TYPES = ("export", "async_job")
+_UUID_REGEX = (
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 
 _NOTIFICATION_DELIVERY_OUTBOX = table(
     "notification_delivery_outbox",
@@ -117,10 +122,38 @@ def _job_scope_project_id_expr():
     return func.coalesce(AsyncJob.project_id, AsyncJob.retained_project_id)
 
 
-def _is_migration_inventory_expr():
-    effective_kind = func.coalesce(
-        AsyncJob.kind, Notification.payload.op("->>")("kind")
+def _payload_project_id_expr():
+    raw_project_id = Notification.payload.op("->>")("project_id")
+    return case(
+        (
+            and_(
+                raw_project_id.is_not(None),
+                raw_project_id.op("~")(_UUID_REGEX),
+            ),
+            cast(raw_project_id, PG_UUID(as_uuid=True)),
+        ),
+        else_=None,
     )
+
+
+def _effective_job_project_id_expr():
+    return case(
+        (AsyncJob.id.is_not(None), _job_scope_project_id_expr()),
+        else_=_payload_project_id_expr(),
+    )
+
+
+def _effective_async_job_kind_expr():
+    payload_kind = Notification.payload.op("->>")("kind")
+    return case(
+        (AsyncJob.id.is_not(None), AsyncJob.kind),
+        (payload_kind.in_(KNOWN_ASYNC_JOB_KINDS), payload_kind),
+        else_=None,
+    )
+
+
+def _is_migration_inventory_expr():
+    effective_kind = _effective_async_job_kind_expr()
     return and_(
         Notification.target_type == "async_job",
         effective_kind.is_not(None),
@@ -130,17 +163,31 @@ def _is_migration_inventory_expr():
 
 def _known_job_scope_expr():
     job_scope_project_id = _job_scope_project_id_expr()
+    effective_job_project_id = _effective_job_project_id_expr()
+    effective_kind = _effective_async_job_kind_expr()
     return or_(
         Notification.target_type.notin_(_JOB_TARGET_TYPES),
-        _is_migration_inventory_expr(),
         and_(
-            AsyncJob.id.is_not(None),
+            Notification.target_type == "export",
             or_(
-                job_scope_project_id.is_not(None),
                 and_(
-                    Notification.target_type == "async_job",
-                    AsyncJob.kind.in_(GLOBAL_ASYNC_JOB_KINDS),
+                    AsyncJob.id.is_not(None),
+                    AsyncJob.kind == "export",
+                    job_scope_project_id.is_not(None),
                 ),
+                and_(
+                    AsyncJob.id.is_(None),
+                    _payload_project_id_expr().is_not(None),
+                ),
+            ),
+        ),
+        and_(
+            Notification.target_type == "async_job",
+            effective_kind.is_not(None),
+            or_(
+                effective_kind.in_(PRIVATE_MIGRATION_JOB_KINDS),
+                effective_job_project_id.is_not(None),
+                effective_kind.in_(GLOBAL_ASYNC_JOB_KINDS),
             ),
         ),
     )
@@ -806,7 +853,8 @@ class NotificationService:
         *,
         include_migration_inventory: bool,
     ) -> list[Any]:
-        job_scope_project_id = _job_scope_project_id_expr()
+        effective_job_project_id = _effective_job_project_id_expr()
+        effective_kind = _effective_async_job_kind_expr()
         is_migration_inventory = _is_migration_inventory_expr()
         conditions: list[Any] = [
             Notification.user_id == actor_id,
@@ -823,9 +871,9 @@ class NotificationService:
         if actor_role == "super_admin":
             conditions.append(
                 or_(
-                    job_scope_project_id.is_(None),
+                    effective_job_project_id.is_(None),
                     exists(
-                        select(literal(1)).where(Project.id == job_scope_project_id)
+                        select(literal(1)).where(Project.id == effective_job_project_id)
                     ),
                 )
             )
@@ -834,7 +882,7 @@ class NotificationService:
         effective_project_text = case(
             (
                 Notification.target_type.in_(_JOB_TARGET_TYPES),
-                cast(job_scope_project_id, String),
+                cast(effective_job_project_id, String),
             ),
             else_=Notification.payload.op("->>")("project_id"),
         )
@@ -842,7 +890,11 @@ class NotificationService:
             Notification.target_type == "export",
             and_(
                 Notification.target_type == "async_job",
-                or_(job_scope_project_id.is_not(None), AsyncJob.id.is_(None)),
+                or_(
+                    effective_job_project_id.is_not(None),
+                    effective_kind.is_(None),
+                    effective_kind.notin_(GLOBAL_ASYNC_JOB_KINDS),
+                ),
             ),
             and_(
                 Notification.target_type.notin_(_JOB_TARGET_TYPES),
@@ -851,7 +903,10 @@ class NotificationService:
         )
         requires_export = or_(
             Notification.target_type == "export",
-            and_(Notification.target_type == "async_job", AsyncJob.kind == "export"),
+            and_(
+                Notification.target_type == "async_job",
+                effective_kind == "export",
+            ),
         )
 
         member_queries = []

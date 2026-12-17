@@ -239,6 +239,7 @@ async def create_worker_runtime(config: MediaWorkerConfig) -> WorkerRuntime:
             video_storage,
             worker_id=media_executor.worker_id,
         )
+        resources.push_async_callback(video_executor.close)
         tracked_media_executor = ClaimTrackedExecutor(
             media_executor, media_claim_database
         )
@@ -255,6 +256,7 @@ async def create_worker_runtime(config: MediaWorkerConfig) -> WorkerRuntime:
             video_storage,
             worker_id=media_executor.worker_id,
         )
+        resources.push_async_callback(tracker_video_executor.close)
         tracked_tracker_executor = ClaimTrackedExecutor(
             tracker_video_executor, tracker_claim_database
         )

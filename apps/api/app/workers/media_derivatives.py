@@ -65,25 +65,37 @@ def _samples(path, start_frame):
 
 
 def _metadata(output, input_path, fds, directory):
+    from app.services.media_process import is_imkh_video
     from app.workers import media
 
     info = media.probe_video_file(input_path, pass_fds=fds)
+    recorder = is_imkh_video(fds[0])
+    if recorder:
+        info["container"] = "imkh"
     frames = []
     try:
         frames = media.probe_video_frame_timetable(input_path, pass_fds=fds)
+        if recorder and frames:
+            origin = frames[0]["pts_ms"]
+            for frame in frames:
+                frame["pts_ms"] -= origin
         info["frame_timetable_frame_count"] = len(frames)
     except Exception as exc:
         _known_decoder_failure(exc)
         info["frame_timetable_error"] = "frame_timetable_failed"
     paths = []
     owner = physical.resolve(output)
-    if info.get("codec") and info["codec"] not in media.BROWSER_PLAYABLE_VIDEO_CODECS:
+    if recorder or (
+        info.get("codec") and info["codec"] not in media.BROWSER_PLAYABLE_VIDEO_CODECS
+    ):
         playback = directory / "playback.mp4"
         try:
             media.transcode_video_for_browser(input_path, playback, pass_fds=fds)
         except Exception as exc:
             _known_decoder_failure(exc)
             playback.unlink(missing_ok=True)
+            if recorder:
+                raise
             info["playback_error"] = "playback_transcode_failed"
         else:
             info["playback_path"] = owner.key("playback.mp4")
@@ -120,6 +132,8 @@ def _chunk(output, metadata, input_path, fds, directory):
     codec = media._normalize_video_codec(info.codec)
     keyframe = start["is_keyframe"] if start else None
     reason = media._transcode_fallback_reason(codec, keyframe, start is not None)
+    if metadata.result["video"].get("container") == "imkh":
+        reason = "unsupported_container"
     diagnostics = {
         "source_codec": codec,
         "output_codec": None,
@@ -270,6 +284,10 @@ class Claimed:
 
 
 def error_code(exc):
+    if isinstance(exc, ValueError) and exc.args == (
+        "video_decoder_format_unsupported",
+    ):
+        return "video_decoder_format_unsupported"
     code = getattr(exc, "code", None)
     if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,127}", code):
         code = "video_derivative_generation_failed"
@@ -352,12 +370,13 @@ async def fail_with_retry(factory, identifier, token, code):
             await asyncio.sleep(0.05 * attempt)
 
 
-async def run_outputs(identifiers, *, propagate_failure=False):
-    """Reuse one full capture for a batch with the same frozen input/authority."""
+async def run_outputs(identifiers, *, propagate_failure=False) -> str | None:
+    """Reuse each frozen input and report the first settled failure to batch callers."""
     engine = create_async_engine(settings.database_url, echo=False)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     groups = {}
     failure = None
+    first_error = None
     try:
         from app.services import fixture_media_execution
 
@@ -396,6 +415,7 @@ async def run_outputs(identifiers, *, propagate_failure=False):
                     ) from None
                 if propagate_failure:
                     raise
+                first_error = first_error or error_code(exc)
                 continue
             if claimed is None:
                 continue
@@ -529,6 +549,8 @@ async def run_outputs(identifiers, *, propagate_failure=False):
                 log.warning("video derivative generation refused: code=%s", code)
                 if propagate_failure or not isinstance(exc, Exception):
                     raise
+                first_error = first_error or code
+        return first_error
     except BaseException as exc:
         failure = exc
         raise
@@ -555,13 +577,13 @@ async def run_legacy(
     width=512,
     fmt="webp",
     chunk_ids=None,
-):
+) -> str | None:
     """Compatibility task entry, requiring a pinned, explicit producer receipt."""
     if not isinstance(delegation, dict):
         log.warning(
             "video derivative legacy task refused: code=video_derivative_authority_unrecorded"
         )
-        return
+        return "video_derivative_authority_unrecorded"
     engine = create_async_engine(settings.database_url, echo=False)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     queued = []
@@ -614,7 +636,7 @@ async def run_legacy(
                     if needed:
                         queued.append(output.id)
             await db.commit()
-        await run_outputs(queued)
+        return await run_outputs(queued)
     finally:
         failure = sys.exception()
         try:

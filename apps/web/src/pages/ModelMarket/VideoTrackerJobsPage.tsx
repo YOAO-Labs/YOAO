@@ -22,6 +22,14 @@ import { projectsApi } from "@/api/projects";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import {
+  QUEUE_FILTER_PANEL_CLASS,
+  QUEUE_SEARCH_WIDTH,
+  QueueRefreshButton,
+  QueueStateSurface,
+  QueueToolbar,
+  queueTableSurfaceClass,
+} from "@/pages/AIPreAnnotate/components/PreannotateQueuePrimitives";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { useAuthStore } from "@/stores/authStore";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -71,14 +79,22 @@ const EMPTY_COUNTS: VideoTrackerJobCounts = {
   discarded: 0,
 };
 
-export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
+export function VideoTrackerJobsPanel({
+  projectId,
+  lockProject = false,
+}: {
+  projectId?: string;
+  lockProject?: boolean;
+}) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const token = useAuthStore((state) => state.token);
   const authOwnerKey = `${userId ?? "anonymous"}:${token ?? "none"}`;
-  const selectedProjectId = searchParams.get("project_id") ?? projectId ?? "";
+  const selectedProjectId = lockProject
+    ? (projectId ?? "")
+    : (searchParams.get("project_id") ?? projectId ?? "");
   const rawStatus = searchParams.get("video_status");
   const statusFilter = STATUS_ORDER.includes(rawStatus as VideoTrackerJobStatus)
     ? (rawStatus as VideoTrackerJobStatus)
@@ -141,6 +157,7 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
   const projectsQ = useQuery({
     queryKey: ["projects", "video-tracker-job-filter", authOwnerKey],
     queryFn: ({ signal }) => projectsApi.list({ data_type: ["video"] }, { signal }),
+    enabled: !lockProject,
     staleTime: 1000 * 60,
   });
 
@@ -194,7 +211,22 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
     () => STATUS_ORDER.map((status) => ({ value: status, label: STATUS_LABEL[status] })),
     [],
   );
-  const activeFilterCount = Number(Boolean(selectedProjectId)) + Number(Boolean(statusFilter));
+  const activeFilterCount =
+    Number(Boolean(!lockProject && selectedProjectId)) + Number(Boolean(statusFilter));
+  const hasAnyFilter = Boolean(
+    (!lockProject && selectedProjectId) || statusFilter || modelKey || modelDraft.trim(),
+  );
+  const clearVideoFilters = () => {
+    setModelDraft("");
+    updateVideoUrl(
+      {
+        project_id: lockProject ? undefined : "",
+        video_status: "",
+        video_model_key: "",
+      },
+      { replace: false, resetPagination: true },
+    );
+  };
   const updateVideoUrl = (
     patch: {
       project_id?: string;
@@ -226,59 +258,58 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
   };
 
   return (
-    <section aria-label="视频任务历史" className={listStyles.pane}>
-      <div className="shrink-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <div>
-            <div className="text-sm font-semibold">视频追踪任务 ({total})</div>
-            <div className="mt-1 text-xs text-muted-foreground">
-              追踪计算与候选审阅状态来自同一任务记录
+    <section
+      aria-label="视频任务历史"
+      className={lockProject ? "flex flex-col gap-3" : `${listStyles.pane} gap-3`}
+    >
+      <QueueToolbar
+        title="视频追踪任务"
+        countText={`共 ${total} 条`}
+        meta={
+          total > 0 ? (
+            <div className="inline-flex flex-wrap items-center gap-1.5" aria-label="关键状态计数">
+              {FEATURED_STATUSES.map((status) => (
+                <Badge key={status} variant={statusVariant(status)}>
+                  {STATUS_LABEL[status]} {counts[status]}
+                </Badge>
+              ))}
             </div>
-          </div>
-          <div className="inline-flex flex-wrap items-center gap-2" aria-label="关键状态计数">
-            {FEATURED_STATUSES.map((status) => (
-              <Badge key={status} variant={statusVariant(status)}>
-                {STATUS_LABEL[status]} {counts[status]}
-              </Badge>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-2 py-3">
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          ) : undefined
+        }
+        controls={
+          <>
             <SearchInput
+              type="search"
               ariaLabel="筛选追踪模型"
               value={modelDraft}
               onChange={(value) => {
                 syncingModelDraft.current = false;
                 setModelDraft(value);
               }}
-              placeholder="按 model_key 精确过滤..."
-              width={230}
+              placeholder="例如 sam2-video…"
+              width={QUEUE_SEARCH_WIDTH}
             />
             <FilterPanel
               open={filterOpen}
               onOpenChange={setFilterOpen}
               trigger={<FilterTrigger count={activeFilterCount} />}
               title="筛选视频追踪任务"
-              className="w-80"
+              className={QUEUE_FILTER_PANEL_CLASS}
               footer={
-                selectedProjectId || statusFilter || modelKey ? (
+                activeFilterCount > 0 ? (
                   <div className="flex justify-end">
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => {
-                        setModelDraft("");
+                      onClick={() =>
                         updateVideoUrl(
                           {
-                            project_id: "",
+                            project_id: lockProject ? undefined : "",
                             video_status: "",
-                            video_model_key: "",
                           },
                           { replace: false, resetPagination: true },
-                        );
-                      }}
+                        )
+                      }
                     >
                       清除筛选
                     </Button>
@@ -287,20 +318,22 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
               }
             >
               <div className="space-y-3">
-                <FilterCombobox
-                  label="筛选视频项目"
-                  placeholder="全部视频项目"
-                  options={projectFilterOptions}
-                  value={selectedProjectId || null}
-                  emptyValue=""
-                  onValueChange={(next) =>
-                    updateVideoUrl(
-                      { project_id: next ?? "" },
-                      { replace: false, resetPagination: true },
-                    )
-                  }
-                  className="w-full"
-                />
+                {!lockProject && (
+                  <FilterCombobox
+                    label="筛选视频项目"
+                    placeholder="全部视频项目"
+                    options={projectFilterOptions}
+                    value={selectedProjectId || null}
+                    emptyValue=""
+                    onValueChange={(next) =>
+                      updateVideoUrl(
+                        { project_id: next ?? "" },
+                        { replace: false, resetPagination: true },
+                      )
+                    }
+                    className="w-full"
+                  />
+                )}
                 <FilterCombobox
                   label="筛选视频任务状态"
                   placeholder="全部状态"
@@ -317,68 +350,87 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
                 />
               </div>
             </FilterPanel>
-          </div>
-          {(selectedProjectId || statusFilter || modelKey) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {selectedProjectId && (
-                <ActiveFilterChip
-                  label="视频项目"
-                  value={
-                    projectFilterOptions.find((opt) => opt.value === selectedProjectId)?.label ??
-                    selectedProjectId
-                  }
-                  onClick={() => setFilterOpen(true)}
-                  onRemove={() =>
-                    updateVideoUrl({ project_id: "" }, { replace: false, resetPagination: true })
-                  }
-                />
-              )}
-              {statusFilter && (
-                <ActiveFilterChip
-                  label="状态"
-                  value={STATUS_LABEL[statusFilter]}
-                  onClick={() => setFilterOpen(true)}
-                  onRemove={() =>
-                    updateVideoUrl({ video_status: "" }, { replace: false, resetPagination: true })
-                  }
-                />
-              )}
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => {
-                  setModelDraft("");
-                  updateVideoUrl(
-                    {
-                      project_id: "",
-                      video_status: "",
-                      video_model_key: "",
-                    },
-                    { replace: false, resetPagination: true },
-                  );
-                }}
-              >
-                清除筛选
-              </Button>
-            </div>
+            <QueueRefreshButton
+              ariaLabel="刷新视频追踪任务"
+              isFetching={jobsQ.isFetching}
+              onClick={() => void jobsQ.refetch()}
+            />
+          </>
+        }
+      />
+
+      {activeFilterCount > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!lockProject && selectedProjectId && (
+            <ActiveFilterChip
+              label="视频项目"
+              value={
+                projectFilterOptions.find((opt) => opt.value === selectedProjectId)?.label ??
+                selectedProjectId
+              }
+              onClick={() => setFilterOpen(true)}
+              onRemove={() =>
+                updateVideoUrl({ project_id: "" }, { replace: false, resetPagination: true })
+              }
+            />
+          )}
+          {statusFilter && (
+            <ActiveFilterChip
+              label="状态"
+              value={STATUS_LABEL[statusFilter]}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() =>
+                updateVideoUrl({ video_status: "" }, { replace: false, resetPagination: true })
+              }
+            />
           )}
         </div>
-      </div>
+      )}
 
       {jobsQ.isLoading ? (
-        <div className="p-4 text-center text-xs text-muted-foreground">加载中…</div>
+        <QueueStateSurface state={{ kind: "loading", message: "正在加载视频追踪任务…" }} />
       ) : jobsQ.isError ? (
-        <div className="p-4 text-center text-xs text-status-danger">
-          视频追踪任务加载失败，请稍后重试。
-        </div>
+        <QueueStateSurface
+          state={{
+            kind: "error",
+            title: "视频追踪任务加载失败",
+            description: "请检查网络连接，或点击重新加载获取最新追踪状态。",
+            onRetry: () => void jobsQ.refetch(),
+            isRetrying: jobsQ.isFetching,
+          }}
+        />
       ) : items.length === 0 ? (
-        <EmptyState />
+        hasAnyFilter ? (
+          <QueueStateSurface
+            state={{
+              kind: "empty",
+              title: "当前筛选条件下没有匹配的视频追踪任务",
+              description: "可调整模型标识、视频项目或追踪审阅状态筛选条件后重试。",
+              action: (
+                <Button type="button" size="sm" variant="default" onClick={clearVideoFilters}>
+                  清除筛选
+                </Button>
+              ),
+            }}
+          />
+        ) : (
+          <QueueStateSurface
+            state={{
+              kind: "empty",
+              icon: "sparkles",
+              title: "暂无视频追踪任务",
+              description: "去视频工作台发起追踪，任务与候选审阅状态会出现在这里。",
+            }}
+          />
+        )
       ) : (
-        <div className={`${listStyles.surface} flex min-h-0 flex-1 flex-col`}>
+        <div
+          className={queueTableSurfaceClass({ fillHeight: !lockProject, itemCount: items.length })}
+        >
           <VirtualTableViewport
             items={items}
             getItemKey={(job) => job.id}
-            columnCount={7}
+            columnCount={lockProject ? 6 : 7}
             estimateSize={52}
             tableClassName={listStyles.table}
             scrollElementRef={scrollRef}
@@ -386,19 +438,20 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
             onVisibleRangeChange={handleVisibleRange}
             header={
               <tr>
-                <th>项目</th>
+                {!lockProject && <th>项目</th>}
                 <th>状态</th>
                 <th>模型</th>
                 <th>帧范围</th>
                 <th>方向</th>
-                <th>开始</th>
-                <th>操作</th>
+                <th className="text-end">开始</th>
+                <th className="text-end">操作</th>
               </tr>
             }
             renderRow={(job) => (
               <JobRow
                 key={job.id}
                 job={job}
+                showProjectColumn={!lockProject}
                 onOpenWorkbench={() =>
                   navigate(
                     buildWorkbenchUrl(job.project_id, {
@@ -431,46 +484,71 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
 
 function JobRow({
   job,
+  showProjectColumn,
   onOpenWorkbench,
 }: {
   job: VideoTrackerJobListItem;
+  showProjectColumn: boolean;
   onOpenWorkbench: () => void;
 }) {
   return (
     <tr>
-      <td>
-        <div>
-          {job.project_name ?? "(已删除)"}
-          {job.project_display_id && (
-            <span className="ml-1.5 text-muted-foreground">({job.project_display_id})</span>
+      {showProjectColumn && (
+        <td className="whitespace-nowrap">
+          <div>
+            <span className="font-medium text-foreground">{job.project_name ?? "(已删除)"}</span>
+            {job.project_display_id && (
+              <span className="ml-1.5 font-mono text-xs text-muted-foreground">
+                ({job.project_display_id})
+              </span>
+            )}
+          </div>
+          {job.status === "failed" && job.error_message && (
+            <div className="mt-1 break-words text-xs text-status-danger">
+              <CopyableError message={job.error_message} />
+            </div>
           )}
-        </div>
-        {job.status === "failed" && job.error_message && (
-          <div className="mt-1 break-words text-xs text-status-danger">
-            <CopyableError message={job.error_message} />
+        </td>
+      )}
+      <td className="whitespace-nowrap">
+        <StatusBadge status={job.status} />
+        {!showProjectColumn && job.status === "failed" && job.error_message && (
+          <div className="mt-1 max-w-72 break-words text-xs text-status-danger">
+            <CopyableError message={job.error_message} truncate />
           </div>
         )}
       </td>
-      <td>
-        <StatusBadge status={job.status} />
+      <td className="text-xs">
+        {job.model_key ? (
+          <span className="font-medium text-foreground">{job.model_key}</span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
       </td>
-      <td className="text-muted-foreground">{job.model_key || "—"}</td>
-      <td className="tabular-nums">
+      <td className="whitespace-nowrap text-xs text-foreground tabular-nums">
         {job.from_frame != null && job.to_frame != null
           ? `F${job.from_frame} → F${job.to_frame}`
           : "—"}
       </td>
-      <td className="text-muted-foreground">{directionLabel(job.direction)}</td>
-      <td className="text-muted-foreground">{formatRelative(job.started_at)}</td>
-      <td>
-        <Button
-          size="xs"
-          variant={job.status === "pending_review" ? "default" : "ghost"}
-          disabled={!job.task_id}
-          onClick={onOpenWorkbench}
-        >
-          返回视频工作台 <Icon name="arrowRight" size={11} />
-        </Button>
+      <td className="whitespace-nowrap text-xs text-muted-foreground">
+        {directionLabel(job.direction)}
+      </td>
+      <td className={`${listStyles.numericCell} text-xs text-muted-foreground`}>
+        {formatRelative(job.started_at)}
+      </td>
+      <td className="whitespace-nowrap text-end">
+        <div className="inline-flex items-center justify-end gap-1">
+          <Button
+            type="button"
+            size="xs"
+            variant={job.status === "pending_review" ? "default" : "ghost"}
+            disabled={!job.task_id}
+            onClick={onOpenWorkbench}
+          >
+            返回视频工作台
+            <Icon name="arrowRight" size={12} className="rtl:-scale-x-100" />
+          </Button>
+        </div>
       </td>
     </tr>
   );
@@ -489,16 +567,6 @@ function StatusBadge({ status }: { status: VideoTrackerJobStatus }) {
     <Badge variant={statusVariant(status)} dot={status === "running"}>
       {STATUS_LABEL[status]}
     </Badge>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div className="flex flex-col items-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
-      <Icon name="sparkles" size={28} />
-      <div className="text-xs text-muted-foreground">暂无视频追踪任务</div>
-      <div className="text-xs">去视频工作台发起追踪，任务与候选审阅状态会出现在这里。</div>
-    </div>
   );
 }
 

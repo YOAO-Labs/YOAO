@@ -1,5 +1,7 @@
 import { useId, useMemo } from "react";
 
+import { NativeSelect } from "@/components/ui/NativeSelect";
+
 export interface JsonSchemaField {
   type?: "number" | "integer" | "boolean" | "string";
   title?: string;
@@ -196,7 +198,7 @@ interface SchemaFieldProps {
 }
 
 const CONTROL_CLASS =
-  "h-(--sc-ctrl-h-sm) appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs leading-none px-(--sc-ctrl-px-sm) workbench:min-w-0 workbench:text-sm";
+  "h-(--sc-ctrl-h-sm) appearance-none border border-input rounded-[var(--radius-sm)] bg-card text-foreground text-sm leading-none px-(--sc-ctrl-px-sm) workbench:min-w-0 workbench:text-sm";
 const LABEL_CLASS =
   "text-xs font-medium text-foreground workbench:font-normal workbench:text-muted-foreground workbench:text-sm";
 
@@ -256,8 +258,10 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
         <label htmlFor={inputId} className={LABEL_CLASS}>
           {title}
         </label>
-        <select
+        <NativeSelect
           id={inputId}
+          size="sm"
+          wrapperClassName="w-full"
           value={stringValue}
           disabled={ro}
           required={required}
@@ -270,7 +274,7 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
             }
             onChange(isInt ? Number(raw) : raw);
           }}
-          className={CONTROL_CLASS}
+          className="rounded-[var(--radius-sm)] workbench:text-sm"
         >
           {stringValue === "" && <option value="" disabled hidden />}
           {field.enum.map((opt) => (
@@ -278,7 +282,7 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
               {String(opt)}
             </option>
           ))}
-        </select>
+        </NativeSelect>
         {desc}
       </div>
     );
@@ -315,7 +319,7 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
             onChange={(e) =>
               onChange(isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value))
             }
-            className="w-full"
+            className="min-h-6 w-full"
           />
         )}
         {(!hasRange || v === undefined) && (

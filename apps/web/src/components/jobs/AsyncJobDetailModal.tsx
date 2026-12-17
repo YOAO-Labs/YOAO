@@ -142,6 +142,24 @@ export function AsyncJobDetailModal({
   const roundAttemptId =
     job?.kind === "active_learning_round" ? jobString(job.payload, "attempt_id") : null;
   const summary = job ? jobResultSummary(job) : null;
+  const promptText = job ? jobString(job.payload, "prompt") : null;
+  const modelText = job
+    ? (jobString(job.payload, "model_label") ??
+      jobString(job.payload, "model_id") ??
+      jobString(job.payload, "output_mode"))
+    : null;
+  const stageCount =
+    job && Array.isArray(job.payload.pipeline_stages) ? job.payload.pipeline_stages.length : 0;
+  const scopeTargetText = job
+    ? (jobString(job.payload, "batch_display_id") ??
+      jobString(job.payload, "task_display_id") ??
+      jobString(job.payload, "file_name"))
+    : null;
+  const scopeRawId = job
+    ? (jobString(job.payload, "batch_id") ??
+      jobString(job.payload, "task_id") ??
+      jobString(job.payload, "failed_prediction_id"))
+    : null;
   const fileErrors = Array.isArray(job?.result.errors)
     ? job.result.errors.filter(
         (item): item is Record<string, unknown> => !!item && typeof item === "object",
@@ -285,6 +303,38 @@ export function AsyncJobDetailModal({
           </div>
           <StorageJobProgress job={job} />
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
+            {(scopeTargetText || scopeRawId) && (
+              <>
+                <dt className="text-muted-foreground">目标范围</dt>
+                <dd className="m-0 break-all">
+                  {scopeTargetText && <span className="mr-1.5 font-medium">{scopeTargetText}</span>}
+                  {scopeRawId && scopeRawId !== scopeTargetText && (
+                    <span className="font-mono text-muted-foreground">{scopeRawId}</span>
+                  )}
+                </dd>
+              </>
+            )}
+            {modelText && (
+              <>
+                <dt className="text-muted-foreground">模型与配置</dt>
+                <dd className="m-0">
+                  <span>{modelText}</span>
+                  {stageCount > 1 && (
+                    <span className="ml-1.5 text-muted-foreground">
+                      （{stageCount} 阶段流水线）
+                    </span>
+                  )}
+                </dd>
+              </>
+            )}
+            {promptText && (
+              <>
+                <dt className="text-muted-foreground">完整提示词</dt>
+                <dd className="m-0 whitespace-pre-wrap break-words text-foreground">
+                  {promptText}
+                </dd>
+              </>
+            )}
             {jobNumber(job.result, "total_cost") !== null && (
               <>
                 <dt className="text-muted-foreground">成本</dt>

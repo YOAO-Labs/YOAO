@@ -530,12 +530,24 @@ def _process_metadata(
     metadata: dict[str, Any] = {}
     probe_error: str | None = None
 
+    is_imkh = False
+    if source_path.is_file():
+        with source_path.open("rb") as source_file:
+            header = source_file.read(84)
+        is_imkh = (
+            len(header) >= 84
+            and header[:4] == b"IMKH"
+            and header[80:84] == b"\x00\x00\x01\xba"
+        )
+
     try:
         metadata = (
             probe_client.probe_video_file(source_path)
             if probe_client is not None
             else probe_video_file(source_path)
         )
+        if is_imkh:
+            metadata = {**metadata, "container": "imkh"}
         patch.update(metadata)
         clear_errors.append("probe_error")
     except Exception as exc:
@@ -552,9 +564,14 @@ def _process_metadata(
                     if probe_client is not None
                     else probe_video_frame_timetable(source_path)
                 )
+                if is_imkh and rows:
+                    origin = rows[0]["pts_ms"]
+                    rows = [{**row, "pts_ms": row["pts_ms"] - origin} for row in rows]
                 timetable_rows = tuple(FrameEntry.model_validate(row) for row in rows)
                 timetable_total = len(rows)
                 patch["frame_timetable_frame_count"] = timetable_total
+                if timetable_total > 0:
+                    patch["frame_count"] = timetable_total
                 clear_errors.append("frame_timetable_error")
             except Exception as exc:
                 patch["frame_timetable_error"] = _video_error(

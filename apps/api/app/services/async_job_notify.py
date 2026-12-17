@@ -47,6 +47,10 @@ TERMINAL_NOTIFY_KINDS = {
     "point_cloud_cross_frame",
     "scene_cross_frame",
     "point_cloud_quality",
+    "create_tasks",
+    "media_backfill",
+    "training_preview",
+    "video_track_quality",
 }
 
 _STATUS_TO_TYPE = {
@@ -86,6 +90,8 @@ _PAYLOAD_SUMMARY_KEYS = (
     "scene_name",
     "scope",
     "conflict_policy",
+    "purpose",
+    "preview_id",
 )
 
 _RESULT_SUMMARY_KEYS = (
@@ -131,6 +137,8 @@ _RESULT_SUMMARY_KEYS = (
     "locked_skipped_count",
     "keyframe_skipped_count",
     "sample_skipped_count",
+    "created_tasks",
+    "preview_id",
 )
 
 

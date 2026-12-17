@@ -225,6 +225,7 @@ class DatasetImageBackfillResponse(BaseModel):
     purpose: Literal["dimensions", "thumbnail"]
     status: Literal["pending", "running", "ready", "failed", "canceled"]
     accepted_before: datetime
+    error_code: str | None = None
 
 
 class SniffAxisConventionCandidate(BaseModel):

@@ -9,7 +9,7 @@ from yoao_media_video_inputs import digests as d, execution as c
 from video_input_fixtures import manifest, member, record
 
 
-def vector():
+def vector(target_fps=None):
     ready = member("ready")
     ready = ready.model_copy(
         update={
@@ -41,12 +41,23 @@ def vector():
             "prepared_count": 2,
         }
     )
+    if target_fps is not None:
+        selection = header.selection.model_copy(
+            update={
+                "target_fps": target_fps,
+                "sampling": header.selection.sampling.model_copy(update={"step": 1}),
+            }
+        )
+        header = header.model_copy(update={"selection": selection})
+        ready = ready.model_copy(update={"sampling_step": ready.input.sampling.step})
+        failed = failed.model_copy(update={"sampling_step": 1})
     captures = tuple(
         c.CapturedVideoMember(
             ordinal=m.ordinal,
             task=m.task,
             source=m.source,
             error=m.error if m.state == "failed" else None,
+            sampling_step=m.sampling_step,
         )
         for m in (ready, failed)
     )
@@ -71,13 +82,18 @@ def vector():
     }
 
 
-def test_independent_node_reproduces_utf8_null_failed_and_ready_manifest_hashes():
-    case = vector()
-    assert case == json.loads(
-        (
-            Path(__file__).with_name("fixtures") / "video-input-manifest-vector.json"
-        ).read_text()
-    )
+@pytest.mark.parametrize("target_fps", [None, 5.25])
+def test_independent_node_reproduces_utf8_null_failed_and_ready_manifest_hashes(
+    target_fps,
+):
+    case = vector(target_fps)
+    if target_fps is None:
+        assert case == json.loads(
+            (
+                Path(__file__).with_name("fixtures")
+                / "video-input-manifest-vector.json"
+            ).read_text()
+        )
     result = subprocess.run(
         [
             "node",

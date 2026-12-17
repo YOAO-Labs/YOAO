@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { hasInput, INPUT_BBOX_PROMPT_ID, INPUT_CROP_ID } from "@/api/capabilityInputs";
 import { useCropRecognitionConfig, usePreannotateConfig } from "./usePreannotateConfig";
 import { CatalogModelSelect } from "./CatalogModelSelect";
 import { PreannotateConfigForm } from "./PreannotateConfigForm";
 import { ChipMultiSelect } from "./ChipMultiSelect";
 import type { PipelineStagePayload, PipelineStageStat } from "@/hooks/usePreannotation";
-import { classifyDownstream, type StageCaps } from "../utils/pipelineGraph";
+import { SOURCE_SID, classifyDownstream, type StageCaps } from "../utils/pipelineGraph";
 import styles from "./ProjectDetailPanel.module.css";
 
 const RUN_STATE_BADGE: Record<
@@ -41,6 +42,12 @@ interface Props {
   stat?: PipelineStageStat;
   runState?: "pending" | "running" | "done";
   hidden?: boolean;
+  initialSeed?: PipelineStagePayload | null;
+  parentSid?: string;
+  validParentOptions?: Array<{ sid: string; label: string }>;
+  onReparentStage?: (newParentSid: string) => void;
+  layoutMode?: "stack" | "three-col";
+  hideHeader?: boolean;
   onChange: (id: string, payload: PipelineStagePayload | null) => void;
   onCaps?: (id: string, caps: StageCaps | null) => void;
   onRemove: (id: string) => void;
@@ -60,20 +67,44 @@ export function StageCard({
   stat,
   runState = "pending",
   hidden = false,
+  initialSeed,
+  parentSid,
+  validParentOptions,
+  onReparentStage,
+  layoutMode = "stack",
+  hideHeader = false,
   onChange,
   onCaps,
   onRemove,
 }: Props) {
+  const padInputId = useId();
+  const padHintId = useId();
+  const prefixInputId = useId();
+  const prefixHintId = useId();
+  const parentSelectId = useId();
+  const parentHintId = useId();
+
   const [backendId, setBackendId] = useState<string | null>(() => {
+    if (initialSeed?.ml_backend_id) return initialSeed.ml_backend_id;
     const other = backends.find((b) => b.id !== sourceBackendId);
     return (other ?? backends[0])?.id ?? null;
   });
   const cfg = usePreannotateConfig({ projectId, backendId, inputMode: "crop" });
 
-  const [classFilter, setClassFilter] = useState<Set<string>>(new Set());
-  const [pad, setPad] = useState(0.05);
-  const [writeKeys, setWriteKeys] = useState<Set<string>>(new Set());
-  const [label, setLabel] = useState("");
+  const [classFilter, setClassFilter] = useState<Set<string>>(
+    () => new Set(initialSeed?.parent_class_filter ?? []),
+  );
+  const [pad, setPad] = useState(() => initialSeed?.roi?.pad ?? 0.05);
+  const [writeKeys, setWriteKeys] = useState<Set<string>>(
+    () => new Set(initialSeed?.write?.keys ?? []),
+  );
+  const [label, setLabel] = useState(() => initialSeed?.label ?? "");
+  const [geomWriteTarget, setGeomWriteTarget] = useState<"geometry" | "intermediate">(() =>
+    initialSeed?.write?.target === "intermediate" ? "intermediate" : "geometry",
+  );
+  const [onFailure, setOnFailure] = useState<"keep_parent" | "drop_box">(() =>
+    initialSeed?.on_failure === "drop_box" ? "drop_box" : "keep_parent",
+  );
 
   const backendAttrOptions = useMemo(() => {
     const models = cfg.capabilitiesQ.data?.models ?? [];
@@ -103,25 +134,32 @@ export function StageCard({
 
   const downstreamModels = useMemo(() => {
     const models = cfg.capabilitiesQ.data?.models ?? [];
-    return models.filter(
-      (m) =>
-        m.composition !== "composite" &&
-        !m.is_interactive &&
-        (m.task === "classify" ||
-          m.task === "detect" ||
-          (m.task === "ocr" && hasInput(m.supported_inputs, INPUT_CROP_ID)) ||
-          (m.task === "segment" && (m.supported_prompts ?? []).includes("bbox"))),
-    );
+    return models.filter((m) => {
+      if (m.composition === "composite" || m.is_interactive) return false;
+      const prompts = m.supported_prompts ?? [];
+      const requiresTextOnly = prompts.includes("text") && !prompts.includes("none");
+      return (
+        m.task === "classify" ||
+        (m.task === "detect" && !requiresTextOnly) ||
+        (m.task === "ocr" && hasInput(m.supported_inputs, INPUT_CROP_ID)) ||
+        (m.task === "segment" && prompts.includes("bbox"))
+      );
+    });
   }, [cfg.capabilitiesQ.data]);
 
-  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+  const [selectedModelId, setSelectedModelId] = useState<string | null>(
+    () => initialSeed?.model_id ?? null,
+  );
   useEffect(() => {
     setSelectedModelId((prev) => {
       if (prev && downstreamModels.some((m) => m.id === prev)) return prev;
+      if (initialSeed?.model_id && downstreamModels.some((m) => m.id === initialSeed.model_id)) {
+        return initialSeed.model_id;
+      }
       const classify = downstreamModels.find((m) => m.task === "classify");
       return classify?.id ?? downstreamModels[0]?.id ?? null;
     });
-  }, [backendId, downstreamModels]);
+  }, [backendId, downstreamModels, initialSeed?.model_id]);
   const selectedModel = cfg.selectedCatalogId
     ? (cfg.geometricModel ?? null)
     : (downstreamModels.find((m) => m.id === selectedModelId) ?? null);
@@ -132,9 +170,39 @@ export function StageCard({
   const cropConfig = useCropRecognitionConfig(
     projectId,
     cfg.backendId,
-    isOcrRecognize ? selectedModel : null,
+    !isGeometryDownstream ? selectedModel : null,
   );
-  const stageArgs = isOcrRecognize
+
+  const appliedSeedRef = useRef<string>("");
+  const seedKey = initialSeed ? JSON.stringify(initialSeed) : "";
+  useEffect(() => {
+    if (!initialSeed || !seedKey || appliedSeedRef.current === seedKey) return;
+    appliedSeedRef.current = seedKey;
+    if (initialSeed.ml_backend_id) setBackendId(initialSeed.ml_backend_id);
+    if (initialSeed.model_id === "project-release") {
+      cfg.applyStageSeed(initialSeed);
+    } else {
+      cfg.setCatalogModel("");
+      if (initialSeed.model_id) setSelectedModelId(initialSeed.model_id);
+    }
+    setClassFilter(new Set(initialSeed.parent_class_filter ?? []));
+    setPad(initialSeed.roi?.pad ?? 0.05);
+    setWriteKeys(new Set(initialSeed.write?.keys ?? []));
+    setLabel(initialSeed.label ?? "");
+    setGeomWriteTarget(initialSeed.write?.target === "intermediate" ? "intermediate" : "geometry");
+    setOnFailure(initialSeed.on_failure === "drop_box" ? "drop_box" : "keep_parent");
+    const mergedParams = {
+      ...(initialSeed.params ?? {}),
+      ...(initialSeed.model_variants ?? {}),
+    };
+    cfg.onParamsChange(mergedParams);
+    cropConfig.onParamsChange(mergedParams);
+    cfg.setSelectedClassIdx(new Set(initialSeed.class_filter ?? []));
+  }, [initialSeed, seedKey, cfg, cropConfig]);
+
+  const allowDropBox = !parentSid || parentSid === SOURCE_SID;
+  const effectiveOnFailure = allowDropBox ? onFailure : "keep_parent";
+  const stageArgs = !isGeometryDownstream
     ? cropConfig.buildArgs("skip_predicted")
     : cfg.configReady
       ? cfg.buildArgs("skip_predicted")
@@ -168,13 +236,14 @@ export function StageCard({
           ? { class_filter: [...cfg.selectedClassIdx].sort((a, b) => a - b) }
           : {}),
         parent_class_filter: classArr.length > 0 ? classArr : undefined,
+        ...(effectiveOnFailure === "drop_box" ? { on_failure: "drop_box" as const } : {}),
         ...(isCropDetectGeometry
           ? {
               roi: { mode: "crop" as const, pad },
               input: { mode: "crop" as const },
-              write: { target: "geometry" as const },
+              write: { target: geomWriteTarget },
             }
-          : { roi: { mode: "geometry" as const, pad }, write: { target: "geometry" as const } }),
+          : { roi: { mode: "geometry" as const, pad }, write: { target: geomWriteTarget } }),
       };
     }
     if (!stageArgs || (!selectedModel && stageArgs.task === "ocr")) return null;
@@ -189,10 +258,11 @@ export function StageCard({
       ml_backend_id: stageArgs.ml_backend_id,
       model_id: selectedModel?.id ?? stageArgs.model_id,
       task: selectedModel?.task ?? stageArgs.task,
-      model_variants: isOcrRecognize ? stageArgs.model_variants : downstreamVariants,
+      model_variants: !isGeometryDownstream ? stageArgs.model_variants : downstreamVariants,
       params: stageArgs.params,
       parent_class_filter: classArr.length > 0 ? classArr : undefined,
       roi: { mode: "crop", pad },
+      ...(effectiveOnFailure === "drop_box" ? { on_failure: "drop_box" as const } : {}),
       ...(labelTrim ? { label: labelTrim } : {}),
       write: {
         target: "attributes",
@@ -216,6 +286,8 @@ export function StageCard({
     pad,
     writeKeys,
     label,
+    geomWriteTarget,
+    effectiveOnFailure,
   ]);
 
   const onChangeRef = useRef(onChange);
@@ -285,31 +357,326 @@ export function StageCard({
   const targeted = stat?.targeted ?? 0;
   const okPct = targeted > 0 ? ((stat?.ok ?? 0) / targeted) * 100 : 0;
 
-  return (
-    <section className={cx(styles.stageCard, hidden && styles.stageHidden)}>
-      <div className={styles.stageCardHeader}>
-        <span className={styles.stageRole}>
-          <Icon name="brain" size={13} />
-          <Badge variant="accent">
-            {isCropDetectGeometry
-              ? "检测"
-              : isBoxSegGeometry
-                ? "分割"
-                : isOcrRecognize
-                  ? "识别"
-                  : "分类"}
-          </Badge>
-          <strong className={styles.sectionTitle}>阶段 {displayIndex}</strong>
-        </span>
-        <span className={styles.stageHeaderRight}>
-          <Badge variant={badge.variant} dot={badge.dot}>
-            {badge.label}
-          </Badge>
-          <Button size="sm" variant="ghost" onClick={() => onRemove(id)} title="移除该阶段">
-            <Icon name="trash" size={11} />
-          </Button>
+  const upstreamColumn = (
+    <div className="flex flex-col gap-3">
+      {layoutMode === "three-col" && (
+        <span className="text-xs font-medium text-muted-foreground">1. 上游承接与裁剪</span>
+      )}
+      {validParentOptions && validParentOptions.length > 1 && onReparentStage && parentSid && (
+        <div className={styles.field}>
+          <label className={styles.fieldLabel} htmlFor={parentSelectId}>
+            挂载父阶段
+          </label>
+          <select
+            id={parentSelectId}
+            aria-describedby={parentHintId}
+            className={styles.selectInput}
+            value={parentSid}
+            onChange={(e) => onReparentStage(e.target.value)}
+          >
+            {validParentOptions.map((opt) => (
+              <option key={opt.sid} value={opt.sid}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <span id={parentHintId} className={styles.mutedText}>
+            切换本阶段消费哪一上游几何阶段的检出框。
+          </span>
+        </div>
+      )}
+
+      <div className={styles.field}>
+        <ChipMultiSelect
+          label="父框类别筛选"
+          options={(parentClassOptions?.length ? parentClassOptions : projectClasses).map((c) => ({
+            value: c,
+            label: c,
+          }))}
+          selected={classFilter}
+          onChange={setClassFilter}
+          createPlaceholder="搜索或添加类名"
+        />
+        <span className={styles.mutedText}>
+          留空时处理父阶段产出的全部框；选择后仅对匹配类别执行。
         </span>
       </div>
+
+      {!isBoxSegGeometry && (
+        <div className={styles.field}>
+          <label className={styles.fieldLabel} htmlFor={padInputId}>
+            ROI 外扩比例
+          </label>
+          <input
+            id={padInputId}
+            aria-describedby={padHintId}
+            className={styles.textInput}
+            type="number"
+            min={0}
+            max={0.5}
+            step={0.01}
+            value={pad}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setPad(Math.min(0.5, Math.max(0, v)));
+            }}
+          />
+          <span id={padHintId} className={styles.mutedText}>
+            裁剪父框时向四周扩展的比例（0–0.5），适度留白有助于分类与文字识别。
+          </span>
+        </div>
+      )}
+    </div>
+  );
+
+  const modelColumn = (
+    <div className="flex flex-col gap-3">
+      {layoutMode === "three-col" && (
+        <span className="text-xs font-medium text-muted-foreground">2. 下游模型与参数</span>
+      )}
+      {backends.length > 1 && (
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>模型服务</span>
+          <select
+            value={backendId ?? ""}
+            onChange={(e) => {
+              cfg.setCatalogModel?.("");
+              setBackendId(e.target.value || null);
+            }}
+            className={styles.selectInput}
+          >
+            {backends.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      <CatalogModelSelect cfg={cfg} />
+      {!cfg.selectedCatalogId && downstreamModels.length > 1 && (
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>下游模型</span>
+          <select
+            className={styles.selectInput}
+            value={selectedModelId ?? ""}
+            onChange={(e) => setSelectedModelId(e.target.value || null)}
+          >
+            {downstreamModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.display_name || m.id}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {isCropDetectGeometry ? (
+        <span className={styles.mutedText}>
+          {selectedModel?.display_name || selectedModel?.id}
+          ：在父框裁剪图上检测子目标并回映原图坐标。
+        </span>
+      ) : isBoxSegGeometry ? (
+        <span className={styles.mutedText}>
+          {selectedModel?.display_name || selectedModel?.id}：以父框作为几何提示生成分割掩膜。
+        </span>
+      ) : isOcrRecognize ? (
+        <span className={styles.mutedText}>
+          {selectedModel?.display_name || selectedModel?.id}：在父框裁剪图上识别文本并写回父框属性。
+        </span>
+      ) : (
+        selectedModel && (
+          <span className={styles.mutedText}>
+            {selectedModel.display_name || selectedModel.id}：对父框裁剪图执行分类并写回属性。
+          </span>
+        )
+      )}
+
+      {!isGeometryDownstream && showNoAttrWarning && (
+        <div className={styles.stageWarn} role="status">
+          <Icon name="warning" size={12} />
+          <span>
+            该模型未声明输出属性，作下游分类只会重新检测、属性恒空。请改选会产属性的模型。
+          </span>
+        </div>
+      )}
+
+      {showNotBatchableWarning && (
+        <div className={styles.stageWarn} role="status">
+          <Icon name="warning" size={12} />
+          <span>
+            该模型为交互/有状态模型（batchable=false），不能用于批量预标流水线，运行将被端点拒绝。
+          </span>
+        </div>
+      )}
+
+      {showNoClassWarning && (
+        <div className={styles.stageWarn} role="status">
+          <Icon name="warning" size={12} />
+          <span>
+            该模型不产类别属性（output_attribute_types 不含
+            class），作分类下游属性恒空，运行将被端点拒绝。
+          </span>
+        </div>
+      )}
+
+      <PreannotateConfigForm
+        cfg={cfg}
+        projectMlBackendId={projectMlBackendId}
+        hideModelTaskSelector
+        hidePrompt
+        hideClassWhitelist={!isCropDetectGeometry}
+        stageParameters={!isGeometryDownstream ? cropConfig : undefined}
+      />
+    </div>
+  );
+
+  const writeColumn = (
+    <div className="flex flex-col gap-3">
+      {layoutMode === "three-col" && (
+        <span className="text-xs font-medium text-muted-foreground">3. 落库与异常策略</span>
+      )}
+      {isGeometryDownstream ? (
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>几何产物落库</span>
+          <SegmentedControl
+            aria-label="几何产物落库方式"
+            value={geomWriteTarget}
+            onValueChange={(v) =>
+              setGeomWriteTarget((v as "geometry" | "intermediate") || "geometry")
+            }
+          >
+            <SegmentedControlItem value="geometry">独立几何落库</SegmentedControlItem>
+            <SegmentedControlItem value="intermediate">仅作中间层</SegmentedControlItem>
+          </SegmentedControl>
+          <span className={styles.mutedText}>
+            {geomWriteTarget === "intermediate"
+              ? "中间层框仅作为第三层阶段的裁剪输入，本身不写入任务预测结果。"
+              : "检出的子框或分割掩膜作为独立预测标注写入当前任务。"}
+          </span>
+        </div>
+      ) : (
+        <>
+          <div className={styles.field}>
+            <label className={styles.fieldLabel} htmlFor={prefixInputId}>
+              属性键前缀
+            </label>
+            <input
+              id={prefixInputId}
+              aria-describedby={prefixHintId}
+              className={styles.textInput}
+              type="text"
+              placeholder="例如 hat"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+            <span id={prefixHintId} className={styles.mutedText}>
+              可选。填写后按前缀拼接属性键（如 <span className="font-mono">hat_color</span>
+              ），避免多分支冲突。
+            </span>
+          </div>
+
+          <div className={styles.field}>
+            <ChipMultiSelect
+              label="写回属性键"
+              options={attrKeyOptions}
+              selected={writeKeys}
+              onChange={setWriteKeys}
+              conflictKeys={conflictKeys}
+              emptyHint="下游模型未声明输出属性，且项目无属性字段；留空时接收全部返回键。"
+            />
+            <span className={styles.mutedText}>
+              留空时接收模型返回的全部属性键
+              {backendAttrOptions.length === 0 && attrKeyOptions.length > 0
+                ? "（当前候选来自项目属性定义）。"
+                : "。"}
+            </span>
+            {unknownWriteKeys.length > 0 && (
+              <div className={styles.stageWarn} role="status">
+                <Icon name="warning" size={12} />
+                <span>
+                  属性键 {unknownWriteKeys.join("、")} 不在该模型声明的输出属性中，可能不会被产出。
+                </span>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      <div className={styles.field}>
+        <span className={styles.fieldLabel}>未命中或失败处置</span>
+        {allowDropBox ? (
+          <>
+            <SegmentedControl
+              aria-label="未命中或失败处置"
+              value={effectiveOnFailure}
+              onValueChange={(v) =>
+                setOnFailure((v as "keep_parent" | "drop_box") || "keep_parent")
+              }
+            >
+              <SegmentedControlItem value="keep_parent">保留父框</SegmentedControlItem>
+              <SegmentedControlItem value="drop_box">丢弃父框</SegmentedControlItem>
+            </SegmentedControl>
+            <span className={styles.mutedText}>
+              {effectiveOnFailure === "drop_box"
+                ? "当本阶段推理失败或未产出有效结果时，直接过滤掉对应源阶段父框。"
+                : "即使本阶段未命中或报错，仍保留源阶段检出的父框几何。"}
+            </span>
+          </>
+        ) : (
+          <span className={styles.mutedText}>
+            第三层深层阶段固定保留父框（仅直接挂载在源阶段下的第二层阶段支持丢弃父框）。
+          </span>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <section
+      aria-label={`阶段 ${displayIndex}`}
+      hidden={hidden}
+      className={cx(
+        layoutMode === "three-col" ? "flex flex-col gap-3" : styles.stageCard,
+        hidden && styles.stageHidden,
+      )}
+    >
+      {!hideHeader && (
+        <div className={styles.stageCardHeader}>
+          <span className={styles.stageRole}>
+            <Icon name="brain" size={13} />
+            <Badge variant="accent">
+              {isCropDetectGeometry
+                ? geomWriteTarget === "intermediate"
+                  ? "中间检测"
+                  : "检测"
+                : isBoxSegGeometry
+                  ? geomWriteTarget === "intermediate"
+                    ? "中间分割"
+                    : "分割"
+                  : isOcrRecognize
+                    ? "识别"
+                    : "分类"}
+            </Badge>
+            <strong className={styles.sectionTitle}>阶段 {displayIndex}</strong>
+          </span>
+          <span className={styles.stageHeaderRight}>
+            <Badge variant={badge.variant} dot={badge.dot}>
+              {badge.label}
+            </Badge>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`移除阶段 ${displayIndex}`}
+              onClick={() => onRemove(id)}
+              title="移除该阶段"
+            >
+              <Icon name="trash" size={11} />
+            </Button>
+          </span>
+        </div>
+      )}
 
       {stat && (
         <div className={styles.stageRun}>
@@ -339,184 +706,19 @@ export function StageCard({
         </div>
       )}
 
-      {backends.length > 1 && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>模型服务</span>
-          <select
-            value={backendId ?? ""}
-            onChange={(e) => {
-              cfg.setCatalogModel?.("");
-              setBackendId(e.target.value || null);
-            }}
-            className={styles.promptInput}
-          >
-            {backends.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-                {b.id === projectMlBackendId ? "（主服务）" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
-      <CatalogModelSelect cfg={cfg} />
-      {!cfg.selectedCatalogId && downstreamModels.length > 1 && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>下游模型</span>
-          <select
-            className={styles.promptInput}
-            value={selectedModelId ?? ""}
-            onChange={(e) => setSelectedModelId(e.target.value || null)}
-          >
-            {downstreamModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {(m.display_name || m.id) +
-                  (m.task === "segment"
-                    ? "（框→分割）"
-                    : m.task === "ocr"
-                      ? "（识别）"
-                      : m.task === "detect"
-                        ? "（检测）"
-                        : "（分类）")}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
-      {isCropDetectGeometry ? (
-        <span className={styles.mutedText}>
-          下游模型：{selectedModel?.display_name || selectedModel?.id}（在父框 crop 上检测子物体，
-          检出几何回映回原图坐标并追加为新框；可作下游阶段的父）
-        </span>
-      ) : isBoxSegGeometry ? (
-        <span className={styles.mutedText}>
-          下游模型：{selectedModel?.display_name || selectedModel?.id}（框→分割：消费上游检测框出
-          掩膜，无需提示词；上方提示词和输出形态对本阶段不生效，仅 SAM 变体有效）
-        </span>
-      ) : isOcrRecognize ? (
-        <span className={styles.mutedText}>
-          下游模型：{selectedModel?.display_name || selectedModel?.id}（在父框 crop 上识别文本，
-          写回父框属性；仅使用当前识别模型声明的变体和推理参数）
-        </span>
+      {layoutMode === "three-col" ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 items-start">
+          {upstreamColumn}
+          {modelColumn}
+          {writeColumn}
+        </div>
       ) : (
-        selectedModel && (
-          <span className={styles.mutedText}>
-            下游模型：{selectedModel.display_name || selectedModel.id}（纯分类，跳过检测）
-          </span>
-        )
+        <>
+          {upstreamColumn}
+          {modelColumn}
+          {writeColumn}
+        </>
       )}
-
-      {!isGeometryDownstream && showNoAttrWarning && (
-        <div className={styles.stageWarn}>
-          <Icon name="warning" size={12} />
-          <span>
-            该模型未声明输出属性，作下游分类只会重新检测、属性恒空。请改选会产属性的模型。
-          </span>
-        </div>
-      )}
-
-      {showNotBatchableWarning && (
-        <div className={styles.stageWarn}>
-          <Icon name="warning" size={12} />
-          <span>
-            该模型为交互/有状态模型（batchable=false），不能用于批量预标流水线，运行将被端点拒绝。
-          </span>
-        </div>
-      )}
-
-      {showNoClassWarning && (
-        <div className={styles.stageWarn}>
-          <Icon name="warning" size={12} />
-          <span>
-            该模型不产类别属性（output_attribute_types 不含
-            class），作分类下游属性恒空，运行将被端点拒绝。
-          </span>
-        </div>
-      )}
-
-      <div className={styles.field}>
-        <ChipMultiSelect
-          label="父框类别（留空=对全部父框跑；按检测框类名匹配）"
-          options={(parentClassOptions?.length ? parentClassOptions : projectClasses).map((c) => ({
-            value: c,
-            label: c,
-          }))}
-          selected={classFilter}
-          onChange={setClassFilter}
-          createPlaceholder="搜索或添加类名"
-        />
-      </div>
-
-      {!isBoxSegGeometry && (
-        <div className={styles.field}>
-          <span className={styles.fieldLabel}>ROI 扩展 pad（0–0.5）</span>
-          <input
-            className={styles.textInput}
-            type="number"
-            min={0}
-            max={0.5}
-            step={0.01}
-            value={pad}
-            onChange={(e) => {
-              const v = parseFloat(e.target.value);
-              if (!Number.isNaN(v)) setPad(Math.min(0.5, Math.max(0, v)));
-            }}
-          />
-        </div>
-      )}
-
-      {!isGeometryDownstream && (
-        <div className={styles.field}>
-          <span className={styles.fieldLabel}>
-            子物体命名（可选，写回属性键前缀，如 hat → hat_color）
-          </span>
-          <input
-            className={styles.textInput}
-            type="text"
-            placeholder="留空=不加前缀"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-          />
-        </div>
-      )}
-
-      {!isGeometryDownstream && (
-        <div className={styles.field}>
-          <ChipMultiSelect
-            label={
-              <>
-                写回属性键（留空=接收下游返回的全部键）
-                {backendAttrOptions.length === 0 && attrKeyOptions.length > 0 && (
-                  <span className={styles.fieldHint}> · 选项来自项目属性定义</span>
-                )}
-              </>
-            }
-            options={attrKeyOptions}
-            selected={writeKeys}
-            onChange={setWriteKeys}
-            conflictKeys={conflictKeys}
-            emptyHint="下游模型未声明输出属性，且项目无属性字段；留空=接收全部键"
-          />
-          {unknownWriteKeys.length > 0 && (
-            <div className={styles.stageWarn}>
-              <Icon name="warning" size={12} />
-              <span>
-                属性键 {unknownWriteKeys.join("、")} 不在该模型声明的输出属性中，可能不会被产出。
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
-      <PreannotateConfigForm
-        cfg={cfg}
-        projectMlBackendId={projectMlBackendId}
-        hideModelTaskSelector
-        hideClassWhitelist={!isCropDetectGeometry}
-        stageParameters={isOcrRecognize ? cropConfig : undefined}
-      />
     </section>
   );
 }

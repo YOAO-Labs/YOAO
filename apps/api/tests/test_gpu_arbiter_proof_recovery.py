@@ -33,7 +33,11 @@ from app.db.models.gpu_backend_cancel_intent import GPUBackendCancelIntent
 from app.db.models.gpu_backend_membership import GPUBackendMembership
 from app.db.models.ml_backend_registry import MLBackendRegistry
 from yoao_inference.gpu import proofs as gpu_proofs_service
-from yoao_inference.gpu.contracts import GPUDispatchRequest
+from yoao_inference.gpu.contracts import (
+    GPUArbiterDispatchError,
+    GPUArbiterErrorCode,
+    GPUDispatchRequest,
+)
 from yoao_inference.gpu.fences import (
     activate_gpu_backend_membership,
     record_gpu_backend_token_expiry,
@@ -4352,5 +4356,406 @@ async def test_eviction_phase_commit_skips_redis_after_durable_control_changes(
         snapshot = await proof_store.snapshot(_RESOURCE_A)
         assert snapshot.committed_mb == 60
         assert snapshot.allocations[0].state is GPUAllocationState.DRAINING
+    finally:
+        await _cleanup_backends(factory, backend_ids)
+
+
+async def _write_resident_health_for_challenge(
+    factory: _GPUAuthoritySessionProvider,
+    backend_id: uuid.UUID,
+    resource_id: str,
+    *,
+    challenge: str,
+    generation: str,
+) -> None:
+    capability = ManagedLifecycleCapabilities().model_dump(mode="json")
+    capability_sha256 = managed_lifecycle_capability_sha256(capability)
+    async with factory.begin() as db:
+        db_now = await db.scalar(select(text("clock_timestamp()")))
+        assert isinstance(db_now, datetime)
+        membership = await db.get(GPUBackendMembership, (backend_id, resource_id))
+        backend = await db.get(MLBackendRegistry, backend_id)
+        assert membership is not None
+        assert backend is not None
+        probe_started_at = db_now - timedelta(milliseconds=50)
+        observed_at = db_now
+        residency = _residency(backend_id, resource_id, resident=True)
+        residency["generation"] = generation
+        backend.state = "connected"
+        backend.last_checked_at = observed_at
+        backend.health_meta = {
+            "capabilities": {"managed_lifecycle": capability},
+            "gpu_arbiter_probe": {
+                "protocol_version": "1",
+                "challenge": challenge,
+                "backend_registry_id": str(backend_id),
+                "gpu_resource_id": resource_id,
+                "membership_epoch": str(membership.membership_epoch),
+                "membership_state": membership.state,
+                "managed_lifecycle_sha256": capability_sha256,
+                "probe_started_at": _proof_timestamp(probe_started_at),
+                "observed_at": _proof_timestamp(observed_at),
+            },
+            "residency": residency,
+        }
+        flag_modified(backend, "health_meta")
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cold_dispatch_waits_for_peer_load_and_transitions_to_resident(
+    test_engine: AsyncEngine,
+    proof_store: GPUArbiterStore,
+) -> None:
+    factory, backend_ids = await _create_active_backends(
+        test_engine,
+        resource_id=_RESOURCE_A,
+        budgets=(1024,),
+    )
+    backend_id = backend_ids[0]
+    try:
+        await _install_live_health(
+            factory,
+            backend_ids,
+            resource_id=_RESOURCE_A,
+        )
+        reconciled = await proof_store.reconcile_card(
+            _RESOURCE_A,
+            8192,
+            expected_ledger_revision=None,
+            expected_ledger_incarnation=None,
+            backend_memberships=await _membership_domain(factory, _RESOURCE_A),
+            allocations=(),
+            lease_cleanup=None,
+            ready=True,
+            reconcile_deadline_ms=int(time.time() * 1000) + 120_000,
+            repair_id="cold-concurrent-resident",
+        )
+        assert reconciled.status == "reconciled"
+
+        private_key = Ed25519PrivateKey.generate()
+        signer = GPUAdmissionTokenSigner(
+            active_kid="test",
+            _private_key=private_key,
+        )
+
+        async def refresh_to_resident(
+            target_backend_id: uuid.UUID, challenge: str
+        ) -> bool:
+            async with factory() as db:
+                fence = await db.get(GPUBackendFence, target_backend_id)
+                generation = str(fence.generation_high_water if fence else 1)
+            await _write_resident_health_for_challenge(
+                factory,
+                target_backend_id,
+                _RESOURCE_A,
+                challenge=challenge,
+                generation=generation,
+            )
+            return True
+
+        dispatch = build_gpu_dispatch_context_factory(
+            factory,
+            _ProofEndpointSource(factory),
+            _UnusedBackendControlTransport(),
+            config=_resource_config(_RESOURCE_A),
+            store_factory=lambda: GPUArbiterStore.from_url(
+                _redis_url(),
+                namespace=proof_store.namespace,
+            ),
+            signer_factory=lambda: signer,
+            health_refresher=refresh_to_resident,
+            clock=_ProofDispatchClock(),
+            queue_poll_interval_seconds=0.02,
+            admission_timeout_seconds=5.0,
+        )
+
+        first_loading = asyncio.Event()
+        release_first = asyncio.Event()
+
+        async def run_first() -> str:
+            req = GPUDispatchRequest(
+                request_id=uuid.uuid4(),
+                backend_id=str(backend_id),
+                gpu_resource_id=_RESOURCE_A,
+                operation="predict",
+                scope=AdmissionScope.PREDICT,
+            )
+            async with dispatch(req) as grant:
+                first_loading.set()
+                await release_first.wait()
+                grant.report_response(200)
+                return grant.generation
+
+        async def run_follower() -> str:
+            await first_loading.wait()
+            req = GPUDispatchRequest(
+                request_id=uuid.uuid4(),
+                backend_id=str(backend_id),
+                gpu_resource_id=_RESOURCE_A,
+                operation="predict",
+                scope=AdmissionScope.PREDICT,
+            )
+            async with dispatch(req) as grant:
+                grant.report_response(200)
+                return grant.generation
+
+        first_task = asyncio.create_task(run_first())
+        follower_one = asyncio.create_task(run_follower())
+        follower_two = asyncio.create_task(run_follower())
+        await first_loading.wait()
+        await asyncio.sleep(0.08)
+        release_first.set()
+
+        generations = await asyncio.gather(first_task, follower_one, follower_two)
+        assert generations == ["1", "1", "1"]
+
+        snapshot = await proof_store.snapshot(_RESOURCE_A)
+        assert snapshot.allocations[0].state is GPUAllocationState.RESIDENT
+        assert snapshot.leases == ()
+    finally:
+        await _cleanup_backends(factory, backend_ids)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cold_dispatch_takes_over_after_peer_clean_abort(
+    test_engine: AsyncEngine,
+    proof_store: GPUArbiterStore,
+) -> None:
+    factory, backend_ids = await _create_active_backends(
+        test_engine,
+        resource_id=_RESOURCE_A,
+        budgets=(1024,),
+    )
+    backend_id = backend_ids[0]
+    try:
+        await _install_live_health(
+            factory,
+            backend_ids,
+            resource_id=_RESOURCE_A,
+        )
+        reconciled = await proof_store.reconcile_card(
+            _RESOURCE_A,
+            8192,
+            expected_ledger_revision=None,
+            expected_ledger_incarnation=None,
+            backend_memberships=await _membership_domain(factory, _RESOURCE_A),
+            allocations=(),
+            lease_cleanup=None,
+            ready=True,
+            reconcile_deadline_ms=int(time.time() * 1000) + 120_000,
+            repair_id="cold-concurrent-takeover",
+        )
+        assert reconciled.status == "reconciled"
+
+        private_key = Ed25519PrivateKey.generate()
+        signer = GPUAdmissionTokenSigner(
+            active_kid="test",
+            _private_key=private_key,
+        )
+
+        async def refresh_to_resident(
+            target_backend_id: uuid.UUID, challenge: str
+        ) -> bool:
+            async with factory() as db:
+                fence = await db.get(GPUBackendFence, target_backend_id)
+                generation = str(fence.generation_high_water if fence else 1)
+            await _write_resident_health_for_challenge(
+                factory,
+                target_backend_id,
+                _RESOURCE_A,
+                challenge=challenge,
+                generation=generation,
+            )
+            return True
+
+        dispatch = build_gpu_dispatch_context_factory(
+            factory,
+            _ProofEndpointSource(factory),
+            _UnusedBackendControlTransport(),
+            config=_resource_config(_RESOURCE_A),
+            store_factory=lambda: GPUArbiterStore.from_url(
+                _redis_url(),
+                namespace=proof_store.namespace,
+            ),
+            signer_factory=lambda: signer,
+            health_refresher=refresh_to_resident,
+            clock=_ProofDispatchClock(),
+            queue_poll_interval_seconds=0.02,
+            admission_timeout_seconds=5.0,
+        )
+
+        first_loading = asyncio.Event()
+        abort_first = asyncio.Event()
+
+        async def run_aborted_first() -> str:
+            req = GPUDispatchRequest(
+                request_id=uuid.uuid4(),
+                backend_id=str(backend_id),
+                gpu_resource_id=_RESOURCE_A,
+                operation="predict",
+                scope=AdmissionScope.PREDICT,
+            )
+            async with dispatch(req) as grant:
+                first_loading.set()
+                await abort_first.wait()
+                grant.report_not_sent()
+                return grant.generation
+
+        async def run_takeover() -> str:
+            await first_loading.wait()
+            req = GPUDispatchRequest(
+                request_id=uuid.uuid4(),
+                backend_id=str(backend_id),
+                gpu_resource_id=_RESOURCE_A,
+                operation="predict",
+                scope=AdmissionScope.PREDICT,
+            )
+            async with dispatch(req) as grant:
+                grant.report_response(200)
+                return grant.generation
+
+        first_task = asyncio.create_task(run_aborted_first())
+        second_task = asyncio.create_task(run_takeover())
+        await first_loading.wait()
+        await asyncio.sleep(0.08)
+        abort_first.set()
+
+        first_gen, second_gen = await asyncio.gather(first_task, second_task)
+        assert first_gen == "1"
+        assert second_gen == "2"
+
+        snapshot = await proof_store.snapshot(_RESOURCE_A)
+        assert snapshot.allocations[0].state is GPUAllocationState.RESIDENT
+        assert snapshot.allocations[0].generation == "2"
+        assert snapshot.leases == ()
+    finally:
+        await _cleanup_backends(factory, backend_ids)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cold_dispatch_fails_closed_when_peer_ends_unknown_or_times_out(
+    test_engine: AsyncEngine,
+    proof_store: GPUArbiterStore,
+) -> None:
+    factory, backend_ids = await _create_active_backends(
+        test_engine,
+        resource_id=_RESOURCE_A,
+        budgets=(1024,),
+    )
+    backend_id = backend_ids[0]
+    try:
+        await _install_live_health(
+            factory,
+            backend_ids,
+            resource_id=_RESOURCE_A,
+        )
+        reconciled = await proof_store.reconcile_card(
+            _RESOURCE_A,
+            8192,
+            expected_ledger_revision=None,
+            expected_ledger_incarnation=None,
+            backend_memberships=await _membership_domain(factory, _RESOURCE_A),
+            allocations=(),
+            lease_cleanup=None,
+            ready=True,
+            reconcile_deadline_ms=int(time.time() * 1000) + 120_000,
+            repair_id="cold-concurrent-fail-closed",
+        )
+        assert reconciled.status == "reconciled"
+
+        private_key = Ed25519PrivateKey.generate()
+        signer = GPUAdmissionTokenSigner(
+            active_kid="test",
+            _private_key=private_key,
+        )
+        dispatch_long = build_gpu_dispatch_context_factory(
+            factory,
+            _ProofEndpointSource(factory),
+            _UnusedBackendControlTransport(),
+            config=_resource_config(_RESOURCE_A),
+            store_factory=lambda: GPUArbiterStore.from_url(
+                _redis_url(),
+                namespace=proof_store.namespace,
+            ),
+            signer_factory=lambda: signer,
+            health_refresher=_refresh_test_health,
+            clock=_ProofDispatchClock(),
+            queue_poll_interval_seconds=0.02,
+            admission_timeout_seconds=5.0,
+        )
+        dispatch_short = build_gpu_dispatch_context_factory(
+            factory,
+            _ProofEndpointSource(factory),
+            _UnusedBackendControlTransport(),
+            config=_resource_config(_RESOURCE_A),
+            store_factory=lambda: GPUArbiterStore.from_url(
+                _redis_url(),
+                namespace=proof_store.namespace,
+            ),
+            signer_factory=lambda: signer,
+            health_refresher=_refresh_test_health,
+            clock=_ProofDispatchClock(),
+            queue_poll_interval_seconds=0.02,
+            admission_timeout_seconds=0.15,
+        )
+
+        first_loading = asyncio.Event()
+        abort_uncertain = asyncio.Event()
+
+        async def run_uncertain_first() -> None:
+            req = GPUDispatchRequest(
+                request_id=uuid.uuid4(),
+                backend_id=str(backend_id),
+                gpu_resource_id=_RESOURCE_A,
+                operation="predict",
+                scope=AdmissionScope.PREDICT,
+            )
+            async with dispatch_long(req) as grant:
+                first_loading.set()
+                await abort_uncertain.wait()
+                grant.report_uncertain_if_missing("request_aborted")
+
+        first_task = asyncio.create_task(run_uncertain_first())
+        await first_loading.wait()
+
+        with pytest.raises(GPUArbiterDispatchError) as timeout_exc:
+            async with dispatch_short(
+                GPUDispatchRequest(
+                    request_id=uuid.uuid4(),
+                    backend_id=str(backend_id),
+                    gpu_resource_id=_RESOURCE_A,
+                    operation="predict",
+                    scope=AdmissionScope.PREDICT,
+                )
+            ):
+                pass
+        assert (
+            timeout_exc.value.error_code
+            == GPUArbiterErrorCode.CAPACITY_UNAVAILABLE.value
+        )
+        assert timeout_exc.value.status_code == 503
+        assert timeout_exc.value.retry_after_s == 1
+
+        async def run_waiter_for_unknown() -> None:
+            async with dispatch_long(
+                GPUDispatchRequest(
+                    request_id=uuid.uuid4(),
+                    backend_id=str(backend_id),
+                    gpu_resource_id=_RESOURCE_A,
+                    operation="predict",
+                    scope=AdmissionScope.PREDICT,
+                )
+            ):
+                pass
+
+        waiter_task = asyncio.create_task(run_waiter_for_unknown())
+        await asyncio.sleep(0.06)
+        abort_uncertain.set()
+        await first_task
+
+        with pytest.raises(GPUArbiterDispatchError) as unknown_exc:
+            await waiter_task
+        assert unknown_exc.value.error_code == GPUArbiterErrorCode.NOT_READY.value
+        assert unknown_exc.value.status_code == 503
     finally:
         await _cleanup_backends(factory, backend_ids)

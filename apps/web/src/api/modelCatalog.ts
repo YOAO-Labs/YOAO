@@ -75,6 +75,26 @@ export function isImageDetectionEntry(entry: CatalogEntry): boolean {
   );
 }
 
+const IMAGE_BATCH_CATALOG_TASKS = new Set(["detect", "segment", "pose", "obb"]);
+const IMAGE_BATCH_GEOMETRIC_OUTPUTS = new Set([
+  "bbox",
+  "polygon",
+  "mask",
+  "keypoint",
+  "rotated_bbox",
+]);
+
+export function isImageBatchCatalogEntry(entry: CatalogEntry): boolean {
+  return (
+    IMAGE_BATCH_CATALOG_TASKS.has(entry.task) &&
+    !entry.capabilities.is_interactive &&
+    !(entry.capabilities.supported_prompts ?? []).includes("text") &&
+    (entry.capabilities.supported_geometric_outputs ?? []).some((out) =>
+      IMAGE_BATCH_GEOMETRIC_OUTPUTS.has(out),
+    )
+  );
+}
+
 export function classSourceLabel(entry: Pick<CatalogEntry, "class_metadata">): string {
   const metadata = entry.class_metadata;
   if (metadata.verification_status === "mismatch") return "权重类别与声明不一致";

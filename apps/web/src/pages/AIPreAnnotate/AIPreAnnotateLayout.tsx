@@ -1,4 +1,5 @@
 import { Outlet, useLocation } from "react-router-dom";
+
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
@@ -8,54 +9,94 @@ import { listStyles } from "@/components/ui/listStyles";
 const VIEWS: Array<{
   path: string;
   label: string;
+  layout: "fill" | "flow";
   hints?: readonly InfoHintItem[];
 }> = [
   {
     path: "/ai-pre",
-    label: "执行预标注",
+    label: "执行预标",
+    layout: "fill",
     hints: [
       {
         kind: "help",
-        label: "查看执行预标注说明",
-        content: "选择已接入推理服务的项目与批次，配置模型或编排后批量生成待审候选。",
+        label: "查看执行预标说明",
+        content: "选择项目进入该项目的 AI 预标注独立工作区，按批次或单题批量生成待审候选。",
       },
     ],
   },
   {
     path: "/ai-pre/pipelines",
-    label: "编排库",
+    label: "流水线编排",
+    layout: "flow",
     hints: [
       {
         kind: "help",
-        label: "查看编排库说明",
-        content: "创建可复用的多阶段预标流程，保存后可在项目中套用并运行。",
+        label: "查看流水线编排说明",
+        content:
+          "在编排库浏览、预览与套用已保存的多阶段预标模板；点击「新建编排」或「编辑」进入独立编排工作台。",
       },
     ],
   },
   {
     path: "/ai-pre/jobs",
-    label: "图像任务历史",
+    label: "队列与历史",
+    layout: "fill",
+    hints: [
+      {
+        kind: "help",
+        label: "查看队列与历史说明",
+        content: "跨项目巡检批量预标、单题重试、外部导入、工作台视频追踪作业以及已预标就绪批次。",
+      },
+    ],
+  },
+  {
+    path: "/ai-pre/failures",
+    label: "失败与导入",
+    layout: "flow",
+    hints: [
+      {
+        kind: "help",
+        label: "查看失败与导入说明",
+        content:
+          "跨项目排查预标失败记录并批量重试或忽略，或选择目标项目离线导入 2D/3D 外部预测文件。",
+      },
+    ],
   },
 ];
 
 export default function AIPreAnnotateLayout() {
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const cleanPath = pathname.replace(/\/+$/, "");
-  const active = VIEWS.find((view) => view.path === cleanPath) ?? VIEWS[0];
-  const params = new URLSearchParams(search);
-  const viewLabel =
-    active.path === "/ai-pre/jobs" && params.get("tab") === "video" ? "视频追踪历史" : active.label;
-  const listView =
-    active.path === "/ai-pre/jobs" || (active.path === "/ai-pre" && !params.get("project"));
+  const active =
+    VIEWS.find(
+      (view) =>
+        view.path === cleanPath ||
+        (view.path !== "/ai-pre" && cleanPath.startsWith(`${view.path}/`)),
+    ) ?? VIEWS[0];
+
+  const header = (
+    <PageHeader
+      title={NAV.aiPre.label}
+      meta={<Badge variant="outline">{active.label}</Badge>}
+      hints={active.hints}
+    />
+  );
+
+  if (active.layout === "flow") {
+    return (
+      <Page layout="flow">
+        {header}
+        <div className="min-w-0 shrink-0">
+          <Outlet />
+        </div>
+      </Page>
+    );
+  }
 
   return (
     <Page layout="fill">
-      <PageHeader
-        title={NAV.aiPre.label}
-        meta={<Badge variant="outline">{viewLabel}</Badge>}
-        hints={active.hints}
-      />
-      <div className={listView ? listStyles.pane : "min-w-0 shrink-0"}>
+      {header}
+      <div className={listStyles.pane}>
         <Outlet />
       </div>
     </Page>

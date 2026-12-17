@@ -14,7 +14,7 @@ import { useSessionRevision } from "@/hooks/useSessionGuard";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 
 const field =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
+  "h-(--sc-ctrl-h-sm) w-full min-w-0 rounded-md border border-input bg-card px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground";
 const agentStates: Record<string, string> = {
   online: "在线",
   offline: "离线",

@@ -24,6 +24,7 @@ from app.services import (
 from app.services import training_adapters as adapters
 from app.services import training_claims as claims
 from app.services import jobs_lifecycle_data as jobs
+from app.services.async_job_notify import notify_job_terminal
 from app.services.async_job_terminal import JobTerminal
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.training_dataset_bridge import (
@@ -239,6 +240,7 @@ async def _cancel_trigger(db, trigger):
         await datasets.reconcile_job_terminal(
             db, JobTerminal(dataset.async_job_id, "training_dataset", cancelled=True)
         )
+        await notify_job_terminal(db, job_id=dataset.async_job_id)
     trigger.status, trigger.completed_at = "cancelled", runs.now()
     trigger.message = "策略关闭或已变化，未启动的自动实验已取消"
 

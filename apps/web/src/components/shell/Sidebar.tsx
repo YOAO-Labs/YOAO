@@ -19,24 +19,24 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useAdminStats } from "@/hooks/useDashboard";
-import { useDataset } from "@/hooks/useDatasets";
 import { useFailedPredictions } from "@/hooks/useFailedPredictions";
 import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useProjectPage } from "@/hooks/useProjects";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/authStore";
 import { useBugDrawerStore } from "@/stores/bugDrawerStore";
 import {
   buildSectionTreeItems,
   buildSystemTreeItems,
   getSystemRailMeta,
   getVisibleNavSections,
-  NAV,
   resolveSidebarRoutePanel,
   type NavSection,
   type SidebarPanel,
 } from "./navigation";
 import {
+  SidebarExpandedGroupsProvider,
   SidebarHighlightScope,
   SidebarSubmenuMotion,
   SidebarTreeNav,
@@ -56,6 +56,10 @@ const ProjectContextNav = lazy(() =>
   import("./ProjectContextNav").then((module) => ({ default: module.ProjectContextNav })),
 );
 
+const DatasetContextNav = lazy(() =>
+  import("./DatasetContextNav").then((module) => ({ default: module.DatasetContextNav })),
+);
+
 const RAIL_ITEM_DESKTOP =
   "sc-press relative flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
@@ -67,12 +71,6 @@ const RAIL_ACTIVE_DESKTOP =
 
 const RAIL_ACTIVE_DRAWER =
   "bg-selected text-foreground before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-foreground";
-
-const DATASET_TYPE_LABELS: Record<string, string> = {
-  image: "图像",
-  video: "视频",
-  point_cloud: "点云",
-};
 
 type BrowsedTarget = NavSection["id"] | "settings";
 
@@ -215,21 +213,6 @@ function RailDrawerButton({
   );
 }
 
-function DatasetContextHeader({ datasetId }: { datasetId: string }) {
-  const { data } = useDataset(datasetId);
-  if (!data) return null;
-  const typeLabel = DATASET_TYPE_LABELS[data.data_type] ?? data.data_type;
-  return (
-    <div className="px-5 pt-0.5 pb-2">
-      <bdi className="block truncate text-xs font-medium text-foreground">{data.name}</bdi>
-      <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
-        {data.file_count.toLocaleString()} 样本 · {typeLabel}
-      </p>
-      <div aria-hidden="true" className="mt-2.5 h-px bg-border/60" />
-    </div>
-  );
-}
-
 function ProjectShortcut({
   project,
   rtl,
@@ -322,19 +305,17 @@ function WorkspaceProjects({ rtl, onDismiss }: { rtl: boolean; onDismiss?: () =>
 function SidebarPanelTree({
   title,
   items,
-  datasetId,
   showWorkspaceProjects,
   rtl,
   onDismiss,
 }: {
   title: string;
   items: ReturnType<typeof buildSectionTreeItems>;
-  datasetId?: string;
   showWorkspaceProjects?: boolean;
   rtl: boolean;
   onDismiss?: () => void;
 }) {
-  const { expandedIds, toggleGroup, openGroup } = useSidebarExpandedGroups(items);
+  const { expandedIds, setGroupOpen, toggleGroup, openGroup } = useSidebarExpandedGroups(items);
 
   return (
     <SidebarHighlightScope className="h-full min-h-0">
@@ -345,21 +326,14 @@ function SidebarPanelTree({
       >
         <div className="flex items-center justify-between gap-2 px-5 pt-3.5 pb-1.5">
           <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-          {datasetId && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span className="size-1.5 rounded-full bg-status-positive" aria-hidden="true" />
-              上下文
-            </span>
-          )}
         </div>
-
-        {datasetId && <DatasetContextHeader datasetId={datasetId} />}
 
         <div className="px-3 pt-1">
           <SidebarTreeNav
             items={items}
             expandedIds={expandedIds}
             onToggleGroup={toggleGroup}
+            onSetGroupOpen={setGroupOpen}
             onOpenGroup={openGroup}
             onDismiss={onDismiss}
           />
@@ -375,7 +349,6 @@ interface SidebarProps {
   reviewCount: number;
   onDismiss?: () => void;
   utilities?: ReactNode;
-  notificationsSlot?: ReactNode;
   accountSlot?: ReactNode;
   layout?: ReturnType<typeof useSidebarLayout>;
   panelId?: string;
@@ -385,7 +358,6 @@ export function Sidebar({
   reviewCount,
   onDismiss,
   utilities,
-  notificationsSlot,
   accountSlot,
   layout: sharedLayout,
   panelId: sharedPanelId,
@@ -393,7 +365,7 @@ export function Sidebar({
   const drawer = onDismiss !== undefined;
   const location = useLocation();
   const projectRoute = useMatch("/projects/:id/*");
-  const datasetRoute = useMatch("/datasets/:datasetId");
+  const datasetRoute = useMatch("/datasets/:datasetId/*");
   const fallbackPanelId = useId();
   const panelId = sharedPanelId ?? fallbackPanelId;
   const [browsedState, setBrowsedState] = useState<{
@@ -408,6 +380,7 @@ export function Sidebar({
   const appMotion = useAppMotion();
   const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
   const { allowedPages, hasAnyPermission, role } = usePermissions();
+  const userId = useAuthStore((s) => s.user?.id ?? "anon");
   const bugDrawerOpen = useBugDrawerStore((s) => s.open);
   const openBugDrawer = useBugDrawerStore((s) => s.openDrawer);
   const sections = useMemo(() => getVisibleNavSections(role, allowedPages), [allowedPages, role]);
@@ -421,8 +394,17 @@ export function Sidebar({
         allowedPages,
         sections,
         projectId: projectRoute?.params.id,
+        datasetId: datasetRoute?.params.datasetId,
       }),
-    [allowedPages, location.pathname, location.search, projectRoute?.params.id, role, sections],
+    [
+      allowedPages,
+      datasetRoute?.params.datasetId,
+      location.pathname,
+      location.search,
+      projectRoute?.params.id,
+      role,
+      sections,
+    ],
   );
   const browsedSection =
     drawer && browsed && browsed !== "settings"
@@ -452,11 +434,13 @@ export function Sidebar({
         ? browsedSection.id
         : routePanel.kind === "project"
           ? "workspace"
-          : routePanel.kind === "system"
-            ? "settings"
-            : routePanel.kind === "section"
-              ? routePanel.section.id
-              : null;
+          : routePanel.kind === "dataset"
+            ? "assets"
+            : routePanel.kind === "system"
+              ? "settings"
+              : routePanel.kind === "section"
+                ? routePanel.section.id
+                : null;
   const sidebarRef = useElementStyle<HTMLElement>({
     width: drawer ? "100%" : SIDEBAR_COLLAPSED + (collapsed ? 0 : width),
   });
@@ -470,10 +454,6 @@ export function Sidebar({
   const adminStatsQ = useAdminStats(showAi && role === "super_admin");
   const preAnnotatedTotal =
     role === "super_admin" ? (adminStatsQ.data?.pre_annotated_batches ?? 0) : 0;
-  const activeDatasetId =
-    panel.kind === "section" && panel.section.id === "assets"
-      ? datasetRoute?.params.datasetId
-      : undefined;
 
   const sectionTreeItems = useMemo(
     () =>
@@ -486,19 +466,9 @@ export function Sidebar({
             reviewCount,
             preAnnotatedTotal,
             failedTotal,
-            datasetId: activeDatasetId,
           })
         : [],
-    [
-      activeDatasetId,
-      failedTotal,
-      location.pathname,
-      location.search,
-      panel,
-      preAnnotatedTotal,
-      reviewCount,
-      role,
-    ],
+    [failedTotal, location.pathname, location.search, panel, preAnnotatedTotal, reviewCount, role],
   );
 
   const systemTreeItems = useMemo(
@@ -558,6 +528,25 @@ export function Sidebar({
             />
           </Suspense>
         </ScrollArea>
+      ) : panel.kind === "dataset" ? (
+        <ScrollArea
+          as="div"
+          className="h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-4"
+        >
+          <Suspense
+            fallback={
+              <p role="status" className="p-4 text-xs text-muted-foreground">
+                正在加载数据集导航…
+              </p>
+            }
+          >
+            <DatasetContextNav
+              key={panel.datasetId}
+              datasetId={panel.datasetId}
+              onDismiss={onDismiss}
+            />
+          </Suspense>
+        </ScrollArea>
       ) : panel.kind === "system" ? (
         <SidebarPanelTree
           key="panel-system"
@@ -571,7 +560,6 @@ export function Sidebar({
           key={`panel-${panel.section.id}`}
           title={panel.section.label}
           items={sectionTreeItems}
-          datasetId={activeDatasetId}
           showWorkspaceProjects={panel.section.id === "workspace"}
           rtl={rtl}
           onDismiss={onDismiss}
@@ -600,71 +588,113 @@ export function Sidebar({
   );
 
   return (
-    <aside
-      ref={sidebarRef}
-      aria-label="主导航"
-      data-drawer={drawer ? "true" : undefined}
-      data-dragging={dragging ? "true" : undefined}
-      className="sc-sidebar-shell relative flex h-full min-h-0 min-w-0 border-e border-border bg-card"
-    >
-      <div
-        className={cn(
-          "flex shrink-0 flex-col items-center border-e border-border bg-muted dark:bg-background",
-          drawer ? "w-16 px-1" : "w-14",
-        )}
+    <SidebarExpandedGroupsProvider key={userId} storageKey={`anno.sidebar-expanded:${userId}`}>
+      <aside
+        ref={sidebarRef}
+        aria-label="主导航"
+        data-drawer={drawer ? "true" : undefined}
+        data-dragging={dragging ? "true" : undefined}
+        className="sc-sidebar-shell relative flex h-full min-h-0 min-w-0 border-e border-border bg-card"
       >
-        {drawer && (
-          <div className="flex w-full shrink-0 justify-center pt-2">
-            <button
-              type="button"
-              aria-label="关闭导航菜单"
-              onClick={onDismiss}
-              className={cn(RAIL_ITEM_DESKTOP, "size-10")}
-            >
-              <Icon name="x" size={18} />
-            </button>
-          </div>
-        )}
-        <ScrollArea
-          as="nav"
-          aria-label="功能分区"
-          className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain"
+        <div
+          className={cn(
+            "flex shrink-0 flex-col items-center border-e border-border bg-muted dark:bg-background",
+            drawer ? "w-16 px-1" : "w-14",
+          )}
         >
-          <div className="flex flex-col items-center gap-1.5 py-2.5">
-            <RailLinkItem
-              end
-              to={NAV.overview.path}
-              label={NAV.overview.label}
-              shortLabel="概览"
-              drawer={drawer}
-              fallbackIcon={NAV.overview.icon}
-              AnimatedIcon={appMotion?.HouseIcon}
-              rtl={rtl}
-              onClick={() => onDismiss?.()}
-            />
-            {sections.map((group) => {
-              const active = group.id === activeRailId;
-              return drawer ? (
+          {drawer && (
+            <div className="flex w-full shrink-0 justify-center pt-2">
+              <button
+                type="button"
+                aria-label="关闭导航菜单"
+                onClick={onDismiss}
+                className={cn(RAIL_ITEM_DESKTOP, "size-10")}
+              >
+                <Icon name="x" size={18} />
+              </button>
+            </div>
+          )}
+          <ScrollArea
+            as="nav"
+            aria-label="功能分区"
+            className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain"
+          >
+            <div className="flex flex-col items-center gap-1.5 py-2.5">
+              {sections.map((group) => {
+                const active = group.id === activeRailId;
+                return drawer ? (
+                  <RailDrawerButton
+                    key={group.id}
+                    label={group.label}
+                    shortLabel={group.shortLabel}
+                    active={active}
+                    controlsId={panelId}
+                    fallbackIcon={group.icon}
+                    AnimatedIcon={domainAnimatedIcon(group.id)}
+                    onClick={() => setBrowsedState({ entry: location.key, id: group.id })}
+                  />
+                ) : (
+                  <RailLinkItem
+                    key={group.id}
+                    to={active && collapsed ? location : group.items[0].path}
+                    label={group.label}
+                    shortLabel={group.shortLabel}
+                    drawer={false}
+                    active={active}
+                    fallbackIcon={group.icon}
+                    AnimatedIcon={domainAnimatedIcon(group.id)}
+                    rtl={rtl}
+                    onClick={(event) => {
+                      if (
+                        !savedCollapsed ||
+                        event.ctrlKey ||
+                        event.metaKey ||
+                        event.altKey ||
+                        event.shiftKey
+                      )
+                        return;
+                      if (active) event.preventDefault();
+                      setLayout((previous) => ({ ...previous, collapsed: false }));
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </ScrollArea>
+
+          <div
+            role="group"
+            aria-label="反馈、设置与账户"
+            className="flex w-full shrink-0 flex-col items-center gap-1 py-2"
+          >
+            <div aria-hidden="true" className="mb-1 h-px w-5 bg-border/60" />
+            {drawer ? (
+              bugReportButton
+            ) : (
+              <Tooltip name="问题反馈" desc="提交问题或查看我的反馈" side={rtl ? "left" : "right"}>
+                {bugReportButton}
+              </Tooltip>
+            )}
+            {systemRail &&
+              (drawer ? (
                 <RailDrawerButton
-                  key={group.id}
-                  label={group.label}
-                  shortLabel={group.shortLabel}
-                  active={active}
+                  label={systemRail.title}
+                  shortLabel={systemRail.shortLabel}
+                  active={activeRailId === "settings"}
                   controlsId={panelId}
-                  fallbackIcon={group.icon}
-                  AnimatedIcon={domainAnimatedIcon(group.id)}
-                  onClick={() => setBrowsedState({ entry: location.key, id: group.id })}
+                  fallbackIcon="settings"
+                  AnimatedIcon={appMotion?.SettingsIcon}
+                  onClick={() => setBrowsedState({ entry: location.key, id: "settings" })}
                 />
               ) : (
                 <RailLinkItem
-                  key={group.id}
-                  to={active && collapsed ? location : group.items[0].path}
-                  label={group.label}
-                  shortLabel={group.shortLabel}
+                  to={activeRailId === "settings" && collapsed ? location : systemRail.defaultPath}
+                  label={systemRail.title}
+                  shortLabel={systemRail.shortLabel}
                   drawer={false}
-                  active={active}
-                  fallbackIcon={group.icon}
-                  AnimatedIcon={domainAnimatedIcon(group.id)}
+                  active={activeRailId === "settings"}
+                  fallbackIcon="settings"
+                  AnimatedIcon={appMotion?.SettingsIcon}
                   rtl={rtl}
                   onClick={(event) => {
                     if (
@@ -675,136 +705,87 @@ export function Sidebar({
                       event.shiftKey
                     )
                       return;
-                    if (active) event.preventDefault();
+                    if (activeRailId === "settings") event.preventDefault();
                     setLayout((previous) => ({ ...previous, collapsed: false }));
                   }}
                 />
-              );
-            })}
+              ))}
+            {accountSlot}
+            {utilities}
           </div>
-        </ScrollArea>
-
-        <div
-          role="group"
-          aria-label="通知、反馈、设置与账户"
-          className="flex w-full shrink-0 flex-col items-center gap-1 py-2"
-        >
-          <div aria-hidden="true" className="mb-1 h-px w-5 bg-border/60" />
-          {notificationsSlot}
-          {drawer ? (
-            bugReportButton
-          ) : (
-            <Tooltip name="问题反馈" desc="提交问题或查看我的反馈" side={rtl ? "left" : "right"}>
-              {bugReportButton}
-            </Tooltip>
-          )}
-          {systemRail &&
-            (drawer ? (
-              <RailDrawerButton
-                label={systemRail.title}
-                shortLabel={systemRail.shortLabel}
-                active={activeRailId === "settings"}
-                controlsId={panelId}
-                fallbackIcon="settings"
-                AnimatedIcon={appMotion?.SettingsIcon}
-                onClick={() => setBrowsedState({ entry: location.key, id: "settings" })}
-              />
-            ) : (
-              <RailLinkItem
-                to={activeRailId === "settings" && collapsed ? location : systemRail.defaultPath}
-                label={systemRail.title}
-                shortLabel={systemRail.shortLabel}
-                drawer={false}
-                active={activeRailId === "settings"}
-                fallbackIcon="settings"
-                AnimatedIcon={appMotion?.SettingsIcon}
-                rtl={rtl}
-                onClick={(event) => {
-                  if (
-                    !savedCollapsed ||
-                    event.ctrlKey ||
-                    event.metaKey ||
-                    event.altKey ||
-                    event.shiftKey
-                  )
-                    return;
-                  if (activeRailId === "settings") event.preventDefault();
-                  setLayout((previous) => ({ ...previous, collapsed: false }));
-                }}
-              />
-            ))}
-          {accountSlot}
-          {utilities}
         </div>
-      </div>
 
-      {appMotion && !drawer ? (
-        <appMotion.SidebarPanelMotion open={!collapsed && panel.kind !== "none"} panelId={panelId}>
-          {panelBody}
-        </appMotion.SidebarPanelMotion>
-      ) : (
-        <div id={panelId} hidden={collapsed} className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          {panelBody}
-        </div>
-      )}
+        {appMotion && !drawer ? (
+          <appMotion.SidebarPanelMotion
+            open={!collapsed && panel.kind !== "none"}
+            panelId={panelId}
+          >
+            {panelBody}
+          </appMotion.SidebarPanelMotion>
+        ) : (
+          <div id={panelId} hidden={collapsed} className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            {panelBody}
+          </div>
+        )}
 
-      {!drawer && !collapsed && (
-        <div
-          role="separator"
-          tabIndex={0}
-          aria-label="调整侧边栏宽度"
-          aria-orientation="vertical"
-          aria-valuemin={SIDEBAR_MIN}
-          aria-valuemax={SIDEBAR_MAX}
-          aria-valuenow={width}
-          title="拖动调整宽度，双击恢复默认；方向键微调"
-          className="absolute inset-y-0 -end-1.5 z-base w-2 touch-none cursor-col-resize select-none hover:bg-accent focus-visible:bg-accent"
-          onDoubleClick={() => setLayout((previous) => ({ ...previous, width: SIDEBAR_DEFAULT }))}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.preventDefault();
-            drag.current = {
-              x: event.clientX,
-              width,
-              sign: getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1,
-            };
-            setDragging(true);
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            if (!drag.current) return;
-            const next = clampSidebarWidth(
-              drag.current.width + (event.clientX - drag.current.x) * drag.current.sign,
-            );
-            setLayout((previous) => ({ ...previous, width: next }));
-          }}
-          onPointerUp={(event) => {
-            drag.current = null;
-            setDragging(false);
-            event.currentTarget.releasePointerCapture(event.pointerId);
-          }}
-          onPointerCancel={() => {
-            drag.current = null;
-            setDragging(false);
-          }}
-          onLostPointerCapture={() => {
-            drag.current = null;
-            setDragging(false);
-          }}
-          onKeyDown={(event) => {
-            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-            event.preventDefault();
-            const isRtl = getComputedStyle(event.currentTarget).direction === "rtl";
-            const next =
-              event.key === "Home"
-                ? SIDEBAR_MIN
-                : event.key === "End"
-                  ? SIDEBAR_MAX
-                  : width + ((event.key === "ArrowLeft") !== isRtl ? -10 : 10);
-            setLayout((previous) => ({ ...previous, width: clampSidebarWidth(next) }));
-          }}
-        />
-      )}
-    </aside>
+        {!drawer && !collapsed && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-label="调整侧边栏宽度"
+            aria-orientation="vertical"
+            aria-valuemin={SIDEBAR_MIN}
+            aria-valuemax={SIDEBAR_MAX}
+            aria-valuenow={width}
+            title="拖动调整宽度，双击恢复默认；方向键微调"
+            className="absolute inset-y-0 -end-1.5 z-base w-2 touch-none cursor-col-resize select-none hover:bg-accent focus-visible:bg-accent"
+            onDoubleClick={() => setLayout((previous) => ({ ...previous, width: SIDEBAR_DEFAULT }))}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              drag.current = {
+                x: event.clientX,
+                width,
+                sign: getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1,
+              };
+              setDragging(true);
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              if (!drag.current) return;
+              const next = clampSidebarWidth(
+                drag.current.width + (event.clientX - drag.current.x) * drag.current.sign,
+              );
+              setLayout((previous) => ({ ...previous, width: next }));
+            }}
+            onPointerUp={(event) => {
+              drag.current = null;
+              setDragging(false);
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }}
+            onPointerCancel={() => {
+              drag.current = null;
+              setDragging(false);
+            }}
+            onLostPointerCapture={() => {
+              drag.current = null;
+              setDragging(false);
+            }}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const isRtl = getComputedStyle(event.currentTarget).direction === "rtl";
+              const next =
+                event.key === "Home"
+                  ? SIDEBAR_MIN
+                  : event.key === "End"
+                    ? SIDEBAR_MAX
+                    : width + ((event.key === "ArrowLeft") !== isRtl ? -10 : 10);
+              setLayout((previous) => ({ ...previous, width: clampSidebarWidth(next) }));
+            }}
+          />
+        )}
+      </aside>
+    </SidebarExpandedGroupsProvider>
   );
 }

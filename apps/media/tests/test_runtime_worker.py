@@ -998,3 +998,67 @@ def test_chunk_uses_original_unsupported_codec_not_h264_playback(monkeypatch, tm
     assert processed.result.diagnostics["source_codec"] == "vp9"
     assert processed.result.diagnostics["output_codec"] == "h264"
     assert processed.result.diagnostics["fallback_reason"] == "unsupported_codec"
+
+
+def test_metadata_reconciles_vfr_frame_count_with_probed_timetable(tmp_path):
+    storage = _Storage()
+    source = _source(storage)
+    job_id = uuid4()
+    lease_token = uuid4()
+    claim = MediaClaim(
+        job_id=job_id,
+        generation=1,
+        lease_token=lease_token,
+        lease_expires_at="2026-10-19T00:00:00Z",
+        source=source,
+        spec=MetadataSpec(
+            generate_poster=False,
+            generate_playback=False,
+            probe_timetable=True,
+        ),
+        output_prefix=f"media-assets/{job_id}/g1/a{lease_token}/",
+        timetable_revision=0,
+        timing=WorkTiming(),
+    )
+
+    class _VfrProbe:
+        def probe_video_file(self, _path):
+            return {
+                "duration_ms": 49992,
+                "fps": 25.0,
+                "frame_count": 1250,
+                "width": 1920,
+                "height": 1080,
+                "codec": "hevc",
+            }
+
+        def probe_video_frame_timetable(self, _path):
+            return [
+                {"frame_index": 0, "pts_ms": 0, "is_keyframe": True, "pict_type": "I"},
+                {
+                    "frame_index": 1,
+                    "pts_ms": 40,
+                    "is_keyframe": False,
+                    "pict_type": "P",
+                },
+                {
+                    "frame_index": 2,
+                    "pts_ms": 12000,
+                    "is_keyframe": True,
+                    "pict_type": "I",
+                },
+            ]
+
+    processed = process_claim(
+        claim,
+        tmp_path / "source.mp4",
+        tmp_path / "out",
+        storage.identity,
+        hashlib.sha256(storage.body).hexdigest(),
+        probe_client=_VfrProbe(),
+    )
+
+    assert processed.result.timetable_total_frames == 3
+    assert processed.result.timetable_staged_count == 3
+    assert processed.result.metadata_patch["frame_timetable_frame_count"] == 3
+    assert processed.result.metadata_patch["frame_count"] == 3

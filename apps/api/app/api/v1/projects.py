@@ -155,17 +155,22 @@ def _frame_pipeline_supported(execution_unit, pipeline_stages) -> bool:
     return execution_unit != "frame" or len(pipeline_stages or []) <= 1
 
 
-def _build_video_input_selection(body, task_ids, *, max_frames: int):
+def _build_video_input_selection(body, task_ids, *, max_frames: int, video_sampling):
     from yoao_media_video_inputs import authority, values
+    from app.services.video_context import derive_step
 
+    sampling = video_sampling or {}
     return authority.VideoSelection(
         batch_id=body.batch_id,
         task_ids=task_ids,
         predict_mode=body.predict_mode,
         execution_scope=body.execution_scope,
+        target_fps=sampling.get("target_fps")
+        if sampling.get("mode") == "fps"
+        else None,
         sampling=values.FrameSampling(
             max_frames=max_frames,
-            step=1,
+            step=derive_step(None, sampling),
             width=1280,
             format="jpeg",
         ),
@@ -2205,6 +2210,7 @@ async def trigger_preannotation(
                     body,
                     explicit_task_ids,
                     max_frames=max_frames,
+                    video_sampling=project.video_sampling,
                 )
             )
             header = await _capture_video_input_manifest(

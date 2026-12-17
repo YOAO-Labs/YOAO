@@ -81,11 +81,13 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
     const destination =
       area === "settings" && canOpenSettings
         ? "settings/general"
-        : area === "learning" && canManage
-          ? "learning"
-          : access.hasCapability("project.read")
-            ? "data-manager/data"
-            : null;
+        : area === "preannotate" && canManage
+          ? "preannotate/run"
+          : area === "learning" && canManage
+            ? "learning"
+            : access.hasCapability("project.read")
+              ? "data-manager/data"
+              : null;
     if (destination) return <Navigate to={`/projects/${target}/${destination}`} />;
   }
 
@@ -294,6 +296,53 @@ export function ProjectContextNav({
     }
 
     if (canManage) {
+      const onPreannotate = area === "preannotate";
+      const prePathSection = matchPath(
+        { path: "/projects/:id/preannotate/:section", end: false },
+        location.pathname,
+      )?.params.section;
+      const preTabParam = new URLSearchParams(location.search).get("tab");
+      const rawPreSection = prePathSection ?? (onPreannotate ? preTabParam : null);
+      const preSection =
+        rawPreSection === "pipeline" || rawPreSection === "jobs" || rawPreSection === "failures"
+          ? rawPreSection
+          : "run";
+      items.push({
+        id: "proj-preannotate",
+        label: "AI 预标注",
+        icon: "sparkles",
+        to: onPreannotate ? current : `${base}/preannotate/run`,
+        active: onPreannotate,
+        children: [
+          {
+            id: "pre-run",
+            label: "执行预标",
+            to: onPreannotate && preSection === "run" ? current : `${base}/preannotate/run`,
+            active: onPreannotate && preSection === "run",
+          },
+          {
+            id: "pre-pipeline",
+            label: "流水线编排",
+            to:
+              onPreannotate && preSection === "pipeline" ? current : `${base}/preannotate/pipeline`,
+            active: onPreannotate && preSection === "pipeline",
+          },
+          {
+            id: "pre-jobs",
+            label: "队列与历史",
+            to: onPreannotate && preSection === "jobs" ? current : `${base}/preannotate/jobs`,
+            active: onPreannotate && preSection === "jobs",
+          },
+          {
+            id: "pre-failures",
+            label: "失败与导入",
+            to:
+              onPreannotate && preSection === "failures" ? current : `${base}/preannotate/failures`,
+            active: onPreannotate && preSection === "failures",
+          },
+        ],
+      });
+
       const onLearning = area === "learning";
       const pathname = location.pathname;
       const params = new URLSearchParams(location.search);
@@ -417,7 +466,8 @@ export function ProjectContextNav({
     return items;
   }, [area, base, canManage, canRead, current, location, project, projectId, settings]);
 
-  const { expandedIds, toggleGroup, openGroup } = useSidebarExpandedGroups(featureItems);
+  const { expandedIds, setGroupOpen, toggleGroup, openGroup } =
+    useSidebarExpandedGroups(featureItems);
   const backLabel = role === "super_admin" ? "返回项目管理" : "返回项目总览";
 
   return (
@@ -459,6 +509,7 @@ export function ProjectContextNav({
               items={workbenchItems}
               expandedIds={expandedIds}
               onToggleGroup={toggleGroup}
+              onSetGroupOpen={setGroupOpen}
               onOpenGroup={openGroup}
               onDismiss={onDismiss}
             />
@@ -477,6 +528,7 @@ export function ProjectContextNav({
               items={featureItems}
               expandedIds={expandedIds}
               onToggleGroup={toggleGroup}
+              onSetGroupOpen={setGroupOpen}
               onOpenGroup={openGroup}
               onDismiss={onDismiss}
             />

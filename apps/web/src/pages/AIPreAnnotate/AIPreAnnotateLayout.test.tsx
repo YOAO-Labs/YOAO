@@ -24,7 +24,10 @@ function setup(path: string) {
           <Route path="/ai-pre" element={<AIPreAnnotateLayout />}>
             <Route index element={<p>项目内容</p>} />
             <Route path="pipelines" element={<p>编排内容</p>} />
+            <Route path="pipelines/new" element={<p>新建编排内容</p>} />
+            <Route path="pipelines/:pipelineId/edit" element={<p>编辑编排内容</p>} />
             <Route path="jobs" element={<p>历史内容</p>} />
+            <Route path="failures" element={<p>失败内容</p>} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -39,33 +42,34 @@ describe("AI preannotation page shell", () => {
   });
 
   it.each([
-    ["/ai-pre", "执行预标注"],
-    ["/ai-pre/pipelines", "编排库"],
-    ["/ai-pre/jobs?tab=video&project_id=p1", "视频追踪历史"],
-    ["/ai-pre/jobs/", "图像任务历史"],
+    ["/ai-pre", "执行预标"],
+    ["/ai-pre/pipelines", "流水线编排"],
+    ["/ai-pre/pipelines/new", "流水线编排"],
+    ["/ai-pre/pipelines/pipe-1/edit", "流水线编排"],
+    ["/ai-pre/jobs?tab=video&project_id=p1", "队列与历史"],
+    ["/ai-pre/failures", "失败与导入"],
   ])(
-    "shows the active view in sidebar and header badge for %s without duplicate in-page nav",
+    "shows the active view in secondary sidebar dropdown and header badge for %s without in-page tablist",
     (path, active) => {
       setup(path);
       expect(screen.getByRole("heading", { level: 1, name: "AI 预标注" })).toBeVisible();
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-      expect(screen.queryByRole("navigation", { name: "AI 预标视图" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
       const nav = screen.getByRole("navigation", { name: "智能与模型" });
       expect(within(nav).getByRole("link", { name: active, current: "page" })).toBeVisible();
     },
   );
 
-  it("navigates through the sidebar sub-routes while keeping a fixed heading", () => {
+  it("navigates through the 4 secondary sidebar sub-routes while keeping a fixed heading", () => {
     setup("/ai-pre");
     const nav = screen.getByRole("navigation", { name: "智能与模型" });
-    fireEvent.click(within(nav).getByRole("link", { name: "编排库" }));
+    fireEvent.click(within(nav).getByRole("link", { name: "流水线编排" }));
     expect(screen.getByText("编排内容")).toBeVisible();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AI 预标注");
-    fireEvent.click(within(nav).getByRole("link", { name: "图像任务历史" }));
+    fireEvent.click(within(nav).getByRole("link", { name: "队列与历史" }));
     expect(screen.getByText("历史内容")).toBeVisible();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AI 预标注");
-    expect(within(nav).getByRole("link", { name: "执行预标注" })).not.toHaveAttribute(
-      "aria-current",
-    );
+    fireEvent.click(within(nav).getByRole("link", { name: "失败与导入" }));
+    expect(screen.getByText("失败内容")).toBeVisible();
+    expect(within(nav).getByRole("link", { name: "执行预标" })).not.toHaveAttribute("aria-current");
   });
 });

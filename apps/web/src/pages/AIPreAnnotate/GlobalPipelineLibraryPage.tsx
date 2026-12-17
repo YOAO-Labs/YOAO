@@ -1,614 +1,418 @@
-import { listStyles } from "@/components/ui/listStyles";
-import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
-import { useCapabilityInstances } from "@/api/mlCapabilities";
+import type { ProjectPipeline } from "@/api/projectPipelines";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Modal } from "@/components/ui/Modal";
+import { NativeSelect } from "@/components/ui/NativeSelect";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { useToastStore } from "@/components/ui/Toast";
+import { confirmDialog } from "@/components/ui/decisionDialog";
+import { useAIPreProjectSummary } from "@/hooks/useBulkPreannotateActions";
+import { useDeleteProjectPipeline, useProjectPipelines } from "@/hooks/useProjectPipelines";
+import { useAuthStore } from "@/stores/authStore";
+import { ApplyPipelineModal } from "./pipelines/ApplyPipelineModal";
 import {
-  useCreateProjectPipeline,
-  useDeleteProjectPipeline,
-  useProjectPipelines,
-} from "@/hooks/useProjectPipelines";
-import type { ProjectPipeline, ProjectPipelineScope } from "@/api/projectPipelines";
-import type { PipelineSource, PipelineStagePayload } from "@/hooks/usePreannotation";
-import { GEOMETRIC_TASKS } from "./components/usePreannotateConfig";
-import { usePipelineComposer } from "./hooks/usePipelineComposer";
-import { GlobalStageInspector, type GlobalModelOption } from "./components/GlobalStageInspector";
+  GlobalPipelinePanelModal,
+  type GlobalPipelinePanelState,
+} from "./pipelines/GlobalPipelinePanelModal";
+import { PipelineCardGrid } from "./pipelines/PipelineCardGrid";
 import {
-  ROOT_SID,
-  SOURCE_SID,
-  classFilterText,
-  sourceNodeShape,
-  detailOf,
-  producesGeometry,
-  roleOf,
-  stageWarning,
-  variantText,
-  roiText,
-  type GraphNodeModel,
-  type StageEntry,
-} from "./utils/pipelineGraph";
+  clearPipelineDraft,
+  globalCreateDraftKey,
+  globalEditDraftKey,
+  hasPipelineDraft,
+  usePipelineDraftVersion,
+} from "./pipelines/pipelineDraftStore";
+import {
+  PIPELINE_SCOPE_LABELS,
+  canCreatePublicPipeline,
+  canEditPipeline,
+  describePipelineError,
+  resolvePipelineModality,
+} from "./pipelines/pipelinePresentation";
 
-const SCOPE_LABELS: Record<ProjectPipelineScope, string> = {
-  private: "私有",
-  organization: "组织",
-  public: "公共",
-};
-import styles from "./GlobalPipelineLibraryPage.module.css";
+type ScopeFilter = "all" | "public" | "organization" | "private";
+type ModalityFilter = "all" | "image" | "video";
 
-const PipelineGraphCanvas = lazy(() => import("./components/PipelineGraphCanvas"));
+export interface GlobalPipelineLibraryPageProps {
+  initialPanelMode?: "create" | "edit";
+}
 
-export default function GlobalPipelineLibraryPage() {
+export function GlobalPipelineLibraryPage({ initialPanelMode }: GlobalPipelineLibraryPageProps) {
+  const navigate = useNavigate();
+  const { pipelineId: routePipelineId } = useParams();
+  const [searchParams] = useSearchParams();
+  const routeFromId = searchParams.get("from");
   const pushToast = useToastStore((s) => s.push);
-  const createProjectPipeline = useCreateProjectPipeline();
-  const capabilityInstancesQ = useCapabilityInstances();
-  const [pipelineName, setPipelineName] = useState("");
-  const [loadedPipelineId, setLoadedPipelineId] = useState<string | null>(null);
-  const [pipelineScope, setPipelineScope] =
-    useState<Extract<ProjectPipelineScope, "public" | "organization">>("public");
+  const me = useAuthStore((s) => s.user);
+  const isSuperAdmin = canCreatePublicPipeline(me);
 
-  const globalModelOptions = useMemo<GlobalModelOption[]>(() => {
-    const out: GlobalModelOption[] = [];
-    for (const inst of capabilityInstancesQ.data?.instances ?? []) {
-      for (const model of inst.models ?? []) {
-        out.push({
-          key: `${inst.backend_id}::${model.id}`,
-          backendId: inst.backend_id,
-          backendName: inst.name,
-          model,
-          disabled: inst.state === "error",
-        });
-      }
+  const projectPipelinesQ = useProjectPipelines();
+  const deleteProjectPipeline = useDeleteProjectPipeline();
+  const draftVersion = usePipelineDraftVersion();
+
+  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
+  const [modalityFilter, setModalityFilter] = useState<ModalityFilter>("all");
+  const [libraryKeyword, setLibraryKeyword] = useState("");
+  const [applyTargetPipeline, setApplyTargetPipeline] = useState<ProjectPipeline | null>(null);
+  const [pickProjectState, setPickProjectState] = useState<{
+    open: boolean;
+    fromPipeline: ProjectPipeline | null;
+  }>({ open: false, fromPipeline: null });
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const [panelState, setPanelState] = useState<GlobalPipelinePanelState | null>(() => {
+    if (initialPanelMode === "create") {
+      return { mode: "create", fromId: routeFromId };
     }
-    return out;
-  }, [capabilityInstancesQ.data]);
-
-  const uniqueBackendCount = useMemo(() => {
-    const set = new Set<string>();
-    for (const o of globalModelOptions) if (!o.disabled) set.add(o.backendId);
-    return set.size;
-  }, [globalModelOptions]);
-
-  const {
-    stagesGraph,
-    setStagesGraph,
-    selectedSid,
-    setSelectedSid,
-    onStageChange,
-    onStageCaps,
-    downstreamPayloads,
-    allDownstreamReady,
-    addStage,
-    removeStage,
-    onReparent,
-    canReparentConn,
-    canAddChildAt,
-    conflictInfo,
-    hasKeyConflict,
-    stageCapsRef,
-    reset: resetComposer,
-  } = usePipelineComposer({
-    availableBackendCount: uniqueBackendCount,
-    hasCompatibleDownstream: globalModelOptions.some(
-      (option) =>
-        !option.disabled &&
-        !option.model.is_interactive &&
-        option.model.composition !== "composite" &&
-        ((option.model.supported_inputs ?? []).includes("crop") ||
-          (option.model.supported_inputs ?? []).includes("bbox_prompt")),
-    ),
-    onWarn: (msg, sub) => pushToast({ msg, sub, kind: "warning" }),
-    onCascadeDelete: (n) => pushToast({ msg: "已删除阶段", sub: `连带移除 ${n} 个子阶段` }),
+    if (initialPanelMode === "edit" && routePipelineId) {
+      return { mode: "edit", pipelineId: routePipelineId };
+    }
+    return null;
   });
 
-  const [sourcePayload, setSourcePayload] = useState<PipelineStagePayload | null>(null);
-  const [loadedSourceSeed, setLoadedSourceSeed] = useState<PipelineStagePayload | null>(null);
-  const [loadedDownstreamSeedBySid, setLoadedDownstreamSeedBySid] = useState<
-    Record<string, PipelineStagePayload>
-  >({});
-  const onSourceChange = useCallback((payload: PipelineStagePayload | null) => {
-    setSourcePayload(payload);
-  }, []);
-  const onSourceCaps = useCallback(
-    (caps: Parameters<typeof onStageCaps>[1]) => onStageCaps(SOURCE_SID, caps),
-    [onStageCaps],
-  );
-
-  const nameOfBackend = useCallback(
-    (id?: string | null) => globalModelOptions.find((o) => o.backendId === id)?.backendName,
-    [globalModelOptions],
-  );
-
-  const classesForSid = useCallback(
-    (sid: string): string[] => {
-      const payload =
-        sid === SOURCE_SID
-          ? sourcePayload
-          : (downstreamPayloads[stagesGraph.findIndex((s) => s.sid === sid)] ?? null);
-      if (!payload?.ml_backend_id || !payload?.model_id) return [];
-      const opt = globalModelOptions.find(
-        (o) => o.key === `${payload.ml_backend_id}::${payload.model_id}`,
+  useEffect(() => {
+    if (initialPanelMode === "create") {
+      setPanelState({ mode: "create", fromId: routeFromId });
+    } else if (initialPanelMode === "edit" && routePipelineId) {
+      setPanelState((prev) =>
+        prev && prev.mode === "edit" && prev.pipelineId === routePipelineId
+          ? prev
+          : { mode: "edit", pipelineId: routePipelineId },
       );
-      return (opt?.model.classes ?? []).map((c) => c.name);
-    },
-    [sourcePayload, downstreamPayloads, stagesGraph, globalModelOptions],
-  );
+    }
+  }, [initialPanelMode, routePipelineId, routeFromId]);
 
-  const [srcDataType, setSrcDataType] = useState<"image" | "video">("image");
-  const [srcExecUnit, setSrcExecUnit] = useState<"video" | "frame">("video");
-  const isVideoTracking = srcDataType === "video" && srcExecUnit === "video";
-  const srcMeta = useMemo<PipelineSource>(
-    () => ({
-      kind: "dataset",
-      data_type: srcDataType,
-      execution_unit: srcDataType === "video" ? srcExecUnit : undefined,
-    }),
-    [srcDataType, srcExecUnit],
-  );
-  const sourcePool = useMemo(
-    () =>
-      globalModelOptions.filter((o) =>
-        isVideoTracking ? o.model.task === "tracker" : GEOMETRIC_TASKS.includes(o.model.task ?? ""),
-      ),
-    [globalModelOptions, isVideoTracking],
-  );
+  useEffect(() => {
+    const previous = document.title;
+    document.title = "流水线编排 · AI 预标注 · YOAO";
+    return () => {
+      document.title = previous;
+    };
+  }, []);
 
-  const allWarnings = useMemo(() => {
-    const out: string[] = [];
-    const srcWarn = stageWarning(sourcePayload, stageCapsRef.current[SOURCE_SID]);
-    if (srcWarn) out.push(`源: ${srcWarn}`);
-    stagesGraph.forEach((e, i) => {
-      if (e.parentSid == null || e.sid === SOURCE_SID) return;
-      const w = stageWarning(downstreamPayloads[i], stageCapsRef.current[e.sid]);
-      if (w) out.push(`阶段 ${i - 1}: ${w}`);
+  const allPipelines = useMemo(() => projectPipelinesQ.data ?? [], [projectPipelinesQ.data]);
+
+  const filteredPipelines = useMemo(() => {
+    const q = libraryKeyword.trim().toLowerCase();
+    return allPipelines.filter((p) => {
+      if (scopeFilter !== "all" && p.scope !== scopeFilter) return false;
+      const mod = resolvePipelineModality(p);
+      if (modalityFilter !== "all" && mod.kind !== modalityFilter) return false;
+      if (!q) return true;
+      const stageModels = p.stages.map((s) => `${s.model_id ?? ""} ${s.task ?? ""}`).join(" ");
+      return p.name.toLowerCase().includes(q) || stageModels.toLowerCase().includes(q);
     });
-    return out;
-  }, [sourcePayload, stagesGraph, downstreamPayloads, stageCapsRef]);
+  }, [allPipelines, scopeFilter, modalityFilter, libraryKeyword]);
 
-  const graphNodes = useMemo<GraphNodeModel[]>(() => {
-    const srcOption = sourcePayload
-      ? globalModelOptions.find(
-          (o) => o.key === `${sourcePayload.ml_backend_id}::${sourcePayload.model_id}`,
-        )
-      : null;
-    const srcShape = sourceNodeShape(srcMeta, srcOption?.model);
-    return stagesGraph.map<GraphNodeModel>((e, i) => {
-      if (e.parentSid == null) {
-        return {
-          sid: e.sid,
-          parentSid: null,
-          role: { label: "数据源", variant: "accent", icon: "box" },
-          detail: srcShape.sourceTypeLabel,
-          runState: "pending",
-          producesGeometry: true,
-          canAddChild: false,
-          conflict: false,
-          ready: true,
-          sourceTypeLabel: srcShape.sourceTypeLabel,
-          executionUnitLabel: srcShape.executionUnitLabel,
-          warning: null,
-        };
-      }
-      if (e.sid === SOURCE_SID) {
-        return {
-          sid: e.sid,
-          parentSid: e.parentSid,
-          role: srcShape.role,
-          detail: srcOption?.model.display_name ?? "请配置源模型",
-          runState: "pending",
-          producesGeometry: true,
-          canAddChild: canAddChildAt(e.sid),
-          conflict: false,
-          ready: !!sourcePayload,
-          backendName: srcOption?.backendName,
-          modelId: srcOption?.model.id,
-          taskType: srcOption?.model.task,
-          warning: stageWarning(sourcePayload, stageCapsRef.current[SOURCE_SID]),
-        };
-      }
-      const p = downstreamPayloads[i];
-      return {
-        sid: e.sid,
-        parentSid: e.parentSid,
-        role: roleOf(p),
-        detail: detailOf(p),
-        runState: "pending",
-        producesGeometry: producesGeometry(p),
-        canAddChild: canAddChildAt(e.sid),
-        conflict: (conflictInfo.perCard[e.sid]?.size ?? 0) > 0,
-        ready: p != null,
-        backendName: nameOfBackend(p?.ml_backend_id),
-        warning: stageWarning(p, stageCapsRef.current[e.sid]),
-        classFilter: classFilterText(p),
-        modelId: p?.model_id,
-        taskType: p?.task,
-        roiInfo: roiText(p),
-        variantInfo: variantText(p),
-      };
-    });
+  const hasActiveFilters =
+    scopeFilter !== "all" || modalityFilter !== "all" || libraryKeyword.trim().length > 0;
+  const filterSummary = [
+    scopeFilter !== "all" ? PIPELINE_SCOPE_LABELS[scopeFilter] : "",
+    modalityFilter === "image" ? "图像" : modalityFilter === "video" ? "视频" : "",
+    libraryKeyword.trim(),
+  ]
+    .filter(Boolean)
+    .join(" / ");
+
+  const hasCreateDraft = useMemo(
+    () => isSuperAdmin && hasPipelineDraft(globalCreateDraftKey()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    sourcePayload,
-    srcMeta,
-    stagesGraph,
-    downstreamPayloads,
-    canAddChildAt,
-    conflictInfo,
-    nameOfBackend,
-    globalModelOptions,
-  ]);
+    [isSuperAdmin, draftVersion],
+  );
 
-  const stageNumberBySid = useMemo(() => {
-    const m: Record<string, number> = {};
-    stagesGraph.forEach((e, i) => {
-      if (e.parentSid != null) m[e.sid] = i - 1;
-    });
-    return m;
-  }, [stagesGraph]);
-
-  const hasDownstreamCards = stagesGraph.some((e) => e.parentSid != null && e.sid !== SOURCE_SID);
-
-  const savePipeline = async () => {
-    const name = pipelineName.trim();
-    if (!name) {
-      pushToast({ msg: "请输入编排名称", kind: "warning" });
-      return;
-    }
-    if (!sourcePayload) {
-      pushToast({ msg: "请配置源阶段模型", kind: "warning" });
-      return;
-    }
-    if (hasDownstreamCards && !allDownstreamReady) {
-      pushToast({ msg: "下游阶段未就绪", sub: "请配齐各阶段参数", kind: "warning" });
-      return;
-    }
-    if (hasKeyConflict) {
-      pushToast({
-        msg: "存在属性键冲突",
-        sub: `冲突键: ${Array.from(conflictInfo.displayFinals).join("、")}`,
-        kind: "warning",
-      });
-      return;
-    }
-
-    const stages: PipelineStagePayload[] = stagesGraph.flatMap<PipelineStagePayload>((e, i) => {
-      if (e.parentSid == null) return [];
-      if (e.sid === SOURCE_SID)
-        return [
-          {
-            ...(sourcePayload as PipelineStagePayload),
-            stage: 0,
-            source: srcMeta,
-          } as PipelineStagePayload,
-        ];
-      return [
-        {
-          ...(downstreamPayloads[i] as PipelineStagePayload),
-          stage: i - 1,
-          parent_stage: stageNumberBySid[e.parentSid],
-        } as PipelineStagePayload,
-      ];
-    });
-
-    try {
-      await createProjectPipeline.mutateAsync({
-        name,
-        scope: pipelineScope,
-        project_id: null,
-        organization_id: null,
-        stages,
-        is_default: false,
-      });
-      pushToast({
-        msg: pipelineScope === "public" ? "已保存为公共编排" : "已保存为组织编排",
-        sub: `${stages.length} 阶段 · 可在项目预标入口套用`,
-        kind: "success",
-      });
-    } catch (e) {
-      pushToast({
-        msg: "保存编排失败",
-        sub: (e as Error).message,
-        kind: "warning",
-      });
+  const handlePanelChange = (next: GlobalPipelinePanelState | null) => {
+    setPanelState(next);
+    if (next === null && initialPanelMode) {
+      navigate("/ai-pre/pipelines", { replace: true });
     }
   };
 
-  useEffect(() => {
-    if (!stagesGraph.some((e) => e.sid === selectedSid)) {
-      setSelectedSid(SOURCE_SID);
+  const handleCreateClick = () => {
+    if (isSuperAdmin) {
+      setPanelState({ mode: "create", fromId: null });
+    } else {
+      setPickProjectState({ open: true, fromPipeline: null });
     }
-  }, [selectedSid, stagesGraph, setSelectedSid]);
+  };
 
-  const projectPipelinesQ = useProjectPipelines(undefined);
-  const deleteProjectPipeline = useDeleteProjectPipeline();
-  const libraryPipelines = useMemo(
-    () =>
-      (projectPipelinesQ.data ?? []).filter(
-        (p) => p.scope === "public" || p.scope === "organization",
-      ),
-    [projectPipelinesQ.data],
-  );
+  const handleEdit = (pipeline: ProjectPipeline) => {
+    setPanelState({ mode: "edit", pipelineId: pipeline.id, pipeline });
+  };
 
-  const loadFromPipeline = useCallback(
-    (p: ProjectPipeline) => {
-      resetComposer();
-      setLoadedPipelineId(p.id);
-      setPipelineName(p.name);
-      if (p.scope === "public" || p.scope === "organization") {
-        setPipelineScope(p.scope);
-      }
-      const stages = p.stages ?? [];
-      if (stages.length === 0) return;
-      setLoadedSourceSeed(stages[0]);
-      setSourcePayload(stages[0]);
-      const newGraph: StageEntry[] = [
-        { sid: ROOT_SID, parentSid: null },
-        { sid: SOURCE_SID, parentSid: ROOT_SID },
-      ];
-      const seed: Record<string, PipelineStagePayload> = {};
-      for (let i = 1; i < stages.length; i++) {
-        const s = stages[i];
-        const sid = `loaded-${s.stage}`;
-        const parentSid =
-          s.parent_stage == null || s.parent_stage === 0 ? SOURCE_SID : `loaded-${s.parent_stage}`;
-        newGraph.push({ sid, parentSid });
-        seed[sid] = s;
-      }
-      setStagesGraph(newGraph);
-      setLoadedDownstreamSeedBySid(seed);
-      setSelectedSid(SOURCE_SID);
-      pushToast({
-        msg: "已加载到画布",
-        sub: `${p.name} · ${stages.length} 阶段`,
-        kind: "success",
-      });
-    },
-    [resetComposer, setStagesGraph, setSelectedSid, pushToast],
-  );
+  const handleDuplicate = (pipeline: ProjectPipeline) => {
+    if (isSuperAdmin) {
+      setPanelState({ mode: "create", fromId: pipeline.id });
+    } else {
+      setPanelState(null);
+      setPickProjectState({ open: true, fromPipeline: pipeline });
+    }
+  };
 
-  const onDeletePipeline = (id: string, name: string) => {
-    deleteProjectPipeline.mutate(id, {
-      onSuccess: () => pushToast({ msg: "已删除命名编排", sub: name, kind: "success" }),
-      onError: (e) =>
+  const handleDelete = async (pipeline: ProjectPipeline) => {
+    const confirmed = await confirmDialog({
+      tone: "danger",
+      title: `删除编排「${pipeline.name}」`,
+      description: "删除后无法恢复该编排配置，不影响历史已生成的预标结果。",
+      details: `可见范围：${PIPELINE_SCOPE_LABELS[pipeline.scope]} · ${pipeline.stages.length} 个阶段`,
+      confirmLabel: "删除编排",
+    });
+    if (!confirmed) return;
+
+    setDeletingId(pipeline.id);
+    deleteProjectPipeline.mutate(pipeline.id, {
+      onSuccess: () => {
+        clearPipelineDraft(globalEditDraftKey(pipeline.id));
+        setPanelState((cur) => {
+          if (!cur) return null;
+          if (cur.mode === "view" && cur.pipeline.id === pipeline.id) return null;
+          if (cur.mode === "edit" && cur.pipelineId === pipeline.id) return null;
+          return cur;
+        });
+        pushToast({ msg: "已删除编排", sub: pipeline.name, kind: "success" });
+      },
+      onError: (err) =>
         pushToast({
-          msg: "删除命名编排失败",
-          sub: (e as Error).message,
+          msg: "删除编排失败",
+          sub: describePipelineError(err),
           kind: "warning",
         }),
+      onSettled: () => setDeletingId(null),
     });
+  };
+
+  const clearFilters = () => {
+    setScopeFilter("all");
+    setModalityFilter("all");
+    setLibraryKeyword("");
   };
 
   return (
-    <div className={styles.page}>
-      <section aria-label="编排编辑器">
-        <div className={styles.toolbar}>
-          <div className={styles.toolbarGroup}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>保存名称</span>
-              <input
-                className={styles.textInput}
-                value={pipelineName}
-                onChange={(e) => setPipelineName(e.target.value)}
-                placeholder="例如 detect → 车辆属性"
-              />
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>可见范围</span>
-              <select
-                className={styles.selectInput}
-                value={pipelineScope}
-                onChange={(e) =>
-                  setPipelineScope(
-                    e.target.value as Extract<ProjectPipelineScope, "public" | "organization">,
-                  )
-                }
-                aria-label="全局编排可见范围"
-              >
-                <option value="public">公共</option>
-                <option value="organization">组织</option>
-              </select>
-              {pipelineScope === "organization" && (
-                <span className={styles.hint}>
-                  页面尚不能指定组织，选择组织范围保存会被拒绝；请通过 API 创建并指定
-                  organization_id。
-                </span>
-              )}
-            </label>
+    <div className="flex flex-col gap-5">
+      <section aria-labelledby="global-pipelines-heading" className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="global-pipelines-heading" className="text-sm font-semibold text-foreground">
+                编排库
+              </h2>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {hasActiveFilters
+                  ? `匹配 ${filteredPipelines.length} / 共 ${allPipelines.length} 条`
+                  : `共 ${allPipelines.length} 条`}
+              </span>
+              {hasCreateDraft && <Badge variant="warning">有未保存新建草稿</Badge>}
+            </div>
+            {!isSuperAdmin && (
+              <p className="text-xs text-muted-foreground">
+                全局公共编排由超级管理员维护；你可查看、套用到项目，或选择所属项目新建与复制私有编排。
+              </p>
+            )}
           </div>
-          <div className={styles.actions}>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={savePipeline}
-              disabled={!sourcePayload || createProjectPipeline.isPending}
-              title="把画布上的编排保存为命名编排"
+
+          <Button type="button" size="sm" variant="primary" onClick={handleCreateClick}>
+            <Icon name="plus" size={14} />
+            {isSuperAdmin ? (hasCreateDraft ? "继续新建编排" : "新建编排") : "选择项目新建编排"}
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              aria-label="编排可见范围筛选"
+              value={scopeFilter}
+              onValueChange={(v) => setScopeFilter((v as ScopeFilter) || "all")}
             >
-              <Icon name="save" size={12} />
-              保存公共编排
+              <SegmentedControlItem value="all">全部范围</SegmentedControlItem>
+              <SegmentedControlItem value="public">公共</SegmentedControlItem>
+              <SegmentedControlItem value="organization">组织</SegmentedControlItem>
+              <SegmentedControlItem value="private">项目私有</SegmentedControlItem>
+            </SegmentedControl>
+
+            <SegmentedControl
+              aria-label="编排模态筛选"
+              value={modalityFilter}
+              onValueChange={(v) => setModalityFilter((v as ModalityFilter) || "all")}
+            >
+              <SegmentedControlItem value="all">全部模态</SegmentedControlItem>
+              <SegmentedControlItem value="image">图像</SegmentedControlItem>
+              <SegmentedControlItem value="video">视频</SegmentedControlItem>
+            </SegmentedControl>
+          </div>
+
+          <SearchInput
+            ariaLabel="搜索编排名称或模型"
+            type="search"
+            value={libraryKeyword}
+            onChange={setLibraryKeyword}
+            placeholder="搜索编排名称或模型…"
+            width={220}
+          />
+        </div>
+
+        <PipelineCardGrid
+          pipelines={filteredPipelines}
+          totalCount={allPipelines.length}
+          isLoading={projectPipelinesQ.isLoading}
+          isError={projectPipelinesQ.isError}
+          onRetry={() => void projectPipelinesQ.refetch()}
+          hasActiveFilters={hasActiveFilters}
+          filterSummary={filterSummary}
+          onClearFilters={clearFilters}
+          emptyTitle="暂无已保存的流水线编排"
+          emptyDescription={
+            isSuperAdmin
+              ? "新建一条多阶段预标编排后，可沉淀为全局公共模板并一键套用到任意匹配模态的项目。"
+              : "当前还没有可见的编排模板。你可以选择一个项目，进入项目内新建私有编排。"
+          }
+          emptyAction={
+            <Button type="button" size="sm" variant="primary" onClick={handleCreateClick}>
+              <Icon name="plus" size={14} />
+              {isSuperAdmin ? "新建编排" : "选择项目新建编排"}
             </Button>
-          </div>
-        </div>
-
-        {allWarnings.length > 0 && (
-          <div className={styles.warnBar}>
-            <Icon name="warning" size={12} />
-            <div>
-              <strong>{allWarnings.length} 个警示</strong>
-              <ul className={styles.warnList}>
-                {allWarnings.map((w, i) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        )}
-
-        {hasKeyConflict && (
-          <div className={styles.warnBar}>
-            <Icon name="warning" size={12} />
-            <span>
-              多个阶段写同一属性键：
-              {Array.from(conflictInfo.displayFinals).join("、")}
-              。保存会被拒绝，请调整各阶段的属性标签或写回键。
-            </span>
-          </div>
-        )}
-
-        <div className={styles.editorTwoCol}>
-          <div className={styles.editorCanvas}>
-            <Suspense fallback={<div className={styles.canvasFallback}>加载编排画布…</div>}>
-              <PipelineGraphCanvas
-                models={graphNodes}
-                selectedSid={selectedSid}
-                onSelect={setSelectedSid}
-                onAddChild={addStage}
-                onRemove={removeStage}
-                onReparent={onReparent}
-                canReparentConn={canReparentConn}
-              />
-            </Suspense>
-            {uniqueBackendCount < 2 ? (
-              <span className={styles.stageEmptyHint}>
-                下游阶段需要兼容裁剪图或框提示的非交互、非组合模型；请查看已注册服务的模型能力。
-              </span>
-            ) : !hasDownstreamCards ? (
-              <span className={styles.stageEmptyHint}>
-                从源模型的 <Icon name="plus" size={10} /> 拖出（或点 +）加下游阶段：源出框后，
-                下游对每个框跑分类/检测子物体。
-              </span>
-            ) : null}
-          </div>
-
-          <div className={styles.editorInspector}>
-            <div hidden={selectedSid !== ROOT_SID}>
-              <strong className={styles.sectionTitle}>输入节点 · 数据源</strong>
-              <label className={styles.field}>
-                <span>数据类型</span>
-                <select
-                  className={styles.selectInput}
-                  value={srcDataType}
-                  onChange={(e) => setSrcDataType(e.target.value as "image" | "video")}
-                >
-                  <option value="image">图像</option>
-                  <option value="video">视频</option>
-                </select>
-              </label>
-              {srcDataType === "video" && (
-                <label className={styles.field}>
-                  <span>执行单位</span>
-                  <select
-                    className={styles.selectInput}
-                    value={srcExecUnit}
-                    onChange={(e) => setSrcExecUnit(e.target.value as "video" | "frame")}
-                  >
-                    <option value="video">整段序列</option>
-                    <option value="frame">逐帧</option>
-                  </select>
-                </label>
-              )}
-              <div className={styles.stageEmptyHint}>
-                {isVideoTracking
-                  ? "对整段视频做多目标追踪，生成跨帧轨迹；源模型只列追踪模型，下游对轨迹补充结果。"
-                  : srcDataType === "video"
-                    ? "对每一帧独立做图像检测，生成无跨帧关联的单帧框；下游对检出框富集。"
-                    : "源模型只列图像检测；下游对检出框富集。"}
-              </div>
-            </div>
-            <GlobalStageInspector
-              key={loadedPipelineId ?? "source-new"}
-              kind="source"
-              stageIndex={0}
-              pool={sourcePool}
-              value={sourcePayload ?? loadedSourceSeed}
-              onChange={onSourceChange}
-              onCaps={onSourceCaps}
-              hidden={selectedSid !== SOURCE_SID}
-              displayIndex={1}
-            />
-            {stagesGraph.map((e, i) =>
-              e.parentSid == null || e.sid === SOURCE_SID ? null : (
-                <GlobalStageInspector
-                  key={e.sid}
-                  kind="stage"
-                  stageIndex={i - 1}
-                  parentStageIndex={stageNumberBySid[e.parentSid]}
-                  pool={globalModelOptions}
-                  parentClasses={classesForSid(e.parentSid)}
-                  value={downstreamPayloads[i] ?? loadedDownstreamSeedBySid[e.sid] ?? null}
-                  onChange={(payload) => onStageChange(e.sid, payload)}
-                  onCaps={(caps) => onStageCaps(e.sid, caps)}
-                  onRemove={() => removeStage(e.sid)}
-                  warning={stageWarning(downstreamPayloads[i], stageCapsRef.current[e.sid])}
-                  conflictKeys={conflictInfo.perCard[e.sid]}
-                  hidden={selectedSid !== e.sid}
-                  displayIndex={i}
-                />
-              ),
-            )}
-          </div>
-        </div>
+          }
+          mode="global"
+          canEdit={(p) => canEditPipeline(p, me)}
+          hasDraft={(p) => {
+            void draftVersion;
+            return hasPipelineDraft(globalEditDraftKey(p.id));
+          }}
+          onView={(p) => setPanelState({ mode: "view", pipeline: p })}
+          onEdit={handleEdit}
+          onDuplicate={handleDuplicate}
+          onApplyToProject={setApplyTargetPipeline}
+          onDelete={(p) => void handleDelete(p)}
+          busyPipelineId={deletingId}
+        />
       </section>
 
-      <section aria-labelledby="named-pipeline-library">
-        <div className={styles.libraryHeader}>
-          <h2 id="named-pipeline-library" className={styles.sectionTitle}>
-            命名编排库（公共 / 组织）
-          </h2>
-          <span className={styles.hint}>列出公共和组织编排；可加载到画布编辑，或删除。</span>
-        </div>
-        {projectPipelinesQ.isLoading ? (
-          <div className={styles.stageEmptyHint}>加载中…</div>
-        ) : libraryPipelines.length === 0 ? (
-          <div className={styles.stageEmptyHint}>
-            暂无命名编排。保存一条上方画布后会出现在这里。
-          </div>
-        ) : (
-          <VirtualListViewport
-            items={libraryPipelines}
-            getItemKey={(p) => p.id}
-            estimateSize={56}
-            ariaLabel="命名编排库"
-            className={`${listStyles.surface} max-h-96`}
-          >
-            {(p) => (
-              <div
-                className={`${listStyles.row} flex flex-wrap items-center justify-between gap-3`}
-              >
-                <div className={styles.libraryRowMain}>
-                  <strong>{p.name}</strong>
-                  <span className={styles.libraryMeta}>
-                    {SCOPE_LABELS[p.scope]} · {p.stages.length} 阶段 · 已套用 {p.usage_count ?? 0}{" "}
-                    次
-                  </span>
-                </div>
-                <div className={styles.libraryRowActions}>
-                  <Button
-                    size="sm"
-                    variant="default"
-                    onClick={() => loadFromPipeline(p)}
-                    title="把这条编排回填到上方画布, 可继续编辑保存为新条"
-                  >
-                    <Icon name="download" size={12} />
-                    加载编辑
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onDeletePipeline(p.id, p.name)}
-                    disabled={deleteProjectPipeline.isPending}
-                    title="删除该命名编排 (仅所有者/超管可删)"
-                  >
-                    <Icon name="trash" size={12} />
-                    删除
-                  </Button>
-                </div>
-              </div>
-            )}
-          </VirtualListViewport>
-        )}
-      </section>
+      <GlobalPipelinePanelModal
+        panel={panelState}
+        onChangePanel={handlePanelChange}
+        onRequestApply={setApplyTargetPipeline}
+        onRequestDuplicate={handleDuplicate}
+      />
+
+      <ApplyPipelineModal
+        pipeline={applyTargetPipeline}
+        onClose={() => setApplyTargetPipeline(null)}
+      />
+
+      <PickProjectForCreateModal
+        open={pickProjectState.open}
+        fromPipeline={pickProjectState.fromPipeline}
+        onClose={() => setPickProjectState({ open: false, fromPipeline: null })}
+      />
     </div>
   );
 }
+
+function PickProjectForCreateModal({
+  open,
+  fromPipeline,
+  onClose,
+}: {
+  open: boolean;
+  fromPipeline: ProjectPipeline | null;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const selectId = useId();
+  const hintId = useId();
+  const summaryQ = useAIPreProjectSummary({ enabled: open });
+  const [projectId, setProjectId] = useState("");
+
+  const eligibleProjects = useMemo(() => {
+    const items = summaryQ.data?.items ?? [];
+    const nonLidar = items.filter((p) => p.data_type !== "lidar");
+    if (!fromPipeline) return nonLidar;
+    const mod = resolvePipelineModality(fromPipeline);
+    return nonLidar.filter((p) => {
+      if (!p.data_type) return true;
+      return mod.kind === "video" ? p.data_type === "video" : p.data_type !== "video";
+    });
+  }, [summaryQ.data?.items, fromPipeline]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!projectId || !eligibleProjects.some((p) => p.project_id === projectId)) {
+      setProjectId(eligibleProjects[0]?.project_id ?? "");
+    }
+  }, [open, projectId, eligibleProjects]);
+
+  const handleConfirm = () => {
+    if (!projectId) return;
+    const qs = fromPipeline ? `?from=${encodeURIComponent(fromPipeline.id)}` : "";
+    onClose();
+    navigate(`/projects/${encodeURIComponent(projectId)}/preannotate/pipeline/new${qs}`);
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      width={480}
+      title={fromPipeline ? "复制到项目新建编排" : "选择项目新建编排"}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={!projectId}
+            onClick={handleConfirm}
+          >
+            进入项目新建
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {fromPipeline && (
+          <p className="text-xs text-muted-foreground">
+            将基于模板「{fromPipeline.name}」（{fromPipeline.stages.length}{" "}
+            阶段）在目标项目中预填阶段配置并保存为项目私有编排。
+          </p>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={selectId} className="text-xs font-medium text-foreground">
+            目标项目
+          </label>
+          <NativeSelect
+            id={selectId}
+            size="sm"
+            aria-describedby={hintId}
+            value={projectId}
+            disabled={summaryQ.isLoading || eligibleProjects.length === 0}
+            onChange={(e) => setProjectId(e.target.value)}
+          >
+            {eligibleProjects.length === 0 && (
+              <option value="" disabled hidden>
+                {summaryQ.isLoading ? "正在加载项目列表…" : "暂无可匹配的 2D 图像或视频项目"}
+              </option>
+            )}
+            {eligibleProjects.map((p) => (
+              <option key={p.project_id} value={p.project_id}>
+                {p.project_name}
+                {p.project_display_id ? ` (${p.project_display_id})` : ""}
+              </option>
+            ))}
+          </NativeSelect>
+          <p id={hintId} className="text-xs text-muted-foreground">
+            将在所选项目的「流水线编排」页打开新建悬浮面板，并自动关联该项目的模型服务与类别配置。
+          </p>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export default GlobalPipelineLibraryPage;

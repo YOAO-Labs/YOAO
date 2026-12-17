@@ -270,6 +270,8 @@ class SqlJobCancellation(JobCancellationPort):
                     result = await TaskCreationJobs(db).cancel(actor_id, job.id)
                 except TaskCreationFailure as exc:
                     raise_task_creation_http_failure(exc)
+                if result.status == "cancelled":
+                    await notify_job_terminal(db, job_id=job.id)
                 return result.status
 
             if job.kind == "sample_evaluation":

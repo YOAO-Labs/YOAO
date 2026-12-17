@@ -129,8 +129,15 @@ class TaskMaskCapabilitiesResponse(BaseModel):
     max_bytes: int
 
 
+class VideoPlaybackIdentity(BaseModel):
+    generation_id: UUID
+    sha256: str
+    size_bytes: int
+
+
 class TaskVideoManifestResponse(BaseModel):
     metadata_generation_id: UUID | None = None
+    playback: VideoPlaybackIdentity | None = None
     task_id: UUID
     dataset_item_id: UUID | None = None
     original_identity_path: str | None = None
