@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 
-import { usePermissions } from "@/hooks/usePermissions";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { listStyles } from "@/components/ui/listStyles";
 import { Badge } from "@/components/ui/Badge";
@@ -16,14 +15,12 @@ import {
   type MarketTab,
 } from "./marketUrlState";
 import { RegisteredBackendsTab } from "./RegisteredBackendsTab";
-import { RuntimeObservePanel } from "./RuntimeObservePanel";
 import { ProtocolCatalogPanel } from "./ProtocolCatalogPanel";
 import { ModelDirectoryPanel } from "./ModelDirectoryPanel";
 
-const TAB_LABELS: Record<MarketTab, string> = {
+const TAB_LABELS: Record<Exclude<MarketTab, "runtime">, string> = {
   models: "模型目录",
   protocol: "协议能力",
-  runtime: "运行时观测",
   registry: "注册管理",
 };
 
@@ -64,14 +61,11 @@ export function ModelMarketPage() {
         ].includes(key),
       ),
   );
-  const navigate = useNavigate();
-  const { role } = usePermissions();
-  const isSuperAdmin = role === "super_admin";
   const { state, patch } = useUrlFilterState({
     codec: marketTabCodec,
     defaults: MARKET_TAB_DEFAULTS,
   });
-  const activeTab: MarketTab = !isSuperAdmin && state.tab === "runtime" ? "models" : state.tab;
+  const activeTab = state.tab;
   const listTab = activeTab === "models" || activeTab === "protocol";
   const rawTab = params.get("tab");
   useEffect(() => {
@@ -79,24 +73,19 @@ export function ModelMarketPage() {
   }, [rawTab, params, setParams]);
 
   useEffect(() => {
-    if (rawTab === "failed") {
-      navigate("/ai-pre/jobs?status=failed", { replace: true });
-    } else if (rawTab === "runtime") {
-      navigate("/plugins?tab=governance", { replace: true });
-    }
-  }, [rawTab, navigate]);
-
-  useEffect(() => {
     if (
       rawTab !== null &&
       rawTab !== "failed" &&
-      rawTab !== "runtime" &&
+      activeTab !== "runtime" &&
       rawTab !== "catalog" &&
       rawTab !== activeTab
     ) {
       patch({ tab: activeTab });
     }
   }, [rawTab, activeTab, patch]);
+
+  if (rawTab === "failed") return <Navigate to="/ai-pre/jobs?status=failed" replace />;
+  if (activeTab === "runtime") return <Navigate to="/plugins?tab=governance" replace />;
 
   return (
     <Page layout="fill">
@@ -114,7 +103,6 @@ export function ModelMarketPage() {
       <div className={listTab ? listStyles.pane : "min-w-0 shrink-0"}>
         {activeTab === "models" && <ModelDirectoryPanel />}
         {activeTab === "protocol" && <ProtocolCatalogPanel />}
-        {activeTab === "runtime" && <RuntimeObservePanel />}
         {activeTab === "registry" && <RegisteredBackendsTab />}
       </div>
     </Page>

@@ -664,13 +664,14 @@ export function NotificationInboxTab({
   }, [unifiedEntries]);
 
   const scrollElementRef = useRef<HTMLDivElement | null>(null);
-  const hasNextPage = readFilter === "active" ? jobsFeed.hasNextPage : Boolean(query.hasNextPage);
-  const isFetchingNextPage =
-    readFilter === "active" ? jobsFeed.isFetchingNextPage : query.isFetchingNextPage;
-  const isFetchNextPageError =
-    readFilter === "active" ? jobsFeed.isFetchNextPageError : query.isFetchNextPageError;
-  const fetchNextPage =
-    readFilter === "active" ? jobsFeed.fetchNextPage : () => query.fetchNextPage();
+  const pageJobs =
+    readFilter === "active" ||
+    (readFilter === "all" &&
+      (typeFilter === "all" || typeFilter === "async_job") &&
+      jobsFeed.hasNextPage);
+  const pagination = pageJobs ? jobsFeed : query;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError } = pagination;
+  const fetchNextPage = () => pagination.fetchNextPage();
 
   const infiniteList = useVirtualInfiniteList({
     itemCount: flatRows.length,
@@ -849,6 +850,7 @@ export function NotificationInboxTab({
               isFetchingNextPage={isFetchingNextPage}
               isFetchNextPageError={isFetchNextPageError}
               onRetryNextPage={() => void fetchNextPage()}
+              onLoadMore={infiniteList.triggerNextPage}
             />
           }
         >

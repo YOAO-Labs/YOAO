@@ -110,6 +110,20 @@ function isCurrentOwner(owner: AuthOwner): boolean {
   );
 }
 
+async function loadJobsPage(cursor: string | undefined, signal: AbortSignal) {
+  const recent = cursor
+    ? undefined
+    : await asyncJobsApi.list({ limit: 20, include_total: false }, { signal });
+  if (recent && !recent.has_more) return { ...recent, activeTotal: undefined };
+
+  const active = await asyncJobsApi.list(
+    { status: ["pending", "running"], limit: 20, cursor, include_total: !cursor },
+    { signal },
+  );
+  const terminal = recent?.items.filter((job) => isTerminalJobStatus(job.status)) ?? [];
+  return { ...active, items: [...active.items, ...terminal], activeTotal: active.total };
+}
+
 export function useBackgroundJobsOwnerKey(): {
   ownerKey: string;
   userId: string | null;
@@ -194,8 +208,7 @@ export function useBackgroundJobsFeed({
 
   const jobsQuery = useInfiniteQuery({
     queryKey: ["async-jobs", "recent", ownerKey],
-    queryFn: ({ pageParam, signal }) =>
-      asyncJobsApi.list({ limit: 20, ...(pageParam ? { cursor: pageParam } : {}) }, { signal }),
+    queryFn: ({ pageParam, signal }) => loadJobsPage(pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) =>
       lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
@@ -286,10 +299,10 @@ export function useBackgroundJobsFeed({
           mergedActive.add(liveJob.job_id);
         }
       }
-      return mergedActive.size;
+      return Math.max(data?.pages[0]?.activeTotal ?? 0, mergedActive.size);
     }
     return Math.max(probeActiveCount, runningJobs.length);
-  }, [activeAsyncJobIds, jobs, probeActiveCount, runningJobs]);
+  }, [activeAsyncJobIds, data, jobs, probeActiveCount, runningJobs]);
 
   const hasActiveJobs = activeJobsCount > 0;
 

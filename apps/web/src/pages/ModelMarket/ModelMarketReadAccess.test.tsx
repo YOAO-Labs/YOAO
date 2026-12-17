@@ -1,6 +1,7 @@
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it } from "vitest";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { server } from "@/mocks/server";
@@ -12,6 +13,25 @@ afterEach(() => {
   cleanup();
   resetAuthUser();
   localStorage.removeItem("token");
+});
+
+it.each([
+  ["runtime", "/plugins?tab=governance"],
+  ["failed", "/ai-pre/jobs?status=failed"],
+])("旧链接 tab=%s 直接跳转，不请求模型市场数据", async (tab, destination) => {
+  seedAuthUser(createTestUser({ role: "project_admin" }));
+  function Destination() {
+    const { pathname, search } = useLocation();
+    return <output>{pathname + search}</output>;
+  }
+  renderWithProviders(
+    <Routes>
+      <Route path="/model-market" element={<ModelMarketPage />} />
+      <Route path="*" element={<Destination />} />
+    </Routes>,
+    { initialEntries: [`/model-market?tab=${tab}`] },
+  );
+  expect(await screen.findByText(destination)).toBeVisible();
 });
 
 it("项目管理员仅用目录和协议的只读接口就能浏览模型，不读取超管观测", async () => {
@@ -59,7 +79,7 @@ it("项目管理员仅用目录和协议的只读接口就能浏览模型，不�
       <Sidebar reviewCount={0} />
       <ModelMarketPage />
     </>,
-    { initialEntries: ["/model-market?tab=runtime"] },
+    { initialEntries: ["/model-market"] },
   );
   expect(await screen.findByText(/没有匹配的模型/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "筛选" }));
