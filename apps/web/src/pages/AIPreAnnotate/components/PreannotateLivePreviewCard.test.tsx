@@ -247,8 +247,33 @@ describe("PreannotateLivePreviewCard", () => {
       http.post(
         `*/api/v1/projects/${PROJECT_ID}/ml-backends/${BACKEND_ID}/predict-test`,
         async ({ request }) => {
-          sentPayloads.push((await request.json()) as Record<string, unknown>);
-          return HttpResponse.json({ wall_time_ms: 120, frame_index: 0, results: [] });
+          const body = (await request.json()) as Record<string, unknown>;
+          sentPayloads.push(body);
+          if (body.frame_index === 0) {
+            return HttpResponse.json({ wall_time_ms: 120, frame_index: 0, results: [] });
+          }
+          return HttpResponse.json({
+            frame_index: null,
+            results: [
+              {
+                task_id: "video-1",
+                normalized_items: [0, 7].map((frame_index) => ({
+                  class_name: "car",
+                  geometry: {
+                    type: "video_track_bbox",
+                    track_id: `trk_${frame_index}`,
+                    keyframes: [
+                      {
+                        frame_index,
+                        bbox: { x: frame_index === 0 ? 0.1 : 0.6, y: 0.2, w: 0.3, h: 0.4 },
+                        source: "prediction",
+                      },
+                    ],
+                  },
+                })),
+              },
+            ],
+          });
         },
       ),
     );
@@ -291,9 +316,18 @@ describe("PreannotateLivePreviewCard", () => {
     expect(screen.getByRole("button", { name: "整段追踪试跑" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "试跑首帧看检出" }));
-    await waitFor(() => {
-      expect(sentPayloads).toHaveLength(1);
-    });
-    expect(sentPayloads[0]).toEqual({ model_id: "bytetrack", frame_index: 0 });
+    expect(await screen.findByText("显示 0 / 总检出 0")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "整段追踪试跑" }));
+    expect(await screen.findByText("显示 2 / 总检出 2")).toBeInTheDocument();
+    expect(sentPayloads).toEqual([
+      { model_id: "bytetrack", frame_index: 0 },
+      { model_id: "bytetrack" },
+    ]);
+    const rect = screen.getByLabelText("试跑检出叠加（1 项）").querySelector("rect");
+    expect(rect).toHaveAttribute("x", "0.1");
+    expect(rect).toHaveAttribute("y", "0.2");
+    expect(rect).toHaveAttribute("width", "0.3");
+    expect(rect).toHaveAttribute("height", "0.4");
   });
 });

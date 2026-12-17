@@ -252,6 +252,7 @@ async def test_predict_test_video_frame_index_uses_single_frame_input(
     monkeypatch,
 ) -> None:
     from app.services import video_frame_service
+    from app.services.prediction_inputs import IMAGE_KINDS
 
     project_id = uuid.uuid4()
     backend_id = uuid.uuid4()
@@ -296,7 +297,8 @@ async def test_predict_test_video_frame_index_uses_single_frame_input(
             uploaded["closed"] = True
 
     @asynccontextmanager
-    async def _prediction_inputs(*_args, **_kwargs):
+    async def _prediction_inputs(*_args, owner_kind, **_kwargs):
+        assert owner_kind in IMAGE_KINDS
         yield _FakeInputs()
 
     monkeypatch.setattr(video_frame_service, "authorize_context", _authorize)
@@ -321,6 +323,8 @@ async def test_predict_test_video_frame_index_uses_single_frame_input(
     assert uploaded["requested_frame"] == (0, 1024, "jpeg")
     assert uploaded["bytes"] == b"\xff\xd8\xff\xd9"
     assert uploaded["closed"] is True
+    assert captured["route_operation"] == "predict_test"
+    assert captured["route_owner"] == f"api:predict-test:{task_id}"
     assert (
         captured["task_input"]["file_path"] == "https://storage.local/tmp-frame-0.jpg"
     )

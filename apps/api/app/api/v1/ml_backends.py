@@ -1402,7 +1402,7 @@ async def predict_test(
         async with prediction_inputs(
             input_session_factory,
             owner_id=uuid.uuid4(),
-            owner_kind="predict_test_frame",
+            owner_kind="predict_test",
             task_id=task.id,
         ) as inputs:
             frame_url = await inputs.upload_frame(task, jpeg_bytes)
@@ -1412,7 +1412,7 @@ async def predict_test(
                 project_id=project_id,
                 backend_id=backend_id,
                 operation="batch_predict",
-                route_owner=f"api:predict-test:{task.id}:frame:{payload.frame_index}",
+                route_owner=f"api:predict-test:{task.id}",
                 route_operation="predict_test",
                 task_input={"id": str(task.id), "file_path": frame_url},
                 context=context,

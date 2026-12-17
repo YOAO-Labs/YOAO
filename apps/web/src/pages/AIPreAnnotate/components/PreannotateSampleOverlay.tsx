@@ -9,7 +9,7 @@ import {
   useWorkbenchImageSource,
   workbenchImagePreviewUrl,
 } from "@/pages/Workbench/stage/useWorkbenchImageSource";
-import type { TaskResponse } from "@/types";
+import type { TaskResponse, VideoTrackKeyframe } from "@/types";
 import {
   resolvePreviewClassMatch,
   type ClassMatchKind,
@@ -59,6 +59,7 @@ function parsePoints(raw: unknown): Array<[number, number]> {
 function parseOverlayShapes(
   items: readonly PredictTestNormalizedItem[],
   projectClassesConfig: ProjectClassesConfigMap | undefined,
+  frameIndex: number,
 ): { shapes: ParsedOverlayShape[]; maskCount: number } {
   const shapes: ParsedOverlayShape[] = [];
   let maskCount = 0;
@@ -94,11 +95,19 @@ function parseOverlayShapes(
       continue;
     }
 
-    if (geomType === "bbox") {
-      const x = asFiniteNumber(geom.x);
-      const y = asFiniteNumber(geom.y);
-      const w = asFiniteNumber(geom.w);
-      const h = asFiniteNumber(geom.h);
+    if (geomType === "bbox" || geomType === "video_track_bbox") {
+      let bbox = geom;
+      if (geomType === "video_track_bbox") {
+        if (!Array.isArray(geom.keyframes)) continue;
+        const keyframes: VideoTrackKeyframe[] = geom.keyframes;
+        const frame = keyframes.find((kf) => kf?.frame_index === frameIndex);
+        if (!frame?.bbox) continue;
+        bbox = frame.bbox;
+      }
+      const x = asFiniteNumber(bbox.x);
+      const y = asFiniteNumber(bbox.y);
+      const w = asFiniteNumber(bbox.w);
+      const h = asFiniteNumber(bbox.h);
       if (x != null && y != null && w != null && h != null) {
         shapes.push({
           kind: "bbox",
@@ -151,31 +160,6 @@ function parseOverlayShapes(
           matchKind: match.kind,
           anchorX: minX,
           anchorY: minY,
-        });
-      }
-      continue;
-    }
-
-    if (
-      geomType === "video_track_bbox" &&
-      Array.isArray(geom.keyframes) &&
-      geom.keyframes.length > 0
-    ) {
-      const first = geom.keyframes[0] as Record<string, unknown> | undefined;
-      const x = asFiniteNumber(first?.x);
-      const y = asFiniteNumber(first?.y);
-      const w = asFiniteNumber(first?.w);
-      const h = asFiniteNumber(first?.h);
-      if (x != null && y != null && w != null && h != null) {
-        shapes.push({
-          kind: "bbox",
-          x,
-          y,
-          w,
-          h,
-          label: match.displayLabel,
-          score,
-          matchKind: match.kind,
         });
       }
     }
@@ -234,8 +218,8 @@ export function PreannotateSampleOverlay({
     : Boolean(imageSource.contentPending);
 
   const { shapes, maskCount } = useMemo(
-    () => parseOverlayShapes(visibleItems, projectClassesConfig),
-    [visibleItems, projectClassesConfig],
+    () => parseOverlayShapes(visibleItems, projectClassesConfig, frameIndex),
+    [visibleItems, projectClassesConfig, frameIndex],
   );
 
   if (loading) {
