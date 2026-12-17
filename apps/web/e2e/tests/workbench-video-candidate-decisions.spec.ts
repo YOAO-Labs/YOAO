@@ -3,6 +3,7 @@ import { expect, test, type SeedAPI, type SeedData } from "../fixtures/seed";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 type Prediction = { id: string; result: { class_name: string; shape_index: number }[] };
+type PredictionPage = { items: Prediction[] };
 
 async function seedCandidates(request: APIRequestContext, seed: SeedAPI, data: SeedData) {
   const { task_id: taskId } = await seed.videoTask(data.project_id);
@@ -50,7 +51,7 @@ async function seedCandidates(request: APIRequestContext, seed: SeedAPI, data: S
     headers,
   });
   expect(predictionsResponse.ok()).toBe(true);
-  const predictions = (await predictionsResponse.json()) as Prediction[];
+  const { items: predictions } = (await predictionsResponse.json()) as PredictionPage;
   const candidates = labels.map((label) => {
     const prediction = predictions.find((p) =>
       p.result.some((shape) => shape.class_name === label),

@@ -210,7 +210,7 @@ test("视频 Mask 关键帧复制、outside、删除撤销与组件拆轨保持�
 
   await page.getByRole("button", { name: "收起浮窗" }).click();
   await row.click();
-  await page.getByLabel(/展开选中信息卡:car/).click();
+  await page.getByLabel(/展开选中信息卡:.*car/).click();
   const markedOutside = page.waitForResponse((response) =>
     isKeyframeResponse(response, taskId, source.id, 1, "PATCH"),
   );
