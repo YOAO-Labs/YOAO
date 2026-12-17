@@ -40,6 +40,7 @@ function setup(overrides: Partial<typeof defaultProps> = {}) {
         sourceKey: input.sourceKey,
         maxFrame: 179,
         minSpan: 48,
+        frameIndex: input.frameIndex,
         controlsRef: timelineRef,
         onInteraction: () => cancelRef.current(),
       });
@@ -291,5 +292,49 @@ describe("useVideoIssueView", () => {
     expect(await restored).toEqual({ status: "unavailable", clamped: false });
     expect(writes).not.toHaveBeenCalled();
     expect(result.current.timeline.timelineWindow).toEqual({ from: 0, to: 179 });
+  });
+
+  it("auto-follows frame changes past a zoomed window without interrupting navigation and preserves restored windows until frame moves", () => {
+    const onInteraction = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ frameIndex }: { frameIndex: number }) => {
+        const controlsRef = useRef<VideoTimelineWindowControls | null>(null);
+        const timeline = useVideoTimelineWindow({
+          sourceKey: "A:media-A",
+          maxFrame: 179,
+          minSpan: 48,
+          frameIndex,
+          controlsRef,
+          onInteraction,
+        });
+        return { timeline, controlsRef };
+      },
+      { initialProps: { frameIndex: 40 } },
+    );
+
+    act(() => {
+      result.current.timeline.setTimelineWindow({ from: 20, to: 80 });
+    });
+    expect(onInteraction).toHaveBeenCalledTimes(1);
+    expect(result.current.timeline.timelineWindow).toEqual({ from: 20, to: 80 });
+
+    rerender({ frameIndex: 100 });
+    expect(onInteraction).toHaveBeenCalledTimes(1);
+    expect(result.current.timeline.timelineWindow).toEqual({ from: 94, to: 154 });
+    expect(result.current.controlsRef.current?.capture()).toEqual({ from: 94, to: 154 });
+
+    rerender({ frameIndex: 10 });
+    expect(result.current.timeline.timelineWindow).toEqual({ from: 4, to: 64 });
+
+    act(() => {
+      result.current.controlsRef.current?.restore({ from: 90, to: 150 });
+    });
+    expect(result.current.timeline.timelineWindow).toEqual({ from: 90, to: 150 });
+
+    rerender({ frameIndex: 10 });
+    expect(result.current.timeline.timelineWindow).toEqual({ from: 90, to: 150 });
+
+    rerender({ frameIndex: 12 });
+    expect(result.current.timeline.timelineWindow).toEqual({ from: 6, to: 66 });
   });
 });

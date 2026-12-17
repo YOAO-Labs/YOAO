@@ -30,7 +30,11 @@ import { useElementStyle } from "@/components/ui/useElementStyle";
 import { cn } from "@/lib/utils";
 
 import { frameToTime } from "../stage/frameTimebase";
-import { clampWindow, MIN_VISIBLE_SPAN, type TimelineWindow } from "../stage/timelineCoords";
+import {
+  followTimelineWindow,
+  MIN_VISIBLE_SPAN,
+  type TimelineWindow,
+} from "../stage/timelineCoords";
 import styles from "./PlaybackDock.module.css";
 import { PlaybackTimeline } from "./PlaybackTimeline";
 import {
@@ -49,7 +53,6 @@ const MIN_TIMELINE_HEIGHT = 4 * 28 + 24 + 2;
 const MIN_CANVAS_HEIGHT = 320;
 const TRANSPORT_ROW_ESTIMATE = 48;
 const RESIZE_KEY_STEP = 16;
-const FOLLOW_LEAD = 0.1;
 
 export const DEFAULT_PLAYBACK_DOCK_LAYOUT: PlaybackDockLayout = {
   expanded: false,
@@ -260,19 +263,15 @@ function useFollowingWindow(maxFrame: number, frame: number) {
   if (view.maxFrame !== maxFrame) {
     next = { maxFrame, frame, window: { from: 0, to: maxFrame } };
   } else if (view.frame !== frame) {
-    const { from, to } = view.window;
-    const span = to - from;
     next = {
       maxFrame,
       frame,
-      window:
-        frame < from || frame > to
-          ? clampWindow(
-              { from: frame - span * FOLLOW_LEAD, to: frame + span * (1 - FOLLOW_LEAD) },
-              maxFrame,
-              Math.min(MIN_VISIBLE_SPAN, maxFrame),
-            )
-          : view.window,
+      window: followTimelineWindow(
+        view.window,
+        frame,
+        maxFrame,
+        Math.min(MIN_VISIBLE_SPAN, maxFrame),
+      ),
     };
   }
   if (next !== view) setView(next);

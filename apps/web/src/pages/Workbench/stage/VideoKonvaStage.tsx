@@ -767,6 +767,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       sourceKey: logicalSourceKey,
       maxFrame,
       minSpan: Math.min(MIN_VISIBLE_SPAN, maxFrame),
+      frameIndex,
       controlsRef: timelineWindowControlsRef,
       onInteraction: interruptIssueNavigation,
     });

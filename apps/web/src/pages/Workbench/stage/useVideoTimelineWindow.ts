@@ -7,19 +7,21 @@ import {
   useState,
 } from "react";
 import type { Dispatch, Ref, SetStateAction } from "react";
-import { clampWindow, type TimelineWindow } from "./timelineCoords";
+import { clampWindow, followTimelineWindow, type TimelineWindow } from "./timelineCoords";
 import type { VideoTimelineWindowControls } from "./videoStageControls";
 
 export function useVideoTimelineWindow({
   sourceKey,
   maxFrame,
   minSpan,
+  frameIndex,
   controlsRef,
   onInteraction,
 }: {
   sourceKey: string;
   maxFrame: number;
   minSpan: number;
+  frameIndex?: number;
   controlsRef?: Ref<VideoTimelineWindowControls>;
   onInteraction?: () => void;
 }) {
@@ -29,11 +31,16 @@ export function useVideoTimelineWindow({
   }
   const epoch = identity.current.epoch;
   const mounted = useRef(false);
-  const limits = useRef({ maxFrame, minSpan, onInteraction });
-  limits.current = { maxFrame, minSpan, onInteraction };
+  const limits = useRef({ maxFrame, minSpan, frameIndex, onInteraction });
+  limits.current = { maxFrame, minSpan, frameIndex, onInteraction };
   const fullWindow = useMemo(() => ({ from: 0, to: maxFrame }), [maxFrame]);
-  const [state, setState] = useState({ epoch, window: fullWindow });
-  const timelineWindow = state.epoch === epoch ? state.window : fullWindow;
+  const [state, setState] = useState({ epoch, frame: frameIndex, window: fullWindow });
+  const baseWindow = state.epoch === epoch ? state.window : fullWindow;
+  const followedWindow =
+    state.epoch === epoch && frameIndex !== undefined && state.frame !== frameIndex
+      ? followTimelineWindow(baseWindow, frameIndex, maxFrame, minSpan)
+      : baseWindow;
+  const timelineWindow = followedWindow;
   const timelineWindowRef = useRef(timelineWindow);
   timelineWindowRef.current = timelineWindow;
 
@@ -44,7 +51,11 @@ export function useVideoTimelineWindow({
       setState((previous) => {
         if (identity.current.epoch !== epoch) return previous;
         const current = previous.epoch === epoch ? previous.window : fullWindow;
-        return { epoch, window: typeof update === "function" ? update(current) : update };
+        return {
+          epoch,
+          frame: limits.current.frameIndex,
+          window: typeof update === "function" ? update(current) : update,
+        };
       });
     },
     [epoch, fullWindow],
@@ -58,8 +69,20 @@ export function useVideoTimelineWindow({
   }, []);
 
   useLayoutEffect(() => {
-    setState((previous) => (previous.epoch === epoch ? previous : { epoch, window: fullWindow }));
-  }, [epoch, fullWindow]);
+    setState((previous) => {
+      if (previous.epoch !== epoch) {
+        return { epoch, frame: frameIndex, window: fullWindow };
+      }
+      if (frameIndex !== undefined && previous.frame !== frameIndex) {
+        return {
+          epoch,
+          frame: frameIndex,
+          window: followTimelineWindow(previous.window, frameIndex, maxFrame, minSpan),
+        };
+      }
+      return previous;
+    });
+  }, [epoch, frameIndex, fullWindow, maxFrame, minSpan]);
 
   useImperativeHandle(
     controlsRef,
@@ -78,7 +101,7 @@ export function useVideoTimelineWindow({
         )
           return null;
         const window = clampWindow(saved, limits.current.maxFrame, limits.current.minSpan);
-        setState({ epoch, window });
+        setState({ epoch, frame: limits.current.frameIndex, window });
         return { window, clamped: saved.from !== window.from || saved.to !== window.to };
       },
     }),

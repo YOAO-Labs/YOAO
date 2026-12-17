@@ -300,8 +300,20 @@ it("retires an old-token success and retries once with refreshed credentials", a
     "Bearer new-token",
   ]);
   expect(FakeXHR.requests.map((request) => request.headers.Authorization)).toEqual([
-    "Bearer private-token",
+    "Bearer new-token",
   ]);
+});
+it("releases an active lease with the refreshed token for the same owner session", async () => {
+  fetchMock.mockResolvedValueOnce(prepared());
+  const lease = await prepareOriginalVideo(resource, { identity: identity() });
+  useAuthStore.getState().setToken("refreshed-token");
+  await lease.release();
+  expect(FakeXHR.requests).toHaveLength(1);
+  expect(FakeXHR.requests[0]).toMatchObject({
+    method: "DELETE",
+    url: `${path}-playback/${leaseId}`,
+    headers: expect.objectContaining({ Authorization: "Bearer refreshed-token" }),
+  });
 });
 it("retries an old-token rejection without logging out the renewed session", async () => {
   const pendingResponse = deferred<Response>();
