@@ -5,14 +5,18 @@ from __future__ import annotations
 import asyncio
 import builtins
 from contextlib import suppress
+from dataclasses import dataclass
+import os
 from pathlib import Path
 import random
 import shutil
+import stat
 import sys
 import tempfile
 import time
-from typing import get_args
+from typing import Sequence, get_args
 from uuid import uuid4
+import weakref
 
 from yoao_media_images.contract import ImageFailure
 from yoao_media_images_runtime.original_read import admitted_original
@@ -22,9 +26,13 @@ from yoao_media_video_inputs import execution as c
 from yoao_media_video_inputs import values as v
 
 from .processing import (
+    ProcessedFrame,
     VideoExecutionPolicy,
+    VideoPacketIndex,
     extract_retained_frame,
+    extract_retained_frames_batch,
     probe_retained_video,
+    probe_video_packet_index,
 )
 
 _TRANSIENT = frozenset(
@@ -204,6 +212,222 @@ def _retry_delay(failures):
     return min(2, 0.05 * 2 ** min(failures, 6)) * random.uniform(0.75, 1.25)
 
 
+_MAX_BATCH_EXTRACT_FRAMES = 64
+
+
+@dataclass(frozen=True, slots=True)
+class _FileFingerprint:
+    device: int
+    inode: int
+    mode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedFrame:
+    frame: ProcessedFrame
+    fingerprint: _FileFingerprint
+
+
+def _file_fingerprint(path: Path) -> _FileFingerprint | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return _FileFingerprint(
+        device=info.st_dev,
+        inode=info.st_ino,
+        mode=stat.S_IMODE(info.st_mode),
+        size=info.st_size,
+        mtime_ns=info.st_mtime_ns,
+        ctime_ns=info.st_ctime_ns,
+    )
+
+
+def _blob_cache_key(blob: v.VideoBlob) -> tuple[str, str, str, str, int]:
+    return (blob.key, blob.version_id, blob.etag, blob.sha256, blob.byte_size)
+
+
+def _frame_cache_key(
+    plan: v.FrozenFramePlan, entry: v.FrameTimeEntry
+) -> tuple[str, str, int, int, int, int]:
+    return (
+        plan.plan_digest,
+        plan.sampling.format,
+        plan.sampling.width,
+        entry.ordinal,
+        entry.frame_index,
+        entry.pts_ms,
+    )
+
+
+class _RetainedVideoCache:
+    """Single-blob verified source, packet-index, and segment-frame cache."""
+
+    def __init__(self, *, temp_root: Path | None = None) -> None:
+        self._temp_root = temp_root
+        self._lock = asyncio.Lock()
+        self._directory: Path | None = None
+        self._finalizer: weakref.finalize | None = None
+        self._blob_key: tuple[str, str, str, str, int] | None = None
+        self._blob_path: Path | None = None
+        self._blob_fingerprint: _FileFingerprint | None = None
+        self._packet_index_loaded = False
+        self._packet_index: VideoPacketIndex | None = None
+        self._frames: dict[tuple[str, str, int, int, int, int], _CachedFrame] = {}
+        self._batch_dirs: list[Path] = []
+        self._closed = False
+
+    def _ensure_directory(self) -> Path:
+        if self._closed:
+            raise RuntimeError("retained video cache is closed")
+        if self._directory is not None and self._directory.is_dir():
+            return self._directory
+        if self._temp_root is not None:
+            self._temp_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        created = Path(
+            tempfile.mkdtemp(prefix="accepted-video-cache-", dir=self._temp_root)
+        )
+        os.chmod(created, 0o700)
+        self._directory = created
+        self._finalizer = weakref.finalize(self, shutil.rmtree, created, True)
+        return created
+
+    async def evict_if_other(self, blob: v.VideoBlob) -> None:
+        async with self._lock:
+            if self._blob_key is not None and self._blob_key != _blob_cache_key(blob):
+                self._invalidate_locked()
+
+    async def take_frame(
+        self, plan: v.FrozenFramePlan, entry: v.FrameTimeEntry
+    ) -> ProcessedFrame | None:
+        async with self._lock:
+            if self._blob_key != _blob_cache_key(plan.input.blob):
+                return None
+            key = _frame_cache_key(plan, entry)
+            cached = self._frames.pop(key, None)
+            if cached is None:
+                return None
+            current = _file_fingerprint(cached.frame.path)
+            if current != cached.fingerprint or current.size != cached.frame.byte_size:
+                cached.frame.path.unlink(missing_ok=True)
+                return None
+            return cached.frame
+
+    async def store_frames(
+        self,
+        plan: v.FrozenFramePlan,
+        entries: Sequence[v.FrameTimeEntry],
+        frames: dict[int, ProcessedFrame],
+        batch_dir: Path,
+    ) -> None:
+        async with self._lock:
+            if self._blob_key != _blob_cache_key(plan.input.blob):
+                shutil.rmtree(batch_dir, ignore_errors=True)
+                return
+            self._batch_dirs.append(batch_dir)
+            by_ordinal = {entry.ordinal: entry for entry in entries}
+            for ordinal, processed in frames.items():
+                entry = by_ordinal.get(ordinal)
+                if entry is None:
+                    processed.path.unlink(missing_ok=True)
+                    continue
+                fingerprint = _file_fingerprint(processed.path)
+                if fingerprint is None or fingerprint.size != processed.byte_size:
+                    processed.path.unlink(missing_ok=True)
+                    continue
+                self._frames[_frame_cache_key(plan, entry)] = _CachedFrame(
+                    frame=processed,
+                    fingerprint=fingerprint,
+                )
+
+    async def make_batch_dir(self) -> Path:
+        async with self._lock:
+            root = self._ensure_directory()
+            batch_dir = root / f"batch-{uuid4().hex}"
+            batch_dir.mkdir(parents=False, exist_ok=False)
+            return batch_dir
+
+    async def get_verified_source(
+        self,
+        blob: v.VideoBlob,
+        storage,
+        lease: _Lease,
+        *,
+        policy: VideoExecutionPolicy,
+    ) -> tuple[Path, VideoPacketIndex | None]:
+        key = _blob_cache_key(blob)
+        async with self._lock:
+            if self._blob_key == key and self._blob_path is not None:
+                current = _file_fingerprint(self._blob_path)
+                if current == self._blob_fingerprint and current.size == blob.byte_size:
+                    if not self._packet_index_loaded:
+                        self._packet_index = await lease.call(
+                            probe_video_packet_index,
+                            self._blob_path,
+                            policy=policy,
+                        )
+                        self._packet_index_loaded = True
+                    return self._blob_path, self._packet_index
+                self._invalidate_locked()
+            elif self._blob_key is not None:
+                self._invalidate_locked()
+
+            root = self._ensure_directory()
+            path = root / f"source-{uuid4().hex}"
+            try:
+                await lease.call(storage.download_blob, blob, path)
+                path.chmod(stat.S_IRUSR)
+                fingerprint = _file_fingerprint(path)
+                if fingerprint is None or fingerprint.size != blob.byte_size:
+                    raise c.VideoInputFailure("input_corrupt")
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
+            self._blob_key = key
+            self._blob_path = path
+            self._blob_fingerprint = fingerprint
+            self._packet_index = await lease.call(
+                probe_video_packet_index,
+                path,
+                policy=policy,
+            )
+            self._packet_index_loaded = True
+            return path, self._packet_index
+
+    def _invalidate_locked(self) -> None:
+        if self._blob_path is not None:
+            self._blob_path.unlink(missing_ok=True)
+        for cached in self._frames.values():
+            cached.frame.path.unlink(missing_ok=True)
+        self._frames.clear()
+        for batch_dir in self._batch_dirs:
+            shutil.rmtree(batch_dir, ignore_errors=True)
+        self._batch_dirs.clear()
+        self._blob_key = None
+        self._blob_path = None
+        self._blob_fingerprint = None
+        self._packet_index_loaded = False
+        self._packet_index = None
+
+    async def close(self) -> None:
+        async with self._lock:
+            if self._closed:
+                return
+            self._invalidate_locked()
+            self._closed = True
+            if self._finalizer is not None:
+                self._finalizer.detach()
+                self._finalizer = None
+            if self._directory is not None:
+                shutil.rmtree(self._directory, ignore_errors=True)
+                self._directory = None
+
+
 class VideoInputExecutor:
     def __init__(
         self, database, storage, *, worker_id=None, policy=None, temp_root=None
@@ -212,6 +436,63 @@ class VideoInputExecutor:
         self.worker_id = worker_id or uuid4()
         self.policy = policy or VideoExecutionPolicy()
         self.temp_root = Path(temp_root) if temp_root is not None else None
+        self._cache = _RetainedVideoCache(temp_root=self.temp_root)
+        self._batch_hints: dict[
+            str, tuple[v.FrozenFramePlan, list[v.FrameTimeEntry]]
+        ] = {}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        await self.close()
+
+    async def close(self) -> None:
+        self._batch_hints.clear()
+        await self._cache.close()
+
+    def hint_frame_entries(
+        self,
+        plan: v.FrozenFramePlan,
+        entries: Sequence[v.FrameTimeEntry],
+    ) -> None:
+        """Register upcoming verified frame entries for single-pass batch decode."""
+        valid = sorted(
+            {
+                entry.ordinal: entry
+                for entry in entries
+                if entry.ordinal <= plan.selected_count
+                and entry.frame_index == (entry.ordinal - 1) * plan.sampling.step
+            }.values(),
+            key=lambda item: item.frame_index,
+        )
+        if len(valid) > 1:
+            self._batch_hints[plan.plan_digest] = (plan, valid)
+        else:
+            self._batch_hints.pop(plan.plan_digest, None)
+
+    def _consume_batch_hint(
+        self, plan: v.FrozenFramePlan, current: v.FrameTimeEntry
+    ) -> tuple[v.FrameTimeEntry, ...]:
+        hint = self._batch_hints.get(plan.plan_digest)
+        if hint is None:
+            return ()
+        hinted_plan, entries = hint
+        if hinted_plan != plan:
+            self._batch_hints.pop(plan.plan_digest, None)
+            return ()
+        remaining = [
+            entry for entry in entries if entry.frame_index >= current.frame_index
+        ]
+        if not any(entry == current for entry in remaining):
+            return ()
+        batch = tuple(remaining[:_MAX_BATCH_EXTRACT_FRAMES])
+        leftover = remaining[_MAX_BATCH_EXTRACT_FRAMES:]
+        if len(leftover) > 1:
+            self._batch_hints[plan.plan_digest] = (plan, leftover)
+        else:
+            self._batch_hints.pop(plan.plan_digest, None)
+        return batch if len(batch) > 1 else ()
 
     async def _persist(self, lease, operation, request):
         failures = 0
@@ -298,30 +579,74 @@ class VideoInputExecutor:
 
     async def _frame(self, claim, lease, workspace):
         frame = claim.frame
-        path = workspace / "source"
-        await lease.call(self.storage.download_blob, frame.plan.input.blob, path)
-        output = await lease.call(
-            extract_retained_frame,
-            path,
-            workspace / ("frame." + frame.plan.sampling.format),
-            frame.plan,
-            frame.entry,
-            policy=self.policy,
-        )
-        blob = await lease.call(
-            self.storage.upload_blob,
-            output.path,
-            claim.blob_key,
-            sha256=output.sha256,
-            byte_size=output.byte_size,
-        )
-        if not isinstance(blob, v.FrameBlob) or (
-            blob.key != claim.blob_key
-            or blob.sha256 != output.sha256
-            or blob.byte_size != output.byte_size
-        ):
-            raise c.VideoInputFailure("input_corrupt")
-        return c.FinishVideoFrameRequest(**lease.fields, blob=blob)
+        cached_output = await self._cache.take_frame(frame.plan, frame.entry)
+        cleanup_cached = cached_output is not None
+        output = cached_output
+        try:
+            if output is None:
+                source_path, packet_index = await self._cache.get_verified_source(
+                    frame.plan.input.blob,
+                    self.storage,
+                    lease,
+                    policy=self.policy,
+                )
+                batch_entries = self._consume_batch_hint(frame.plan, frame.entry)
+                if batch_entries:
+                    batch_dir = await self._cache.make_batch_dir()
+                    batch_stored = False
+                    try:
+                        batch_frames = await lease.call(
+                            extract_retained_frames_batch,
+                            source_path,
+                            batch_dir,
+                            frame.plan,
+                            batch_entries,
+                            policy=self.policy,
+                            packet_index=packet_index,
+                        )
+                    except c.VideoInputFailure as exc:
+                        if exc.code in {"lease_lost", "timeout", "input_corrupt"}:
+                            raise
+                        batch_frames = {}
+                    else:
+                        if frame.entry.ordinal in batch_frames:
+                            current_frame = batch_frames.pop(frame.entry.ordinal)
+                            await self._cache.store_frames(
+                                frame.plan, batch_entries, batch_frames, batch_dir
+                            )
+                            batch_stored = True
+                            output = current_frame
+                            cleanup_cached = True
+                    finally:
+                        if not batch_stored:
+                            shutil.rmtree(batch_dir, ignore_errors=True)
+                if output is None:
+                    output = await lease.call(
+                        extract_retained_frame,
+                        source_path,
+                        workspace / ("frame." + frame.plan.sampling.format),
+                        frame.plan,
+                        frame.entry,
+                        policy=self.policy,
+                        packet_index=packet_index,
+                    )
+            blob = await lease.call(
+                self.storage.upload_blob,
+                output.path,
+                claim.blob_key,
+                sha256=output.sha256,
+                byte_size=output.byte_size,
+            )
+            if not isinstance(blob, v.FrameBlob) or (
+                blob.key != claim.blob_key
+                or blob.sha256 != output.sha256
+                or blob.byte_size != output.byte_size
+            ):
+                raise c.VideoInputFailure("input_corrupt")
+            return c.FinishVideoFrameRequest(**lease.fields, blob=blob)
+        finally:
+            if cleanup_cached and output is not None:
+                output.path.unlink(missing_ok=True)
 
     async def execute_once(self, *, input_id=None):
         request = c.ClaimVideoInputRequest(
@@ -361,6 +686,8 @@ class VideoInputExecutor:
             await lease.call(self.storage.assert_versioning)
             if self.temp_root is not None:
                 self.temp_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if kind == "frame":
+                await self._cache.evict_if_other(claim.frame.plan.input.blob)
             with tempfile.TemporaryDirectory(
                 prefix="accepted-video-", dir=self.temp_root
             ) as directory:

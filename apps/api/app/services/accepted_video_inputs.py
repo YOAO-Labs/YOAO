@@ -173,6 +173,14 @@ class VideoInputGateway:
     async def reference(self, request: c.VideoFrameRequest) -> v.FrameReference:
         return await self._call("reference", request)
 
+    def hint_frame_entries(
+        self, plan: v.FrozenFramePlan, entries: tuple[v.FrameTimeEntry, ...]
+    ) -> None:
+        if self.executor is not None:
+            hint = getattr(self.executor, "hint_frame_entries", None)
+            if callable(hint):
+                hint(plan, entries)
+
     async def ensure_reference(self, request: c.VideoFrameRequest) -> v.FrameReference:
         frame = await self.require_frame(request)
         if frame.status != "ready" and self.executor is not None:
@@ -268,6 +276,7 @@ async def video_input_gateway(*, session_factory=None):
         if local_execution:
             factory = await resources.enter_async_context(executor_sessions("video"))
             executor = VideoInputExecutor(_IndependentVideoDatabase(factory), storage)
+            resources.push_async_callback(executor.close)
         yield VideoInputGateway(control, executor=executor)
 
 
