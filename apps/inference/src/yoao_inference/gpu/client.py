@@ -29,6 +29,7 @@ from yoao_inference_contract.gpu import (
     GPU_ADMIN_OBSERVE_PATH,
     GPU_ADMIN_PROBE_PATH,
     GPU_ADMIN_REPAIR_PATH,
+    GPU_ADMIN_RESET_LEDGER_PATH,
     GPU_ADMIN_ROLLOUT_PATH,
     GPU_DISPATCH_ACQUIRE_PATH,
     GPU_DISPATCH_HTTP_PROTOCOL,
@@ -45,6 +46,8 @@ from yoao_inference_contract.gpu import (
     GPUInstallationActivationReply,
     GPUInstallationControlRequest,
     GPUInstallationQuiesceReply,
+    GPULedgerResetReply,
+    GPULedgerResetRequest,
     GPURetiredMembershipReply,
     GPURetiredMembershipRequest,
     GPURolloutControlReply,
@@ -272,6 +275,19 @@ class GPUAuthorityHTTPClient:
             request.model_dump(mode="json"),
         )
         return self._decode_success(response, GPUResourceRuntimeObservationReply)
+
+    async def reset_resource_ledger(self, resource_id: str) -> GPULedgerResetReply:
+        request = GPULedgerResetRequest(resource_id=resource_id)
+        response = await self._post(
+            GPU_ADMIN_RESET_LEDGER_PATH, request.model_dump(mode="json")
+        )
+        reply = self._decode_success(response, GPULedgerResetReply)
+        if reply.resource_id != resource_id:
+            raise GPUArbiterDispatchError(
+                GPUArbiterErrorCode.UNAVAILABLE,
+                message="GPU authority returned mismatched ledger reset identity",
+            )
+        return reply
 
     async def repair_resource(
         self,

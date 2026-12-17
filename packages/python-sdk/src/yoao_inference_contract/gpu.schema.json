@@ -126,6 +126,15 @@
         },
         "reply": "GPUResourceRuntimeObservationReply"
       },
+      "reset_ledger": {
+        "method": "POST",
+        "path": "/internal/inference/gpu/v1/admin/reset-ledger",
+        "request": { "resource_id": "configured physical GPU resource" },
+        "reply": {
+          "resource_id": "same physical GPU resource",
+          "deleted_keys": "non-negative integer"
+        }
+      },
       "repair_resource": {
         "method": "POST",
         "path": "/internal/inference/gpu/v1/admin/repair-resource",

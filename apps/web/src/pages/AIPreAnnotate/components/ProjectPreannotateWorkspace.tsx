@@ -30,7 +30,7 @@ import {
   type TextOutputMode,
   type TriggerPreannotationPayload,
 } from "@/hooks/usePreannotation";
-import { useProjectPipelines } from "@/hooks/useProjectPipelines";
+import { projectPipelinesQueryKey, useProjectPipelines } from "@/hooks/useProjectPipelines";
 import { useProject } from "@/hooks/useProjects";
 import { useAuthStore } from "@/stores/authStore";
 import { batchPreannotationEligible } from "@/utils/batchPreannotation";
@@ -260,24 +260,11 @@ export function ProjectPreannotateWorkspace({
   );
 
   const [selectedRunPipelineId, setSelectedRunPipelineId] = useState("");
-  useEffect(() => {
-    if (availablePipelines.length === 0) {
-      if (selectedRunPipelineId) setSelectedRunPipelineId("");
-      return;
-    }
-    if (!selectedRunPipelineId || !availablePipelines.some((p) => p.id === selectedRunPipelineId)) {
-      setSelectedRunPipelineId((defaultProjectPipeline ?? availablePipelines[0]).id);
-    }
-  }, [availablePipelines, selectedRunPipelineId, defaultProjectPipeline]);
-
-  const selectedRunPipeline = useMemo<ProjectPipeline | null>(() => {
-    if (selectedRunPipelineId) {
-      return (
-        availablePipelines.find((p) => p.id === selectedRunPipelineId) ?? defaultProjectPipeline
-      );
-    }
-    return defaultProjectPipeline;
-  }, [availablePipelines, selectedRunPipelineId, defaultProjectPipeline]);
+  const selectedRunPipeline =
+    availablePipelines.find((p) => p.id === selectedRunPipelineId) ??
+    defaultProjectPipeline ??
+    availablePipelines[0] ??
+    null;
 
   const activeSavedStages = selectedRunPipeline?.stages ?? project?.preannotate_pipeline ?? null;
   const activeSavedStageCount = activeSavedStages?.length ?? 0;
@@ -360,6 +347,26 @@ export function ProjectPreannotateWorkspace({
     setPendingRunSourceSeed(null);
     syncedRunRootKeyRef.current = "";
   }, [projectId]);
+
+  const openPipelineForRun = (pipeline: ProjectPipeline | null) => {
+    if (pipeline && !projectPipelines.includes(pipeline)) {
+      queryClient.setQueryData<ProjectPipeline[]>(projectPipelinesQueryKey(), (rows = []) => [
+        pipeline,
+        ...rows
+          .filter((p) => p.id !== pipeline.id)
+          .map((p) =>
+            pipeline.is_default && p.project_id === projectId && p.is_default
+              ? { ...p, is_default: false }
+              : p,
+          ),
+      ]);
+    }
+    const unit = pipeline?.stages[0]?.source?.execution_unit;
+    if (isVideo && (unit === "frame" || unit === "video")) setExecutionUnit(unit);
+    setSelectedRunPipelineId(pipeline?.id ?? "");
+    setRunPlanMode("saved_pipeline");
+    setTab("run");
+  };
 
   const hasSavedPipeline = activeSavedStageCount > 0 && !(isVideo && activeSavedStageCount > 1);
 
@@ -1316,7 +1323,7 @@ export function ProjectPreannotateWorkspace({
           initialFromId={initialPipelineFromId}
           initialFromProjectDefault={initialPipelineFromDefault}
           onExitModalRoute={onExitPipelineModalRoute}
-          onOpenRunTab={() => setTab("run")}
+          onOpenRunTab={openPipelineForRun}
           onOpenImportWizard={() => setImportOpen(true)}
         />
       )}

@@ -14,6 +14,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
+    model_serializer,
     model_validator,
 )
 
@@ -134,7 +135,18 @@ class VideoCaptureSource(Value):
     content_hash: Annotated[StrictStr, Field(max_length=255)] | None
 
 
-class CapturedVideoMember(Value):
+class _MemberSampling(Value):
+    sampling_step: Annotated[StrictInt, Field(ge=1, le=2_147_483_647)] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_member(self, handler):
+        data = handler(self)
+        if self.sampling_step is None:
+            data.pop("sampling_step", None)
+        return data
+
+
+class CapturedVideoMember(_MemberSampling):
     """Immutable admission facts used by the portable selection digest."""
 
     ordinal: Revision
@@ -284,7 +296,7 @@ def _source_matches(source: VideoCaptureSource, expected: VideoSourceSnapshot) -
     )
 
 
-class VideoManifestMember(Value):
+class VideoManifestMember(_MemberSampling):
     ordinal: Revision
     task: CapturedVideoTask
     source: VideoCaptureSource | None
@@ -348,7 +360,12 @@ def _member_scope(header: VideoManifestHeader, member: VideoManifestMember):
         and member.task.batch_id != header.selection.batch_id
     ):
         raise ValueError("video member escaped the captured selector")
-    if member.input is not None and member.input.sampling != header.selection.sampling:
+    sampling = header.selection.sampling
+    if (header.selection.target_fps is None) != (member.sampling_step is None):
+        raise ValueError("video member changed its sampling mode")
+    if member.sampling_step is not None:
+        sampling = sampling.model_copy(update={"step": member.sampling_step})
+    if member.input is not None and member.input.sampling != sampling:
         raise ValueError("video member changed the captured sampling policy")
     if (
         member.input is not None

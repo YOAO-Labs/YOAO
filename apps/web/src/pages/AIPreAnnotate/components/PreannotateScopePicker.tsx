@@ -188,12 +188,20 @@ export function PreannotateScopePicker({
   const pushToast = useToastStore((s) => s.push);
   const [pickerTarget, setPickerTarget] = useState<TaskPickerTarget | null>(null);
   const [selectingAllUnbatched, setSelectingAllUnbatched] = useState(false);
-  const opGenerationRef = useRef(0);
+  const quickSelection = useRef<AbortController | null>(null);
+  const cancelQuickSelection = () => {
+    quickSelection.current?.abort();
+    quickSelection.current = null;
+    setSelectingAllUnbatched(false);
+  };
 
   useEffect(() => {
-    opGenerationRef.current += 1;
     setPickerTarget(null);
     setSelectingAllUnbatched(false);
+    return () => {
+      quickSelection.current?.abort();
+      quickSelection.current = null;
+    };
   }, [projectId]);
 
   const unbatchedCountQ = useQuery({
@@ -291,28 +299,33 @@ export function PreannotateScopePicker({
   };
 
   const toggleAllUnbatchedQuick = async () => {
+    if (quickSelection.current) return;
     if (scope.unbatchedTaskIds.size > 0) {
-      opGenerationRef.current += 1;
       onScopeChange((prev) => ({ ...prev, unbatchedTaskIds: new Set() }));
       return;
     }
     if (unbatchedPendingTotal === 0) return;
-    const myGen = (opGenerationRef.current += 1);
-    const targetProjectId = projectId;
+    const controller = new AbortController();
+    quickSelection.current = controller;
+    const { signal } = controller;
     setSelectingAllUnbatched(true);
     try {
       const collected = new Set<string>();
       let cursor: string | null = null;
       let truncated = false;
       for (let pageIdx = 0; pageIdx < 5; pageIdx += 1) {
-        const page = await tasksApi.listByProject(targetProjectId, {
-          unbatched: true,
-          status: "pending",
-          limit: 200,
-          cursor: cursor ?? undefined,
-          include_total: false,
-        });
-        if (opGenerationRef.current !== myGen) return;
+        const page = await tasksApi.listByProject(
+          projectId,
+          {
+            unbatched: true,
+            status: "pending",
+            limit: 200,
+            cursor: cursor ?? undefined,
+            include_total: false,
+          },
+          { signal },
+        );
+        if (signal.aborted) return;
         for (const item of page.items) {
           if (item.status === "pending") collected.add(item.id);
         }
@@ -320,7 +333,6 @@ export function PreannotateScopePicker({
         if (pageIdx === 4) truncated = true;
         cursor = page.next_cursor;
       }
-      if (opGenerationRef.current !== myGen) return;
       onScopeChange((prev) => ({ ...prev, unbatchedTaskIds: collected }));
       if (truncated) {
         pushToast({
@@ -330,7 +342,7 @@ export function PreannotateScopePicker({
         });
       }
     } catch (err) {
-      if (opGenerationRef.current === myGen) {
+      if (!signal.aborted) {
         pushToast({
           msg: "读取未归批待处理任务失败",
           sub: (err as Error)?.message,
@@ -338,7 +350,8 @@ export function PreannotateScopePicker({
         });
       }
     } finally {
-      if (opGenerationRef.current === myGen) {
+      if (!signal.aborted) {
+        quickSelection.current = null;
         setSelectingAllUnbatched(false);
       }
     }
@@ -377,12 +390,15 @@ export function PreannotateScopePicker({
               <span>全选整批</span>
             </label>
           )}
-          {hasAnyScopeSelection(scope) && (
+          {(hasAnyScopeSelection(scope) || selectingAllUnbatched) && (
             <Button
               type="button"
               size="xs"
               variant="ghost"
-              onClick={() => onScopeChange(EMPTY_PREANNOTATE_SCOPE)}
+              onClick={() => {
+                cancelQuickSelection();
+                onScopeChange(EMPTY_PREANNOTATE_SCOPE);
+              }}
             >
               清空范围
             </Button>
@@ -516,7 +532,10 @@ export function PreannotateScopePicker({
                   size="xs"
                   variant={scope.unbatchedTaskIds.size > 0 ? "primary" : "default"}
                   aria-label="挑选未归批待处理任务"
-                  onClick={() => setPickerTarget({ kind: "unbatched" })}
+                  onClick={() => {
+                    cancelQuickSelection();
+                    setPickerTarget({ kind: "unbatched" });
+                  }}
                 >
                   <Icon name="list" size={12} />
                   {scope.unbatchedTaskIds.size > 0

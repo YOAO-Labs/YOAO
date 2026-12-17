@@ -155,55 +155,22 @@ def _frame_pipeline_supported(execution_unit, pipeline_stages) -> bool:
     return execution_unit != "frame" or len(pipeline_stages or []) <= 1
 
 
-async def _resolve_video_sampling_step(
-    db: AsyncSession,
-    project: Project,
-    *,
-    task_ids: list[uuid.UUID] | None,
-    batch_id: uuid.UUID | None,
-) -> int:
+def _build_video_input_selection(body, task_ids, *, max_frames: int, video_sampling):
+    from yoao_media_video_inputs import authority, values
     from app.services.video_context import derive_step
 
-    sampling = project.video_sampling or {}
-    mode = sampling.get("mode", "none")
-    if mode == "step":
-        return derive_step(None, sampling)
-    if mode != "fps" or not sampling.get("target_fps"):
-        return 1
-
-    from app.db.models.dataset import DatasetItem
-
-    stmt = (
-        select(DatasetItem.metadata_)
-        .join(task_row, task_row.dataset_item_id == DatasetItem.id)
-        .where(task_row.project_id == project.id, task_row.file_type == "video")
-    )
-    if task_ids:
-        stmt = stmt.where(task_row.id.in_(task_ids))
-    elif batch_id is not None:
-        stmt = stmt.where(task_row.batch_id == batch_id)
-    rows = (await db.execute(stmt.limit(20))).scalars().all()
-    source_fps: float | None = None
-    for meta in rows:
-        video = (meta or {}).get("video") if isinstance(meta, dict) else None
-        raw_fps = video.get("fps") if isinstance(video, dict) else None
-        if isinstance(raw_fps, (int, float)) and raw_fps > 0:
-            source_fps = float(raw_fps)
-            break
-    return derive_step(source_fps, sampling)
-
-
-def _build_video_input_selection(body, task_ids, *, max_frames: int, step: int = 1):
-    from yoao_media_video_inputs import authority, values
-
+    sampling = video_sampling or {}
     return authority.VideoSelection(
         batch_id=body.batch_id,
         task_ids=task_ids,
         predict_mode=body.predict_mode,
         execution_scope=body.execution_scope,
+        target_fps=sampling.get("target_fps")
+        if sampling.get("mode") == "fps"
+        else None,
         sampling=values.FrameSampling(
             max_frames=max_frames,
-            step=max(1, int(step)),
+            step=derive_step(None, sampling),
             width=1280,
             format="jpeg",
         ),
@@ -2236,16 +2203,6 @@ async def trigger_preannotation(
                 if replay
                 else await SystemSettingsService.get(db, "frame_preannotate_max_frames")
             )
-            sampling_step = (
-                1
-                if replay
-                else await _resolve_video_sampling_step(
-                    db,
-                    project,
-                    task_ids=explicit_task_ids,
-                    batch_id=body.batch_id,
-                )
-            )
             video_selection = (
                 _restore_video_input_selection(body, explicit_task_ids, job.payload)
                 if replay
@@ -2253,7 +2210,7 @@ async def trigger_preannotation(
                     body,
                     explicit_task_ids,
                     max_frames=max_frames,
-                    step=sampling_step,
+                    video_sampling=project.video_sampling,
                 )
             )
             header = await _capture_video_input_manifest(

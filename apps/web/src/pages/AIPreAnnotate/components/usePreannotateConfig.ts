@@ -546,14 +546,34 @@ function useBackendPreannotateConfig({
     isGeometricBackend ? geometricModel?.id : null,
     currentVariantSlice,
   ]);
-  const [classSelection, setClassSelection] = useState(() => ({
-    identity: classIdentity,
-    indices: new Set<number>(),
-  }));
+  const [classSelection, setClassSelection] = useState<{
+    identity: string | null;
+    indices: Set<number>;
+  }>(() => ({ identity: classIdentity, indices: new Set() }));
+  if (classSelection.identity === null) {
+    setClassSelection({ ...classSelection, identity: classIdentity });
+  }
   const selectedClassIdx =
     classSelection.identity === classIdentity ? classSelection.indices : EMPTY_CLASS_SELECTION;
   const setSelectedClassIdx = (indices: Set<number>) =>
     setClassSelection({ identity: classIdentity, indices });
+
+  const applyStageSeed = (stage: PipelineStagePayload) => {
+    if (stage.model_id) {
+      selectTaskModel(stage.model_id);
+    } else if (stage.task === "ocr" || stage.task === "doc_layout") {
+      setTaskType(stage.task);
+    }
+    const mergedParams = {
+      ...(stage.params ?? {}),
+      ...(stage.model_variants ?? {}),
+    };
+    if (Object.keys(mergedParams).length > 0) {
+      saveParams(mergedParams);
+    }
+    const available = !stage.model_id || geometricModels.some((m) => m.id === stage.model_id);
+    setClassSelection({ identity: null, indices: new Set(available ? stage.class_filter : []) });
+  };
 
   const buildArgs = (predictMode: PredictMode): PreannotateArgs | null => {
     if (!backendId) return null;
@@ -713,6 +733,7 @@ function useBackendPreannotateConfig({
     textOutputOptions,
     selectedClassIdx,
     setSelectedClassIdx,
+    applyStageSeed,
     warmMut,
     primaryModel,
     panelShape,
@@ -845,21 +866,7 @@ export function usePreannotateConfig(args: UsePreannotateConfigArgs) {
       return;
     }
     setCatalogModel("");
-    if (stage.model_id) {
-      legacy.selectTaskModel(stage.model_id);
-    } else if (stage.task === "ocr" || stage.task === "doc_layout") {
-      legacy.setTaskType(stage.task);
-    }
-    const mergedParams = {
-      ...(stage.params ?? {}),
-      ...(stage.model_variants ?? {}),
-    };
-    if (Object.keys(mergedParams).length > 0) {
-      legacy.onParamsChange(mergedParams);
-    }
-    if (stage.class_filter) {
-      legacy.setSelectedClassIdx(new Set(stage.class_filter));
-    }
+    legacy.applyStageSeed(stage);
   };
   const catalogFields = {
     catalogQ,

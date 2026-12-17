@@ -50,6 +50,7 @@ watched_tags = ["*"]
 "DELETE /api/v1/tasks/{task_id}/point-cloud/camera-members/{member_id}" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/all" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/gpu-resources" = { status = "covered" }
+"GET /api/v1/admin/ml-integrations/inference-readiness" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/ml-integrations/observe" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/overview" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/primary-pool-project-counts" = { status = "uncovered", reason = "not-implemented" }
@@ -65,6 +66,7 @@ watched_tags = ["*"]
 "GET /api/v1/async-jobs/{job_id}" = { status = "covered" }
 "GET /api/v1/datasets" = { status = "covered" }
 "GET /api/v1/datasets/{dataset_id}" = { status = "covered" }
+"GET /api/v1/datasets/{dataset_id}/backfill-media/{job_id}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/items" = { status = "covered" }
 "GET /api/v1/datasets/{dataset_id}/link/{project_id}/preview-unlink" = { status = "covered" }
 "GET /api/v1/datasets/{dataset_id}/projects" = { status = "covered" }
@@ -131,6 +133,7 @@ watched_tags = ["*"]
 "PATCH /api/v1/tasks/{task_id}/point-cloud/camera-members/{member_id}" = { status = "covered" }
 "PATCH /api/v1/tasks/{task_id}/point-cloud/cameras/{camera_role}/calibration" = { status = "covered" }
 "PATCH /api/v1/tasks/{task_id}/video/tracks/{annotation_id}/mask-keyframes/{frame_index}" = { status = "covered" }
+"POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/ml-integrations/observe/smoke-test" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/probe" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/registry" = { status = "covered" }

@@ -203,6 +203,40 @@ class GPUArbiterStore:
     def keys(self, resource_id: str) -> GPUArbiterKeys:
         return gpu_arbiter_keys(resource_id, namespace=self.namespace)
 
+    async def reset_resource_ledger(self, resource_id: str) -> int:
+        keys = self.keys(resource_id)
+        prefix = f"{keys.namespace}:{{{keys.resource_tag}}}:"
+
+        async def reset() -> int:
+            async with self._redis.pipeline() as pipe:
+                await pipe.watch(
+                    keys.card, keys.allocations, keys.queue, keys.transition
+                )
+                state, deadline, proof_state = await pipe.hmget(
+                    keys.card,
+                    "bootstrap_state",
+                    "reconcile_deadline_ms",
+                    "proof_reset_state",
+                )
+                if proof_state == "prepared":
+                    raise GPUArbiterStoreError("gpu_arbiter_proof_reset_in_progress")
+                if state == "ready" and deadline and deadline.isdecimal():
+                    seconds, micros = await pipe.time()
+                    if int(deadline) > seconds * 1000 + micros // 1000:
+                        raise GPUArbiterStoreError("GPU ledger is still ready")
+                matched = {keys.card, keys.allocations, keys.queue}
+                async for key in self._redis.scan_iter(match=f"{prefix}*", count=200):
+                    if key == keys.transition or key.startswith(f"{prefix}leases:"):
+                        raise GPUArbiterStoreError("GPU ledger has outstanding work")
+                    if key.startswith(f"{prefix}backend_queue:"):
+                        matched.add(key)
+                pipe.multi()
+                pipe.delete(*matched)
+                (deleted,) = await pipe.execute()
+                return deleted
+
+        return await self._call(reset)
+
     async def _ledger_domain(self, keys: GPUArbiterKeys) -> _GPUBackendDomains:
         (
             _,

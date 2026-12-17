@@ -354,19 +354,20 @@ describe("Unified NotificationsDrawer and TopBar integration", () => {
       has_more: false,
       next_cursor: null,
     });
-    vi.spyOn(asyncJobsApi, "list").mockImplementation(async (params = {}) => {
-      const running = makeAsyncJob({
-        id: "job-live-1",
-        kind: "batch_predict",
-        status: "running",
-        progress_pct: 20,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      });
-      if (params.limit === 1) {
-        return { items: [running], total: 1, has_more: false, next_cursor: null };
-      }
-      return { items: [running], total: 1, has_more: false, next_cursor: null };
+    vi.spyOn(asyncJobsApi, "list").mockResolvedValue({
+      items: [
+        makeAsyncJob({
+          id: "job-live-1",
+          kind: "batch_predict",
+          status: "running",
+          progress_pct: 20,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }),
+      ],
+      total: 1,
+      has_more: false,
+      next_cursor: null,
     });
     vi.spyOn(asyncJobsApi, "cancel").mockResolvedValue({
       id: "job-live-1",
@@ -438,6 +439,50 @@ describe("Unified NotificationsDrawer and TopBar integration", () => {
       expect(screen.queryByTestId("notifications-drawer")).not.toBeInTheDocument(),
     );
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("较新的任务都已结束时，仍能在全部和进行中找到并取消较早的导出", async () => {
+    const input = userEvent.setup();
+    const running = makeAsyncJob({ id: "old-export", kind: "export" });
+    const pending = makeAsyncJob({
+      id: "queued-import",
+      kind: "dataset_import",
+      status: "pending",
+    });
+    const recent = Array.from({ length: 20 }, (_, index) =>
+      makeAsyncJob({ id: `done-${index}`, status: "completed" }),
+    );
+    vi.mocked(preannotationHook.useGlobalPreannotationJobs).mockReturnValue({
+      runningJobs: [],
+      byProject: {},
+      connected: true,
+    });
+    vi.mocked(asyncJobsApi.list).mockImplementation(async ({ status, cursor } = {}) => {
+      if (!status) return { items: recent, has_more: true, next_cursor: "history" };
+      if (cursor === "next-active" && status.includes("pending")) {
+        return { items: [pending], has_more: false, next_cursor: null };
+      }
+      return { items: [running], total: 2, has_more: true, next_cursor: "next-active" };
+    });
+    vi.mocked(notificationsApi.list).mockResolvedValueOnce({
+      items: [makeNotification({ type: "task.approved" })],
+      total: 2,
+      unread: 1,
+      has_more: true,
+      next_cursor: "next-notification",
+    });
+    renderWithProviders(<NotificationsPopover />);
+    await input.click(await screen.findByTestId("notifications-trigger"));
+    expect(await screen.findByTestId("job-row-old-export")).toBeVisible();
+    expect(await screen.findByText("通过了任务")).toBeVisible();
+    await input.click(screen.getByRole("button", { name: "加载更多" }));
+    expect(await screen.findByTestId("job-row-queued-import")).toBeVisible();
+    await input.click(screen.getByRole("button", { name: "加载更多" }));
+    expect(await screen.findByTestId("job-download-job-export-1")).toBeVisible();
+    await input.click(screen.getByTestId("notification-read-active"));
+    expect(screen.queryByText("通过了任务")).not.toBeInTheDocument();
+    await input.click(screen.getByTestId("job-cancel-old-export"));
+    await waitFor(() => expect(asyncJobsApi.cancel).toHaveBeenCalledWith("old-export"));
   });
 
   it("keeps drawer open when selecting DeferredFilterCombobox option and closes drawer before opening AsyncJobDetailModal", async () => {

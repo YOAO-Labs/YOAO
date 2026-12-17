@@ -52,7 +52,7 @@ export interface ProjectPipelineListSectionProps {
   initialFromId?: string | null;
   initialFromProjectDefault?: boolean;
   onExitModalRoute?: () => void;
-  onOpenRunTab: () => void;
+  onOpenRunTab: (pipeline: ProjectPipeline | null) => void;
   onOpenImportWizard: () => void;
 }
 
@@ -357,7 +357,7 @@ export function ProjectPipelineListSection({
                 <Icon name="edit" size={14} />
                 升级为命名编排
               </Button>
-              <Button type="button" size="xs" variant="default" onClick={onOpenRunTab}>
+              <Button type="button" size="xs" variant="default" onClick={() => onOpenRunTab(null)}>
                 去执行预标
               </Button>
               <Button
@@ -468,7 +468,7 @@ export function ProjectPipelineListSection({
           onDuplicate={(p) => setPanelState({ mode: "create", fromId: p.id })}
           onSetProjectDefault={handleSetDefault}
           onUnsetProjectDefault={handleUnsetDefault}
-          onOpenRunTab={onOpenRunTab}
+          onOpenRunTab={() => onOpenRunTab(defaultProjectPipeline)}
           onDelete={(p) => void handleDelete(p)}
           busyPipelineId={busyId}
         />

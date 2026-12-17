@@ -18,6 +18,12 @@ const hash = (domain, fields) => {
 const schema = "aap-assets-video-input-execution/v1";
 const s = v.selection,
   f = s.sampling;
+const target = [];
+if (s.target_fps != null) {
+  const bytes = Buffer.alloc(8);
+  bytes.writeDoubleBE(s.target_fps);
+  target.push(bytes.toString("hex"));
+}
 let selection = hash("selection", [
   schema,
   v.scope.job_id,
@@ -31,6 +37,7 @@ let selection = hash("selection", [
   f.width,
   f.format,
   s.task_ids === null ? null : s.task_ids.length,
+  ...target,
   ...(s.task_ids ?? []),
   v.candidate_count,
   v.selected_count,
@@ -65,6 +72,7 @@ for (const m of v.captures) {
     a?.file_size ?? null,
     a?.content_hash ?? null,
     m.error,
+    ...(m.sampling_step == null ? [] : [m.sampling_step]),
   ]);
 }
 let sealed = hash("sealed", [

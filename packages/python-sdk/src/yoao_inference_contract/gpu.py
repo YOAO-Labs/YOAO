@@ -26,6 +26,7 @@ GPU_ADMIN_ACTIVATE_PATH = "/internal/inference/gpu/v1/admin/activate-memberships
 GPU_ADMIN_ROLLOUT_PATH = "/internal/inference/gpu/v1/admin/rollout-control"
 GPU_ADMIN_OBSERVE_PATH = "/internal/inference/gpu/v1/admin/observe-resource"
 GPU_ADMIN_REPAIR_PATH = "/internal/inference/gpu/v1/admin/repair-resource"
+GPU_ADMIN_RESET_LEDGER_PATH = "/internal/inference/gpu/v1/admin/reset-ledger"
 GPU_ADMIN_PROBE_PATH = "/internal/inference/gpu/v1/admin/probe-retired-membership"
 GPU_ADMIN_COLLECT_PATH = "/internal/inference/gpu/v1/admin/collect-tombstone"
 GPU_ADMIN_DIAGNOSTICS_PATH = "/internal/inference/gpu/v1/admin/diagnostics"
@@ -359,6 +360,17 @@ class GPUAdminFenceSnapshot(_GPUModel):
     updated_at: str
 
 
+class GPULedgerResetRequest(_GPUModel):
+    protocol: Literal["aap-inference-gpu-admin/v1"] = GPU_ADMIN_HTTP_PROTOCOL
+    resource_id: str = Field(min_length=1, max_length=256)
+
+
+class GPULedgerResetReply(_GPUModel):
+    protocol: Literal["aap-inference-gpu-admin/v1"] = GPU_ADMIN_HTTP_PROTOCOL
+    resource_id: str = Field(min_length=1, max_length=256)
+    deleted_keys: int = Field(ge=0)
+
+
 class GPUResourceRepairRequest(_GPUModel):
     protocol: Literal["aap-inference-gpu-admin/v1"] = GPU_ADMIN_HTTP_PROTOCOL
     resource_id: str = Field(min_length=1, max_length=256)
@@ -517,6 +529,7 @@ __all__ = [
     "GPU_ADMIN_OBSERVE_PATH",
     "GPU_ADMIN_PROBE_PATH",
     "GPU_ADMIN_REPAIR_PATH",
+    "GPU_ADMIN_RESET_LEDGER_PATH",
     "GPU_ADMIN_ROLLOUT_PATH",
     "GPU_DISPATCH_ACQUIRE_PATH",
     "GPU_DISPATCH_HTTP_PROTOCOL",
@@ -544,6 +557,8 @@ __all__ = [
     "GPUInstallationActivationReply",
     "GPUInstallationControlRequest",
     "GPUInstallationQuiesceReply",
+    "GPULedgerResetReply",
+    "GPULedgerResetRequest",
     "GPUResourceObservationRequest",
     "GPUResourceRepairReply",
     "GPUResourceRepairRequest",
