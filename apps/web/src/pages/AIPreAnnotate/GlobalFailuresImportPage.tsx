@@ -1,20 +1,28 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { asyncJobsApi } from "@/api/asyncJobs";
 import { failedPredictionsApi, type FailedPredictionItem } from "@/api/failed-predictions";
 import { projectsApi } from "@/api/projects";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { PredictionImportWizard } from "@/components/predictions/PredictionImportWizard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { useToastStore } from "@/components/ui/Toast";
 import { useAuthStore } from "@/stores/authStore";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
+import {
+  QUEUE_SEARCH_WIDTH,
+  QueueRefreshButton,
+  QueueToolbar,
+} from "./components/PreannotateQueuePrimitives";
 
 function formatRelative(iso: string | null): string {
   if (!iso) return "—";
@@ -39,11 +47,6 @@ const MODALITY_LABELS: Record<string, string> = {
 };
 
 export default function GlobalFailuresImportPage() {
-  const projectFilterId = useId();
-  const searchInputId = useId();
-  const importProjectSelectId = useId();
-  const importProjectHintId = useId();
-
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -69,6 +72,21 @@ export default function GlobalFailuresImportPage() {
   });
 
   const projects = useMemo(() => projectsQ.data ?? [], [projectsQ.data]);
+
+  const projectOptions = useMemo<FilterComboboxOption[]>(
+    () =>
+      projects.map((project) => {
+        const modality =
+          MODALITY_LABELS[project.data_type ?? "image"] ?? project.data_type ?? "图像";
+        return {
+          value: project.id,
+          label: project.name,
+          description: project.display_id ? `${modality} · ${project.display_id}` : modality,
+          keywords: [project.name, project.display_id ?? "", modality, project.id],
+        };
+      }),
+    [projects],
+  );
 
   useEffect(() => {
     if (projects.length === 0) return;
@@ -307,7 +325,6 @@ export default function GlobalFailuresImportPage() {
 
   const returnTo = currentWorkbenchReturnTo(location);
   const importJobs = importJobsQ.data?.items ?? [];
-  const selectedImportProject = projects.find((p) => p.id === importProjectId) ?? null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -344,78 +361,47 @@ export default function GlobalFailuresImportPage() {
       )}
 
       <section aria-label="跨项目预标失败诊断与重试" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-foreground">跨项目失败预测台账</h2>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              （匹配 {filteredItems.length} / 已加载 {allFailedItems.length} 条）
-            </span>
-          </div>
+        <QueueToolbar
+          title="跨项目失败预测台账"
+          countText={`匹配 ${filteredItems.length} / 已加载 ${allFailedItems.length} 条`}
+          controls={
+            <>
+              <FilterCombobox
+                label="所属项目"
+                placeholder="全部项目"
+                options={projectOptions}
+                value={selectedProjectFilter || null}
+                emptyValue=""
+                onValueChange={(next) => setProjectFilter(next ?? "")}
+                className="w-44"
+              />
 
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor={projectFilterId}
-                className="text-xs font-medium text-muted-foreground"
-              >
-                所属项目
-              </label>
-              <select
-                id={projectFilterId}
-                value={selectedProjectFilter}
-                onChange={(e) => setProjectFilter(e.target.value)}
-                className="h-(--sc-ctrl-h-sm) min-w-44 rounded-md border border-input bg-background px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground"
-              >
-                <option value="">全部项目</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label htmlFor={searchInputId} className="text-xs font-medium text-muted-foreground">
-                检索失败记录
-              </label>
-              <input
-                id={searchInputId}
+              <SearchInput
                 type="search"
+                ariaLabel="检索失败记录"
                 value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                placeholder="例如 T-12、Timeout…"
-                className="h-(--sc-ctrl-h-sm) w-52 rounded-md border border-input bg-background px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground placeholder:text-muted-foreground"
+                onChange={setKeyword}
+                placeholder="搜索题号、错误或服务…"
+                width={QUEUE_SEARCH_WIDTH}
               />
-            </div>
 
-            <label className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-1.5 text-xs text-foreground">
-              <SelectionCheckbox
-                checked={includeDismissed}
-                onChange={() => setIncludeDismissed((v) => !v)}
-                aria-label="包含已忽略的失败记录"
-              />
-              <span>包含已忽略</span>
-            </label>
+              <label className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-1.5 text-xs text-foreground">
+                <SelectionCheckbox
+                  checked={includeDismissed}
+                  onChange={() => setIncludeDismissed((v) => !v)}
+                  aria-label="包含已忽略的失败记录"
+                />
+                <span>包含已忽略</span>
+              </label>
 
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={failedQ.isFetching}
-              onClick={() => void failedQ.refetch()}
-            >
-              <Icon
-                name="refresh"
-                size={12}
-                className={
-                  failedQ.isFetching ? "animate-spin motion-reduce:animate-none" : undefined
-                }
+              <QueueRefreshButton
+                ariaLabel="刷新失败预测台账"
+                isFetching={failedQ.isFetching}
+                onClick={() => void failedQ.refetch()}
               />
-              刷新
-            </Button>
-          </div>
-        </div>
+            </>
+          }
+        />
 
         {selectedIds.size > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-accent/40 px-(--sc-pad-box-x) py-2 text-xs">
@@ -655,61 +641,40 @@ export default function GlobalFailuresImportPage() {
         aria-label="跨项目外部预测离线导入"
         className="flex flex-col gap-4 border-t border-border pt-5"
       >
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex flex-col gap-0.5">
+        <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5">
             <h2 className="text-sm font-semibold text-foreground">外部预测离线导入</h2>
-            <p className="text-xs text-muted-foreground">
-              选择任意图像、视频或 3D 点云项目，将离线推理产出的 COCO JSON 或 YOAO 原生预测 JSON
-              对齐写入待审预测层，不会覆盖人工已采纳标注。
-            </p>
+            <InfoHint
+              kind="help"
+              label="查看外部预测离线导入说明"
+              content="选择任意图像、视频或 3D 点云项目，将离线推理产出的 COCO JSON 或 YOAO 原生预测 JSON 对齐写入待审预测层，不会覆盖人工已采纳标注。"
+            />
           </div>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor={importProjectSelectId} className="text-xs font-medium text-foreground">
-              目标导入项目
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                id={importProjectSelectId}
-                aria-describedby={selectedImportProject ? importProjectHintId : undefined}
-                value={importProjectId}
-                onChange={(e) => setImportProjectId(e.target.value)}
-                disabled={projects.length === 0}
-                className="h-(--sc-ctrl-h-sm) min-w-56 rounded-md border border-input bg-background px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground"
-              >
-                {projects.length === 0 ? (
-                  <option value="" disabled hidden>
-                    暂无可用项目
-                  </option>
-                ) : (
-                  projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))
-                )}
-              </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterCombobox
+              label="目标导入项目"
+              placeholder={projects.length === 0 ? "暂无可用项目" : "选择导入项目"}
+              clearable={false}
+              disabled={projects.length === 0}
+              options={projectOptions}
+              value={importProjectId || null}
+              onValueChange={(next) => {
+                if (next) setImportProjectId(next);
+              }}
+              className="w-56"
+            />
 
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                disabled={!importProjectId}
-                onClick={() => setImportOpen(true)}
-              >
-                <Icon name="upload" size={12} />
-                导入外部预测文件
-              </Button>
-            </div>
-            {selectedImportProject && (
-              <span id={importProjectHintId} className="text-xs text-muted-foreground">
-                项目模态：
-                {MODALITY_LABELS[selectedImportProject.data_type ?? "image"] ??
-                  selectedImportProject.data_type ??
-                  "图像"}
-                {selectedImportProject.display_id ? ` · ${selectedImportProject.display_id}` : ""}
-              </span>
-            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={!importProjectId}
+              onClick={() => setImportOpen(true)}
+            >
+              <Icon name="upload" size={14} />
+              导入外部预测文件
+            </Button>
           </div>
         </div>
 
