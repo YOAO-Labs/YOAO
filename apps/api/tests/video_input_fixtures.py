@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timezone
-from uuid import UUID
 
 import pytest
 from app.db.models.async_job import AsyncJob
@@ -79,12 +78,15 @@ async def _seed_video_task(
     db,
     *,
     owner_id: uuid.UUID | None = None,
+    project=None,
     file_type: str = "video",
     linked: bool = True,
     status: str = "pending",
 ):
     owner_id = owner_id or await _seed_actor(db)
-    project = await create_project(db, owner_id=owner_id, type_key="video-track")
+    project = project or await create_project(
+        db, owner_id=owner_id, type_key="video-track"
+    )
     dataset_id = await _seed_dataset(db, actor_id=owner_id, data_type="video")
     item_id = uuid.uuid4() if linked else None
     if item_id is not None:
@@ -322,7 +324,21 @@ async def _ready_plan(db, count=4):
         input_id,
         raw,
     ) = await _seed_prepared_video_input(db)
-    claim = c.VideoInputClaim.model_validate(raw)
+    plan = await _finish_video_plan(db, c.VideoInputClaim.model_validate(raw), count)
+    await _call(
+        db,
+        "seal_accepted_video_manifest",
+        c.SealVideoManifestRequest(
+            job_id=job,
+            actor_id=actor,
+            project_id=project.id,
+            selection_digest=header["selection_digest"],
+        ),
+    )
+    return actor, project.id, plan
+
+
+async def _finish_video_plan(db, claim, count):
     record = claim.input
     source = v.FrozenVideoInput(
         input_id=record.input_id,
@@ -348,13 +364,14 @@ async def _ready_plan(db, count=4):
     )
     entries = tuple(
         v.FrameTimeEntry(
-            ordinal=i, frame_index=i - 1, pts_ms=(i - 1) * 10, is_keyframe=i == 1
+            ordinal=i, frame_index=index, pts_ms=index * 10, is_keyframe=i == 1
         )
-        for i in range(1, count + 1)
+        for i, index in enumerate(range(0, count, record.sampling.step), start=1)
+        if i <= record.sampling.max_frames
     )
     plan = v.FrozenFramePlan.from_entries(source, record.sampling, entries)
     lease = {
-        "input_id": UUID(input_id),
+        "input_id": record.input_id,
         "generation": claim.generation,
         "lease_token": claim.lease_token,
     }
@@ -366,17 +383,7 @@ async def _ready_plan(db, count=4):
     await _call(
         db, "finish_accepted_video_input", c.FinishVideoInputRequest(**lease, plan=plan)
     )
-    await _call(
-        db,
-        "seal_accepted_video_manifest",
-        c.SealVideoManifestRequest(
-            job_id=job,
-            actor_id=actor,
-            project_id=project.id,
-            selection_digest=header["selection_digest"],
-        ),
-    )
-    return actor, project.id, plan
+    return plan
 
 
 async def _seed_tracker_job(db, *, status="queued", started_at=None, prompt=None):

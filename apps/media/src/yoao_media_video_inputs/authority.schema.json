@@ -321,6 +321,19 @@
         "sampling": {
           "$ref": "#/$defs/FrameSampling"
         },
+        "target_fps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Fps"
+        },
         "task_ids": {
           "anyOf": [
             {

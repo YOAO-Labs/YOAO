@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import struct
 from typing import Iterable
 
 from .authority import VideoSelection
@@ -67,6 +68,11 @@ def selection_seed(
             selection.sampling.width,
             selection.sampling.format,
             None if selection.task_ids is None else len(selection.task_ids),
+            *(
+                [struct.pack("!d", selection.target_fps).hex()]
+                if selection.target_fps is not None
+                else []
+            ),
             *(selection.task_ids or ()),
             candidate_count,
             selected_count,
@@ -105,6 +111,7 @@ def member_digest(previous: str, member: CapturedVideoMember) -> str:
             source.file_size if source else None,
             source.content_hash if source else None,
             member.error,
+            *([member.sampling_step] if member.sampling_step is not None else []),
         ),
     )
 
@@ -123,6 +130,7 @@ def selection_digest(
         if (
             count > selected_count
             or member.ordinal != count
+            or (member.sampling_step is None) != (selection.target_fps is None)
             or task.project_id != scope.project_id
             or (previous_task is not None and str(task.task_id) <= previous_task)
             or (
