@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import { ProjectPreannotatePage } from "../ProjectPreannotatePage";
 import { ProjectPreannotateWorkspace } from "./ProjectPreannotateWorkspace";
 
 const BACKEND_DET = "11111111-1111-4111-8111-111111111111";
@@ -309,8 +310,8 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
       { initialEntries: [`/projects/${projectId}/preannotate`] },
     );
 
-    expect(await screen.findByRole("tab", { name: /流水线编排 \(2\)/ })).toBeVisible();
     expect(await screen.findByText(/车辆检测转车牌识别（共 2 个阶段）/)).toBeVisible();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
 
     await user.click(await screen.findByRole("button", { name: "挑选批次 首批道路样本 下的任务" }));
 
@@ -401,18 +402,17 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     const user = userEvent.setup();
     renderWithProviders(
       <Routes>
-        <Route
-          path="/projects/:id/preannotate"
-          element={<ProjectPreannotateWorkspace projectId={projectId} standalone />}
-        />
+        <Route path="/projects/:id/preannotate" element={<ProjectPreannotatePage />} />
+        <Route path="/projects/:id/preannotate/:section" element={<ProjectPreannotatePage />} />
       </Routes>,
-      { initialEntries: [`/projects/${projectId}/preannotate`] },
+      { initialEntries: [`/projects/${projectId}/preannotate/run`] },
     );
 
     expect(await screen.findByText("通过外部预测文件接入 3D 框与多模态预标注")).toBeVisible();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导入 3D / 多模态预测 JSON" })).toBeVisible();
 
-    await user.click(screen.getByRole("tab", { name: "队列与历史" }));
+    await user.click(screen.getByRole("button", { name: "查看导入作业与就绪批次" }));
     expect(await screen.findByRole("heading", { name: "异步作业队列" })).toBeVisible();
     expect(await screen.findByRole("button", { name: "清理预测" })).toBeVisible();
   });

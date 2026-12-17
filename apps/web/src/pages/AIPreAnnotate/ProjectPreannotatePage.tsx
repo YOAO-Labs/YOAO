@@ -4,7 +4,7 @@ import { Page } from "@/components/layout/Page";
 import { ProjectPreannotateWorkspace } from "./components/ProjectPreannotateWorkspace";
 
 export function ProjectPreannotatePage() {
-  const { id } = useParams();
+  const { id, section } = useParams();
   const [searchParams] = useSearchParams();
 
   if (!id) {
@@ -15,6 +15,7 @@ export function ProjectPreannotatePage() {
     <Page layout="flow">
       <ProjectPreannotateWorkspace
         projectId={id}
+        section={section}
         initialCatalogModelId={searchParams.get("catalog_model")}
         standalone
       />

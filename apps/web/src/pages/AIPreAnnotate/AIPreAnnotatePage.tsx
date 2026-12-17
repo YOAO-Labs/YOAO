@@ -1,35 +1,22 @@
-import { listStyles } from "@/components/ui/listStyles";
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
-import { ProjectCardGrid } from "./components/ProjectCardGrid";
-import { ProjectDetailPanel } from "./components/ProjectDetailPanel";
-import { useAIPreProjectSummary } from "@/hooks/useBulkPreannotateActions";
+import { Input } from "@/components/shadcn/ui/input";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { InfoHint } from "@/components/ui/InfoHint";
-import { Input } from "@/components/shadcn/ui/input";
+import { listStyles } from "@/components/ui/listStyles";
+import { useAIPreProjectSummary } from "@/hooks/useBulkPreannotateActions";
+import { ProjectCardGrid } from "./components/ProjectCardGrid";
 
 export default function AIPreAnnotatePage() {
-  const summaryQ = useAIPreProjectSummary();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const selectedProjectId = params.get("project") ?? params.get("project_id");
+  const summaryQ = useAIPreProjectSummary({ enabled: !selectedProjectId });
   const items = useMemo(() => summaryQ.data?.items ?? [], [summaryQ.data?.items]);
 
   const [search, setSearch] = useState("");
-  const [params, setParams] = useSearchParams();
-  const selectedProjectId = params.get("project") ?? params.get("project_id");
-  const setSelectedProjectId = (id: string) => {
-    setParams((previous) => {
-      const next = new URLSearchParams(previous);
-      next.set("project", id);
-      next.delete("project_id");
-      return next;
-    });
-  };
-
-  const selectedSummary = useMemo(
-    () => items.find((it) => it.project_id === selectedProjectId),
-    [items, selectedProjectId],
-  );
 
   const filteredItems = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -42,15 +29,34 @@ export default function AIPreAnnotatePage() {
       : items;
   }, [items, search]);
 
-  if (selectedProjectId)
+  if (selectedProjectId) {
+    const rawTab = params.get("tab");
+    const subSection =
+      rawTab === "pipeline" || rawTab === "jobs" || rawTab === "failures" ? rawTab : "run";
+    const forwarded = new URLSearchParams();
+    const batchVal = params.get("batch") ?? params.get("batch_id");
+    if (batchVal) forwarded.set("batch_id", batchVal);
+    const catalogVal = params.get("catalog_model");
+    if (catalogVal) forwarded.set("catalog_model", catalogVal);
+    const qs = forwarded.toString();
     return (
-      <ProjectDetailPanel
-        projectId={selectedProjectId}
-        summary={selectedSummary}
-        initialCatalogModelId={params.get("catalog_model")}
-        showBackToOverview
+      <Navigate
+        to={`/projects/${encodeURIComponent(selectedProjectId)}/preannotate/${subSection}${qs ? `?${qs}` : ""}`}
+        replace
       />
     );
+  }
+
+  const topTab = params.get("tab");
+  if (topTab === "pipeline" || topTab === "pipelines") {
+    return <Navigate to="/ai-pre/pipelines" replace />;
+  }
+  if (topTab === "jobs") {
+    return <Navigate to="/ai-pre/jobs" replace />;
+  }
+  if (topTab === "failures") {
+    return <Navigate to="/ai-pre/failures" replace />;
+  }
 
   return (
     <section className={`${listStyles.pane} gap-4`} aria-labelledby="ai-pre-projects-title">
@@ -62,7 +68,7 @@ export default function AIPreAnnotatePage() {
           <InfoHint
             kind="caution"
             label="查看项目显示条件"
-            content="仅展示已接入推理服务的项目；未列出的项目请先在项目设置中启用模型服务。"
+            content="仅展示已接入推理服务的项目；3D 点云项目与未启用推理服务的项目可直接从项目管理进入项目侧栏「AI 预标注」导入外部预测。"
           />
         </div>
         <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
@@ -129,7 +135,7 @@ export default function AIPreAnnotatePage() {
           <ProjectCardGrid
             items={filteredItems}
             isLoading={summaryQ.isLoading}
-            onSelect={setSelectedProjectId}
+            onSelect={(id) => navigate(`/projects/${encodeURIComponent(id)}/preannotate/run`)}
           />
         )
       )}

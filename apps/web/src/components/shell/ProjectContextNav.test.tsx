@@ -224,19 +224,31 @@ describe("ProjectContextNav", () => {
     );
   });
 
-  it("highlights AI preannotation workspace and preserves preannotate area on project switch", async () => {
+  it("highlights AI preannotation sub-routes in sidebar dropdown and preserves preannotate area on project switch", async () => {
     installApi(
       response("current", ["project.read", "project.manage"], "owner"),
       response("other", ["project.read", "project.manage"], "owner"),
     );
-    const entry = "/projects/current/preannotate?tab=pipeline";
+    const entry = "/projects/current/preannotate/pipeline";
     renderNav(entry);
 
-    const preannotateLink = await screen.findByRole("link", {
-      name: "AI 预标注",
+    const pipelineLink = await screen.findByRole("link", {
+      name: "流水线编排",
       current: "page",
     });
-    expect(preannotateLink).toHaveAttribute("href", entry);
+    expect(pipelineLink).toHaveAttribute("href", entry);
+    expect(screen.getByRole("link", { name: "执行预标" })).toHaveAttribute(
+      "href",
+      "/projects/current/preannotate/run",
+    );
+    expect(screen.getByRole("link", { name: "队列与历史" })).toHaveAttribute(
+      "href",
+      "/projects/current/preannotate/jobs",
+    );
+    expect(screen.getByRole("link", { name: "失败与导入" })).toHaveAttribute(
+      "href",
+      "/projects/current/preannotate/failures",
+    );
 
     const actor = userEvent.setup();
     const trigger = screen.getByRole("button", { name: "当前项目，切换项目" });
@@ -246,6 +258,6 @@ describe("ProjectContextNav", () => {
     await actor.click(await within(picker).findByRole("button", { name: /北区标注/ }));
 
     await screen.findByRole("button", { name: "北区标注，切换项目" });
-    expect(screen.getByTestId("location").textContent).toBe("/projects/other/preannotate");
+    expect(screen.getByTestId("location").textContent).toBe("/projects/other/preannotate/run");
   });
 });

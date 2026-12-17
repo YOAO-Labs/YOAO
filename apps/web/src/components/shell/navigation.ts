@@ -681,7 +681,7 @@ export function buildSectionTreeItems({
       const onAiPre = Boolean(matchPath({ path: "/ai-pre", end: false }, cleanPathname));
       const onPipelines = cleanPathname === "/ai-pre/pipelines";
       const onJobs = cleanPathname === "/ai-pre/jobs";
-      const jobsTab = params.get("tab") === "video" ? "video" : "image";
+      const onFailures = cleanPathname === "/ai-pre/failures";
       const collapsedBadges: SidebarBadge[] = [];
       if (preAnnotatedTotal > 0) {
         collapsedBadges.push({
@@ -708,9 +708,9 @@ export function buildSectionTreeItems({
         children: [
           {
             id: "ai-pre-run",
-            label: "执行预标注",
+            label: "执行预标",
             to: "/ai-pre",
-            active: onAiPre && !onPipelines && !onJobs,
+            active: onAiPre && !onPipelines && !onJobs && !onFailures,
             badge:
               preAnnotatedTotal > 0
                 ? { text: `${preAnnotatedTotal} 待接管`, tone: "info" }
@@ -718,26 +718,22 @@ export function buildSectionTreeItems({
           },
           {
             id: "ai-pre-pipelines",
-            label: "编排库",
+            label: "流水线编排",
             to: "/ai-pre/pipelines",
             active: onPipelines,
           },
           {
-            id: "ai-pre-jobs-image",
-            label: "图像任务历史",
-            to: onJobs
-              ? withTabParam("/ai-pre/jobs", search, "tab", "image")
-              : "/ai-pre/jobs?tab=image",
-            active: onJobs && jobsTab === "image",
-            badge: failedTotal > 0 ? { text: `${failedTotal} 失败`, tone: "danger" } : undefined,
+            id: "ai-pre-jobs",
+            label: "队列与历史",
+            to: "/ai-pre/jobs",
+            active: onJobs,
           },
           {
-            id: "ai-pre-jobs-video",
-            label: "视频追踪历史",
-            to: onJobs
-              ? withTabParam("/ai-pre/jobs", search, "tab", "video")
-              : "/ai-pre/jobs?tab=video",
-            active: onJobs && jobsTab === "video",
+            id: "ai-pre-failures",
+            label: "失败与导入",
+            to: "/ai-pre/failures",
+            active: onFailures,
+            badge: failedTotal > 0 ? { text: `${failedTotal} 失败`, tone: "danger" } : undefined,
           },
         ],
       };

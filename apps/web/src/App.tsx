@@ -218,6 +218,9 @@ const AIPreAnnotateJobsPage = lazy(() =>
 const GlobalPipelineLibraryPage = lazy(() =>
   import("@/pages/AIPreAnnotate/GlobalPipelineLibraryPage").then((m) => ({ default: m.default })),
 );
+const GlobalFailuresImportPage = lazy(() =>
+  import("@/pages/AIPreAnnotate/GlobalFailuresImportPage").then((m) => ({ default: m.default })),
+);
 const ProjectPreannotatePage = lazy(() =>
   import("@/pages/AIPreAnnotate/ProjectPreannotatePage").then((m) => ({
     default: m.ProjectPreannotatePage,
@@ -592,6 +595,7 @@ export function App() {
             <Route index element={<AIPreAnnotatePage />} />
             <Route path="pipelines" element={<GlobalPipelineLibraryPage />} />
             <Route path="jobs" element={<AIPreAnnotateJobsPage />} />
+            <Route path="failures" element={<GlobalFailuresImportPage />} />
           </Route>
           <Route
             path="/model-market"
@@ -671,6 +675,14 @@ export function App() {
           />
           <Route
             path="/projects/:id/preannotate"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectPreannotatePage />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/preannotate/:section"
             element={
               <RequireProjectAccess capability="project.manage">
                 <ProjectPreannotatePage />

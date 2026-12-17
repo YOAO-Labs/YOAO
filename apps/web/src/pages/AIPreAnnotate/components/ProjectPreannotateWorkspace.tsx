@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 
 import { asyncJobsApi } from "@/api/asyncJobs";
 import type { ProjectPipeline, ProjectPipelineScope } from "@/api/projectPipelines";
 import { PredictionImportWizard } from "@/components/predictions/PredictionImportWizard";
 import { PredictionPurgeModal } from "@/components/predictions/PredictionPurgeModal";
-import { TabsList } from "@/components/shadcn/ui/tabs";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -77,6 +75,13 @@ type RunPlanMode = "saved_pipeline" | "composer_draft" | "single_model";
 type ConcurrencyMode = "serial" | "parallel";
 
 const VALID_TABS = new Set<PreannotateWorkspaceTab>(["run", "pipeline", "jobs", "failures"]);
+
+const SECTION_LABELS: Record<PreannotateWorkspaceTab, string> = {
+  run: "执行预标",
+  pipeline: "流水线编排",
+  jobs: "队列与历史",
+  failures: "失败与导入",
+};
 
 const PREDICT_MODES: readonly PredictMode[] = ["skip_predicted", "overwrite", "append"];
 const PREDICT_MODE_LABELS: Record<PredictMode, string> = {
@@ -170,6 +175,7 @@ function resolveStageRunState(
 
 export interface ProjectPreannotateWorkspaceProps {
   projectId: string;
+  section?: string;
   initialCatalogModelId?: string | null;
   showBackToOverview?: boolean;
   standalone?: boolean;
@@ -186,6 +192,7 @@ export interface ProjectPreannotateWorkspaceProps {
 
 export function ProjectPreannotateWorkspace({
   projectId,
+  section,
   initialCatalogModelId,
   showBackToOverview = false,
   standalone = false,
@@ -195,7 +202,7 @@ export function ProjectPreannotateWorkspace({
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   const pipelineSelectId = useId();
   const pipelineSelectHintId = useId();
@@ -203,28 +210,30 @@ export function ProjectPreannotateWorkspace({
   const pipelineScopeSelectId = useId();
   const savedPromptInputId = useId();
 
-  const activeTab = parseWorkspaceTab(searchParams);
-  const focusBatchId = searchParams.get("batch_id");
+  const activeTab: PreannotateWorkspaceTab =
+    section && VALID_TABS.has(section as PreannotateWorkspaceTab)
+      ? (section as PreannotateWorkspaceTab)
+      : parseWorkspaceTab(searchParams);
+  const focusBatchId = searchParams.get("batch_id") ?? searchParams.get("batch");
 
   const setTab = useCallback(
     (next: PreannotateWorkspaceTab, extra?: { batchId?: string | null }) => {
-      setSearchParams(
-        (cur) => {
-          const params = new URLSearchParams(cur);
-          params.set("tab", next);
-          params.delete("failed");
-          if (extra && "batchId" in extra) {
-            if (extra.batchId) params.set("batch_id", extra.batchId);
-            else params.delete("batch_id");
-          } else if (next !== "failures") {
-            params.delete("batch_id");
-          }
-          return params;
-        },
-        { replace: false },
+      const params = new URLSearchParams(searchParams);
+      params.delete("tab");
+      params.delete("failed");
+      params.delete("batch");
+      if (extra && "batchId" in extra) {
+        if (extra.batchId) params.set("batch_id", extra.batchId);
+        else params.delete("batch_id");
+      } else if (next !== "failures") {
+        params.delete("batch_id");
+      }
+      const qs = params.toString();
+      navigate(
+        `/projects/${encodeURIComponent(projectId)}/preannotate/${next}${qs ? `?${qs}` : ""}`,
       );
     },
-    [setSearchParams],
+    [navigate, projectId, searchParams],
   );
 
   useBatchEventsSocket(projectId);
@@ -1071,6 +1080,7 @@ export function ProjectPreannotateWorkspace({
             {displayId && (
               <span className="font-mono text-sm text-muted-foreground">({displayId})</span>
             )}
+            <Badge variant="outline">{SECTION_LABELS[activeTab]}</Badge>
             <Badge variant="outline">{modalityLabel}</Badge>
             {!isLidar &&
               (selectedBackend ? (
@@ -1212,26 +1222,8 @@ export function ProjectPreannotateWorkspace({
         </section>
       )}
 
-      <Tabs
-        value={activeTab}
-        activation="manual"
-        onValueChange={(next) => {
-          if (next && VALID_TABS.has(next as PreannotateWorkspaceTab)) {
-            setTab(next as PreannotateWorkspaceTab);
-          }
-        }}
-        className="flex flex-col gap-5"
-      >
-        <TabsList aria-label="项目 AI 预标注工作区">
-          <TabsTab value="run">执行预标</TabsTab>
-          <TabsTab value="pipeline">
-            流水线编排{savedStageCount > 1 ? ` (${savedStageCount})` : ""}
-          </TabsTab>
-          <TabsTab value="jobs">队列与历史</TabsTab>
-          <TabsTab value="failures">失败与导入</TabsTab>
-        </TabsList>
-
-        <TabsPanel value="run" className="flex flex-col gap-6">
+      {activeTab === "run" && (
+        <div className="flex flex-col gap-6">
           {isLidar ? (
             <section
               aria-label="点云项目外部预测接入引导"
@@ -1628,9 +1620,11 @@ export function ProjectPreannotateWorkspace({
               </section>
             </>
           )}
-        </TabsPanel>
+        </div>
+      )}
 
-        <TabsPanel value="pipeline" className="flex flex-col gap-4">
+      {activeTab === "pipeline" && (
+        <div className="flex flex-col gap-4">
           {isLidar ? (
             <div className="rounded-lg border border-border bg-muted/20 p-(--sc-pad-panel) text-sm text-muted-foreground">
               3D 点云与多模态项目当前通过离线预测 JSON 导入接入预标注，无需配置 2D 在线裁剪流水线。
@@ -1855,26 +1849,27 @@ export function ProjectPreannotateWorkspace({
               />
             </>
           )}
-        </TabsPanel>
+        </div>
+      )}
 
-        <TabsPanel value="jobs">
-          <ProjectJobsHistoryTab
-            projectId={projectId}
-            dataType={dataType}
-            onOpenFailuresTab={(batchId) => setTab("failures", { batchId: batchId ?? null })}
-          />
-        </TabsPanel>
+      {activeTab === "jobs" && (
+        <ProjectJobsHistoryTab
+          projectId={projectId}
+          dataType={dataType}
+          onOpenFailuresTab={(batchId) => setTab("failures", { batchId: batchId ?? null })}
+          onOpenRunTab={() => setTab("run")}
+        />
+      )}
 
-        <TabsPanel value="failures">
-          <ProjectFailuresImportTab
-            projectId={projectId}
-            dataType={dataType}
-            focusBatchId={focusBatchId}
-            onClearFocusBatch={() => setTab("failures", { batchId: null })}
-            onOpenImportWizard={() => setImportOpen(true)}
-          />
-        </TabsPanel>
-      </Tabs>
+      {activeTab === "failures" && (
+        <ProjectFailuresImportTab
+          projectId={projectId}
+          dataType={dataType}
+          focusBatchId={focusBatchId}
+          onClearFocusBatch={() => setTab("failures", { batchId: null })}
+          onOpenImportWizard={() => setImportOpen(true)}
+        />
+      )}
 
       <PredictionImportWizard
         open={importOpen}

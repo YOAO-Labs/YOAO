@@ -583,7 +583,7 @@ export default function GlobalPipelineLibraryPage() {
       const destId = applyProjectId;
       setApplyTargetPipeline(null);
       if (andNavigate) {
-        navigate(`/projects/${destId}/preannotate`);
+        navigate(`/projects/${destId}/preannotate/run`);
       }
     } catch (err) {
       pushToast({

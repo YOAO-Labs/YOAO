@@ -79,7 +79,7 @@ function ActivePreannotationJobs({
         return (
           <Link
             key={job.job_id}
-            to={`/projects/${encodeURIComponent(job.project_id)}/preannotate?tab=jobs`}
+            to={`/projects/${encodeURIComponent(job.project_id)}/preannotate/jobs`}
             onClick={(event) => {
               if (
                 !event.defaultPrevented &&
