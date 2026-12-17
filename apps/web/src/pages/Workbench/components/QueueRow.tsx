@@ -69,8 +69,15 @@ export function QueueText({ text, className }: { text: string; className?: strin
     const update = () => {
       const width = box.getBoundingClientRect().width;
       const node = full.firstChild;
+      if (!(node instanceof Text) || width <= 0) {
+        setCompact(null);
+        return;
+      }
+      const range = document.createRange();
+      range.setStart(node, 0);
+      range.setEnd(node, node.length);
       setCompact(
-        node instanceof Text && width > 0 && full.getBoundingClientRect().width > width
+        range.getBoundingClientRect().width > width
           ? fitMiddle(node, width - dots.getBoundingClientRect().width)
           : null,
       );
@@ -78,14 +85,21 @@ export function QueueText({ text, className }: { text: string; className?: strin
     const observer = new ResizeObserver(update);
     observer.observe(box);
     observer.observe(full);
-    return () => observer.disconnect();
+    let cancelled = false;
+    void document.fonts?.ready.then(() => {
+      if (!cancelled) update();
+    });
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
   }, [line]);
   return (
     <span
       className={cn("relative flex min-w-0 overflow-hidden whitespace-pre", className)}
       title={text}
     >
-      <span ref={source} className={cn("shrink-0", compact !== null && "opacity-0")}>
+      <span ref={source} className={cn("min-w-0 overflow-hidden", compact !== null && "opacity-0")}>
         {line}
       </span>
       <span ref={marker} aria-hidden className="pointer-events-none invisible absolute">

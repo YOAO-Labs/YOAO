@@ -131,7 +131,12 @@ test("视频 Mask 关键帧复制、outside、删除撤销与组件拆轨保持�
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByText(/F 1 \//)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("video-konva-stage")).toHaveAttribute(
+    "data-video-frame-index",
+    "1",
+    { timeout: 10_000 },
+  );
+  await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("1");
 
   let keyframeWrites = 0;
   page.on("request", (outgoing) => {
@@ -167,7 +172,14 @@ test("视频 Mask 关键帧复制、outside、删除撤销与组件拆轨保持�
     toolbar.getByTestId("mask-primary-action").click(),
   ]);
   expect(materializeResponse.status(), await materializeResponse.text()).toBe(200);
-  await expect(page.getByTestId("mask-tool-capsule")).toHaveCount(0, { timeout: 10_000 });
+  await expect(toolbar).toContainText("就绪", { timeout: 10_000 });
+  await expect
+    .poll(async () =>
+      (await listAnnotations(request, taskId, token))
+        .find((item) => item.id === source.id)
+        ?.geometry.keyframes.map((kf) => kf.frame_index),
+    )
+    .toEqual([0, 1, 10]);
 
   const copiedAtOne = page.waitForResponse((response) =>
     response.url().endsWith(`/api/v1/annotations/${source.id}/mask-content/1`),

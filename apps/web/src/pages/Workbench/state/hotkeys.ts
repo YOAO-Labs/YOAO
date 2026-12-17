@@ -51,7 +51,7 @@ export function isMaskContextHotkey(event: KeyboardEvent): boolean {
 
 const blockedMaskEvents = new WeakSet<KeyboardEvent>();
 const maskControlSelector =
-  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="menu"], [role^="menuitem"], [role="dialog"], [role="alertdialog"], [role="tab"], [data-workbench-layout-control], [data-playback-dock]';
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [data-filter-combobox], [role="combobox"], [role="listbox"], [role="menu"], [role^="menuitem"], [role="dialog"], [role="alertdialog"], [role="tab"], [data-workbench-layout-control], [data-playback-dock]';
 const maskPopupSelector =
   '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"], dialog[open]';
 

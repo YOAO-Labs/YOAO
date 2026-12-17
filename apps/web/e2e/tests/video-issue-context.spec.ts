@@ -4,7 +4,7 @@ import {
   type AbortAllowRule,
   type RequestErrorSignal,
 } from "../helpers/request-errors";
-import { invalidSeekTarget, rangeValueForFrame } from "../helpers/video-timeline-seek";
+import { invalidSeekTarget } from "../helpers/video-timeline-seek";
 import { layoutCommand } from "../helpers/workbench-layout";
 import type { APIRequestContext, APIResponse, Browser, Page, Route } from "@playwright/test";
 import { randomUUID } from "node:crypto";
@@ -395,7 +395,7 @@ async function expectPaintSettled(page: Page) {
     .toBe(true);
 }
 
-async function seekNavigationSnapshot(page: Page, frame: number, value: number, phase: string) {
+async function seekNavigationSnapshot(page: Page, frame: number, phase: string) {
   const info = test.info();
   const snapshot: Record<string, unknown> = {
     phase,
@@ -405,7 +405,6 @@ async function seekNavigationSnapshot(page: Page, frame: number, value: number, 
     workerIndex: info.workerIndex,
     shard: info.config.shard,
     targetFrame: frame,
-    requestedRangeValue: value,
   };
   const capture = async (name: string, read: () => Promise<unknown>) => {
     try {
@@ -420,7 +419,7 @@ async function seekNavigationSnapshot(page: Page, frame: number, value: number, 
   await capture("preciseState", () => stage(page).getAttribute("data-video-precise-state"));
   await capture("timelineWindow", () => readTimeline(page));
   await capture("rangeInput", () =>
-    page.getByLabel("视频帧时间轴", { exact: true }).evaluate((node) => {
+    page.getByLabel("播放位置", { exact: true }).evaluate((node) => {
       const rect = node.getBoundingClientRect();
       return {
         value: (node as HTMLInputElement).value,
@@ -437,41 +436,12 @@ async function seek(page: Page, frame: number) {
   if (invalid) throw new Error(invalid);
   await test.step(`定位视频时间轴到 F${frame}`, async () => {
     await key(page, "k");
-    const ensureWindow = async (forceReset = false) => {
-      let current = await readTimeline(page);
-      if (!forceReset && frame >= current.from && frame <= current.to) return current;
-      await expandTimeline(page);
-      await page.getByTestId("playback-dock-zoom-reset").click();
-      await expect
-        .poll(
-          async () => {
-            current = await readTimeline(page);
-            return frame >= current.from && frame <= current.to;
-          },
-          { timeout: 10_000 },
-        )
-        .toBe(true);
-      return current;
-    };
-    let window = await ensureWindow();
-    if (window.to - window.from <= 0)
-      throw new Error(`时间轴窗口 [${window.from}, ${window.to}] 退化；本辅助函数只服务多帧素材`);
-    let mapping = rangeValueForFrame(frame, window);
-    if (!mapping.expressible) {
-      window = await ensureWindow(true);
-      mapping = rangeValueForFrame(frame, window);
-    }
-    if (!mapping.expressible)
-      throw new Error(
-        `目标帧 ${frame} 在时间轴窗口 [${window.from}, ${window.to}] 无法经 range 归一化` +
-          `精确表达（value=${mapping.value} 反解为 ${mapping.representedFrame}）；请缩小时间轴窗口后重试`,
-      );
-    const input = page.getByLabel("视频帧时间轴", { exact: true });
+    const input = page.getByLabel("播放位置", { exact: true });
     await input.scrollIntoViewIfNeeded();
     let phase = "request-target";
     try {
-      await test.step(`经 range 输入通路写入 value=${mapping.value}`, async () => {
-        await input.fill(String(mapping.value));
+      await test.step(`经播放位置滑块定位到 F${frame}`, async () => {
+        await input.fill(String(frame));
         await expect(stage(page)).toHaveAttribute("data-video-frame-index", String(frame));
       });
       phase = "paint-settled";
@@ -482,15 +452,18 @@ async function seek(page: Page, frame: number) {
     } catch (error) {
       await test.info().attach("seek-navigation-state", {
         contentType: "application/json",
-        body: JSON.stringify(
-          await seekNavigationSnapshot(page, frame, mapping.value, phase),
-          null,
-          2,
-        ),
+        body: JSON.stringify(await seekNavigationSnapshot(page, frame, phase), null, 2),
       });
       throw error;
     }
   });
+}
+
+async function selectProjectIssueScope(page: Page) {
+  await page
+    .getByTestId("issue-list-scope")
+    .getByRole("radio", { name: "整个项目", exact: true })
+    .click();
 }
 
 async function revealFab(page: Page) {
@@ -1117,7 +1090,7 @@ test.describe("video Issue persisted context", () => {
     await expect(page.getByTestId("issue-open-count")).toHaveText("待处理 0");
     await expect(page.getByTestId("discussion-issue-detail")).toHaveCount(0);
 
-    await page.getByTestId("issue-list-scope").selectOption("project");
+    await selectProjectIssueScope(page);
     await page.getByTestId(`discussion-issue-open-${originalIssue.id}`).click();
     await expect(page.getByTestId("discussion-issue-detail")).toHaveAttribute(
       "data-issue-id",
@@ -1165,7 +1138,7 @@ test.describe("video Issue persisted context", () => {
     await open(page, fixture);
     await page
       .getByTestId("ai-inspector-panel")
-      .getByRole("button", { name: "全部", exact: true })
+      .getByRole("radio", { name: "全部", exact: true })
       .click();
     await trackRow(page, original.id).click();
     await changeView(page);
@@ -1176,14 +1149,20 @@ test.describe("video Issue persisted context", () => {
       track_id: original.geometry.track_id,
       annotation_version: original.version,
     });
-    await expect(page.getByTestId("video-track-context-state")).toContainText("outside");
+    await expect(page.getByTestId("video-track-context-state")).toHaveAttribute(
+      "data-state",
+      "outside",
+    );
     await collapseObjectCard(page);
     await trackRow(page, other.id).click();
     await changeView(page, 1);
     await locate(page, fixture, issue);
     await expect(trackRow(page, original.id)).toHaveAttribute("aria-selected", "true");
     await expect(trackRow(page, other.id)).toHaveAttribute("aria-selected", "false");
-    await expect(page.getByTestId("video-track-context-state")).toContainText("outside");
+    await expect(page.getByTestId("video-track-context-state")).toHaveAttribute(
+      "data-state",
+      "outside",
+    );
 
     await page.setViewportSize({ width: 1180, height: 820 });
     await page.reload();
@@ -1191,7 +1170,7 @@ test.describe("video Issue persisted context", () => {
     await expectPaintSettled(page);
     await page
       .getByTestId("ai-inspector-panel")
-      .getByRole("button", { name: "全部", exact: true })
+      .getByRole("radio", { name: "全部", exact: true })
       .click();
     await locate(page, fixture, issue);
     await expect(trackRow(page, original.id)).toHaveAttribute("aria-selected", "true");
@@ -1351,7 +1330,7 @@ test.describe("video Issue persisted context", () => {
     await changeView(page, 2);
     const origin = await capturedContext(page);
     await openIssues(page);
-    await page.getByTestId("issue-list-scope").selectOption("project");
+    await selectProjectIssueScope(page);
     await createPolygonDraft(page);
     const originFrame = Number(await stage(page).getAttribute("data-video-frame-index"));
     await page.getByTestId(`discussion-issue-locate-${target.id}`).click();
@@ -1423,7 +1402,7 @@ test.describe("video Issue persisted context", () => {
     await open(page, fixture);
     await held.fetched();
     await openIssues(page);
-    await page.getByTestId("issue-list-scope").selectOption("project");
+    await selectProjectIssueScope(page);
     await observeNavigation(page);
     await page.getByTestId(`discussion-issue-locate-${issueB.id}`).click();
     await expect(page).toHaveURL(new RegExp(`task=${other.task_id}(?:&|$)`));
@@ -1446,7 +1425,7 @@ test.describe("video Issue persisted context", () => {
     await expect(stage(page)).toBeVisible({ timeout: 25_000 });
     await timeoutMedia.fetched();
     await openIssues(page);
-    await page.getByTestId("issue-list-scope").selectOption("project");
+    await selectProjectIssueScope(page);
     await page.getByTestId(`discussion-issue-locate-${issueB.id}`).click();
     await expect(page).toHaveURL(new RegExp(`task=${other.task_id}(?:&|$)`));
     await expect(navigation(page)).toHaveAttribute("data-status", "timeout", { timeout: 18_000 });
@@ -1531,7 +1510,7 @@ test.describe("video Issue persisted context", () => {
     const originFrame = Number(await stage(page).getAttribute("data-video-frame-index"));
     const origin = await capturedContext(page);
     await openIssues(page);
-    await page.getByTestId("issue-list-scope").selectOption("project");
+    await selectProjectIssueScope(page);
     const card = page.getByTestId(`discussion-issue-card-${issue.id}`);
     await expect(card).toBeVisible();
     await json(
@@ -1563,7 +1542,7 @@ test.describe("video Issue persisted context", () => {
     await expect(stage(page)).toBeVisible({ timeout: 25_000 });
     await expectPaintSettled(page);
     await openIssues(page);
-    await page.getByTestId("issue-list-scope").selectOption("project");
+    await selectProjectIssueScope(page);
     await expect(card).toHaveCount(0);
     expect((await listIssues(request, fixture, target.task_id))[0]).toEqual(issue);
     expect(fixture.writes).toEqual([]);

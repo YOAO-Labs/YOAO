@@ -2,7 +2,7 @@ import type { APIRequestContext, APIResponse, Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
 import { expect, test as base, type SeedData } from "../fixtures/seed";
-import { rangeValueForFrame, timelineClickX } from "../helpers/video-timeline-seek";
+import { timelineClickX } from "../helpers/video-timeline-seek";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const MAIN_FIXTURE = "h264-issue-context";
@@ -104,36 +104,39 @@ async function expectPaintSettled(page: Page) {
 }
 
 async function setFrameByRange(page: Page, frame: number) {
-  const window = await readTimeline(page);
-  const input = page.getByLabel("视频帧时间轴", { exact: true });
+  const input = page.getByLabel("播放位置", { exact: true });
   await input.scrollIntoViewIfNeeded();
-  const mapping = rangeValueForFrame(frame, window);
-  expect(mapping.expressible, `起始帧 F${frame} 在窗口 [${window.from}, ${window.to}] 可表达`).toBe(
-    true,
-  );
-  await input.fill(String(mapping.value));
+  await input.fill(String(frame));
   await expect(stage(page)).toHaveAttribute("data-video-frame-index", String(frame));
   await expectPaintSettled(page);
 }
 
-async function revealTimeline(page: Page) {
-  const box = (await stage(page).boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
-  await expect
-    .poll(() => timelineShell(page).evaluate((node) => getComputedStyle(node).pointerEvents))
-    .toBe("auto");
+async function clickTimelineFrame(page: Page, frame: number) {
+  expect(
+    frame >= 0 && frame <= MAX_FRAME && Number.isInteger(frame),
+    `点击目标 F${frame} 在有效范围 [0, ${MAX_FRAME}] 内`,
+  ).toBe(true);
+  const shell = timelineShell(page);
+  await expect(shell).toBeVisible();
+  await shell.scrollIntoViewIfNeeded();
+  const rect = (await shell.boundingBox())!;
+  const usable = rect.width - 12;
+  const x =
+    frame === 0 ? 6 : frame === MAX_FRAME ? rect.width - 6 : 6 + (frame / MAX_FRAME) * usable;
+  await shell.click({ position: { x, y: rect.height / 2 } });
 }
 
-async function clickTimelineFrame(page: Page, frame: number) {
+async function clickZoomedTimelineFrame(page: Page, frame: number) {
   const window = await readTimeline(page);
   expect(
     frame >= window.from && frame <= window.to && Number.isInteger(frame),
     `点击目标 F${frame} 在窗口 [${window.from}, ${window.to}] 内`,
   ).toBe(true);
-  const shell = timelineShell(page);
-  await shell.scrollIntoViewIfNeeded();
-  const rect = (await shell.boundingBox())!;
-  await shell.click({
+  const lane = page.getByTestId("playback-dock-lane-density");
+  await expect(lane).toBeVisible();
+  await lane.scrollIntoViewIfNeeded();
+  const rect = (await lane.boundingBox())!;
+  await lane.click({
     position: { x: timelineClickX(frame, window, rect.width), y: rect.height / 2 },
   });
 }
@@ -163,7 +166,6 @@ test.describe("视频时间轴真实指针定位", () => {
     ] as const) {
       await test.step(`从 F${start} 单次点击到 F${target}`, async () => {
         await setFrameByRange(page, start);
-        await revealTimeline(page);
         await clickTimelineFrame(page, target);
         await expectNavigated(page, target);
       });
@@ -175,7 +177,6 @@ test.describe("视频时间轴真实指针定位", () => {
     await setFrameByRange(page, 10);
     await page.getByTestId("playback-dock-toggle").click();
     await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
-    await revealTimeline(page);
     await clickTimelineFrame(page, 140);
     await expectNavigated(page, 140);
     await clickTimelineFrame(page, 25);
@@ -229,7 +230,6 @@ test.describe("视频时间轴真实指针定位", () => {
     await modal(page).getByRole("button", { name: "提交", exact: true }).click();
     expect((await saved).ok()).toBe(true);
     await expect(modal(page)).toBeHidden();
-    await revealTimeline(page);
     await clickTimelineFrame(page, 120);
     await expectNavigated(page, 120);
   });
@@ -248,12 +248,10 @@ test.describe("视频时间轴真实指针定位", () => {
     const zoomed = await readTimeline(page);
     expect(zoomed.to - zoomed.from).toBeLessThan(MAX_FRAME);
     const mid = Math.round((zoomed.from + zoomed.to) / 2);
-    await revealTimeline(page);
-    await clickTimelineFrame(page, mid);
+    await clickZoomedTimelineFrame(page, mid);
     await expectNavigated(page, mid);
     await page.getByTestId("playback-dock-zoom-reset").click();
     await expect.poll(async () => (await readTimeline(page)).to).toBe(MAX_FRAME);
-    await revealTimeline(page);
     await clickTimelineFrame(page, 0);
     await expectNavigated(page, 0, 1);
     await clickTimelineFrame(page, MAX_FRAME);

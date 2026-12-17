@@ -98,9 +98,7 @@ test("A/D 按持久结果在当前帧前进，失败可重试，真实 422 补�
   const firstRow = page.getByTestId(`box-list-item-${first.id}`);
   await firstRow.click();
   await expect(predictionCard(page)).toContainText(first.cls);
-  const batchSelect = page
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: /全部批次/ }) });
+  const batchSelect = page.getByRole("button", { name: /^任务批次筛选：全部批次/ });
   await batchSelect.press("a");
   await batchSelect.press("d");
   await expect(predictionCard(page)).toContainText(first.cls);

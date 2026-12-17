@@ -1,6 +1,5 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { test, expect, type SeedAPI } from "../fixtures/seed";
-import { rangeValueForFrame } from "../helpers/video-timeline-seek";
 
 const API = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const source = (page: Page) => page.getByTestId("video-konva-source");

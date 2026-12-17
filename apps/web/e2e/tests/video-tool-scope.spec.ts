@@ -366,12 +366,19 @@ async function seedTracks(request: APIRequestContext, fixture: ScopeCase) {
 
 function row(page: Page, track: Annotation): Locator {
   return track.geometry.type === "video_track_bbox"
-    ? page.getByTestId("video-track-row").filter({ hasText: track.geometry.track_id!.slice(0, 8) })
+    ? page.locator(`[data-testid="video-track-row"][data-annotation-id="${track.id}"]`)
     : page.getByTestId(
         track.geometry.type === "video_track_mask"
           ? `video-mask-track-${track.id}`
           : `box-list-item-${track.id}`,
       );
+}
+
+async function expectTrackContextIdentity(page: Page, track: Annotation) {
+  const shortId = track.geometry.track_id!.slice(0, 8);
+  await expect(
+    page.getByTestId("video-track-context-bar").locator(`[title$="· ${shortId}"]`),
+  ).toBeVisible();
 }
 
 async function collapseSelectedCard(page: Page) {
@@ -381,9 +388,7 @@ async function collapseSelectedCard(page: Page) {
 
 async function selectTrack(page: Page, track: Annotation) {
   await row(page, track).click();
-  await expect(page.getByTestId("video-track-context-bar")).toContainText(
-    track.geometry.track_id!.slice(0, 8),
-  );
+  await expectTrackContextIdentity(page, track);
   await collapseSelectedCard(page);
 }
 
@@ -538,7 +543,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
         "aria-pressed",
         "true",
       );
-      await expect(page.getByTestId("video-track-context-bar")).toContainText("f2-bbox");
+      await expectTrackContextIdentity(page, tracks.bbox);
       await chooseTool(page, "select");
       await clickPoint(page, [0.94, 0.9]);
       await seek(page, 0);
@@ -866,7 +871,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
     await expect(stage(page)).toHaveAttribute("data-video-frame-index", "0");
     await expectScope(page, "track");
     await expect(page.getByTestId("video-tool-btn-track")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("video-track-context-bar")).toContainText("f2-bbox");
+    await expectTrackContextIdentity(page, tracks.bbox);
     await expect(hint(page)).toBeHidden();
     await expect(picker(page)).toBeHidden();
     expect(scopeCase.writes).toHaveLength(1);
@@ -934,7 +939,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
       "aria-pressed",
       "true",
     );
-    await expect(page.getByTestId("video-track-context-bar")).toContainText("f2-polyg");
+    await expectTrackContextIdentity(page, tracks.polygon);
     await expect(picker(page)).toBeHidden();
     await expect(hint(page)).toBeHidden();
     expect(scopeCase.writes).toHaveLength(1);

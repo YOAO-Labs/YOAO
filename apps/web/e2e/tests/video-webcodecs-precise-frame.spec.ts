@@ -232,7 +232,12 @@ test.describe("video webcodecs precise-frame pipeline", () => {
     const snapshot = await waitForPreciseTerminal(page);
     annotateResolution(snapshot);
     expect(["ready", "fallback", "unsupported"]).toContain(snapshot.terminal);
-    await expect(page.getByText(/F\s*1\s*\//)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("video-konva-stage")).toHaveAttribute(
+      "data-video-frame-index",
+      "1",
+      { timeout: 10_000 },
+    );
+    await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("1");
   });
 
   for (const scenario of PIXEL_SCENARIOS) {
@@ -341,7 +346,12 @@ test.describe("video webcodecs precise-frame pipeline", () => {
       expect(snapshot.terminal).toBe("fallback");
       expect(snapshot.diag?.fallbackReason).toBe(fault.reason);
       expect(snapshot.source).toMatch(/^(native-bitmap|video)$/);
-      await expect(page.getByText(/F\s*1\s*\//)).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId("video-konva-stage")).toHaveAttribute(
+        "data-video-frame-index",
+        "1",
+        { timeout: 10_000 },
+      );
+      await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("1");
     });
   }
 });

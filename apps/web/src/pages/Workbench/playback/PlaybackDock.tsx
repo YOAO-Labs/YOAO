@@ -93,7 +93,10 @@ interface PlaybackDockProps {
   onTabsChange(tabs: TimelineTabs): void;
   maxTimelineHeight: number;
   constrainedReason: string | null;
+  banner?: ReactNode;
   trailing?: ReactNode;
+  timelineWindow?: TimelineWindow;
+  onTimelineWindowUserChange?(window: TimelineWindow): void;
   onTimelineWindowChange?(window: TimelineWindow): void;
   testId?: string;
 }
@@ -106,7 +109,10 @@ export function PlaybackDock({
   onTabsChange,
   maxTimelineHeight,
   constrainedReason,
+  banner,
   trailing,
+  timelineWindow: controlledTimelineWindow,
+  onTimelineWindowUserChange,
   onTimelineWindowChange,
   testId = "playback-dock",
 }: PlaybackDockProps) {
@@ -116,7 +122,9 @@ export function PlaybackDock({
   const hintId = useId();
   const model = source.kind === "ready" ? source.model : null;
   const maxFrame = model ? model.axis.frameCount - 1 : 0;
-  const [timelineWindow, setTimelineWindow] = useFollowingWindow(maxFrame, model?.frame ?? 0);
+  const [followingWindow, setFollowingWindow] = useFollowingWindow(maxFrame, model?.frame ?? 0);
+  const timelineWindow = controlledTimelineWindow ?? followingWindow;
+  const handleTimelineWindowChange = onTimelineWindowUserChange ?? setFollowingWindow;
 
   useEffect(() => {
     onTimelineWindowChange?.(timelineWindow);
@@ -155,6 +163,7 @@ export function PlaybackDock({
         onLayoutChange={onLayoutChange}
       />
       {error && <ErrorStrip id={errorId} error={error} />}
+      {banner}
       <div className="flex shrink-0 flex-wrap items-center gap-x-1 border-t border-border px-1.5 @min-[560px]:flex-nowrap @min-[720px]:gap-x-2 @min-[720px]:px-(--sc-pad-box-x)">
         <Transport model={model} describedBy={error?.stopsPlayback ? errorId : statusId} />
         {model ? (
@@ -229,7 +238,7 @@ export function PlaybackDock({
             <PlaybackTimeline
               model={model}
               timelineWindow={timelineWindow}
-              onTimelineWindowChange={setTimelineWindow}
+              onTimelineWindowChange={handleTimelineWindowChange}
               tabs={tabs}
               onTabsChange={onTabsChange}
             />
@@ -420,7 +429,7 @@ function Scrubber({
   model: PlaybackDockModel;
   timelineWindow: TimelineWindow | null;
 }) {
-  const { axis, frame } = model;
+  const { axis, frame, lanes } = model;
   const maxFrame = axis.frameCount - 1;
   const [hoverFrame, setHoverFrame] = useState<number | null>(null);
   const pct = (value: number) => `${maxFrame > 0 ? (value / maxFrame) * 100 : 0}%`;
@@ -435,10 +444,16 @@ function Scrubber({
       [hoverFrame, maxFrame],
     ),
   );
-  const selectedObject = model.lanes.find((lane) => lane.kind === "object" && lane.selected);
-  const densityLane = model.lanes.find(
-    (lane): lane is Extract<(typeof model.lanes)[number], { kind: "density" }> =>
-      lane.kind === "density",
+  const selectedObject = lanes.find((lane) => lane.kind === "object" && lane.selected);
+  const issueMarkers = useMemo(() => {
+    const lane = lanes.find(
+      (item): item is Extract<(typeof lanes)[number], { kind: "markers" }> =>
+        item.kind === "markers" && item.purpose === "issue",
+    );
+    return lane?.markers ?? [];
+  }, [lanes]);
+  const densityLane = lanes.find(
+    (lane): lane is Extract<(typeof lanes)[number], { kind: "density" }> => lane.kind === "density",
   );
   const densityByFrame = useMemo(() => {
     if (!densityLane?.secondaryLabel) return null;
@@ -519,6 +534,7 @@ function Scrubber({
           selectedObject.keyframes.map((keyframe) => (
             <svg key={keyframe} x={pct(keyframe)} y="6" overflow="visible">
               <path
+                data-testid="playback-dock-track-keyframe"
                 d="M0 -4L4 0L0 4L-4 0Z"
                 fill={selectedObject.color}
                 className="stroke-card"
@@ -561,6 +577,20 @@ function Scrubber({
           "absolute inset-0 size-full cursor-pointer opacity-0 focus-visible:outline-none",
         )}
       />
+      {issueMarkers.length > 0 && (
+        <span className="pointer-events-none absolute inset-y-0 inset-x-1.5">
+          {issueMarkers.map((marker) => (
+            <ScrubberIssueMarker
+              key={`issue-${marker.frame}`}
+              frame={marker.frame}
+              left={pct(marker.frame)}
+              onActivate={(target) =>
+                (model.commands.seekIssueFrame ?? model.commands.seek)(target)
+              }
+            />
+          ))}
+        </span>
+      )}
       {hoverFrame !== null && (
         <span className="pointer-events-none absolute inset-x-1.5 bottom-full mb-1">
           <span
@@ -576,6 +606,39 @@ function Scrubber({
         </span>
       )}
     </div>
+  );
+}
+
+function ScrubberIssueMarker({
+  frame,
+  left,
+  onActivate,
+}: {
+  frame: ReturnType<typeof asFrame>;
+  left: string;
+  onActivate(frame: ReturnType<typeof asFrame>): void;
+}) {
+  const ref = useElementStyle<HTMLButtonElement>(
+    useMemo(() => ({ "--marker-x": left }) as CSSProperties, [left]),
+  );
+  const label = `问题 · F ${frame}`;
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-testid="video-issue-marker"
+      data-workbench-issue-navigation=""
+      title={label}
+      aria-label={label}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onActivate(frame);
+      }}
+      className="pointer-events-auto absolute top-1/2 left-(--marker-x) z-local-1 size-3 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-card bg-status-danger focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+    />
   );
 }
 
