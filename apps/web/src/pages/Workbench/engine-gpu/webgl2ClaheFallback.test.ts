@@ -188,7 +188,7 @@ describe("WebGl2ClaheFallbackRenderer", () => {
     ).toBe(1);
 
     renderer.dispose();
-    expect(gl.deleteTexture).toHaveBeenCalledTimes(4);
+    expect(gl.deleteTexture).toHaveBeenCalledTimes(gl.createTexture.mock.calls.length);
   });
 
   it("uses fast-path texImage2D without alpha premultiply for video, texSubImage2D for dynamic canvas, and falls back for tiles", () => {
