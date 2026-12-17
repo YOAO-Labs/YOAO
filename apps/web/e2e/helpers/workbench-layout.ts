@@ -23,7 +23,9 @@ export async function layoutCommand(page: Page, name: string) {
   const dialog = await openLayoutSettings(page);
   const preset = ["审核协作布局", "图片 AI 审阅布局", "视频追踪布局"].includes(name);
   const advanced = dialog.locator("details");
-  if (!preset) await advanced.locator("summary").click();
+  if (!preset && (await advanced.getAttribute("open")) === null) {
+    await advanced.locator("summary").click();
+  }
   const command = (preset ? dialog : advanced).getByRole("button", {
     name: preset ? name.replace(/布局$/, "") : name,
     exact: true,

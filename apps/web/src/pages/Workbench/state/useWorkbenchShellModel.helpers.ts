@@ -118,7 +118,10 @@ export function buildPredictParams(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export function resolveFloatingSelectionRect(state: FloatingSelectionState): FloatingPanelRect {
+export function resolveFloatingSelectionRect(
+  state: FloatingSelectionState,
+  rightDockInset?: number,
+): FloatingPanelRect {
   const w = Math.max(
     FLOATING_SELECTION_MIN_SIZE.w,
     Math.min(FLOATING_SELECTION_MAX_SIZE.w, state.w ?? 340),
@@ -128,8 +131,9 @@ export function resolveFloatingSelectionRect(state: FloatingSelectionState): Flo
     Math.min(FLOATING_SELECTION_MAX_SIZE.h, state.h ?? 440),
   );
   const viewportW = typeof window === "undefined" ? 1280 : window.innerWidth;
+  const rightOffset = rightDockInset != null && rightDockInset > 0 ? rightDockInset + 8 : 40;
   return {
-    x: state.x ?? Math.max(24, viewportW - w - 40),
+    x: state.x ?? Math.max(24, Math.min(viewportW - w - 16, viewportW - w - rightOffset)),
     y: state.y ?? 88,
     w,
     h,

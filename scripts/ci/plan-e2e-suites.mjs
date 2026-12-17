@@ -714,6 +714,7 @@ export function selectTieredE2E(
   const changedSpecs = [];
 
   for (const path of paths) {
+    if (isIsolatedTest(path)) continue;
     let matchedSuite = false;
     for (const { suite, triggers } of routedSuites) {
       if (!matches(path, triggers)) continue;

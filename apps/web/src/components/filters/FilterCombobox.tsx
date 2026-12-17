@@ -218,6 +218,7 @@ export function FilterCombobox(props: FilterComboboxProps) {
         ref={setAnchorEl}
         data-filter-combobox=""
         data-active={hasActiveValue ? "true" : undefined}
+        data-value={isMultiple ? props.value.join(",") : (props.value ?? "")}
         data-testid={testId}
         onClick={() => {
           if (disabled) return;

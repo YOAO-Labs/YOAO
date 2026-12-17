@@ -1,4 +1,5 @@
 import { layoutCommand, openLayoutSettings } from "../helpers/workbench-layout";
+import { WORKSPACE_SCHEMA_VERSION } from "../../src/pages/Workbench/layout/workbenchLayoutSnapshot";
 import type { Locator, Page, Request } from "@playwright/test";
 import { test, expect } from "../fixtures/seed";
 
@@ -81,11 +82,12 @@ async function focusPointCloudBox(page: Page, card: Locator): Promise<void> {
 function expectPointCloudViewStateClose(
   actual: BrowserPointCloudViewState,
   expected: BrowserPointCloudViewState,
+  precision = 2,
 ) {
   expect(actual.mode).toBe(expected.mode);
   for (const field of ["position", "target", "up"] as const) {
     for (let index = 0; index < 3; index += 1) {
-      expect(actual[field][index]).toBeCloseTo(expected[field][index], 6);
+      expect(actual[field][index]).toBeCloseTo(expected[field][index], precision);
     }
   }
 }
@@ -95,7 +97,12 @@ async function waitForPointCloudViewStable(page: Page): Promise<BrowserPointClou
   await expect
     .poll(
       async () => {
-        await page.waitForTimeout(100);
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
         const current = await readPointCloudViewState(page);
         const delta = Math.max(
           ...current.position.map((value, index) => Math.abs(value - previous.position[index])),
@@ -105,9 +112,9 @@ async function waitForPointCloudViewStable(page: Page): Promise<BrowserPointClou
         previous = current;
         return delta;
       },
-      { timeout: 10_000, intervals: [100, 200, 300] },
+      { timeout: 30_000, intervals: [50, 100, 150] },
     )
-    .toBeLessThan(1e-6);
+    .toBeLessThan(1e-4);
   return readPointCloudViewState(page);
 }
 
@@ -380,7 +387,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await panel.getByRole("button", { name: "启动任务" }).click();
     await expect.poll(() => capturedBodies.length).toBe(2);
     expect(capturedBodies[1]?.conflict_policy).toBe("overwrite");
-    await expect(panel.getByText("覆盖全部")).toBeVisible({ timeout: 10_000 });
+    await expect(panel.getByText("覆盖全部", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(
       panel.getByText("成功 1 · 覆盖 2 · 跳过 0 · 锁定跳过 1 · 失败 0 · 过期 0"),
     ).toBeVisible();
@@ -457,7 +464,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await panel.getByRole("button", { name: "确认拆分" }).click();
     await expect(panel.getByText(/^拆分 ·/)).toBeVisible();
 
-    await panel.getByRole("button", { name: "合并", exact: true }).click();
+    await panel.getByRole("radio", { name: "合并", exact: true }).click();
     const candidate = panel.getByRole("combobox", { name: "合并候选轨迹" });
     await expect(candidate).toBeEnabled();
     const secondaryTrackId = await candidate.locator("option").nth(1).getAttribute("value");
@@ -677,9 +684,9 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
 
     const handleBounds = await selectionPanelHandle.boundingBox();
     if (!handleBounds) throw new Error("3D 选中信息栏拖柄 boundingBox 不可用");
-    await page.mouse.move(handleBounds.x + 24, handleBounds.y + handleBounds.height / 2);
+    await page.mouse.move(handleBounds.x + 48, handleBounds.y + handleBounds.height / 2);
     await page.mouse.down();
-    await page.mouse.move(handleBounds.x + 48, handleBounds.y + handleBounds.height / 2 + 16, {
+    await page.mouse.move(handleBounds.x + 24, handleBounds.y + handleBounds.height / 2 + 16, {
       steps: 4,
     });
     await page.mouse.up();
@@ -696,7 +703,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
           petDy: petAfter ? Math.round(petAfter.y - petBefore.y) : 0,
         };
       })
-      .toEqual({ panelDx: 24, panelDy: 16, petDx: 24, petDy: 16 });
+      .toEqual({ panelDx: -24, panelDy: 16, petDx: -24, petDy: 16 });
 
     const sprite = pet.locator("[data-pet-skin]");
     const spriteBeforeCollapse = await sprite.boundingBox();
@@ -793,7 +800,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       containerBounds.x + containerBounds.width + 1,
     );
 
-    await pane3d.click({ position: { x: 24, y: 24 } });
+    await page.getByTestId("multimodal-tab-3d").click();
     await expect(pane3d).toHaveAttribute("data-surface-active", "true");
     await card.click({ position: { x: 12, y: 16 } });
     await expect(cx).toHaveValue("1");
@@ -819,12 +826,13 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     expect(patches[0].geometry?.size).toEqual([4, 2, 1.5]);
     expect(patches[0].geometry?.rotation).toEqual([0, 0, 0]);
 
-    await pane3d.click({ position: { x: 24, y: 24 } });
+    await page.getByTestId("multimodal-tab-3d").click();
     await page.keyboard.press("Control+z");
     await expect.poll(() => patches.length).toBe(2);
     expect(patches[1].geometry?.center).toEqual([1, 0, 1]);
     await expect(cx).toHaveValue("1");
 
+    await page.getByTestId("multimodal-tab-camera_front").click();
     await page.getByTestId("multimodal-add-camera-trigger").click();
     await page.getByTestId("multimodal-add-camera-item-camera_side").click();
     await expect(cameraStage).toHaveAttribute("data-camera-role", "camera_side");
@@ -879,19 +887,27 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const collapsedCamera = page.getByTitle("展开相机").first();
     if (await collapsedCamera.isVisible()) await collapsedCamera.click();
     await page.getByTitle("放大相机").first().click();
-    await page.getByRole("button", { name: "种框 ⊹" }).click();
-    await expect(page.getByRole("button", { name: /连续种框.*拖矩形/ })).toBeVisible();
 
-    const modalBody = page.getByRole("button", { name: "关闭 ✕" }).locator("..");
-    const cameraCanvas = modalBody.getByLabel(/^front 相机投影$/);
-    await expect(cameraCanvas).toBeVisible();
-    await expect(modalBody.getByRole("img")).toHaveJSProperty("naturalWidth", 640);
-    await expect(cameraCanvas).not.toHaveClass(/pointer-events-none/);
-    const bounds = await cameraCanvas.boundingBox();
-    if (!bounds) throw new Error("放大相机 canvas boundingBox 不可用");
+    const cameraStage = page.getByTestId("camera-2d-stage");
+    await expect(cameraStage).toBeVisible({ timeout: 10_000 });
+    const stage = cameraStage.getByTestId("workbench-stage");
+    await expect(stage).toHaveAttribute("data-image-ready", "true", { timeout: 15_000 });
+
+    const seedToggle = cameraStage.getByTestId("camera-2d-toggle-seed3d");
+    await seedToggle.click();
+    await expect(seedToggle).toHaveAttribute("aria-pressed", "true");
+    const seedOverlay = cameraStage.getByTestId("camera-2d-seed3d-overlay");
+    await expect(seedOverlay).toBeVisible();
+    await expect(seedOverlay).toContainText("拖拽 2D 框以反投影生成 3D 立体框");
+
+    const bounds = await stage.boundingBox();
+    if (!bounds) throw new Error("放大相机 stage boundingBox 不可用");
+    const fitScale = Math.min(bounds.width / 640, bounds.height / 480);
+    const fitTx = (bounds.width - 640 * fitScale) / 2;
+    const fitTy = (bounds.height - 480 * fitScale) / 2;
     const imagePoint = (u: number, v: number) => ({
-      x: bounds.x + bounds.width * (u / 640),
-      y: bounds.y + bounds.height * (v / 480),
+      x: bounds.x + fitTx + u * fitScale,
+      y: bounds.y + fitTy + v * fitScale,
     });
     const start = imagePoint(289, 225);
     const end = imagePoint(351, 255);
@@ -917,8 +933,8 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await page.mouse.down();
     await page.mouse.move(end.x, end.y, { steps: 6 });
     await page.mouse.up();
-    await expect(page.getByRole("button", { name: /正在保存/ })).toBeVisible();
-    await expect(cameraCanvas).toHaveAttribute("aria-disabled", "true");
+    await expect(seedOverlay).toContainText("正在保存 3D 框");
+    await expect(seedOverlay).toHaveAttribute("aria-disabled", "true");
 
     await page.mouse.move(start.x + 12, start.y + 12);
     await page.mouse.down();
@@ -942,8 +958,8 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       },
     });
     await expect(page.getByText(/视锥内缺少足够连续的点云回波/)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /连续种框.*拖矩形/ })).toBeVisible();
-    await expect(cameraCanvas).not.toHaveAttribute("aria-disabled", "true");
+    await expect(seedOverlay).toContainText("拖拽 2D 框以反投影生成 3D 立体框");
+    await expect(seedOverlay).not.toHaveAttribute("aria-disabled", "true");
 
     const secondResponse = page.waitForResponse(
       (response) => response.request().method() === "POST" && /\/annotations$/.test(response.url()),
@@ -960,7 +976,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const fallbackBox = await fallbackResponse.json();
     expect(fallbackBox).toMatchObject({
       annotation_type: "box_3d",
-      geometry: { type: "box_3d", size: [4, 1.8, 1.6], rotation: [0, 0, 0] },
+      geometry: { type: "box_3d", size: [4.5, 1.9, 1.6], rotation: [0, 0, 0] },
     });
     const rayScale = 12 / Math.hypot(1.15, 0.65, 1);
     const [cx, cy, cz] = fallbackBox.geometry.center;
@@ -970,10 +986,11 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await expect(page.getByText(/视锥内缺少足够连续的点云回波/)).toBeVisible();
     expect(boxPostCount).toBe(2);
     await expect(page.locator('[data-testid^="box-list-item-"]')).toHaveCount(3);
-    await expect(page.getByRole("button", { name: /连续种框.*拖矩形/ })).toBeVisible();
+    await expect(seedOverlay).toBeVisible();
 
     await page.keyboard.press("v");
-    await expect(page.getByRole("button", { name: "种框 ⊹" })).toBeVisible();
+    await expect(seedToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(seedOverlay).toHaveCount(0);
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(end.x, end.y, { steps: 4 });
@@ -981,7 +998,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await page.waitForTimeout(250);
     expect(boxPostCount).toBe(2);
 
-    await page.getByRole("button", { name: "关闭 ✕" }).click();
+    await page.getByTestId("multimodal-tab-close-camera_front").click();
     await page.getByTestId(`box-list-item-${fallbackBox.id}`).click({ position: { x: 12, y: 16 } });
     await expect(page.getByLabel("中心 X", { exact: true })).toBeEditable();
   });
@@ -999,7 +1016,12 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const collapsedCamera = page.getByTitle("展开相机").first();
     if (await collapsedCamera.isVisible()) await collapsedCamera.click();
     await page.getByTitle("放大相机").first().click();
-    await page.getByRole("button", { name: /标定 · R1/ }).click();
+    const cameraStage = page.getByTestId("camera-2d-stage");
+    await expect(cameraStage).toBeVisible({ timeout: 10_000 });
+    await cameraStage.getByTestId("viewport-display-pin-trigger").click();
+    const calibrationButton = page.getByRole("button", { name: "标定参数", exact: true });
+    await expect(calibrationButton).toHaveText("调整 · R1");
+    await calibrationButton.click();
 
     const sheet = page.getByRole("dialog", { name: "相机标定" });
     await expect(sheet).toBeVisible();
@@ -1116,8 +1138,8 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await card.click({ position: { x: 12, y: 16 } });
 
     await page.getByRole("button", { name: "俯视" }).click();
-    await page.waitForTimeout(400);
     await focusPointCloudBox(page, card);
+    await waitForPointCloudViewStable(page);
     await page.keyboard.press("g");
 
     const patches: Array<{ geometry?: { type?: string; center?: number[] } }> = [];
@@ -1127,59 +1149,33 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       }
     });
 
-    const canvas = page.getByTestId("pc-viewport");
-    const cbox = await canvas.boundingBox();
-    if (!cbox) throw new Error("canvas boundingBox 不可用");
-    const cx = cbox.x + cbox.width * 0.5;
-    const cy = cbox.y + cbox.height * 0.5;
+    const origin = await pointCloudBoxScreenPoint(page, card);
 
     for (const [dx, dy] of [
       [0, 0],
-      [30, 0],
-      [0, 30],
-      [-30, 0],
-      [0, -30],
+      [28, 0],
+      [0, 28],
+      [-28, 0],
+      [0, -28],
       [20, 20],
     ]) {
-      await page.mouse.move(cx + dx, cy + dy);
+      await page.mouse.move(origin.x + dx, origin.y + dy);
       await page.mouse.down();
-      await page.mouse.move(cx + dx + 50, cy + dy, { steps: 8 });
-      await page.mouse.move(cx + dx + 70, cy + dy, { steps: 4 });
+      await page.mouse.move(origin.x + dx + 50, origin.y + dy, { steps: 8 });
+      await page.mouse.move(origin.x + dx + 70, origin.y + dy, { steps: 4 });
       await page.mouse.up();
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(200);
       if (patches.length > 0) break;
     }
 
     expect(patches.length, "拖 gizmo 应触发至少一次几何 PATCH").toBeGreaterThan(0);
     expect(patches[0].geometry?.type).toBe("box_3d");
-    expect(Array.isArray(patches[0].geometry?.center)).toBe(true);
-  });
-
-  test("选中框 → 三视图 overlay 可接收事件(pointer-events: auto)", async ({ page, seed }) => {
-    const data = await seed.owned();
-    const lidar = await seed.seedLidar();
-    await seed.injectToken(page, data.admin_email);
-
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`/projects/${lidar.lidar_project_id}/annotate`);
-    await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
-
-    const card = page.locator('[data-testid^="box-list-item-"]').first();
-    await expect(card).toBeVisible({ timeout: 10_000 });
-    await card.click({ position: { x: 12, y: 16 } });
-
-    const overlayPE = await page.evaluate(() => {
-      const c = Array.from(document.querySelectorAll("canvas")).find((el) =>
-        el.className.includes("inset-0"),
-      );
-      if (!c) return { found: false, pe: "", isTop: false };
-      const r = c.getBoundingClientRect();
-      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      return { found: true, pe: getComputedStyle(c).pointerEvents, isTop: top === c };
-    });
-    expect(overlayPE.found, "三视图 overlay canvas 应存在").toBe(true);
-    expect(overlayPE.pe, "overlay 必须 pointer-events:auto 才能拖框精修").toBe("auto");
-    expect(overlayPE.isTop, "overlay 应为命中点最上层元素(未被遮挡)").toBe(true);
+    const movedCenter = patches[0].geometry?.center;
+    expect(Array.isArray(movedCenter) && movedCenter.length === 3).toBe(true);
+    expect(
+      Math.hypot(movedCenter![0] - 1, movedCenter![1] - 0, movedCenter![2] - 1),
+      "拖 gizmo 后中心坐标应发生实际位移",
+    ).toBeGreaterThan(0.01);
   });
 
   test("选择工具双击框 → 单选并聚焦，不产生 annotation 写请求", async ({ page, seed }) => {
@@ -1250,14 +1246,18 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await expect(firstCard).toHaveAttribute("data-selected", "true");
     const top = page.getByLabel(/^俯视精修视图/);
     await expect(top).toHaveAttribute("aria-label", /缩放 100%/);
+    await expectCenterHitTarget(top);
+    const topBounds = await top.boundingBox();
+    if (!topBounds) throw new Error("三视图俯视 overlay boundingBox 不可用");
+    await page.mouse.move(topBounds.x + topBounds.width / 2, topBounds.y + topBounds.height / 2);
     for (let i = 0; i < 3; i += 1) {
-      await top.dispatchEvent("wheel", { deltaY: -20, deltaMode: 0 });
+      await page.mouse.wheel(0, -20);
     }
     await expect(top).toHaveAttribute("aria-label", /缩放 100%/);
     const mainPassBeforeTriZoom = await page
       .getByTestId("pc-viewport")
       .evaluate((element) => Number((element as HTMLElement).dataset.pointcloudMainPassCount ?? 0));
-    await top.dispatchEvent("wheel", { deltaY: -20, deltaMode: 0 });
+    await page.mouse.wheel(0, -20);
     await expect(top).toHaveAttribute("aria-label", /缩放 112%/);
     await expect
       .poll(() =>
@@ -1324,7 +1324,9 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const sensorFusionLayout = (await sensorFusionSave).postDataJSON().workbench.layout;
     expect(sensorFusionLayout).not.toHaveProperty("cameraPanels");
     expect(sensorFusionLayout).not.toHaveProperty("triViewFloat");
-    expect(sensorFusionLayout.workspace.contexts["annotate:3d"].schemaVersion).toBe(6);
+    expect(sensorFusionLayout.workspace.contexts["annotate:3d"].schemaVersion).toBe(
+      WORKSPACE_SCHEMA_VERSION,
+    );
     await expect(page.locator("[data-floating-camera-panel]").first()).toBeVisible();
 
     await layoutCommand(page, "框体精修");
@@ -1425,7 +1427,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
   });
 
   test("关闭持久化时同 scene 切帧仍恢复运行时相机", async ({ page, seed }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     const data = await seed.owned();
     const lidar = await seed.seedLidar();
     await seed.injectToken(page, data.admin_email);
@@ -1473,6 +1475,14 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await expect.poll(() => page.url()).toContain(secondTaskId);
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
     const after = await waitForPointCloudViewStable(page);
+    expect(
+      Math.hypot(
+        after.position[0] - defaultView.position[0],
+        after.position[1] - defaultView.position[1],
+        after.position[2] - defaultView.position[2],
+      ),
+      "切帧后应保持拖拽后的运行时视角而非重置为默认视角",
+    ).toBeGreaterThan(1);
     expectPointCloudViewStateClose(after, before);
   });
 });

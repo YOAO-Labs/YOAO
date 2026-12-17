@@ -1,5 +1,6 @@
 import { openLayoutSettings } from "../helpers/workbench-layout";
 import { createWorkspacePreset } from "../../src/pages/Workbench/layout/workbenchLayoutPresets";
+import { WORKSPACE_SCHEMA_VERSION } from "../../src/pages/Workbench/layout/workbenchLayoutSnapshot";
 import { expect, test } from "../fixtures/seed";
 
 const DESKTOP = { width: 1440, height: 900 };
@@ -14,9 +15,18 @@ test("3D 本地树等待首次权威回灌，复用原生画布与 WebGL context
   await seed.injectToken(page, data.admin_email);
   await page.setViewportSize(DESKTOP);
 
-  const local = { schemaVersion: 6, snapshot: createWorkspacePreset("standard", DESKTOP) };
-  const remote = { schemaVersion: 6, snapshot: createWorkspacePreset("review", DESKTOP) };
-  const later = { schemaVersion: 6, snapshot: createWorkspacePreset("focus", DESKTOP) };
+  const local = {
+    schemaVersion: WORKSPACE_SCHEMA_VERSION,
+    snapshot: createWorkspacePreset("standard", DESKTOP),
+  };
+  const remote = {
+    schemaVersion: WORKSPACE_SCHEMA_VERSION,
+    snapshot: createWorkspacePreset("review", DESKTOP),
+  };
+  const later = {
+    schemaVersion: WORKSPACE_SCHEMA_VERSION,
+    snapshot: createWorkspacePreset("focus", DESKTOP),
+  };
   const storageKey = await page.evaluate((envelope) => {
     const auth = JSON.parse(localStorage.getItem("auth-storage")!);
     const key = `workbench.${auth.state.user.id}.workspace.annotate:3d`;

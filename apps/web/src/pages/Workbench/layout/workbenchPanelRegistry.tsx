@@ -31,6 +31,7 @@ export interface WorkbenchWorkspaceState {
   canvasMaximized: boolean;
   taskQueueWidth: number;
   inspectorWidth: number;
+  rightDockInset?: number;
   disabled: boolean;
 }
 

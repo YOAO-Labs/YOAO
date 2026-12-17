@@ -1,5 +1,5 @@
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { Fragment, lazy, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, lazy, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { DeferredPopup } from "@/components/ui/DeferredPopup";
@@ -446,6 +446,11 @@ const VIDEO_TOOL_COMMAND: Partial<Record<VideoTool, string>> = {
   mask: "video.tool.mask",
 };
 
+type OverflowMenuState =
+  | { phase: "closed" }
+  | { phase: "open"; initialFocus: "first" | "last" }
+  | { phase: "closing"; initialFocus: "first" | "last" };
+
 function AdaptiveToolDock({
   tools,
   activeId,
@@ -458,9 +463,32 @@ function AdaptiveToolDock({
   const rootRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const panelMounted = useRef(false);
   const lastFocusedId = useRef<string | null>(null);
-  const [menuFocus, setMenuFocus] = useState<"first" | "last" | null>(null);
+  const [menuState, setMenuState] = useState<OverflowMenuState>({ phase: "closed" });
+  const menuOpen = menuState.phase === "open";
   const menuId = useId();
+
+  const cancelPendingMenu = useCallback(() => {
+    setMenuState({ phase: "closed" });
+  }, []);
+
+  const requestCloseMenu = useCallback(() => {
+    setMenuState((prev) => {
+      if (prev.phase !== "open") return prev;
+      return panelMounted.current
+        ? { phase: "closing", initialFocus: prev.initialFocus }
+        : { phase: "closed" };
+    });
+  }, []);
+
+  const finishCloseMenu = useCallback(() => {
+    setMenuState((prev) => (prev.phase === "closing" ? { phase: "closed" } : prev));
+  }, []);
+
+  const handlePanelMountedChange = useCallback((mounted: boolean) => {
+    panelMounted.current = mounted;
+  }, []);
   const [geometry, setGeometry] = useState<{ height: number; metrics: ToolDockMetrics } | null>(
     null,
   );
@@ -518,16 +546,19 @@ function AdaptiveToolDock({
   useLayoutEffect(() => {
     if (signature === previousSignature.current) return;
     previousSignature.current = signature;
-    if (menuFocus) {
-      setMenuFocus(null);
+    if (menuOpen) {
+      setMenuState({ phase: "closed" });
       restoreFocus();
-    } else if (
-      lastFocusedId.current &&
-      !(lastFocusedId.current === "more"
-        ? overflowTools.length > 0
-        : allocation.visibleIds.includes(lastFocusedId.current))
-    ) {
-      restoreFocus();
+    } else {
+      if (menuState.phase === "closing") setMenuState({ phase: "closed" });
+      if (
+        lastFocusedId.current &&
+        !(lastFocusedId.current === "more"
+          ? overflowTools.length > 0
+          : allocation.visibleIds.includes(lastFocusedId.current))
+      ) {
+        restoreFocus();
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
@@ -625,34 +656,43 @@ function AdaptiveToolDock({
             aria-label="更多工具"
             title="更多工具"
             aria-haspopup="menu"
-            aria-expanded={menuFocus !== null}
-            aria-controls={menuFocus ? menuId : undefined}
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
             data-testid="tool-dock-more"
             data-workbench-tool-menu-trigger
             data-workbench-video-tool-command={video ? "" : undefined}
             data-tool-dock-entry="more"
             className={cn(TOOL_BTN_CLASS, TOOL_BTN_IDLE, TOOL_BTN_HOVER)}
-            onClick={() => setMenuFocus(menuFocus ? null : "first")}
+            onClick={() => {
+              if (menuOpen) requestCloseMenu();
+              else setMenuState({ phase: "open", initialFocus: "first" });
+            }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               if (event.key === "ArrowUp" || event.key === "ArrowDown") {
                 event.preventDefault();
-                setMenuFocus(event.key === "ArrowUp" ? "last" : "first");
+                setMenuState({
+                  phase: "open",
+                  initialFocus: event.key === "ArrowUp" ? "last" : "first",
+                });
               }
             }}
           >
             <Icon name="more" size={17} />
           </button>
-          {menuFocus && (
-            <DeferredPopup cancel={() => setMenuFocus(null)} trigger={moreRef.current}>
+          {menuState.phase !== "closed" && (
+            <DeferredPopup cancel={cancelPendingMenu} trigger={moreRef.current}>
               <ToolDockMenu
                 id={menuId}
                 trigger={moreRef.current}
-                initialFocus={menuFocus}
+                open={menuOpen}
+                initialFocus={menuState.initialFocus}
                 tools={overflowTools}
                 activeId={activeId}
                 video={video}
-                onClose={() => setMenuFocus(null)}
+                onClose={requestCloseMenu}
+                onCloseComplete={finishCloseMenu}
+                onMountedChange={handlePanelMountedChange}
               />
             </DeferredPopup>
           )}

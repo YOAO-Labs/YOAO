@@ -482,6 +482,11 @@ test("short dock layout follows shared layout code without scheduling long stres
     includeSmoke: true,
   });
   assert.ok(overlayTiered.suites.includes("mask-toolbar-native"));
+  const mixedIsolatedTest = selectTieredE2E([
+    "apps/web/e2e/tests/workbench-ai-tracker-layout.spec.ts",
+    "apps/web/src/pages/Workbench/stage/VideoTrackerPropagateDialog.test.tsx",
+  ]);
+  assert.deepEqual(mixedIsolatedTest.suites, ["layout-short"]);
   assert.deepEqual(
     selectSuites("pull_request", ["apps/web/e2e/tests/workbench-layout-matrix.spec.ts"]).planned,
     ["smoke", "layout-stress", "layout-short"],
