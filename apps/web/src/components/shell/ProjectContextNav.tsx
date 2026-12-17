@@ -464,7 +464,8 @@ export function ProjectContextNav({
     return items;
   }, [area, base, canManage, canRead, current, location, project, projectId, settings]);
 
-  const { expandedIds, toggleGroup, openGroup } = useSidebarExpandedGroups(featureItems);
+  const { expandedIds, setGroupOpen, toggleGroup, openGroup } =
+    useSidebarExpandedGroups(featureItems);
   const backLabel = role === "super_admin" ? "返回项目管理" : "返回项目总览";
 
   return (
@@ -506,6 +507,7 @@ export function ProjectContextNav({
               items={workbenchItems}
               expandedIds={expandedIds}
               onToggleGroup={toggleGroup}
+              onSetGroupOpen={setGroupOpen}
               onOpenGroup={openGroup}
               onDismiss={onDismiss}
             />
@@ -524,6 +526,7 @@ export function ProjectContextNav({
               items={featureItems}
               expandedIds={expandedIds}
               onToggleGroup={toggleGroup}
+              onSetGroupOpen={setGroupOpen}
               onOpenGroup={openGroup}
               onDismiss={onDismiss}
             />

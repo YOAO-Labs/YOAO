@@ -1,5 +1,5 @@
 import { useEffect, lazy, useRef, useState, Suspense } from "react";
-import { Link, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { createWorkbenchImageRead, WorkbenchImageReadContext } from "@/hooks/workbenchImageRead";
 import { WorkbenchOpening } from "@/components/routing/WorkbenchOpening";
 import { buttonVariants } from "@/components/shadcn/ui/button";
@@ -468,29 +468,26 @@ export function App() {
           }
         />
         <Route
-          path="/projects/:id/data-manager"
-          element={
-            <RequireAuth>
-              <RequireProjectAccess capability="project.read">
-                <LazyAppShell />
-              </RequireProjectAccess>
-            </RequireAuth>
-          }
-        >
-          <Route index element={<ProjectDataManagerRoute />} />
-          <Route path="overview" element={<ProjectDataManagerOverviewPage />} />
-          <Route path="data" element={<ProjectDataManagerPage />} />
-          <Route path="members" element={<ProjectDataManagerMembersPage />} />
-          <Route path="*" element={<Navigate replace to="data" />} />
-        </Route>
-
-        <Route
           element={
             <RequireAuth>
               <LazyAppShell />
             </RequireAuth>
           }
         >
+          <Route
+            path="/projects/:id/data-manager"
+            element={
+              <RequireProjectAccess capability="project.read">
+                <Outlet />
+              </RequireProjectAccess>
+            }
+          >
+            <Route index element={<ProjectDataManagerRoute />} />
+            <Route path="overview" element={<ProjectDataManagerOverviewPage />} />
+            <Route path="data" element={<ProjectDataManagerPage />} />
+            <Route path="members" element={<ProjectDataManagerMembersPage />} />
+            <Route path="*" element={<Navigate replace to="data" />} />
+          </Route>
           <Route index element={<Navigate to={NAV.overview.path} replace />} />
           <Route path="/dashboard" element={<DashboardRouter />} />
           <Route path={NAV.overview.path} element={<OverviewRoute />} />

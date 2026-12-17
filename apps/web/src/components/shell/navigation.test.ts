@@ -437,3 +437,74 @@ describe("independent dataset detail navigation", () => {
     expect(datasetItem?.children).toBeUndefined();
   });
 });
+
+describe("workspace overview navigation", () => {
+  it("places 平台概览 first in 工作区 for all roles and resolves /overview to the workspace panel", () => {
+    for (const role of ALL_ROLES) {
+      const allowedPages = ROLE_PAGE_ACCESS[role];
+      const sections = getVisibleNavSections(role, allowedPages);
+      const workspaceSection = sections.find((entry) => entry.id === "workspace");
+      if (!workspaceSection) {
+        throw new Error(`Expected workspace section for ${role}`);
+      }
+      expect(workspaceSection.items[0]).toEqual(NAV.overview);
+
+      const panel = resolveSidebarRoutePanel({
+        pathname: "/overview",
+        role,
+        allowedPages,
+        sections,
+      });
+      expect(panel).toEqual({ kind: "section", section: workspaceSection });
+    }
+  });
+
+  it("keeps nav-overview distinct from nav-dashboard across roles including employee mode tree", () => {
+    const adminWorkspace = getVisibleNavSections("super_admin", ROLE_PAGE_ACCESS.super_admin)[0];
+    const adminItems = buildSectionTreeItems({
+      section: adminWorkspace,
+      pathname: "/overview",
+      search: "",
+      role: "super_admin",
+      reviewCount: 0,
+      preAnnotatedTotal: 0,
+      failedTotal: 0,
+    });
+    expect(adminItems[0]).toEqual({
+      id: "nav-overview",
+      label: "平台概览",
+      icon: "home",
+      to: "/overview",
+      active: true,
+    });
+    expect(adminItems[1]).toEqual({
+      id: "nav-dashboard",
+      label: "项目管理",
+      icon: "folderKanban",
+      to: "/dashboard",
+      active: false,
+    });
+
+    const employeeWorkspace = getVisibleNavSections("employee", ROLE_PAGE_ACCESS.employee)[0];
+    const employeeItems = buildSectionTreeItems({
+      section: employeeWorkspace,
+      pathname: "/dashboard",
+      search: "?mode=review",
+      role: "employee",
+      reviewCount: 0,
+      preAnnotatedTotal: 0,
+      failedTotal: 0,
+    });
+    expect(employeeItems[0]).toEqual({
+      id: "nav-overview",
+      label: "平台概览",
+      icon: "home",
+      to: "/overview",
+      active: false,
+    });
+    expect(employeeItems[0].children).toBeUndefined();
+    expect(employeeItems[1].id).toBe("nav-dashboard");
+    expect(employeeItems[1].active).toBe(true);
+    expect(employeeItems[1].children?.find((sub) => sub.id === "emp-review")?.active).toBe(true);
+  });
+});

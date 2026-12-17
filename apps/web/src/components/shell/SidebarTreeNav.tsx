@@ -1,5 +1,8 @@
 import {
+  createContext,
   useCallback,
+  useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -170,48 +173,167 @@ export function SidebarSubmenuMotion({ open, children }: { open: boolean; childr
   );
 }
 
+interface SidebarExpandedGroupsContextValue {
+  expandedIds: ReadonlySet<string>;
+  setGroupOpen: (id: string, open: boolean) => void;
+  openGroups: (ids: readonly string[]) => void;
+}
+
+const SidebarExpandedGroupsContext = createContext<SidebarExpandedGroupsContextValue | null>(null);
+
+function readStoredExpandedIds(storageKey: string): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(storageKey);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+export function SidebarExpandedGroupsProvider({
+  storageKey = "anno.sidebar-expanded",
+  children,
+}: {
+  storageKey?: string;
+  children: ReactNode;
+}) {
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() =>
+    readStoredExpandedIds(storageKey),
+  );
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify([...expandedIds]));
+    } catch {
+      return;
+    }
+  }, [expandedIds, storageKey]);
+
+  const setGroupOpen = useCallback((id: string, open: boolean) => {
+    setExpandedIds((prev) => {
+      if (prev.has(id) === open) return prev;
+      const next = new Set(prev);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const openGroups = useCallback((ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    setExpandedIds((prev) => {
+      if (ids.every((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+  }, []);
+
+  const value = useMemo<SidebarExpandedGroupsContextValue>(
+    () => ({ expandedIds, setGroupOpen, openGroups }),
+    [expandedIds, openGroups, setGroupOpen],
+  );
+
+  return (
+    <SidebarExpandedGroupsContext.Provider value={value}>
+      {children}
+    </SidebarExpandedGroupsContext.Provider>
+  );
+}
+
 export function useSidebarExpandedGroups(
   items: readonly SidebarTreeItem[],
   initialOpenIds: readonly string[] = [],
 ) {
+  const shared = useContext(SidebarExpandedGroupsContext);
   const activeGroupIds = useMemo(
     () => items.filter((item) => item.children?.length && item.active).map((item) => item.id),
     [items],
   );
   const activeKey = activeGroupIds.join("|");
-  const [prevActiveKey, setPrevActiveKey] = useState(activeKey);
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(
+  const [localExpandedIds, setLocalExpandedIds] = useState<Set<string>>(
     () => new Set([...initialOpenIds, ...activeGroupIds]),
   );
+  const [syncedState, setSyncedState] = useState<{ initialized: boolean; activeKey: string }>({
+    initialized: false,
+    activeKey: "",
+  });
 
-  if (prevActiveKey !== activeKey) {
-    setPrevActiveKey(activeKey);
-    if (activeGroupIds.some((id) => !expandedIds.has(id))) {
-      const next = new Set(expandedIds);
-      for (const id of activeGroupIds) next.add(id);
-      setExpandedIds(next);
+  const baseExpandedIds = shared ? shared.expandedIds : localExpandedIds;
+  const pendingIds = useMemo(() => {
+    if (!syncedState.initialized) return [...initialOpenIds, ...activeGroupIds];
+    if (syncedState.activeKey !== activeKey) return activeGroupIds;
+    return [];
+  }, [activeGroupIds, activeKey, initialOpenIds, syncedState.activeKey, syncedState.initialized]);
+
+  const expandedIds = useMemo<ReadonlySet<string>>(() => {
+    if (pendingIds.length === 0 || pendingIds.every((id) => baseExpandedIds.has(id))) {
+      return baseExpandedIds;
     }
-  }
+    const next = new Set(baseExpandedIds);
+    for (const id of pendingIds) next.add(id);
+    return next;
+  }, [baseExpandedIds, pendingIds]);
 
-  const toggleGroup = useCallback((id: string) => {
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  const openGroups = useCallback(
+    (ids: readonly string[]) => {
+      if (ids.length === 0) return;
+      if (shared) {
+        shared.openGroups(ids);
+        return;
+      }
+      setLocalExpandedIds((prev) => {
+        if (ids.every((id) => prev.has(id))) return prev;
+        const next = new Set(prev);
+        for (const id of ids) next.add(id);
+        return next;
+      });
+    },
+    [shared],
+  );
 
-  const openGroup = useCallback((id: string) => {
-    setExpandedIds((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
-  }, []);
+  useLayoutEffect(() => {
+    if (!syncedState.initialized || syncedState.activeKey !== activeKey) {
+      openGroups(pendingIds);
+      setSyncedState({ initialized: true, activeKey });
+    }
+  }, [activeKey, openGroups, pendingIds, syncedState.activeKey, syncedState.initialized]);
 
-  return { expandedIds, toggleGroup, openGroup };
+  const setGroupOpen = useCallback(
+    (id: string, open: boolean) => {
+      if (shared) {
+        shared.setGroupOpen(id, open);
+        return;
+      }
+      setLocalExpandedIds((prev) => {
+        if (prev.has(id) === open) return prev;
+        const next = new Set(prev);
+        if (open) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    },
+    [shared],
+  );
+
+  const toggleGroup = useCallback(
+    (id: string) => {
+      setGroupOpen(id, !expandedIds.has(id));
+    },
+    [expandedIds, setGroupOpen],
+  );
+
+  const openGroup = useCallback(
+    (id: string) => {
+      setGroupOpen(id, true);
+    },
+    [setGroupOpen],
+  );
+
+  return { expandedIds, setGroupOpen, toggleGroup, openGroup };
 }
 
 export function SidebarHighlightScope({
@@ -233,12 +355,14 @@ export function SidebarTreeNav({
   items,
   expandedIds,
   onToggleGroup,
+  onSetGroupOpen,
   onOpenGroup,
   onDismiss,
 }: {
   items: readonly SidebarTreeItem[];
   expandedIds: ReadonlySet<string>;
   onToggleGroup: (id: string) => void;
+  onSetGroupOpen?: (id: string, open: boolean) => void;
   onOpenGroup?: (id: string) => void;
   onDismiss?: () => void;
 }) {
@@ -297,7 +421,13 @@ export function SidebarTreeNav({
 
         return (
           <li key={item.id}>
-            <Collapsible open={open} onOpenChange={() => onToggleGroup(item.id)}>
+            <Collapsible
+              open={open}
+              onOpenChange={(nextOpen) => {
+                if (onSetGroupOpen) onSetGroupOpen(item.id, nextOpen);
+                else if (nextOpen !== open) onToggleGroup(item.id);
+              }}
+            >
               <div className="relative flex items-center gap-0.5">
                 <Link
                   to={item.to}

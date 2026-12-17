@@ -293,7 +293,7 @@ export function DatasetContextNav({
   }, [activeSection, cleanPathname, datasetId, location.search, returnParam]);
 
   const allItems = useMemo(() => [...dataItems, ...usageItems], [dataItems, usageItems]);
-  const { expandedIds, toggleGroup, openGroup } = useSidebarExpandedGroups(allItems);
+  const { expandedIds, setGroupOpen, toggleGroup, openGroup } = useSidebarExpandedGroups(allItems);
 
   return (
     <SidebarHighlightScope className="h-full min-h-0">
@@ -336,6 +336,7 @@ export function DatasetContextNav({
             items={dataItems}
             expandedIds={expandedIds}
             onToggleGroup={toggleGroup}
+            onSetGroupOpen={setGroupOpen}
             onOpenGroup={openGroup}
             onDismiss={onDismiss}
           />
@@ -349,6 +350,7 @@ export function DatasetContextNav({
             items={usageItems}
             expandedIds={expandedIds}
             onToggleGroup={toggleGroup}
+            onSetGroupOpen={setGroupOpen}
             onOpenGroup={openGroup}
             onDismiss={onDismiss}
           />

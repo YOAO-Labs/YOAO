@@ -318,8 +318,8 @@ export const navSectionsForRole = (role: PlatformRole): NavSection[] => [
     label: "工作区",
     items:
       role === "super_admin"
-        ? ["projectsAdmin", "annotate", "review"]
-        : ["projects", "annotate", "review"],
+        ? ["overview", "projectsAdmin", "annotate", "review"]
+        : ["overview", "projects", "annotate", "review"],
   },
   {
     id: "ai",
@@ -597,6 +597,16 @@ export function buildSectionTreeItems({
   const isEmployee = role === "employee";
 
   return section.items.map((dest): SidebarTreeItem => {
+    if (dest.path === NAV.overview.path) {
+      return {
+        id: "nav-overview",
+        label: dest.label,
+        icon: dest.icon,
+        to: dest.path,
+        active: Boolean(matchPath({ path: dest.path, end: false }, cleanPathname)),
+      };
+    }
+
     if (dest.page === "dashboard") {
       const onDashboard = cleanPathname === "/dashboard";
       if (isEmployee) {
