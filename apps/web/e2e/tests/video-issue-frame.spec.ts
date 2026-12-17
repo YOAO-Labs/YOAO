@@ -46,7 +46,7 @@ interface IssueCase {
 
 const stage = (page: Page) => page.getByTestId("video-konva-stage");
 const navigation = (page: Page) => page.getByTestId("issue-frame-navigation");
-const modal = (page: Page) => page.getByRole("dialog").filter({ hasText: "标记问题 (Issue)" });
+const modal = (page: Page) => page.getByRole("dialog", { name: "标记问题", exact: true });
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 const pathOf = (url: string) => new URL(url).pathname;
 
@@ -614,7 +614,7 @@ test.describe("video Issue source-frame ownership", () => {
     await expectReady(page, fixture, 17);
     await expectPin(page, fixture, issue);
     await seek(page, 3);
-    await page.getByTestId("video-issue-marker").and(page.locator('[title="问题 · F 17"]')).click();
+    await page.getByRole("button", { name: "问题 · F 17", exact: true }).click();
     await expectReady(page, fixture, 17);
     await expectPin(page, fixture, issue);
     expect((await listIssues(request, fixture)).find((item) => item.id === issue.id)).toEqual(
@@ -763,9 +763,7 @@ test.describe("video Issue source-frame ownership", () => {
       await clickPoint(page, point);
       await page.waitForTimeout(450);
     }
-    const issueMarker = page
-      .getByTestId("video-issue-marker")
-      .and(page.locator('[title="问题 · F 17"]'));
+    const issueMarker = page.getByRole("button", { name: "问题 · F 17", exact: true });
     await issueMarker.focus();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("alertdialog").filter({ hasText: "切换视频工具" });
@@ -796,8 +794,8 @@ test.describe("video Issue source-frame ownership", () => {
     );
     await page
       .getByTestId("class-picker-popover")
-      .locator("span")
-      .filter({ hasText: /^car$/ })
+      .getByText("car", { exact: true })
+      .first()
       .click();
     const response = await committed;
     expect(response.ok(), await response.text()).toBe(true);

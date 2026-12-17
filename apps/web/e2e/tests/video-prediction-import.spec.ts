@@ -25,6 +25,10 @@ interface Prediction {
   result: PredictionShape[];
 }
 
+interface PredictionPage {
+  items: Prediction[];
+}
+
 interface Annotation {
   id: string;
   annotation_type: string;
@@ -192,11 +196,13 @@ test("历史原生 JSON 视频预测可预检、审阅并持久化采纳/忽略"
   );
   expect(dryRun).toMatchObject({ imported: 3, dry_run: true, errors: [] });
   expect(
-    await json<Prediction[]>(
-      await request.get(`${API_BASE}/api/v1/tasks/${taskId}/predictions`, {
-        headers: auth(token),
-      }),
-    ),
+    (
+      await json<PredictionPage>(
+        await request.get(`${API_BASE}/api/v1/tasks/${taskId}/predictions`, {
+          headers: auth(token),
+        }),
+      )
+    ).items,
   ).toEqual([]);
 
   const imported = await json<{ imported: number; dry_run: boolean; errors: unknown[] }>(
@@ -206,7 +212,7 @@ test("历史原生 JSON 视频预测可预检、审阅并持久化采纳/忽略"
     ),
   );
   expect(imported).toMatchObject({ imported: 3, dry_run: false, errors: [] });
-  const predictions = await json<Prediction[]>(
+  const { items: predictions } = await json<PredictionPage>(
     await request.get(`${API_BASE}/api/v1/tasks/${taskId}/predictions`, {
       headers: auth(token),
     }),

@@ -16,6 +16,7 @@ export function pctToFrame(ratio: number, win: TimelineWindow): number {
 
 export const MIN_VISIBLE_SPAN = 48;
 export const ZOOM_WHEEL_K = 0.0015;
+export const TIMELINE_FOLLOW_LEAD = 0.1;
 
 export function isFullWindow(win: TimelineWindow, maxFrame: number): boolean {
   return win.from <= 0 && win.to >= maxFrame;
@@ -32,6 +33,24 @@ export function clampWindow(
   if (from + span > maxFrame) from = maxFrame - span;
   if (from < 0) from = 0;
   return { from, to: from + span };
+}
+
+export function followTimelineWindow(
+  win: TimelineWindow,
+  frame: number,
+  maxFrame: number,
+  minSpan: number,
+): TimelineWindow {
+  if (frame >= win.from && frame <= win.to) return win;
+  const span = win.to - win.from;
+  return clampWindow(
+    {
+      from: frame - span * TIMELINE_FOLLOW_LEAD,
+      to: frame + span * (1 - TIMELINE_FOLLOW_LEAD),
+    },
+    maxFrame,
+    minSpan,
+  );
 }
 
 export function zoomWindow(

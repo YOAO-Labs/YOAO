@@ -3,9 +3,11 @@ import {
   HOTKEYS,
   dispatchKey,
   hotkeyIgnoreToken,
+  isMaskHotkeyBlocked,
   type DispatchCtx,
   type HotkeyAction,
 } from "./hotkeys";
+import { isWorkbenchInputFocused } from "./useWorkbenchHotkeys";
 
 import {
   createCommandEventMatcher,
@@ -859,5 +861,32 @@ describe("dispatchKey · threed stage isolation", () => {
     expect(byId.get("threed.tool.translateGizmo")).toEqual(["G"]);
     expect(byId.get("threed.tool.rotateGizmo")).toEqual(["R"]);
     expect(byId.get("threed.tool.scaleGizmo")).toEqual(["T"]);
+  });
+});
+
+describe("deferred filter combobox focus guard", () => {
+  it("blocks workbench and mask hotkeys when focus is inside an unactivated filter combobox", () => {
+    const wrapper = document.createElement("div");
+    wrapper.setAttribute("data-filter-combobox", "");
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    wrapper.appendChild(trigger);
+    document.body.appendChild(wrapper);
+    try {
+      expect(isWorkbenchInputFocused(trigger)).toBe(true);
+      let blocked = false;
+      const onKeyDown = (event: KeyboardEvent) => {
+        blocked = isMaskHotkeyBlocked(event);
+      };
+      window.addEventListener("keydown", onKeyDown);
+      try {
+        trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true }));
+      } finally {
+        window.removeEventListener("keydown", onKeyDown);
+      }
+      expect(blocked).toBe(true);
+    } finally {
+      wrapper.remove();
+    }
   });
 });

@@ -18,7 +18,7 @@ export function QueueRow({
     <div
       {...props}
       className={cn(
-        "group/row relative ml-3.5 mr-0 flex h-[32px] min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm pl-1.5 pr-0.5 transition-colors duration-150 @min-[240px]:ml-4 @min-[240px]:mr-1 @min-[240px]:gap-1.5 @min-[240px]:pl-2 @min-[240px]:pr-1",
+        "group/row relative ml-3.5 mr-3.5 flex h-[32px] min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm pl-1.5 pr-0.5 transition-colors duration-150 @min-[240px]:ml-4 @min-[240px]:mr-3.5 @min-[240px]:gap-1.5 @min-[240px]:pl-2 @min-[240px]:pr-1",
         selected
           ? "border border-transparent bg-selected ring-1 ring-inset ring-strong/50 before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-foreground before:content-[''] hover:bg-accent"
           : tone === "danger"
@@ -69,8 +69,19 @@ export function QueueText({ text, className }: { text: string; className?: strin
     const update = () => {
       const width = box.getBoundingClientRect().width;
       const node = full.firstChild;
+      if (!(node instanceof Text) || width <= 0) {
+        setCompact(null);
+        return;
+      }
+      const range = document.createRange();
+      if (typeof range.getBoundingClientRect !== "function") {
+        setCompact(null);
+        return;
+      }
+      range.setStart(node, 0);
+      range.setEnd(node, node.length);
       setCompact(
-        node instanceof Text && width > 0 && full.getBoundingClientRect().width > width
+        range.getBoundingClientRect().width > width
           ? fitMiddle(node, width - dots.getBoundingClientRect().width)
           : null,
       );
@@ -78,14 +89,21 @@ export function QueueText({ text, className }: { text: string; className?: strin
     const observer = new ResizeObserver(update);
     observer.observe(box);
     observer.observe(full);
-    return () => observer.disconnect();
+    let cancelled = false;
+    void document.fonts?.ready.then(() => {
+      if (!cancelled) update();
+    });
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
   }, [line]);
   return (
     <span
       className={cn("relative flex min-w-0 overflow-hidden whitespace-pre", className)}
       title={text}
     >
-      <span ref={source} className={cn("shrink-0", compact !== null && "opacity-0")}>
+      <span ref={source} className={cn("min-w-0 overflow-hidden", compact !== null && "opacity-0")}>
         {line}
       </span>
       <span ref={marker} aria-hidden className="pointer-events-none invisible absolute">

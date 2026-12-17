@@ -1002,16 +1002,42 @@ export function useVideoPreciseFrame({
     ],
   );
 
+  const sampleFallbackMeta = useMemo(() => {
+    if (!pipelineEnabled || !samples) {
+      return {
+        gopStartDecodeIndex: null,
+        targetTimestampUs: null,
+        codec: null,
+      };
+    }
+    const targetIndex = samples.samples.findIndex((item) => item.frame_index === frameIndex);
+    if (targetIndex < 0) {
+      return {
+        gopStartDecodeIndex: null,
+        targetTimestampUs: null,
+        codec: samples.codec_string ?? null,
+      };
+    }
+    let gopStart: number | null = null;
+    for (let i = targetIndex; i >= 0; i -= 1) {
+      if (samples.samples[i].is_keyframe) {
+        gopStart = i;
+        break;
+      }
+    }
+    return {
+      gopStartDecodeIndex: gopStart,
+      targetTimestampUs: Math.round(samples.samples[targetIndex].pts_ms * 1000),
+      codec: samples.codec_string ?? null,
+    };
+  }, [frameIndex, pipelineEnabled, samples]);
+
   const performanceDiagnostics = useMemo<VideoPreciseFramePerformanceDiagnostics>(() => {
     void chunkCacheVersion;
     const currentPlanMeta =
       pipelineEnabled && planMeta.taskId === taskId && planMeta.frameIndex === frameIndex
         ? planMeta
-        : {
-            gopStartDecodeIndex: null,
-            targetTimestampUs: null,
-            codec: null,
-          };
+        : sampleFallbackMeta;
     return {
       manifestCacheHits: 0,
       samplesCacheHits: 0,
@@ -1063,6 +1089,7 @@ export function useVideoPreciseFrame({
     paintedFrameIndex,
     pipelineEnabled,
     planMeta,
+    sampleFallbackMeta,
     taskId,
     frameIndex,
   ]);

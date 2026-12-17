@@ -268,9 +268,7 @@ async function seek(page: Page, target: number) {
 
 function row(page: Page, track: Track): Locator {
   if (track.geometry.type === "video_track_bbox") {
-    return page
-      .getByTestId("video-track-row")
-      .filter({ hasText: track.geometry.track_id.slice(0, 8) });
+    return page.locator(`[data-testid="video-track-row"][data-annotation-id="${track.id}"]`);
   }
   return page.getByTestId(
     track.geometry.type === "video_track_mask"
@@ -279,10 +277,14 @@ function row(page: Page, track: Track): Locator {
   );
 }
 
+async function expectTrackIdentity(page: Page, shortId: string) {
+  await expect(bar(page).locator(`[title$="· ${shortId}"]`)).toBeVisible();
+}
+
 async function select(page: Page, track: Track) {
   await seek(page, 0);
   await row(page, track).click();
-  await expect(bar(page)).toContainText(track.geometry.track_id.slice(0, 8));
+  await expectTrackIdentity(page, track.geometry.track_id.slice(0, 8));
   await expect(bar(page)).toContainText("car");
   const collapse = page.getByRole("button", { name: "收起浮窗", exact: true });
   if (await collapse.isVisible()) await collapse.click();
@@ -410,12 +412,12 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
     await expect(bar(page)).toContainText("遮挡");
     await seek(page, 5);
     await state(page, "outside", 5);
-    await expect(bar(page)).toContainText("unknown");
+    await expectTrackIdentity(page, "unknown");
     await expect(bar(page)).toContainText("car");
     await expect(bar(page).locator("circle").first()).toHaveAttribute("fill", color!);
     await seek(page, 8);
     await state(page, "unavailable", 8);
-    await expect(bar(page)).toContainText("unknown");
+    await expectTrackIdentity(page, "unknown");
     await seek(page, 10);
     await state(page, "keyframe", 10);
     await expect(page.getByTestId("video-track-context-source")).toHaveText("人工");
@@ -450,7 +452,7 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
       if (kind === "bbox") {
         await annotationWrite(page, trackCase, track, "标记 outside");
         await state(page, "outside", 5);
-        await expect(bar(page)).toContainText(track.geometry.track_id);
+        await expectTrackIdentity(page, track.geometry.track_id.slice(0, 8));
         const outside = await readTrack(request, trackCase, track.id);
         expect(outside.geometry.outside.some((range) => range.from <= 5 && range.to >= 5)).toBe(
           true,
@@ -498,7 +500,7 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByTestId("video-timeline-track-keyframe")).toHaveCount(2);
+    await expect(page.getByTestId("playback-dock-track-keyframe")).toHaveCount(2);
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await panelCommand(page, "标注详情", "隐藏面板");
@@ -570,7 +572,7 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
     expect(writes).toEqual([]);
     await page.keyboard.press("l");
     await expect(bar(page).getByText("已锁定", { exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "播放 / 暂停", exact: true }).click();
+    await page.getByTestId("playback-dock-play").click();
     await expect(page.getByTestId("video-konva-source")).toHaveJSProperty("paused", false);
     await expect.poll(() => frame(page)).toBeGreaterThan(5);
     await blur(page);

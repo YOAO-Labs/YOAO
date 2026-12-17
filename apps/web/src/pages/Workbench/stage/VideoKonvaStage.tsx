@@ -51,7 +51,9 @@ import type { AnnotationFeedback } from "@/api/feedbacks";
 import { useElementSize, useViewportTransform } from "../state/useViewportTransform";
 import type { Viewport } from "../state/useViewportTransform";
 import { useVideoIssueView } from "./useVideoIssueView";
+import { useVideoTimelineWindow } from "./useVideoTimelineWindow";
 import { captureVideoIssueViewport } from "./videoIssueViewport";
+import { MIN_VISIBLE_SPAN } from "./timelineCoords";
 import type { VideoTimelineWindowControls } from "./videoStageControls";
 import type { PendingDrawing, VideoTool } from "../state/useWorkbenchState";
 import type { DiffMode } from "../modes/types";
@@ -414,6 +416,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       issuePinDropArmed,
       issueNavigationPending,
       onIssuePinDrop,
+      onSeekIssueFrame,
       visual = DEFAULT_ANNOTATION_VISUAL,
       videoTool = "select",
       isVideoToolEnabled,
@@ -457,6 +460,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       propagateRange = null,
       trackerReview,
       reviewReference,
+      onSeekReviewFrame,
       segmentRange = null,
       videoSampling = null,
       defaultPlaybackRate,
@@ -765,6 +769,14 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       seekOverlayByFrames: seekOverlayByFramesInternal,
       controls: controllerControls,
     } = controller;
+    const { timelineWindow, setTimelineWindow } = useVideoTimelineWindow({
+      sourceKey: logicalSourceKey,
+      maxFrame,
+      minSpan: Math.min(MIN_VISIBLE_SPAN, maxFrame),
+      frameIndex,
+      controlsRef: timelineWindowControlsRef,
+      onInteraction: interruptIssueNavigation,
+    });
     useLayoutEffect(() => {
       onPlaybackActiveChange?.(isPlaybackActive);
     }, [isPlaybackActive, onPlaybackActiveChange]);
@@ -2105,11 +2117,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         if (isWorkbenchInteractionBlocked(e)) return;
         const el = containerRef.current;
         if (!el) return;
-        if (
-          e.target instanceof Element &&
-          e.target.closest('[data-testid="video-playback-overlay"]')
-        )
-          return;
+        if (e.target instanceof Element && e.target.closest("[data-playback-dock]")) return;
         const rect = el.getBoundingClientRect();
         if (
           e.clientX < rect.left ||
@@ -2919,6 +2927,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       annotations,
       trackColorOverrides,
       onSeek: handleOverlaySeek,
+      onSeekIssueFrame,
       onSeekByFrames: seekOverlayByFrames,
       onTogglePlay: controls.togglePlayback,
       onSeekKeyframe: (direction) => controls.seekToKeyframe(direction),
@@ -3629,6 +3638,49 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           onTabsChange={setDockTabs}
           maxTimelineHeight={maxTimelineHeight}
           constrainedReason={constrainedReason}
+          timelineWindow={timelineWindow}
+          onTimelineWindowUserChange={setTimelineWindow}
+          banner={
+            trackerReview ? (
+              <div
+                data-workbench-tracker-review=""
+                className="flex min-h-(--sc-ctrl-h-sm) min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border bg-card px-(--sc-pad-box-x) text-xs text-card-foreground"
+                onPointerDown={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <span
+                  data-testid="timeline-tracker-review-scope"
+                  data-review-job-id={trackerReview.jobId}
+                  className="font-sans tabular-nums"
+                >
+                  审阅 {trackerReview.scope.instanceIds.length} 个目标 · F
+                  {trackerReview.scope.fromFrame}–F{trackerReview.scope.toFrame} · 所选待审{" "}
+                  {trackerReview.selectedPending} · 全部待审 {trackerReview.jobPending}
+                </span>
+                {trackerReview.remainingIntervals.length > 0 && (
+                  <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+                    <span className="shrink-0 text-muted-foreground">剩余</span>
+                    {trackerReview.remainingIntervals.map(({ fromFrame, toFrame }) => (
+                      <Button
+                        key={`${fromFrame}:${toFrame}`}
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={!onSeekReviewFrame}
+                        data-testid={`timeline-tracker-review-remaining-${fromFrame}-${toFrame}`}
+                        aria-label={`查看剩余区间 F${fromFrame}–F${toFrame}`}
+                        onClick={() => onSeekReviewFrame?.(fromFrame)}
+                        className="shrink-0 font-sans tabular-nums"
+                      >
+                        F{fromFrame}–F{toFrame}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : undefined
+          }
           testId="video-playback-dock"
         />
       </div>
