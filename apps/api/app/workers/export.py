@@ -343,9 +343,13 @@ async def _emit_export_notification(
             "targets": payload_in.get("targets"),
             "format": payload_in.get("format"),
         }
+        if job.project_id is not None:
+            notif_payload["project_id"] = str(job.project_id)
         if ok and result:
             notif_payload["download_url"] = result.get("download_url")
             notif_payload["file_count"] = result.get("file_count")
+            if "size_bytes" in result:
+                notif_payload["size_bytes"] = result.get("size_bytes")
             notif_payload["expires_at"] = result.get("expires_at")
         if not ok and error:
             notif_payload["error"] = error[:200]
@@ -1216,6 +1220,7 @@ async def _run_export(
                         "download_url": download_url,
                         "expires_at": expires_at.isoformat(),
                         "file_count": file_count,
+                        "size_bytes": size_bytes,
                     },
                 )
                 await execution.assert_owned()

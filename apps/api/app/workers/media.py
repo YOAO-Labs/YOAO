@@ -373,6 +373,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
 
     from app.services import jobs_lifecycle_data as async_job_svc
     from app.services import storage_access
+    from app.services.async_job_notify import notify_job_terminal
 
     engine = create_async_engine(settings.database_url, echo=False)
     SessionLocal = async_sessionmaker(
@@ -408,6 +409,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
                     await async_job_svc.mark_failed(
                         db, job_id, error="invalid media backfill payload"
                     )
+                    await notify_job_terminal(db, job_id=job_id)
                     await db.commit()
                 return
             now_dt = datetime.now(timezone.utc)
@@ -459,6 +461,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
                         job_id,
                         error=(str(exc) or type(exc).__name__)[:4000],
                     )
+                    await notify_job_terminal(db, job_id=job_id)
                     await db.commit()
             except BaseException as settlement_error:
                 raise builtins.BaseExceptionGroup(
@@ -472,6 +475,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
                 job_id,
                 result={"dataset_id": dataset_id, "purpose": purpose},
             )
+            await notify_job_terminal(db, job_id=job_id)
             await db.commit()
     finally:
         failure = sys.exception()

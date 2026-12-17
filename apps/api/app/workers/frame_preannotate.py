@@ -1750,6 +1750,9 @@ async def _settle_frame_receipts(
             for failure_id in item.get("failed_prediction_ids", [])
         ],
         "skipped": skipped,
+        "success_count": frames_done,
+        "failed_count": failed,
+        "skipped_count": skipped,
         "execution_unit": "frame",
     }
     gpu_arbiter_failures = summarize_gpu_arbiter_failures(
@@ -1773,8 +1776,7 @@ async def _settle_frame_receipts(
     else:
         status = "completed"
         await async_job_svc.mark_complete(db, job.id, result=merged)
-    if status in {"cancelled", "failed"}:
-        from app.services.async_job_notify import notify_job_terminal
+    from app.services.async_job_notify import notify_job_terminal
 
-        await notify_job_terminal(db, job_id=job.id)
+    await notify_job_terminal(db, job_id=job.id)
     return status

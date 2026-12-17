@@ -412,6 +412,7 @@ async def retry_run(db, run):
                 previous.async_job_id,
                 error="旧执行已被新尝试接管；后端请求仍通过同一把锁防止重叠",
             )
+            await notify_job_terminal(db, job_id=previous.async_job_id)
     return await load_run(db, run.project_id, run.id)
 
 

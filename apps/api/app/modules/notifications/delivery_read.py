@@ -10,9 +10,53 @@ from .publication_contract import PublicationAuthorization, publication_allowed
 
 Pair = tuple[uuid.UUID, uuid.UUID]
 DeliveryScope = tuple[bool, uuid.UUID | None, bool]
-GLOBAL_ASYNC_JOB_KINDS = frozenset({"audit_archive", "dataset_import"})
+GLOBAL_ASYNC_JOB_KINDS = frozenset(
+    {
+        "audit_archive",
+        "dataset_import",
+        "dataset_scan",
+        "dataset_registration",
+        "dataset_quality",
+        "dataset_quality_review",
+        "media_backfill",
+        "storage_usage",
+        "video_asset_retry",
+        "managed_original_verification",
+        "managed_original_reclaim",
+        "managed_reference_reconciliation",
+    }
+)
 PRIVATE_MIGRATION_JOB_KINDS = frozenset(
     {"storage_migration_inventory", "storage_migration_copy"}
+)
+PROJECT_SCOPED_ASYNC_JOB_KINDS = frozenset(
+    {
+        "batch_predict",
+        "video_tracker",
+        "video_correction",
+        "predictions_import",
+        "prediction_retry",
+        "export",
+        "training_dataset",
+        "training_run",
+        "training_preview",
+        "sample_evaluation",
+        "active_learning_round",
+        "create_tasks",
+        "mask_qc",
+        "video_track_quality",
+        "mask_repair",
+        "mask_repair_rollback",
+        "mask_format_import",
+        "point_cloud_cross_frame",
+        "scene_cross_frame",
+        "point_cloud_quality",
+    }
+)
+KNOWN_ASYNC_JOB_KINDS = (
+    GLOBAL_ASYNC_JOB_KINDS
+    | PRIVATE_MIGRATION_JOB_KINDS
+    | PROJECT_SCOPED_ASYNC_JOB_KINDS
 )
 _ACTUAL_TARGET_TYPES = frozenset({"export", "async_job"})
 
@@ -87,33 +131,34 @@ class NotificationDeliveryReadPolicy:
             target_type = row.target_type
             if target_type in _ACTUAL_TARGET_TYPES:
                 job = jobs.get(row.target_id)
-                if job is None:
-                    job_project, job_kind = None, None
-                else:
+                if job is not None:
                     job_project, job_kind = job
+                elif target_type == "export":
+                    job_project = notification_project_id(row)
+                    job_kind = "export"
+                else:
+                    raw_kind = payload.get("kind")
+                    if isinstance(raw_kind, str) and raw_kind in KNOWN_ASYNC_JOB_KINDS:
+                        job_kind = raw_kind
+                        job_project = notification_project_id(row)
+                    else:
+                        job_kind = None
+                        job_project = None
                 if target_type == "export":
                     restricted = True
                     export_required = True
+                    if job is not None and job_kind != "export":
+                        job_project = None
                 else:
+                    migration_inventory = job_kind in PRIVATE_MIGRATION_JOB_KINDS
+                    self._migration_inventory_rows[id(row)] = migration_inventory
                     restricted = (
-                        job is None
+                        migration_inventory
+                        or job_kind is None
                         or job_project is not None
                         or job_kind not in GLOBAL_ASYNC_JOB_KINDS
                     )
-                    effective_kind = (
-                        job_kind
-                        if job is not None
-                        else (
-                            payload.get("kind")
-                            if isinstance(payload.get("kind"), str)
-                            else None
-                        )
-                    )
-                    migration_inventory = effective_kind in PRIVATE_MIGRATION_JOB_KINDS
-                    if migration_inventory:
-                        restricted = True
-                    self._migration_inventory_rows[id(row)] = migration_inventory
-                    export_required = job is not None and job_kind == "export"
+                    export_required = job_kind == "export"
                 project_id = job_project
             else:
                 restricted = "project_id" in payload
