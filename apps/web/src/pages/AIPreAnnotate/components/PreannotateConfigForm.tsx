@@ -4,6 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/t
 import { CatalogModelSelect } from "./CatalogModelSelect";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { VariantSelector } from "@/components/ml/VariantSelector";
 import { type TextOutputMode } from "@/hooks/usePreannotation";
 import { SchemaForm } from "@/pages/Workbench/components/SchemaForm";
@@ -31,6 +32,8 @@ function cx(...names: Array<string | false | null | undefined>) {
   return names.filter(Boolean).join(" ");
 }
 
+export type PreannotateConfigFormLayout = "stack" | "workspace";
+
 interface Props {
   cfg: PreannotateConfig;
   backends?: Array<{ id: string; name: string }>;
@@ -43,6 +46,7 @@ interface Props {
   hidePrompt?: boolean;
   hideSourceWarnings?: boolean;
   stageParameters?: ReturnType<typeof useCropRecognitionConfig>;
+  layout?: PreannotateConfigFormLayout;
 }
 
 export function PreannotateConfigForm({
@@ -57,7 +61,11 @@ export function PreannotateConfigForm({
   hidePrompt = false,
   hideSourceWarnings = false,
   stageParameters,
+  layout = "stack",
 }: Props) {
+  const isWorkspace = layout === "workspace";
+  const backendSelectId = useId();
+  const taskModelSelectId = useId();
   const promptId = useId();
   const paramsHintId = useId();
   const parameters = stageParameters ?? cfg;
@@ -124,26 +132,30 @@ export function PreannotateConfigForm({
   return (
     <>
       {backends && backends.length > 1 && onSelectBackend && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>{backendSelectorLabel}</span>
-          <select
+        <div className={styles.field}>
+          <label className={styles.fieldLabel} htmlFor={backendSelectId}>
+            {backendSelectorLabel}
+          </label>
+          <NativeSelect
+            id={backendSelectId}
+            size="sm"
+            wrapperClassName="w-full"
             value={selectedBackendId ?? ""}
             onChange={(e) => {
               cfg.setCatalogModel?.("");
               onSelectBackend(e.target.value || null);
             }}
-            className={styles.selectInput}
           >
             {backends.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           {selectedBackendId && selectedBackendId === projectMlBackendId && (
             <span className={styles.mutedText}>当前选用项目默认主服务。</span>
           )}
-        </label>
+        </div>
       )}
 
       {!hideModelTaskSelector && <CatalogModelSelect cfg={cfg} />}
@@ -162,20 +174,24 @@ export function PreannotateConfigForm({
           {hideModelTaskSelector ||
           cfg.selectedCatalogId ||
           hasIncompatibleSource ? null : taskModels.length > 1 ? (
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>模型任务</span>
-              <select
+            <div className={styles.field}>
+              <label className={styles.fieldLabel} htmlFor={taskModelSelectId}>
+                模型任务
+              </label>
+              <NativeSelect
+                id={taskModelSelectId}
+                size="sm"
+                wrapperClassName="w-full"
                 value={taskModel?.id ?? ""}
                 onChange={(e) => setTaskModelId(e.target.value)}
-                className={styles.selectInput}
               >
                 {taskModels.map((m) => (
                   <option key={m.id} value={m.id}>
                     {taskModelLabel(m)}
                   </option>
                 ))}
-              </select>
-            </label>
+              </NativeSelect>
+            </div>
           ) : taskModel ? (
             <div className={styles.field}>
               <span className={styles.fieldLabel}>当前模型</span>
@@ -320,7 +336,18 @@ export function PreannotateConfigForm({
                 aria-label="推理参数"
                 aria-describedby={paramsHintId}
               >
-                <span className={styles.fieldLabel}>推理参数</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={styles.fieldLabel}>推理参数</span>
+                  {isWorkspace && (
+                    <PresetRow
+                      variant="header-inline"
+                      presets={parameters.presets}
+                      onApply={(p) => parameters.applyPreset(p.values)}
+                      onSave={(name) => parameters.savePreset(name, parameters.paramsValue)}
+                      onRemove={parameters.removePreset}
+                    />
+                  )}
+                </div>
                 {!cfg.selectedCatalogId && !docMode && cfg.setupQ.isLoading ? (
                   <div className={styles.mutedText}>加载参数…</div>
                 ) : !cfg.selectedCatalogId && !docMode && cfg.setupQ.isError ? (
@@ -338,6 +365,7 @@ export function PreannotateConfigForm({
                       defaults={parameters.variantDefaults}
                       value={parameters.paramsValue}
                       onChange={parameters.onVariantOrParamsChange}
+                      presentation={isWorkspace ? "cards" : "select"}
                     />
                     {(parameters.hasNonVariantParams ||
                       (!parameters.hasAnyParams && !parameters.variantGroups?.length)) && (
@@ -345,6 +373,7 @@ export function PreannotateConfigForm({
                         schema={parameters.paramsSchema}
                         value={parameters.paramsValue}
                         onChange={parameters.onParamsChange}
+                        columns={isWorkspace ? 2 : 1}
                       />
                     )}
                   </div>
@@ -356,12 +385,14 @@ export function PreannotateConfigForm({
                 </span>
               </div>
 
-              <PresetRow
-                presets={parameters.presets}
-                onApply={(p) => parameters.applyPreset(p.values)}
-                onSave={(name) => parameters.savePreset(name, parameters.paramsValue)}
-                onRemove={parameters.removePreset}
-              />
+              {!isWorkspace && (
+                <PresetRow
+                  presets={parameters.presets}
+                  onApply={(p) => parameters.applyPreset(p.values)}
+                  onSave={(name) => parameters.savePreset(name, parameters.paramsValue)}
+                  onRemove={parameters.removePreset}
+                />
+              )}
 
               {!stageParameters &&
                 (cfg.isTextPath

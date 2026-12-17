@@ -1,59 +1,5 @@
-.root {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.title {
-  margin: 0;
-  font-size: var(--sc-text-heading);
-  font-weight: 600;
-}
-
-.displayId {
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-xs);
-}
-
-.backendLimit,
-.mutedInline {
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-xs);
-}
-
-.cardHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-}
-
 .sectionTitle {
   font-size: var(--sc-text-xs);
-}
-
-.inlineCheckbox,
-.radioLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--sc-text-xs);
-}
-
-.radioLabel {
-  gap: 4px;
-  cursor: pointer;
-}
-
-.cardBodyCompact {
-  padding: 10px 14px;
 }
 
 .mutedText {
@@ -61,67 +7,10 @@
   font-size: var(--sc-text-xs);
 }
 
-.batchList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-.batchItem {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  cursor: pointer;
-  background: transparent;
-  border-radius: var(--radius-sm);
-}
-
-.batchItemSelected {
-  background: var(--sc-selected);
-  box-shadow: inset 2px 0 var(--sc-foreground);
-}
-
-.batchName {
-  flex: 1;
-  font-size: var(--sc-text-xs);
-}
-
-.subtleText {
-  color: var(--sc-muted-foreground);
-}
-
-.taskCount {
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.runPanel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 10px 14px;
-}
-
-.field,
-.thresholdRoot {
+.field {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.stageStats {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  margin-top: 8px;
-  background: var(--sc-muted);
-  border-radius: var(--sc-radius);
 }
 
 .textInput {
@@ -150,10 +39,6 @@
 .fieldLabel {
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
-}
-
-.fieldHint {
-  color: var(--sc-caution);
 }
 
 .readonlyValue {
@@ -303,47 +188,6 @@
   outline-offset: -1px;
 }
 
-.stageEmptyHint {
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-xs);
-  line-height: 1.5;
-}
-
-.editorTwoCol {
-  display: grid;
-  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.1fr);
-  gap: 12px;
-  align-items: start;
-}
-@media (max-width: 720px) {
-  .editorTwoCol {
-    grid-template-columns: 1fr;
-  }
-}
-.editorCanvas {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.editorInspector {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-.canvasFallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 340px;
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-xs);
-  background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
-  border-radius: 8px;
-}
-
 .stageCard {
   display: flex;
   flex-direction: column;
@@ -351,21 +195,25 @@
   padding: 12px 14px;
   border-left: 3px solid var(--sc-border-strong);
 }
+
 .stageHidden {
   display: none;
 }
+
 .stageCardHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+
 .stageRole {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   color: var(--sc-foreground);
 }
+
 .stageHeaderRight {
   display: inline-flex;
   align-items: center;
@@ -377,21 +225,25 @@
   flex-direction: column;
   gap: 6px;
 }
+
 .stageCounts {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   font-size: var(--sc-text-xs);
 }
+
 .stageCount {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
 }
+
 .stageCountLabel {
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
 }
+
 .stageCountValue {
   color: var(--sc-foreground);
   font-variant-numeric: tabular-nums;
@@ -439,68 +291,6 @@
   border-radius: var(--sc-radius);
 }
 
-.runOptionsRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 12px 24px;
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-  align-items: center;
-}
-
-.savingText {
-  margin-left: 6px;
-  color: var(--sc-muted-foreground);
-}
-
-.thresholdFields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: center;
-}
-
-.thresholdLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--sc-text-xs);
-}
-
-.thresholdName {
-  min-width: 86px;
-  color: var(--sc-muted-foreground);
-}
-
-.thresholdInput {
-  width: 140px;
-}
-
-.thresholdValue {
-  min-width: 32px;
-  font-variant-numeric: tabular-nums;
-}
-
-.saveThresholdButton {
-  padding: 2px 10px;
-  color: var(--sc-foreground);
-  font-size: var(--sc-text-xs);
-  cursor: pointer;
-  background: var(--sc-card);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
-}
-
-.saveThresholdButton:disabled {
-  cursor: not-allowed;
-}
-
 .presetRow {
   display: flex;
   flex-wrap: wrap;
@@ -520,36 +310,16 @@
   border-radius: var(--sc-radius);
 }
 
-@media (hover: hover) {
-  .saveThresholdButton:enabled:hover {
-    background: var(--sc-accent);
-    border-color: var(--sc-border-strong);
-  }
-}
-
 .combo {
   position: relative;
   flex: 1 1 160px;
   min-width: 160px;
 }
+
 .combo .textInput {
   width: 100%;
 }
-.comboList {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 2px);
-  left: 0;
-  right: 0;
-  max-height: 168px;
-  padding: 3px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  background: var(--sc-popover);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--sc-radius);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--sc-foreground) 16%, transparent);
-}
+
 .comboOption {
   display: flex;
   align-items: center;
@@ -566,14 +336,13 @@
   border: none;
   border-radius: var(--radius-sm);
 }
+
 @media (hover: hover) {
   .comboOption:hover {
     background: var(--sc-muted);
   }
 }
-.comboOptionActive {
-  background: var(--sc-muted);
-}
+
 .comboOptionIdx {
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);

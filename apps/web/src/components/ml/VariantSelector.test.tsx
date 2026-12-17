@@ -268,4 +268,104 @@ describe("VariantSelector", () => {
     const select = screen.getByTestId("ai-variant-sam_variant") as HTMLSelectElement;
     expect(select.value).toBe("large");
   });
+
+  it("keeps native select option labels concise without embedding metadata text", () => {
+    render(
+      <VariantSelector
+        supportedVariants={[
+          {
+            key: "size",
+            title: "尺寸",
+            variants: [
+              {
+                value: "s",
+                label: "Small",
+                vram_gb: 2.5,
+                tier: "balanced",
+                recommended: true,
+              },
+            ],
+          },
+        ]}
+        value={{ size: "s" }}
+        onChange={() => {}}
+      />,
+    );
+
+    const option = screen.getByRole("option", { name: "Small" });
+    expect(option).toHaveTextContent("Small");
+    expect(option.textContent).not.toContain("2.5GB");
+    expect(option.textContent).not.toContain("推荐");
+    expect(screen.getByText("显存约 2.5GB")).toBeInTheDocument();
+  });
+
+  it("renders horizontal radio cards in cards presentation when options <= 5 and supports selection", () => {
+    const onChange = vi.fn();
+    render(
+      <VariantSelector
+        presentation="cards"
+        supportedVariants={[
+          {
+            key: "size",
+            title: "尺寸",
+            variants: [
+              { value: "n", label: "Nano", vram_gb: 1.2, tier: "fast", note: "极速轻量" },
+              {
+                value: "s",
+                label: "Small",
+                vram_gb: 2.4,
+                tier: "balanced",
+                recommended: true,
+                note: "日常均衡",
+              },
+              { value: "l", label: "Large", vram_gb: 6.0, tier: "accurate" },
+            ],
+          },
+        ]}
+        value={{ size: "s" }}
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.getByRole("radiogroup", { name: "尺寸" })).toBeInTheDocument();
+    expect(screen.getByText("显存约 1.2GB")).toBeInTheDocument();
+    expect(screen.getByText("极速轻量")).toBeInTheDocument();
+    expect(screen.getByText("日常均衡")).toBeInTheDocument();
+
+    const largeCard = screen.getByTestId("ai-variant-size-option-l");
+    fireEvent.click(largeCard);
+    expect(onChange).toHaveBeenCalledWith({ size: "l" });
+  });
+
+  it("falls back to NativeSelect in cards presentation when axis has more than 5 options", () => {
+    const onChange = vi.fn();
+    render(
+      <VariantSelector
+        presentation="cards"
+        supportedVariants={[
+          {
+            key: "size",
+            title: "尺寸",
+            variants: [
+              { value: "n", label: "Nano" },
+              { value: "s", label: "Small" },
+              { value: "m", label: "Medium" },
+              { value: "l", label: "Large" },
+              { value: "x", label: "XLarge" },
+              { value: "xx", label: "XXLarge" },
+            ],
+          },
+        ]}
+        value={{ size: "m" }}
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    const select = screen.getByTestId("ai-variant-size") as HTMLSelectElement;
+    expect(select.tagName).toBe("SELECT");
+    expect(select.value).toBe("m");
+    fireEvent.change(select, { target: { value: "x" } });
+    expect(onChange).toHaveBeenCalledWith({ size: "x" });
+  });
 });
