@@ -1,32 +1,59 @@
-import { listStyles } from "@/components/ui/listStyles";
-import { CopyableError } from "@/components/ui/CopyableError";
-import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
-import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
-import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
-
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
-import { Icon } from "@/components/ui/Icon";
-import { Modal } from "@/components/ui/Modal";
-import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
+
 import type {
-  PreannotateQueueItem,
   BulkClearMode,
   BulkClearResponse,
+  PreannotateQueueItem,
 } from "@/api/adminPreannotate";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { CopyableError } from "@/components/ui/CopyableError";
+import { Icon } from "@/components/ui/Icon";
+import { listStyles } from "@/components/ui/listStyles";
+import { Modal } from "@/components/ui/Modal";
+import { SearchInput } from "@/components/ui/SearchInput";
+import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useBulkPreannotateClear } from "@/hooks/useBulkPreannotateActions";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { cn } from "@/lib/utils";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
-import styles from "./HistoryTable.module.css";
+import {
+  QUEUE_SEARCH_WIDTH,
+  QueueRefreshButton,
+  QueueStateSurface,
+  QueueToolbar,
+  queueTableSurfaceClass,
+} from "./PreannotateQueuePrimitives";
 
 type SortKey = "last_run_at" | "total_tasks" | "prediction_count" | "failed_count";
 type SortDir = "asc" | "desc";
+
+type DisplayRow =
+  | {
+      kind: "group";
+      key: string;
+      id: string;
+      name: string;
+      displayId: string | null;
+      totalBatches: number;
+      totalTasks: number;
+      totalFailed: number;
+      isCollapsed: boolean;
+    }
+  | { kind: "batch"; key: string; item: PreannotateQueueItem };
 
 interface Props {
   items: PreannotateQueueItem[];
   total?: number | null;
   isLoading: boolean;
+  isError?: boolean;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
+  hideProjectColumn?: boolean;
+  fillHeight?: boolean;
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
   isFetchNextPageError?: boolean;
@@ -40,6 +67,11 @@ export function HistoryTable({
   items,
   total = null,
   isLoading,
+  isError = false,
+  isRefreshing = false,
+  onRefresh,
+  hideProjectColumn = false,
+  fillHeight = false,
   hasNextPage = false,
   isFetchingNextPage = false,
   isFetchNextPageError = false,
@@ -102,22 +134,13 @@ export function HistoryTable({
     }
     return Array.from(m.entries()).map(([id, g]) => ({ id, ...g }));
   }, [sorted]);
+
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const displayRows = useMemo(() => {
-    const rows: Array<
-      | {
-          kind: "group";
-          key: string;
-          id: string;
-          name: string;
-          displayId: string | null;
-          totalBatches: number;
-          totalTasks: number;
-          totalFailed: number;
-          isCollapsed: boolean;
-        }
-      | { kind: "batch"; key: string; item: PreannotateQueueItem }
-    > = [];
+  const displayRows = useMemo<DisplayRow[]>(() => {
+    if (hideProjectColumn) {
+      return sorted.map((item) => ({ kind: "batch", key: item.batch_id, item }));
+    }
+    const rows: DisplayRow[] = [];
     for (const g of grouped) {
       const isCollapsed = collapsed.has(g.id);
       rows.push({
@@ -138,10 +161,11 @@ export function HistoryTable({
       }
     }
     return rows;
-  }, [grouped, collapsed]);
+  }, [grouped, collapsed, hideProjectColumn, sorted]);
+
   const infinite = useVirtualInfiniteList({
     itemCount: displayRows.length,
-    estimateSize: 46,
+    estimateSize: 52,
     hasNextPage,
     isFetchingNextPage,
     isFetchNextPageError,
@@ -150,6 +174,7 @@ export function HistoryTable({
     scrollElementRef: scrollRef,
     enabled: Boolean(onFetchNextPage),
   });
+
   const toggleProject = (pid: string) => {
     setCollapsed((s) => {
       const n = new Set(s);
@@ -170,7 +195,7 @@ export function HistoryTable({
 
   const sortIndicator = (key: SortKey) => {
     if (sortKey !== key) return null;
-    return <span className={styles.sortIndicator}>{sortDir === "asc" ? "↑" : "↓"}</span>;
+    return <span className="text-foreground">{sortDir === "asc" ? "↑" : "↓"}</span>;
   };
 
   const toggleOne = (bid: string) => {
@@ -255,41 +280,91 @@ export function HistoryTable({
     }
   };
 
+  const columnCount = hideProjectColumn ? 7 : 8;
+  const totalDisplay = total ?? items.length;
+  const countText = search.trim()
+    ? `匹配 ${filtered.length} / 共 ${totalDisplay} 条`
+    : `共 ${totalDisplay} 条`;
+
   return (
-    <section>
-      <div className={styles.cardHeader}>
-        <span>
-          AI 预标已就绪批次（{search.trim() ? filtered.length : (total ?? filtered.length)}）
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="search"
-            aria-label="搜索已就绪批次"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-            }}
-            placeholder="搜索批次/项目..."
-            className={styles.searchInput}
-          />
-          {headerActions}
-        </div>
-      </div>
-      <div className={styles.cardBody}>
-        {isLoading ? (
-          <div className={styles.message}>加载中…</div>
-        ) : items.length === 0 ? (
-          <EmptyState />
-        ) : sorted.length === 0 ? (
-          <div className={styles.message}>无匹配批次（搜索：{search}）</div>
-        ) : (
+    <section
+      aria-label="已预标就绪批次"
+      className={fillHeight ? `${listStyles.pane} gap-3` : "flex flex-col gap-3"}
+    >
+      <QueueToolbar
+        title="已预标就绪批次"
+        countText={countText}
+        controls={
+          <>
+            <SearchInput
+              type="search"
+              ariaLabel="搜索已就绪批次"
+              value={search}
+              onChange={setSearch}
+              placeholder={hideProjectColumn ? "搜索批次名称…" : "搜索批次/项目..."}
+              width={QUEUE_SEARCH_WIDTH}
+            />
+            {headerActions}
+            {onRefresh && (
+              <QueueRefreshButton
+                ariaLabel="刷新已就绪批次"
+                isFetching={isRefreshing}
+                onClick={onRefresh}
+              />
+            )}
+          </>
+        }
+      />
+
+      {isLoading ? (
+        <QueueStateSurface state={{ kind: "loading", message: "正在加载已就绪批次…" }} />
+      ) : isError ? (
+        <QueueStateSurface
+          state={{
+            kind: "error",
+            title: "已就绪批次加载失败",
+            description: "请检查网络连接，或点击重新加载获取最新批次状态。",
+            onRetry: onRefresh,
+            isRetrying: isRefreshing,
+          }}
+        />
+      ) : items.length === 0 ? (
+        <QueueStateSurface
+          state={{
+            kind: "empty",
+            icon: "sparkles",
+            title: "暂无已预标就绪批次",
+            description: hideProjectColumn
+              ? "在「执行预标」页完成批量推理后，达到就绪状态的批次会汇总在这里。"
+              : "任意项目完成批量预标后，达到就绪状态的批次会汇总在这里。",
+          }}
+        />
+      ) : sorted.length === 0 ? (
+        <QueueStateSurface
+          state={{
+            kind: "empty",
+            title: "当前搜索条件下没有匹配的批次",
+            description: "可调整批次或项目关键词后重试。",
+            action: (
+              <Button type="button" size="sm" variant="default" onClick={() => setSearch("")}>
+                清除搜索
+              </Button>
+            ),
+          }}
+        />
+      ) : (
+        <div
+          className={queueTableSurfaceClass({
+            fillHeight,
+            itemCount: displayRows.length,
+          })}
+        >
           <VirtualTableViewport
             items={displayRows}
             getItemKey={(row) => row.key}
-            columnCount={8}
-            estimateSize={46}
+            columnCount={columnCount}
+            estimateSize={52}
             tableAriaLabel="AI 预标已就绪批次"
-            className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
             tableClassName={listStyles.table}
             scrollElementRef={scrollRef}
             sentinelRef={infinite.sentinelRef}
@@ -309,8 +384,8 @@ export function HistoryTable({
               ) : undefined
             }
             header={
-              <tr className={styles.headerRow}>
-                <th className={`${styles.tableHeaderCell} ${styles.checkboxHeaderCell}`}>
+              <tr>
+                <th className="w-10">
                   <SelectionCheckbox
                     aria-label="全选"
                     checked={allSelected}
@@ -318,101 +393,70 @@ export function HistoryTable({
                     onChange={toggleAll}
                   />
                 </th>
-                <th className={styles.tableHeaderCell}>项目</th>
-                <th className={styles.tableHeaderCell}>批次</th>
-                <th
-                  aria-sort={
-                    sortKey === "total_tasks"
-                      ? sortDir === "asc"
-                        ? "ascending"
-                        : "descending"
-                      : "none"
-                  }
-                  className={styles.sortableHeaderCell}
-                >
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => onSort("total_tasks")}
-                  >
-                    总数{sortIndicator("total_tasks")}
-                  </button>
-                </th>
-                <th
-                  aria-sort={
-                    sortKey === "prediction_count"
-                      ? sortDir === "asc"
-                        ? "ascending"
-                        : "descending"
-                      : "none"
-                  }
-                  className={styles.sortableHeaderCell}
-                >
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => onSort("prediction_count")}
-                  >
-                    已预标{sortIndicator("prediction_count")}
-                  </button>
-                </th>
-                <th
-                  aria-sort={
-                    sortKey === "failed_count"
-                      ? sortDir === "asc"
-                        ? "ascending"
-                        : "descending"
-                      : "none"
-                  }
-                  className={styles.sortableHeaderCell}
-                >
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => onSort("failed_count")}
-                  >
-                    失败{sortIndicator("failed_count")}
-                  </button>
-                </th>
-                <th
-                  aria-sort={
-                    sortKey === "last_run_at"
-                      ? sortDir === "asc"
-                        ? "ascending"
-                        : "descending"
-                      : "none"
-                  }
-                  className={styles.sortableHeaderCell}
-                >
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => onSort("last_run_at")}
-                  >
-                    最近预标{sortIndicator("last_run_at")}
-                  </button>
-                </th>
-                <th className={styles.tableHeaderCell}>操作</th>
+                {!hideProjectColumn && <th>项目</th>}
+                <th>批次</th>
+                <SortableNumericHeader
+                  label="总数"
+                  active={sortKey === "total_tasks"}
+                  sortDir={sortDir}
+                  indicator={sortIndicator("total_tasks")}
+                  onClick={() => onSort("total_tasks")}
+                />
+                <SortableNumericHeader
+                  label="已预标"
+                  active={sortKey === "prediction_count"}
+                  sortDir={sortDir}
+                  indicator={sortIndicator("prediction_count")}
+                  onClick={() => onSort("prediction_count")}
+                />
+                <SortableNumericHeader
+                  label="失败"
+                  active={sortKey === "failed_count"}
+                  sortDir={sortDir}
+                  indicator={sortIndicator("failed_count")}
+                  onClick={() => onSort("failed_count")}
+                />
+                <SortableNumericHeader
+                  label="最近预标"
+                  active={sortKey === "last_run_at"}
+                  sortDir={sortDir}
+                  indicator={sortIndicator("last_run_at")}
+                  onClick={() => onSort("last_run_at")}
+                />
+                <th className="text-end">操作</th>
               </tr>
             }
             renderRow={(row) => {
               if (row.kind === "group") {
                 return (
-                  <tr key={row.key} className={styles.groupRow}>
-                    <td colSpan={8} className={styles.groupCell}>
+                  <tr key={row.key} className="bg-muted/30">
+                    <td colSpan={columnCount} className="py-2!">
                       <button
                         type="button"
                         aria-expanded={!row.isCollapsed}
                         onClick={() => toggleProject(row.id)}
-                        className={`${styles.groupLabel} w-full cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] text-inherit`}
+                        className="inline-flex w-full cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-start text-xs text-foreground [font:inherit]"
                       >
-                        <Icon name={row.isCollapsed ? "chevRight" : "chevDown"} size={11} />
-                        <strong>{row.name}</strong>
-                        {row.displayId && <span className={styles.subtle}>({row.displayId})</span>}
-                        <span className={styles.mutedText}>
+                        <Icon
+                          name={row.isCollapsed ? "chevRight" : "chevDown"}
+                          size={14}
+                          className={cn(
+                            "text-muted-foreground",
+                            row.isCollapsed && "rtl:-scale-x-100",
+                          )}
+                        />
+                        <span className="font-semibold text-foreground">{row.name}</span>
+                        {row.displayId && (
+                          <span className="font-mono text-xs text-muted-foreground">
+                            ({row.displayId})
+                          </span>
+                        )}
+                        <span className="text-muted-foreground tabular-nums">
                           · {row.totalBatches} 批 · {row.totalTasks} 任务
                           {row.totalFailed > 0 && (
-                            <span className={styles.failedCount}>· {row.totalFailed} 失败</span>
+                            <span className="ms-1.5 text-status-danger">
+                              · {row.totalFailed} 失败
+                            </span>
                           )}
                         </span>
                       </button>
@@ -423,56 +467,41 @@ export function HistoryTable({
               const it = row.item;
               const isSel = selectedIds.has(it.batch_id);
               return (
-                <tr
-                  key={it.batch_id}
-                  data-selected={isSel || undefined}
-                  className={isSel ? styles.selectedRow : undefined}
-                >
-                  <td className={styles.tableCell}>
+                <tr key={it.batch_id} data-selected={isSel || undefined}>
+                  <td className="w-10">
                     <SelectionCheckbox
                       aria-label={`选择 ${it.batch_name}`}
                       checked={isSel}
                       onChange={() => toggleOne(it.batch_id)}
                     />
                   </td>
-                  <td className={`${styles.tableCell} ${styles.childMarkerCell}`}>↳</td>
-                  <td className={styles.tableCell}>{it.batch_name}</td>
-                  <td className={`${styles.tableCell} ${styles.numeric}`}>{it.total_tasks}</td>
-                  <td className={styles.tableCell}>
+                  {!hideProjectColumn && (
+                    <td className="ps-7 text-xs text-muted-foreground" aria-hidden="true">
+                      ↳
+                    </td>
+                  )}
+                  <td className="font-medium text-foreground">{it.batch_name}</td>
+                  <td className={listStyles.numericCell}>{it.total_tasks}</td>
+                  <td className={listStyles.numericCell}>
                     <Badge variant="ai">{it.prediction_count}</Badge>
                   </td>
-                  <td className={styles.tableCell}>
+                  <td className={listStyles.numericCell}>
                     {it.failed_count > 0 ? (
                       <Badge variant="danger">{it.failed_count}</Badge>
                     ) : (
-                      <span className={styles.subtle}>0</span>
+                      <span className="text-muted-foreground">0</span>
                     )}
                   </td>
-                  <td className={`${styles.tableCell} ${styles.mutedCell}`}>
+                  <td className={`${listStyles.numericCell} text-xs text-muted-foreground`}>
                     {formatRelative(it.last_run_at)}
                   </td>
-                  <td className={styles.tableCell}>
-                    <div className={styles.rowActions}>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`打开工作台审核 ${it.batch_name}`}
-                        onClick={() =>
-                          navigate(
-                            buildWorkbenchUrl(it.project_id, {
-                              batchId: it.batch_id,
-                              returnTo: currentWorkbenchReturnTo(location),
-                            }),
-                          )
-                        }
-                        title="打开工作台接管审核"
-                      >
-                        <Icon name="chevRight" size={11} />
-                      </Button>
+                  <td className="whitespace-nowrap text-end">
+                    <div className="inline-flex items-center justify-end gap-1">
                       {it.can_retry && (
                         <Button
-                          size="sm"
-                          variant="ghost"
+                          type="button"
+                          size="xs"
+                          variant="default"
                           aria-label={`重试 ${it.batch_name} 的失败预测`}
                           onClick={() => {
                             if (onRetryBatch) {
@@ -485,17 +514,34 @@ export function HistoryTable({
                           }}
                           title="查看并重试该批次失败预测"
                         >
-                          <Icon name="refresh" size={11} />
+                          重试失败
                         </Button>
                       )}
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        aria-label={`打开工作台审核 ${it.batch_name}`}
+                        onClick={() =>
+                          navigate(
+                            buildWorkbenchUrl(it.project_id, {
+                              batchId: it.batch_id,
+                              returnTo: currentWorkbenchReturnTo(location),
+                            }),
+                          )
+                        }
+                        title="打开工作台接管审核"
+                      >
+                        工作台
+                      </Button>
                     </div>
                   </td>
                 </tr>
               );
             }}
           />
-        )}
-      </div>
+        </div>
+      )}
 
       <SelectionBar
         placement="floating"
@@ -506,20 +552,22 @@ export function HistoryTable({
         clearLabel="清除"
       >
         <Button
+          type="button"
           size="sm"
           variant="ghost"
           onClick={(e) => openConfirm("predictions_only", e.currentTarget)}
           title="清空预测；已预标批次恢复为进行中"
         >
-          <Icon name="refresh" size={11} /> 批量重激活
+          <Icon name="refresh" size={14} /> 批量重激活
         </Button>
         <Button
+          type="button"
           size="sm"
           variant="danger"
           onClick={(e) => openConfirm("reset_to_draft", e.currentTarget)}
           title="重置批次状态并清理预标结果"
         >
-          <Icon name="trash" size={11} /> 批量重置为草稿
+          <Icon name="trash" size={14} /> 批量重置为草稿
         </Button>
       </SelectionBar>
 
@@ -551,6 +599,36 @@ export function HistoryTable({
   );
 }
 
+function SortableNumericHeader({
+  label,
+  active,
+  sortDir,
+  indicator,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  sortDir: SortDir;
+  indicator: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <th
+      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+      className="p-0! text-end"
+    >
+      <button
+        type="button"
+        className="inline-flex h-9 w-full cursor-pointer items-center justify-end gap-1 border-0 bg-transparent px-3 py-2 text-inherit [font:inherit] transition-colors hover:text-foreground"
+        onClick={onClick}
+      >
+        <span>{label}</span>
+        {indicator}
+      </button>
+    </th>
+  );
+}
+
 function BulkConfirmForm(props: {
   mode: BulkClearMode | null;
   count: number;
@@ -565,17 +643,18 @@ function BulkConfirmForm(props: {
   const isDestructive = props.mode === "reset_to_draft";
   const tooShort = props.reason.trim().length < 10;
   return (
-    <div className={styles.confirmForm}>
-      <p className={styles.confirmCopy}>
-        将对 <strong>{props.count}</strong> 个批次执行
+    <div className="flex flex-col gap-3 text-xs">
+      <p className="m-0 text-muted-foreground">
+        将对 <span className="font-semibold text-foreground tabular-nums">{props.count}</span>{" "}
+        个批次执行
         {isDestructive ? (
-          <strong className={styles.dangerText}> 重置为草稿</strong>
+          <span className="font-semibold text-status-danger"> 重置为草稿</span>
         ) : (
-          <strong className={styles.aiText}> 清空预测</strong>
+          <span className="font-semibold text-status-info"> 清空预测</span>
         )}
         操作：
       </p>
-      <ul className={styles.confirmList}>
+      <ul className="m-0 list-disc space-y-1 ps-4 text-muted-foreground">
         {isDestructive ? (
           <>
             <li>
@@ -593,8 +672,8 @@ function BulkConfirmForm(props: {
           </>
         )}
       </ul>
-      <label className={styles.field} htmlFor={reasonId}>
-        <span id={`${reasonId}-label`} className={styles.fieldLabel}>
+      <label className="flex flex-col gap-1" htmlFor={reasonId}>
+        <span id={`${reasonId}-label`} className="text-xs font-medium text-muted-foreground">
           原因
         </span>
         <textarea
@@ -605,22 +684,29 @@ function BulkConfirmForm(props: {
           onChange={(e) => props.onReasonChange(e.target.value)}
           rows={3}
           placeholder="例：批次配置错误，需要重新跑一次预标"
-          className={styles.textarea}
+          className="resize-y rounded-md border border-input bg-background px-(--sc-ctrl-px-sm) py-2 text-sm text-foreground placeholder:text-muted-foreground"
         />
-        <span id={`${reasonId}-hint`} className="text-xs text-muted-foreground leading-relaxed">
+        <span id={`${reasonId}-hint`} className="text-xs leading-relaxed text-muted-foreground">
           至少 10 字，将写入审计日志。
         </span>
       </label>
       {props.error && (
-        <div className={styles.errorText}>
+        <div className="text-xs text-status-danger">
           <CopyableError message={props.error} />
         </div>
       )}
-      <div className={styles.formActions}>
-        <Button size="sm" variant="ghost" onClick={props.onCancel} disabled={props.isPending}>
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={props.onCancel}
+          disabled={props.isPending}
+        >
           取消
         </Button>
         <Button
+          type="button"
           size="sm"
           variant={isDestructive ? "danger" : "primary"}
           onClick={props.onSubmit}
@@ -636,19 +722,21 @@ function BulkConfirmForm(props: {
 function BulkResultView(props: { result: BulkClearResponse; onClose: () => void }) {
   const { succeeded, skipped, failed } = props.result;
   return (
-    <div data-testid="bulk-result" className={styles.bulkResult}>
-      <div>
-        <strong>{succeeded.length}</strong> 成功 ·{" "}
-        <span className={styles.warningText}>{skipped.length} 跳过</span> ·{" "}
-        <span className={styles.dangerText}>{failed.length} 失败</span>
+    <div data-testid="bulk-result" className="flex flex-col gap-2.5 text-xs">
+      <div className="tabular-nums">
+        <span className="font-semibold text-foreground">{succeeded.length}</span> 成功 ·{" "}
+        <span className="text-status-caution">{skipped.length} 跳过</span> ·{" "}
+        <span className="text-status-danger">{failed.length} 失败</span>
       </div>
       {skipped.length > 0 && (
         <details>
-          <summary className={styles.mutedSummary}>跳过详情 ({skipped.length})</summary>
-          <ul className={styles.resultListMuted}>
+          <summary className="cursor-pointer text-muted-foreground">
+            跳过详情 ({skipped.length})
+          </summary>
+          <ul className="mt-1 mb-0 list-disc space-y-1 ps-4 text-xs text-muted-foreground">
             {skipped.map((it) => (
               <li key={it.batch_id}>
-                <code>{it.batch_id.slice(0, 8)}</code> — {it.reason}
+                <code className="font-mono">{it.batch_id.slice(0, 8)}</code> — {it.reason}
               </li>
             ))}
           </ul>
@@ -656,8 +744,10 @@ function BulkResultView(props: { result: BulkClearResponse; onClose: () => void 
       )}
       {failed.length > 0 && (
         <details open>
-          <summary className={styles.dangerSummary}>失败详情 ({failed.length})</summary>
-          <ul className={styles.resultListDanger}>
+          <summary className="cursor-pointer text-status-danger">
+            失败详情 ({failed.length})
+          </summary>
+          <ul className="mt-1 mb-0 list-disc space-y-1 ps-4 text-xs text-status-danger">
             {failed.map((it) => (
               <li key={it.batch_id}>
                 <CopyableError message={`${it.batch_id} — ${it.reason}`} />
@@ -666,21 +756,11 @@ function BulkResultView(props: { result: BulkClearResponse; onClose: () => void 
           </ul>
         </details>
       )}
-      <div className={styles.formActions}>
-        <Button size="sm" variant="ghost" onClick={props.onClose}>
+      <div className="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="ghost" onClick={props.onClose}>
           关闭
         </Button>
       </div>
-    </div>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div className={styles.emptyState}>
-      <Icon name="sparkles" size={28} />
-      <div className={styles.emptyTitle}>暂无 AI 预标已就绪的批次</div>
-      <div className={styles.emptyHint}>在上方跑一次预标，结果会出现在这里。</div>
     </div>
   );
 }

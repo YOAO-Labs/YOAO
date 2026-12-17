@@ -60,7 +60,7 @@ export function ProjectJobsHistoryTab({
   const projectQueueTotal = queueQ.data?.pages[0]?.total ?? null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl
           aria-label="项目队列与历史视图切换"
@@ -71,17 +71,9 @@ export function ProjectJobsHistoryTab({
             }
           }}
         >
-          <SegmentedControlItem value="batch" className="h-(--sc-ctrl-h-sm)">
-            批量预标与导入
-          </SegmentedControlItem>
-          {isVideo && (
-            <SegmentedControlItem value="video" className="h-(--sc-ctrl-h-sm)">
-              工作台视频追踪
-            </SegmentedControlItem>
-          )}
-          <SegmentedControlItem value="batches" className="h-(--sc-ctrl-h-sm)">
-            已预标就绪批次
-          </SegmentedControlItem>
+          <SegmentedControlItem value="batch">批量预标与导入</SegmentedControlItem>
+          {isVideo && <SegmentedControlItem value="video">工作台视频追踪</SegmentedControlItem>}
+          <SegmentedControlItem value="batches">已预标就绪批次</SegmentedControlItem>
         </SegmentedControl>
       </div>
 
@@ -98,6 +90,10 @@ export function ProjectJobsHistoryTab({
           items={projectQueue}
           total={projectQueueTotal}
           isLoading={queueQ.isLoading}
+          isError={queueQ.isError}
+          isRefreshing={queueQ.isFetching}
+          onRefresh={() => void queueQ.refetch()}
+          hideProjectColumn
           hasNextPage={Boolean(queueQ.hasNextPage)}
           isFetchingNextPage={queueQ.isFetchingNextPage}
           isFetchNextPageError={queueQ.isFetchNextPageError}

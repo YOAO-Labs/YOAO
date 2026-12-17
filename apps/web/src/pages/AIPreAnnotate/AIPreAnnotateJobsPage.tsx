@@ -14,7 +14,6 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/t
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { Icon } from "@/components/ui/Icon";
 import { listStyles } from "@/components/ui/listStyles";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SearchInput } from "@/components/ui/SearchInput";
@@ -27,6 +26,14 @@ import { VideoTrackerJobsPanel } from "@/pages/ModelMarket/VideoTrackerJobsPage"
 import { useAuthStore } from "@/stores/authStore";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { HistoryTable } from "./components/HistoryTable";
+import {
+  QUEUE_FILTER_PANEL_CLASS,
+  QUEUE_SEARCH_WIDTH,
+  QueueRefreshButton,
+  QueueStateSurface,
+  QueueToolbar,
+  queueTableSurfaceClass,
+} from "./components/PreannotateQueuePrimitives";
 
 type StatusFilter = "" | AsyncJobStatus;
 
@@ -79,15 +86,9 @@ export default function AIPreAnnotateJobsPage() {
           value={subView}
           onValueChange={setSubView}
         >
-          <SegmentedControlItem value="batch" className="h-(--sc-ctrl-h-sm)">
-            批量预标与导入
-          </SegmentedControlItem>
-          <SegmentedControlItem value="video" className="h-(--sc-ctrl-h-sm)">
-            工作台视频追踪
-          </SegmentedControlItem>
-          <SegmentedControlItem value="batches" className="h-(--sc-ctrl-h-sm)">
-            已预标就绪批次
-          </SegmentedControlItem>
+          <SegmentedControlItem value="batch">批量预标与导入</SegmentedControlItem>
+          <SegmentedControlItem value="video">工作台视频追踪</SegmentedControlItem>
+          <SegmentedControlItem value="batches">已预标就绪批次</SegmentedControlItem>
         </SegmentedControl>
       </div>
 
@@ -131,25 +132,25 @@ function GlobalReadyBatchesPanel({ projectId }: { projectId?: string }) {
   const total = queueQ.data?.pages[0]?.total ?? null;
 
   return (
-    <div className={listStyles.viewport}>
-      <HistoryTable
-        items={items}
-        total={total}
-        isLoading={queueQ.isLoading}
-        hasNextPage={Boolean(queueQ.hasNextPage)}
-        isFetchingNextPage={queueQ.isFetchingNextPage}
-        isFetchNextPageError={queueQ.isFetchNextPageError}
-        onFetchNextPage={() => {
-          if (queueQ.hasNextPage && !queueQ.isFetchingNextPage) {
-            void queueQ.fetchNextPage();
-          }
-        }}
-        resetKey={projectId ?? "all"}
-        onRetryBatch={(batchId) =>
-          navigate(`/ai-pre/failures?batch=${encodeURIComponent(batchId)}`)
+    <HistoryTable
+      items={items}
+      total={total}
+      isLoading={queueQ.isLoading}
+      isError={queueQ.isError}
+      isRefreshing={queueQ.isFetching}
+      onRefresh={() => void queueQ.refetch()}
+      fillHeight
+      hasNextPage={Boolean(queueQ.hasNextPage)}
+      isFetchingNextPage={queueQ.isFetchingNextPage}
+      isFetchNextPageError={queueQ.isFetchNextPageError}
+      onFetchNextPage={() => {
+        if (queueQ.hasNextPage && !queueQ.isFetchingNextPage) {
+          void queueQ.fetchNextPage();
         }
-      />
-    </div>
+      }}
+      resetKey={projectId ?? "all"}
+      onRetryBatch={(batchId) => navigate(`/ai-pre/failures?batch=${encodeURIComponent(batchId)}`)}
+    />
   );
 }
 
@@ -424,102 +425,85 @@ export function PreannotateAsyncJobsPanel({
       aria-label={isProjectScoped ? "项目预标与导入作业队列" : "批量预标与导入作业队列"}
       className={isProjectScoped ? "flex flex-col gap-3" : `${listStyles.pane} gap-3`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {isProjectScoped ? (
-            <h2 className="text-sm font-semibold text-foreground">异步作业队列</h2>
-          ) : (
-            <span className="text-xs text-muted-foreground">
-              跨图像、视频与点云项目的批量预标、单题重试及外部预测导入记录
-            </span>
-          )}
-          <span className="text-xs text-muted-foreground tabular-nums">（共 {total} 条）</span>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <SearchInput
-            type="search"
-            ariaLabel="搜索提示词或目标"
-            value={searchDraft}
-            onChange={(value) => {
-              syncingSearchDraft.current = false;
-              setSearchDraft(value);
-            }}
-            placeholder="例如 抛洒物、car…"
-            width={220}
-          />
-          <FilterPanel
-            open={filterOpen}
-            onOpenChange={setFilterOpen}
-            trigger={<FilterTrigger count={activeFilterCount} />}
-            title="筛选批量预标与导入作业"
-            className="w-72"
-            footer={
-              activeFilterCount > 0 ? (
-                <div className="flex justify-end">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      updateFilterState(
-                        {
-                          status: "",
-                          project_id: isProjectScoped ? undefined : "",
-                        },
-                        { replace: false },
-                      )
+      <QueueToolbar
+        title="异步作业队列"
+        countText={`共 ${total} 条`}
+        controls={
+          <>
+            <SearchInput
+              type="search"
+              ariaLabel="搜索提示词或目标"
+              value={searchDraft}
+              onChange={(value) => {
+                syncingSearchDraft.current = false;
+                setSearchDraft(value);
+              }}
+              placeholder="例如 抛洒物、car…"
+              width={QUEUE_SEARCH_WIDTH}
+            />
+            <FilterPanel
+              open={filterOpen}
+              onOpenChange={setFilterOpen}
+              trigger={<FilterTrigger count={activeFilterCount} />}
+              title="筛选批量预标与导入作业"
+              className={QUEUE_FILTER_PANEL_CLASS}
+              footer={
+                activeFilterCount > 0 ? (
+                  <div className="flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        updateFilterState(
+                          {
+                            status: "",
+                            project_id: isProjectScoped ? undefined : "",
+                          },
+                          { replace: false },
+                        )
+                      }
+                    >
+                      清除筛选
+                    </Button>
+                  </div>
+                ) : undefined
+              }
+            >
+              <div className="space-y-3">
+                {!isProjectScoped && (
+                  <FilterCombobox
+                    label="所属项目"
+                    placeholder="全部项目"
+                    options={projectFilterOptions}
+                    value={urlProjectId || null}
+                    emptyValue=""
+                    onValueChange={(next) =>
+                      updateFilterState({ project_id: next ?? "" }, { replace: false })
                     }
-                  >
-                    清除筛选
-                  </Button>
-                </div>
-              ) : undefined
-            }
-          >
-            <div className="space-y-3">
-              {!isProjectScoped && (
+                    className="w-full"
+                  />
+                )}
                 <FilterCombobox
-                  label="所属项目"
-                  placeholder="全部项目"
-                  options={projectFilterOptions}
-                  value={urlProjectId || null}
+                  label="作业状态"
+                  placeholder="全部状态"
+                  options={STATUS_FILTER_OPTIONS}
+                  value={statusFilter || null}
                   emptyValue=""
                   onValueChange={(next) =>
-                    updateFilterState({ project_id: next ?? "" }, { replace: false })
+                    updateFilterState({ status: (next ?? "") as StatusFilter }, { replace: false })
                   }
                   className="w-full"
                 />
-              )}
-              <FilterCombobox
-                label="作业状态"
-                placeholder="全部状态"
-                options={STATUS_FILTER_OPTIONS}
-                value={statusFilter || null}
-                emptyValue=""
-                onValueChange={(next) =>
-                  updateFilterState({ status: (next ?? "") as StatusFilter }, { replace: false })
-                }
-                className="w-full"
-              />
-            </div>
-          </FilterPanel>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            aria-label="刷新作业队列"
-            disabled={jobsQ.isFetching}
-            onClick={() => void jobsQ.refetch()}
-          >
-            <Icon
-              name="refresh"
-              size={12}
-              className={jobsQ.isFetching ? "animate-spin motion-reduce:animate-none" : undefined}
+              </div>
+            </FilterPanel>
+            <QueueRefreshButton
+              ariaLabel="刷新作业队列"
+              isFetching={jobsQ.isFetching}
+              onClick={() => void jobsQ.refetch()}
             />
-            刷新
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {activeFilterCount > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -545,136 +529,115 @@ export function PreannotateAsyncJobsPanel({
         </div>
       )}
 
-      <div
-        className={
-          isProjectScoped
-            ? "flex min-h-0 flex-col"
-            : `${listStyles.viewport} flex min-h-0 flex-1 flex-col`
-        }
-      >
-        {jobsQ.isLoading ? (
-          <div
-            className="p-(--sc-pad-panel) text-center text-xs text-muted-foreground"
-            role="status"
-          >
-            正在加载作业记录…
-          </div>
-        ) : jobsQ.isError ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/20 p-(--sc-pad-panel)"
-          >
-            <div>
-              <p className="text-sm font-medium text-status-danger">作业列表加载失败</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                请检查网络连接，或点击重新加载获取最新作业状态。
-              </p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              disabled={jobsQ.isFetching}
-              onClick={() => void jobsQ.refetch()}
-            >
-              重新加载
-            </Button>
-          </div>
-        ) : items.length === 0 ? (
-          hasAnyFilter ? (
-            <div className="flex flex-col items-center gap-2 rounded-md border border-border bg-muted/20 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
-              <p className="text-sm font-medium text-foreground">当前筛选条件下没有匹配的作业</p>
-              <p className="text-xs text-muted-foreground">
-                可调整关键词、项目或作业状态筛选条件后重试。
-              </p>
-              <Button type="button" size="sm" variant="default" onClick={clearAllFilters}>
-                清除筛选
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-2 rounded-md border border-border bg-muted/20 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
-              <Icon name="sparkles" size={24} />
-              <p className="text-sm font-medium text-foreground">暂无批量预标或导入作业</p>
-              <p className="text-xs text-muted-foreground">
-                {isProjectScoped
-                  ? "在「执行预标」页发起批量推理，或导入外部预测 JSON 后，运行进度与结果会展示在这里。"
-                  : "选择任意项目发起批量预标或导入外部预测 JSON 后，跨项目作业记录会汇总在这里。"}
-              </p>
-            </div>
-          )
+      {jobsQ.isLoading ? (
+        <QueueStateSurface state={{ kind: "loading", message: "正在加载作业记录…" }} />
+      ) : jobsQ.isError ? (
+        <QueueStateSurface
+          state={{
+            kind: "error",
+            title: "作业列表加载失败",
+            description: "请检查网络连接，或点击重新加载获取最新作业状态。",
+            onRetry: () => void jobsQ.refetch(),
+            isRetrying: jobsQ.isFetching,
+          }}
+        />
+      ) : items.length === 0 ? (
+        hasAnyFilter ? (
+          <QueueStateSurface
+            state={{
+              kind: "empty",
+              title: "当前筛选条件下没有匹配的作业",
+              description: "可调整关键词、项目或作业状态筛选条件后重试。",
+              action: (
+                <Button type="button" size="sm" variant="default" onClick={clearAllFilters}>
+                  清除筛选
+                </Button>
+              ),
+            }}
+          />
         ) : (
-          <div
-            className={
-              isProjectScoped
-                ? `${listStyles.surface} flex ${items.length > 10 ? "max-h-[600px]" : ""} min-h-0 flex-col`
-                : `${listStyles.surface} flex min-h-0 flex-1 flex-col`
+          <QueueStateSurface
+            state={{
+              kind: "empty",
+              icon: "sparkles",
+              title: "暂无批量预标或导入作业",
+              description: isProjectScoped
+                ? "在「执行预标」页发起批量推理，或导入外部预测 JSON 后，运行进度与结果会展示在这里。"
+                : "选择任意项目发起批量预标或导入外部预测 JSON 后，跨项目作业记录会汇总在这里。",
+            }}
+          />
+        )
+      ) : (
+        <div
+          className={queueTableSurfaceClass({
+            fillHeight: !isProjectScoped,
+            itemCount: items.length,
+          })}
+        >
+          <VirtualTableViewport
+            items={items}
+            getItemKey={(job) => job.id}
+            columnCount={columnCount}
+            estimateSize={52}
+            tableClassName={listStyles.table}
+            scrollElementRef={scrollElementRef}
+            sentinelRef={infiniteList.sentinelRef}
+            onVisibleRangeChange={infiniteList.handleVisibleRange}
+            header={
+              <tr>
+                {!isProjectScoped && <th>项目</th>}
+                <th>类型</th>
+                <th>目标范围</th>
+                <th>模型 / 提示词 / 错误</th>
+                <th>状态</th>
+                <th>进度</th>
+                <th className="text-end">总数</th>
+                <th className="text-end">失败</th>
+                <th className="text-end">成本</th>
+                <th className="text-end">耗时</th>
+                <th className="text-end">开始</th>
+                <th className="text-end">操作</th>
+              </tr>
             }
-          >
-            <VirtualTableViewport
-              items={items}
-              getItemKey={(job) => job.id}
-              columnCount={columnCount}
-              estimateSize={52}
-              className={listStyles.scroll}
-              tableClassName={listStyles.table}
-              scrollElementRef={scrollElementRef}
-              sentinelRef={infiniteList.sentinelRef}
-              onVisibleRangeChange={infiniteList.handleVisibleRange}
-              header={
-                <tr>
-                  {!isProjectScoped && <th>项目</th>}
-                  <th>类型</th>
-                  <th>目标范围</th>
-                  <th>模型 / 提示词 / 错误</th>
-                  <th>状态</th>
-                  <th>进度</th>
-                  <th className="text-end">总数</th>
-                  <th className="text-end">失败</th>
-                  <th className="text-end">成本</th>
-                  <th className="text-end">耗时</th>
-                  <th className="text-end">开始</th>
-                  <th className="text-end">操作</th>
-                </tr>
-              }
-              renderRow={(it) => (
-                <AsyncJobRow
-                  key={it.id}
-                  job={it}
-                  showProjectColumn={!isProjectScoped}
-                  navigate={navigate}
-                  returnTo={currentWorkbenchReturnTo(location)}
-                  busy={busyJobId === it.id}
-                  onOpenDetail={(jobId) => setSelectedJobId(jobId)}
-                  onCancel={(jobId) => {
-                    setBusyJobId(jobId);
-                    cancelMut.mutate(jobId);
-                  }}
-                  onRetryFailed={(jobId) => {
-                    setBusyJobId(jobId);
-                    retryFailedMut.mutate(jobId);
-                  }}
-                  onRerunInProject={(targetProjectId) => {
-                    if (isProjectScoped && onSwitchToRunTab) {
-                      onSwitchToRunTab();
-                    } else {
-                      navigate(`/projects/${encodeURIComponent(targetProjectId)}/preannotate/run`);
-                    }
-                  }}
-                />
-              )}
-              footer={
-                <VirtualListFooter
-                  loadedCount={items.length}
-                  total={typeof firstPageTotal === "number" ? firstPageTotal : null}
-                  hasNextPage={Boolean(jobsQ.hasNextPage)}
-                  isFetchingNextPage={jobsQ.isFetchingNextPage}
-                  isFetchNextPageError={jobsQ.isFetchNextPageError}
-                  onRetryNextPage={() => void jobsQ.fetchNextPage()}
-                />
-              }
-            />
-          </div>
-        )}
-      </div>
+            renderRow={(it) => (
+              <AsyncJobRow
+                key={it.id}
+                job={it}
+                showProjectColumn={!isProjectScoped}
+                navigate={navigate}
+                returnTo={currentWorkbenchReturnTo(location)}
+                busy={busyJobId === it.id}
+                onOpenDetail={(jobId) => setSelectedJobId(jobId)}
+                onCancel={(jobId) => {
+                  setBusyJobId(jobId);
+                  cancelMut.mutate(jobId);
+                }}
+                onRetryFailed={(jobId) => {
+                  setBusyJobId(jobId);
+                  retryFailedMut.mutate(jobId);
+                }}
+                onRerunInProject={(targetProjectId) => {
+                  if (isProjectScoped && onSwitchToRunTab) {
+                    onSwitchToRunTab();
+                  } else {
+                    navigate(`/projects/${encodeURIComponent(targetProjectId)}/preannotate/run`);
+                  }
+                }}
+              />
+            )}
+            footer={
+              <VirtualListFooter
+                loadedCount={items.length}
+                total={typeof firstPageTotal === "number" ? firstPageTotal : null}
+                hasNextPage={Boolean(jobsQ.hasNextPage)}
+                isFetchingNextPage={jobsQ.isFetchingNextPage}
+                isFetchNextPageError={jobsQ.isFetchNextPageError}
+                onRetryNextPage={() => void jobsQ.fetchNextPage()}
+              />
+            }
+          />
+        </div>
+      )}
 
       {selectedJobId && (
         <AsyncJobDetailModal

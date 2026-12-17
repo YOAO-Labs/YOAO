@@ -22,6 +22,14 @@ import { projectsApi } from "@/api/projects";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import {
+  QUEUE_FILTER_PANEL_CLASS,
+  QUEUE_SEARCH_WIDTH,
+  QueueRefreshButton,
+  QueueStateSurface,
+  QueueToolbar,
+  queueTableSurfaceClass,
+} from "@/pages/AIPreAnnotate/components/PreannotateQueuePrimitives";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { useAuthStore } from "@/stores/authStore";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -250,26 +258,26 @@ export function VideoTrackerJobsPanel({
   };
 
   return (
-    <section aria-label="视频任务历史" className={listStyles.pane}>
-      <div className="shrink-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <div>
-            <div className="text-sm font-semibold">视频追踪任务 ({total})</div>
-            <div className="mt-1 text-xs text-muted-foreground">
-              追踪计算与候选审阅状态来自同一任务记录
+    <section
+      aria-label="视频任务历史"
+      className={lockProject ? "flex flex-col gap-3" : `${listStyles.pane} gap-3`}
+    >
+      <QueueToolbar
+        title="视频追踪任务"
+        countText={`共 ${total} 条`}
+        meta={
+          total > 0 ? (
+            <div className="inline-flex flex-wrap items-center gap-1.5" aria-label="关键状态计数">
+              {FEATURED_STATUSES.map((status) => (
+                <Badge key={status} variant={statusVariant(status)}>
+                  {STATUS_LABEL[status]} {counts[status]}
+                </Badge>
+              ))}
             </div>
-          </div>
-          <div className="inline-flex flex-wrap items-center gap-2" aria-label="关键状态计数">
-            {FEATURED_STATUSES.map((status) => (
-              <Badge key={status} variant={statusVariant(status)}>
-                {STATUS_LABEL[status]} {counts[status]}
-              </Badge>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-2 py-3">
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          ) : undefined
+        }
+        controls={
+          <>
             <SearchInput
               type="search"
               ariaLabel="筛选追踪模型"
@@ -279,18 +287,30 @@ export function VideoTrackerJobsPanel({
                 setModelDraft(value);
               }}
               placeholder="例如 sam2-video…"
-              width={230}
+              width={QUEUE_SEARCH_WIDTH}
             />
             <FilterPanel
               open={filterOpen}
               onOpenChange={setFilterOpen}
               trigger={<FilterTrigger count={activeFilterCount} />}
               title="筛选视频追踪任务"
-              className="w-80"
+              className={QUEUE_FILTER_PANEL_CLASS}
               footer={
-                (!lockProject && selectedProjectId) || statusFilter || modelKey ? (
+                activeFilterCount > 0 ? (
                   <div className="flex justify-end">
-                    <Button size="sm" variant="ghost" onClick={clearVideoFilters}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        updateVideoUrl(
+                          {
+                            project_id: lockProject ? undefined : "",
+                            video_status: "",
+                          },
+                          { replace: false, resetPagination: true },
+                        )
+                      }
+                    >
                       清除筛选
                     </Button>
                   </div>
@@ -330,82 +350,83 @@ export function VideoTrackerJobsPanel({
                 />
               </div>
             </FilterPanel>
-          </div>
-          {((!lockProject && selectedProjectId) || statusFilter || modelKey) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {!lockProject && selectedProjectId && (
-                <ActiveFilterChip
-                  label="视频项目"
-                  value={
-                    projectFilterOptions.find((opt) => opt.value === selectedProjectId)?.label ??
-                    selectedProjectId
-                  }
-                  onClick={() => setFilterOpen(true)}
-                  onRemove={() =>
-                    updateVideoUrl({ project_id: "" }, { replace: false, resetPagination: true })
-                  }
-                />
-              )}
-              {statusFilter && (
-                <ActiveFilterChip
-                  label="状态"
-                  value={STATUS_LABEL[statusFilter]}
-                  onClick={() => setFilterOpen(true)}
-                  onRemove={() =>
-                    updateVideoUrl({ video_status: "" }, { replace: false, resetPagination: true })
-                  }
-                />
-              )}
-              <Button size="xs" variant="ghost" onClick={clearVideoFilters}>
-                清除筛选
-              </Button>
-            </div>
+            <QueueRefreshButton
+              ariaLabel="刷新视频追踪任务"
+              isFetching={jobsQ.isFetching}
+              onClick={() => void jobsQ.refetch()}
+            />
+          </>
+        }
+      />
+
+      {activeFilterCount > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!lockProject && selectedProjectId && (
+            <ActiveFilterChip
+              label="视频项目"
+              value={
+                projectFilterOptions.find((opt) => opt.value === selectedProjectId)?.label ??
+                selectedProjectId
+              }
+              onClick={() => setFilterOpen(true)}
+              onRemove={() =>
+                updateVideoUrl({ project_id: "" }, { replace: false, resetPagination: true })
+              }
+            />
+          )}
+          {statusFilter && (
+            <ActiveFilterChip
+              label="状态"
+              value={STATUS_LABEL[statusFilter]}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() =>
+                updateVideoUrl({ video_status: "" }, { replace: false, resetPagination: true })
+              }
+            />
           )}
         </div>
-      </div>
+      )}
 
       {jobsQ.isLoading ? (
-        <div className="p-4 text-center text-xs text-muted-foreground" role="status">
-          正在加载视频追踪任务…
-        </div>
+        <QueueStateSurface state={{ kind: "loading", message: "正在加载视频追踪任务…" }} />
       ) : jobsQ.isError ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/20 p-(--sc-pad-panel)"
-        >
-          <div>
-            <p className="text-sm font-medium text-status-danger">视频追踪任务加载失败</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              请检查网络连接，或点击重新加载获取最新追踪状态。
-            </p>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            disabled={jobsQ.isFetching}
-            onClick={() => void jobsQ.refetch()}
-          >
-            重新加载
-          </Button>
-        </div>
+        <QueueStateSurface
+          state={{
+            kind: "error",
+            title: "视频追踪任务加载失败",
+            description: "请检查网络连接，或点击重新加载获取最新追踪状态。",
+            onRetry: () => void jobsQ.refetch(),
+            isRetrying: jobsQ.isFetching,
+          }}
+        />
       ) : items.length === 0 ? (
         hasAnyFilter ? (
-          <div className="flex flex-col items-center gap-2 rounded-md border border-border bg-muted/20 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
-            <p className="text-sm font-medium text-foreground">
-              当前筛选条件下没有匹配的视频追踪任务
-            </p>
-            <p className="text-xs text-muted-foreground">
-              可调整模型标识、视频项目或追踪审阅状态筛选条件后重试。
-            </p>
-            <Button type="button" size="sm" variant="default" onClick={clearVideoFilters}>
-              清除筛选
-            </Button>
-          </div>
+          <QueueStateSurface
+            state={{
+              kind: "empty",
+              title: "当前筛选条件下没有匹配的视频追踪任务",
+              description: "可调整模型标识、视频项目或追踪审阅状态筛选条件后重试。",
+              action: (
+                <Button type="button" size="sm" variant="default" onClick={clearVideoFilters}>
+                  清除筛选
+                </Button>
+              ),
+            }}
+          />
         ) : (
-          <EmptyState />
+          <QueueStateSurface
+            state={{
+              kind: "empty",
+              icon: "sparkles",
+              title: "暂无视频追踪任务",
+              description: "去视频工作台发起追踪，任务与候选审阅状态会出现在这里。",
+            }}
+          />
         )
       ) : (
-        <div className={`${listStyles.surface} flex min-h-0 flex-1 flex-col`}>
+        <div
+          className={queueTableSurfaceClass({ fillHeight: !lockProject, itemCount: items.length })}
+        >
           <VirtualTableViewport
             items={items}
             getItemKey={(job) => job.id}
@@ -422,8 +443,8 @@ export function VideoTrackerJobsPanel({
                 <th>模型</th>
                 <th>帧范围</th>
                 <th>方向</th>
-                <th>开始</th>
-                <th>操作</th>
+                <th className="text-end">开始</th>
+                <th className="text-end">操作</th>
               </tr>
             }
             renderRow={(job) => (
@@ -473,11 +494,13 @@ function JobRow({
   return (
     <tr>
       {showProjectColumn && (
-        <td>
+        <td className="whitespace-nowrap">
           <div>
-            {job.project_name ?? "(已删除)"}
+            <span className="font-medium text-foreground">{job.project_name ?? "(已删除)"}</span>
             {job.project_display_id && (
-              <span className="ml-1.5 text-muted-foreground">({job.project_display_id})</span>
+              <span className="ml-1.5 font-mono text-xs text-muted-foreground">
+                ({job.project_display_id})
+              </span>
             )}
           </div>
           {job.status === "failed" && job.error_message && (
@@ -487,7 +510,7 @@ function JobRow({
           )}
         </td>
       )}
-      <td>
+      <td className="whitespace-nowrap">
         <StatusBadge status={job.status} />
         {!showProjectColumn && job.status === "failed" && job.error_message && (
           <div className="mt-1 max-w-72 break-words text-xs text-status-danger">
@@ -495,23 +518,37 @@ function JobRow({
           </div>
         )}
       </td>
-      <td className="text-muted-foreground">{job.model_key || "—"}</td>
-      <td className="tabular-nums">
+      <td className="text-xs">
+        {job.model_key ? (
+          <span className="font-medium text-foreground">{job.model_key}</span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </td>
+      <td className="whitespace-nowrap text-xs text-foreground tabular-nums">
         {job.from_frame != null && job.to_frame != null
           ? `F${job.from_frame} → F${job.to_frame}`
           : "—"}
       </td>
-      <td className="text-muted-foreground">{directionLabel(job.direction)}</td>
-      <td className="text-muted-foreground tabular-nums">{formatRelative(job.started_at)}</td>
-      <td>
-        <Button
-          size="xs"
-          variant={job.status === "pending_review" ? "default" : "ghost"}
-          disabled={!job.task_id}
-          onClick={onOpenWorkbench}
-        >
-          返回视频工作台 <Icon name="arrowRight" size={11} />
-        </Button>
+      <td className="whitespace-nowrap text-xs text-muted-foreground">
+        {directionLabel(job.direction)}
+      </td>
+      <td className={`${listStyles.numericCell} text-xs text-muted-foreground`}>
+        {formatRelative(job.started_at)}
+      </td>
+      <td className="whitespace-nowrap text-end">
+        <div className="inline-flex items-center justify-end gap-1">
+          <Button
+            type="button"
+            size="xs"
+            variant={job.status === "pending_review" ? "default" : "ghost"}
+            disabled={!job.task_id}
+            onClick={onOpenWorkbench}
+          >
+            返回视频工作台
+            <Icon name="arrowRight" size={12} className="rtl:-scale-x-100" />
+          </Button>
+        </div>
       </td>
     </tr>
   );
@@ -530,16 +567,6 @@ function StatusBadge({ status }: { status: VideoTrackerJobStatus }) {
     <Badge variant={statusVariant(status)} dot={status === "running"}>
       {STATUS_LABEL[status]}
     </Badge>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div className="flex flex-col items-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
-      <Icon name="sparkles" size={28} />
-      <div className="text-xs text-muted-foreground">暂无视频追踪任务</div>
-      <div className="text-xs">去视频工作台发起追踪，任务与候选审阅状态会出现在这里。</div>
-    </div>
   );
 }
 
