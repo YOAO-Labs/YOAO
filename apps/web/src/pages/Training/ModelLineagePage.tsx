@@ -201,10 +201,12 @@ export function ModelLineagePanel({
   projectId,
   modelId,
   view,
+  buildNodeHref,
 }: {
   projectId: string;
   modelId: string;
   view: "records" | "notes";
+  buildNodeHref?: (node: LineageNode) => string;
 }) {
   const revision = useTrainingSessionRevision();
   const scope = useMemo(
@@ -219,6 +221,36 @@ export function ModelLineagePanel({
       nodeId={modelId}
       scope={scope.key}
       view={view}
+      buildNodeHref={buildNodeHref}
+    />
+  );
+}
+
+export function LineageNodePanel({
+  projectId,
+  kind,
+  nodeId,
+  buildNodeHref,
+}: {
+  projectId: string;
+  kind: NodeKind;
+  nodeId: string;
+  buildNodeHref?: (node: LineageNode) => string;
+}) {
+  const revision = useTrainingSessionRevision();
+  const scope = useMemo(
+    () => ({ key: randomId(), projectId, kind, nodeId, revision }),
+    [projectId, kind, nodeId, revision],
+  );
+  return (
+    <LineageContent
+      key={scope.key}
+      projectId={projectId}
+      kind={kind}
+      nodeId={nodeId}
+      scope={scope.key}
+      view="records"
+      buildNodeHref={buildNodeHref}
     />
   );
 }
@@ -228,12 +260,14 @@ function LineageContent({
   nodeId,
   scope,
   view: contentView = "page",
+  buildNodeHref,
 }: {
   projectId: string;
   kind: NodeKind;
   nodeId: string;
   scope: string;
   view?: "page" | "records" | "notes";
+  buildNodeHref?: (node: LineageNode) => string;
 }) {
   const embedded = contentView !== "page";
   const session = useTrainingViewOwner(projectId, scope);
@@ -363,6 +397,7 @@ function LineageContent({
     },
   });
   const nodeHref = (node: LineageNode) => {
+    if (buildNodeHref) return buildNodeHref(node);
     const next = new URLSearchParams({
       returnTo: back,
       trail: [...trail, identity].slice(-32).join(","),

@@ -14,25 +14,52 @@ import { useTrainingSessionRevision, useTrainingViewOwner } from "./trainingView
 import { trainingListPath } from "./TrainingListControls";
 import { LineageOriginLink } from "./LineageOriginLink";
 
-export function TrainingDatasetPage() {
-  const { id = "", datasetId = "" } = useParams();
+export function TrainingDatasetDetailBody({
+  projectId,
+  datasetId,
+  onDeleted,
+  embedded = false,
+}: {
+  projectId: string;
+  datasetId: string;
+  onDeleted?: () => void;
+  embedded?: boolean;
+}) {
   const revision = useTrainingSessionRevision();
   const userId = useAuthStore((state) => state.user?.id);
   const { key: scope } = useMemo(
-    () => ({ key: randomId(), id, datasetId, revision, userId }),
-    [id, datasetId, revision, userId],
+    () => ({ key: randomId(), projectId, datasetId, revision, userId }),
+    [projectId, datasetId, revision, userId],
   );
-  return <TrainingDatasetContent key={scope} projectId={id} datasetId={datasetId} scope={scope} />;
+  return (
+    <TrainingDatasetContent
+      key={scope}
+      projectId={projectId}
+      datasetId={datasetId}
+      scope={scope}
+      onDeleted={onDeleted}
+      embedded={embedded}
+    />
+  );
+}
+
+export function TrainingDatasetPage() {
+  const { id = "", datasetId = "" } = useParams();
+  return <TrainingDatasetDetailBody projectId={id} datasetId={datasetId} />;
 }
 
 function TrainingDatasetContent({
   projectId,
   datasetId,
   scope,
+  onDeleted,
+  embedded = false,
 }: {
   projectId: string;
   datasetId: string;
   scope: string;
+  onDeleted?: () => void;
+  embedded?: boolean;
 }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -85,7 +112,8 @@ function TrainingDatasetContent({
         const returnParams = new URLSearchParams(params);
         if (version.task === "segment" || (version.task && params.has("data_task")))
           returnParams.set("data_task", version.task);
-        navigate(trainingListPath(projectId, "data", returnParams));
+        if (onDeleted) onDeleted();
+        else navigate(trainingListPath(projectId, "data", returnParams));
       }
     },
     onSuccess: () => {
@@ -98,21 +126,33 @@ function TrainingDatasetContent({
       if (session.owns()) setError(reason.message);
     },
   });
-  return (
-    <Page>
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-heading font-semibold">训练数据详情</h1>
-        <div className="flex flex-wrap items-center gap-3">
-          <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
-          {detail.data && (
+  const body = (
+    <>
+      {embedded ? (
+        detail.data && (
+          <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
             <ProjectTrainingDataActions
               version={detail.data}
               pending={action.isPending}
               onAction={(kind) => action.mutate(kind)}
             />
-          )}
-        </div>
-      </header>
+          </div>
+        )
+      ) : (
+        <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-heading font-semibold">训练数据详情</h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
+            {detail.data && (
+              <ProjectTrainingDataActions
+                version={detail.data}
+                pending={action.isPending}
+                onAction={(kind) => action.mutate(kind)}
+              />
+            )}
+          </div>
+        </header>
+      )}
       {detail.isLoading && <TrainingLoading label="正在加载所选数据版本…" />}
       {(error || detail.error) && (
         <TrainingError
@@ -124,6 +164,8 @@ function TrainingDatasetContent({
         />
       )}
       {detail.data && <TrainingDatasetInsights projectId={projectId} version={detail.data} />}
-    </Page>
+    </>
   );
+
+  return embedded ? body : <Page>{body}</Page>;
 }

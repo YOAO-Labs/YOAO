@@ -741,14 +741,6 @@ export function App() {
             }
           />
           <Route
-            path="/projects/:id/learning/active-learning/new"
-            element={
-              <RequireProjectAccess capability="project.manage">
-                <ActiveLearningCreatePage />
-              </RequireProjectAccess>
-            }
-          />
-          <Route
             path="/projects/:id/learning/active-learning/:roundId"
             element={
               <RequireProjectAccess capability="project.manage">
@@ -763,15 +755,9 @@ export function App() {
                 <ActiveLearningPage />
               </RequireProjectAccess>
             }
-          />
-          <Route
-            path="/projects/:id/learning/evaluations/new"
-            element={
-              <RequireProjectAccess capability="project.manage">
-                <SampleEvaluationCreatePage />
-              </RequireProjectAccess>
-            }
-          />
+          >
+            <Route path="new" element={<ActiveLearningCreatePage />} />
+          </Route>
           <Route
             path="/projects/:id/learning/evaluations/:evaluationId"
             element={
@@ -787,7 +773,9 @@ export function App() {
                 <SampleEvaluationPage />
               </RequireProjectAccess>
             }
-          />
+          >
+            <Route path="new" element={<SampleEvaluationCreatePage />} />
+          </Route>
           <Route
             path="/projects/:id/learning/compare"
             element={

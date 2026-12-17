@@ -1,14 +1,25 @@
-import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Page } from "@/components/layout/Page";
 import { useProject } from "@/hooks/useProjects";
+import {
+  clearLearningDrawerParams,
+  LearningDetailDrawer,
+  learningDrawerUrl,
+  parseLearningDrawer,
+} from "../Training/LearningDetailDrawer";
 import { TrainingError } from "../Training/TrainingFeedback";
 import { trainingRecordPath } from "../Training/TrainingListControls";
 import { ProjectModelsPanel } from "./ProjectModelsPanel";
 
 export function ProjectLearningModelsPage() {
   const { id = "" } = useParams();
-  const [params] = useSearchParams();
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
   const project = useProject(id);
+  const drawerTarget = parseLearningDrawer(params.get("drawer"));
+  const closeDrawer = () => {
+    setParams((prev) => clearLearningDrawerParams(prev), { replace: true });
+  };
 
   const selectedModel = params.get("model");
   if (selectedModel) {
@@ -36,6 +47,9 @@ export function ProjectLearningModelsPage() {
           <ProjectModelsPanel
             projectId={id}
             classes={[]}
+            modelHref={(modelId, search) =>
+              learningDrawerUrl(location.pathname, search, { kind: "model", id: modelId })
+            }
             taskClasses={{
               ...(detectionEnabled
                 ? {
@@ -55,6 +69,7 @@ export function ProjectLearningModelsPage() {
           />
         )
       )}
+      <LearningDetailDrawer projectId={id} target={drawerTarget} onClose={closeDrawer} />
     </Page>
   );
 }
