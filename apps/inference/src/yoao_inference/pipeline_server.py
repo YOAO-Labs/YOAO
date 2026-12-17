@@ -134,6 +134,7 @@ _GPU_PATHS = frozenset(
         gpu_contract.GPU_ADMIN_ROLLOUT_PATH,
         gpu_contract.GPU_ADMIN_OBSERVE_PATH,
         gpu_contract.GPU_ADMIN_REPAIR_PATH,
+        gpu_contract.GPU_ADMIN_RESET_LEDGER_PATH,
         gpu_contract.GPU_ADMIN_PROBE_PATH,
         gpu_contract.GPU_ADMIN_COLLECT_PATH,
         gpu_contract.GPU_ADMIN_DIAGNOSTICS_PATH,
@@ -736,6 +737,11 @@ class PipelineHttpServer:
                 )
                 reply = await self.gpu_manager.observe_resource(
                     request.resource_id, allocatable_mb=request.allocatable_mb
+                )
+            elif path == gpu_contract.GPU_ADMIN_RESET_LEDGER_PATH:
+                request = gpu_contract.GPULedgerResetRequest.model_validate_json(body)
+                reply = await self.gpu_manager.reset_resource_ledger(
+                    request.resource_id
                 )
             elif path == gpu_contract.GPU_ADMIN_REPAIR_PATH:
                 request = gpu_contract.GPUResourceRepairRequest.model_validate_json(

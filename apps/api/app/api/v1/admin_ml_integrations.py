@@ -2512,13 +2512,13 @@ async def get_inference_readiness(
             or ""
         )
         can_reset_ledger = bool(
-            gpu_id
+            gpu_item
             and (
-                gpu_reason == "stored_backend_domain_exceeds_closed_domain"
+                gpu_item.runtime.status == "corrupt"
                 or (
-                    gpu_item is not None
-                    and gpu_item.runtime is not None
-                    and gpu_item.runtime.status in {"config_mismatch", "ledger_corrupt"}
+                    gpu_item.runtime.status == "not_ready"
+                    and "stored_backend_domain_exceeds_closed_domain"
+                    in (gpu_item.runtime.reason, gpu_item.rollout.blocked_reason)
                 )
             )
         )
@@ -2538,7 +2538,7 @@ async def get_inference_readiness(
                     key="gpu_admission",
                     label="显存自动调度与准入",
                     status="action_required",
-                    message="所在显卡的调度账本残留已删除旧实例记录，导致自动调度无法收敛。",
+                    message="显卡调度账本已损坏或仍含已删除实例的记录，自动调度无法恢复。",
                     remediation="点击「重置并同步显卡账本」清理旧账本并自动重新收敛。",
                     action="reset_gpu_ledger",
                 )
@@ -2673,9 +2673,6 @@ async def reset_gpu_arbiter_resource_ledger(
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> GPUArbiterLedgerResetResponse:
     """Clear stale Redis GPU Arbiter ledger keys for a configured GPU and re-trigger repair."""
-    import redis as sync_redis
-    from yoao_inference.gpu.ledger.keys import gpu_arbiter_keys
-
     resource_id = body.gpu_resource_id.strip()
     if resource_id not in settings.gpu_arbiter_resources:
         raise HTTPException(
@@ -2683,13 +2680,11 @@ async def reset_gpu_arbiter_resource_ledger(
             detail=f"未找到已配置的 GPU 资源：{resource_id}",
         )
 
-    keys_spec = gpu_arbiter_keys(resource_id)
-    pattern = f"{keys_spec.namespace}:{{{keys_spec.resource_tag}}}:*"
-    deleted = 0
-    with sync_redis.from_url(settings.redis_url) as rds:
-        matched = list(rds.scan_iter(match=pattern, count=200))
-        if matched:
-            deleted = int(rds.delete(*matched))
+    try:
+        reset = await gpu_authority_client().reset_resource_ledger(resource_id)
+    except GPUArbiterDispatchError as exc:
+        raise _gpu_dispatch_http_error(exc) from exc
+    deleted = reset.deleted_keys
 
     repair_dispatched = False
     try:
