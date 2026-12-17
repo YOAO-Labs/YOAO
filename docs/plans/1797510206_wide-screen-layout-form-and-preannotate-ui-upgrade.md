@@ -1,8 +1,8 @@
 # 宽屏页面布局、共享表单与执行预标实时试跑全量升级计划
 
-> Status: draft (awaiting operator go). 全部代码核验基于当前分支 `ui/ui-upgrade` 最新提交 `cef75c9b4`（相对 `dev` 基线 `2a53ad4` 领先 40 个提交）。
+> Status: completed (PR-1 through PR-7 landed on `ui/ui-upgrade`; PR-8 deferred by maintainer decision).
 > Release milestone: Not yet determined
-> Scope note: 本文档为规划产物，尚未改动业务代码。全量工作拆分为 7 个可独立验收的核心 PR（PR-1 至 PR-7），外加 1 个可选的独立非 UI 运维清理 PR（PR-8）。执行前需由维护者确认文末的 3 项产品与边界决策。
+> Scope note: 维护者已确认按建议推进 PR-1 至 PR-7、保留 `TopBar.tsx`、视频实时试跑按逐帧默认首帧 / 整段追踪提供快速首帧与显式整段双入口，并将非 UI 的 PR-8 延后处理。
 
 ## 目标与变更总览
 
@@ -389,17 +389,35 @@ const PAGE_WIDTHS = {
 ## 当前状态（Status）
 
 - [x] 完成 `cef75c9b4` 源码基线复核与旧报告差异核对
-- [ ] 维护者确认上述 3 项决策并下达执行指令
-- [ ] PR-1 `ui-infra-width-and-forms` 完成实现、验证与人工审阅
-- [ ] PR-2 `api-predict-test-transient-config` 完成实现、验证与契约校验
-- [ ] PR-3 `ai-preannotate-live-preview-workbench` 完成实现、验证与人工审阅
-- [ ] PR-4 `settings-user-form-layout` 完成实现、验证与人工审阅
-- [ ] PR-5 `project-settings-form-width-and-savebar` 完成实现、验证与人工审阅
-- [ ] PR-6 `data-manager-and-export-modals-compact` 完成实现、验证与人工审阅
-- [ ] PR-7 `learning-create-modals-and-detail-drawers` 完成实现、验证与人工审阅
-- [ ] PR-8（可选）`infra-compose-overlay-consolidation`（待确认是否排期）
-- [ ] 完成 `YOAO-Labs/YOAO-Docs` 与 `CHANGELOG.md` 同步并补齐 `## Outcome`
+- [x] 维护者确认 3 项决策（保留 `TopBar.tsx`、视频试跑双策略、延后 PR-8）并授权推进
+- [x] PR-1 `ui-infra-width-and-forms` 完成实现、单测、lint 与 typecheck（`cc2b4e708`）
+- [x] PR-2 `api-predict-test-transient-config` 完成实现、pytest、SDK 测试与 OpenAPI 快照更新（`ffbde51a1`）
+- [x] PR-3 `ai-preannotate-live-preview-workbench` 完成实现、136 项单测与实时浏览器视觉核验（`7251de619`）
+- [x] PR-4 `settings-user-form-layout` 完成实现、单测与实时浏览器宽/窄屏核验（`61984ca54`）
+- [x] PR-5 `project-settings-form-width-and-savebar` 完成实现、单测与实时浏览器脏态吸底/卡片核验（`c1acb9d9f`）
+- [x] PR-6 `data-manager-and-export-modals-compact` 完成弹窗拆分、单测与实时浏览器弹窗核验（`8af7ffdb1`）
+- [x] PR-7 `learning-create-modals-and-detail-drawers` 完成模态与右侧抽屉、单测及 Design Gate 视觉修正（`13f579e92`）
+- [ ] PR-8（可选）`infra-compose-overlay-consolidation`（按维护者指示延后至独立运维排期）
+- [x] 完成本仓库 `CHANGELOG.md` 与 `## Outcome` 补全；`YOAO-Labs/YOAO-Docs` 跨仓文档清单已列于 `Remaining work`
 
 ## Outcome
 
-> 待全部获批 PR 落地后按 `docs/plans/README.md` 模板补全（记录已合入提交、发布里程碑、用户与开发文档路径、ADR 及 `CHANGELOG.md` 条目）。
+- Landed commits:
+  - Plan: `258ba808a`
+  - PR-1 (`ui-infra-width-and-forms`): `cc2b4e708`
+  - PR-2 (`api-predict-test-transient-config`): `ffbde51a1`
+  - PR-3 (`ai-preannotate-live-preview-workbench`): `7251de619`
+  - PR-4 (`settings-user-form-layout`): `61984ca54`
+  - PR-5 (`project-settings-form-width-and-savebar`): `c1acb9d9f`
+  - PR-6 (`data-manager-and-export-modals-compact`): `8af7ffdb1`
+  - PR-7 (`learning-create-modals-and-detail-drawers`): `13f579e92`
+- Release milestone: Not yet determined
+- User documentation (follow-up in separate `YOAO-Labs/YOAO-Docs` repo): `YOAO-Labs/YOAO-Docs:user-guide/`（执行预标单张试跑、项目设置表单与视频采样卡片、在线学习弹窗与抽屉）及 `YOAO-Labs/YOAO-Docs:api/`（`predict-test` 临时配置请求体与响应字段）
+- Developer documentation (follow-up in separate `YOAO-Labs/YOAO-Docs` repo): `YOAO-Labs/YOAO-Docs:dev/reference/design-system.md`（`<Page width="form">` 1040px 档位与 `SchemaForm`/`VariantSelector` 共享表单规范）
+- ADR: 无新增 ADR（保留 `TopBar.tsx` 与既有壳层边界）
+- CHANGELOG: 已写入顶部 `Unreleased` 的 `Added` 与 `Changed` 条目（[CHANGELOG.md](../../CHANGELOG.md)）
+- Remaining work:
+  - 独立仓库 `YOAO-Labs/YOAO-Docs` 同步上述用户/API/设计系统文档页；
+  - 独立运维轨道 PR-8（根目录 `docker-compose.*.yml` 收拢）待另行排期；
+  - 本分支预存的 3 条无关路由（`inference-readiness`、`backfill-media`、`reset-ledger`）在 `packages/python-sdk/api-coverage.toml` 中的目录漂移与隔离 worktree PostgreSQL 口令配置未在本轮范围修复，待对应所属任务处理；
+  - 带有已绑定实时推理后端的完整端到端 `predict-test` 真实推理耗时探针待接入就绪模型服务后补测。
