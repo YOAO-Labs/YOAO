@@ -41,7 +41,11 @@ import { useBatchEventsSocket } from "@/hooks/useBatchEventsSocket";
 import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { TaskResponse, AnnotationResponse } from "@/types";
-import { CAMERA_2D_VECTOR_TOOL_UNIT_IDS, type ToolUnitId } from "@/constants/toolUnits";
+import {
+  CAMERA_2D_VECTOR_TOOL_UNIT_IDS,
+  THREE_D_TOOL_UNIT_IDS,
+  type ToolUnitId,
+} from "@/constants/toolUnits";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import {
   resolveWorkbenchReturnTo,
@@ -173,6 +177,7 @@ import {
 } from "./shell/buildWorkbenchDialogProps";
 import { buildWorkbenchLayoutProps } from "./shell/buildWorkbenchLayoutProps";
 import { useWorkbenchAiExecution, useWorkbenchAiRouting } from "./shell/useWorkbenchAiRouting";
+import { useWorkbenchClassCreation } from "./shell/useWorkbenchClassCreation";
 import { useWorkbenchDiscussionAndPet } from "./shell/useWorkbenchDiscussionAndPet";
 import {
   useWorkbenchAnnotationAttributes,
@@ -444,11 +449,23 @@ export function useWorkbenchShellModel({
     [currentProject?.tool_bindings],
   );
   const camera2DOverrideUnit: ToolUnitId | undefined = isCamera2DActive
-    ? s.tool === "select"
+    ? s.tool === "select" || s.tool === "hand" || s.tool === "canvas"
       ? firstEnabledCamera2DUnit
       : toolUnitForTool(s.tool)
     : undefined;
-  const threeDToolUnit = s.threeDTool === "point-mask" ? "point_mask_3d" : "lidar_box_3d";
+  const firstEnabledThreeDUnit = useMemo<ToolUnitId>(
+    () =>
+      THREE_D_TOOL_UNIT_IDS.find((unitId) =>
+        Boolean(currentProject?.tool_bindings?.[unitId]?.enabled),
+      ) ?? "lidar_box_3d",
+    [currentProject?.tool_bindings],
+  );
+  const threeDToolUnit: ToolUnitId =
+    s.threeDTool === "point-mask"
+      ? "point_mask_3d"
+      : s.threeDTool === "box"
+        ? "lidar_box_3d"
+        : firstEnabledThreeDUnit;
   const videoOverrideUnit =
     currentProject?.type_key === "video-track"
       ? (videoToolUnit(s.videoTool) ?? undefined)
@@ -2244,6 +2261,33 @@ export function useWorkbenchShellModel({
   const { topbarActions } = modeState;
   const isLocked = modeState.isLocked || sceneWriteBlocked || !!contentBlockedReason;
   const canEditChapters = !isLocked && isOwner;
+  const classPickable =
+    (stageKind === "3d" && !isLocked) ||
+    (Boolean(selectionAndContinuous.continuousCreation) &&
+      selectionAndContinuous.continuousCreationAllowed);
+  const handleBeforeOpenClassCreation = useCallback(() => {
+    videoControlsRef.current?.pausePlayback({ snapToGrid: false });
+  }, [videoControlsRef]);
+  const refetchProjectForClassCreation = useCallback(() => projectQuery.refetch(), [projectQuery]);
+  const classCreation = useWorkbenchClassCreation({
+    routeId,
+    projectId,
+    currentProject,
+    isOwner,
+    stageKind,
+    multimodalSurface: stageKind === "3d" ? multimodalSurface : undefined,
+    tool: s.tool,
+    videoTool: s.videoTool,
+    threeDTool: s.threeDTool,
+    activeClass: s.activeClass,
+    classPickable,
+    continuousCreation: selectionAndContinuous.continuousCreation,
+    hasManualDraft: imageActions.hasManualDraft,
+    setActiveClass: s.setActiveClass,
+    setContinuousCreation: s.setContinuousCreation,
+    refetchProject: refetchProjectForClassCreation,
+    onBeforeOpen: handleBeforeOpenClassCreation,
+  });
   const videoTimelineChapterControls = useMemo<VideoTimelineChapterControls | undefined>(() => {
     if (!isVideoTask) return undefined;
     const rangeSelectPurpose = resolveVideoTimelineRangePurpose(
@@ -2885,6 +2929,7 @@ export function useWorkbenchShellModel({
     discussionAndPet,
     workspaceUi,
     selectionAndContinuous,
+    classCreation,
     dialogProps,
     imageActions,
     videoActions,

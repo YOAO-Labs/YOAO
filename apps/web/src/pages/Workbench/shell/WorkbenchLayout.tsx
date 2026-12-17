@@ -12,6 +12,7 @@ import {
 } from "react";
 import { ConflictModal } from "@/components/workbench/ConflictModal";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { ClassEditModal, type ClassEditModalProps } from "@/pages/Projects/sections/ClassEditor";
 import type { VideoStageControls } from "../stage/videoStageControls";
 import type { VideoChapterSidebar as VideoChapterSidebarComponent } from "../stage/VideoChapterSidebar";
 import type { VideoTrackerPropagateDialog as VideoTrackerPropagateDialogComponent } from "../stage/VideoTrackerPropagateDialog";
@@ -96,6 +97,7 @@ interface WorkbenchLayoutProps {
   workbenchSettings: ComponentProps<typeof WorkbenchSettingsDialog>;
   conflict: ComponentProps<typeof ConflictModal>;
   deleteConfirm?: ComponentProps<typeof DeleteConfirmModal>;
+  classCreateModal?: Omit<ClassEditModalProps, "backdropBlur">;
   guidePanel?: ComponentProps<typeof GuidePanel>;
   discussionPanel: ComponentProps<typeof DiscussionPanelComponent>;
   historyPanel: ComponentProps<typeof HistoryPanelComponent>;
@@ -146,6 +148,7 @@ export function WorkbenchLayout({
   workbenchSettings,
   conflict,
   deleteConfirm,
+  classCreateModal,
   guidePanel,
   discussionPanel,
   historyPanel,
@@ -334,6 +337,9 @@ export function WorkbenchLayout({
       <OfflineQueueDrawer {...offlineQueue} />
       <ConflictModal {...conflict} />
       {deleteConfirm && <DeleteConfirmModal {...deleteConfirm} />}
+      {classCreateModal && (
+        <ClassEditModal {...classCreateModal} backdropBlur={dialogBackdropBlur} />
+      )}
     </div>
   );
 }

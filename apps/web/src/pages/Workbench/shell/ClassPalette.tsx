@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ClassesConfig } from "@/api/projects";
+import { Icon } from "@/components/ui/Icon";
 import { classColor } from "../stage/colors";
 
 const RECENT_BUTTON_CLASS =
@@ -19,6 +20,8 @@ interface ClassPaletteProps {
   highlightIndex?: number;
   dense?: boolean;
   readOnly?: boolean;
+  isOwner?: boolean;
+  onCreateClass?: (triggerEl?: HTMLButtonElement | null) => void;
   onFilteredChange?: (filtered: string[], query: string) => void;
 }
 
@@ -43,6 +46,8 @@ export function ClassPalette({
   highlightIndex,
   dense = false,
   readOnly = false,
+  isOwner = false,
+  onCreateClass,
   onFilteredChange,
 }: ClassPaletteProps) {
   const handlePick = (c: string) => {
@@ -145,7 +150,23 @@ export function ClassPalette({
             </div>
           );
         })}
-        {filtered.length === 0 && (
+        {classes.length === 0 && (
+          <div className="flex flex-col items-center gap-2 px-1 py-2 text-center">
+            <div className="text-sm text-muted-foreground">当前工具尚未配置类别</div>
+            {isOwner && onCreateClass && (
+              <button
+                type="button"
+                data-testid="class-palette-empty-create-btn"
+                onClick={(e) => onCreateClass(e.currentTarget)}
+                className="inline-flex h-(--sc-ctrl-h-xs) cursor-pointer appearance-none items-center gap-(--sc-ctrl-gap-xs) rounded-sm border border-border bg-background px-(--sc-ctrl-px-xs-icon) text-xs leading-none font-medium text-foreground transition-colors hover:border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              >
+                <Icon name="plus" size={12} />
+                新增类别
+              </button>
+            )}
+          </div>
+        )}
+        {classes.length > 0 && filtered.length === 0 && (
           <div className="px-1 py-2 text-center text-sm text-muted-foreground">没有匹配的类别</div>
         )}
       </div>

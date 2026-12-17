@@ -26,7 +26,13 @@ export function useToolBindings(
     if (hasOwnClasses || overrideUnit) {
       return view;
     }
-    for (const fallbackUnit of ["bbox", "region"] as const) {
+    for (const fallbackUnit of [
+      "bbox",
+      "region",
+      "rotated_bbox",
+      "polyline",
+      "keypoint",
+    ] as const) {
       if (fallbackUnit === toolUnitId) continue;
       const fb = _materialize(tb, fallbackUnit);
       if (fb.classes.length > 0) {
