@@ -619,7 +619,9 @@ function useBackendPreannotateConfig({
     isVideoTracking &&
     allDeclaredModels.length > 0 &&
     selectableModels.length === 0
-      ? "当前模型服务未声明视频追踪模型（tracker）；可切换至「逐帧检测」模式或更换支持追踪的模型服务。"
+      ? allDeclaredModels.some((m) => m.task === "tracker")
+        ? "当前模型服务声明的视频追踪模型仅支持视频工作台内的「AI 追踪」（交互分窗模式，batchable=false），不支持整段视频批量预标；可切换至「逐帧检测」模式，或更换支持批量追踪的模型服务（如 YOLO）。"
+        : "当前模型服务未声明视频追踪模型（tracker）；可切换至「逐帧检测」模式或更换支持追踪的模型服务。"
       : null;
 
   const enabledToolUnits = useMemo<Set<string> | null>(() => {
@@ -737,7 +739,8 @@ function useBackendPreannotateConfig({
     sourceBatchableWarning,
     classifyOnlyWarning,
     noTrackerWarning,
-    activeCapabilityModel: sourceModel ?? primaryModel,
+    activeCapabilityModel:
+      classifyOnlyWarning || noTrackerWarning ? undefined : (sourceModel ?? primaryModel),
     enabledToolUnits,
     toolBindings: project?.tool_bindings,
     fillProjectAttributeField,

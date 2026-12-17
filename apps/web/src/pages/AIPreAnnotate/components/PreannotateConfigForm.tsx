@@ -41,6 +41,7 @@ interface Props {
   hideModelTaskSelector?: boolean;
   hideClassWhitelist?: boolean;
   hidePrompt?: boolean;
+  hideSourceWarnings?: boolean;
   stageParameters?: ReturnType<typeof useCropRecognitionConfig>;
 }
 
@@ -54,6 +55,7 @@ export function PreannotateConfigForm({
   hideModelTaskSelector = false,
   hideClassWhitelist = false,
   hidePrompt = false,
+  hideSourceWarnings = false,
   stageParameters,
 }: Props) {
   const promptId = useId();
@@ -61,6 +63,10 @@ export function PreannotateConfigForm({
   const parameters = stageParameters ?? cfg;
   const docMode = !!stageParameters || cfg.isDocMode;
   const geometric = !stageParameters && cfg.isGeometricBackend;
+  const hasIncompatibleSource =
+    !stageParameters &&
+    !cfg.selectedCatalogId &&
+    Boolean(cfg.noTrackerWarning || cfg.classifyOnlyWarning);
   const taskModels = cfg.selectableModels;
   const taskModel =
     cfg.selectableModels?.find((m) => m.id === cfg.selectedModelId) ?? cfg.selectableModels?.[0];
@@ -69,7 +75,7 @@ export function PreannotateConfigForm({
     m.display_name || GEOMETRIC_TASK_LABELS[m.task ?? ""] || m.task || m.id;
 
   const capabilityWarnings = useCapabilityValidation({
-    activeModel: stageParameters ? undefined : cfg.activeCapabilityModel,
+    activeModel: stageParameters || hasIncompatibleSource ? undefined : cfg.activeCapabilityModel,
     enabledToolUnits: cfg.enabledToolUnits ?? null,
     toolBindings: cfg.toolBindings,
   });
@@ -153,7 +159,9 @@ export function PreannotateConfigForm({
         </div>
       ) : (
         <>
-          {hideModelTaskSelector || cfg.selectedCatalogId ? null : taskModels.length > 1 ? (
+          {hideModelTaskSelector ||
+          cfg.selectedCatalogId ||
+          hasIncompatibleSource ? null : taskModels.length > 1 ? (
             <label className={styles.field}>
               <span className={styles.fieldLabel}>模型任务</span>
               <select
@@ -175,222 +183,230 @@ export function PreannotateConfigForm({
             </div>
           ) : null}
 
-          {!stageParameters && cfg.sourceBatchableWarning && (
+          {!stageParameters && !hideSourceWarnings && cfg.sourceBatchableWarning && (
             <div className={styles.stageWarn} role="status">
               <Icon name="warning" size={12} />
               <span>{cfg.sourceBatchableWarning}，运行将被端点拒绝。</span>
             </div>
           )}
 
-          {!stageParameters && cfg.classifyOnlyWarning && (
+          {!stageParameters && !hideSourceWarnings && cfg.classifyOnlyWarning && (
             <div className={styles.stageWarn} role="status">
               <Icon name="warning" size={12} />
               <span>{cfg.classifyOnlyWarning}</span>
             </div>
           )}
 
-          {!stageParameters && cfg.noTrackerWarning && (
+          {!stageParameters && !hideSourceWarnings && cfg.noTrackerWarning && (
             <div className={styles.stageWarn} role="status">
               <Icon name="warning" size={12} />
               <span>{cfg.noTrackerWarning}</span>
             </div>
           )}
 
-          {!stageParameters &&
-            capabilityWarnings.map((w) => (
-              <div key={w.key} className={styles.stageWarn} role="status">
-                <Icon name="warning" size={12} />
-                <span className="flex-1">{w.message}</span>
-                {w.fillable && cfg.fillProjectAttributeField && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={cfg.fillingAttribute}
-                    onClick={() => cfg.fillProjectAttributeField(w.fillable!)}
-                  >
-                    一键补全
-                  </Button>
-                )}
-              </div>
-            ))}
-
-          {geometric && !hideClassWhitelist && (
+          {!hasIncompatibleSource && (
             <>
-              <ClassWhitelistRow
-                classes={cfg.geometricModel?.classes}
-                selected={cfg.selectedClassIdx}
-                onChange={cfg.setSelectedClassIdx}
-                onWarm={cfg.selectedCatalogId ? undefined : () => cfg.warmMut.mutate()}
-                warming={cfg.warmMut.isPending}
-              />
-              {classOverlap && (
-                <p
-                  className={
-                    classOverlap.matched === 0
-                      ? "text-xs text-status-caution tabular-nums"
-                      : "text-xs text-muted-foreground tabular-nums"
-                  }
-                >
-                  模型候选 {classOverlap.total} 类，其中 {classOverlap.matched} 类与当前项目（共{" "}
-                  {classOverlap.projectTotal} 类）同名匹配
-                  {classOverlap.matched === 0 ? "；未匹配类别在入库时可能需在工作台改类。" : "。"}
-                </p>
-              )}
-            </>
-          )}
-
-          {docMode && !stageParameters && (
-            <div className={cx(styles.field, styles.docHint)}>
-              <Icon name="info" size={12} />
-              <span>
-                {cfg.taskType === "ocr" ? "OCR 文字识别" : "文档版面"}
-                ：识别文本将写入 annotation 属性；若项目未配置 text 属性，文本不会入库。
-              </span>
-            </div>
-          )}
-
-          {!docMode && !geometric && !hidePrompt && (
-            <label className={styles.field} htmlFor={promptId}>
-              <span id={`${promptId}-label`} className={styles.fieldLabel}>
-                提示词
-              </span>
-              {cfg.aliases.length > 0 && (
-                <ScrollArea className={styles.aliasList}>
-                  {cfg.aliases.map((a) => {
-                    const isActive = cfg.promptTokenSet.has(a.alias.toLowerCase());
-                    return (
-                      <button
-                        key={a.name}
+              {!stageParameters &&
+                capabilityWarnings.map((w) => (
+                  <div key={w.key} className={styles.stageWarn} role="status">
+                    <Icon name="warning" size={12} />
+                    <span className="flex-1">{w.message}</span>
+                    {w.fillable && cfg.fillProjectAttributeField && (
+                      <Button
                         type="button"
-                        onClick={() => cfg.toggleAlias(a.alias)}
-                        className={cx(styles.aliasChip, isActive && styles.aliasChipActive)}
-                        title={`${isActive ? "移除" : "添加"} 类别「${a.name}」的别名${a.count > 0 ? ` · 历史 ${a.count} 次` : ""}`}
+                        size="xs"
+                        variant="ghost"
+                        disabled={cfg.fillingAttribute}
+                        onClick={() => cfg.fillProjectAttributeField(w.fillable!)}
                       >
-                        <span>
-                          {isActive ? "✓ " : ""}
-                          {a.alias}
-                        </span>
-                        <span className={styles.aliasName}>({a.name})</span>
-                        {a.count > 0 && <span className={styles.aliasCount}>×{a.count}</span>}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() => cfg.setPrompt(cfg.aliases.map((x) => x.alias).join(", "))}
-                    className={styles.refillButton}
-                    title="按频率重新填入所有别名"
-                  >
-                    重填
-                  </button>
-                </ScrollArea>
-              )}
-              <textarea
-                id={promptId}
-                aria-labelledby={`${promptId}-label`}
-                aria-describedby={`${promptId}-hint`}
-                rows={2}
-                value={cfg.prompt}
-                onChange={(e) => cfg.setPrompt(e.target.value)}
-                placeholder="例：car, person, traffic light"
-                className={styles.promptInput}
-              />
-              <span id={`${promptId}-hint`} className={styles.mutedText}>
-                同一段文本应用到所有选中批次，以逗号分隔。
-              </span>
-            </label>
-          )}
-
-          <div
-            className={styles.field}
-            role="group"
-            aria-label="推理参数"
-            aria-describedby={paramsHintId}
-          >
-            <span className={styles.fieldLabel}>推理参数</span>
-            {!cfg.selectedCatalogId && !docMode && cfg.setupQ.isLoading ? (
-              <div className={styles.mutedText}>加载参数…</div>
-            ) : !cfg.selectedCatalogId && !docMode && cfg.setupQ.isError ? (
-              <div className={styles.mutedText}>无法获取模型服务参数，运行时使用项目级阈值。</div>
-            ) : docMode && !parameters.hasAnyParams && !parameters.variantGroups?.length ? (
-              <div className={styles.mutedText}>该任务无可调参数。</div>
-            ) : (
-              <div className={styles.backendParamsStack}>
-                <VariantSelector
-                  schema={parameters.paramsSchema}
-                  supportedVariants={parameters.variantGroups}
-                  variantCombinations={parameters.variantCombinations}
-                  defaults={parameters.variantDefaults}
-                  value={parameters.paramsValue}
-                  onChange={parameters.onVariantOrParamsChange}
-                />
-                {(parameters.hasNonVariantParams ||
-                  (!parameters.hasAnyParams && !parameters.variantGroups?.length)) && (
-                  <SchemaForm
-                    schema={parameters.paramsSchema}
-                    value={parameters.paramsValue}
-                    onChange={parameters.onParamsChange}
-                  />
-                )}
-              </div>
-            )}
-            <span id={paramsHintId} className={styles.mutedText}>
-              {stageParameters
-                ? "仅用于当前识别阶段。"
-                : (fallbackThresholdText ?? "按模型服务保存，覆盖项目默认值。")}
-            </span>
-          </div>
-
-          <PresetRow
-            presets={parameters.presets}
-            onApply={(p) => parameters.applyPreset(p.values)}
-            onSave={(name) => parameters.savePreset(name, parameters.paramsValue)}
-            onRemove={parameters.removePreset}
-          />
-
-          {!stageParameters &&
-            (cfg.isTextPath
-              ? cfg.textOutputOptions.length > 1 && (
-                  <div className={styles.field}>
-                    <span className={styles.fieldLabel}>输出形态</span>
-                    <SegmentedControl
-                      aria-label="输出形态"
-                      value={cfg.outputMode}
-                      onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
-                    >
-                      {cfg.textOutputOptions.map((mode) => (
-                        <SegmentedControlItem
-                          key={mode}
-                          value={mode}
-                          className="h-(--sc-ctrl-h-sm)"
-                        >
-                          {OUTPUT_MODE_LABELS[mode]}
-                        </SegmentedControlItem>
-                      ))}
-                    </SegmentedControl>
-                  </div>
-                )
-              : cfg.panelShape.showOutputMode && (
-                  <div className={styles.field}>
-                    <span className={styles.fieldLabel}>输出形态</span>
-                    <SegmentedControl
-                      aria-label="输出形态"
-                      value={cfg.outputMode}
-                      onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
-                    >
-                      {ALL_OUTPUT_MODES.map((mode) => (
-                        <SegmentedControlItem
-                          key={mode}
-                          value={mode}
-                          className="h-(--sc-ctrl-h-sm)"
-                        >
-                          {OUTPUT_MODE_LABELS[mode]}
-                        </SegmentedControlItem>
-                      ))}
-                    </SegmentedControl>
+                        一键补全
+                      </Button>
+                    )}
                   </div>
                 ))}
+
+              {geometric && !hideClassWhitelist && (
+                <>
+                  <ClassWhitelistRow
+                    classes={cfg.geometricModel?.classes}
+                    selected={cfg.selectedClassIdx}
+                    onChange={cfg.setSelectedClassIdx}
+                    onWarm={cfg.selectedCatalogId ? undefined : () => cfg.warmMut.mutate()}
+                    warming={cfg.warmMut.isPending}
+                  />
+                  {classOverlap && (
+                    <p
+                      className={
+                        classOverlap.matched === 0
+                          ? "text-xs text-status-caution tabular-nums"
+                          : "text-xs text-muted-foreground tabular-nums"
+                      }
+                    >
+                      模型候选 {classOverlap.total} 类，其中 {classOverlap.matched} 类与当前项目（共{" "}
+                      {classOverlap.projectTotal} 类）同名匹配
+                      {classOverlap.matched === 0
+                        ? "；未匹配类别在入库时可能需在工作台改类。"
+                        : "。"}
+                    </p>
+                  )}
+                </>
+              )}
+
+              {docMode && !stageParameters && (
+                <div className={cx(styles.field, styles.docHint)}>
+                  <Icon name="info" size={12} />
+                  <span>
+                    {cfg.taskType === "ocr" ? "OCR 文字识别" : "文档版面"}
+                    ：识别文本将写入 annotation 属性；若项目未配置 text 属性，文本不会入库。
+                  </span>
+                </div>
+              )}
+
+              {!docMode && !geometric && !hidePrompt && (
+                <label className={styles.field} htmlFor={promptId}>
+                  <span id={`${promptId}-label`} className={styles.fieldLabel}>
+                    提示词
+                  </span>
+                  {cfg.aliases.length > 0 && (
+                    <ScrollArea className={styles.aliasList}>
+                      {cfg.aliases.map((a) => {
+                        const isActive = cfg.promptTokenSet.has(a.alias.toLowerCase());
+                        return (
+                          <button
+                            key={a.name}
+                            type="button"
+                            onClick={() => cfg.toggleAlias(a.alias)}
+                            className={cx(styles.aliasChip, isActive && styles.aliasChipActive)}
+                            title={`${isActive ? "移除" : "添加"} 类别「${a.name}」的别名${a.count > 0 ? ` · 历史 ${a.count} 次` : ""}`}
+                          >
+                            <span>
+                              {isActive ? "✓ " : ""}
+                              {a.alias}
+                            </span>
+                            <span className={styles.aliasName}>({a.name})</span>
+                            {a.count > 0 && <span className={styles.aliasCount}>×{a.count}</span>}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => cfg.setPrompt(cfg.aliases.map((x) => x.alias).join(", "))}
+                        className={styles.refillButton}
+                        title="按频率重新填入所有别名"
+                      >
+                        重填
+                      </button>
+                    </ScrollArea>
+                  )}
+                  <textarea
+                    id={promptId}
+                    aria-labelledby={`${promptId}-label`}
+                    aria-describedby={`${promptId}-hint`}
+                    rows={2}
+                    value={cfg.prompt}
+                    onChange={(e) => cfg.setPrompt(e.target.value)}
+                    placeholder="例：car, person, traffic light"
+                    className={styles.promptInput}
+                  />
+                  <span id={`${promptId}-hint`} className={styles.mutedText}>
+                    同一段文本应用到所有选中批次，以逗号分隔。
+                  </span>
+                </label>
+              )}
+
+              <div
+                className={styles.field}
+                role="group"
+                aria-label="推理参数"
+                aria-describedby={paramsHintId}
+              >
+                <span className={styles.fieldLabel}>推理参数</span>
+                {!cfg.selectedCatalogId && !docMode && cfg.setupQ.isLoading ? (
+                  <div className={styles.mutedText}>加载参数…</div>
+                ) : !cfg.selectedCatalogId && !docMode && cfg.setupQ.isError ? (
+                  <div className={styles.mutedText}>
+                    无法获取模型服务参数，运行时使用项目级阈值。
+                  </div>
+                ) : docMode && !parameters.hasAnyParams && !parameters.variantGroups?.length ? (
+                  <div className={styles.mutedText}>该任务无可调参数。</div>
+                ) : (
+                  <div className={styles.backendParamsStack}>
+                    <VariantSelector
+                      schema={parameters.paramsSchema}
+                      supportedVariants={parameters.variantGroups}
+                      variantCombinations={parameters.variantCombinations}
+                      defaults={parameters.variantDefaults}
+                      value={parameters.paramsValue}
+                      onChange={parameters.onVariantOrParamsChange}
+                    />
+                    {(parameters.hasNonVariantParams ||
+                      (!parameters.hasAnyParams && !parameters.variantGroups?.length)) && (
+                      <SchemaForm
+                        schema={parameters.paramsSchema}
+                        value={parameters.paramsValue}
+                        onChange={parameters.onParamsChange}
+                      />
+                    )}
+                  </div>
+                )}
+                <span id={paramsHintId} className={styles.mutedText}>
+                  {stageParameters
+                    ? "仅用于当前识别阶段。"
+                    : (fallbackThresholdText ?? "按模型服务保存，覆盖项目默认值。")}
+                </span>
+              </div>
+
+              <PresetRow
+                presets={parameters.presets}
+                onApply={(p) => parameters.applyPreset(p.values)}
+                onSave={(name) => parameters.savePreset(name, parameters.paramsValue)}
+                onRemove={parameters.removePreset}
+              />
+
+              {!stageParameters &&
+                (cfg.isTextPath
+                  ? cfg.textOutputOptions.length > 1 && (
+                      <div className={styles.field}>
+                        <span className={styles.fieldLabel}>输出形态</span>
+                        <SegmentedControl
+                          aria-label="输出形态"
+                          value={cfg.outputMode}
+                          onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
+                        >
+                          {cfg.textOutputOptions.map((mode) => (
+                            <SegmentedControlItem
+                              key={mode}
+                              value={mode}
+                              className="h-(--sc-ctrl-h-sm)"
+                            >
+                              {OUTPUT_MODE_LABELS[mode]}
+                            </SegmentedControlItem>
+                          ))}
+                        </SegmentedControl>
+                      </div>
+                    )
+                  : cfg.panelShape.showOutputMode && (
+                      <div className={styles.field}>
+                        <span className={styles.fieldLabel}>输出形态</span>
+                        <SegmentedControl
+                          aria-label="输出形态"
+                          value={cfg.outputMode}
+                          onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
+                        >
+                          {ALL_OUTPUT_MODES.map((mode) => (
+                            <SegmentedControlItem
+                              key={mode}
+                              value={mode}
+                              className="h-(--sc-ctrl-h-sm)"
+                            >
+                              {OUTPUT_MODE_LABELS[mode]}
+                            </SegmentedControlItem>
+                          ))}
+                        </SegmentedControl>
+                      </div>
+                    ))}
+            </>
+          )}
         </>
       )}
     </>

@@ -532,4 +532,109 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     expect(stages[0].prompt_type).toBe("text");
     expect(stages[1].model_id).toBe("veh-cls");
   });
+
+  it("视频编排页在服务仅声明工作台交互式 tracker 时单次展示准确原因、不误显图像检测模型，切逐帧检测后立即可用", async () => {
+    const projectId = "proj-vid-sam3";
+    const BACKEND_SAM3 = "55555555-5555-4555-8555-555555555555";
+    installCommonMocks({
+      projectId,
+      dataType: "video",
+      typeKey: "video-track",
+    });
+
+    server.use(
+      http.get(`*/api/v1/projects/${projectId}`, () =>
+        HttpResponse.json({
+          id: projectId,
+          name: "抛洒物",
+          display_id: "P-6",
+          data_type: "video",
+          type_key: "video-track",
+          ml_backend_id: BACKEND_SAM3,
+          classes_config: { litter: { alias: "litter" } },
+          video_sampling: { mode: "step", frame_step: 5 },
+        }),
+      ),
+      http.get(`*/api/v1/projects/${projectId}/ml-backends`, () =>
+        HttpResponse.json([
+          { id: BACKEND_SAM3, name: "sam3" },
+          { id: BACKEND_OCR, name: "OCR 服务" },
+          { id: BACKEND_DET, name: "yolo" },
+        ]),
+      ),
+      http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_SAM3}/setup`, () =>
+        HttpResponse.json({
+          params: {
+            type: "object",
+            properties: {
+              score_threshold: { type: "number", title: "置信度阈值", default: 0.5 },
+            },
+          },
+        }),
+      ),
+      http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_SAM3}/capabilities`, () =>
+        HttpResponse.json({
+          models: [
+            {
+              id: "sam3-detection",
+              display_name: "SAM 3 · 文本检测 (PCS)",
+              task: "detect",
+              is_interactive: false,
+              resource_profile: { device: "gpu", batchable: true },
+              supported_inputs: ["full_image", "crop"],
+              supported_prompts: ["text"],
+              supported_text_outputs: ["box"],
+              supported_geometric_outputs: ["bbox"],
+            },
+            {
+              id: "sam3-video-tracker",
+              display_name: "SAM 3.1 · 视频文本追踪 (Multiplex)",
+              task: "tracker",
+              is_interactive: true,
+              resource_profile: { device: "gpu", batchable: false },
+              supported_inputs: ["video", "bbox_prompt"],
+              supported_prompts: ["text"],
+              supported_trackers: ["sam3_video"],
+              text_driven_trackers: ["sam3_video"],
+              max_window_frames: 16,
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route path="/projects/:id/preannotate/:section" element={<ProjectPreannotatePage />} />
+      </Routes>,
+      { initialEntries: [`/projects/${projectId}/preannotate/pipeline`] },
+    );
+
+    const warnings = await screen.findAllByText(/视频工作台.*AI 追踪.*batchable=false/);
+    expect(warnings).toHaveLength(1);
+    expect(screen.queryByText(/未声明视频追踪模型/)).not.toBeInTheDocument();
+
+    const ribbonRegion = screen.getByRole("region", { name: "流水线拓扑步骤条" });
+    expect(within(ribbonRegion).getByText("视频追踪")).toBeVisible();
+    expect(within(ribbonRegion).getByText(/无可用批量追踪模型/)).toBeVisible();
+    expect(within(ribbonRegion).queryByText(/SAM 3 · 文本检测/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("提示词")).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/源阶段模型服务/), BACKEND_OCR);
+    const undeclaredWarnings = await screen.findAllByText(/当前模型服务未声明视频追踪模型/);
+    expect(undeclaredWarnings).toHaveLength(1);
+
+    await user.selectOptions(screen.getByLabelText(/源阶段模型服务/), BACKEND_SAM3);
+    expect(await screen.findAllByText(/视频工作台.*AI 追踪.*batchable=false/)).toHaveLength(1);
+
+    await user.click(screen.getByRole("radio", { name: "逐帧检测" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/视频工作台.*AI 追踪.*batchable=false/)).not.toBeInTheDocument();
+    });
+    expect(within(ribbonRegion).getByText("目标检测")).toBeVisible();
+    expect(within(ribbonRegion).getByText(/SAM 3 · 文本检测 \(PCS\)/)).toBeVisible();
+    expect(await screen.findByLabelText("提示词")).toBeVisible();
+  });
 });

@@ -488,6 +488,7 @@ export function PipelineRibbonComposer({
                 onSelectBackend={onSelectBackend}
                 projectMlBackendId={projectMlBackendId}
                 backendSelectorLabel="源阶段模型服务"
+                hideSourceWarnings
               />
             </div>
 

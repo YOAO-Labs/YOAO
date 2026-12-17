@@ -601,7 +601,7 @@ export function ProjectPreannotateWorkspace({
   const ribbonNodes = useMemo<RibbonStageNode[]>(() => {
     const nameOf = (id?: string | null) =>
       id ? (backends.find((b) => b.id === id)?.name ?? undefined) : undefined;
-    const srcShape = sourceNodeShape(sourceMeta, cfg.activeCapabilityModel ?? cfg.primaryModel);
+    const srcShape = sourceNodeShape(sourceMeta, cfg.activeCapabilityModel);
     const sourceDetected = stageStatByIndex.get(0)?.detected;
     return stagesGraph.map<RibbonStageNode>((e) => {
       if (e.parentSid == null) {
@@ -622,17 +622,20 @@ export function ProjectPreannotateWorkspace({
         };
       }
       if (e.sid === SOURCE_SID) {
-        const modelName =
-          cfg.selectedCatalogEntry?.name ??
-          cfg.activeCapabilityModel?.display_name ??
-          cfg.activeCapabilityModel?.id ??
-          srcShape.productLabel;
+        const detail = cfg.noTrackerWarning
+          ? "无可用批量追踪模型"
+          : cfg.classifyOnlyWarning
+            ? "无可用整图源模型"
+            : (cfg.selectedCatalogEntry?.name ??
+              cfg.activeCapabilityModel?.display_name ??
+              cfg.activeCapabilityModel?.id ??
+              srcShape.productLabel);
         return {
           sid: e.sid,
           parentSid: e.parentSid,
           stageNumber: 0,
           role: srcShape.role,
-          detail: modelName,
+          detail,
           runState: resolveStageRunState(0, stagesRunning, stageStatByIndex),
           ok: sourceDetected ?? undefined,
           producesGeometry: true,

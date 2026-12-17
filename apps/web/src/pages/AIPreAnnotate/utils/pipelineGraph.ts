@@ -159,9 +159,11 @@ export function sourceNodeShape(
   source: PipelineSource | null | undefined,
   model: SourceModelLike | null | undefined,
 ): SourceNodeShape {
-  const task = normalizeTask(model?.task ?? "");
-  const meta = isTaskId(task) ? TASKS[task] : undefined;
   const sourceType = (source?.data_type as ModalityId | undefined) ?? "image";
+  const fallbackTask =
+    sourceType === "video" && source?.execution_unit === "video" ? "tracker" : "";
+  const task = normalizeTask(model?.task || fallbackTask);
+  const meta = isTaskId(task) ? TASKS[task] : undefined;
   const isTracker = task === "tracker";
   return {
     role: { label: meta?.label ?? "检测", variant: "accent", icon: "box" },

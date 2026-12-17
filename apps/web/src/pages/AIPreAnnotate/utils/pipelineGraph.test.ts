@@ -236,6 +236,16 @@ describe("sourceNodeShape 从 source 元数据读取源类型和执行单位", (
     expect(s.executionUnitLabel).toBe("逐帧");
     expect(s.role.label).toBe("目标检测");
   });
+
+  it("video 整段序列在无可选源模型时保持视频追踪角色而非回退目标检测", () => {
+    const s = sourceNodeShape(
+      { kind: "dataset", data_type: "video", execution_unit: "video" },
+      undefined,
+    );
+    expect(s.role.label).toBe("视频追踪");
+    expect(s.productLabel).toBe("轨迹");
+    expect(s.executionUnitLabel).toBe("整段序列");
+  });
 });
 
 describe("加子门控", () => {
