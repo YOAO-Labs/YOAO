@@ -2277,3 +2277,451 @@ async def get_runtime_snapshot(
                 await ledger.aclose()
             except Exception:
                 pass
+
+
+class InferenceReadinessCheckItem(BaseModel):
+    key: Literal[
+        "container_health",
+        "asset_approval",
+        "gpu_admission",
+        "service_pool",
+        "storage_inputs",
+    ]
+    label: str
+    status: Literal["ok", "warn", "action_required"]
+    message: str
+    remediation: str | None = None
+    action: Literal["approve_assets", "reset_gpu_ledger", "open_pool"] | None = None
+
+
+class InferenceBackendReadinessOut(BaseModel):
+    registry_id: str
+    name: str
+    plugin_id: str | None = None
+    gpu_resource_id: str | None = None
+    ready: bool
+    summary: str
+    lifecycle_gate: str | None = None
+    gpu_arbiter_mode: str | None = None
+    gpu_arbiter_ready: bool | None = None
+    can_reset_gpu_ledger: bool = False
+    checks: list[InferenceReadinessCheckItem]
+
+
+class InferenceReadinessResponse(BaseModel):
+    gpu_arbiter_global_mode: str
+    gpu_arbiter_rollout_enabled: bool
+    items: list[InferenceBackendReadinessOut]
+
+
+class GPUArbiterLedgerResetRequest(BaseModel):
+    gpu_resource_id: str = Field(..., min_length=1, max_length=256)
+
+
+class GPUArbiterLedgerResetResponse(BaseModel):
+    gpu_resource_id: str
+    deleted_keys: int
+    repair_dispatched: bool
+    message: str
+
+
+def _check_import_bucket_versioning() -> InferenceReadinessCheckItem:
+    from app.services.storage import StorageService
+
+    bucket = settings.minio_import_bucket
+    try:
+        storage = StorageService()
+        result = storage.client.get_bucket_versioning(Bucket=bucket)
+        status_val = result.get("Status") if isinstance(result, dict) else None
+        if status_val == "Enabled":
+            return InferenceReadinessCheckItem(
+                key="storage_inputs",
+                label="临时推理存储就绪",
+                status="ok",
+                message=f"存储桶 {bucket} 已开启版本控制，可正常暂存单帧推理图像。",
+            )
+        return InferenceReadinessCheckItem(
+            key="storage_inputs",
+            label="临时推理存储就绪",
+            status="action_required",
+            message=f"存储桶 {bucket} 尚未开启版本控制（当前状态：{status_val or '未启用'}），视频单帧推理暂存会失败。",
+            remediation=f"在对象存储中为 {bucket} 桶开启版本控制（mc version enable local/{bucket}）。",
+        )
+    except Exception as exc:  # noqa: BLE001
+        err_code = str(getattr(exc, "response", {}).get("Error", {}).get("Code") or "")
+        if err_code == "AccessDenied":
+            return InferenceReadinessCheckItem(
+                key="storage_inputs",
+                label="临时推理存储就绪",
+                status="action_required",
+                message=f"存储账号缺少 {bucket} 桶的 GetBucketVersioning 权限，单帧推理会报 500 AccessDenied。",
+                remediation=f"为存储策略补充 {bucket} 桶的 s3:GetBucketVersioning、s3:ListBucketVersions、s3:GetObjectVersion 与 s3:DeleteObjectVersion 权限。",
+            )
+        return InferenceReadinessCheckItem(
+            key="storage_inputs",
+            label="临时推理存储就绪",
+            status="warn",
+            message=f"无法校验存储桶 {bucket} 版本控制状态（{type(exc).__name__}）。",
+            remediation="请检查 MinIO/S3 服务连通性与存储凭据。",
+        )
+
+
+@router.get("/inference-readiness", response_model=InferenceReadinessResponse)
+async def get_inference_readiness(
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> InferenceReadinessResponse:
+    """Return 5-item plain-Chinese readiness checklists for all active inference backends."""
+    import asyncio
+    from yoao_inference_contract.execution import thaw_json
+    from yoao_inference_contract.plugin_assets import (
+        PluginAssetApprovalState,
+        plugin_asset_reason,
+        plugin_requires_asset_approval,
+    )
+
+    storage_check = await asyncio.to_thread(_check_import_bucket_versioning)
+
+    topology = InferenceTopologyData(db)
+    active_backends = [
+        b
+        for b in await topology.registry_catalog()
+        if not _is_retired_plugin_registry(b)
+    ]
+
+    asset_approval_reason_by_registry: dict[str, str | None] = {}
+    pool_status_by_registry: dict[str, tuple[bool, bool]] = {}
+    for backend in active_backends:
+        reg_id = str(backend.id)
+        if plugin_requires_asset_approval(backend.extra_params):
+            approval_state = await topology.get_plugin_asset_approval(backend.id)
+            try:
+                decision = PluginAssetApprovalState.model_validate(
+                    thaw_json(approval_state)
+                ).decision
+            except Exception:  # noqa: BLE001
+                decision = None
+            if decision is None or not decision.approved:
+                asset_approval_reason_by_registry[reg_id] = "plugin_asset_unapproved"
+            else:
+                reasons = [
+                    plugin_asset_reason(
+                        backend.extra_params,
+                        approval_state,
+                        item.model_id,
+                        item.variants,
+                    )
+                    for item in decision.approved
+                ]
+                asset_approval_reason_by_registry[reg_id] = (
+                    None
+                    if any(r is None for r in reasons)
+                    else (reasons[0] or "plugin_asset_unavailable")
+                )
+        else:
+            asset_approval_reason_by_registry[reg_id] = None
+
+        pool = await topology.pool_for_registry(backend.id)
+        if pool is not None:
+            members = await topology.pool_members(pool.id)
+            member = next((m for m in members if m.registry.id == backend.id), None)
+            if member is not None:
+                pool_status_by_registry[reg_id] = (
+                    bool(pool.enabled),
+                    member.traffic_state != "active",
+                )
+
+    gpu_overview = await list_gpu_resources(db=db, _admin=admin)
+    gpu_by_id = {r.gpu_resource_id: r for r in gpu_overview.resources}
+
+    items: list[InferenceBackendReadinessOut] = []
+    for backend in active_backends:
+        reg_id = str(backend.id)
+        extra_params = to_record(backend.extra_params) or {}
+        plugin_meta = extra_params.get("plugin") or {}
+        manifest = plugin_meta.get("manifest") if isinstance(plugin_meta, dict) else {}
+        plugin_id = manifest.get("plugin_id") if isinstance(manifest, dict) else None
+        is_managed_plugin = bool(plugin_id)
+        health_meta = to_record(backend.health_meta) or {}
+        residency = (
+            health_meta.get("residency") if isinstance(health_meta, dict) else {}
+        )
+        lifecycle_gate = (
+            str(residency.get("lifecycle_gate"))
+            if isinstance(residency, dict) and residency.get("lifecycle_gate")
+            else None
+        )
+
+        checks: list[InferenceReadinessCheckItem] = []
+
+        if backend.state == "connected":
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="container_health",
+                    label="容器与端点连通性",
+                    status="ok",
+                    message="健康探测正常，模型服务在线。",
+                )
+            )
+        else:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="container_health",
+                    label="容器与端点连通性",
+                    status="action_required",
+                    message=f"实例当前状态为「{backend.state}」{f'（{backend.error_message}）' if backend.error_message else ''}。",
+                    remediation="请确认推理容器已启动，或点击「健康探测」重新检查。",
+                )
+            )
+
+        asset_reason = asset_approval_reason_by_registry.get(reg_id)
+        if not is_managed_plugin or asset_reason is None:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="asset_approval",
+                    label="模型权重资产审批",
+                    status="ok",
+                    message="模型权重资产已通过平台审批。"
+                    if is_managed_plugin
+                    else "直连外部服务无需权重资产审批。",
+                )
+            )
+        else:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="asset_approval",
+                    label="模型权重资产审批",
+                    status="action_required",
+                    message=f"尚未审批该插件的权重资产（{asset_reason}），调用推理会返回 503。",
+                    remediation="点击「审批权重资产」勾选并批准所需模型变体。",
+                    action="approve_assets",
+                )
+            )
+
+        gpu_id = backend.gpu_resource_id
+        gpu_item = gpu_by_id.get(gpu_id) if gpu_id else None
+        gpu_mode = (
+            gpu_item.desired_mode if gpu_item else settings.gpu_arbiter_mode.value
+        )
+        gpu_ready = (
+            bool(gpu_item.runtime.ready) if gpu_item and gpu_item.runtime else None
+        )
+        gpu_reason = (
+            (gpu_item.runtime.reason if gpu_item and gpu_item.runtime else None)
+            or (gpu_item.rollout.blocked_reason if gpu_item else None)
+            or ""
+        )
+        can_reset_ledger = bool(
+            gpu_id
+            and (
+                gpu_reason == "stored_backend_domain_exceeds_closed_domain"
+                or (
+                    gpu_item is not None
+                    and gpu_item.runtime is not None
+                    and gpu_item.runtime.status in {"config_mismatch", "ledger_corrupt"}
+                )
+            )
+        )
+
+        if not gpu_id:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="gpu_admission",
+                    label="显存自动调度与准入",
+                    status="ok",
+                    message="该实例未绑定受管 GPU 资源（CPU 或直连模式）。",
+                )
+            )
+        elif can_reset_ledger:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="gpu_admission",
+                    label="显存自动调度与准入",
+                    status="action_required",
+                    message="所在显卡的调度账本残留已删除旧实例记录，导致自动调度无法收敛。",
+                    remediation="点击「重置并同步显卡账本」清理旧账本并自动重新收敛。",
+                    action="reset_gpu_ledger",
+                )
+            )
+        elif (
+            gpu_mode != "enforce"
+            or not settings.gpu_arbiter_rollout_enabled
+            or (lifecycle_gate == "legacy" and is_managed_plugin)
+        ):
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="gpu_admission",
+                    label="显存自动调度与准入",
+                    status="action_required",
+                    message=(
+                        "当前显卡处于「仅监控」模式或容器尚未接入自动调度；"
+                        "受管 GPU 插件会拒绝无凭证请求并报 403 gpu_admission_denied。"
+                    ),
+                    remediation=(
+                        "将平台配置中 GPU_ARBITER_MODE=enforce、GPU_ARBITER_ROLLOUT_ENABLED=true "
+                        "及该显卡 mode 设为 enforce 并重启推理服务；若已切换请等待约 1 分钟自动收敛。"
+                    ),
+                )
+            )
+        elif gpu_ready:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="gpu_admission",
+                    label="显存自动调度与准入",
+                    status="ok",
+                    message="已接入显存自动调度，平台正常签发运行凭证。",
+                )
+            )
+        else:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="gpu_admission",
+                    label="显存自动调度与准入",
+                    status="warn",
+                    message=f"显存自动调度正在收敛中{f'（{gpu_reason}）' if gpu_reason else ''}。",
+                    remediation="通常在 1 分钟内自动完成，可稍后点击刷新查看。",
+                )
+            )
+
+        pool_info = pool_status_by_registry.get(reg_id)
+        if pool_info is None:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="service_pool",
+                    label="服务池路由状态",
+                    status="action_required",
+                    message="实例尚未加入任何服务池，项目无法路由到该实例。",
+                    remediation="请重新启用插件或在实例治理中恢复服务池成员。",
+                    action="open_pool",
+                )
+            )
+        elif not pool_info[0]:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="service_pool",
+                    label="服务池路由状态",
+                    status="action_required",
+                    message="所属服务池当前已停用。",
+                    remediation="请启用该实例或恢复所属服务池。",
+                    action="open_pool",
+                )
+            )
+        elif pool_info[1]:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="service_pool",
+                    label="服务池路由状态",
+                    status="warn",
+                    message="实例正处于停流状态（不接收新请求）。",
+                    remediation="点击「恢复流量」即可恢复接收推理请求。",
+                    action="open_pool",
+                )
+            )
+        else:
+            checks.append(
+                InferenceReadinessCheckItem(
+                    key="service_pool",
+                    label="服务池路由状态",
+                    status="ok",
+                    message="所属服务池已启用且正常接收流量。",
+                )
+            )
+
+        checks.append(storage_check)
+
+        blockers = [c for c in checks if c.status == "action_required"]
+        warns = [c for c in checks if c.status == "warn"]
+        ready = not blockers and not warns
+        if blockers:
+            summary = f"存在 {len(blockers)} 项阻塞：{blockers[0].label}"
+        elif warns:
+            summary = f"存在 {len(warns)} 项提示：{warns[0].label}"
+        else:
+            summary = "全部检查通过，可正常推理"
+
+        items.append(
+            InferenceBackendReadinessOut(
+                registry_id=reg_id,
+                name=backend.name,
+                plugin_id=plugin_id,
+                gpu_resource_id=gpu_id,
+                ready=ready,
+                summary=summary,
+                lifecycle_gate=lifecycle_gate,
+                gpu_arbiter_mode=gpu_mode,
+                gpu_arbiter_ready=gpu_ready,
+                can_reset_gpu_ledger=can_reset_ledger,
+                checks=checks,
+            )
+        )
+
+    return InferenceReadinessResponse(
+        gpu_arbiter_global_mode=settings.gpu_arbiter_mode.value,
+        gpu_arbiter_rollout_enabled=settings.gpu_arbiter_rollout_enabled,
+        items=items,
+    )
+
+
+@router.post(
+    "/gpu-arbiter/resources/reset-ledger",
+    response_model=GPUArbiterLedgerResetResponse,
+)
+async def reset_gpu_arbiter_resource_ledger(
+    body: GPUArbiterLedgerResetRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> GPUArbiterLedgerResetResponse:
+    """Clear stale Redis GPU Arbiter ledger keys for a configured GPU and re-trigger repair."""
+    import redis as sync_redis
+    from yoao_inference.gpu.ledger.keys import gpu_arbiter_keys
+
+    resource_id = body.gpu_resource_id.strip()
+    if resource_id not in settings.gpu_arbiter_resources:
+        raise HTTPException(
+            status_code=404,
+            detail=f"未找到已配置的 GPU 资源：{resource_id}",
+        )
+
+    keys_spec = gpu_arbiter_keys(resource_id)
+    pattern = f"{keys_spec.namespace}:{{{keys_spec.resource_tag}}}:*"
+    deleted = 0
+    with sync_redis.from_url(settings.redis_url) as rds:
+        matched = list(rds.scan_iter(match=pattern, count=200))
+        if matched:
+            deleted = int(rds.delete(*matched))
+
+    repair_dispatched = False
+    try:
+        from app.workers.ml_health import repair_gpu_arbiter_resources
+
+        repair_gpu_arbiter_resources.delay()
+        repair_dispatched = True
+    except Exception:  # noqa: BLE001
+        repair_dispatched = False
+
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="gpu_arbiter.ledger_reset",
+        target_type="gpu_arbiter_resource",
+        target_id=resource_id,
+        request=request,
+        status_code=200,
+        detail={
+            "operation": "reset_gpu_arbiter_ledger",
+            "deleted_keys": deleted,
+            "repair_dispatched": repair_dispatched,
+        },
+    )
+    await db.commit()
+    return GPUArbiterLedgerResetResponse(
+        gpu_resource_id=resource_id,
+        deleted_keys=deleted,
+        repair_dispatched=repair_dispatched,
+        message=(
+            f"已清理 {deleted} 条旧账本键并触发自动调度收敛，约 1 分钟内完成同步。"
+            if repair_dispatched
+            else f"已清理 {deleted} 条旧账本键，等待下一次定时巡检自动同步。"
+        ),
+    )

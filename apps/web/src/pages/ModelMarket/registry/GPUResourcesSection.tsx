@@ -11,6 +11,7 @@ import { TableCell, TableHead, TableRow } from "@/components/shadcn/ui/table";
 import { Progress } from "@/components/shadcn/ui/progress";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { gpuSchedulingModeDescription, gpuSchedulingModeLabel } from "@/utils/inferenceErrorCopy";
 
 import type {
   GPUArbiterResourceItem,
@@ -215,11 +216,16 @@ function GPUResourceSummary({ summary }: { summary: GPUArbiterResourcesResponse 
         {summary.runtime_ready ? "运行时就绪" : "运行时未就绪"}
       </Badge>
       <span className="inline-flex items-center gap-1.5">
-        <span className="text-muted-foreground">默认模式</span>
-        <span className="font-mono font-medium text-foreground">{summary.global_desired_mode}</span>
+        <span className="text-muted-foreground">默认调度模式</span>
+        <span
+          className="font-medium text-foreground"
+          title={gpuSchedulingModeDescription(summary.global_desired_mode)}
+        >
+          {gpuSchedulingModeLabel(summary.global_desired_mode)}
+        </span>
       </span>
       <span className="text-muted-foreground">
-        Observe{" "}
+        仅监控{" "}
         <span
           className={summary.observe_runtime_ready ? "text-status-positive" : "text-status-caution"}
         >
@@ -227,7 +233,7 @@ function GPUResourceSummary({ summary }: { summary: GPUArbiterResourcesResponse 
         </span>
       </span>
       <span className="text-muted-foreground">
-        Enforce{" "}
+        自动调度{" "}
         <span
           className={summary.enforce_runtime_ready ? "text-status-positive" : "text-status-caution"}
         >

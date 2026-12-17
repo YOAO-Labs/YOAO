@@ -23123,6 +23123,49 @@
         "title": "FrozenTrainingInitialization",
         "type": "object"
       },
+      "GPUArbiterLedgerResetRequest": {
+        "properties": {
+          "gpu_resource_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Gpu Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gpu_resource_id"
+        ],
+        "title": "GPUArbiterLedgerResetRequest",
+        "type": "object"
+      },
+      "GPUArbiterLedgerResetResponse": {
+        "properties": {
+          "deleted_keys": {
+            "title": "Deleted Keys",
+            "type": "integer"
+          },
+          "gpu_resource_id": {
+            "title": "Gpu Resource Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "repair_dispatched": {
+            "title": "Repair Dispatched",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "gpu_resource_id",
+          "deleted_keys",
+          "repair_dispatched",
+          "message"
+        ],
+        "title": "GPUArbiterLedgerResetResponse",
+        "type": "object"
+      },
       "GPUArbiterResourceItem": {
         "properties": {
           "allocatable_mb": {
@@ -25809,6 +25852,102 @@
         "title": "ImportResult",
         "type": "object"
       },
+      "InferenceBackendReadinessOut": {
+        "properties": {
+          "can_reset_gpu_ledger": {
+            "default": false,
+            "title": "Can Reset Gpu Ledger",
+            "type": "boolean"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceReadinessCheckItem"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "gpu_arbiter_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Arbiter Mode"
+          },
+          "gpu_arbiter_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Arbiter Ready"
+          },
+          "gpu_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Resource Id"
+          },
+          "lifecycle_gate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lifecycle Gate"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "registry_id": {
+            "title": "Registry Id",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "registry_id",
+          "name",
+          "ready",
+          "summary",
+          "checks"
+        ],
+        "title": "InferenceBackendReadinessOut",
+        "type": "object"
+      },
       "InferencePluginSummary": {
         "additionalProperties": false,
         "description": "Unified read-only projection shared across container and direct inference plugins.",
@@ -25909,6 +26048,99 @@
           "locally_arbitrated_gpu"
         ],
         "title": "InferencePluginSummary",
+        "type": "object"
+      },
+      "InferenceReadinessCheckItem": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "approve_assets",
+                  "reset_gpu_ledger",
+                  "open_pool"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "key": {
+            "enum": [
+              "container_health",
+              "asset_approval",
+              "gpu_admission",
+              "service_pool",
+              "storage_inputs"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "remediation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warn",
+              "action_required"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "status",
+          "message"
+        ],
+        "title": "InferenceReadinessCheckItem",
+        "type": "object"
+      },
+      "InferenceReadinessResponse": {
+        "properties": {
+          "gpu_arbiter_global_mode": {
+            "title": "Gpu Arbiter Global Mode",
+            "type": "string"
+          },
+          "gpu_arbiter_rollout_enabled": {
+            "title": "Gpu Arbiter Rollout Enabled",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceBackendReadinessOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "gpu_arbiter_global_mode",
+          "gpu_arbiter_rollout_enabled",
+          "items"
+        ],
+        "title": "InferenceReadinessResponse",
         "type": "object"
       },
       "InitializationArtifact": {
@@ -80650,6 +80882,53 @@
         ]
       }
     },
+    "/api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger": {
+      "post": {
+        "description": "Clear stale Redis GPU Arbiter ledger keys for a configured GPU and re-trigger repair.",
+        "operationId": "reset_gpu_arbiter_resource_ledger_api_v1_admin_ml_integrations_gpu_arbiter_resources_reset_ledger_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GPUArbiterLedgerResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GPUArbiterLedgerResetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Gpu Arbiter Resource Ledger",
+        "tags": [
+          "admin-ml-integrations"
+        ]
+      }
+    },
     "/api/v1/admin/ml-integrations/gpu-resources": {
       "get": {
         "description": "Return typed physical resources and static claim diagnostics; no side effects.",
@@ -80672,6 +80951,33 @@
           }
         ],
         "summary": "List Gpu Resources",
+        "tags": [
+          "admin-ml-integrations"
+        ]
+      }
+    },
+    "/api/v1/admin/ml-integrations/inference-readiness": {
+      "get": {
+        "description": "Return 5-item plain-Chinese readiness checklists for all active inference backends.",
+        "operationId": "get_inference_readiness_api_v1_admin_ml_integrations_inference_readiness_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceReadinessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Inference Readiness",
         "tags": [
           "admin-ml-integrations"
         ]

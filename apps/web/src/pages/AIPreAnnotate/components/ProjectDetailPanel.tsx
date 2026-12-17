@@ -153,6 +153,11 @@ export function ProjectDetailPanel({ projectId, summary, initialCatalogModelId }
         text_threshold?: number | null;
         default_variants?: Record<string, Record<string, string>>;
         preannotate_pipeline?: PipelineStagePayload[] | null;
+        video_sampling?: {
+          mode?: string;
+          target_fps?: number | null;
+          frame_step?: number | null;
+        } | null;
       }
     | undefined;
   const updateProject = useUpdateProject(projectId);
@@ -886,7 +891,14 @@ export function ProjectDetailPanel({ projectId, summary, initialCatalogModelId }
                     <span className={styles.mutedText}>
                       {executionUnit === "video"
                         ? "对整段视频做多目标追踪，产跨帧轨迹。"
-                        : "对每一帧独立跑图像检测，产逐帧单帧框（无跨帧关联）。"}
+                        : project?.video_sampling?.mode === "fps" &&
+                            project.video_sampling.target_fps
+                          ? `将按项目视频采样配置（${project.video_sampling.target_fps} fps）抽帧独立推理，产逐帧单帧框（无跨帧关联）。`
+                          : project?.video_sampling?.mode === "step" &&
+                              project.video_sampling.frame_step &&
+                              project.video_sampling.frame_step > 1
+                            ? `将按项目视频采样配置（每 ${project.video_sampling.frame_step} 帧抽 1 帧）独立推理，产逐帧单帧框（无跨帧关联）。`
+                            : "当前项目未开启抽帧采样，将对全部视频帧独立推理（无跨帧关联）；若视频较长可在项目设置中调整视频采样率。"}
                     </span>
                   </label>
                 )}

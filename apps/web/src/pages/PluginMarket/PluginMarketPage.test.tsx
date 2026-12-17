@@ -143,6 +143,11 @@ describe("PluginMarketPage", () => {
       partial_reason: null,
       sources: [],
     });
+    vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({
+      gpu_arbiter_global_mode: "enforce",
+      gpu_arbiter_rollout_enabled: true,
+      items: [],
+    });
     vi.spyOn(adminTrainerPluginsApi, "list").mockResolvedValue([]);
     vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue([]);
     vi.spyOn(notificationChannelsApi, "listAdmin").mockResolvedValue([]);
@@ -1980,7 +1985,7 @@ describe("PluginMarketPage", () => {
 
     expect(screen.getByText("gpu-node-a")).toBeInTheDocument();
     expect(screen.getByText(/6,000 \/ 18,000 MiB/)).toBeInTheDocument();
-    expect(screen.getByText("observe")).toBeInTheDocument();
+    expect(screen.getByText("仅监控（不签发凭证）")).toBeInTheDocument();
 
     const projectLink = screen.getByRole("link", { name: /城市道路质检/ });
     expect(projectLink).toHaveAttribute("href", "/projects/proj-road-1/settings/ml-backends");

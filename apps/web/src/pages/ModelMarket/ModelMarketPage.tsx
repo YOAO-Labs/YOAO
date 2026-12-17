@@ -81,11 +81,19 @@ export function ModelMarketPage() {
   useEffect(() => {
     if (rawTab === "failed") {
       navigate("/ai-pre/jobs?status=failed", { replace: true });
+    } else if (rawTab === "runtime") {
+      navigate("/plugins?tab=governance", { replace: true });
     }
   }, [rawTab, navigate]);
 
   useEffect(() => {
-    if (rawTab !== null && rawTab !== "failed" && rawTab !== "catalog" && rawTab !== activeTab) {
+    if (
+      rawTab !== null &&
+      rawTab !== "failed" &&
+      rawTab !== "runtime" &&
+      rawTab !== "catalog" &&
+      rawTab !== activeTab
+    ) {
       patch({ tab: activeTab });
     }
   }, [rawTab, activeTab, patch]);

@@ -746,10 +746,7 @@ export function buildSectionTreeItems({
     if (dest.page === "model-market") {
       const onMarket = Boolean(matchPath({ path: "/model-market", end: false }, cleanPathname));
       const rawTab = params.get("tab");
-      const activeTab =
-        rawTab === "protocol" || rawTab === "registry" || (rawTab === "runtime" && isSuperAdmin)
-          ? rawTab
-          : "models";
+      const activeTab = rawTab === "protocol" || rawTab === "registry" ? rawTab : "models";
       const children: SidebarTreeSubItem[] = [
         {
           id: "mm-models",
@@ -763,16 +760,6 @@ export function buildSectionTreeItems({
           to: "/model-market?tab=protocol",
           active: onMarket && activeTab === "protocol",
         },
-        ...(isSuperAdmin
-          ? [
-              {
-                id: "mm-runtime",
-                label: "运行时观测",
-                to: "/model-market?tab=runtime",
-                active: onMarket && activeTab === "runtime",
-              },
-            ]
-          : []),
         {
           id: "mm-registry",
           label: "注册管理",

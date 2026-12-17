@@ -243,8 +243,8 @@ function RuntimeSummaryBand({
   const staleSources = topology.sources.filter((source) => source.stale).length;
   const freshSources = topology.sources.length - staleSources;
   const routerLabels: Record<string, string> = {
-    enforce: "强制路由",
-    observe: "影子观测",
+    enforce: "自动调度（已生效）",
+    observe: "仅监控（不签发凭证）",
     off: "直连观测",
   };
 

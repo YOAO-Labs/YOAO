@@ -16,6 +16,7 @@ export function invalidateRegistryQueries(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ["admin", "ml-integrations", "observe"] });
   qc.invalidateQueries({ queryKey: ["admin", "ml-integrations", "topology"] });
   qc.invalidateQueries({ queryKey: ["admin", "ml-integrations", "runtime-snapshot"] });
+  qc.invalidateQueries({ queryKey: ["admin", "ml-integrations", "inference-readiness"] });
 }
 
 export function useCreateRegistry() {
@@ -162,5 +163,14 @@ export function useAcceptCapabilityDrift() {
         ],
       });
     },
+  });
+}
+
+export function useInferenceReadiness(enabled = true) {
+  return useQuery({
+    queryKey: ["admin", "ml-integrations", "inference-readiness"],
+    queryFn: () => adminMlIntegrationsApi.inferenceReadiness(),
+    enabled,
+    staleTime: 15_000,
   });
 }

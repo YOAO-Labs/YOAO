@@ -24,6 +24,8 @@ import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 import { cn } from "@/lib/utils";
 
+import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
+import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import {
   canonicalJsonSha256,
   inspectTrainerQualificationReport,
@@ -162,6 +164,16 @@ export function GovernanceInstanceDetailModal({
   const [approvingAssets, setApprovingAssets] = useState(false);
 
   const [enabling, setEnabling] = useState(false);
+
+  const isInferenceEntry = Boolean(open && entry?.extensionPoint === "inference");
+  const readinessQuery = useInferenceReadiness(isInferenceEntry);
+  const entryReadiness = useMemo(() => {
+    if (!entry || entry.extensionPoint !== "inference") return null;
+    return (
+      (readinessQuery.data?.items ?? []).find((item) => item.registry_id === entry.primaryId) ??
+      null
+    );
+  }, [entry, readinessQuery.data]);
 
   useEffect(() => {
     if (!entry || !open) return;
@@ -457,6 +469,19 @@ export function GovernanceInstanceDetailModal({
 
         {entry.description && (
           <p className="m-0 text-sm text-muted-foreground">{entry.description}</p>
+        )}
+
+        {entry.extensionPoint === "inference" && (
+          <div className="border-t border-border pt-1">
+            <InferenceReadinessChecklist
+              readiness={entryReadiness}
+              loading={readinessQuery.isLoading}
+              onRefresh={() => {
+                void readinessQuery.refetch();
+              }}
+              compact
+            />
+          </div>
         )}
 
         <section className="flex flex-col gap-2.5 border-t border-border pt-4">

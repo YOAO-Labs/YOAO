@@ -280,6 +280,44 @@ export interface SmokeTestResponse {
   error?: string | null;
 }
 
+export type InferenceReadinessCheckStatus = "ok" | "warn" | "action_required";
+
+export interface InferenceReadinessCheckItem {
+  key: "container_health" | "asset_approval" | "gpu_admission" | "service_pool" | "storage_inputs";
+  label: string;
+  status: InferenceReadinessCheckStatus;
+  message: string;
+  remediation?: string | null;
+  action?: "approve_assets" | "reset_gpu_ledger" | "open_pool" | null;
+}
+
+export interface InferenceBackendReadinessOut {
+  registry_id: string;
+  name: string;
+  plugin_id?: string | null;
+  gpu_resource_id?: string | null;
+  ready: boolean;
+  summary: string;
+  lifecycle_gate?: string | null;
+  gpu_arbiter_mode?: string | null;
+  gpu_arbiter_ready?: boolean | null;
+  can_reset_gpu_ledger: boolean;
+  checks: InferenceReadinessCheckItem[];
+}
+
+export interface InferenceReadinessResponse {
+  gpu_arbiter_global_mode: string;
+  gpu_arbiter_rollout_enabled: boolean;
+  items: InferenceBackendReadinessOut[];
+}
+
+export interface GPUArbiterLedgerResetResponse {
+  gpu_resource_id: string;
+  deleted_keys: number;
+  repair_dispatched: boolean;
+  message: string;
+}
+
 export const adminMlIntegrationsApi = {
   overview: () => apiClient.get<MLIntegrationsOverview>("/admin/ml-integrations/overview"),
   probe: (payload: ProbeRequest) =>
@@ -288,6 +326,13 @@ export const adminMlIntegrationsApi = {
   listAll: () => apiClient.get<GlobalBackendListResponse>("/admin/ml-integrations/all"),
   gpuResources: () =>
     apiClient.get<GPUArbiterResourcesResponse>("/admin/ml-integrations/gpu-resources"),
+  inferenceReadiness: () =>
+    apiClient.get<InferenceReadinessResponse>("/admin/ml-integrations/inference-readiness"),
+  resetGpuArbiterLedger: (gpuResourceId: string) =>
+    apiClient.post<GPUArbiterLedgerResetResponse>(
+      "/admin/ml-integrations/gpu-arbiter/resources/reset-ledger",
+      { gpu_resource_id: gpuResourceId },
+    ),
   observe: () => apiClient.get<ObserveResponse>("/admin/ml-integrations/observe"),
   observeSmokeTest: (payload: SmokeTestRequest) =>
     apiClient.post<SmokeTestResponse>("/admin/ml-integrations/observe/smoke-test", payload),

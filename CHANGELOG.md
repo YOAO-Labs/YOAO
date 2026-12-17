@@ -40,6 +40,11 @@
 
 ### Added
 
+- 优化推理插件运维与排障体验：
+  - 新增 `GET /api/v1/admin/ml-integrations/inference-readiness`（5 项中文就绪检查：容器与端点连通性、模型权重资产审批、显存自动调度与准入、服务池路由状态、临时推理存储桶版本控制）与 `POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger`（一键清理旧显卡账本并触发收敛），并在部署节点自检中前置提示 `observe` 仅监控模式阻塞。
+  - 在插件市场实例详情与「部署与启动」页签统一展示 5 项推理就绪检查清单与白话显存调度状态（将 `observe` / `enforce` 统一展示为「仅监控（不签发凭证）」/「自动调度（已生效）」，底层参数折叠展示），同时将 `gpu_admission_denied`、未审批权重资产、服务池不可用等推理错误翻译为带操作指引的中文提示。
+  - 收口模型市场与插件市场信息架构：移除模型市场侧边栏重复的「运行时观测」入口并将 `/model-market?tab=runtime` 重定向至插件市场实例治理视图；视频逐帧预标注配置页同步展示项目生效的视频抽帧采样策略。
+
 - 格式适配器插件新增 `yoao-format-adapter/v2` 协议支持（前向 Alembic 迁移 `bo0560`，与既有 `yoao-format-adapter/v1` 双版本兼容，见 `ADR-0218`）：`/setup` 支持声明 `group` / `group_label` / `group_description`、导入可接受文件类型 `import.accept` 及分方向 JSON Schema 选项（`import.options` 与 `export.options`）；`/export/render` 响应支持返回 `media_layout: [{task_id, path}]`，由平台宿主核验归档路径与字节/临时配额后安全嵌入对应原图至导出 ZIP；插件治理详情页同步展示 v2 分组、文件类型与分方向选项预览，官方 `LabelMe JSON` 插件同步升级至 `yoao-format-adapter/v2`（导入仅展示 `ignore_unsupported_shapes` 并过滤 `.json`，导出按 `LabelMe` 分组仅展示 `include_images` 选项）。
 - 浏览器和 Python SDK 支持数据集大文件分片续传。单文件达到 32 MiB 后按 8 MiB 校验并传输，浏览器重新选择原文件即可补传缺片。SDK 和 CLI 可指定断点目录。
 - 优化通知渠道插件安装体验，新增受管容器一键部署、8 种纯个人免部署通知通道以及钉钉/企业微信官方插件：

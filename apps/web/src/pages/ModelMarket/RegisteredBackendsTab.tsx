@@ -1,6 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -43,6 +43,10 @@ import { formatTime } from "./registry/registryShared";
 import type { RegistryScope } from "./registry/registryTypes";
 import type { Severity } from "./runtimeTopology";
 import { SEVERITY_TOKENS } from "./runtime/StateTokens";
+import {
+  gpuSchedulingModeDescription,
+  gpuSchedulingModeShortLabel,
+} from "@/utils/inferenceErrorCopy";
 
 type ActiveRegistryTab = "pools" | "projects" | "gpu" | "issues";
 
@@ -257,11 +261,23 @@ export function RegisteredBackendsTab(): ReactNode {
               <span className="text-muted-foreground"> / {totalInstances}</span>
             </span>
           </SummaryItem>
-          <SummaryItem label="路由模式">
-            <Badge variant="outline" className="font-mono">
-              {narrowedVm.router_mode}
+          <SummaryItem label="显存调度">
+            <Badge
+              variant={narrowedVm.router_mode === "enforce" ? "accent" : "outline"}
+              title={gpuSchedulingModeDescription(narrowedVm.router_mode)}
+            >
+              {gpuSchedulingModeShortLabel(narrowedVm.router_mode)}
             </Badge>
           </SummaryItem>
+          {isSuperAdmin && (
+            <Link
+              to="/plugins?tab=governance"
+              className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+            >
+              前往插件市场管理推理实例与就绪检查
+              <Icon name="arrowRight" size={12} />
+            </Link>
+          )}
           <GlobalFreshnessIndicator freshness={consolidatedModel.globalFreshness} />
           {partialData && (
             <Tooltip>
