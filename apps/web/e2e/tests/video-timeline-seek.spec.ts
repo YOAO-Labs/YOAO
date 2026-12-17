@@ -104,8 +104,9 @@ async function expectPaintSettled(page: Page) {
 }
 
 async function setFrameByRange(page: Page, frame: number) {
-  const input = page.getByLabel("播放位置", { exact: true });
+  const input = page.getByRole("slider", { name: "播放位置", exact: true });
   await input.scrollIntoViewIfNeeded();
+  await expect(input).toHaveAttribute("max", String(MAX_FRAME));
   await input.fill(String(frame));
   await expect(stage(page)).toHaveAttribute("data-video-frame-index", String(frame));
   await expectPaintSettled(page);
@@ -119,11 +120,12 @@ async function clickTimelineFrame(page: Page, frame: number) {
   const shell = timelineShell(page);
   await expect(shell).toBeVisible();
   await shell.scrollIntoViewIfNeeded();
-  const rect = (await shell.boundingBox())!;
-  const usable = rect.width - 12;
-  const x =
-    frame === 0 ? 6 : frame === MAX_FRAME ? rect.width - 6 : 6 + (frame / MAX_FRAME) * usable;
-  await shell.click({ position: { x, y: rect.height / 2 } });
+  const rail = (await shell.locator("svg").first().boundingBox())!;
+  const input = shell.getByRole("slider", { name: "播放位置", exact: true });
+  const box = (await input.boundingBox())!;
+  await input.click({
+    position: { x: rail.x - box.x + (frame / MAX_FRAME) * rail.width, y: box.height / 2 },
+  });
 }
 
 async function clickZoomedTimelineFrame(page: Page, frame: number) {
