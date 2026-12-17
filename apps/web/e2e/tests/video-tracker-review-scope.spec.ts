@@ -271,7 +271,7 @@ async function selectReference(page: Page, annotationId: string) {
   if (await collapse.isVisible()) await collapse.click();
   await page
     .locator('[aria-label="帧过滤"]')
-    .getByRole("button", { name: "全部", exact: true })
+    .getByRole("radio", { name: "全部", exact: true })
     .click();
   await page
     .locator(`[data-testid="video-track-row"][data-annotation-id="${annotationId}"]`)

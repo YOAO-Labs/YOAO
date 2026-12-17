@@ -161,7 +161,7 @@ export function isWorkbenchInputFocused(el: EventTarget | null): boolean {
     el.isContentEditable ||
     Boolean(
       el.closest(
-        '[data-workbench-layout-control], [data-playback-dock], [role="tab"]:not([data-multimodal-canvas-tab]), [role="menu"], [role="menuitem"], [role="combobox"], [role="listbox"]',
+        '[data-workbench-layout-control], [data-playback-dock], [data-filter-combobox], [role="tab"]:not([data-multimodal-canvas-tab]), [role="menu"], [role="menuitem"], [role="combobox"], [role="listbox"]',
       ),
     )
   );

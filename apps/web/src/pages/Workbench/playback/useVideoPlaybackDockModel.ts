@@ -84,6 +84,7 @@ export interface UseVideoPlaybackDockModelOptions {
   annotations?: readonly AnnotationResponse[];
   trackColorOverrides?: Record<string, string>;
   onSeek(frame: number): void;
+  onSeekIssueFrame?(frame: number): void;
   onSeekByFrames(delta: number): void;
   onTogglePlay(): void;
   onSeekKeyframe(direction: 1 | -1): void;
@@ -117,6 +118,7 @@ export function useVideoPlaybackDockModel({
   annotations,
   trackColorOverrides,
   onSeek,
+  onSeekIssueFrame,
   onSeekByFrames,
   onTogglePlay,
   onSeekKeyframe,
@@ -413,6 +415,7 @@ export function useVideoPlaybackDockModel({
             if (isPlaying) onTogglePlay();
           },
           seek: (target) => onSeek(target),
+          seekIssueFrame: onSeekIssueFrame ? (target) => onSeekIssueFrame(target) : undefined,
           step: (delta) => onSeekByFrames(delta),
           seekKeyframe: onSeekKeyframe,
           setRate: (next) => onRateChange(next as VideoDockPlaybackRate),
@@ -443,6 +446,7 @@ export function useVideoPlaybackDockModel({
     onRateChange,
     onRetryPlayback,
     onSeek,
+    onSeekIssueFrame,
     onSeekByFrames,
     onSeekKeyframe,
     onSelectAnnotation,

@@ -2346,6 +2346,7 @@ export function useWorkbenchShellModel({
     propagateDialog,
     openPropagateDialog,
     workspaceCommands,
+    rightOverlayInset: threeDSelectionCard?.rightOverlayInset,
   });
 
   const multimodalCameraRolesRef = useRef<string[]>([]);

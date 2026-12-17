@@ -46,7 +46,7 @@ const PSR_FIELD_ARIA_LABELS: Record<PsrField, string> = {
   roll: "翻滚角 Roll",
 };
 
-export type ThreeDSelectionCardModel =
+export type ThreeDSelectionCardModel = (
   | {
       kind: "multi-box";
       readOnly: boolean;
@@ -91,7 +91,10 @@ export type ThreeDSelectionCardModel =
       onToggleHidden: () => void;
       onDeletePointMask: (ann: AnnotationResponse) => void;
     }
-  | Camera2DSelectionCardModel;
+  | Camera2DSelectionCardModel
+) & {
+  rightOverlayInset?: number;
+};
 
 export interface ThreeDSelectionCardContentProps {
   model: ThreeDSelectionCardModel;

@@ -1,10 +1,11 @@
 import { panelCommand } from "../fixtures/workbench-panel-actions";
 import { layoutCommand } from "./workbench-layout";
 import type { Page, Request } from "@playwright/test";
-import type {
-  WorkspaceContext,
-  WorkspaceEnvelope,
-  WorkspaceSnapshot,
+import {
+  WORKSPACE_SCHEMA_VERSION,
+  type WorkspaceContext,
+  type WorkspaceEnvelope,
+  type WorkspaceSnapshot,
 } from "../../src/pages/Workbench/layout/workbenchLayoutSnapshot";
 import { expect, test } from "../fixtures/seed";
 
@@ -37,7 +38,7 @@ export async function rememberCanvas(page: Page, kind: "image" | "video" | "3d",
   const canvas =
     kind === "3d"
       ? page.locator("[data-workbench-render-surface] > canvas")
-      : stage.locator(".konvajs-content > canvas").first();
+      : stage.locator(".konvajs-content > canvas").last();
   await expect(stage).toBeVisible({ timeout });
   await expect(canvas).toBeVisible({ timeout });
   if (kind === "3d") await expect(page.getByTestId("pointcloud-stats")).toBeVisible();
@@ -78,10 +79,11 @@ export async function renderedGroups(page: Page) {
     .evaluateAll((elements) =>
       elements
         .flatMap((element) => {
+          if (element.closest("[data-multimodal-canvas-dock]")) return [];
           const rect = element.getBoundingClientRect();
           const tabs = Array.from(
             element.querySelectorAll<HTMLElement>(".dv-tab[data-tab-panel-id]"),
-          );
+          ).filter((tab) => !tab.closest("[data-multimodal-canvas-dock]"));
           if (!rect.width || !rect.height || !tabs.length) return [];
           return [
             {
@@ -223,12 +225,14 @@ export function registerWorkbenchLayoutMatrixTests(kinds: readonly LayoutMatrixK
               .poll(async () => (await savedContext(page, context))?.snapshot)
               .toEqual(latestSubmitted);
             const saved = await savedContext(page, context);
-            expect(saved.schemaVersion).toBe(6);
+            expect(saved.schemaVersion).toBe(WORKSPACE_SCHEMA_VERSION);
             expect(writes.length).toBeGreaterThan(0);
             expect(writes.every((keys) => keys.length === 1 && keys[0] === context)).toBe(true);
             const desktopGroups = await renderedGroups(page);
             expect(
-              desktopGroups.some((group) => group.tabs.join(",") === "inspector,discussion"),
+              desktopGroups.some(
+                (group) => group.tabs.includes("inspector") && group.tabs.includes("discussion"),
+              ),
             ).toBe(true);
             expect(
               desktopGroups.some((group) => group.floating && group.tabs.includes("class-palette")),
@@ -258,9 +262,7 @@ export function registerWorkbenchLayoutMatrixTests(kinds: readonly LayoutMatrixK
             await restoredCanvas();
             await expect(page.getByRole("button", { name: "布局", exact: true })).toBeVisible();
             await expect(workspace(page)).toHaveAttribute("data-compact", "false");
-            await expect(
-              page.getByText("保存的布局无法恢复，请从布局菜单重置。", { exact: true }),
-            ).toHaveCount(0);
+            await expect(page.getByText("保存的布局无法恢复。", { exact: true })).toHaveCount(0);
             await expectRenderedGroups(page, desktopGroups);
             expect(await savedContext(page, context)).toEqual(saved);
           },

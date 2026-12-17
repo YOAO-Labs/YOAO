@@ -1,8 +1,9 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { Icon } from "@/components/ui/Icon";
 import type { AnnotationResponse, VideoTrackKeyframe } from "@/types";
+import { WorkbenchPanelVisibleContext } from "../layout/workbenchPanelRegistry";
 import { QueueRow, QueueText } from "../components/QueueRow";
 import type { DiffMode } from "../modes/types";
 import type { VideoSelectionCommand } from "../state/videoSelectionCommand";
@@ -12,6 +13,7 @@ import {
   isVideoMaskTrack,
   isVideoTrack,
   trackReferenceAtFrame,
+  trackKeyframeAt,
   resolveTrackAtFrame,
   shortTrackId,
   sortedKeyframes,
@@ -22,12 +24,11 @@ import { addOutsideRange, isFrameOutside } from "./videoTrackOutside";
 import { useVideoReferenceConfig } from "./videoReferencePredict";
 import { visibleInReviewMode } from "./videoFrameViews";
 import type { AttributeSchema } from "@/api/projects";
-import { VideoTrackPanel, type TrackFilter } from "./VideoTrackPanel";
+import { TrackRows, VideoTrackPanel, type TrackFilter } from "./VideoTrackPanel";
 import { VideoTrackCardContent } from "../shell/selectionCard/VideoTrackCardContent";
 import type { VideoTrackGapMode } from "./VideoTrackComposeDialog";
 import { useVideoTrackActions } from "./useVideoTrackActions";
 import type {
-  VideoFrameEntry,
   VideoManagedTrackAnnotation,
   VideoTrackAnnotation,
   VideoTrackCompositionOptions,
@@ -184,15 +185,15 @@ export function VideoTrackSidebar({
   annotationsRef.current = annotations;
   const videoTracks = useMemo(() => annotations.filter(isVideoTrack), [annotations]);
   const videoTrackNumbers = useMemo(() => deriveTrackNumber(videoTracks), [videoTracks]);
-  const maskTracks = useMemo(
-    () =>
-      annotations.filter(isVideoMaskTrack).filter((annotation) => {
-        if (trackFilter === "all") return true;
-        const resolved = resolveVideoMaskTrackAtFrame(annotation.geometry, frameIndex);
-        return resolved !== null && visibleInReviewMode(resolved.source, reviewDisplayMode);
-      }),
-    [annotations, frameIndex, reviewDisplayMode, trackFilter],
-  );
+  const panelVisible = useContext(WorkbenchPanelVisibleContext);
+  const allMaskTracks = useMemo(() => annotations.filter(isVideoMaskTrack), [annotations]);
+  const maskTracks = useMemo(() => {
+    if (!panelVisible || view !== "roster" || trackFilter === "all") return allMaskTracks;
+    return allMaskTracks.filter((annotation) => {
+      const resolved = resolveVideoMaskTrackAtFrame(annotation.geometry, frameIndex);
+      return resolved !== null && visibleInReviewMode(resolved.source, reviewDisplayMode);
+    });
+  }, [allMaskTracks, frameIndex, panelVisible, reviewDisplayMode, trackFilter, view]);
   const selectedBboxes = useMemo(
     () => annotations.filter((ann) => isVideoBbox(ann) && selectedIds.includes(ann.id)),
     [annotations, selectedIds],
@@ -247,48 +248,13 @@ export function VideoTrackSidebar({
     return "两条轨迹的可见帧区间不能重叠";
   }, [canJoinSelectedTracks, selectedTracks]);
 
-  const currentKeyframe = useMemo(
-    () => selectedTrack?.geometry.keyframes.find((kf) => kf.frame_index === frameIndex) ?? null,
-    [frameIndex, selectedTrack],
-  );
-
-  const currentFrameEntries = useMemo(() => {
-    const out: VideoFrameEntry[] = [];
-    for (const ann of annotations) {
-      if (ann.is_hidden) continue;
-      if (
-        isVideoBbox(ann) &&
-        ann.geometry.frame_index === frameIndex &&
-        visibleInReviewMode("legacy", reviewDisplayMode)
-      ) {
-        out.push({
-          id: ann.id,
-          ann,
-          geom: ann.geometry,
-          className: ann.class_name,
-          source: "legacy",
-        });
-      } else if (isVideoTrack(ann) && !hiddenTrackIds.has(ann.geometry.track_id)) {
-        const resolved = resolveTrackAtFrame(ann.geometry, frameIndex);
-        if (resolved && visibleInReviewMode(resolved.source, reviewDisplayMode)) {
-          out.push({
-            id: ann.id,
-            ann,
-            geom: resolved.geom,
-            className: ann.class_name,
-            source: resolved.source,
-            occluded: resolved.occluded,
-            trackId: ann.geometry.track_id,
-          });
-        }
-      }
-    }
-    return out;
-  }, [annotations, frameIndex, hiddenTrackIds, reviewDisplayMode]);
+  const currentKeyframe =
+    selectedTrack && view !== "roster" ? trackKeyframeAt(selectedTrack.geometry, frameIndex) : null;
 
   const referenceConfig = useVideoReferenceConfig();
   const selectedTrackGhost = useMemo<VideoTrackGhost | null>(() => {
     if (
+      view === "roster" ||
       !selectedTrack ||
       selectedTrack.is_hidden ||
       hiddenTrackIds.has(selectedTrack.geometry.track_id) ||
@@ -296,7 +262,8 @@ export function VideoTrackSidebar({
     )
       return null;
     if (lockedTrackIds.has(selectedTrack.geometry.track_id)) return null;
-    if (currentFrameEntries.some((entry) => entry.ann.id === selectedTrack.id)) return null;
+    const current = resolveTrackAtFrame(selectedTrack.geometry, frameIndex);
+    if (current && visibleInReviewMode(current.source, reviewDisplayMode)) return null;
     const reference = trackReferenceAtFrame(
       selectedTrack.geometry,
       frameIndex,
@@ -314,7 +281,7 @@ export function VideoTrackSidebar({
       originFrame: reference.originFrame,
     };
   }, [
-    currentFrameEntries,
+    view,
     frameIndex,
     hiddenTrackIds,
     lockedTrackIds,
@@ -732,8 +699,8 @@ export function VideoTrackSidebar({
               {maskTracks.length} 条 · 帧间保持
             </span>
           </div>
-          <div className="grid min-w-0">
-            {maskTracks.map((annotation) => {
+          <TrackRows visible={panelVisible} tracks={maskTracks}>
+            {(annotation) => {
               const hidden = hiddenTrackIds.has(annotation.geometry.track_id);
               const locked = lockedTrackIds.has(annotation.geometry.track_id);
               const resolved = resolveVideoMaskTrackAtFrame(annotation.geometry, frameIndex);
@@ -819,8 +786,8 @@ export function VideoTrackSidebar({
                   </Button>
                 </QueueRow>
               );
-            })}
-          </div>
+            }}
+          </TrackRows>
         </section>
       )}
     </Fragment>

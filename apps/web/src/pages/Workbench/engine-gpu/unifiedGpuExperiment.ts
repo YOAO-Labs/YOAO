@@ -90,6 +90,7 @@ export interface GpuDeclutteredLabelViewportQuery {
 export interface GpuStagePickController {
   readonly backend: "webgpu";
   readonly sceneRevision: number;
+  prepareHover(signal: AbortSignal): Promise<void>;
   pickImmediateAtClient(clientX: number, clientY: number, containerRect: DOMRect): string | null;
   probeHoverAtClient(
     clientX: number,

@@ -60,6 +60,7 @@ import {
   panelMinimumWidth,
   panelSupportsContext,
   workbenchPanelTitle,
+  WorkbenchPanelVisibleContext,
   type WorkbenchPanelSlots,
   type WorkbenchWorkspaceCommands,
   type WorkbenchWorkspaceState,
@@ -67,6 +68,7 @@ import {
 import "dockview-react/dist/styles/dockview.css";
 import styles from "./WorkbenchDockWorkspace.module.css";
 import {
+  acquireShared3dOverlayHost,
   Workbench3DLayoutContext,
   type ThreeDLayoutActions,
   type ThreeDPanelId,
@@ -166,10 +168,14 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
       data-workbench-panel={api.id}
       aria-hidden={!visible}
     >
-      {hasBeenVisible ||
-      !["history", "ai-task", "video-tracker", "video-chapters", "track-workbench"].includes(api.id)
-        ? slots[api.id as PanelId]
-        : null}
+      <WorkbenchPanelVisibleContext.Provider value={visible}>
+        {hasBeenVisible ||
+        !["history", "ai-task", "video-tracker", "video-chapters", "track-workbench"].includes(
+          api.id,
+        )
+          ? slots[api.id as PanelId]
+          : null}
+      </WorkbenchPanelVisibleContext.Provider>
     </div>
   );
 }
@@ -386,6 +392,11 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     () => createWorkspacePreset("standard", bounds(), context),
     [bounds, context],
   );
+  const isShared3D = context.endsWith(":3d");
+  useLayoutEffect(() => {
+    if (!isShared3D || typeof document === "undefined") return;
+    return acquireShared3dOverlayHost(document.documentElement);
+  }, [isShared3D]);
   const owner = useWorkbenchWorkspaceLayout(context, fallback, standard, compact);
   const [api, setApi] = useState<DockviewApi | null>(null);
   const dropOverlays = useMemo(
@@ -435,6 +446,11 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       engine.isCanvasMaximized() ? "focus" : getActiveWorkspacePreset(engine.capture(), context),
     );
     const opened = PERIPHERAL_PANELS.filter((id) => engine.isVisible(id));
+    const canvasRect = api.getPanel("canvas")?.group.element.getBoundingClientRect();
+    const rightDockInset =
+      canvasRect && canvasRect.width > 0 && typeof window !== "undefined"
+        ? Math.max(0, Math.round(window.innerWidth - canvasRect.right))
+        : undefined;
     const next = {
       sides: engine.getSides(),
       taskQueueVisible: opened.includes("task-queue"),
@@ -449,6 +465,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       canvasMaximized: engine.isCanvasMaximized(),
       taskQueueWidth: api.getPanel("task-queue")?.api.width ?? 220,
       inspectorWidth: api.getPanel("inspector")?.api.width ?? 260,
+      rightDockInset,
       disabled: latest.current.owner.readOnly,
     };
     if (JSON.stringify(published.current) !== JSON.stringify(next)) {
@@ -712,6 +729,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     const blocked = () => latest.current.owner.readOnly || latest.current.compact;
     const setOverlayPassthrough = (active: boolean) => {
       host.current?.classList.toggle(styles.dragPassthrough, active);
+      document.documentElement.toggleAttribute("data-workbench-panel-dragging", active);
     };
     const armOverlayPassthrough = (nativeEvent: DragEvent | PointerEvent) => {
       if (!(nativeEvent instanceof DragEvent) || nativeEvent.shiftKey) return;

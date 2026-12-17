@@ -25,6 +25,8 @@ const { browserEnvironment } = await import(
 
 const smoke = process.argv.includes("--smoke");
 const workbench = process.argv.includes("--workbench");
+if (process.argv.includes("--playback") && !workbench)
+  throw new Error("--playback requires --workbench");
 const buildOnly = process.argv.includes("--build-only");
 if (buildOnly && (!smoke || workbench)) throw new Error("--build-only requires --smoke");
 const rounds = Number(process.env.UNIFIED_GPU_BENCH_ROUNDS ?? (smoke ? 1 : 5));
@@ -819,7 +821,7 @@ window.__runUnifiedGpuBench = async ({
   const pickProbes = [
     [0.42, 0.42, "hero-holed"],
     [0.5, 0.5, "hole-underlay"],
-    [0.04 / gridCols, 0.04 / gridRows, null],
+    [1 - 1 / gridCols, 1 - 0.5 / gridRows, null],
     ...cellProbes,
   ];
   const coldPickSamples = [];

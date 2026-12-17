@@ -1547,6 +1547,44 @@ export async function loadPointCloudLodManifestV1(
   return { ...parsed, chunk_file: { ...parsed.chunk_file, url: new URL(chunkUrl, base).href } };
 }
 
+const OCTREE_READ_CONCURRENCY = 6;
+
+export async function loadOctreeLodNodes(
+  manifest: AapPointCloudLodManifestV1,
+  nodes: readonly AapPointCloudLodNodeV1[],
+  options: OctreeNodeLoadOptions,
+) {
+  const state = stateForOwner();
+  check(state, options.signal);
+  const batch = new AbortController();
+  const abort = () => batch.abort(options.signal?.reason);
+  options.signal?.addEventListener("abort", abort, { once: true });
+  const request = { ...options, signal: batch.signal };
+  const slices = new Array<{ node: AapPointCloudLodNodeV1; packedBytes: Uint8Array }>(nodes.length);
+  let next = 0;
+  const read = async () => {
+    while (next < nodes.length) {
+      check(state, batch.signal);
+      const index = next++;
+      const node = nodes[index];
+      const { bytes } = await loadOctreeLodNodeBytes(manifest, node, request);
+      slices[index] = { node, packedBytes: bytes };
+    }
+  };
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(nodes.length, OCTREE_READ_CONCURRENCY) }, read),
+    );
+    check(state, batch.signal);
+    return slices;
+  } catch (error) {
+    batch.abort();
+    throw error;
+  } finally {
+    options.signal?.removeEventListener("abort", abort);
+  }
+}
+
 export async function loadOctreeLodNodeBytes(
   manifest: AapPointCloudLodManifestV1,
   node: AapPointCloudLodNodeV1,
@@ -1578,6 +1616,7 @@ export async function loadOctreeLodNodeBytes(
     64,
     async (signal) => {
       const opfsHit = await readOpfsBinary("pcd-decoded-v1", opfsKey);
+      signal.throwIfAborted();
       if (opfsHit && opfsHit.byteLength === node.byte_length) {
         resolvedSource = "opfs";
         return opfsHit;

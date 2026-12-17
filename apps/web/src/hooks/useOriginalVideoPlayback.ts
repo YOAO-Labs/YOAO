@@ -48,11 +48,13 @@ interface WarmVideoEntry {
 }
 
 const MAX_WARM_VIDEO_LEASES = 4;
+let activeWarmScopes = 0;
 const warmVideoLeases = new Map<string, WarmVideoEntry>();
 const inflightVideoPrefetch = new Map<
   string,
   {
     owner: OriginalOwner;
+    token: string | null;
     controller: AbortController;
     promise: Promise<WarmVideoEntry | null>;
   }
@@ -74,6 +76,17 @@ function clearWarmVideoLeases(onUnload = false): void {
   warmVideoLeases.clear();
 }
 
+export function retainOriginalVideoWarmScope(): () => void {
+  activeWarmScopes += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeWarmScopes = Math.max(0, activeWarmScopes - 1);
+    if (activeWarmScopes === 0) clearWarmVideoLeases(false);
+  };
+}
+
 function stashWarmVideoLease(
   owner: OriginalOwner,
   resource: VideoOriginalResource,
@@ -81,7 +94,12 @@ function stashWarmVideoLease(
   lease: OriginalVideoLease,
   token: string | null,
 ): boolean {
-  if (!isOriginalOwnerCurrent(owner) || lease.expiresAt <= Date.now() + 15_000) {
+  if (
+    !isOriginalOwnerCurrent(owner) ||
+    !token ||
+    token !== useAuthStore.getState().token ||
+    lease.expiresAt <= Date.now() + 15_000
+  ) {
     return false;
   }
   const key = warmVideoKey(owner, resource);
@@ -191,8 +209,9 @@ export function prefetchOriginalVideoLease(
   if (!isOriginalOwnerCurrent(owner)) return;
   const key = warmVideoKey(owner, resource);
   if (warmVideoLeases.has(key) || inflightVideoPrefetch.has(key)) return;
-  const controller = new AbortController();
   const token = useAuthStore.getState().token;
+  if (!token) return;
+  const controller = new AbortController();
   const promise = (async (): Promise<WarmVideoEntry | null> => {
     try {
       const hinted = readVideoIdentityHint(owner, resource);
@@ -233,7 +252,11 @@ export function prefetchOriginalVideoLease(
           identity,
         });
       }
-      if (controller.signal.aborted || !isOriginalOwnerCurrent(owner)) {
+      if (
+        controller.signal.aborted ||
+        !isOriginalOwnerCurrent(owner) ||
+        token !== useAuthStore.getState().token
+      ) {
         void lease.release();
         return null;
       }
@@ -250,18 +273,19 @@ export function prefetchOriginalVideoLease(
       }
     }
   })();
-  inflightVideoPrefetch.set(key, { owner, controller, promise });
+  inflightVideoPrefetch.set(key, { owner, token, controller, promise });
 }
 
 useAuthStore.subscribe(() => {
+  const currentToken = useAuthStore.getState().token;
   for (const [key, entry] of warmVideoLeases) {
-    if (!isOriginalOwnerCurrent(entry.owner)) {
+    if (!isOriginalOwnerCurrent(entry.owner) || entry.token !== currentToken) {
       warmVideoLeases.delete(key);
       void entry.lease.release();
     }
   }
   for (const [key, job] of inflightVideoPrefetch) {
-    if (!isOriginalOwnerCurrent(job.owner)) {
+    if (!isOriginalOwnerCurrent(job.owner) || job.token !== currentToken) {
       job.controller.abort();
       inflightVideoPrefetch.delete(key);
     }
@@ -697,10 +721,12 @@ class VideoSession {
     this.video?.removeEventListener("leavepictureinpicture", this.checkBackground);
     this.clearTimers();
     const stashed =
+      activeWarmScopes > 0 &&
       !this.closing &&
       this.lease &&
       this.snapshot.identity &&
       isOriginalOwnerCurrent(this.owner) &&
+      this.preparedToken === useAuthStore.getState().token &&
       stashWarmVideoLease(
         this.owner,
         this.resource,

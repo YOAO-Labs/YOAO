@@ -308,7 +308,7 @@ async function save(page: Page, fixture: ScopeCase) {
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === `/api/v1/tasks/${fixture.taskId}/annotations`,
   );
-  await picker(page).locator("span").filter({ hasText: /^car$/ }).click();
+  await picker(page).getByText("car", { exact: true }).first().click();
   const response = await responsePromise;
   expect(response.ok(), await response.text()).toBe(true);
   const payload = response.request().postDataJSON() as Annotation;
@@ -366,12 +366,19 @@ async function seedTracks(request: APIRequestContext, fixture: ScopeCase) {
 
 function row(page: Page, track: Annotation): Locator {
   return track.geometry.type === "video_track_bbox"
-    ? page.getByTestId("video-track-row").filter({ hasText: track.geometry.track_id!.slice(0, 8) })
+    ? page.locator(`[data-testid="video-track-row"][data-annotation-id="${track.id}"]`)
     : page.getByTestId(
         track.geometry.type === "video_track_mask"
           ? `video-mask-track-${track.id}`
           : `box-list-item-${track.id}`,
       );
+}
+
+async function expectTrackContextIdentity(page: Page, track: Annotation) {
+  const shortId = track.geometry.track_id!.slice(0, 8);
+  await expect(
+    page.getByTestId("video-track-context-bar").locator(`[title$="· ${shortId}"]`),
+  ).toBeVisible();
 }
 
 async function collapseSelectedCard(page: Page) {
@@ -381,9 +388,7 @@ async function collapseSelectedCard(page: Page) {
 
 async function selectTrack(page: Page, track: Annotation) {
   await row(page, track).click();
-  await expect(page.getByTestId("video-track-context-bar")).toContainText(
-    track.geometry.track_id!.slice(0, 8),
-  );
+  await expectTrackContextIdentity(page, track);
   await collapseSelectedCard(page);
 }
 
@@ -538,7 +543,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
         "aria-pressed",
         "true",
       );
-      await expect(page.getByTestId("video-track-context-bar")).toContainText("f2-bbox");
+      await expectTrackContextIdentity(page, tracks.bbox);
       await chooseTool(page, "select");
       await clickPoint(page, [0.94, 0.9]);
       await seek(page, 0);
@@ -660,25 +665,42 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
     };
 
     const surface = stage(page);
-    const tracksCanvas = surface.locator(".konvajs-content > canvas").nth(1);
     const clientPoint = async ([x, y]: Point): Promise<Point> => {
       const bounds = await renderedMediaBounds(surface);
       return [bounds.x + x * bounds.width, bounds.y + y * bounds.height];
     };
     const expectPaint = async (solid: Point, empty: Point[]) => {
+      const bounds = await renderedMediaBounds(surface);
+      const backgroundProbe: Point = [bounds.x + 2, bounds.y + 2];
       const locations = await Promise.all([solid, ...empty].map(clientPoint));
       await expect
         .poll(() =>
-          tracksCanvas.evaluate((node, positions) => {
-            const canvas = node as HTMLCanvasElement;
-            const rect = canvas.getBoundingClientRect();
-            const context = canvas.getContext("2d")!;
-            return positions.map(([clientX, clientY]) => {
-              const x = Math.floor(((clientX - rect.left) * canvas.width) / rect.width);
-              const y = Math.floor(((clientY - rect.top) * canvas.height) / rect.height);
-              return context.getImageData(x, y, 1, 1).data[3] > 0;
-            });
-          }, locations),
+          surface.evaluate(
+            (root, { positions, bg }) => {
+              const canvases = Array.from(
+                root.querySelectorAll<HTMLCanvasElement>(".konvajs-content > canvas"),
+              );
+              const overlayContexts = canvases
+                .map((canvas) => {
+                  const rect = canvas.getBoundingClientRect();
+                  const context = canvas.getContext("2d");
+                  if (!context || rect.width <= 0 || rect.height <= 0) return null;
+                  const bx = Math.floor(((bg[0] - rect.left) * canvas.width) / rect.width);
+                  const by = Math.floor(((bg[1] - rect.top) * canvas.height) / rect.height);
+                  const isOpaqueMedia = context.getImageData(bx, by, 1, 1).data[3] > 200;
+                  return isOpaqueMedia ? null : { canvas, rect, context };
+                })
+                .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+              return positions.map(([clientX, clientY]) =>
+                overlayContexts.some(({ canvas, rect, context }) => {
+                  const x = Math.floor(((clientX - rect.left) * canvas.width) / rect.width);
+                  const y = Math.floor(((clientY - rect.top) * canvas.height) / rect.height);
+                  return context.getImageData(x, y, 1, 1).data[3] > 0;
+                }),
+              );
+            },
+            { positions: locations, bg: backgroundProbe },
+          ),
         )
         .toEqual([true, ...empty.map(() => false)]);
     };
@@ -866,7 +888,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
     await expect(stage(page)).toHaveAttribute("data-video-frame-index", "0");
     await expectScope(page, "track");
     await expect(page.getByTestId("video-tool-btn-track")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("video-track-context-bar")).toContainText("f2-bbox");
+    await expectTrackContextIdentity(page, tracks.bbox);
     await expect(hint(page)).toBeHidden();
     await expect(picker(page)).toBeHidden();
     expect(scopeCase.writes).toHaveLength(1);
@@ -934,7 +956,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
       "aria-pressed",
       "true",
     );
-    await expect(page.getByTestId("video-track-context-bar")).toContainText("f2-polyg");
+    await expectTrackContextIdentity(page, tracks.polygon);
     await expect(picker(page)).toBeHidden();
     await expect(hint(page)).toBeHidden();
     expect(scopeCase.writes).toHaveLength(1);

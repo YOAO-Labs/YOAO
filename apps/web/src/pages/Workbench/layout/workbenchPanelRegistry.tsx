@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, type ReactNode } from "react";
 import type { CameraPresentation, PanelId, WorkspaceContext } from "./workbenchLayoutSnapshot";
 import type {
   CameraDisplayState,
@@ -8,6 +8,7 @@ import type {
 import type { ThreeDWorkspacePresetId } from "./workbenchLayoutPresets";
 
 export type WorkbenchPanelSlots = Record<PanelId, ReactNode>;
+export const WorkbenchPanelVisibleContext = createContext(true);
 export interface WorkbenchWorkspaceCommands {
   show(id: PanelId): void;
   hide(id: PanelId): void;
@@ -30,6 +31,7 @@ export interface WorkbenchWorkspaceState {
   canvasMaximized: boolean;
   taskQueueWidth: number;
   inspectorWidth: number;
+  rightDockInset?: number;
   disabled: boolean;
 }
 

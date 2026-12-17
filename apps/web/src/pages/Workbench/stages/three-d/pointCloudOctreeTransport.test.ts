@@ -5,7 +5,11 @@ import type {
   AapPointCloudLodNodeV1,
 } from "../../engine-gpu/octreeCullCompute";
 import { useAuthStore } from "@/stores/authStore";
-import { createTaskPointCloudLodFetcher, loadOctreeLodNodeBytes } from "./pointCloudAssetCache";
+import {
+  createTaskPointCloudLodFetcher,
+  loadOctreeLodNodeBytes,
+  loadOctreeLodNodes,
+} from "./pointCloudAssetCache";
 
 function fixture(contentId: string) {
   const node: AapPointCloudLodNodeV1 = {
@@ -32,6 +36,69 @@ function fixture(contentId: string) {
   };
   return { manifest, node };
 }
+
+function batchFixture(id: string) {
+  const { manifest, node } = fixture(id);
+  const nodes = Array.from({ length: 20 }, (_, i) => ({
+    ...node,
+    id: String(i),
+    byte_offset: i * 8,
+  }));
+  return {
+    manifest: { ...manifest, nodes, chunk_file: { ...manifest.chunk_file, size_bytes: 160 } },
+    nodes,
+  };
+}
+
+it("bounds active ranges, preserves selection order when reads finish out of order", async () => {
+  const { manifest, nodes } = batchFixture("ordered");
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pending = 0,
+    peak = 0;
+  const fetchImpl = vi.fn<typeof fetch>(async (_, init) => {
+    const range = (init?.headers as Record<string, string>).Range.slice(6);
+    const index = parseInt(range, 10) / 8;
+    pending++;
+    peak = Math.max(peak, pending);
+    if (index === 0) await first;
+    else await new Promise((resolve) => setTimeout(resolve, 2));
+    pending--;
+    return new Response(new Uint8Array(8).fill(index), {
+      status: 206,
+      headers: { "Content-Range": `bytes ${range}/160` },
+    });
+  });
+  const loaded = loadOctreeLodNodes(manifest, nodes, { fetchImpl });
+  await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(20));
+  release();
+  const slices = await loaded;
+  expect(peak).toBeGreaterThan(1);
+  expect(peak).toBeLessThanOrEqual(6);
+  expect(slices.map((s) => s.packedBytes[0])).toEqual(nodes.map((n) => Number(n.id)));
+});
+
+it("cancels pending ranges and never starts queued nodes after changing views", async () => {
+  const { manifest, nodes } = batchFixture("cancel");
+  const signals: AbortSignal[] = [];
+  const fetchImpl = vi.fn<typeof fetch>(
+    (_, init) =>
+      new Promise((_, reject) => {
+        const signal = init!.signal!;
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+  );
+  const controller = new AbortController();
+  const pending = loadOctreeLodNodes(manifest, nodes, { fetchImpl, signal: controller.signal });
+  await vi.waitFor(() => expect(signals).toHaveLength(6));
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetchImpl).toHaveBeenCalledTimes(6);
+  expect(signals.every((s) => s.aborted)).toBe(true);
+});
 
 it("authenticates the task's exact LOD routes and rejects foreign chunks and retired sessions", async () => {
   const path = "/api/v1/tasks/task-1/point-cloud/lod";

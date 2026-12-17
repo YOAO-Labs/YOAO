@@ -297,6 +297,12 @@ export function sortedKeyframes(track: VideoTrackGeometry) {
   return getTrackIndex(track).keyframes;
 }
 
+export function trackKeyframeAt(track: VideoTrackGeometry, frameIndex: number) {
+  const keyframes = sortedKeyframes(track);
+  const index = lowerBound(keyframes, frameIndex, (kf) => kf.frame_index);
+  return keyframes[index]?.frame_index === frameIndex ? keyframes[index] : undefined;
+}
+
 export function upsertKeyframe(
   track: VideoTrackGeometry,
   frameIndex: number,
@@ -354,14 +360,13 @@ export function resolveTrackAtFrame(
   const cache = getResolvedCache(track);
   if (cache.has(frameIndex)) return cache.get(frameIndex) ?? null;
 
-  const { keyframes, visibleKeyframes, outsideRanges } = getTrackIndex(track);
+  const { visibleKeyframes, outsideRanges } = getTrackIndex(track);
   if (isFrameInOutsideRanges(outsideRanges, frameIndex)) {
     setResolvedCache(track, frameIndex, null);
     return null;
   }
 
-  const exactIndex = lowerBound(keyframes, frameIndex, (kf) => kf.frame_index);
-  const exact = keyframes[exactIndex]?.frame_index === frameIndex ? keyframes[exactIndex] : null;
+  const exact = trackKeyframeAt(track, frameIndex);
   if (exact) {
     const resolved = {
       geom: exact.bbox,

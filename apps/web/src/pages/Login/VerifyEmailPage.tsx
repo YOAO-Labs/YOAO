@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams, Navigate } from "react-router-dom";
+import { useSearchParams, Navigate } from "react-router-dom";
 import { invitationsApi } from "@/api/invitations";
-import { Icon } from "@/components/ui/Icon";
+import { AuthHeading, AuthPrimaryLink } from "./AuthLayout";
 
 type Phase = "verifying" | "done" | "error";
 
@@ -27,48 +27,26 @@ export function VerifyEmailPage() {
 
   if (!token) return <Navigate to="/login" replace />;
 
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
-      <div className="w-[min(380px,100%)]">
-        <div className="mb-8 flex items-center justify-center gap-2.5">
-          <div className="flex size-8 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
-            <Icon name="lock" size={16} />
-          </div>
-          <span className="text-heading font-semibold">邮箱验证</span>
-        </div>
-
-        <div className="px-8 py-7 text-center">
-          {phase === "verifying" && (
-            <div className="text-sm text-muted-foreground">正在验证邮箱…</div>
-          )}
-
-          {phase === "done" && (
-            <>
-              <div className="mb-4 text-sm text-muted-foreground">邮箱已验证，现在可以登录了。</div>
-              <Link
-                to="/login"
-                className="text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-              >
-                前往登录
-              </Link>
-            </>
-          )}
-
-          {phase === "error" && (
-            <>
-              <div className="mb-4 text-sm text-status-danger">
-                {error || "验证链接无效或已过期"}
-              </div>
-              <Link
-                to="/login"
-                className="text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-              >
-                返回登录
-              </Link>
-            </>
-          )}
-        </div>
+  if (phase === "verifying") {
+    return (
+      <div role="status">
+        <AuthHeading title="正在验证邮箱…" icon="loader2" />
       </div>
-    </div>
+    );
+  }
+
+  const failed = phase === "error";
+  return (
+    <>
+      <div role={failed ? "alert" : "status"}>
+        <AuthHeading
+          title={failed ? "邮箱验证失败" : "验证成功"}
+          icon={failed ? "circleAlert" : "checkCircle"}
+        >
+          {failed ? error || "验证链接无效或已过期" : "邮箱已验证，现在可以登录了。"}
+        </AuthHeading>
+      </div>
+      <AuthPrimaryLink to="/login">{failed ? "返回登录" : "前往登录"}</AuthPrimaryLink>
+    </>
   );
 }

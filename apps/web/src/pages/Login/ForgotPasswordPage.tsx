@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { apiClient } from "@/api/client";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
-import { Input } from "@/components/shadcn/ui/input";
 import { Captcha, isCaptchaRequired } from "@/components/Captcha";
+import { AuthField } from "./AuthFields";
+import { AuthButton, AuthError, AuthFooter, AuthHeading, AuthPrimaryLink } from "./AuthLayout";
+import styles from "./LoginPage.module.css";
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -36,72 +35,39 @@ export function ForgotPasswordPage() {
     }
   };
 
+  if (sent) {
+    return (
+      <>
+        <div role="status">
+          <AuthHeading title="请查收邮件" icon="mail">
+            如果该邮箱已注册，您将收到一封包含重置链接的邮件。若未收到，请联系管理员协助重置。
+          </AuthHeading>
+        </div>
+        <AuthPrimaryLink to="/login">返回登录</AuthPrimaryLink>
+      </>
+    );
+  }
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
-      <div className="w-[min(380px,100%)]">
-        <div className="mb-8 flex items-center justify-center gap-2.5">
-          <div className="flex size-8 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
-            <Icon name="key" size={16} />
-          </div>
-          <span className="text-heading font-semibold">忘记密码</span>
-        </div>
-
-        <div className="px-8 py-7">
-          {sent ? (
-            <div className="text-center">
-              <div className="mb-4 text-left text-sm text-muted-foreground">
-                <p className="m-0">如果该邮箱已注册，您将收到一封包含重置链接的邮件。</p>
-                <p className="mt-2 m-0">若未收到，请联系管理员协助重置。</p>
-              </div>
-              <Link
-                to="/login"
-                className="text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-              >
-                返回登录
-              </Link>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit}>
-              <label
-                htmlFor="recovery-email"
-                className="mb-1.5 block text-sm font-medium text-muted-foreground"
-              >
-                邮箱地址
-              </label>
-              <Input
-                id="recovery-email"
-                type="email"
-                autoComplete="email"
-                placeholder="your@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-              {error && <div className="mt-2 text-sm text-status-danger">{error}</div>}
-              <div className="mt-3.5">
-                <Captcha onChange={setCaptchaToken} />
-              </div>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={loading || (captchaRequired && !captchaToken)}
-                className="mt-3.5 w-full"
-              >
-                {loading ? "提交中..." : "发送重置链接"}
-              </Button>
-
-              <div className="mt-2.5 text-center">
-                <Link
-                  to="/login"
-                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                >
-                  返回登录
-                </Link>
-              </div>
-            </form>
-          )}
-        </div>
-      </div>
-    </div>
+    <>
+      <AuthHeading title="忘记密码">输入注册邮箱，我们会向你发送密码重置链接。</AuthHeading>
+      {error && <AuthError>{error}</AuthError>}
+      <form onSubmit={handleSubmit} className={styles.form}>
+        <AuthField
+          id="recovery-email"
+          label="邮箱地址"
+          type="email"
+          autoComplete="email"
+          placeholder="your@company.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <Captcha theme="dark" onChange={setCaptchaToken} />
+        <AuthButton pending={loading} disabled={captchaRequired && !captchaToken}>
+          {loading ? "发送中…" : "发送重置链接"}
+        </AuthButton>
+      </form>
+      <AuthFooter />
+    </>
   );
 }

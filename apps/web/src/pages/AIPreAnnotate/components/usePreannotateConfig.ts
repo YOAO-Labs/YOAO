@@ -117,14 +117,14 @@ function useBackendPreannotateConfig({
   const setupQ = useQuery({
     queryKey: mlBackendSetupQueryKey(projectId, backendId),
     queryFn: () => mlBackendsApi.setup(projectId, backendId as string),
-    enabled: !!backendId && !skipBackendDiscovery,
+    enabled: !!projectId && !!backendId && !skipBackendDiscovery,
     staleTime: 60_000,
     retry: false,
   });
   const capabilitiesQ = useQuery({
     queryKey: ["ml-backends", projectId, backendId, "capabilities"],
     queryFn: () => mlBackendsApi.capabilities(projectId, backendId as string),
-    enabled: !!backendId && !skipBackendDiscovery,
+    enabled: !!projectId && !!backendId && !skipBackendDiscovery,
     staleTime: 60_000,
     retry: false,
   });

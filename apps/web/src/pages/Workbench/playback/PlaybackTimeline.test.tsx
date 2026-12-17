@@ -196,4 +196,66 @@ describe("PlaybackTimeline", () => {
     fireEvent.pointerMove(slider!, { clientX: 100 });
     expect(screen.getByText(/3D: 0 · 前视: 2/)).toBeInTheDocument();
   });
+
+  it("supports controlled timeline window, banner slot, selected keyframe diamonds, and clickable issue markers", () => {
+    const onSeekIssueFrame = vi.fn();
+    const onSeek = vi.fn();
+    const onWindowUserChange = vi.fn();
+    const model: PlaybackDockModel = {
+      ...buildModel(10, 100),
+      lanes: [
+        {
+          kind: "object",
+          trackId: "trk-1",
+          label: "#1 car",
+          color: "#22c55e",
+          selected: true,
+          segments: [{ from: asFrame(0), to: asFrame(20) }],
+          keyframes: [asFrame(0), asFrame(20)],
+        },
+        {
+          kind: "markers",
+          purpose: "issue",
+          markers: [{ frame: asFrame(17), label: "问题 F17", tone: "danger" }],
+        },
+      ],
+      commands: {
+        ...buildModel(10, 100).commands,
+        seek: onSeek,
+        seekIssueFrame: onSeekIssueFrame,
+      },
+    };
+
+    render(
+      <PlaybackDock
+        source={{ kind: "ready", model }}
+        layout={{ expanded: true, height: 244 }}
+        onLayoutChange={() => {}}
+        tabs={OVERVIEW_ONLY}
+        onTabsChange={() => {}}
+        maxTimelineHeight={420}
+        constrainedReason={null}
+        timelineWindow={{ from: 5, to: 55 }}
+        onTimelineWindowUserChange={onWindowUserChange}
+        banner={<div data-testid="custom-dock-banner">review-scope</div>}
+        testId="video-playback-dock"
+      />,
+    );
+
+    const dock = screen.getByTestId("video-playback-dock");
+    expect(dock).toHaveAttribute("data-window-start", "5");
+    expect(dock).toHaveAttribute("data-window-end", "55");
+    expect(screen.getByTestId("custom-dock-banner")).toHaveTextContent("review-scope");
+    expect(screen.getAllByTestId("playback-dock-track-keyframe")).toHaveLength(2);
+
+    const marker = screen.getByTestId("video-issue-marker");
+    expect(marker).toHaveAttribute("title", "问题 · F 17");
+    expect(marker).toHaveAttribute("data-workbench-issue-navigation", "");
+    fireEvent.click(marker);
+    expect(onSeekIssueFrame).toHaveBeenCalledWith(17);
+    expect(onSeek).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("playback-dock-zoom-reset"));
+    expect(onWindowUserChange).toHaveBeenCalledWith({ from: 0, to: 99 });
+  });
 });

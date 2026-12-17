@@ -125,13 +125,9 @@ export function TopBar({
             aria-label={WHATS_NEW_LABEL}
             aria-haspopup="dialog"
             onClick={() => useWhatsNewStore.getState().openManually()}
-            className="inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md px-1 text-sm font-semibold tracking-[0.01em] hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md px-1 text-sm font-semibold tracking-[0.01em] hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring sm:pe-1.5"
           >
-            <img
-              src="/ai-annotation-platform-icon.svg"
-              alt=""
-              className="size-[22px] shrink-0 rounded-md"
-            />
+            <img src="/ai-annotation-platform-icon.svg" alt="" className="size-[22px] shrink-0" />
             <span className="max-sm:sr-only">YOAO</span>
           </button>
           <div className="flex shrink-0 items-center gap-2">

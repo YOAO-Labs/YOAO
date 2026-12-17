@@ -57,4 +57,61 @@ describe("useVideoPlaybackDockModel track lane labels", () => {
       { id: "trk_late_person", label: "#2 person" },
     ]);
   });
+
+  it("includes propagation range lane only while propagateRange is active", () => {
+    const { result, rerender } = renderHook(
+      ({ propagateRange }: { propagateRange: { startFrame: number; endFrame: number } | null }) =>
+        useVideoPlaybackDockModel({
+          frameIndex: 4,
+          maxFrame: 20,
+          largeFrameStep: 5,
+          isPlaying: false,
+          jogPlayback: { direction: 0, rate: 1 },
+          rate: 1,
+          annotations: [],
+          propagateRange,
+          playbackError: null,
+          onRateChange: () => {},
+          onRetryPlayback: () => {},
+          onSeek: () => {},
+          onSeekByFrames: () => {},
+          onSeekKeyframe: () => {},
+          onTogglePlay: () => {},
+        }),
+      {
+        initialProps: {
+          propagateRange: { startFrame: 4, endFrame: 16 } as {
+            startFrame: number;
+            endFrame: number;
+          } | null,
+        },
+      },
+    );
+
+    expect(result.current.kind).toBe("ready");
+    if (result.current.kind !== "ready") return;
+    expect(
+      result.current.model.lanes.find(
+        (lane) => lane.kind === "range" && lane.purpose === "propagation",
+      ),
+    ).toEqual({
+      kind: "range",
+      purpose: "propagation",
+      ranges: [
+        expect.objectContaining({
+          label: "传播范围",
+          range: { from: 4, to: 16 },
+        }),
+      ],
+    });
+
+    rerender({ propagateRange: null });
+    expect(result.current.kind).toBe("ready");
+    if (result.current.kind !== "ready") return;
+    expect(
+      result.current.model.lanes.find(
+        (lane) => lane.kind === "range" && lane.purpose === "propagation",
+      ),
+    ).toBeUndefined();
+  });
 });

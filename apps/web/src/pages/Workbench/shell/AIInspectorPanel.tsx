@@ -1815,7 +1815,7 @@ function BoxesList({
           <ScrollArea
             ref={parentRef}
             className={cn(
-              "flex-1 overflow-y-auto [overflow-anchor:none]",
+              "flex-1 overflow-y-auto scroll-pt-8 [overflow-anchor:none]",
               hasSelectionBar && "pb-16",
             )}
           >

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { Rect, Group, Circle, Line } from "react-konva";
 import type Konva from "konva";
 import type { Keypoint, VideoPolygonGeometry, VideoRotatedBboxGeometry } from "@/types";
@@ -99,19 +99,47 @@ function VideoKonvaInteractionLayerComponent({
   const handleObbKnobRef = useRef<Konva.Circle>(null);
   const keypointHandleRefs = useRef<(Konva.Circle | null)[]>([]);
   const polyLineRef = useRef<Konva.Line>(null);
-  const polyHolesRef = useRef<VideoPolygonGeometry["holes"]>(polyEditPreview?.holes);
-  polyHolesRef.current = polyEditPreview?.holes;
+  const polyDragSessionRef = useRef<VideoDragState>(null);
+  const livePolyRef = useRef<{
+    id: string;
+    points: [number, number][];
+    holes?: VideoPolygonGeometry["holes"];
+  } | null>(null);
+  if (drag !== polyDragSessionRef.current) {
+    polyDragSessionRef.current = drag;
+    livePolyRef.current = null;
+  }
+  const polyEditPreviewRef = useRef<VideoPolyEditPreview | null>(polyEditPreview ?? null);
+  polyEditPreviewRef.current = polyEditPreview ?? null;
 
   const isDragging = Boolean(drag && drag.kind !== "pan");
   const handleSize = screenToWorld(BOX_HANDLE_SCREEN_PX, scale);
   const previewDash = useMemo(() => [screenToWorld(6, scale), screenToWorld(4, scale)], [scale]);
   const previewHex = preview ? colorToHex(preview.color) : "";
+  const activeLivePoly =
+    polyEditPreview && livePolyRef.current?.id === polyEditPreview.id ? livePolyRef.current : null;
+  const effectivePolyPoints = activeLivePoly?.points ?? polyEditPreview?.points ?? null;
   const polyPointsFlat = useMemo(
     () =>
-      polyEditPreview
-        ? polyEditPreview.points.flatMap(([px, py]) => [px * size.w, py * size.h])
+      effectivePolyPoints
+        ? effectivePolyPoints.flatMap(([px, py]) => [px * size.w, py * size.h])
         : null,
-    [polyEditPreview, size.w, size.h],
+    [effectivePolyPoints, size.w, size.h],
+  );
+  const hasPolyHoles = Boolean(
+    polyEditPreview && !polyEditPreview.open && polyEditPreview.holes?.length,
+  );
+  const polySceneFunc = useCallback(
+    (context: Konva.Context, shape: Konva.Shape) => {
+      const previewState = polyEditPreviewRef.current;
+      if (!previewState || previewState.open) return;
+      const active = livePolyRef.current?.id === previewState.id ? livePolyRef.current : null;
+      const points = active?.points ?? previewState.points;
+      const holes = active?.holes ?? previewState.holes;
+      if (!holes?.length) return;
+      drawEvenOddShape(context, shape, [{ points, holes }], size.w, size.h);
+    },
+    [size.w, size.h],
   );
 
   useEffect(() => {
@@ -202,6 +230,11 @@ function VideoKonvaInteractionLayerComponent({
       }
 
       if (live.kind === "polyMove" || live.kind === "polyVertex") {
+        livePolyRef.current = {
+          id: live.id,
+          points: live.current,
+          holes: live.kind === "polyMove" ? live.currentHoles : polyEditPreviewRef.current?.holes,
+        };
         const line = polyLineRef.current;
         if (line) {
           const pts = live.current;
@@ -211,17 +244,6 @@ function VideoKonvaInteractionLayerComponent({
             flat[i * 2 + 1] = pts[i][1] * size.h;
           }
           line.points(flat);
-          if (
-            live.kind === "polyMove" &&
-            live.currentHoles?.length &&
-            polyEditPreview &&
-            !polyEditPreview.open
-          ) {
-            const rings = [{ points: pts, holes: live.currentHoles }];
-            line.sceneFunc((context, shape) => {
-              drawEvenOddShape(context, shape, rings, size.w, size.h);
-            });
-          }
         }
         layer.batchDraw();
       }
@@ -236,7 +258,6 @@ function VideoKonvaInteractionLayerComponent({
     handleBox,
     handleObb,
     handleKeypoints,
-    polyEditPreview,
   ]);
 
   return (
@@ -264,20 +285,8 @@ function VideoKonvaInteractionLayerComponent({
           name="video-poly-drag-preview"
           points={polyPointsFlat}
           closed={!polyEditPreview.open}
-          fillRule={!polyEditPreview.open && polyEditPreview.holes?.length ? "evenodd" : undefined}
-          sceneFunc={
-            !polyEditPreview.open && polyEditPreview.holes?.length
-              ? (context, shape) => {
-                  drawEvenOddShape(
-                    context,
-                    shape,
-                    [{ points: polyEditPreview.points, holes: polyEditPreview.holes }],
-                    size.w,
-                    size.h,
-                  );
-                }
-              : undefined
-          }
+          fillRule={hasPolyHoles ? "evenodd" : undefined}
+          sceneFunc={hasPolyHoles ? polySceneFunc : undefined}
           stroke={colorToHex(polyEditPreview.color)}
           strokeWidth={screenToWorld(2, scale)}
           dash={previewDash}

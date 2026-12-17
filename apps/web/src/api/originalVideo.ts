@@ -244,12 +244,14 @@ function releaser(path: string, id: string, token: string, record: Retirement): 
     settled = true;
     forgetRetirement(key);
   };
+  const authToken = () =>
+    isOriginalOwnerCurrent(record) ? (useAuthStore.getState().token ?? token) : token;
   return {
     release: () => {
       if (!pending) {
         if (settled) return Promise.resolve();
         remember();
-        pending = retireLease(url, token, body).then(conclude);
+        pending = retireLease(url, authToken(), body).then(conclude);
       }
       return pending;
     },
@@ -257,7 +259,7 @@ function releaser(path: string, id: string, token: string, record: Retirement): 
       if (settled || unloading) return;
       unloading = true;
       remember();
-      void retireLeaseOnUnload(url, token, body).then(conclude);
+      void retireLeaseOnUnload(url, authToken(), body).then(conclude);
     },
   };
 }
