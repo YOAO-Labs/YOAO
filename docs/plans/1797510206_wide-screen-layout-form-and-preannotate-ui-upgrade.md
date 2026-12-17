@@ -398,26 +398,25 @@ const PAGE_WIDTHS = {
 - [x] PR-6 `data-manager-and-export-modals-compact` 完成弹窗拆分、单测与实时浏览器弹窗核验（`8af7ffdb1`）
 - [x] PR-7 `learning-create-modals-and-detail-drawers` 完成模态与右侧抽屉、单测及 Design Gate 视觉修正（`13f579e92`）
 - [ ] PR-8（可选）`infra-compose-overlay-consolidation`（按维护者指示延后至独立运维排期）
-- [x] 完成本仓库 `CHANGELOG.md` 与 `## Outcome` 补全；`YOAO-Labs/YOAO-Docs` 跨仓文档清单已列于 `Remaining work`
+- [x] 完成本仓库 `CHANGELOG.md`、`## Outcome` 与 `YOAO-Labs/YOAO-Docs` 配套文档更新
 
 ## Outcome
 
 - Landed commits:
   - Plan: `258ba808a`
   - PR-1 (`ui-infra-width-and-forms`): `cc2b4e708`
-  - PR-2 (`api-predict-test-transient-config`): `ffbde51a1`
+  - PR-2 (`api-predict-test-transient-config`): `ffbde51a1`（SDK 操作目录同步：`1c15a3eb6`）
   - PR-3 (`ai-preannotate-live-preview-workbench`): `7251de619`
   - PR-4 (`settings-user-form-layout`): `61984ca54`
   - PR-5 (`project-settings-form-width-and-savebar`): `c1acb9d9f`
   - PR-6 (`data-manager-and-export-modals-compact`): `8af7ffdb1`
-  - PR-7 (`learning-create-modals-and-detail-drawers`): `13f579e92`
+  - PR-7 (`learning-create-modals-and-detail-drawers`): `13f579e92`（测试类型修正：`ac3c41bd6`）
 - Release milestone: Not yet determined
-- User documentation (follow-up in separate `YOAO-Labs/YOAO-Docs` repo): `YOAO-Labs/YOAO-Docs:user-guide/`（执行预标单张试跑、项目设置表单与视频采样卡片、在线学习弹窗与抽屉）及 `YOAO-Labs/YOAO-Docs:api/`（`predict-test` 临时配置请求体与响应字段）
-- Developer documentation (follow-up in separate `YOAO-Labs/YOAO-Docs` repo): `YOAO-Labs/YOAO-Docs:dev/reference/design-system.md`（`<Page width="form">` 1040px 档位与 `SchemaForm`/`VariantSelector` 共享表单规范）
+- User documentation: `YOAO-Labs/YOAO-Docs:user-guide/projects/ai-preannotate.md`, `user-guide/projects/index.md`, `user-guide/projects/data-manager.md`, `user-guide/reference/settings.md`, `user-guide/online-learning/{index,active-learning,sample-evaluation,models,data-versions}.md`
+- API documentation: `YOAO-Labs/YOAO-Docs:api/guides/ml-backend.md`
+- Developer documentation: `YOAO-Labs/YOAO-Docs:dev/reference/design-system.md`
 - ADR: 无新增 ADR（保留 `TopBar.tsx` 与既有壳层边界）
 - CHANGELOG: 已写入顶部 `Unreleased` 的 `Added` 与 `Changed` 条目（[CHANGELOG.md](../../CHANGELOG.md)）
 - Remaining work:
-  - 独立仓库 `YOAO-Labs/YOAO-Docs` 同步上述用户/API/设计系统文档页；
   - 独立运维轨道 PR-8（根目录 `docker-compose.*.yml` 收拢）待另行排期；
-  - 本分支预存的 3 条无关路由（`inference-readiness`、`backfill-media`、`reset-ledger`）在 `packages/python-sdk/api-coverage.toml` 中的目录漂移与隔离 worktree PostgreSQL 口令配置未在本轮范围修复，待对应所属任务处理；
   - 带有已绑定实时推理后端的完整端到端 `predict-test` 真实推理耗时探针待接入就绪模型服务后补测。
