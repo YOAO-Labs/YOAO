@@ -2,13 +2,16 @@ import { describe, it, expect } from "vitest";
 
 import {
   ROOT_SID,
-  buildFlow,
+  SOURCE_SID,
   canAddChild,
   canReparent,
   classFilterText,
   classifyDownstream,
+  computeTopologicalOrder,
   depthBySid,
   deriveDownstreamShape,
+  detectStagesKeyConflicts,
+  hydrateGraphFromStages,
   sourceNodeShape,
   descendantsOf,
   detailOf,
@@ -16,10 +19,10 @@ import {
   reparent,
   roiText,
   roleOf,
+  serializePipelineStagesTopologically,
   stageWarning,
   subtreeHeight,
   variantText,
-  type GraphNodeModel,
   type StageCaps,
   type StageEntry,
 } from "./pipelineGraph";
@@ -367,84 +370,166 @@ describe("§13 信息 helper", () => {
   });
 });
 
-describe("buildFlow 派生 + 分层布局", () => {
-  const models: GraphNodeModel[] = [
-    {
-      sid: ROOT_SID,
-      parentSid: null,
-      role: roleOf(geom()),
-      detail: "src",
-      runState: "pending",
-      producesGeometry: true,
-      canAddChild: true,
-      conflict: false,
-      ready: true,
-    },
-    {
-      sid: "a",
-      parentSid: ROOT_SID,
-      role: roleOf(geom()),
-      detail: "a",
-      runState: "pending",
-      producesGeometry: true,
-      canAddChild: true,
-      conflict: false,
-      ready: true,
-    },
-    {
-      sid: "b",
-      parentSid: "a",
-      role: roleOf(attr()),
-      detail: "b",
-      runState: "pending",
-      producesGeometry: false,
-      canAddChild: false,
-      conflict: false,
-      ready: true,
-    },
-  ];
-
-  it("节点数 = 模型数; 边连 parent→child", () => {
-    const { nodes, edges } = buildFlow(models, "a");
-    expect(nodes).toHaveLength(3);
-    expect(edges.map((e) => e.id)).toEqual(["root->a", "a->b"]);
+describe("拓扑层级排序与已保存编排冲突检测", () => {
+  it("computeTopologicalOrder: 三节点链 (root→source→a→b) 产出严格递增模型阶段序号", () => {
+    const g: StageEntry[] = [
+      { sid: ROOT_SID, parentSid: null },
+      { sid: SOURCE_SID, parentSid: ROOT_SID },
+      { sid: "a", parentSid: SOURCE_SID },
+      { sid: "b", parentSid: "a" },
+    ];
+    const { orderedModelEntries, stageNumberBySid } = computeTopologicalOrder(g);
+    expect(orderedModelEntries.map((e) => e.sid)).toEqual([SOURCE_SID, "a", "b"]);
+    expect(stageNumberBySid).toEqual({ [SOURCE_SID]: 0, a: 1, b: 2 });
   });
 
-  it("col = depth-1: x 随深度递增", () => {
-    const { nodes } = buildFlow(models, null);
-    const x = (id: string) => nodes.find((n) => n.id === id)!.position.x;
-    expect(x(ROOT_SID)).toBeLessThan(x("a"));
-    expect(x("a")).toBeLessThan(x("b"));
-  });
-
-  it("选中节点打 selected 标记", () => {
-    const { nodes } = buildFlow(models, "a");
-    expect(nodes.find((n) => n.id === "a")!.selected).toBe(true);
-    expect(nodes.find((n) => n.id === "b")!.selected).toBe(false);
-  });
-
-  it("统一 node type=stage (输入/下游同型; 入 handle 由 parentSid 在组件内决定)", () => {
-    const { nodes } = buildFlow(models, null);
-    expect(nodes.find((n) => n.id === ROOT_SID)!.type).toBe("stage");
-    expect(nodes.find((n) => n.id === "a")!.type).toBe("stage");
-    expect(
-      (nodes.find((n) => n.id === ROOT_SID)!.data as { parentSid: string | null }).parentSid,
-    ).toBeNull();
-  });
-
-  it("3 节点 (root→a→b) 输入完整出 3 节点 + 2 边 (加第三阶段不丢节点)", () => {
-    const { nodes, edges } = buildFlow(models, null);
-    expect(nodes.map((n) => n.id).sort()).toEqual([ROOT_SID, "a", "b"].sort());
-    expect(edges).toHaveLength(2);
-    expect(edges.map((e) => e.id).sort()).toEqual(["a->b", "root->a"]);
-    const x = (id: string) => nodes.find((n) => n.id === id)!.position.x;
-    expect(new Set([x(ROOT_SID), x("a"), x("b")]).size).toBe(3);
-  });
-
-  it("源节点不可删: ROOT_SID 视作不可作为删除目标 (canDelete 用 sid !== ROOT_SID 判定)", () => {
-    const canDeleteSid = (sid: string) => sid !== ROOT_SID;
+  it("源节点不可删: ROOT_SID 与 SOURCE_SID 均不可作为下游删除目标", () => {
+    const canDeleteSid = (sid: string) => sid !== ROOT_SID && sid !== SOURCE_SID;
     expect(canDeleteSid(ROOT_SID)).toBe(false);
+    expect(canDeleteSid(SOURCE_SID)).toBe(false);
     expect(canDeleteSid("a")).toBe(true);
-    expect(canDeleteSid("b")).toBe(true);
+  });
+
+  it("detectStagesKeyConflicts: 检测已保存编排中多分支写回同一属性键冲突", () => {
+    const clean = detectStagesKeyConflicts([
+      { stage: 0, ml_backend_id: "bk", parent_stage: null },
+      {
+        stage: 1,
+        ml_backend_id: "bk1",
+        parent_stage: 0,
+        label: "hat",
+        write: { target: "attributes", keys: ["color"] },
+      },
+      {
+        stage: 2,
+        ml_backend_id: "bk2",
+        parent_stage: 0,
+        label: "car",
+        write: { target: "attributes", keys: ["color"] },
+      },
+    ]);
+    expect(clean.conflictFinals.size).toBe(0);
+
+    const clash = detectStagesKeyConflicts([
+      { stage: 0, ml_backend_id: "bk", parent_stage: null },
+      {
+        stage: 1,
+        ml_backend_id: "bk1",
+        parent_stage: 0,
+        write: { target: "attributes", keys: ["plate_text"] },
+      },
+      {
+        stage: 2,
+        ml_backend_id: "bk2",
+        parent_stage: 0,
+        write: { target: "attributes", keys: ["plate_text"] },
+      },
+    ]);
+    expect(Array.from(clash.displayFinals)).toEqual(["plate_text"]);
+  });
+});
+
+describe("拓扑序列化与编排回填 (serializePipelineStagesTopologically / hydrateGraphFromStages)", () => {
+  it("改父乱序后仍按拓扑分配严格递增序号 (parent_stage < stage)，并自动降级深层 drop_box", () => {
+    const g: StageEntry[] = [
+      { sid: ROOT_SID, parentSid: null },
+      { sid: SOURCE_SID, parentSid: ROOT_SID },
+      { sid: "stage-1", parentSid: "stage-2" },
+      { sid: "stage-2", parentSid: SOURCE_SID },
+    ];
+    const res = serializePipelineStagesTopologically({
+      stagesGraph: g,
+      sourceStage: {
+        ml_backend_id: "bk-src",
+        model_id: "yolo11m",
+        task: "detect",
+        source: { kind: "dataset", data_type: "image" },
+      },
+      downstreamBySid: {
+        "stage-2": {
+          ml_backend_id: "bk-mid",
+          model_id: "crop-det",
+          task: "detect",
+          roi: { mode: "crop", pad: 0.8 },
+          input: { mode: "crop" },
+          write: { target: "intermediate" },
+          on_failure: "drop_box",
+        },
+        "stage-1": {
+          ml_backend_id: "bk-leaf",
+          model_id: "ocr-rec",
+          task: "ocr",
+          roi: { mode: "crop", pad: 0.05 },
+          write: { target: "attributes", keys: ["text"] },
+          on_failure: "drop_box",
+        },
+      },
+    });
+    expect(res).not.toBeNull();
+    const stages = res!.stages;
+    expect(stages).toHaveLength(3);
+    expect(stages.map((s) => s.stage)).toEqual([0, 1, 2]);
+    expect(stages[0].parent_stage).toBeUndefined();
+    expect(stages[1].model_id).toBe("crop-det");
+    expect(stages[1].parent_stage).toBe(0);
+    expect(stages[1].roi?.pad).toBe(0.5);
+    expect(stages[1].on_failure).toBe("drop_box");
+    expect(stages[2].model_id).toBe("ocr-rec");
+    expect(stages[2].parent_stage).toBe(1);
+    expect(stages[2].on_failure).toBe("keep_parent");
+    for (const s of stages) {
+      if (s.parent_stage != null) {
+        expect(s.parent_stage).toBeLessThan(s.stage);
+      }
+    }
+  });
+
+  it("hydrateGraphFromStages: 支持非零源阶段序号并还原三层父子关系", () => {
+    const hydrated = hydrateGraphFromStages([
+      { stage: 10, ml_backend_id: "bk-0", model_id: "det" },
+      {
+        stage: 15,
+        parent_stage: 10,
+        ml_backend_id: "bk-1",
+        model_id: "subdet",
+        input: { mode: "crop" },
+        write: { target: "intermediate" },
+      },
+      {
+        stage: 22,
+        parent_stage: 15,
+        ml_backend_id: "bk-2",
+        model_id: "cls",
+        write: { target: "attributes", keys: ["color"] },
+      },
+    ]);
+    expect(hydrated.sourceSeed?.stage).toBe(10);
+    expect(hydrated.graph).toEqual([
+      { sid: ROOT_SID, parentSid: null },
+      { sid: SOURCE_SID, parentSid: ROOT_SID },
+      { sid: "loaded-15", parentSid: SOURCE_SID },
+      { sid: "loaded-22", parentSid: "loaded-15" },
+    ]);
+    expect(roleOf(hydrated.downstreamSeeds["loaded-15"]).label).toBe("中间检测");
+  });
+
+  it("obb / pose / tracker 阶段不可挂载下游几何裁剪阶段 (对齐后端 roi.py)", () => {
+    const g: StageEntry[] = [
+      { sid: ROOT_SID, parentSid: null },
+      { sid: SOURCE_SID, parentSid: ROOT_SID },
+    ];
+    expect(
+      canAddChild(g, { [SOURCE_SID]: { stage: 0, ml_backend_id: "bk", task: "obb" } }, SOURCE_SID),
+    ).toBe(false);
+    expect(
+      canAddChild(g, { [SOURCE_SID]: { stage: 0, ml_backend_id: "bk", task: "pose" } }, SOURCE_SID),
+    ).toBe(false);
+    expect(
+      canAddChild(
+        g,
+        { [SOURCE_SID]: { stage: 0, ml_backend_id: "bk", task: "tracker" } },
+        SOURCE_SID,
+      ),
+    ).toBe(false);
   });
 });

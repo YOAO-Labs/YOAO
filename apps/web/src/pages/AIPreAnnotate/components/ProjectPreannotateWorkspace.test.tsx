@@ -1,0 +1,535 @@
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { server } from "@/mocks/server";
+import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
+import { renderWithProviders } from "@/test/renderWithProviders";
+import { ProjectPreannotateWorkspace } from "./ProjectPreannotateWorkspace";
+
+const BACKEND_DET = "11111111-1111-4111-8111-111111111111";
+const BACKEND_OCR = "22222222-2222-4222-8222-222222222222";
+
+beforeEach(() => {
+  seedAuthUser(createTestUser({ id: "u-admin", role: "super_admin" }));
+});
+
+afterEach(async () => {
+  cleanup();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  resetAuthUser();
+});
+
+function installCommonMocks(options: {
+  projectId: string;
+  dataType: "image" | "video" | "lidar";
+  typeKey: string;
+  savedPipelines?: unknown[];
+}) {
+  const { projectId, dataType, typeKey, savedPipelines = [] } = options;
+  const capturedDispatches: Array<{
+    body: Record<string, unknown>;
+    idempotencyKey: string | null;
+  }> = [];
+
+  server.use(
+    http.get(`*/api/v1/projects/${projectId}`, () =>
+      HttpResponse.json({
+        id: projectId,
+        name: "测试预标项目",
+        display_id: "P-TEST",
+        data_type: dataType,
+        type_key: typeKey,
+        ml_backend_id: BACKEND_DET,
+        classes_config: { car: { alias: "car" }, plate: { alias: "plate" } },
+        attribute_schema: { fields: [{ key: "plate_text", label: "车牌号" }] },
+        video_sampling: { mode: "step", frame_step: 5 },
+      }),
+    ),
+    http.get("*/api/v1/auth/me/preferences", () => HttpResponse.json({})),
+    http.get("*/api/v1/project-pipelines", () => HttpResponse.json(savedPipelines)),
+    http.get(`*/api/v1/projects/${projectId}/ml-backends`, () =>
+      HttpResponse.json([
+        { id: BACKEND_DET, name: "YOLO 服务" },
+        { id: BACKEND_OCR, name: "OCR 服务" },
+      ]),
+    ),
+    http.get(`*/api/v1/projects/${projectId}/model-catalog`, () =>
+      HttpResponse.json({ items: [], has_more: false, next_cursor: null, current_release: null }),
+    ),
+    http.get(`*/api/v1/admin/projects/${projectId}/alias-frequency`, () =>
+      HttpResponse.json({ frequency: {} }),
+    ),
+    http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_DET}/setup`, () =>
+      HttpResponse.json({ params: { type: "object", properties: {} } }),
+    ),
+    http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_DET}/capabilities`, () =>
+      HttpResponse.json({
+        models:
+          dataType === "video"
+            ? [
+                {
+                  id: "bytetrack-v1",
+                  display_name: "ByteTrack",
+                  task: "tracker",
+                  is_interactive: false,
+                  supported_prompts: ["none"],
+                },
+                {
+                  id: "yolo11m",
+                  display_name: "YOLO11m",
+                  task: "detect",
+                  is_interactive: false,
+                  supported_inputs: ["full_image"],
+                  supported_prompts: ["none"],
+                  supported_geometric_outputs: ["bbox"],
+                },
+              ]
+            : [
+                {
+                  id: "yolo11m",
+                  display_name: "YOLO11m",
+                  task: "detect",
+                  is_interactive: false,
+                  supported_inputs: ["full_image"],
+                  supported_prompts: ["none"],
+                  supported_geometric_outputs: ["bbox"],
+                  classes: [{ index: 0, name: "car" }],
+                },
+              ],
+      }),
+    ),
+    http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_OCR}/setup`, () =>
+      HttpResponse.json({ params: { type: "object", properties: {} } }),
+    ),
+    http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_OCR}/capabilities`, () =>
+      HttpResponse.json({
+        models: [
+          {
+            id: "ppocr-rec",
+            display_name: "PP-OCR 识别",
+            task: "ocr",
+            composition: "atom",
+            is_interactive: false,
+            supported_inputs: ["crop"],
+            output_attribute_types: ["text"],
+            output_attribute_schema: [{ key: "plate_text", label: "车牌号", type: "text" }],
+          },
+        ],
+      }),
+    ),
+    http.get(`*/api/v1/projects/${projectId}/batches`, () =>
+      HttpResponse.json([
+        {
+          id: "batch-alpha",
+          display_id: "B-ALPHA",
+          name: "首批道路样本",
+          status: "active",
+          total_tasks: 2,
+        },
+      ]),
+    ),
+    http.get("*/api/v1/tasks", ({ request }) => {
+      const url = new URL(request.url);
+      if (url.searchParams.get("unbatched") === "true") {
+        return HttpResponse.json({ items: [], total: 0, has_more: false, next_cursor: null });
+      }
+      if (url.searchParams.get("status") === "pending") {
+        return HttpResponse.json({ items: [], total: 1, has_more: false, next_cursor: null });
+      }
+      return HttpResponse.json({
+        total: 2,
+        has_more: false,
+        next_cursor: null,
+        items: [
+          {
+            id: "task-pending-1",
+            project_id: projectId,
+            display_id: "T-1",
+            file_name: "road_001.jpg",
+            file_url: null,
+            file_type: "image",
+            tags: [],
+            status: "pending",
+            assignee_id: null,
+            assignee: null,
+            reviewer: null,
+            is_labeled: false,
+            overlap: 1,
+            total_annotations: 0,
+            total_predictions: 0,
+            batch_id: "batch-alpha",
+            sequence_order: 1,
+            image_width: 1920,
+            image_height: 1080,
+            thumbnail_url: null,
+            blurhash: null,
+            video_metadata: null,
+            submitted_at: null,
+            reviewer_id: null,
+            reviewer_claimed_at: null,
+            reviewed_at: null,
+            reject_reason: null,
+            skip_reason: null,
+            skipped_at: null,
+            reopened_count: 0,
+            last_reopened_at: null,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: null,
+          },
+          {
+            id: "task-review-2",
+            project_id: projectId,
+            display_id: "T-2",
+            file_name: "road_002.jpg",
+            file_url: null,
+            file_type: "image",
+            tags: [],
+            status: "review",
+            assignee_id: null,
+            assignee: null,
+            reviewer: null,
+            is_labeled: true,
+            overlap: 1,
+            total_annotations: 3,
+            total_predictions: 2,
+            batch_id: "batch-alpha",
+            sequence_order: 2,
+            image_width: 1920,
+            image_height: 1080,
+            thumbnail_url: null,
+            blurhash: null,
+            video_metadata: null,
+            submitted_at: null,
+            reviewer_id: null,
+            reviewer_claimed_at: null,
+            reviewed_at: null,
+            reject_reason: null,
+            skip_reason: null,
+            skipped_at: null,
+            reopened_count: 0,
+            last_reopened_at: null,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: null,
+          },
+        ],
+      });
+    }),
+    http.get("*/api/v1/admin/preannotate-queue", () =>
+      HttpResponse.json({ items: [], total: 0, has_more: false, next_cursor: null }),
+    ),
+    http.get("*/api/v1/async-jobs", () =>
+      HttpResponse.json({ items: [], total: 0, has_more: false, next_cursor: null }),
+    ),
+    http.get("*/api/v1/admin/failed-predictions", () =>
+      HttpResponse.json({ items: [], total: 0, has_more: false, next_cursor: null }),
+    ),
+    http.post(`*/api/v1/projects/${projectId}/preannotate`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      capturedDispatches.push({
+        body,
+        idempotencyKey: request.headers.get("Idempotency-Key"),
+      });
+      return HttpResponse.json({
+        job_id: "job-123",
+        status: "pending",
+        total_tasks: 1,
+        warnings: [],
+      });
+    }),
+    http.get("*/api/v1/async-jobs/job-123", () =>
+      HttpResponse.json({
+        id: "job-123",
+        kind: "batch_predict",
+        project_id: projectId,
+        status: "running",
+        progress_pct: 50,
+        payload: {},
+        result: {},
+        error_message: null,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      }),
+    ),
+  );
+
+  return { capturedDispatches };
+}
+
+describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路", () => {
+  it("图像项目自动加载默认多阶段编排，支持在批次内仅挑选待处理单题并发起多阶段请求", async () => {
+    const projectId = "proj-img-1";
+    const { capturedDispatches } = installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "image-det",
+      savedPipelines: [
+        {
+          id: "pipe-default-1",
+          name: "车辆检测转车牌识别",
+          scope: "private",
+          project_id: projectId,
+          organization_id: null,
+          is_default: true,
+          usage_count: 3,
+          stages: [
+            {
+              stage: 0,
+              ml_backend_id: BACKEND_DET,
+              model_id: "yolo11m",
+              task: "detect",
+              source: { kind: "dataset", data_type: "image" },
+            },
+            {
+              stage: 1,
+              parent_stage: 0,
+              ml_backend_id: BACKEND_OCR,
+              model_id: "ppocr-rec",
+              task: "ocr",
+              parent_class_filter: ["car"],
+              roi: { mode: "crop", pad: 0.08 },
+              write: { target: "attributes", keys: ["plate_text"] },
+              on_failure: "drop_box",
+            },
+          ],
+        },
+      ],
+    });
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/projects/:id/preannotate"
+          element={<ProjectPreannotateWorkspace projectId={projectId} standalone />}
+        />
+      </Routes>,
+      { initialEntries: [`/projects/${projectId}/preannotate`] },
+    );
+
+    expect(await screen.findByRole("tab", { name: /流水线编排 \(2\)/ })).toBeVisible();
+    expect(await screen.findByText(/车辆检测转车牌识别（共 2 个阶段）/)).toBeVisible();
+
+    await user.click(await screen.findByRole("button", { name: "挑选批次 首批道路样本 下的任务" }));
+
+    const dialog = await screen.findByRole("dialog");
+    const pendingBox = await within(dialog).findByRole("checkbox", {
+      name: "选择任务 T-1 road_001.jpg",
+    });
+    const reviewBox = within(dialog).getByRole("checkbox", {
+      name: "选择任务 T-2 road_002.jpg",
+    });
+    expect(pendingBox).not.toBeDisabled();
+    expect(reviewBox).toBeDisabled();
+
+    await user.click(pendingBox);
+    await user.click(within(dialog).getByRole("button", { name: "确认选择（1 题）" }));
+
+    expect(await screen.findByText("已挑 1 题")).toBeVisible();
+
+    const runButton = screen.getByRole("button", { name: /开始预标注（1 项入队）/ });
+    expect(runButton).not.toBeDisabled();
+    await user.click(runButton);
+
+    await waitFor(() => expect(capturedDispatches).toHaveLength(1));
+    expect(capturedDispatches[0].idempotencyKey).toBeTruthy();
+    expect(capturedDispatches[0].body.batch_id).toBe("batch-alpha");
+    expect(capturedDispatches[0].body.task_ids).toEqual(["task-pending-1"]);
+    const stages = capturedDispatches[0].body.pipeline_stages as Array<Record<string, unknown>>;
+    expect(stages).toHaveLength(2);
+    expect(stages[0].stage).toBe(0);
+    expect(stages[1].stage).toBe(1);
+    expect(stages[1].parent_stage).toBe(0);
+    expect(stages[1].on_failure).toBe("drop_box");
+  });
+
+  it("视频项目切换至逐帧图像检测时，单阶段请求显式携带 pipeline_stages[0].source.execution_unit='frame'", async () => {
+    const projectId = "proj-vid-1";
+    const { capturedDispatches } = installCommonMocks({
+      projectId,
+      dataType: "video",
+      typeKey: "video-track",
+    });
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/projects/:id/preannotate"
+          element={<ProjectPreannotateWorkspace projectId={projectId} standalone />}
+        />
+      </Routes>,
+      { initialEntries: [`/projects/${projectId}/preannotate`] },
+    );
+
+    const frameToggle = await screen.findByRole("radio", { name: "逐帧图像检测" });
+    await user.click(frameToggle);
+
+    const batchCheckbox = await screen.findByRole("checkbox", { name: "选择 首批道路样本" });
+    await user.click(batchCheckbox);
+
+    const runButton = await screen.findByRole("button", { name: /开始预标注（1 项入队）/ });
+    await waitFor(() => expect(runButton).not.toBeDisabled());
+    await user.click(runButton);
+
+    await waitFor(() => expect(capturedDispatches).toHaveLength(1));
+    const stages = capturedDispatches[0].body.pipeline_stages as Array<{
+      stage: number;
+      task?: string;
+      source?: { execution_unit?: string; data_type?: string };
+    }>;
+    expect(stages).toHaveLength(1);
+    expect(stages[0].stage).toBe(0);
+    expect(stages[0].task).toBe("detect");
+    expect(stages[0].source).toEqual({
+      kind: "dataset",
+      data_type: "video",
+      execution_unit: "frame",
+    });
+  });
+
+  it("3D 点云项目解锁四标签工作区并提供外部预测导入与清理入口", async () => {
+    const projectId = "proj-lidar-1";
+    installCommonMocks({
+      projectId,
+      dataType: "lidar",
+      typeKey: "lidar",
+    });
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/projects/:id/preannotate"
+          element={<ProjectPreannotateWorkspace projectId={projectId} standalone />}
+        />
+      </Routes>,
+      { initialEntries: [`/projects/${projectId}/preannotate`] },
+    );
+
+    expect(await screen.findByText("通过外部预测文件接入 3D 框与多模态预标注")).toBeVisible();
+    expect(screen.getByRole("button", { name: "导入 3D / 多模态预测 JSON" })).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "队列与历史" }));
+    expect(await screen.findByRole("heading", { name: "异步作业队列" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "清理预测" })).toBeVisible();
+  });
+
+  it("支持含开集文本源阶段与纯分类下游服务的默认编排，补齐源阶段提示词并正常提交", async () => {
+    const projectId = "proj-text-cls-1";
+    const BACKEND_TEXT = "33333333-3333-4333-8333-333333333333";
+    const BACKEND_CLS = "44444444-4444-4444-8444-444444444444";
+    const { capturedDispatches } = installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "image-seg",
+      savedPipelines: [
+        {
+          id: "pipe-text-cls",
+          name: "开集分割转车辆分类",
+          scope: "private",
+          project_id: projectId,
+          organization_id: null,
+          is_default: true,
+          usage_count: 1,
+          stages: [
+            {
+              stage: 0,
+              ml_backend_id: BACKEND_TEXT,
+              model_id: "gsam2-seg",
+              task: "segment",
+              prompt_type: "text",
+              source: { kind: "dataset", data_type: "image" },
+            },
+            {
+              stage: 1,
+              parent_stage: 0,
+              ml_backend_id: BACKEND_CLS,
+              model_id: "veh-cls",
+              task: "classify",
+              roi: { mode: "crop", pad: 0.05 },
+              write: { target: "attributes", keys: ["vehicle_color"] },
+            },
+          ],
+        },
+      ],
+    });
+
+    server.use(
+      http.get(`*/api/v1/projects/${projectId}/ml-backends`, () =>
+        HttpResponse.json([
+          { id: BACKEND_TEXT, name: "GSAM2 开集服务" },
+          { id: BACKEND_CLS, name: "纯车辆分类服务" },
+        ]),
+      ),
+      http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_TEXT}/setup`, () =>
+        HttpResponse.json({ params: { type: "object", properties: {} } }),
+      ),
+      http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_TEXT}/capabilities`, () =>
+        HttpResponse.json({
+          models: [
+            {
+              id: "gsam2-seg",
+              display_name: "GSAM2 文本分割",
+              task: "segment",
+              is_interactive: false,
+              supported_inputs: ["full_image"],
+              supported_prompts: ["text"],
+              supported_text_outputs: ["box", "mask", "both"],
+              supported_geometric_outputs: ["polygon"],
+            },
+          ],
+        }),
+      ),
+      http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_CLS}/setup`, () =>
+        HttpResponse.json({ params: { type: "object", properties: {} } }),
+      ),
+      http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_CLS}/capabilities`, () =>
+        HttpResponse.json({
+          models: [
+            {
+              id: "veh-cls",
+              display_name: "车辆颜色分类",
+              task: "classify",
+              is_interactive: false,
+              supported_inputs: ["crop"],
+              output_attribute_types: ["class"],
+              output_attribute_schema: [
+                { key: "vehicle_color", label: "车身颜色", type: "select" },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/projects/:id/preannotate"
+          element={<ProjectPreannotateWorkspace projectId={projectId} standalone />}
+        />
+      </Routes>,
+      { initialEntries: [`/projects/${projectId}/preannotate`] },
+    );
+
+    const promptInput = await screen.findByLabelText("源阶段提示词");
+    await user.clear(promptInput);
+    await user.type(promptInput, "car, truck");
+
+    await user.click(await screen.findByRole("checkbox", { name: "选择 首批道路样本" }));
+    const runBtn = screen.getByRole("button", { name: /开始预标注（1 项入队）/ });
+    await waitFor(() => expect(runBtn).not.toBeDisabled());
+    await user.click(runBtn);
+
+    await waitFor(() => expect(capturedDispatches).toHaveLength(1));
+    expect(capturedDispatches[0].body.prompt).toBe("car, truck");
+    expect(capturedDispatches[0].body.output_mode).toBe("mask");
+    const stages = capturedDispatches[0].body.pipeline_stages as Array<Record<string, unknown>>;
+    expect(stages[0].prompt_type).toBe("text");
+    expect(stages[1].model_id).toBe("veh-cls");
+  });
+});

@@ -125,33 +125,26 @@
 }
 
 .textInput {
-  height: 28px;
-  padding: 0 8px;
-  font-size: var(--sc-text-xs);
+  height: var(--sc-ctrl-h-sm);
+  padding: 0 var(--sc-ctrl-px-sm);
+  font-size: var(--sc-text-sm);
   color: var(--sc-foreground);
   background: var(--sc-background);
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--sc-radius);
-}
-.textInput:focus {
-  outline: none;
-  border-color: var(--sc-ring);
 }
 
 .selectInput {
-  height: 28px;
+  height: var(--sc-ctrl-h-sm);
   min-width: 168px;
-  padding: 0 8px;
+  padding-inline-start: var(--sc-ctrl-px-sm);
+  padding-inline-end: 28px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: var(--sc-text-xs);
+  font-size: var(--sc-text-sm);
   background: var(--sc-background);
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--sc-radius);
-}
-.selectInput:focus {
-  outline: none;
-  border-color: var(--sc-ring);
 }
 
 .fieldLabel {
@@ -198,11 +191,13 @@
   max-height: 96px;
   margin-bottom: 6px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .aliasChip {
   display: inline-flex;
   align-items: center;
+  min-height: var(--sc-ctrl-h-xs);
   gap: 4px;
   padding: 3px 9px;
   color: var(--sc-foreground);
@@ -212,9 +207,9 @@
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-pill);
-  transition:
-    background 120ms ease,
-    border-color 120ms ease;
+  transition-property: background-color, border-color;
+  transition-duration: var(--sc-duration-swap);
+  transition-timing-function: var(--sc-ease-color);
 }
 
 .aliasChipActive {
@@ -222,9 +217,11 @@
   border-color: var(--sc-border-strong);
 }
 
-.aliasChip:not(.aliasChipActive):enabled:hover {
-  background: var(--sc-accent);
-  border-color: var(--sc-border-strong);
+@media (hover: hover) {
+  .aliasChip:not(.aliasChipActive):enabled:hover {
+    background: var(--sc-accent);
+    border-color: var(--sc-border-strong);
+  }
 }
 
 .aliasName {
@@ -248,13 +245,14 @@
   padding: 3px 6px;
   color: var(--sc-foreground);
   background: var(--sc-background);
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--sc-radius);
 }
 
 .choiceField:focus-within {
   border-color: var(--sc-ring);
-  outline: 1px solid var(--sc-ring);
+  outline: 2px solid var(--sc-ring);
+  outline-offset: 2px;
 }
 
 .choiceChips {
@@ -277,6 +275,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: var(--sc-ctrl-h-xs);
+  min-height: var(--sc-ctrl-h-xs);
   padding: 3px;
   cursor: pointer;
 }
@@ -287,6 +287,7 @@
   max-height: min(15rem, var(--available-height));
   padding: 4px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
   color: var(--sc-popover-foreground);
   background: var(--sc-popover);
@@ -401,11 +402,11 @@
   align-items: flex-start;
   gap: 6px;
   padding: 8px 10px;
-  color: var(--sc-destructive);
+  color: var(--sc-status-caution);
   font-size: var(--sc-text-xs);
   line-height: 1.5;
-  background: color-mix(in srgb, var(--sc-destructive) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--sc-destructive) 40%, transparent);
+  background: var(--sc-status-caution-soft);
+  border: 1px solid color-mix(in srgb, var(--sc-status-caution) 35%, transparent);
   border-radius: var(--radius-sm);
 }
 
@@ -416,7 +417,8 @@
 }
 
 .refillButton {
-  padding: 1px 6px;
+  min-height: var(--sc-ctrl-h-xs);
+  padding: 2px 8px;
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
   cursor: pointer;
@@ -426,14 +428,15 @@
 }
 
 .promptInput {
-  padding: 8px 10px;
+  min-height: var(--sc-ctrl-h-sm);
+  padding: 6px var(--sc-ctrl-px-sm);
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: var(--sc-text-xs);
+  font-size: var(--sc-text-sm);
   resize: vertical;
-  background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
+  background: var(--sc-background);
+  border: 1px solid var(--sc-input);
+  border-radius: var(--sc-radius);
 }
 
 .pipelineLibraryBar {
@@ -537,43 +540,49 @@
 
 .presetSelect {
   min-width: 150px;
-  padding: 4px 8px;
+  height: var(--sc-ctrl-h-sm);
+  padding-inline-start: var(--sc-ctrl-px-sm);
+  padding-inline-end: 28px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: var(--sc-text-xs);
-  background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
+  font-size: var(--sc-text-sm);
+  background: var(--sc-background);
+  border: 1px solid var(--sc-input);
+  border-radius: var(--sc-radius);
 }
 
 .presetNameInput {
-  width: 140px;
-  padding: 4px 8px;
+  width: 148px;
+  height: var(--sc-ctrl-h-sm);
+  padding: 0 var(--sc-ctrl-px-sm);
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: var(--sc-text-xs);
-  background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
+  font-size: var(--sc-text-sm);
+  background: var(--sc-background);
+  border: 1px solid var(--sc-input);
+  border-radius: var(--sc-radius);
 }
 
 .presetButton {
   display: inline-flex;
   align-items: center;
+  height: var(--sc-ctrl-h-sm);
   gap: 4px;
-  padding: 3px 10px;
+  padding: 0 var(--sc-ctrl-px-sm);
   color: var(--sc-foreground);
   font-size: var(--sc-text-xs);
   cursor: pointer;
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--sc-radius);
 }
 
-.saveThresholdButton:enabled:hover,
-.presetButton:enabled:hover {
-  background: var(--sc-accent);
-  border-color: var(--sc-border-strong);
+@media (hover: hover) {
+  .saveThresholdButton:enabled:hover,
+  .presetButton:enabled:hover {
+    background: var(--sc-accent);
+    border-color: var(--sc-border-strong);
+  }
 }
 
 .presetButton:disabled {
@@ -600,6 +609,7 @@
   max-height: 168px;
   padding: 3px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--sc-popover);
   border: 1px solid var(--sc-border);
   border-radius: var(--sc-radius);
@@ -621,7 +631,11 @@
   border: none;
   border-radius: var(--radius-sm);
 }
-.comboOption:hover,
+@media (hover: hover) {
+  .comboOption:hover {
+    background: var(--sc-muted);
+  }
+}
 .comboOptionActive {
   background: var(--sc-muted);
 }

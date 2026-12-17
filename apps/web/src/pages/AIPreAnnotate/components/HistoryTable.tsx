@@ -4,7 +4,7 @@ import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -32,6 +32,8 @@ interface Props {
   isFetchNextPageError?: boolean;
   onFetchNextPage?: () => void;
   resetKey?: string;
+  onRetryBatch?: (batchId: string, projectId: string) => void;
+  headerActions?: ReactNode;
 }
 
 export function HistoryTable({
@@ -43,6 +45,8 @@ export function HistoryTable({
   isFetchNextPageError = false,
   onFetchNextPage,
   resetKey,
+  onRetryBatch,
+  headerActions,
 }: Props) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -257,15 +261,19 @@ export function HistoryTable({
         <span>
           AI 预标已就绪批次（{search.trim() ? filtered.length : (total ?? filtered.length)}）
         </span>
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-          }}
-          placeholder="搜索批次/项目..."
-          className={styles.searchInput}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            aria-label="搜索已就绪批次"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+            }}
+            placeholder="搜索批次/项目..."
+            className={styles.searchInput}
+          />
+          {headerActions}
+        </div>
       </div>
       <div className={styles.cardBody}>
         {isLoading ? (
@@ -312,20 +320,77 @@ export function HistoryTable({
                 </th>
                 <th className={styles.tableHeaderCell}>项目</th>
                 <th className={styles.tableHeaderCell}>批次</th>
-                <th className={styles.sortableHeaderCell} onClick={() => onSort("total_tasks")}>
-                  总数{sortIndicator("total_tasks")}
+                <th
+                  aria-sort={
+                    sortKey === "total_tasks"
+                      ? sortDir === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                  className={styles.sortableHeaderCell}
+                >
+                  <button
+                    type="button"
+                    className={styles.sortButton}
+                    onClick={() => onSort("total_tasks")}
+                  >
+                    总数{sortIndicator("total_tasks")}
+                  </button>
                 </th>
                 <th
+                  aria-sort={
+                    sortKey === "prediction_count"
+                      ? sortDir === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
                   className={styles.sortableHeaderCell}
-                  onClick={() => onSort("prediction_count")}
                 >
-                  已预标{sortIndicator("prediction_count")}
+                  <button
+                    type="button"
+                    className={styles.sortButton}
+                    onClick={() => onSort("prediction_count")}
+                  >
+                    已预标{sortIndicator("prediction_count")}
+                  </button>
                 </th>
-                <th className={styles.sortableHeaderCell} onClick={() => onSort("failed_count")}>
-                  失败{sortIndicator("failed_count")}
+                <th
+                  aria-sort={
+                    sortKey === "failed_count"
+                      ? sortDir === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                  className={styles.sortableHeaderCell}
+                >
+                  <button
+                    type="button"
+                    className={styles.sortButton}
+                    onClick={() => onSort("failed_count")}
+                  >
+                    失败{sortIndicator("failed_count")}
+                  </button>
                 </th>
-                <th className={styles.sortableHeaderCell} onClick={() => onSort("last_run_at")}>
-                  最近预标{sortIndicator("last_run_at")}
+                <th
+                  aria-sort={
+                    sortKey === "last_run_at"
+                      ? sortDir === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                  className={styles.sortableHeaderCell}
+                >
+                  <button
+                    type="button"
+                    className={styles.sortButton}
+                    onClick={() => onSort("last_run_at")}
+                  >
+                    最近预标{sortIndicator("last_run_at")}
+                  </button>
                 </th>
                 <th className={styles.tableHeaderCell}>操作</th>
               </tr>
@@ -391,6 +456,7 @@ export function HistoryTable({
                       <Button
                         size="sm"
                         variant="ghost"
+                        aria-label={`打开工作台审核 ${it.batch_name}`}
                         onClick={() =>
                           navigate(
                             buildWorkbenchUrl(it.project_id, {
@@ -399,7 +465,7 @@ export function HistoryTable({
                             }),
                           )
                         }
-                        title="打开工作台接管 review"
+                        title="打开工作台接管审核"
                       >
                         <Icon name="chevRight" size={11} />
                       </Button>
@@ -407,8 +473,17 @@ export function HistoryTable({
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => navigate(`/ai-pre?failed=1&batch_id=${it.batch_id}`)}
-                          title="到下方失败预测列表重试"
+                          aria-label={`重试 ${it.batch_name} 的失败预测`}
+                          onClick={() => {
+                            if (onRetryBatch) {
+                              onRetryBatch(it.batch_id, it.project_id);
+                              return;
+                            }
+                            navigate(
+                              `/projects/${encodeURIComponent(it.project_id)}/preannotate?tab=failures&batch_id=${encodeURIComponent(it.batch_id)}`,
+                            );
+                          }}
+                          title="查看并重试该批次失败预测"
                         >
                           <Icon name="refresh" size={11} />
                         </Button>

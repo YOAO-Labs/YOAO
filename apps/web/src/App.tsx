@@ -218,6 +218,11 @@ const AIPreAnnotateJobsPage = lazy(() =>
 const GlobalPipelineLibraryPage = lazy(() =>
   import("@/pages/AIPreAnnotate/GlobalPipelineLibraryPage").then((m) => ({ default: m.default })),
 );
+const ProjectPreannotatePage = lazy(() =>
+  import("@/pages/AIPreAnnotate/ProjectPreannotatePage").then((m) => ({
+    default: m.ProjectPreannotatePage,
+  })),
+);
 const AdminPeoplePage = lazy(() =>
   import("@/pages/Admin/AdminPeoplePage").then((m) => ({ default: m.AdminPeoplePage })),
 );
@@ -662,6 +667,14 @@ export function App() {
               <RequirePagePermission pageKey="settings">
                 <SettingsSystemPage />
               </RequirePagePermission>
+            }
+          />
+          <Route
+            path="/projects/:id/preannotate"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectPreannotatePage />
+              </RequireProjectAccess>
             }
           />
           <Route

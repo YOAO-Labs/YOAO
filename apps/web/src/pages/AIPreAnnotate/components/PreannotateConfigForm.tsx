@@ -1,11 +1,13 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useId } from "react";
+import { useId, useMemo } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CatalogModelSelect } from "./CatalogModelSelect";
+import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { VariantSelector } from "@/components/ml/VariantSelector";
 import { type TextOutputMode } from "@/hooks/usePreannotation";
 import { SchemaForm } from "@/pages/Workbench/components/SchemaForm";
+import { useCapabilityValidation } from "@/pages/Workbench/state/useCapabilityValidation";
 import { ClassWhitelistRow } from "./ClassWhitelistRow";
 import { PresetRow } from "./PresetRow";
 import type { PreannotateConfig, useCropRecognitionConfig } from "./usePreannotateConfig";
@@ -38,6 +40,7 @@ interface Props {
   backendSelectorLabel?: string;
   hideModelTaskSelector?: boolean;
   hideClassWhitelist?: boolean;
+  hidePrompt?: boolean;
   stageParameters?: ReturnType<typeof useCropRecognitionConfig>;
 }
 
@@ -50,6 +53,7 @@ export function PreannotateConfigForm({
   backendSelectorLabel = "模型服务",
   hideModelTaskSelector = false,
   hideClassWhitelist = false,
+  hidePrompt = false,
   stageParameters,
 }: Props) {
   const promptId = useId();
@@ -63,6 +67,54 @@ export function PreannotateConfigForm({
   const setTaskModelId = cfg.selectTaskModel;
   const taskModelLabel = (m: { id: string; task?: string; display_name?: string }) =>
     m.display_name || GEOMETRIC_TASK_LABELS[m.task ?? ""] || m.task || m.id;
+
+  const capabilityWarnings = useCapabilityValidation({
+    activeModel: stageParameters ? undefined : cfg.activeCapabilityModel,
+    enabledToolUnits: cfg.enabledToolUnits ?? null,
+    toolBindings: cfg.toolBindings,
+  });
+
+  const classOverlap = useMemo(() => {
+    if (!geometric || stageParameters) return null;
+    const modelClasses = cfg.geometricModel?.classes ?? [];
+    const projectClasses = cfg.projectClassNames ?? [];
+    if (modelClasses.length === 0 || projectClasses.length === 0) return null;
+    const projectSet = new Set(projectClasses.map((c) => c.trim().toLowerCase()));
+    const activeIndices = cfg.selectedClassIdx;
+    const effective =
+      activeIndices.size > 0
+        ? modelClasses.filter((c) => activeIndices.has(c.index))
+        : modelClasses;
+    let matched = 0;
+    for (const c of effective) {
+      const effectiveName = cfg.selectedCatalogEntry?.output_classes?.[c.index] ?? c.name;
+      if (effectiveName && projectSet.has(effectiveName.trim().toLowerCase())) {
+        matched += 1;
+      }
+    }
+    return { total: effective.length, matched, projectTotal: projectClasses.length };
+  }, [
+    geometric,
+    stageParameters,
+    cfg.geometricModel?.classes,
+    cfg.projectClassNames,
+    cfg.selectedClassIdx,
+    cfg.selectedCatalogEntry?.output_classes,
+  ]);
+
+  const fallbackThresholdText = useMemo(() => {
+    if (stageParameters || parameters.hasNonVariantParams) return null;
+    const parts: string[] = [];
+    if (cfg.fallbackThresholds?.boxThreshold != null) {
+      parts.push(`框阈值 ${cfg.fallbackThresholds.boxThreshold}`);
+    }
+    if (!geometric && !docMode && cfg.fallbackThresholds?.textThreshold != null) {
+      parts.push(`文本阈值 ${cfg.fallbackThresholds.textThreshold}`);
+    }
+    return parts.length > 0
+      ? `未声明模型专属阈值时自动沿用项目级默认（${parts.join(" · ")}）。`
+      : null;
+  }, [stageParameters, parameters.hasNonVariantParams, cfg.fallbackThresholds, geometric, docMode]);
   return (
     <>
       {backends && backends.length > 1 && onSelectBackend && (
@@ -74,15 +126,17 @@ export function PreannotateConfigForm({
               cfg.setCatalogModel?.("");
               onSelectBackend(e.target.value || null);
             }}
-            className={styles.promptInput}
+            className={styles.selectInput}
           >
             {backends.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
-                {b.id === projectMlBackendId ? "（主服务）" : ""}
               </option>
             ))}
           </select>
+          {selectedBackendId && selectedBackendId === projectMlBackendId && (
+            <span className={styles.mutedText}>当前选用项目默认主服务。</span>
+          )}
         </label>
       )}
 
@@ -105,7 +159,7 @@ export function PreannotateConfigForm({
               <select
                 value={taskModel?.id ?? ""}
                 onChange={(e) => setTaskModelId(e.target.value)}
-                className={styles.promptInput}
+                className={styles.selectInput}
               >
                 {taskModels.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -122,20 +176,68 @@ export function PreannotateConfigForm({
           ) : null}
 
           {!stageParameters && cfg.sourceBatchableWarning && (
-            <div className={styles.stageWarn}>
+            <div className={styles.stageWarn} role="status">
               <Icon name="warning" size={12} />
               <span>{cfg.sourceBatchableWarning}，运行将被端点拒绝。</span>
             </div>
           )}
 
+          {!stageParameters && cfg.classifyOnlyWarning && (
+            <div className={styles.stageWarn} role="status">
+              <Icon name="warning" size={12} />
+              <span>{cfg.classifyOnlyWarning}</span>
+            </div>
+          )}
+
+          {!stageParameters && cfg.noTrackerWarning && (
+            <div className={styles.stageWarn} role="status">
+              <Icon name="warning" size={12} />
+              <span>{cfg.noTrackerWarning}</span>
+            </div>
+          )}
+
+          {!stageParameters &&
+            capabilityWarnings.map((w) => (
+              <div key={w.key} className={styles.stageWarn} role="status">
+                <Icon name="warning" size={12} />
+                <span className="flex-1">{w.message}</span>
+                {w.fillable && cfg.fillProjectAttributeField && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={cfg.fillingAttribute}
+                    onClick={() => cfg.fillProjectAttributeField(w.fillable!)}
+                  >
+                    一键补全
+                  </Button>
+                )}
+              </div>
+            ))}
+
           {geometric && !hideClassWhitelist && (
-            <ClassWhitelistRow
-              classes={cfg.geometricModel?.classes}
-              selected={cfg.selectedClassIdx}
-              onChange={cfg.setSelectedClassIdx}
-              onWarm={cfg.selectedCatalogId ? undefined : () => cfg.warmMut.mutate()}
-              warming={cfg.warmMut.isPending}
-            />
+            <>
+              <ClassWhitelistRow
+                classes={cfg.geometricModel?.classes}
+                selected={cfg.selectedClassIdx}
+                onChange={cfg.setSelectedClassIdx}
+                onWarm={cfg.selectedCatalogId ? undefined : () => cfg.warmMut.mutate()}
+                warming={cfg.warmMut.isPending}
+              />
+              {classOverlap && (
+                <p
+                  className={
+                    classOverlap.matched === 0
+                      ? "text-xs text-status-caution tabular-nums"
+                      : "text-xs text-muted-foreground tabular-nums"
+                  }
+                >
+                  模型候选 {classOverlap.total} 类，其中 {classOverlap.matched} 类与当前项目（共{" "}
+                  {classOverlap.projectTotal} 类）同名匹配
+                  {classOverlap.matched === 0 ? "；未匹配类别在入库时可能需在工作台改类。" : "。"}
+                </p>
+              )}
+            </>
           )}
 
           {docMode && !stageParameters && (
@@ -148,7 +250,7 @@ export function PreannotateConfigForm({
             </div>
           )}
 
-          {!docMode && !geometric && (
+          {!docMode && !geometric && !hidePrompt && (
             <label className={styles.field} htmlFor={promptId}>
               <span id={`${promptId}-label`} className={styles.fieldLabel}>
                 提示词
@@ -234,7 +336,9 @@ export function PreannotateConfigForm({
               </div>
             )}
             <span id={paramsHintId} className={styles.mutedText}>
-              {stageParameters ? "仅用于当前识别阶段。" : "按模型服务保存，覆盖项目默认值。"}
+              {stageParameters
+                ? "仅用于当前识别阶段。"
+                : (fallbackThresholdText ?? "按模型服务保存，覆盖项目默认值。")}
             </span>
           </div>
 
@@ -256,7 +360,11 @@ export function PreannotateConfigForm({
                       onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
                     >
                       {cfg.textOutputOptions.map((mode) => (
-                        <SegmentedControlItem key={mode} value={mode} className="h-7">
+                        <SegmentedControlItem
+                          key={mode}
+                          value={mode}
+                          className="h-(--sc-ctrl-h-sm)"
+                        >
                           {OUTPUT_MODE_LABELS[mode]}
                         </SegmentedControlItem>
                       ))}
@@ -272,7 +380,11 @@ export function PreannotateConfigForm({
                       onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
                     >
                       {ALL_OUTPUT_MODES.map((mode) => (
-                        <SegmentedControlItem key={mode} value={mode} className="h-7">
+                        <SegmentedControlItem
+                          key={mode}
+                          value={mode}
+                          className="h-(--sc-ctrl-h-sm)"
+                        >
                           {OUTPUT_MODE_LABELS[mode]}
                         </SegmentedControlItem>
                       ))}

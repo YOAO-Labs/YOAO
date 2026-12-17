@@ -16,11 +16,12 @@ export default function AIPreAnnotatePage() {
 
   const [search, setSearch] = useState("");
   const [params, setParams] = useSearchParams();
-  const selectedProjectId = params.get("project");
+  const selectedProjectId = params.get("project") ?? params.get("project_id");
   const setSelectedProjectId = (id: string) => {
     setParams((previous) => {
       const next = new URLSearchParams(previous);
       next.set("project", id);
+      next.delete("project_id");
       return next;
     });
   };
@@ -47,6 +48,7 @@ export default function AIPreAnnotatePage() {
         projectId={selectedProjectId}
         summary={selectedSummary}
         initialCatalogModelId={params.get("catalog_model")}
+        showBackToOverview
       />
     );
 

@@ -1,0 +1,23 @@
+import { Navigate, useParams, useSearchParams } from "react-router-dom";
+
+import { Page } from "@/components/layout/Page";
+import { ProjectPreannotateWorkspace } from "./components/ProjectPreannotateWorkspace";
+
+export function ProjectPreannotatePage() {
+  const { id } = useParams();
+  const [searchParams] = useSearchParams();
+
+  if (!id) {
+    return <Navigate to="/ai-pre" replace />;
+  }
+
+  return (
+    <Page layout="flow">
+      <ProjectPreannotateWorkspace
+        projectId={id}
+        initialCatalogModelId={searchParams.get("catalog_model")}
+        standalone
+      />
+    </Page>
+  );
+}

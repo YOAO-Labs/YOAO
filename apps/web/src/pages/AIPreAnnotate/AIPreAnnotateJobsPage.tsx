@@ -447,6 +447,7 @@ function JobRow({
           <Button
             size="sm"
             variant="ghost"
+            aria-label={`取消作业 ${batchLabel ?? job.id.slice(0, 8)}`}
             onClick={(event) => {
               event.stopPropagation();
               onCancel(job.id);
@@ -460,6 +461,7 @@ function JobRow({
         <Button
           size="sm"
           variant="ghost"
+          aria-label={`去工作台查看 ${batchLabel ?? job.id.slice(0, 8)}`}
           onClick={(event) => {
             event.stopPropagation();
             if (!job.project_id) return;
@@ -479,6 +481,7 @@ function JobRow({
         <Button
           size="sm"
           variant="ghost"
+          aria-label={`查看作业 ${batchLabel ?? job.id.slice(0, 8)} 详情`}
           onClick={(event) => {
             event.stopPropagation();
             onOpenDetail(job.id);

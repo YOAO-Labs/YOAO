@@ -774,8 +774,20 @@ export function DataManagerTaskActionButtons({
         <Button
           data-testid="data-manager-preannotate"
           size="sm"
-          disabled={!controller.hasSelection || controller.busy !== null || !controller.canManage}
-          title={controller.canManage ? undefined : "需要项目成员管理权限"}
+          disabled={
+            !controller.hasSelection ||
+            controller.busy !== null ||
+            !controller.canManage ||
+            controller.dataType === "lidar" ||
+            controller.dataType === "point_cloud"
+          }
+          title={
+            !controller.canManage
+              ? "需要项目成员管理权限"
+              : controller.dataType === "lidar" || controller.dataType === "point_cloud"
+                ? "3D 点云项目暂不支持在线模型推理，请在项目 AI 预标注页导入外部预测"
+                : undefined
+          }
           onClick={controller.openPreannotate}
         >
           {controller.busy === "preannotate" ? "创建预标…" : "运行预标"}

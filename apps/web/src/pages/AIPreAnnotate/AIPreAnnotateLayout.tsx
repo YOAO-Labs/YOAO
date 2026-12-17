@@ -45,17 +45,33 @@ export default function AIPreAnnotateLayout() {
   const params = new URLSearchParams(search);
   const viewLabel =
     active.path === "/ai-pre/jobs" && params.get("tab") === "video" ? "视频追踪历史" : active.label;
+  const hasSelectedProject = Boolean(params.get("project") ?? params.get("project_id"));
   const listView =
-    active.path === "/ai-pre/jobs" || (active.path === "/ai-pre" && !params.get("project"));
+    active.path === "/ai-pre/jobs" || (active.path === "/ai-pre" && !hasSelectedProject);
+
+  const header = (
+    <PageHeader
+      title={NAV.aiPre.label}
+      meta={<Badge variant="outline">{viewLabel}</Badge>}
+      hints={active.hints}
+    />
+  );
+
+  if (listView) {
+    return (
+      <Page layout="fill">
+        {header}
+        <div className={listStyles.pane}>
+          <Outlet />
+        </div>
+      </Page>
+    );
+  }
 
   return (
-    <Page layout="fill">
-      <PageHeader
-        title={NAV.aiPre.label}
-        meta={<Badge variant="outline">{viewLabel}</Badge>}
-        hints={active.hints}
-      />
-      <div className={listView ? listStyles.pane : "min-w-0 shrink-0"}>
+    <Page layout="flow">
+      {header}
+      <div className="min-w-0 shrink-0">
         <Outlet />
       </div>
     </Page>

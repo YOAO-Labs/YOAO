@@ -81,11 +81,13 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
     const destination =
       area === "settings" && canOpenSettings
         ? "settings/general"
-        : area === "learning" && canManage
-          ? "learning"
-          : access.hasCapability("project.read")
-            ? "data-manager/data"
-            : null;
+        : area === "preannotate" && canManage
+          ? "preannotate"
+          : area === "learning" && canManage
+            ? "learning"
+            : access.hasCapability("project.read")
+              ? "data-manager/data"
+              : null;
     if (destination) return <Navigate to={`/projects/${target}/${destination}`} />;
   }
 
@@ -294,6 +296,15 @@ export function ProjectContextNav({
     }
 
     if (canManage) {
+      const onPreannotate = area === "preannotate";
+      items.push({
+        id: "proj-preannotate",
+        label: "AI 预标注",
+        icon: "sparkles",
+        to: onPreannotate ? current : `${base}/preannotate`,
+        active: onPreannotate,
+      });
+
       const onLearning = area === "learning";
       const pathname = location.pathname;
       const params = new URLSearchParams(location.search);

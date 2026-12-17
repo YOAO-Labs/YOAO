@@ -9,7 +9,9 @@ import {
   canReparent,
   depthBySid,
   descendantsOf,
+  hydrateGraphFromStages,
   reparent,
+  type HydratedPipelineGraph,
   type StageCaps,
   type StageEntry,
 } from "../utils/pipelineGraph";
@@ -53,6 +55,7 @@ export interface UsePipelineComposerReturn {
   };
   hasKeyConflict: boolean;
 
+  hydrate: (stages: readonly PipelineStagePayload[] | null | undefined) => HydratedPipelineGraph;
   reset: () => void;
 }
 
@@ -197,7 +200,25 @@ export function usePipelineComposer(args: UsePipelineComposerArgs): UsePipelineC
     stagePayloadsRef.current = {};
     stageCapsRef.current = {};
     seqRef.current = 0;
+    setStageTick((n) => n + 1);
   }, []);
+
+  const hydrate = useCallback(
+    (stages: readonly PipelineStagePayload[] | null | undefined): HydratedPipelineGraph => {
+      const hydrated = hydrateGraphFromStages(stages);
+      stageCapsRef.current = {};
+      stagePayloadsRef.current = { ...hydrated.downstreamSeeds };
+      if (hydrated.sourceSeed) {
+        stagePayloadsRef.current[SOURCE_SID] = hydrated.sourceSeed;
+      }
+      seqRef.current = Math.max(seqRef.current, hydrated.graph.length + 1);
+      setStagesGraph(hydrated.graph);
+      setSelectedSid(SOURCE_SID);
+      setStageTick((n) => n + 1);
+      return hydrated;
+    },
+    [],
+  );
 
   return {
     stagesGraph,
@@ -217,6 +238,7 @@ export function usePipelineComposer(args: UsePipelineComposerArgs): UsePipelineC
     canAddChildAt,
     conflictInfo,
     hasKeyConflict,
+    hydrate,
     reset,
   };
 }

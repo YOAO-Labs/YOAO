@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type {
   MLBackendSupportedVariantGroup,
   MLBackendSupportedVariantOption,
@@ -176,6 +177,7 @@ export function VariantSelector({
   disabled = false,
   compact = false,
 }: VariantSelectorProps) {
+  const idPrefix = useId();
   const fields = normalizeFields(schema, supportedVariants, defaults, variantCombinations, value);
   if (fields.length === 0) return null;
 
@@ -245,12 +247,16 @@ export function VariantSelector({
         const note = selected.note ?? field.description;
         const hasMeta =
           selected.vram_gb != null || Boolean(selected.tier) || Boolean(selected.recommended);
+        const selectId = `${idPrefix}-${field.key}`;
         return (
           <div key={field.key} className={styles.field}>
             <div className={styles.fieldHeader}>
-              <span className={styles.label}>{field.title}</span>
+              <label htmlFor={selectId} className={styles.label}>
+                {field.title}
+              </label>
             </div>
             <select
+              id={selectId}
               data-testid={`ai-variant-${field.key}`}
               value={selected.value}
               disabled={disabled}

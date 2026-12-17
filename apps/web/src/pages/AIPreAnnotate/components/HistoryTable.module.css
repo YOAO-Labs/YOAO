@@ -3,27 +3,27 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 0 0 12px;
   font-size: var(--sc-text-sm);
   font-weight: 600;
 }
 
 .searchInput {
   width: 200px;
-  padding: 4px 10px;
-  border: 1px solid var(--sc-border);
+  height: var(--sc-ctrl-h-sm);
+  padding: 0 var(--sc-ctrl-px-sm);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-sm);
-  background: var(--sc-muted);
+  background: var(--sc-background);
   color: var(--sc-foreground);
-  font-size: var(--sc-text-xs);
-  outline: none;
+  font-size: var(--sc-text-sm);
 }
 
 .cardBody {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
+  padding: 0;
 }
 
 .message {
@@ -59,7 +59,21 @@
 }
 
 .sortableHeaderCell {
+  padding: 0;
+}
+
+.sortButton {
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--sc-ctrl-h-sm);
+  padding: 6px 10px;
+  color: inherit;
+  font: inherit;
+  text-align: start;
   cursor: pointer;
+  background: transparent;
+  border: 0;
 }
 
 .checkboxHeaderCell {
@@ -196,12 +210,12 @@
 
 .textarea {
   padding: 8px 10px;
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-sm);
-  background: var(--sc-muted);
+  background: var(--sc-background);
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: var(--sc-text-xs);
+  font-size: var(--sc-text-sm);
   resize: vertical;
 }
 

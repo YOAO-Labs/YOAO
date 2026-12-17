@@ -60,9 +60,10 @@ export function PresetRow({ presets, onApply, onSave, onRemove, disabled }: Prop
           <>
             <input
               className={styles.presetNameInput}
+              aria-label="新预设名称"
               value={name}
               autoFocus
-              placeholder="预设名"
+              placeholder="例如 高召回阈值"
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") commitSave();
