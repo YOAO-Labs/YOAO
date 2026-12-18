@@ -28,6 +28,7 @@ from app.db.enums import UserRole
 from app.deps import get_current_user, get_db, require_plugin_deployer_auth
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.plugin_deploy_operations import (
+    DeployerConflict,
     DeployerValidationError,
     PluginDeployJobStore,
 )
@@ -403,8 +404,17 @@ def test_ephemeral_vault_scoping_single_consume_ttl_and_redaction() -> None:
         action="manage_inference_ssh",
         installation_id=inst_id,
     )
+    assert vault.consume(cid, deployment="local") is None
     assert vault.consume(cid, deployment="other-node") is None
     assert vault.consume(cid, deployment="local", action="deploy_inference_ssh") is None
+    assert (
+        vault.consume(
+            cid,
+            deployment="local",
+            action="manage_inference_ssh",
+        )
+        is None
+    )
     assert (
         vault.consume(
             cid,
@@ -1738,3 +1748,218 @@ def test_store_rejects_raw_ssh_secret_and_unowned_manage_target(tmp_path: Path) 
             expected_deployment="local",
             expected_runner_id="runner-1",
         )
+
+
+def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retry_and_supports_prepared_uninstall(
+    tmp_path: Path,
+) -> None:
+    store = PluginDeployJobStore(tmp_path / "queue")
+    plugins_api = _FakePluginsApi()
+    fp = f"SHA256:{'9' * 43}"
+    image_ref = f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'e' * 64}"
+    img_id = f"sha256:{'8' * 64}"
+    orphan_cid = "7" * 64
+    manifest_json = json.dumps(
+        _sample_manifest_dict(
+            execution_mode="container", artifact=image_ref, embed_artifact=False
+        )
+    )
+
+    remote_box: dict[str, object] = {
+        "containers_started": 0,
+        "container_id": None,
+        "drop_ssh": False,
+        "inst_id": None,
+        "job_id": None,
+        "reg_id": None,
+    }
+
+    def _drop_handler(cmd: str, _client: _FakeSshClient) -> tuple[int, str, str]:
+        if remote_box["drop_ssh"]:
+            raise RuntimeError("SSH session dropped mid-launch")
+        if cmd == "uname -sm":
+            return 0, "Linux x86_64\n", ""
+        if cmd.startswith("cat /proc/sys/kernel/random/boot_id"):
+            return 0, "boot-drop-1\n", ""
+        if "docker info --format" in cmd:
+            return 0, "27.1.1|{}|runc\n", ""
+        if "command -v uv" in cmd:
+            return 0, "/usr/local/bin/uv\n", ""
+        if "df -Pm ." in cmd:
+            return 0, "64000\n", ""
+        if "nvidia-smi" in cmd:
+            return 1, "", ""
+        if "in_use=(c.connect_ex" in cmd:
+            return (0 if remote_box["container_id"] else 1), "", ""
+        if "docker image inspect --format" in cmd:
+            return 0, f"{img_id}|amd64|linux|{json.dumps([image_ref])}\n", ""
+        if cmd.startswith("docker image inspect "):
+            payload = [
+                {
+                    "Id": img_id,
+                    "Architecture": "amd64",
+                    "Config": {"Labels": {"io.yoao.plugin.manifest": manifest_json}},
+                }
+            ]
+            return 0, json.dumps(payload) + "\n", ""
+        if "docker inspect --format '{{.Id}}'" in cmd:
+            if remote_box["container_id"]:
+                return 0, str(remote_box["container_id"]) + "\n", ""
+            return 1, "", "No such container"
+        if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
+            return 0, "/home/ubuntu/.local/state/yoao-remote-plugins/drop-inst\n", ""
+        if cmd.startswith("docker run -d "):
+            remote_box["containers_started"] = int(remote_box["containers_started"]) + 1  # type: ignore[arg-type]
+            remote_box["container_id"] = orphan_cid
+            for token in cmd.split():
+                clean = token.strip("'")
+                if clean.startswith("io.yoao.plugin.installation="):
+                    remote_box["inst_id"] = clean.split("=", 1)[1]
+                elif clean.startswith("io.yoao.plugin.deploy_job="):
+                    remote_box["job_id"] = clean.split("=", 1)[1]
+                elif clean.startswith("io.yoao.plugin.registry="):
+                    remote_box["reg_id"] = clean.split("=", 1)[1]
+            remote_box["drop_ssh"] = True
+            return 0, orphan_cid + "\n", ""
+        if "docker inspect --format" in cmd and "io.yoao.plugin.installation" in cmd:
+            if not remote_box["container_id"]:
+                return 1, "", "No such container"
+            return (
+                0,
+                f"{remote_box['container_id']}|{img_id}|true|{remote_box['inst_id']}\n",
+                "",
+            )
+        if cmd.startswith("docker rm -f "):
+            remote_box["container_id"] = None
+            return 0, "removed\n", ""
+        if cmd.startswith("rm -rf "):
+            return 0, "", ""
+        return 0, "", ""
+
+    vault = EphemeralSshVault(default_ttl_seconds=60.0)
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="local",
+        api_url="http://127.0.0.1:8000",
+        state_root=tmp_path / "runner-drop-state",
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100],
+        store=store,
+        api_client=SimpleNamespace(plugins=plugins_api),
+        api_token="runner-api-tok",
+        runtime=MagicMock(),
+        retirement_checker=lambda _id: None,
+        ssh_credential_consumer=lambda cid, **kw: (
+            vault.consume(cid, **kw).__dict__  # type: ignore[union-attr]
+        ),
+        ssh_client_factory=lambda **_kw: _FakeSshClient(_drop_handler),
+        remote_endpoint_prober=lambda _h, _p, _t: (
+            {"ready": True, "compute": {"effective_device": "cpu"}},
+            {},
+        ),
+    )
+    runner.write_heartbeat()
+
+    c1 = vault.put(
+        EphemeralSshCredential(auth_method="password", password="DropPass1!"),
+        deployment="local",
+        action="deploy_inference_ssh",
+    )
+    j1 = store.reserve(
+        action="deploy_inference_ssh",
+        payload={
+            "catalog_id": "rapidocr",
+            "name": "remote-drop-ocr",
+            "ssh_host": "192.168.10.95",
+            "ssh_port": 22,
+            "ssh_username": "ubuntu",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": c1,
+            "runtime_mode": "container",
+            "image": image_ref,
+            "host_port": 8015,
+            "source_tier": "official",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(j1["id"])
+    failed_drop = runner.poll_once()
+    assert failed_drop is not None
+    assert failed_drop["status"] == "failed"
+    assert failed_drop["requires_inspection"] is True
+    assert remote_box["containers_started"] == 1
+    assert remote_box["container_id"] == orphan_cid
+    prepared_inst_id = str(remote_box["inst_id"])
+    assert plugins_api.get(prepared_inst_id).installation.status == "prepared"
+    assert ("cancel_prepared", prepared_inst_id) not in plugins_api.calls
+
+    c_dup = vault.put(
+        EphemeralSshCredential(auth_method="password", password="DropPass2!"),
+        deployment="local",
+        action="deploy_inference_ssh",
+    )
+    with pytest.raises(DeployerConflict):
+        store.reserve(
+            action="deploy_inference_ssh",
+            payload={
+                "catalog_id": "rapidocr",
+                "name": "remote-drop-ocr",
+                "ssh_host": "192.168.10.95",
+                "ssh_port": 22,
+                "ssh_username": "ubuntu",
+                "expected_host_key_fingerprint": fp,
+                "auth_method": "password",
+                "ephemeral_credential_id": c_dup,
+                "runtime_mode": "container",
+                "image": image_ref,
+                "host_port": 8015,
+                "source_tier": "official",
+            },
+            requested_by_id=str(uuid.uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="local",
+            expected_runner_id=runner.runner_id,
+        )
+    assert remote_box["containers_started"] == 1
+
+    remote_box["drop_ssh"] = False
+    runner.write_heartbeat()
+    c_cleanup = vault.put(
+        EphemeralSshCredential(auth_method="password", password="DropPass3!"),
+        deployment="local",
+        action="manage_inference_ssh",
+        installation_id=prepared_inst_id,
+    )
+    j_cleanup = store.reserve(
+        action="manage_inference_ssh",
+        payload={
+            "installation_id": prepared_inst_id,
+            "expected_revision": 1,
+            "reconcile_job_id": j1["id"],
+            "ssh_host": "192.168.10.95",
+            "ssh_port": 22,
+            "ssh_username": "ubuntu",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": c_cleanup,
+            "runtime_mode": "container",
+            "operation": "uninstall",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(j_cleanup["id"])
+    cleaned = runner.poll_once()
+    assert cleaned is not None and cleaned["status"] == "succeeded", cleaned
+    assert remote_box["container_id"] is None
+    assert ("cancel_prepared", prepared_inst_id) in plugins_api.calls
+    assert ("quiesce", prepared_inst_id) not in plugins_api.calls
+    assert ("retire", prepared_inst_id) not in plugins_api.calls
+    assert store.read(f"{j1['id']}.json")["requires_inspection"] is False
+    assert store.pending_inspection_jobs(deployment="local") == []

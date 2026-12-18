@@ -39,6 +39,15 @@ interface InferenceDeployDraft {
   runQualify?: boolean;
   installRuntimeMode?: "container" | "uv_venv";
   uvPackagePath?: string;
+  installLocation?: "local" | "ssh";
+  sshHost?: string;
+  sshPort?: string;
+  sshUsername?: string;
+  sshAuthMethod?: "password" | "private_key";
+  sshRuntimeMode?: "container" | "uv_venv";
+  sshTargetPort?: string;
+  sshGpuUuid?: string;
+  expectedHostKeyFingerprint?: string;
 }
 
 function parseHeartbeatMs(lastSeenAt?: string | null): number {
@@ -285,10 +294,33 @@ export function InferenceContainerDeployModal({
       setGpuChoice(retryGpu);
       setPrepareAssets(prefill.prepareAssets ?? true);
       setRunQualify(prefill.runQualify ?? retryGpu !== "cpu");
-      if (retryDraft?.installRuntimeMode === "uv_venv" && !prefill.image) {
+      if (retryDraft?.installLocation === "ssh") {
+        setInstallLocation("ssh");
+        setSshHost(retryDraft.sshHost ?? "");
+        setSshPort(retryDraft.sshPort ?? "22");
+        setSshUsername(retryDraft.sshUsername ?? "");
+        setSshAuthMethod(retryDraft.sshAuthMethod === "private_key" ? "private_key" : "password");
+        setSshRuntimeMode(retryDraft.sshRuntimeMode === "uv_venv" ? "uv_venv" : "container");
+        setSshTargetPort(
+          retryDraft.sshTargetPort ?? (prefill.hostPort ? String(prefill.hostPort) : "8005"),
+        );
+        setSshGpuUuid(retryDraft.sshGpuUuid ?? "");
+        setUvPackagePath(retryDraft.uvPackagePath ?? "");
+        if (retryDraft.expectedHostKeyFingerprint && retryDraft.sshHost) {
+          setSshFingerprint({
+            host: retryDraft.sshHost,
+            port: Number.parseInt(retryDraft.sshPort ?? "22", 10) || 22,
+            key_type: "pinned-host-key",
+            fingerprint: retryDraft.expectedHostKeyFingerprint,
+          });
+        }
+      } else if (retryDraft?.installRuntimeMode === "uv_venv" && !prefill.image) {
         setInstallLocation("local");
         setInstallRuntimeMode("uv_venv");
         setUvPackagePath(retryDraft.uvPackagePath ?? "");
+      } else {
+        setInstallLocation("local");
+        setInstallRuntimeMode("container");
       }
       if (prefill.deployment) setSelectedDeployment(prefill.deployment);
       return;
@@ -561,6 +593,15 @@ export function InferenceContainerDeployModal({
       runQualify,
       installRuntimeMode,
       uvPackagePath,
+      installLocation,
+      sshHost,
+      sshPort,
+      sshUsername,
+      sshAuthMethod,
+      sshRuntimeMode,
+      sshTargetPort,
+      sshGpuUuid,
+      expectedHostKeyFingerprint: sshFingerprint?.fingerprint,
     });
   }, [
     open,
@@ -577,6 +618,15 @@ export function InferenceContainerDeployModal({
     runQualify,
     installRuntimeMode,
     uvPackagePath,
+    installLocation,
+    sshHost,
+    sshPort,
+    sshUsername,
+    sshAuthMethod,
+    sshRuntimeMode,
+    sshTargetPort,
+    sshGpuUuid,
+    sshFingerprint?.fingerprint,
     isSshManageMode,
   ]);
 
@@ -1168,7 +1218,9 @@ export function InferenceContainerDeployModal({
                 handleCloseModal();
               }}
               onJobCompleted={handleJobCompletedAndClear}
-              onOpenInstallationDetail={onOpenInstallationDetail}
+              onOpenInstallationDetail={
+                completedReachabilityWarning ? undefined : onOpenInstallationDetail
+              }
               onRetryJob={isSshManageMode ? undefined : handleRetryFailedJob}
             />
           </div>

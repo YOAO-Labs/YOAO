@@ -117,16 +117,11 @@ class EphemeralSshVault:
                 return None
             if deployment is not None and entry.deployment != deployment:
                 return None
-            if (
-                action is not None
-                and entry.action is not None
-                and entry.action != action
-            ):
+            if entry.action is not None and action != entry.action:
                 return None
             if (
-                installation_id is not None
-                and entry.installation_id is not None
-                and entry.installation_id != installation_id
+                entry.installation_id is not None
+                and installation_id != entry.installation_id
             ):
                 return None
             self._entries.pop(credential_id, None)

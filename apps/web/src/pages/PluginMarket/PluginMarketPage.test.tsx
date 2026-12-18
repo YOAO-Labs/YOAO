@@ -3402,4 +3402,301 @@ describe("PluginMarketPage", () => {
       );
     });
   });
+
+  it("populates reconcile_job_id for prepared SSH instances under inspection and restores deploy_inference_ssh retry drafts without secrets", async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState({
+      user: {
+        id: "u-admin",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+
+    const preparedInstId = "89898989-3434-4567-89ab-cdef01234567";
+    const lockedJobId = "90909090-1212-4567-89ab-cdef01234567";
+    const retryableJobId = "70707070-1212-4567-89ab-cdef01234567";
+    const pinnedFp = `SHA256:${"D".repeat(43)}`;
+
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([
+      {
+        registry_id: preparedInstId,
+        installation: {
+          installation_id: preparedInstId,
+          execution_mode: "container",
+          source_tier: "official",
+          status: "prepared",
+          revision: 1,
+          manifest: {
+            plugin_id: "yoao.ocr.rapidocr",
+            version: "1.2.0",
+            display_name: "RapidOCR 待核查远端实例",
+            publisher: "YOAO Official",
+            license: "Apache-2.0",
+            execution_mode: "container",
+            artifact: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"b".repeat(64)}`,
+            capabilities: ["inference", "ocr"],
+            models: [
+              {
+                id: "rapidocr-ppv4",
+                task: "ocr",
+                is_interactive: false,
+                supported_prompts: ["auto"],
+                supported_inputs: ["image"],
+                supported_geometric_outputs: ["bbox"],
+              },
+            ],
+            pools: { ocr: { cap: 2 } },
+            resource: { device: "cpu", memory_mb: 1024, gpu_memory_mb: 0 },
+            allowed_asset_sources: [],
+            managed_model_compatibility: [],
+          },
+          resource: {
+            gpu_resource_id: null,
+            physical_gpu_uuid: null,
+            logical_device: "cpu",
+          },
+        },
+        summary: {
+          extension_point: "inference",
+          plugin_id: "yoao.ocr.rapidocr",
+          version: "1.2.0",
+          display_name: "RapidOCR 待核查远端实例",
+          source_tier: "official",
+          execution_mode: "container",
+          status: "prepared",
+          device: "cpu",
+          locally_arbitrated_gpu: false,
+        },
+      },
+    ] as never);
+
+    const statusMock = vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: false,
+      deployment: "local",
+      runner_id: "runner-local-1",
+      endpoint_host: "127.0.0.1",
+      allowed_image_hosts: ["ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18100],
+      available_gpus: [],
+      owned_installations: [preparedInstId],
+      ssh_targets: [
+        {
+          installation_id: preparedInstId,
+          deployment: "local",
+          ssh_host: "192.168.10.95",
+          ssh_port: 22,
+          ssh_username: "ubuntu",
+          expected_host_key_fingerprint: pinnedFp,
+          auth_method: "password",
+          runtime_mode: "container",
+          host_port: 8015,
+        },
+      ],
+      requires_inspection: true,
+      nodes: [
+        {
+          deployment: "local",
+          runner_id: "runner-local-1",
+          endpoint_host: "127.0.0.1",
+          hostname: "local",
+          transport: "http",
+          online: true,
+          available: false,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18100],
+          occupied_ports: [],
+          free_ports: [18100],
+          available_gpus: [],
+          owned_installations: [preparedInstId],
+          ssh_targets: [
+            {
+              installation_id: preparedInstId,
+              deployment: "local",
+              ssh_host: "192.168.10.95",
+              ssh_port: 22,
+              ssh_username: "ubuntu",
+              expected_host_key_fingerprint: pinnedFp,
+              auth_method: "password",
+              runtime_mode: "container",
+              host_port: 8015,
+            },
+          ],
+          requires_inspection: true,
+          last_seen_at: new Date().toISOString(),
+        },
+        {
+          deployment: "clean-node",
+          runner_id: "runner-clean-1",
+          endpoint_host: "127.0.0.2",
+          hostname: "clean-node",
+          transport: "http",
+          online: true,
+          available: true,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18101],
+          occupied_ports: [],
+          free_ports: [18101],
+          available_gpus: [],
+          owned_installations: [],
+          ssh_targets: [],
+          requires_inspection: false,
+          last_seen_at: new Date().toISOString(),
+        },
+      ],
+      jobs: [
+        {
+          id: lockedJobId,
+          action: "deploy_inference_ssh",
+          status: "failed",
+          phase: "preparing",
+          created_at: "2026-12-18T10:00:00Z",
+          updated_at: "2026-12-18T10:01:00Z",
+          deployment: "local",
+          request_summary: {
+            catalog_id: "rapidocr",
+            name: "remote-drop-ocr",
+            ssh_host: "192.168.10.95",
+            ssh_port: 22,
+            ssh_username: "ubuntu",
+            expected_host_key_fingerprint: pinnedFp,
+            auth_method: "password",
+            runtime_mode: "container",
+            host_port: 8015,
+          },
+          events: [],
+          requires_inspection: true,
+        },
+        {
+          id: retryableJobId,
+          action: "deploy_inference_ssh",
+          status: "failed",
+          phase: "validating",
+          created_at: "2026-12-18T09:00:00Z",
+          updated_at: "2026-12-18T09:01:00Z",
+          deployment: "clean-node",
+          request_summary: {
+            catalog_id: "rapidocr",
+            name: "remote-retry-ocr",
+            ssh_host: "192.168.10.88",
+            ssh_port: 2222,
+            ssh_username: "deployer",
+            expected_host_key_fingerprint: pinnedFp,
+            auth_method: "password",
+            runtime_mode: "container",
+            image: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"c".repeat(64)}`,
+            host_port: 8025,
+            source_tier: "official",
+          },
+          events: [],
+          error: "preflight failed before launch",
+          requires_inspection: false,
+        },
+      ],
+    });
+
+    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
+      id: "job-reconcile-1",
+      action: "manage_inference_ssh",
+      status: "queued",
+      phase: "queued",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "local",
+      events: [],
+      requires_inspection: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockImplementation(async (jobId) => {
+      if (jobId === retryableJobId) {
+        return {
+          id: retryableJobId,
+          action: "deploy_inference_ssh",
+          status: "failed",
+          phase: "validating",
+          created_at: "2026-12-18T09:00:00Z",
+          updated_at: "2026-12-18T09:01:00Z",
+          deployment: "clean-node",
+          request_summary: {
+            catalog_id: "rapidocr",
+            name: "remote-retry-ocr",
+            ssh_host: "192.168.10.88",
+            ssh_port: 2222,
+            ssh_username: "deployer",
+            expected_host_key_fingerprint: pinnedFp,
+            auth_method: "password",
+            runtime_mode: "container",
+            image: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"c".repeat(64)}`,
+            host_port: 8025,
+            source_tier: "official",
+          },
+          events: [],
+          error: "preflight failed before launch",
+          requires_inspection: false,
+        };
+      }
+      return {
+        id: jobId,
+        action: "manage_inference_ssh",
+        status: "succeeded",
+        phase: "complete",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        deployment: "local",
+        events: [],
+        requires_inspection: false,
+      };
+    });
+
+    const { unmount } = renderMarket("/plugins?tab=governance");
+    expect(await screen.findByText("RapidOCR 待核查远端实例")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "更多操作：RapidOCR 待核查远端实例" }));
+    await user.click(screen.getByRole("menuitem", { name: "卸载远程实例（SSH 重新授权）" }));
+
+    const pwInput = await screen.findByLabelText("临时 SSH 密码");
+    fireEvent.change(pwInput, { target: { value: "ReconcileUninstallPw!" } });
+    const uninstallSubmitBtn = screen.getByRole("button", { name: "授权并卸载远端实例" });
+    expect(uninstallSubmitBtn).not.toBeDisabled();
+    fireEvent.click(uninstallSubmitBtn);
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "manage_inference_ssh",
+          expected_deployment: "local",
+          manage_ssh: expect.objectContaining({
+            installation_id: preparedInstId,
+            reconcile_job_id: lockedJobId,
+            operation: "uninstall",
+          }),
+        }),
+      );
+    });
+
+    unmount();
+    statusMock.mockClear();
+
+    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
+    expect(await screen.findByText(/70707070 · deploy_inference_ssh/)).toBeInTheDocument();
+    const viewButtons = screen.getAllByRole("button", { name: "查看进度与日志" });
+    await user.click(viewButtons[viewButtons.length - 1]);
+
+    const retryBtn = await screen.findByRole("button", { name: "修改参数并重试" });
+    await user.click(retryBtn);
+
+    expect(await screen.findByDisplayValue("192.168.10.88")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("deployer")).toBeInTheDocument();
+    const storedDraft = window.sessionStorage.getItem("yoao:plugin-deploy-draft:v1:rapidocr") ?? "";
+    expect(storedDraft).toContain("192.168.10.88");
+    expect(storedDraft).not.toContain("ReconcileUninstallPw!");
+    expect(storedDraft).not.toContain("ssh_password");
+    expect(storedDraft).not.toContain("ssh_private_key");
+  });
 });

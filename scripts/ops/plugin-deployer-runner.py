@@ -4064,7 +4064,7 @@ class PluginDeployerRunner:
         auth_token = secrets.token_hex(32)
         binding: Any = None
         launch_info: dict[str, Any] = {}
-        remote_launched = False
+        launch_started = False
         return_ok = True
         return_target: str | None = None
         return_detail = ""
@@ -4257,6 +4257,7 @@ class PluginDeployerRunner:
             }
             self._save_uv_receipt(state_dir, receipt_doc)
             self._save_ssh_target_mapping(prepared_id, ssh_target_record)
+            launch_started = True
 
             if runtime_mode == "container":
                 assert pinned_image is not None
@@ -4305,7 +4306,6 @@ class PluginDeployerRunner:
                     launch_generation=1,
                     facts=facts,
                 )
-            remote_launched = True
             return_ok, return_target, return_detail = (
                 plugin_ssh_deployer.probe_remote_return_path(
                     client,
@@ -4318,8 +4318,9 @@ class PluginDeployerRunner:
                 if isinstance(exc, DeployerRunnerError):
                     raise
                 raise DeployerRunnerError(str(exc), rolled_back=True) from None
-            cleaned_remote = not remote_launched
-            if remote_launched:
+            cleaned_remote = not launch_started
+            if launch_started:
+                cleaned_remote = False
                 try:
                     plugin_ssh_deployer.manage_remote_instance(
                         client,
@@ -4327,9 +4328,11 @@ class PluginDeployerRunner:
                         runtime_mode=runtime_mode,
                         operation="uninstall",
                         expected_container_id=launch_info.get("container_id"),
-                        expected_process=launch_info
-                        if runtime_mode == "uv_venv"
-                        else None,
+                        expected_process=(
+                            launch_info
+                            if (runtime_mode == "uv_venv" and launch_info.get("pid"))
+                            else None
+                        ),
                     )
                     cleaned_remote = True
                 except Exception:
@@ -4651,14 +4654,17 @@ class PluginDeployerRunner:
                 "host_port": receipt.get("host_port"),
             }
 
-        if reconcile_job_id is not None:
-            if str(receipt.get("job_id") or "") != reconcile_job_id:
-                cred.clear()
-                client.close()
-                raise DeployerRunnerError(
-                    f"待补录任务 {reconcile_job_id} 与实例 {normalized} 启动任务标识不匹配，拒绝接管",
-                    rolled_back=True,
-                )
+        if reconcile_job_id is not None and (
+            str(receipt.get("job_id") or "") != reconcile_job_id
+        ):
+            cred.clear()
+            client.close()
+            raise DeployerRunnerError(
+                f"待补录任务 {reconcile_job_id} 与实例 {normalized} 启动任务标识不匹配，拒绝接管",
+                rolled_back=True,
+            )
+
+        if reconcile_job_id is not None and operation_raw != "uninstall":
             try:
                 reconciled = plugin_ssh_deployer.reconcile_remote_launch(
                     client,
@@ -4786,34 +4792,41 @@ class PluginDeployerRunner:
                     expected_process=expected_proc,
                 )
             elif operation_raw in {"stop", "uninstall"}:
-                if current.installation.status == "active":
-                    plugin_ssh_deployer.manage_remote_instance(
-                        client,
-                        installation_id=normalized,
-                        runtime_mode=runtime_mode,
-                        operation="reauth_preflight",
-                        expected_container_id=expected_cid,
-                        expected_image_id=expected_img_id,
-                        expected_process=expected_proc,
-                    )
-                    reporter.event(
-                        "retiring" if operation_raw == "uninstall" else "stopping",
-                        "已核验远端实例归属身份；正在平台禁用流量并执行静默排空",
-                    )
-                    current = self.api_client.plugins.disable(
-                        normalized, current.installation.revision
-                    )
-                if current.installation.status != "retired":
-                    proof = self.api_client.plugins.quiesce(
-                        normalized, current.installation.revision
-                    )
-                    current = proof
-                    if getattr(proof, "safe_to_stop", True) is False:
+                if current.installation.status == "prepared":
+                    if operation_raw != "uninstall":
                         raise DeployerRunnerError(
-                            "远端实例尚有在途流量未排空，拒绝强制停止",
+                            "未激活的预留实例不支持仅停止，请先完成对账激活或执行受管卸载清理",
                             rolled_back=True,
                         )
-                    quiesced = True
+                else:
+                    if current.installation.status == "active":
+                        plugin_ssh_deployer.manage_remote_instance(
+                            client,
+                            installation_id=normalized,
+                            runtime_mode=runtime_mode,
+                            operation="reauth_preflight",
+                            expected_container_id=expected_cid,
+                            expected_image_id=expected_img_id,
+                            expected_process=expected_proc,
+                        )
+                        reporter.event(
+                            "retiring" if operation_raw == "uninstall" else "stopping",
+                            "已核验远端实例归属身份；正在平台禁用流量并执行静默排空",
+                        )
+                        current = self.api_client.plugins.disable(
+                            normalized, current.installation.revision
+                        )
+                    if current.installation.status != "retired":
+                        proof = self.api_client.plugins.quiesce(
+                            normalized, current.installation.revision
+                        )
+                        current = proof
+                        if getattr(proof, "safe_to_stop", True) is False:
+                            raise DeployerRunnerError(
+                                "远端实例尚有在途流量未排空，拒绝强制停止",
+                                rolled_back=True,
+                            )
+                        quiesced = True
                 res = plugin_ssh_deployer.manage_remote_instance(
                     client,
                     installation_id=normalized,
@@ -4972,7 +4985,11 @@ class PluginDeployerRunner:
             }
 
         if operation_raw == "uninstall":
-            if current.installation.status != "retired":
+            if current.installation.status == "prepared":
+                current = self.api_client.plugins.cancel_prepared(
+                    normalized, current.installation.revision
+                )
+            elif current.installation.status != "retired":
                 current = self.api_client.plugins.retire(
                     normalized, current.installation.revision
                 )
@@ -4982,7 +4999,7 @@ class PluginDeployerRunner:
             self._save_uv_receipt(state_dir, receipt)
             mapping_file = self.state_root / "ssh-targets" / f"{normalized}.json"
             mapping_file.unlink(missing_ok=True)
-            return {
+            uninstall_summary = {
                 "installation_id": normalized,
                 "ssh_host": ssh_host,
                 "runtime_mode": runtime_mode,
@@ -4992,6 +5009,16 @@ class PluginDeployerRunner:
                 "ssh_disconnected": True,
                 "verified_dead": True,
             }
+            if reconcile_job_id is not None:
+                self.transport.reconcile_job(
+                    job_id=reconcile_job_id,
+                    deployment=self.deployment,
+                    runner_id=self.runner_id,
+                    message=f"已通过 SSH 受管卸载清理待核查远端实例 {normalized} 并解除节点锁定。",
+                    verified_clean=True,
+                    result=uninstall_summary,
+                )
+            return uninstall_summary
 
         binding_after = PluginResourceBinding.model_validate(receipt["resource"])
         host_port_after = int(receipt["host_port"])

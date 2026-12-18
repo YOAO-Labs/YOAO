@@ -769,10 +769,13 @@ describe("InferenceContainerDeployModal", () => {
       requires_inspection: false,
     });
 
-    renderModal();
+    const onOpenDetailSpy = vi.fn();
+    renderModal({ onOpenInstallationDetail: onOpenDetailSpy });
 
     expect(
       await screen.findByText(/远端到平台数据回程不可达（failed_direction=remote_to_platform）/),
     ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /试跑/ })).toBeNull();
+    expect(onOpenDetailSpy).not.toHaveBeenCalled();
   });
 });

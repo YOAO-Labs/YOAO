@@ -1766,6 +1766,29 @@ export function PluginMarketPage({
       });
       return;
     }
+    let reconcileJobId: string | null = null;
+    if (entry.rawStatus === "prepared") {
+      const lockedNodeJobs = (deployerStatusQ.data?.jobs ?? []).filter(
+        (job) =>
+          job.deployment === sshRecord.node.deployment &&
+          job.requires_inspection &&
+          (job.action === "deploy_inference_ssh" || job.action === "manage_inference_ssh"),
+      );
+      const exactMatch = lockedNodeJobs.find((job) => {
+        const summary = job.request_summary ?? {};
+        if (
+          typeof summary.installation_id === "string" &&
+          summary.installation_id === entry.primaryId
+        ) {
+          return true;
+        }
+        return (
+          summary.ssh_host === sshRecord.target.ssh_host &&
+          summary.host_port === sshRecord.target.host_port
+        );
+      });
+      reconcileJobId = (exactMatch ?? lockedNodeJobs[0])?.id ?? null;
+    }
     setDeployModalState({ kind: "closed" });
     setSshManageTarget({
       installationId: entry.primaryId,
@@ -1783,6 +1806,7 @@ export function PluginMarketPage({
           : "container",
       hostPort: sshRecord.target.host_port,
       operation,
+      reconcileJobId,
     });
   };
 
@@ -1852,11 +1876,50 @@ export function PluginMarketPage({
   };
 
   const handleRetryDeployJob = (job: PluginDeployJobOut) => {
+    const targetNode = deployerNodes.find((n) => n.deployment === job.deployment);
+    if (job.requires_inspection || targetNode?.requires_inspection) {
+      pushToast({
+        msg: "该中断任务存在待核查的宿主机或远端实例状态，请先完成对账或受管卸载解除锁定后再重试。",
+        kind: "error",
+      });
+      return;
+    }
     const summary = job.request_summary ?? {};
-    if (job.action === "deploy_inference_container" || job.action === "deploy_inference_uv") {
+    if (
+      job.action === "deploy_inference_container" ||
+      job.action === "deploy_inference_uv" ||
+      job.action === "deploy_inference_ssh"
+    ) {
       const catId =
         typeof summary.catalog_id === "string" ? summary.catalog_id : selectedPluginItem?.catalogId;
-      if (job.action === "deploy_inference_uv") {
+      if (job.action === "deploy_inference_ssh") {
+        try {
+          window.sessionStorage.setItem(
+            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
+            JSON.stringify({
+              deployment: job.deployment,
+              name: typeof summary.name === "string" ? summary.name : "",
+              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
+              installLocation: "ssh",
+              sshHost: typeof summary.ssh_host === "string" ? summary.ssh_host : "",
+              sshPort: typeof summary.ssh_port === "number" ? String(summary.ssh_port) : "22",
+              sshUsername: typeof summary.ssh_username === "string" ? summary.ssh_username : "",
+              sshAuthMethod: summary.auth_method === "private_key" ? "private_key" : "password",
+              sshRuntimeMode: summary.runtime_mode === "uv_venv" ? "uv_venv" : "container",
+              sshTargetPort:
+                typeof summary.host_port === "number" ? String(summary.host_port) : "8005",
+              sshGpuUuid: typeof summary.gpu_uuid === "string" ? summary.gpu_uuid : "",
+              expectedHostKeyFingerprint:
+                typeof summary.expected_host_key_fingerprint === "string"
+                  ? summary.expected_host_key_fingerprint
+                  : "",
+              uvPackagePath: typeof summary.package_path === "string" ? summary.package_path : "",
+            }),
+          );
+        } catch {
+          void 0;
+        }
+      } else if (job.action === "deploy_inference_uv") {
         try {
           window.sessionStorage.setItem(
             `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
@@ -1866,8 +1929,24 @@ export function PluginMarketPage({
               hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
               gpuChoice:
                 typeof summary.gpu_resource_id === "string" ? summary.gpu_resource_id : "cpu",
+              installLocation: "local",
               installRuntimeMode: "uv_venv",
               uvPackagePath: typeof summary.package_path === "string" ? summary.package_path : "",
+            }),
+          );
+        } catch {
+          void 0;
+        }
+      } else {
+        try {
+          window.sessionStorage.setItem(
+            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
+            JSON.stringify({
+              deployment: job.deployment,
+              name: typeof summary.name === "string" ? summary.name : "",
+              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
+              installLocation: "local",
+              installRuntimeMode: "container",
             }),
           );
         } catch {
@@ -1892,7 +1971,7 @@ export function PluginMarketPage({
           sourceTier:
             summary.source_tier === "official" || summary.source_tier === "third_party"
               ? summary.source_tier
-              : job.action === "deploy_inference_uv"
+              : job.action === "deploy_inference_uv" || summary.runtime_mode === "uv_venv"
                 ? "official"
                 : undefined,
           isRetry: true,
@@ -3377,15 +3456,18 @@ export function PluginMarketPage({
                           entry={entry}
                           sshTarget={sshTargetMap.get(entry.primaryId)?.target ?? null}
                           runnerOwnsContainer={
-                            Boolean(deployerStatusQ.data?.available) &&
-                            ((entry.extensionPoint === "inference" &&
+                            (entry.extensionPoint === "inference" &&
                               (entry.runtimeKind === "container" ||
                                 entry.runtimeKind === "uv_venv") &&
-                              (ownedContainerIds.has(entry.primaryId) ||
-                                sshTargetMap.has(entry.primaryId))) ||
-                              (entry.extensionPoint === "notification_channel" &&
-                                entry.runtimeKind === "container" &&
-                                ownedContainerIds.has(entry.uid)))
+                              sshTargetMap.has(entry.primaryId)) ||
+                            (Boolean(deployerStatusQ.data?.available) &&
+                              ((entry.extensionPoint === "inference" &&
+                                (entry.runtimeKind === "container" ||
+                                  entry.runtimeKind === "uv_venv") &&
+                                ownedContainerIds.has(entry.primaryId)) ||
+                                (entry.extensionPoint === "notification_channel" &&
+                                  entry.runtimeKind === "container" &&
+                                  ownedContainerIds.has(entry.uid))))
                           }
                           onOpenDetail={() => patchUrl({ detail: entry.uid })}
                           onToggle={(checked) => handleToggleAdminEntry(entry, checked)}
@@ -4099,19 +4181,19 @@ function GovernanceTableRow({
                     <DropdownMenuItem onClick={onQuiesce}>执行在途请求排空</DropdownMenuItem>
                   )}
                 <DropdownMenuSeparator />
-                {entry.rawStatus === "prepared" ? (
-                  <DropdownMenuItem
-                    className="text-status-danger"
-                    onClick={() => onRequestConfirm("cancel_prepared")}
-                  >
-                    取消预留占位
-                  </DropdownMenuItem>
-                ) : isInferenceContainer && runnerOwnsContainer && sshTarget ? (
+                {isInferenceContainer && runnerOwnsContainer && sshTarget ? (
                   <DropdownMenuItem
                     className="text-status-danger"
                     onClick={() => onSshManageAction("uninstall")}
                   >
                     卸载远程实例（SSH 重新授权）
+                  </DropdownMenuItem>
+                ) : entry.rawStatus === "prepared" ? (
+                  <DropdownMenuItem
+                    className="text-status-danger"
+                    onClick={() => onRequestConfirm("cancel_prepared")}
+                  >
+                    取消预留占位
                   </DropdownMenuItem>
                 ) : isInferenceContainer && runnerOwnsContainer ? (
                   <DropdownMenuItem

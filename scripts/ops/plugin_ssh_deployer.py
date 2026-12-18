@@ -2228,6 +2228,15 @@ def manage_remote_instance(
                 proc_meta = {}
 
     if not proc_meta or not proc_meta.get("pid"):
+        if operation == "uninstall" and not expected_process:
+            chk_rc, chk_out, _ = _exec_fixed(
+                client,
+                f"if test -e {state_rel}/launch-meta.json || test -e {state_rel}/pid; "
+                f"then echo PRESENT; else rm -rf {state_rel} && echo CLEAN; fi",
+                timeout=15,
+            )
+            if chk_rc == 0 and chk_out.strip() == "CLEAN":
+                return {"operation": "uninstall", "ok": True, "verified_dead": True}
         raise SshTargetIdentityMismatchError(
             "缺少远端受管 uv 进程的启动身份证据（PID/start_ticks/launch_generation），拒绝盲目发送信号"
         )
