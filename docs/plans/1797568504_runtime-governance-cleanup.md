@@ -64,12 +64,12 @@ flowchart LR
 
 ### C1 删除并行实现，不删除原有保障
 
-- [ ] 依赖 C0。按上表顺序先拆 G16、G12 对 G11、G10 的引用，再删无人使用的生产模块。G15、G17 不把内存记录、第二套冻结流程或手造回执搬进已有服务。G07 先移除下载器，再按发布核对结果处理协议。
-- [ ] 逐段清理 `gpu/signing.py`、`yoao_lifecycle_contract/__init__.py`、`yoao_inference_contract/plugin_assets.py` 和 `plugin.py` 中仅服务这些分支的新增类型、辅助函数和导出。保留现用 Ed25519 签发与验签、容器收据、资产审批和 G04 的 `observation_token`。禁止整文件还原。
-- [ ] `bo0564` 已扩展数据库准备函数，不能随 Runner 删除。停止尚不支持的推理 `local_process` 新写入；先处理已存记录和已发布读者，再收窄写契约。未知或已有外部依赖的符号不删，不用占位实现顶替。历史 SQL、`bo0562` 至 `bo0564` 和下游迁移不改。
-- [ ] 单测：逐个归类 `test_gpu_{training_handoff,cross_carrier_sharing,non_container_qualification}.py`、`test_trainer_auto_qualification.py`、`test_training_dataset_snapshots.py`、`test_local_process_inference.py`、`test_model_assets.py`。能约束现有行为的，先把同风险断言放到真实调用方并跑通。只验证被删对象自洽的随实现退场。未来功能的用例保留在原验收条件，不留空测试。
+- [x] 依赖 C0。按上表顺序先拆 G16、G12 对 G11、G10 的引用，再删无人使用的生产模块。G15、G17 不把内存记录、第二套冻结流程或手造回执搬进已有服务。G07 先移除下载器，再按发布核对结果处理协议。
+- [x] 逐段清理 `gpu/signing.py`、`yoao_lifecycle_contract/__init__.py`、`yoao_inference_contract/plugin_assets.py` 和 `plugin.py` 中仅服务这些分支的新增类型、辅助函数和导出。保留现用 Ed25519 签发与验签、容器收据、资产审批和 G04 的 `observation_token`。禁止整文件还原。
+- [x] `bo0564` 已扩展数据库准备函数，不能随 Runner 删除。停止尚不支持的推理 `local_process` 新写入；先处理已存记录和已发布读者，再收窄写契约。未知或已有外部依赖的符号不删，不用占位实现顶替。历史 SQL、`bo0562` 至 `bo0564` 和下游迁移不改。
+- [x] 单测：逐个归类 `test_gpu_{training_handoff,cross_carrier_sharing,non_container_qualification}.py`、`test_trainer_auto_qualification.py`、`test_training_dataset_snapshots.py`、`test_local_process_inference.py`、`test_model_assets.py`。能约束现有行为的，先把同风险断言放到真实调用方并跑通。只验证被删对象自洽的随实现退场。未来功能的用例保留在原验收条件，不留空测试。
 - [ ] 实机：用安装后的制品跑受管容器预测、普通直连预测、一次训练及 ZIP 输入校验。未受管直连碰撞受管卡仍拒绝。保留现有 GPU 故障恢复和训练取消用例。打印 `CUDA_VISIBLE_DEVICES`、固定显存样本或预填 `train=passed` 不能证明实际执行。
-- [ ] 对照：用同一路径分类比较 C0 与候选的 `--numstat`，列出每个保留例外及调用方。生产源码净增或持有同一资源的第二套账本仍可启动即不合入。相同输入的预测结果、训练成员和制品摘要校验不得退化。
+- [x] 对照：用同一路径分类比较 C0 与候选的 `--numstat`，列出每个保留例外及调用方。生产源码净增或持有同一资源的第二套账本仍可启动即不合入。相同输入的预测结果、训练成员和制品摘要校验不得退化。
 
 ### C2 收回未完成的移除和项目自助入口
 
@@ -144,4 +144,4 @@ flowchart LR
 
 ## 当前状态
 
-已完成 C0（交付状态勘误、基线复算与外部引用检查；实机只读清点因无远端生产环境保持未勾选并按“未知/保守保留迁移历史”处理）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C1（删除并行实现，不删除原有保障）。
+已完成 C0、C1（C1 手写源码净减 `-5,134` 行；实机项未在远端环境执行保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C2（收回未完成的移除和项目自助入口）。

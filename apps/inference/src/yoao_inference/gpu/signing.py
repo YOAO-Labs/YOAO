@@ -12,14 +12,8 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import re
-from typing import Sequence
 
-from yoao_protocol_v2.lifecycle import (
-    AdmissionTokenClaims,
-    encode_ed25519_public_key,
-    sign_admission_token,
-)
-from cryptography.hazmat.primitives import serialization
+from yoao_protocol_v2.lifecycle import AdmissionTokenClaims, sign_admission_token
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from yoao_inference.gpu.settings import GPUAuthoritySettings as Settings
@@ -159,10 +153,6 @@ class GPUAdmissionTokenSigner:
             config.gpu_lifecycle_active_signing_kid,
         )
 
-    @property
-    def public_key_b64(self) -> str:
-        return encode_ed25519_public_key(self._private_key.public_key())
-
     def sign(self, claims: AdmissionTokenClaims) -> str:
         return sign_admission_token(
             claims,
@@ -171,116 +161,7 @@ class GPUAdmissionTokenSigner:
         )
 
 
-def _load_private_keyring(path: str) -> dict[str, Ed25519PrivateKey]:
-    if not path or path != path.strip():
-        raise GPUAdmissionSignerConfigError(
-            "GPU lifecycle signing key file is not configured"
-        )
-    try:
-        with Path(path).open("rb") as stream:
-            raw_bytes = stream.read(_MAX_SIGNING_KEY_FILE_BYTES + 1)
-    except OSError as exc:
-        raise GPUAdmissionSignerConfigError(
-            "GPU lifecycle signing key file is unavailable"
-        ) from exc
-    if not raw_bytes:
-        raise GPUAdmissionSignerConfigError("GPU lifecycle signing key file is empty")
-    if len(raw_bytes) > _MAX_SIGNING_KEY_FILE_BYTES:
-        raise GPUAdmissionSignerConfigError(
-            "GPU lifecycle signing key file is too large"
-        )
-    try:
-        raw_json = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        raise GPUAdmissionSignerConfigError(
-            "GPU lifecycle signing key file must be UTF-8 JSON"
-        ) from None
-    payload = _json_without_duplicate_keys(raw_json)
-    if not isinstance(payload, dict) or not payload:
-        raise GPUAdmissionSignerConfigError(
-            "GPU lifecycle signing key file must contain a non-empty JSON object"
-        )
-    if len(payload) > _MAX_SIGNING_KEYS:
-        raise GPUAdmissionSignerConfigError(
-            "GPU lifecycle signing key file contains too many keys"
-        )
-    keyring: dict[str, Ed25519PrivateKey] = {}
-    for kid, encoded in payload.items():
-        if not isinstance(kid, str) or _KEY_ID_RE.fullmatch(kid) is None:
-            raise GPUAdmissionSignerConfigError(
-                "GPU lifecycle signing key ids must match [A-Za-z0-9._-]{1,64}"
-            )
-        keyring[kid] = _decode_private_key(kid, encoded)
-    return keyring
-
-
-def export_verify_keyring_json(
-    path: str,
-    *,
-    include_kids: Sequence[str] | None = None,
-) -> str:
-    """Derive a verification-only public keyring JSON from the private signer file."""
-
-    private_keys = _load_private_keyring(path)
-    if include_kids is None:
-        selected = sorted(private_keys.keys())
-    else:
-        selected = []
-        for kid in include_kids:
-            if kid not in private_keys:
-                raise GPUAdmissionSignerConfigError(
-                    f"requested verify kid {kid!r} is missing from signer file"
-                )
-            if kid not in selected:
-                selected.append(kid)
-        if not selected:
-            raise GPUAdmissionSignerConfigError(
-                "verify keyring must contain at least one key id"
-            )
-    public_map = {
-        kid: encode_ed25519_public_key(private_keys[kid].public_key())
-        for kid in selected
-    }
-    return json.dumps(public_map, sort_keys=True, separators=(",", ":"))
-
-
-def generate_ed25519_private_seed_b64() -> str:
-    """Generate a new canonical unpadded base64url Ed25519 private seed."""
-
-    private_key = Ed25519PrivateKey.generate()
-    raw = private_key.private_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PrivateFormat.Raw,
-        encryption_algorithm=serialization.NoEncryption(),
-    )
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-
-def write_private_keyring_file(
-    path: str | Path,
-    seeds: dict[str, str],
-) -> None:
-    """Persist validated private signing seeds with strict 0600 permissions."""
-
-    if not seeds or len(seeds) > _MAX_SIGNING_KEYS:
-        raise GPUAdmissionSignerConfigError("signing keyring must contain 1..64 keys")
-    for kid, encoded in seeds.items():
-        if not isinstance(kid, str) or _KEY_ID_RE.fullmatch(kid) is None:
-            raise GPUAdmissionSignerConfigError(
-                "GPU lifecycle signing key ids must match [A-Za-z0-9._-]{1,64}"
-            )
-        _decode_private_key(kid, encoded)
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    rendered = json.dumps(seeds, sort_keys=True, separators=(",", ":")) + "\n"
-    target.write_text(rendered, encoding="utf-8")
-    target.chmod(0o600)
-
-
 __all__ = [
     "GPUAdmissionSignerConfigError",
     "GPUAdmissionTokenSigner",
-    "export_verify_keyring_json",
-    "generate_ed25519_private_seed_b64",
-    "write_private_keyring_file",
 ]

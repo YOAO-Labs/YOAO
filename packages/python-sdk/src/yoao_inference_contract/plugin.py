@@ -37,7 +37,7 @@ PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL = "io.yoao.plugin.qualification-command"
 EXTENSION_MANIFEST_SCHEMA = "yoao-extension-manifest/v1"
 INFERENCE_PROTOCOL_VERSION = "yoao-inference/v2"
 INFERENCE_WIRE_PROTOCOL_VERSION = "2.0"
-INFERENCE_EXECUTION_MODES = ("container", "direct", "local_process")
+INFERENCE_EXECUTION_MODES = ("container", "direct")
 PLUGIN_SOURCE_TIERS = ("official", "third_party")
 INFERENCE_TASK_VALUES = (
     "detect",
@@ -65,7 +65,7 @@ INFERENCE_CAPABILITIES = (
     "managed_evaluation",
 )
 
-InferenceExecutionMode = Literal["container", "direct", "local_process"]
+InferenceExecutionMode = Literal["container", "direct"]
 PluginSourceTier = Literal["official", "third_party"]
 InferenceCapability = Literal[
     "inference",
@@ -910,50 +910,6 @@ class PluginLaunchReceipt(BaseModel):
     artifact: str = Field(pattern=_OCI_DIGEST_REFERENCE)
     image_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     container_id: str = Field(pattern=r"^[0-9a-f]{64}$")
-    resource: PluginResourceBinding
-
-
-class LocalProcessPackageSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    wheel_source: StrictStr = Field(min_length=1, max_length=512)
-    artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    lockfile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    entrypoint_module: StrictStr = Field(min_length=1, max_length=256)
-    args: tuple[StrictStr, ...] = ()
-
-    @model_validator(mode="after")
-    def _reject_shell_entrypoint(self):
-        base = self.entrypoint_module.strip().rsplit("/", 1)[-1].lower()
-        if (
-            not base
-            or base in _SHELL_EXECUTABLES
-            or any(
-                ch in self.entrypoint_module
-                for ch in (";", "|", "&", "`", "$", "\n", "\r", " ")
-            )
-        ):
-            raise ValueError(
-                "local_process entrypoint must be a non-shell module or executable"
-            )
-        return self
-
-
-class LocalProcessLaunchReceipt(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    installation_id: UUID
-    registry_id: UUID
-    node_id: StrictStr = Field(min_length=1, max_length=128)
-    runner_id: StrictStr = Field(min_length=1, max_length=128)
-    artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    lockfile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    host_boot_id: StrictStr = Field(min_length=1, max_length=128)
-    pid: StrictInt = Field(gt=0)
-    process_start_ticks: StrictStr = Field(min_length=1, max_length=64)
-    pgid: StrictInt = Field(gt=0)
-    boot_id: StrictStr = Field(min_length=1, max_length=128)
-    endpoint: StrictStr = Field(min_length=1, max_length=512)
     resource: PluginResourceBinding
 
 

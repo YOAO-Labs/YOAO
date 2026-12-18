@@ -43,3 +43,30 @@ Baseline range: `335309206..7fca778bc`
   - Updated [1797559153_runtime-and-plugin-governance.md](../../1797559153_runtime-and-plugin-governance.md): unchecked unverified items, marked partial vs undelivered status per G01–G17, updated status & Outcome.
   - Withdrew overstated `[Unreleased]` block from [CHANGELOG.md](../../../../CHANGELOG.md).
   - Appended C0 errata referencing `7fca778bc` to [run-ledger.md](../1797559153_runtime-and-plugin-governance/run-ledger.md).
+
+## C1 — Delete parallel unwired implementations without removing existing safeguards
+
+- **Removed unwired production modules (8 files)**:
+  - `apps/inference/src/yoao_inference/gpu/training_handoff.py`
+  - `apps/inference/src/yoao_inference/gpu/cross_carrier_arbiter.py`
+  - `apps/inference/src/yoao_inference/gpu/non_container_qualification.py`
+  - `apps/api/app/services/trainer_auto_qualification.py`
+  - `apps/api/app/services/training_dataset_snapshots.py`
+  - `packages/python-sdk/src/yoao/local_process_inference.py`
+  - `packages/python-sdk/src/yoao_protocol_v2/model_asset_preparer.py`
+  - `packages/python-sdk/src/yoao_protocol_v2/model_assets.py` (0 callers confirmed in C0 across this repo, `pyproject.toml`, and `third-party/*`)
+- **Surgically trimmed shared contract/helper additions (4 files)**:
+  - `apps/inference/src/yoao_inference/gpu/signing.py`: removed G11-only key-rotation export helpers; preserved existing `GPUAdmissionTokenSigner`.
+  - `packages/python-sdk/src/yoao_lifecycle_contract/__init__.py`: removed G11-only non-container qualification validator; preserved container `validate_managed_lifecycle_evidence`.
+  - `packages/python-sdk/src/yoao_inference_contract/plugin_assets.py`: removed G07-only mode/receipt helpers; preserved existing asset approval checks.
+  - `packages/python-sdk/src/yoao_inference_contract/plugin.py`: removed G10-only `LocalProcessPackageSpec` / `LocalProcessLaunchReceipt` and narrowed `INFERENCE_EXECUTION_MODES` / `InferenceExecutionMode` back to `("container", "direct")` (stopping new unsupported inference `local_process` writes while preserving `bo0564` migration verbatim).
+- **Removed self-referential test files (7 files, not counted toward source net reduction)**:
+  - `test_gpu_training_handoff.py`, `test_gpu_cross_carrier_sharing.py`, `test_gpu_non_container_qualification.py`, `test_trainer_auto_qualification.py`, `test_training_dataset_snapshots.py`, `test_local_process_inference.py`, `test_model_assets.py`.
+- **Delta vs C0 (`cbf7b8878`)**:
+  - Handwritten source: 12 files, `+3 / -5,137` (**net `-5,134`**)
+  - Tests: 7 files, `+0 / -3,249` (net `-3,249`)
+- **Verification**:
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/contracts/ packages/python-sdk/tests/test_openapi_contract.py -q`: 470 passed.
+  - `apps/api/.venv/bin/python -m pytest apps/inference/tests/test_gpu_cold_start_contention.py apps/inference/tests/test_gpu_installation_wire.py apps/inference/tests/test_plugin_control_admission.py apps/inference/tests/test_plugin_registry_guards.py -q`: 31 passed.
+  - `cd apps/api && uv run alembic heads`: `bo0564 (head)`.
+  - Live cluster / installed wheel run: not executed in this local worktree (remains unchecked in plan).
