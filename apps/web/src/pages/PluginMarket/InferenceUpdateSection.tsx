@@ -175,6 +175,8 @@ export function InferenceUpdateSection({
 
   const isJobActive =
     status?.active_job?.status === "queued" || status?.active_job?.status === "running";
+  const isJobPendingInspection = status?.active_job?.phase === "requires_inspection";
+  const hasBlockingActiveJob = isJobActive || isJobPendingInspection;
 
   useEffect(() => {
     if (!isJobActive) return;
@@ -491,12 +493,18 @@ export function InferenceUpdateSection({
 
           {status.active_job && (
             <div
-              role="status"
-              className="flex flex-wrap items-center gap-2 rounded-lg bg-status-info-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-info"
+              role={isJobPendingInspection ? "alert" : "status"}
+              className={
+                isJobPendingInspection
+                  ? "flex flex-wrap items-center gap-2 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution"
+                  : "flex flex-wrap items-center gap-2 rounded-lg bg-status-info-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-info"
+              }
             >
               {isJobActive && <Spinner className="size-3.5 shrink-0" />}
               <span className="font-medium">
-                更新任务{ACTIVE_JOB_STATUS_LABEL[status.active_job.status]}
+                {isJobPendingInspection
+                  ? "更新任务中断待核查（请先核查原任务状态后再执行升级）"
+                  : `更新任务${ACTIVE_JOB_STATUS_LABEL[status.active_job.status]}`}
               </span>
               <span>
                 阶段 <span className="font-mono">{status.active_job.phase}</span>
@@ -661,7 +669,7 @@ export function InferenceUpdateSection({
               variant="primary"
               disabled={
                 applying ||
-                isJobActive ||
+                hasBlockingActiveJob ||
                 !status.update_available ||
                 !status.can_platform_update ||
                 (needsInterruptionConfirm && !confirmInterruption) ||
@@ -675,9 +683,11 @@ export function InferenceUpdateSection({
               {applying ? <Spinner className="size-3.5" /> : <ArrowUpCircle size={14} />}
               {applying
                 ? "提交更新中…"
-                : isJobActive
-                  ? "受控更新执行中…"
-                  : "一键更新（试跑后切流，失败自动回滚）"}
+                : isJobPendingInspection
+                  ? "原更新任务待核查…"
+                  : isJobActive
+                    ? "受控更新执行中…"
+                    : "一键更新（试跑后切流，失败自动回滚）"}
             </Button>
             {!status.can_platform_update && (
               <span className="text-xs text-muted-foreground">

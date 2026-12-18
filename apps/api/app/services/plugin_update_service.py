@@ -277,9 +277,7 @@ def evaluate_installation_update_status(
         execution_mode != "direct" and effective_policy != "external_manual"
     )
     requires_reauth = bool(is_ssh_managed and not has_remote_ssh_auth)
-    requires_approval = (
-        security_profile == "strict" or bool(reconfirm_reasons) or not compatible
-    )
+    requires_approval = security_profile == "strict"
 
     resolved_candidate = candidate_artifact
     if resolved_candidate is None:
@@ -331,6 +329,7 @@ def evaluate_installation_update_status(
         update_available
         and effective_policy == "auto_compatible_idle"
         and compatible
+        and not reconfirm_reasons
         and can_platform_update
         and not requires_reauth
         and not requires_approval
@@ -549,10 +548,12 @@ def find_installation_update_jobs(
             continue
         status = str(job.get("status") or "")
         if status in {"queued", "running"} or bool(job.get("requires_inspection")):
-            if target == job_inst:
+            if target == job_inst and active_job is None:
                 active_job = job
         else:
-            latest_terminal = job
+            if latest_terminal is None:
+                latest_terminal = job
+        if active_job is not None and latest_terminal is not None:
             break
     return active_job, latest_terminal
 

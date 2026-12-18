@@ -74,7 +74,7 @@ BEGIN
             v_row.default_variants
         )
         ON CONFLICT (project_id, pool_id) DO UPDATE
-        SET enabled = EXCLUDED.enabled,
+        SET enabled = (target.enabled OR EXCLUDED.enabled),
             default_variants = COALESCE(EXCLUDED.default_variants, target.default_variants),
             updated_at = pg_catalog.now();
 

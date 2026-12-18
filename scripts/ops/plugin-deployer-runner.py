@@ -6999,14 +6999,6 @@ class PluginDeployerRunner:
         defer_when_busy: bool,
         reporter: _JobProgressReporter,
     ) -> dict[str, Any]:
-        import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import (
-            PluginActivateRequest,
-            PluginLaunchReceipt,
-            PluginProcessLaunchReceipt,
-            PluginResourceBinding,
-            PreparePluginInstallation,
-        )
 
         payload = job["payload"]
         cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
@@ -7116,6 +7108,66 @@ class PluginDeployerRunner:
         except Exception as exc:
             cred.clear()
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
+
+        try:
+            return self._execute_ssh_managed_plugin_update(
+                client=client,
+                job_id=job_id,
+                normalized=normalized,
+                old_state_dir=old_state_dir,
+                old_receipt=old_receipt,
+                current_resp=current_resp,
+                runtime_mode=runtime_mode,
+                strategy=strategy,
+                ssh_target=ssh_target,
+                ssh_host=ssh_host,
+                ssh_port=ssh_port,
+                ssh_username=ssh_username,
+                fingerprint=fingerprint,
+                auth_method=auth_method,
+                pinned_image=pinned_image,
+                local_image_arch=local_image_arch,
+                registry_host=registry_host,
+                candidate_pkg=candidate_pkg,
+                payload=payload,
+                reporter=reporter,
+            )
+        finally:
+            cred.clear()
+            client.close()
+
+    def _execute_ssh_managed_plugin_update(
+        self,
+        *,
+        client: Any,
+        job_id: str,
+        normalized: str,
+        old_state_dir: Path,
+        old_receipt: dict[str, Any],
+        current_resp: Any,
+        runtime_mode: Literal["container", "uv_venv"],
+        strategy: str,
+        ssh_target: dict[str, Any],
+        ssh_host: str,
+        ssh_port: int,
+        ssh_username: str,
+        fingerprint: str,
+        auth_method: Literal["password", "private_key"],
+        pinned_image: str | None,
+        local_image_arch: str | None,
+        registry_host: str | None,
+        candidate_pkg: str | None,
+        payload: Mapping[str, Any],
+        reporter: _JobProgressReporter,
+    ) -> dict[str, Any]:
+        import plugin_ssh_deployer
+        from yoao_inference_contract.plugin import (
+            PluginActivateRequest,
+            PluginLaunchReceipt,
+            PluginProcessLaunchReceipt,
+            PluginResourceBinding,
+            PreparePluginInstallation,
+        )
 
         binding = PluginResourceBinding.model_validate(old_receipt["resource"])
         if (
@@ -7254,6 +7306,7 @@ class PluginDeployerRunner:
                         "previous_installation_id": normalized,
                         "candidate_installation_id": None,
                         "active_installation_id": normalized,
+                        "ssh_disconnected": True,
                         "message": "远端 uv 插件包摘要与版本未变化，跳过重装。",
                     }
                 manifest = uv_pkg.manifest
@@ -7613,9 +7666,6 @@ class PluginDeployerRunner:
             except Exception as r_exc:
                 rb_err = str(r_exc)
                 recovered = False
-            finally:
-                cred.clear()
-                client.close()
 
             self._clear_update_job_ledger(job_id)
             if not recovered:
@@ -7697,9 +7747,6 @@ class PluginDeployerRunner:
                 )
         except Exception:
             pass
-        finally:
-            cred.clear()
-            client.close()
 
         if previous_retired:
             shutil.rmtree(old_state_dir, ignore_errors=True)

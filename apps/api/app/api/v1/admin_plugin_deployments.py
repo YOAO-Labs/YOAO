@@ -1657,9 +1657,16 @@ async def cutover_runner_plugin_installation(
         if old_pool.enabled:
             await topology.patch_pool(old_pool.id, {"enabled": False})
 
+    should_disable_prev = True
+    if not data.retire_previous_when_quiescent:
+        prev_inflight = await _inspect_installation_in_flight(
+            db, data.previous_installation_id
+        )
+        should_disable_prev = prev_inflight.idle
+
     cur_prev = await topology.get_plugin_installation(data.previous_installation_id)
     assert cur_prev is not None
-    if cur_prev.installation.status == "active":
+    if should_disable_prev and cur_prev.installation.status == "active":
         cur_prev = await topology.command_plugin_installation(
             data.previous_installation_id, cur_prev.installation.revision, "disable"
         )
@@ -1990,8 +1997,8 @@ async def _build_installation_update_evaluations(
         owner_node = store.node_for_installation(inst_id_str)
         if owner_node is None and ssh_target is not None:
             owner_match = store.ssh_target_for_installation(inst_id_str)
-            if owner_match is not None:
-                owner_node = owner_match[0]
+            if owner_match is not None and owner_match.get("deployment"):
+                owner_node = store.heartbeat(str(owner_match["deployment"]))
 
         rec_strategy, _cand_port = _select_update_strategy_and_port(
             inst_resp=item,
@@ -2298,9 +2305,9 @@ async def enqueue_plugin_installation_update_job(
     ssh_target: dict[str, Any] | None = None
     ssh_match = store.ssh_target_for_installation(inst_id_str)
     if ssh_match is not None:
-        if owner_node is None:
-            owner_node = ssh_match[0]
-        ssh_target = dict(ssh_match[1])
+        ssh_target = dict(ssh_match)
+        if owner_node is None and ssh_match.get("deployment"):
+            owner_node = store.heartbeat(str(ssh_match["deployment"]))
     if owner_node is None:
         raise HTTPException(
             status_code=503,

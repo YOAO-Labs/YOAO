@@ -457,6 +457,35 @@ def test_dead_coordinator_deleted_and_policy_semantics() -> None:
             recommended_strategy=kwargs.get("recommended_strategy", "blue_green"),
         )
         assert ev.can_auto_execute is False
+        assert ev.requires_approval is (kwargs.get("security_profile") == "strict")
+
+    fake_jobs_store = SimpleNamespace(
+        jobs=lambda: [
+            {
+                "id": "job-newer-terminal",
+                "action": "update_inference_plugin",
+                "status": "failed",
+                "phase": "complete",
+                "requires_inspection": False,
+                "payload": {"installation_id": "inst-1"},
+                "result": {"outcome": "rolled_back"},
+            },
+            {
+                "id": "job-older-inspection",
+                "action": "update_inference_plugin",
+                "status": "interrupted",
+                "phase": "activating",
+                "requires_inspection": True,
+                "payload": {"installation_id": "inst-1"},
+                "result": None,
+            },
+        ]
+    )
+    found_active, found_terminal = plugin_update_service.find_installation_update_jobs(
+        fake_jobs_store, "inst-1"
+    )
+    assert found_active is not None and found_active["id"] == "job-older-inspection"
+    assert found_terminal is not None and found_terminal["id"] == "job-newer-terminal"
 
 
 def test_beat_schedule_registers_idle_plugin_update_check() -> None:
@@ -722,12 +751,16 @@ def _setup_local_container_runner(
     def _cutover(prev_id: str, cand_id: str, retire_prev: bool) -> dict:
         if cutover_calls is not None:
             cutover_calls.append((prev_id, cand_id, retire_prev))
+        should_disable_prev = True
+        if not retire_prev:
+            should_disable_prev = bool(_check_inflight(prev_id)["idle"])
         cur_prev = plugins_api.get(prev_id)
-        if cur_prev.installation.status == "active":
+        if should_disable_prev and cur_prev.installation.status == "active":
             cur_prev = plugins_api.disable(prev_id, cur_prev.installation.revision)
         retired = False
         if (
             retire_prev
+            and cur_prev.installation.status == "disabled"
             and plugins_api.proofs.get(prev_id) == cur_prev.installation.revision
         ):
             cur_prev = plugins_api.retire(prev_id, cur_prev.installation.revision)
@@ -878,6 +911,9 @@ def test_runner_blue_green_new_identity_cache_reuse_single_cutover_and_old_task_
     assert res["routing_switches"] == 1
     assert res["migrated_project_ids"] == ["proj-alpha"]
     assert res["previous_retired"] is False
+    assert plugins_api.get(old_id).installation.status == "active", (
+        "Previous installation must remain active while an accepted pinned request is in flight"
+    )
     assert f"yoao-plugin-{old_id}" in live_containers, (
         "Dual-instance mode must not drop an in-flight request accepted on the old version"
     )
@@ -1302,6 +1338,24 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         },
     )
 
+    class _TrackableSshClient:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    ssh_clients: list[_TrackableSshClient] = []
+    ssh_creds: list[dict[str, str]] = []
+
+    def _consume_ssh_cred(cid: str, **kw) -> dict[str, str]:
+        return {"auth_method": "password", "password": f"ephemeral-secret-{cid}"}
+
+    def _open_ssh_client(**kw) -> _TrackableSshClient:
+        c = _TrackableSshClient()
+        ssh_clients.append(c)
+        return c
+
     runner = runner_mod.PluginDeployerRunner(
         deployment="local",
         api_url="http://127.0.0.1:8000",
@@ -1318,13 +1372,17 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         port_prober=lambda ports: [18100] if 41001 in live_pids else [],
         endpoint_prober=lambda port, tok: ({"ready": True, "device": "cpu"}, {}),
         remote_endpoint_prober=lambda h, p, tok: ({"ready": True, "device": "cpu"}, {}),
-        ssh_credential_consumer=lambda cid, **kw: {
-            "auth_method": "password",
-            "password": "ephemeral-secret",
-        },
-        ssh_client_factory=lambda **kw: SimpleNamespace(close=lambda: None),
+        ssh_credential_consumer=_consume_ssh_cred,
+        ssh_client_factory=_open_ssh_client,
         runner_id="runner-all-modes",
     )
+    orig_open_pinned = runner._open_pinned_ssh_client
+
+    def _spy_open_pinned(**kw):
+        ssh_creds.append(kw["cred"])
+        return orig_open_pinned(**kw)
+
+    monkeypatch.setattr(runner, "_open_pinned_ssh_client", _spy_open_pinned)
     monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *a, **kw: None)
     runner.write_heartbeat()
 
@@ -1371,9 +1429,161 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     ssh_done = runner.poll_once()
     assert ssh_done is not None and ssh_done["status"] == "succeeded"
     assert ssh_done["result"]["outcome"] == "succeeded"
+    assert ssh_done["result"]["ssh_disconnected"] is True
     assert ssh_done["result"]["ssh_bytes_transferred"] == 0
     assert ssh_done["result"]["candidate_installation_id"] != str(ssh_old_id)
+    assert len(ssh_clients) == 1 and ssh_clients[0].closed is True
+    assert ssh_creds[0] == {}
     ssh_cand_id = ssh_done["result"]["candidate_installation_id"]
+
+    ssh_uv_id = uuid.uuid4()
+    ssh_uv_manifest = validated_v1.manifest
+    ssh_uv_prep = plugins_api.prepare(
+        PreparePluginInstallation(
+            installation_id=ssh_uv_id,
+            name="rapidocr-ssh-uv",
+            url="http://10.20.0.15:18250",
+            auth_token="w" * 40,
+            manifest=ssh_uv_manifest,
+            resource=PluginResourceBinding(logical_device="cpu"),
+        )
+    )
+    ssh_uv_proc = PluginProcessLaunchReceipt(
+        installation_id=ssh_uv_id,
+        registry_id=ssh_uv_prep.registry_id,
+        pid=51001,
+        pgid=51001,
+        start_ticks="998877",
+        launch_generation=1,
+        python_executable="/opt/yoao/uv/bin/python",
+        venv_path="/opt/yoao/uv",
+        entrypoint=["python", "plugin_main.py"],
+        lockfile_sha256="7" * 64,
+        entrypoint_sha256="8" * 64,
+        resource=PluginResourceBinding(logical_device="cpu"),
+    )
+    plugins_api.activate(
+        ssh_uv_id,
+        PluginActivateRequest(
+            expected_revision=ssh_uv_prep.installation.revision,
+            process_receipt=ssh_uv_proc,
+        ),
+    )
+    ssh_uv_target = {
+        "installation_id": str(ssh_uv_id),
+        "ssh_host": "10.20.0.15",
+        "ssh_port": 22,
+        "ssh_username": "yoao",
+        "expected_host_key_fingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg",
+        "auth_method": "password",
+        "runtime_mode": "uv_venv",
+        "host_port": 18250,
+    }
+    runner._save_ssh_target_mapping(str(ssh_uv_id), ssh_uv_target)
+    ssh_uv_dir = state_root / str(ssh_uv_id)
+    ssh_uv_dir.mkdir(parents=True)
+    os.chmod(ssh_uv_dir, 0o700)
+    (ssh_uv_dir / "receipt.json").write_text(
+        json.dumps(
+            {
+                "delivery_mode": "ssh",
+                "execution_mode": "uv_venv",
+                "installation_id": str(ssh_uv_id),
+                "registry_id": str(ssh_uv_prep.registry_id),
+                "phase": "active",
+                "name": "rapidocr-ssh-uv",
+                "host_port": 18250,
+                "cpus": 2.0,
+                "token": "w" * 40,
+                "package_path": "/opt/yoao/plugins/rapidocr-uv",
+                "lockfile_sha256": "7" * 64,
+                "entrypoint_sha256": "8" * 64,
+                "resource": {"logical_device": "cpu"},
+                "launch": plugins_api.launches[str(ssh_uv_id)],
+                "ssh_target": ssh_uv_target,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "inspect_remote_uv_package",
+        lambda *a, **kw: SimpleNamespace(
+            package_path="/opt/yoao/plugins/rapidocr-uv",
+            lockfile_sha256="7" * 64,
+            entrypoint=["python", "plugin_main.py"],
+            entrypoint_sha256="8" * 64,
+            manifest=ssh_uv_manifest,
+        ),
+    )
+    runner.write_heartbeat()
+    ssh_uv_noop_job = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": str(ssh_uv_id),
+            "expected_revision": 2,
+            "candidate_package_path": "/opt/yoao/plugins/rapidocr-uv",
+            "cutover_strategy": "blue_green",
+            "is_ssh_managed": True,
+            "runtime_mode": "uv_venv",
+            "ephemeral_credential_id": "cred-uv-noop",
+            "defer_when_busy": True,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id="runner-all-modes",
+    )
+    store.publish(ssh_uv_noop_job["id"])
+    ssh_uv_noop_done = runner.poll_once()
+    assert ssh_uv_noop_done is not None and ssh_uv_noop_done["status"] == "succeeded"
+    assert ssh_uv_noop_done["result"]["outcome"] == "no_change"
+    assert ssh_uv_noop_done["result"]["ssh_disconnected"] is True
+    assert len(ssh_clients) == 2 and ssh_clients[1].closed is True
+    assert ssh_creds[1] == {}
+
+    runner._fixed_sample_runner = lambda iid, prev=None: (
+        {
+            "ok": False,
+            "installation_id": iid,
+            "liveness_ok": True,
+            "fixed_sample_ok": False,
+            "message": "remote candidate smoke failed",
+        }
+        if prev is not None
+        else {
+            "ok": True,
+            "installation_id": iid,
+            "liveness_ok": True,
+            "fixed_sample_ok": True,
+            "shape_count": 1,
+        }
+    )
+    ssh_fail_art = f"ghcr.io/yoao-labs/rapidocr-ssh@sha256:{'e' * 64}"
+    ssh_rb_job = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": ssh_cand_id,
+            "expected_revision": plugins_api.get(ssh_cand_id).installation.revision,
+            "candidate_image": ssh_fail_art,
+            "cutover_strategy": "blue_green",
+            "candidate_host_port": 18202,
+            "is_ssh_managed": True,
+            "ephemeral_credential_id": "cred-rb-1",
+            "defer_when_busy": True,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id="runner-all-modes",
+    )
+    store.publish(ssh_rb_job["id"])
+    ssh_rb_done = runner.poll_once()
+    assert ssh_rb_done is not None and ssh_rb_done["status"] == "failed"
+    assert ssh_rb_done["result"]["outcome"] == "rolled_back"
+    assert ssh_rb_done["result"]["ssh_disconnected"] is True
+    assert len(ssh_clients) == 3 and ssh_clients[2].closed is True
+    assert ssh_creds[2] == {}
 
     crashed_job = store.reserve(
         action="update_inference_plugin",
@@ -1443,7 +1653,20 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                     "physical_gpu_uuid": "GPU-11111111-2222-3333-4444-555555555555",
                 }
             ],
-            "owned_installations": [str(cpu_id), str(gpu_id), str(ssh_id)],
+            "owned_installations": [str(cpu_id), str(gpu_id)],
+            "ssh_targets": [],
+        }
+    )
+    store.record_node_heartbeat(
+        {
+            "deployment": "ssh-gateway",
+            "runner_id": "runner-ssh-1",
+            "allowed_image_hosts": ["ghcr.io"],
+            "docker_network": "yoao-plugins",
+            "allowed_ports": [18200, 18201],
+            "occupied_ports": [18200],
+            "available_gpus": [],
+            "owned_installations": [],
             "ssh_targets": [
                 {
                     "installation_id": str(ssh_id),
@@ -1602,6 +1825,46 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                 assert (
                     ssh_no_reauth.json()["detail"]["error_code"]
                     == "plugin_update_ssh_reauth_required"
+                )
+
+                ssh_with_reauth = client.post(
+                    f"/api/v1/admin/plugin-deployments/updates/{ssh_id}/apply",
+                    json={
+                        "ssh_reauth": {
+                            "auth_method": "password",
+                            "ssh_password": "one-time-secret-value",
+                        }
+                    },
+                )
+                assert ssh_with_reauth.status_code == 202
+                ssh_job_id = ssh_with_reauth.json()["id"]
+                assert ssh_with_reauth.json()["deployment"] == "ssh-gateway"
+                stored_ssh_job = store.read(f"{ssh_job_id}.json")
+                cred_id = stored_ssh_job["payload"]["ephemeral_credential_id"]
+                assert isinstance(cred_id, str) and cred_id
+                for disk_file in store.directory.rglob("*"):
+                    if disk_file.is_file():
+                        assert "one-time-secret-value" not in disk_file.read_text(
+                            encoding="utf-8"
+                        )
+                from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+                consumed = ssh_ephemeral_vault.consume(
+                    cred_id,
+                    deployment="ssh-gateway",
+                    action="update_inference_plugin",
+                    installation_id=str(ssh_id),
+                )
+                assert consumed is not None
+                assert consumed.password == "one-time-secret-value"
+                assert (
+                    ssh_ephemeral_vault.consume(
+                        cred_id,
+                        deployment="ssh-gateway",
+                        action="update_inference_plugin",
+                        installation_id=str(ssh_id),
+                    )
+                    is None
                 )
 
                 items, dispatched = _aio.run(
@@ -1874,6 +2137,42 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
             assert smoke_ok.fixed_sample_ok is True
             assert smoke_ok.shape_count == 1
 
+    with (
+        patch("app.api.v1.admin_plugin_deployments.AuditService.log", new=AsyncMock()),
+        patch(
+            "app.api.v1.admin_plugin_deployments._inspect_installation_in_flight",
+            new=AsyncMock(
+                return_value=deployments_api.RunnerInstallationInFlightOut(
+                    installation_id=str(old_id),
+                    registry_id=str(old_prep.registry_id),
+                    status="active",
+                    revision=3,
+                    in_flight_jobs=1,
+                    idle=False,
+                )
+            ),
+        ),
+    ):
+        cut_busy = await deployments_api.cutover_runner_plugin_installation(
+            deployments_api.RunnerCutoverIn(
+                previous_installation_id=old_id,
+                candidate_installation_id=cand_id,
+                retire_previous_when_quiescent=False,
+            ),
+            request=MagicMock(),
+            db=db_session,
+            admin=IdentityActorFacts(
+                id=user.id,
+                name=user.name,
+                email=user.email,
+                role=UserRole.SUPER_ADMIN,
+                is_active=True,
+            ),
+        )
+    assert cut_busy.migrated_project_ids == [str(project.id)]
+    assert cut_busy.replaced_primary_bindings == 1
+    assert cut_busy.previous_status == "active"
+
     with patch("app.api.v1.admin_plugin_deployments.AuditService.log", new=AsyncMock()):
         cut = await deployments_api.cutover_runner_plugin_installation(
             deployments_api.RunnerCutoverIn(
@@ -1891,8 +2190,6 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
                 is_active=True,
             ),
         )
-    assert cut.migrated_project_ids == [str(project.id)]
-    assert cut.replaced_primary_bindings == 1
     assert cut.previous_status == "disabled"
 
     new_assoc = await db_session.scalar(

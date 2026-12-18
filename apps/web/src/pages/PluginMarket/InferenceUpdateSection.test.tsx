@@ -407,4 +407,33 @@ describe("InferenceUpdateSection", () => {
     expect(infoBanner!.className).toContain("text-status-info");
     expect(infoBanner!.className).toContain("bg-status-info-soft");
   });
+
+  it("blocks apply and renders caution alert when active_job requires_inspection", async () => {
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          active_job: {
+            id: "job-interrupted-inspect-1",
+            status: "interrupted",
+            phase: "requires_inspection",
+            trigger: "manual",
+            created_at: "2026-12-18T12:30:00Z",
+          },
+        }),
+      ],
+      checked_at: "2026-12-18T12:30:00Z",
+    });
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+
+    const inspectAlert = await screen.findByRole("alert");
+    expect(inspectAlert.className).toContain("bg-status-caution-soft");
+    expect(inspectAlert.className).toContain("text-status-caution");
+    expect(inspectAlert.textContent).toContain("更新任务中断待核查");
+    expect(inspectAlert.textContent).toContain("requires_inspection");
+    expect(inspectAlert.textContent).toContain("job-interrupted-inspect-1");
+
+    const applyBtn = screen.getByRole("button", { name: /原更新任务待核查/ }) as HTMLButtonElement;
+    expect(applyBtn.disabled).toBe(true);
+  });
 });
