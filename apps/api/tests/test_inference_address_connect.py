@@ -458,6 +458,148 @@ async def test_connect_rejects_strict_anonymous_and_duplicate_url(monkeypatch) -
         )
     assert dup_exc.value.status_code == 409
     assert dup_exc.value.detail["error_code"] == "ml_backend_url_conflict"
+    assert dup_exc.value.detail["resumable"] is False
+    assert dup_exc.value.detail["next_step"] is None
+
+
+@pytest.mark.asyncio
+async def test_direct_plugin_token_digest_fails_closed_and_self_reported_official_rejected(
+    monkeypatch,
+) -> None:
+    from yoao_inference.plugin_credential_crypto import plugin_token_sha256
+
+    inst_id = uuid4()
+    good_token = "direct-plugin-live-token-0123456789abcdef"
+    inspected_direct = {
+        "registration_mode": "direct_plugin",
+        "plugin_id": "demo.direct",
+        "version": "1.2.3",
+    }
+
+    post_0565_existing = SimpleNamespace(
+        id=uuid4(),
+        name="demo-direct",
+        auth_method="token",
+        extra_params={
+            "plugin_auth_token_sha256": plugin_token_sha256(good_token),
+            "plugin": {
+                "installation_id": str(inst_id),
+                "execution_mode": "direct",
+                "status": "active",
+                "manifest": {
+                    "plugin_id": "demo.direct",
+                    "version": "1.2.3",
+                    "execution_mode": "direct",
+                },
+            },
+        },
+    )
+
+    matched, matched_id = admin_ml_integrations._static_target_identity_matches(
+        existing=post_0565_existing,
+        inspected=inspected_direct,
+        token=good_token,
+        require_name_match=True,
+        derived_name="demo-direct",
+    )
+    assert matched is True
+    assert matched_id == inst_id
+
+    wrong_match, wrong_id = admin_ml_integrations._static_target_identity_matches(
+        existing=post_0565_existing,
+        inspected=inspected_direct,
+        token="different-direct-plugin-token-9999999999",
+        require_name_match=False,
+    )
+    assert wrong_match is False
+    assert wrong_id is None
+
+    missing_digest_existing = SimpleNamespace(
+        id=uuid4(),
+        name="demo-direct",
+        auth_method="token",
+        extra_params={
+            "plugin": {
+                "installation_id": str(inst_id),
+                "execution_mode": "direct",
+                "status": "active",
+                "manifest": {
+                    "plugin_id": "demo.direct",
+                    "version": "1.2.3",
+                    "execution_mode": "direct",
+                },
+            }
+        },
+    )
+    missing_match, missing_id = admin_ml_integrations._static_target_identity_matches(
+        existing=missing_digest_existing,
+        inspected=inspected_direct,
+        token=good_token,
+        require_name_match=False,
+    )
+    assert missing_match is False
+    assert missing_id is None
+
+    monkeypatch.setattr(
+        admin_ml_integrations,
+        "get_effective_inference_security_profile",
+        lambda: "lan",
+    )
+
+    async def _allowlists(_db):
+        return ([], [])
+
+    async def _timeout(_db, _key):
+        return 5.0
+
+    async def _ready_direct_inspect(**_kwargs):
+        return {
+            "status": "ready",
+            "normalized_url": "http://192.168.1.100:8080",
+            "latency_ms": 8,
+            "status_code": 200,
+            "message": None,
+            "registration_mode": "direct_plugin",
+            "requires_auth": True,
+            "strict_auth_required": False,
+            "effective_security_profile": "lan",
+            "suggested_name": "demo-direct",
+            "plugin_id": "demo.direct",
+            "version": "1.2.3",
+            "device": "cpu",
+            "logical_device": "cpu",
+            "is_interactive": False,
+            "models": [{"id": "yolo11s", "task": "detect"}],
+            "capabilities": {"models": [{"id": "yolo11s", "task": "detect"}]},
+            "managed_model_compatibility": [],
+            "managed_evaluation_supported": False,
+            "asset_manifest_sha256": None,
+            "missing_capabilities": [],
+        }
+
+    monkeypatch.setattr(
+        admin_ml_integrations, "get_inference_plugin_allowlists", _allowlists
+    )
+    monkeypatch.setattr(
+        admin_ml_integrations.SystemSettingsService, "get", staticmethod(_timeout)
+    )
+    monkeypatch.setattr(
+        admin_ml_integrations, "inspect_inference_address", _ready_direct_inspect
+    )
+
+    with pytest.raises(HTTPException) as official_exc:
+        await admin_ml_integrations.connect_inference_service(
+            admin_ml_integrations.InferenceConnectRequest(
+                address="192.168.1.100:8080",
+                auth_token=good_token,
+                source_tier="official",
+            ),
+            SimpleNamespace(client=None, headers={}),
+            db=SimpleNamespace(),
+            admin=SimpleNamespace(id=uuid4(), role=UserRole.SUPER_ADMIN),
+        )
+    assert official_exc.value.status_code == 422
+    assert official_exc.value.detail["error_code"] == "unverified_official_source_tier"
 
 
 @pytest.mark.asyncio
@@ -911,6 +1053,38 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
         disc_body = disconnect_resp.json()
         assert disc_body["traffic_state"] == "draining"
         assert disc_body["pool_enabled"] is False
+
+        monkeypatch.setattr(settings, "plugin_security_profile", "lan")
+        disabled_pool_conflict = await httpx_client.post(
+            "/api/v1/admin/ml-integrations/connect",
+            headers=auth_headers,
+            json={
+                "address": f"127.0.0.1:{port}",
+                "name": "another-conflicting-name",
+                "auth_token": expected_token,
+                "project_id": str(other_project.id),
+            },
+        )
+        assert disabled_pool_conflict.status_code == 409, disabled_pool_conflict.text
+        disabled_detail = disabled_pool_conflict.json()["detail"]
+        assert disabled_detail["error_code"] == "ml_backend_url_conflict"
+        assert disabled_detail["resumable"] is True
+        assert disabled_detail["next_step"] == "check_health_then_bind"
+
+        official_resp = await httpx_client.post(
+            "/api/v1/admin/ml-integrations/connect",
+            headers=auth_headers,
+            json={
+                "address": f"127.0.0.1:{port}",
+                "auth_token": expected_token,
+                "source_tier": "official",
+            },
+        )
+        assert official_resp.status_code == 422, official_resp.text
+        assert (
+            official_resp.json()["detail"]["error_code"]
+            == "unverified_official_source_tier"
+        )
 
         async with httpx.AsyncClient() as probe_alive:
             still_up = await probe_alive.get(

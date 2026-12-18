@@ -565,10 +565,15 @@ def _static_target_identity_matches(
         plugin_meta = extra_map.get("plugin")
         if not isinstance(plugin_meta, Mapping):
             return False, None
-        stored_plugin_sha = plugin_meta.get("auth_token_sha256")
-        if isinstance(stored_plugin_sha, str) and stored_plugin_sha:
-            if not hmac.compare_digest(stored_plugin_sha, plugin_token_sha256(token)):
-                return False, None
+        stored_plugin_sha = extra_map.get(
+            "plugin_auth_token_sha256"
+        ) or plugin_meta.get("auth_token_sha256")
+        if not (
+            isinstance(stored_plugin_sha, str)
+            and stored_plugin_sha
+            and hmac.compare_digest(stored_plugin_sha, plugin_token_sha256(token))
+        ):
+            return False, None
         manifest = plugin_meta.get("manifest")
         if not isinstance(manifest, Mapping):
             return False, None
@@ -812,6 +817,15 @@ async def connect_inference_service(
             },
         )
 
+    if payload.source_tier == "official":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "unverified_official_source_tier",
+                "message": "地址直连不包含已验证的官方目录制品，不接受自报 official 来源。",
+            },
+        )
+
     if payload.project_id is not None:
         await _verify_project_bind_access(db, admin, payload.project_id)
 
@@ -891,7 +905,14 @@ async def connect_inference_service(
                 token=token,
                 require_name_match=False,
             )
-            resumable = bool(can_bind_existing and existing_pool is not None)
+            resumable = bool(can_bind_existing)
+            conflict_next_step: ConnectNextStep | None = None
+            if resumable:
+                conflict_next_step = (
+                    "bind_project"
+                    if (existing_pool is not None and existing_pool.enabled)
+                    else "check_health_then_bind"
+                )
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -903,7 +924,7 @@ async def connect_inference_service(
                     ),
                     "existing_backend_name": existing.name,
                     "resumable": resumable,
-                    "next_step": "bind_project" if resumable else None,
+                    "next_step": conflict_next_step,
                 },
             )
 
@@ -1003,7 +1024,7 @@ async def connect_inference_service(
             name=derived_name,
             url=normalized_url,
             auth_token=token,
-            source_tier=payload.source_tier,
+            source_tier="third_party",
             display_name=payload.display_name or derived_name[:64],
             description=payload.description,
             homepage=payload.homepage,
