@@ -26,6 +26,9 @@ EffectiveInferenceSecurityProfile = Literal["strict", "lan"]
 _DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _IPV4_THIS_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
 _CLOUD_METADATA_IPV4 = ipaddress.IPv4Address("100.100.100.200")
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL_USE = ipaddress.IPv6Network("64:ff9b:1::/48")
+_SIIT_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")
 _MAX_ALLOWLIST_ENTRIES = 256
 _MAX_ALLOWLIST_ENTRY_LENGTH = 253
 
@@ -214,6 +217,15 @@ def is_direct_plugin_extra_params(extra_params: object) -> bool:
     )
 
 
+def is_external_connect_extra_params(extra_params: object) -> bool:
+    if is_direct_plugin_extra_params(extra_params):
+        return True
+    return (
+        isinstance(extra_params, Mapping)
+        and extra_params.get("connection_mode") == "external_backend"
+    )
+
+
 def _host_matches_entries(host: str, entries: Sequence[str]) -> bool:
     candidate = host.lower().rstrip(".")
     try:
@@ -261,20 +273,51 @@ def _address_matches_entries(
     return False
 
 
-def _hard_blocked(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    unwrapped = _unwrap_ip(address)
-    if unwrapped.is_loopback:
+def _embedded_ipv4_targets(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> tuple[ipaddress.IPv4Address, ...]:
+    if not isinstance(address, ipaddress.IPv6Address):
+        return ()
+    embedded: list[ipaddress.IPv4Address] = []
+    if address.ipv4_mapped is not None:
+        embedded.append(address.ipv4_mapped)
+    if address.sixtofour is not None:
+        embedded.append(address.sixtofour)
+    if address.teredo is not None:
+        embedded.extend(address.teredo)
+    if (
+        address in _NAT64_WELL_KNOWN
+        or address in _NAT64_LOCAL_USE
+        or address in _SIIT_TRANSLATED
+    ):
+        embedded.append(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+    return tuple(embedded)
+
+
+def _hard_blocked_single(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    if address.is_loopback:
         return False
-    if isinstance(unwrapped, ipaddress.IPv4Address) and (
-        unwrapped in _IPV4_THIS_NETWORK or unwrapped == _CLOUD_METADATA_IPV4
+    if isinstance(address, ipaddress.IPv4Address) and (
+        address in _IPV4_THIS_NETWORK or address == _CLOUD_METADATA_IPV4
     ):
         return True
     return (
-        unwrapped.is_link_local
-        or unwrapped.is_multicast
-        or unwrapped.is_unspecified
-        or unwrapped.is_reserved
+        address.is_link_local
+        or address.is_multicast
+        or address.is_unspecified
+        or address.is_reserved
     )
+
+
+def _hard_blocked(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    unwrapped = _unwrap_ip(address)
+    if _hard_blocked_single(unwrapped):
+        return True
+    if isinstance(address, ipaddress.IPv6Address):
+        return any(_hard_blocked_single(v4) for v4 in _embedded_ipv4_targets(address))
+    return False
 
 
 def _is_loopback_hostname(host: str) -> bool:
@@ -327,10 +370,10 @@ def validate_inference_plugin_url(url: str) -> str:
             "inference plugin endpoint must be an HTTP(S) base URL without credentials, query, or fragment"
         )
     try:
-        literal = _unwrap_ip(ipaddress.ip_address(hostname))
+        literal_raw = ipaddress.ip_address(hostname)
     except ValueError:
-        literal = None
-    if literal is not None and _hard_blocked(literal):
+        literal_raw = None
+    if literal_raw is not None and _hard_blocked(literal_raw):
         raise InferenceHostDenied(
             "inference target resolves to a forbidden address (link-local/metadata/multicast/reserved)"
         )
@@ -366,39 +409,50 @@ def resolve_pinned_inference_ips(
             )
 
     try:
-        raw_ips = [str(_unwrap_ip(ipaddress.ip_address(host)))]
+        raw_ips = [
+            host
+            if isinstance(ipaddress.ip_address(host), ipaddress.IPv6Address)
+            else str(ipaddress.ip_address(host))
+        ]
     except ValueError:
         raw_ips = (resolver or _default_dns_resolve)(host)
 
     pinned: list[str] = []
     for raw_ip in raw_ips:
         try:
-            addr = _unwrap_ip(ipaddress.ip_address(raw_ip))
+            parsed_ip = ipaddress.ip_address(raw_ip)
+            addr = _unwrap_ip(parsed_ip)
         except ValueError as exc:
             raise InferenceHostDenied(
                 "inference endpoint DNS returned an invalid address"
             ) from exc
-        if _hard_blocked(addr):
+        if _hard_blocked(parsed_ip):
             raise InferenceHostDenied(
                 "inference target resolves to a forbidden address (link-local/metadata/multicast/reserved)"
             )
         if enforce_private_and_loopback:
-            if addr.is_loopback:
-                if not (
-                    loopback_host_allowed
-                    or _address_matches_entries(addr, normalized_loopback)
-                ):
-                    raise InferenceHostDenied(
-                        "inference target resolves to a loopback address not in INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST"
-                    )
-            elif addr.is_private or not addr.is_global:
-                if not (
-                    private_host_allowed
-                    or _address_matches_entries(addr, normalized_private)
-                ):
-                    raise InferenceHostDenied(
-                        "inference target resolves to a private network not in INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST"
-                    )
+            check_targets = (
+                (addr, *_embedded_ipv4_targets(parsed_ip))
+                if isinstance(parsed_ip, ipaddress.IPv6Address)
+                else (addr,)
+            )
+            for target_addr in check_targets:
+                if target_addr.is_loopback:
+                    if not (
+                        loopback_host_allowed
+                        or _address_matches_entries(target_addr, normalized_loopback)
+                    ):
+                        raise InferenceHostDenied(
+                            "inference target resolves to a loopback address not in INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST"
+                        )
+                elif target_addr.is_private or not target_addr.is_global:
+                    if not (
+                        private_host_allowed
+                        or _address_matches_entries(target_addr, normalized_private)
+                    ):
+                        raise InferenceHostDenied(
+                            "inference target resolves to a private network not in INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST"
+                        )
         pinned.append(str(addr))
     if not pinned:
         raise InferenceHostDenied("inference target resolved to no usable addresses")

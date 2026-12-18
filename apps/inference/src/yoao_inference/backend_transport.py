@@ -40,7 +40,7 @@ from .host_guard import (
     build_pinned_http_transport,
     effective_inference_security_profile,
     env_host_allowlists,
-    is_direct_plugin_extra_params,
+    is_external_connect_extra_params,
     parse_allowlist_env,
 )
 from .request_tracking import GPU_UNLOAD_ROUTE_EXTENSION, RequestContext, http_client
@@ -59,6 +59,8 @@ _MANAGED_EVALUATION_RECEIPT_PATH = re.compile(
 
 
 _SAFE_BACKEND_DETAIL_KEYS = {
+    "error_code",
+    "upstream_status_code",
     "reason",
     "message",
     "max_bytes",
@@ -164,6 +166,26 @@ def raise_for_backend_status(
     retry_after = resp.headers.get("Retry-After")
     if retry_after:
         headers = {"Retry-After": retry_after}
+    if resp.status_code in {401, 403}:
+        upstream_msg = (
+            str(detail.get("message") or detail.get("reason") or "")
+            if isinstance(detail, dict)
+            else str(detail or "")
+        ).strip()
+        raise error_factory(
+            status_code=502,
+            detail={
+                "error_code": "inference_auth_failed",
+                "reason": "backend_auth_failed",
+                "upstream_status_code": resp.status_code,
+                "message": (
+                    f"推理服务认证失败 (HTTP {resp.status_code})：{upstream_msg}"
+                    if upstream_msg
+                    else f"推理服务认证失败 (HTTP {resp.status_code})，请核对服务端访问令牌。"
+                ),
+            },
+            headers=headers,
+        )
     client_detail = detail if isinstance(detail, dict) else f"ML backend: {detail}"
     if resp.status_code < 500 or resp.status_code == 503:
         raise error_factory(
@@ -282,11 +304,11 @@ class BackendTransport:
             getattr(self.options, "plugin_security_profile", None),
             lan_policy_enabled=getattr(self.options, "plugin_lan_policy_enabled", None),
         )
-        enforce_direct = (
-            is_direct_plugin_extra_params(self._extra_params)
+        enforce_allowlists = (
+            is_external_connect_extra_params(self._extra_params)
             and effective_profile == "strict"
         )
-        if enforce_direct:
+        if enforce_allowlists:
             opt_private = getattr(
                 self.options, "inference_plugin_private_host_allowlist", None
             )
@@ -312,7 +334,7 @@ class BackendTransport:
         return build_pinned_http_transport(
             private_host_allowlist=private_allowlist,
             loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=enforce_direct,
+            enforce_private_and_loopback=enforce_allowlists,
         )
 
     def _http_client(self, *, dispatch_grant=None, **kwargs):
@@ -349,12 +371,25 @@ class BackendTransport:
 
     def _headers(self, grant: BackendDispatchGrant | None = None) -> dict[str, str]:
         headers: dict[str, str] = {"Content-Type": "application/json"}
-        if self.auth_method != "none" and self.auth_token:
-            token = resolve_endpoint_auth_token(
-                self.auth_token, auth_method=self.auth_method
+        if self.auth_method != "none":
+            raw_token = (
+                self.auth_token.strip() if isinstance(self.auth_token, str) else ""
             )
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
+            token = (
+                resolve_endpoint_auth_token(raw_token, auth_method=self.auth_method)
+                if raw_token
+                else None
+            )
+            if not token or not token.strip():
+                raise self.error_factory(
+                    status_code=502,
+                    detail={
+                        "error_code": "inference_auth_failed",
+                        "reason": "backend_auth_missing",
+                        "message": "推理服务要求认证凭据，但未配置有效令牌，拒绝降级为匿名请求。",
+                    },
+                )
+            headers["Authorization"] = f"Bearer {token.strip()}"
         if grant is not None:
             headers[GPU_GENERATION_HEADER] = grant.generation
             headers[GPU_ADMISSION_TOKEN_HEADER] = grant.admission_token
@@ -579,6 +614,8 @@ class BackendTransport:
                         if grant is not None:
                             grant.report_response(resp.status_code)
                         if max_response_bytes is None:
+                            if resp.status_code in {401, 403}:
+                                self._raise_for_backend_status(resp)
                             resp.raise_for_status()
                         else:
                             self._raise_for_backend_status(resp)
@@ -717,6 +754,8 @@ class BackendTransport:
                 )
                 if grant is not None:
                     grant.report_response(resp.status_code)
+                if resp.status_code in {401, 403}:
+                    self._raise_for_backend_status(resp)
                 resp.raise_for_status()
                 return resp.json()
 
@@ -728,6 +767,8 @@ class BackendTransport:
                 headers=self._headers(),
                 json=body,
             )
+            if response.status_code in {401, 403}:
+                self._raise_for_backend_status(response)
             response.raise_for_status()
             return response.json()
 
@@ -770,6 +811,8 @@ class BackendTransport:
                 )
                 if grant is not None:
                     grant.report_response(resp.status_code)
+                if resp.status_code in {401, 403}:
+                    self._raise_for_backend_status(resp)
                 resp.raise_for_status()
                 return resp.json()
 
@@ -778,6 +821,8 @@ class BackendTransport:
             headers = self._headers()
             headers["Cache-Control"] = "no-cache"
             resp = await client.get(f"{self.base_url}/setup", headers=headers)
+            if resp.status_code in {401, 403}:
+                self._raise_for_backend_status(resp)
             resp.raise_for_status()
             return resp.json()
 
@@ -979,6 +1024,8 @@ class BackendTransport:
                 )
                 if grant is not None:
                     grant.report_response(resp.status_code)
+                if resp.status_code in {401, 403}:
+                    self._raise_for_backend_status(resp)
                 resp.raise_for_status()
                 return resp.json()
 
@@ -987,5 +1034,7 @@ class BackendTransport:
             resp = await client.get(
                 f"{self.base_url}/versions", headers=self._headers()
             )
+            if resp.status_code in {401, 403}:
+                self._raise_for_backend_status(resp)
             resp.raise_for_status()
             return resp.json().get("versions", [])
