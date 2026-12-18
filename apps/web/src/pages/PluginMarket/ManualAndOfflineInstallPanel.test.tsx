@@ -347,4 +347,32 @@ describe("ManualAndOfflineInstallPanel", () => {
     expect(adminPluginBundlesApi.cancelExport).toHaveBeenCalledWith(queuedJob.id);
     expect(screen.getByText("已取消导出并清理临时文件")).toBeTruthy();
   });
+
+  it("renders accessible target OS selector and shows unsupported-target error without asking for source directory", async () => {
+    vi.mocked(adminPluginBundlesApi.getManualPlan).mockRejectedValueOnce(
+      new Error("插件 yolo 不支持目标操作系统 darwin（已发布目标：container:linux/amd64/cuda）。"),
+    );
+
+    render(<ManualAndOfflineInstallPanel pluginId="yolo" />);
+    fireEvent.click(screen.getByRole("button", { name: /自行安装命令与离线交付包/ }));
+
+    const osControl = screen.getByLabelText("目标操作系统");
+    const osHintId = osControl.getAttribute("aria-describedby");
+    expect(osHintId).toBeTruthy();
+    expect(document.getElementById(osHintId!)?.textContent).toContain("目标机器系统");
+
+    await waitFor(() => {
+      expect(adminPluginBundlesApi.getManualPlan).toHaveBeenCalledWith(
+        expect.objectContaining({
+          plugin_id: "yolo",
+          target_os: "linux",
+          target_arch: "amd64",
+        }),
+      );
+    });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("不支持目标操作系统 darwin");
+    expect(screen.queryByLabelText(/源码目录/)).toBeNull();
+  });
 });

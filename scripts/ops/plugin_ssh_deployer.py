@@ -95,10 +95,27 @@ class RemoteHostFacts:
     remote_image_arch: str | None = None
     remote_image_id: str | None = None
     remote_image_digests: tuple[str, ...] = ()
+    python_version: str | None = None
 
     @property
     def normalized_arch(self) -> str:
         return normalize_cpu_arch(self.arch)
+
+    def to_target_machine_spec(
+        self,
+        *,
+        device: str = "cpu",
+        execution_mode: str = "container",
+    ) -> Any:
+        from yoao.plugin_artifact_cache import TargetMachineSpec
+
+        return TargetMachineSpec(
+            os=self.os_name or "linux",
+            arch=self.normalized_arch,
+            device=device,
+            python_version=self.python_version,
+            execution_mode=execution_mode,
+        ).normalized()
 
 
 @dataclass(frozen=True)
@@ -402,6 +419,17 @@ def inspect_remote_host(
     u_rc, _, _ = _exec_fixed(client, "command -v uv", timeout=10)
     uv_ok = u_rc == 0
 
+    py_rc, py_out, _ = _exec_fixed(
+        client,
+        "python3 -c 'import sys; print(f\"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}\")' 2>/dev/null || true",
+        timeout=10,
+    )
+    python_version = (
+        py_out.strip().splitlines()[0].strip()
+        if py_rc == 0 and py_out.strip()
+        else None
+    )
+
     df_rc, df_out, _ = _exec_fixed(
         client, "df -Pm . | awk 'NR==2 {print $4}'", timeout=10
     )
@@ -503,6 +531,7 @@ def inspect_remote_host(
         remote_image_arch=remote_image_arch,
         remote_image_id=remote_image_id,
         remote_image_digests=remote_image_digests,
+        python_version=python_version,
     )
 
 

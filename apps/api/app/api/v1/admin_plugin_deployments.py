@@ -40,11 +40,20 @@ from app.services.plugin_deploy_operations import (
 )
 from app.services.plugin_image_resolver import (
     ImageResolveError,
+    NodeTargetPlatformStore,
+    TargetUnsupportedImageError,
+    attach_node_target_platform,
     collect_active_registry_ports_by_host,
     enrich_deployer_status_with_db_ports,
     inspect_node_readiness,
     onboard_deployer_node,
     resolve_oci_image_reference,
+    resolve_plugin_target_artifact,
+)
+from yoao.plugin_artifact_cache import (
+    TargetMachineSpec,
+    UnsupportedTargetError,
+    select_target_artifact,
 )
 
 router = APIRouter(
@@ -153,6 +162,9 @@ class PluginDeployerNodeOut(BaseModel):
     runner_id: str
     endpoint_host: str | None = None
     hostname: str | None = None
+    host_os: str | None = None
+    host_arch: str | None = None
+    python_version: str | None = None
     transport: Literal["local", "http"] = "local"
     online: bool
     available: bool
@@ -323,6 +335,9 @@ class PluginInstallationUpdateStatusOut(BaseModel):
     traffic_halted: bool = False
     active_job: PluginUpdateActiveJobOut | None = None
     last_result: PluginUpdateLastResultOut | None = None
+    target_supported: bool = True
+    target_unsupported_reason: str | None = None
+    supported_targets: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class PluginUpdatesStatusListOut(BaseModel):
@@ -590,6 +605,9 @@ class ResolvePluginImageIn(BaseModel):
 
     image_ref: StrictStr = Field(min_length=1, max_length=512)
     deployment: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    target_os: StrictStr | None = Field(default=None, min_length=1, max_length=32)
+    target_arch: StrictStr | None = Field(default=None, min_length=1, max_length=32)
+    target_device: StrictStr | None = Field(default=None, min_length=1, max_length=32)
 
 
 class ResolvePluginImageOut(BaseModel):
@@ -598,6 +616,10 @@ class ResolvePluginImageOut(BaseModel):
     registry_host: str
     repository: str
     tag: str | None = None
+    target_os: str | None = None
+    target_arch: str | None = None
+    verified_architecture: str | None = None
+    supported_targets: list[dict[str, Any]] = Field(default_factory=list)
     source: Literal["registry", "runner_cache"] = "registry"
     plugin_id: str | None = None
     version: str | None = None
@@ -609,6 +631,38 @@ class ResolvePluginImageOut(BaseModel):
     has_prepare_assets: bool = False
     has_qualification: bool = False
     asset_manifest_sha256: str | None = None
+
+
+class ResolvePluginTargetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: StrictStr = Field(min_length=1, max_length=128)
+    deployment: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    execution_mode: Literal["container", "uv_venv"] = "container"
+    device: StrictStr = Field(default="cpu", min_length=1, max_length=32)
+    target_os: StrictStr | None = Field(default=None, min_length=1, max_length=32)
+    target_arch: StrictStr | None = Field(default=None, min_length=1, max_length=32)
+    python_version: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    image_ref: StrictStr | None = Field(default=None, max_length=512)
+
+
+class ResolvePluginTargetOut(BaseModel):
+    plugin_id: str
+    version: str | None = None
+    license: str = "Apache-2.0"
+    repo_path: str | None = None
+    target: dict[str, Any]
+    execution_mode: Literal["container", "uv_venv"]
+    supported_targets: list[dict[str, Any]] = Field(default_factory=list)
+    resolved_image: str | None = None
+    digest: str | None = None
+    package_url: str | None = None
+    package_sha256: str | None = None
+    lockfile: str | None = None
+    lockfile_sha256: str | None = None
+    python_version: str | None = None
+    entrypoint: list[str] | None = None
+    weights: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class NodeReadinessCheckItemOut(BaseModel):
@@ -691,6 +745,9 @@ class RunnerHeartbeatIn(BaseModel):
     runner_id: StrictStr = Field(min_length=1, max_length=128)
     endpoint_host: StrictStr | None = Field(default=None, max_length=255)
     hostname: StrictStr | None = Field(default=None, max_length=255)
+    host_os: StrictStr | None = Field(default=None, max_length=32)
+    host_arch: StrictStr | None = Field(default=None, max_length=32)
+    python_version: StrictStr | None = Field(default=None, max_length=64)
     allowed_image_hosts: list[StrictStr] = Field(min_length=1, max_length=64)
     docker_network: StrictStr = Field(min_length=1, max_length=128)
     allowed_ports: list[StrictInt] = Field(min_length=1, max_length=512)
@@ -854,10 +911,45 @@ async def get_plugin_deployer_status(
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> PluginDeployerStatusOut:
-    raw_status = get_plugin_deploy_store().status()
+    store = get_plugin_deploy_store()
+    raw_status = store.status()
     active_ports = await collect_active_registry_ports_by_host(db)
-    enriched = enrich_deployer_status_with_db_ports(raw_status, active_ports)
+    enriched = enrich_deployer_status_with_db_ports(
+        raw_status,
+        active_ports,
+        platform_store_dir=getattr(store, "directory", None),
+    )
     return PluginDeployerStatusOut.model_validate(enriched)
+
+
+async def _call_resolve_oci_image_reference(
+    image_ref: str,
+    *,
+    allowed_image_hosts: list[str],
+    cached_images: list[dict[str, Any]],
+    target_os: str | None = None,
+    target_arch: str | None = None,
+    target_device: str | None = None,
+) -> dict[str, Any]:
+    import inspect
+
+    kwargs: dict[str, Any] = {
+        "allowed_image_hosts": allowed_image_hosts,
+        "cached_images": cached_images,
+    }
+    sig = inspect.signature(resolve_oci_image_reference)
+    accepts_var_kw = any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+    if target_os is not None and (accepts_var_kw or "target_os" in sig.parameters):
+        kwargs["target_os"] = target_os
+    if target_arch is not None and (accepts_var_kw or "target_arch" in sig.parameters):
+        kwargs["target_arch"] = target_arch
+    if target_device is not None and (
+        accepts_var_kw or "target_device" in sig.parameters
+    ):
+        kwargs["target_device"] = target_device
+    return await resolve_oci_image_reference(image_ref, **kwargs)
 
 
 @router.post("/resolve-image", response_model=ResolvePluginImageOut)
@@ -875,11 +967,12 @@ async def resolve_plugin_image(
                 "message": "当前没有在线部署节点，无法核验镜像源白名单与解析镜像摘要。",
             },
         )
+    target_node: dict[str, Any] | None = None
     if data.deployment:
-        target = next(
+        target_node = next(
             (n for n in online_nodes if n["deployment"] == data.deployment), None
         )
-        if target is None:
+        if target_node is None:
             raise HTTPException(
                 status_code=404,
                 detail={
@@ -887,8 +980,8 @@ async def resolve_plugin_image(
                     "message": f"目标部署节点 {data.deployment} 未在线或不存在。",
                 },
             )
-        allowed_hosts = list(target["allowed_image_hosts"])
-        cached_images = list(target.get("catalog_images") or [])
+        allowed_hosts = list(target_node["allowed_image_hosts"])
+        cached_images = list(target_node.get("catalog_images") or [])
     else:
         allowed_hosts = sorted(
             {h for n in online_nodes for h in n.get("allowed_image_hosts") or []}
@@ -897,12 +990,33 @@ async def resolve_plugin_image(
             item for n in online_nodes for item in (n.get("catalog_images") or [])
         ]
 
+    target_node = attach_node_target_platform(
+        target_node, getattr(store, "directory", None)
+    )
+    resolved_os = data.target_os or (
+        str(target_node["host_os"])
+        if target_node and isinstance(target_node.get("host_os"), str)
+        else None
+    )
+    resolved_arch = data.target_arch or (
+        str(target_node["host_arch"])
+        if target_node and isinstance(target_node.get("host_arch"), str)
+        else None
+    )
     try:
-        resolved = await resolve_oci_image_reference(
+        resolved = await _call_resolve_oci_image_reference(
             data.image_ref,
             allowed_image_hosts=allowed_hosts,
             cached_images=cached_images,
+            target_os=resolved_os,
+            target_arch=resolved_arch,
+            target_device=data.target_device,
         )
+    except TargetUnsupportedImageError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.to_detail(),
+        ) from None
     except ImageResolveError as exc:
         raise HTTPException(
             status_code=422,
@@ -912,6 +1026,83 @@ async def resolve_plugin_image(
             },
         ) from None
     return ResolvePluginImageOut.model_validate(resolved)
+
+
+@router.post("/resolve-target", response_model=ResolvePluginTargetOut)
+async def resolve_plugin_target(
+    data: ResolvePluginTargetIn,
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> ResolvePluginTargetOut:
+    store = get_plugin_deploy_store()
+    online_nodes = store.online_nodes()
+    target_node: dict[str, Any] | None = None
+    if data.deployment:
+        target_node = next(
+            (n for n in online_nodes if n["deployment"] == data.deployment), None
+        )
+        if target_node is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error_code": "plugin_deployer_node_not_found",
+                    "message": f"目标部署节点 {data.deployment} 未在线或不存在。",
+                },
+            )
+    elif online_nodes:
+        target_node = online_nodes[0]
+
+    target_node = attach_node_target_platform(
+        target_node, getattr(store, "directory", None)
+    )
+    allowed_hosts = (
+        list(target_node.get("allowed_image_hosts") or [])
+        if target_node is not None
+        else []
+    )
+    cached_images = (
+        list(target_node.get("catalog_images") or []) if target_node is not None else []
+    )
+    target_spec = TargetMachineSpec(
+        os=data.target_os
+        or (
+            str(target_node["host_os"])
+            if target_node and isinstance(target_node.get("host_os"), str)
+            else "linux"
+        ),
+        arch=data.target_arch
+        or (
+            str(target_node["host_arch"])
+            if target_node and isinstance(target_node.get("host_arch"), str)
+            else "amd64"
+        ),
+        device=data.device,
+        python_version=data.python_version
+        or (
+            str(target_node["python_version"])
+            if target_node and isinstance(target_node.get("python_version"), str)
+            else None
+        ),
+        execution_mode=data.execution_mode,
+    )
+    try:
+        resolved = await resolve_plugin_target_artifact(
+            plugin_id=data.plugin_id,
+            target=target_spec,
+            image_ref=data.image_ref,
+            allowed_image_hosts=allowed_hosts,
+            cached_images=cached_images,
+        )
+    except TargetUnsupportedImageError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from None
+    except ImageResolveError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_image_resolve_failed",
+                "message": str(exc),
+            },
+        ) from None
+    return ResolvePluginTargetOut.model_validate(resolved)
 
 
 @router.post("/nodes/{deployment}/check", response_model=NodeReadinessCheckOut)
@@ -1038,6 +1229,13 @@ async def report_plugin_deployer_heartbeat(
             recover=data.recover,
             acknowledge_jobs=[str(item) for item in data.acknowledge_jobs],
         )
+        if data.host_os or data.host_arch or data.python_version:
+            NodeTargetPlatformStore(store.directory).write(
+                data.deployment,
+                host_os=data.host_os,
+                host_arch=data.host_arch,
+                python_version=data.python_version,
+            )
     except DeployerValidationError as exc:
         raise HTTPException(
             status_code=422,
@@ -1914,13 +2112,80 @@ async def _build_installation_update_evaluations(
         last_successful_check_at = saved.get("last_successful_check_at")
         last_check_error = saved.get("last_check_error")
 
+        ssh_target = ssh_targets_by_id.get(inst_id_str)
+        is_ssh_managed = ssh_target is not None or bool(saved.get("is_ssh_managed"))
+        owner_node = store.node_for_installation(inst_id_str)
+        if owner_node is None and ssh_target is not None:
+            owner_match = store.ssh_target_for_installation(inst_id_str)
+            if owner_match is not None and owner_match.get("deployment"):
+                owner_node = store.heartbeat(str(owner_match["deployment"]))
+        owner_node = attach_node_target_platform(
+            owner_node, getattr(store, "directory", None)
+        )
+
+        node_target_os = (
+            str(owner_node["host_os"])
+            if owner_node and isinstance(owner_node.get("host_os"), str)
+            else "linux"
+        )
+        node_target_arch = (
+            str(owner_node["host_arch"])
+            if owner_node and isinstance(owner_node.get("host_arch"), str)
+            else None
+        )
+        node_python_ver = (
+            str(owner_node["python_version"])
+            if owner_node and isinstance(owner_node.get("python_version"), str)
+            else None
+        )
+        inst_device = str(inst.manifest.resource.device or "cpu").lower()
+        target_supported = True
+        target_unsupported_reason: str | None = None
+        supported_targets: list[dict[str, Any]] = []
+
         if cat_match is not None:
             upstream_version = cat_match.version
             upstream_content_hash = cat_match.content_hash
-            if getattr(cat_match, "artifact", None):
-                upstream_artifact = cat_match.artifact
-            if getattr(cat_match, "lockfile_sha256", None):
-                upstream_lockfile_sha256 = cat_match.lockfile_sha256
+            cat_targets = list(getattr(cat_match, "target_artifacts", None) or [])
+            if cat_targets and inst.execution_mode in {"container", "uv_venv"}:
+                try:
+                    selected_up_target = select_target_artifact(
+                        [
+                            t.model_dump(mode="json")
+                            if hasattr(t, "model_dump")
+                            else dict(t)
+                            for t in cat_targets
+                        ],
+                        TargetMachineSpec(
+                            os=node_target_os,
+                            arch=node_target_arch or "amd64",
+                            device=inst_device,
+                            python_version=node_python_ver,
+                            execution_mode=inst.execution_mode,
+                        ),
+                        plugin_id=plugin_id,
+                    )
+                    if selected_up_target.artifact:
+                        upstream_artifact = selected_up_target.artifact
+                    if selected_up_target.lockfile_sha256:
+                        upstream_lockfile_sha256 = selected_up_target.lockfile_sha256
+                    supported_targets = [
+                        (
+                            t.model_dump(mode="json")
+                            if hasattr(t, "model_dump")
+                            else dict(t)
+                        )
+                        for t in cat_targets
+                    ]
+                except UnsupportedTargetError as exc:
+                    target_supported = False
+                    target_unsupported_reason = str(exc)
+                    supported_targets = list(exc.supported_targets)
+            else:
+                if getattr(cat_match, "artifact", None):
+                    upstream_artifact = cat_match.artifact
+                if getattr(cat_match, "lockfile_sha256", None):
+                    upstream_lockfile_sha256 = cat_match.lockfile_sha256
             if getattr(cat_match, "capabilities", None):
                 upstream_permissions = list(cat_match.capabilities)
             if getattr(cat_match, "models", None):
@@ -1933,10 +2198,13 @@ async def _build_installation_update_evaluations(
             check_succeeded = not catalog_offline
             if tracked_ref and allowed_hosts:
                 try:
-                    resolved = await resolve_oci_image_reference(
+                    resolved = await _call_resolve_oci_image_reference(
                         tracked_ref,
                         allowed_image_hosts=allowed_hosts,
                         cached_images=cached_images,
+                        target_os=node_target_os,
+                        target_arch=node_target_arch,
+                        target_device=inst_device,
                     )
                     upstream_artifact = str(resolved["resolved_image"])
                     if resolved.get("version"):
@@ -1948,6 +2216,13 @@ async def _build_installation_update_evaluations(
                     check_succeeded = True
                     offline = False
                     last_check_error = None
+                except TargetUnsupportedImageError as exc:
+                    target_supported = False
+                    target_unsupported_reason = str(exc)
+                    supported_targets = list(exc.supported_targets)
+                    check_succeeded = True
+                    offline = False
+                    last_check_error = str(exc)
                 except Exception as exc:
                     offline = True
                     check_succeeded = False
@@ -1956,7 +2231,8 @@ async def _build_installation_update_evaluations(
                 last_check_error = catalog_error
             if check_succeeded:
                 last_successful_check_at = now_iso
-                last_check_error = None
+                if target_supported:
+                    last_check_error = None
             saved = state_store.write(
                 inst_id_str,
                 {
@@ -1991,14 +2267,6 @@ async def _build_installation_update_evaluations(
                     running_version = obs["version"].strip()
                 if isinstance(obs.get("artifact"), str) and obs["artifact"].strip():
                     running_artifact = obs["artifact"].strip()
-
-        ssh_target = ssh_targets_by_id.get(inst_id_str)
-        is_ssh_managed = ssh_target is not None or bool(saved.get("is_ssh_managed"))
-        owner_node = store.node_for_installation(inst_id_str)
-        if owner_node is None and ssh_target is not None:
-            owner_match = store.ssh_target_for_installation(inst_id_str)
-            if owner_match is not None and owner_match.get("deployment"):
-                owner_node = store.heartbeat(str(owner_match["deployment"]))
 
         rec_strategy, _cand_port = _select_update_strategy_and_port(
             inst_resp=item,
@@ -2059,6 +2327,9 @@ async def _build_installation_update_evaluations(
             active_job=active_job_out,
             last_result=last_result_out,
             additional_blocked_reasons=extra_blocked,
+            target_supported=target_supported,
+            target_unsupported_reason=target_unsupported_reason,
+            supported_targets=supported_targets,
         )
         results.append(
             PluginInstallationUpdateStatusOut.model_validate(evaluated.to_dict())
@@ -2375,12 +2646,30 @@ async def enqueue_plugin_installation_update_job(
     candidate_image = apply_in.candidate_image or ev.candidate_artifact
     if candidate_image and "@sha256:" not in candidate_image:
         try:
-            resolved_img = await resolve_oci_image_reference(
+            resolved_img = await _call_resolve_oci_image_reference(
                 candidate_image,
                 allowed_image_hosts=list(owner_node.get("allowed_image_hosts") or []),
                 cached_images=list(owner_node.get("catalog_images") or []),
+                target_os=(
+                    str(owner_node["host_os"])
+                    if isinstance(owner_node.get("host_os"), str)
+                    else None
+                ),
+                target_arch=(
+                    str(owner_node["host_arch"])
+                    if isinstance(owner_node.get("host_arch"), str)
+                    else None
+                ),
+                target_device=str(
+                    inst_resp.installation.manifest.resource.device or "cpu"
+                ).lower(),
             )
             candidate_image = str(resolved_img["resolved_image"])
+        except TargetUnsupportedImageError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=exc.to_detail(),
+            ) from None
         except ImageResolveError as exc:
             raise HTTPException(
                 status_code=422,
@@ -2774,7 +3063,11 @@ async def submit_plugin_deploy_job(
         and str(payload.get("runtime_mode") or "container") == "container"
     ):
         raw_image_ref = str(payload.get("image") or "").strip()
-        if raw_image_ref and "@sha256:" not in raw_image_ref:
+        if (
+            data.action == "deploy_inference_container"
+            and raw_image_ref
+            and "@sha256:" not in raw_image_ref
+        ):
             target_hb = next(
                 (
                     n
@@ -2783,14 +3076,46 @@ async def submit_plugin_deploy_job(
                 ),
                 None,
             )
+            target_hb = attach_node_target_platform(
+                target_hb, getattr(store, "directory", None)
+            )
             if target_hb is not None:
                 try:
-                    resolved_img = await resolve_oci_image_reference(
+                    resolved_img = await _call_resolve_oci_image_reference(
                         raw_image_ref,
                         allowed_image_hosts=list(target_hb["allowed_image_hosts"]),
                         cached_images=list(target_hb.get("catalog_images") or []),
+                        target_os=(
+                            str(target_hb["host_os"])
+                            if isinstance(target_hb.get("host_os"), str)
+                            else None
+                        ),
+                        target_arch=(
+                            str(target_hb["host_arch"])
+                            if isinstance(target_hb.get("host_arch"), str)
+                            else None
+                        ),
+                        target_device=(
+                            "cuda"
+                            if (
+                                payload.get("gpu_resource_id")
+                                or payload.get("physical_gpu_uuid")
+                            )
+                            else "cpu"
+                        ),
                     )
                     payload["image"] = str(resolved_img["resolved_image"])
+                except TargetUnsupportedImageError as exc:
+                    if ephemeral_ssh_cred_id is not None:
+                        from app.services.ssh_ephemeral_credentials import (
+                            ssh_ephemeral_vault,
+                        )
+
+                        ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+                    raise HTTPException(
+                        status_code=422,
+                        detail=exc.to_detail(),
+                    ) from None
                 except ImageResolveError as exc:
                     if ephemeral_ssh_cred_id is not None:
                         from app.services.ssh_ephemeral_credentials import (

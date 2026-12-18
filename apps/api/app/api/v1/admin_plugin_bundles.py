@@ -16,7 +16,10 @@ from app.services.plugin_deploy_operations import (
     PluginDeployJobStore,
     plugin_deploy_operations_directory,
 )
-from app.services.plugin_image_resolver import ImageResolveError
+from app.services.plugin_image_resolver import (
+    ImageResolveError,
+    TargetUnsupportedImageError,
+)
 from app.services.plugin_offline_bundle import (
     BundleExecutionMode,
     BundleExportCancelledError,
@@ -55,6 +58,7 @@ class ManualBundleWeightIn(BaseModel):
     size_bytes: int | None = Field(default=None, ge=0)
     license: str = Field(default="Apache-2.0", min_length=1, max_length=128)
     redistributable: bool = True
+    auth_scope: str | None = Field(default=None, max_length=128)
     preparation_hint: str | None = Field(default=None, max_length=1000)
     acquisition_instructions: str | None = Field(default=None, max_length=1000)
 
@@ -64,7 +68,9 @@ class ManualBundlePlanIn(BaseModel):
     execution_mode: BundleExecutionMode = "container"
     image_ref: str | None = Field(default=None, max_length=512)
     device: InstallDevice = "cpu"
+    target_os: str = Field(default="linux", min_length=1, max_length=32)
     target_arch: TargetArch = "amd64"
+    target_python_version: str | None = Field(default=None, max_length=64)
     host_port: int = Field(default=8005, ge=1, le=65535)
     container_port: int = Field(default=8000, ge=1, le=65535)
     uv_package_dir: str | None = Field(default=None, max_length=255)
@@ -84,6 +90,7 @@ class ManualBundleWeightOut(BaseModel):
     size_bytes: int | None = None
     license: str
     redistributable: bool
+    auth_scope: str | None = None
     preparation_hint: str | None = None
     acquisition_instructions: str | None = None
 
@@ -221,6 +228,7 @@ def _to_weight_specs(items: list[ManualBundleWeightIn]) -> list[BundleWeightSpec
             size_bytes=w.size_bytes,
             license=w.license,
             redistributable=w.redistributable,
+            auth_scope=w.auth_scope,
             preparation_hint=w.preparation_hint,
             acquisition_instructions=w.acquisition_instructions or w.preparation_hint,
         )
@@ -298,7 +306,9 @@ async def _resolve_shared_plan(
             execution_mode=data.execution_mode,
             image_ref=data.image_ref,
             device=data.device,
+            target_os=data.target_os,
             target_arch=data.target_arch,
+            target_python_version=data.target_python_version,
             host_port=data.host_port,
             container_port=data.container_port,
             uv_package_dir=data.uv_package_dir,
@@ -309,6 +319,11 @@ async def _resolve_shared_plan(
             weights=_to_weight_specs(data.weights),
             online_nodes=online_nodes,
         )
+    except TargetUnsupportedImageError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.to_detail(),
+        ) from None
     except ImageResolveError as exc:
         raise HTTPException(
             status_code=422,

@@ -122,6 +122,9 @@ class UpdateCandidateEvaluation:
     traffic_halted: bool = False
     active_job: dict[str, Any] | None = None
     last_result: dict[str, Any] | None = None
+    target_supported: bool = True
+    target_unsupported_reason: str | None = None
+    supported_targets: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -158,6 +161,9 @@ class UpdateCandidateEvaluation:
             "traffic_halted": self.traffic_halted,
             "active_job": self.active_job,
             "last_result": self.last_result,
+            "target_supported": self.target_supported,
+            "target_unsupported_reason": self.target_unsupported_reason,
+            "supported_targets": [dict(t) for t in self.supported_targets],
         }
 
 
@@ -197,6 +203,9 @@ def evaluate_installation_update_status(
     active_job: Mapping[str, Any] | None = None,
     last_result: Mapping[str, Any] | None = None,
     additional_blocked_reasons: Sequence[str] = (),
+    target_supported: bool = True,
+    target_unsupported_reason: str | None = None,
+    supported_targets: Sequence[Mapping[str, Any]] = (),
 ) -> UpdateCandidateEvaluation:
     installed_digest = _extract_digest(installed_artifact) or installed_lockfile_sha256
     running_digest = _extract_digest(running_artifact) or installed_digest
@@ -321,12 +330,19 @@ def evaluate_installation_update_status(
         blocked.append(
             "当前节点无空闲双实例切换资源（单卡或端口不足），替换将产生短暂中断，需人工确认"
         )
+    if not target_supported:
+        unsupported_msg = (
+            target_unsupported_reason
+            or "上游候选版本未提供适配当前目标机器（系统/架构/设备/Python）的制品包"
+        )
+        blocked.append(unsupported_msg)
     for extra in additional_blocked_reasons:
         if extra and extra not in blocked:
             blocked.append(extra)
 
     can_auto_execute = bool(
         update_available
+        and target_supported
         and effective_policy == "auto_compatible_idle"
         and compatible
         and not reconfirm_reasons
@@ -360,7 +376,7 @@ def evaluate_installation_update_status(
         reconfirmation_reasons=tuple(reconfirm_reasons),
         requires_approval=requires_approval,
         requires_reauth=requires_reauth,
-        can_platform_update=can_platform_update,
+        can_platform_update=can_platform_update and target_supported,
         can_auto_execute=can_auto_execute,
         offline=offline,
         last_checked_at=last_checked_at,
@@ -369,11 +385,14 @@ def evaluate_installation_update_status(
         is_ssh_managed=is_ssh_managed,
         recommended_strategy=recommended_strategy,
         interruption_expected=interruption_expected,
-        candidate_artifact=resolved_candidate,
+        candidate_artifact=resolved_candidate if target_supported else None,
         blocked_reasons=tuple(blocked),
         traffic_halted=traffic_halted,
         active_job=dict(active_job) if isinstance(active_job, Mapping) else None,
         last_result=dict(last_result) if isinstance(last_result, Mapping) else None,
+        target_supported=target_supported,
+        target_unsupported_reason=target_unsupported_reason,
+        supported_targets=tuple(dict(t) for t in supported_targets),
     )
 
 

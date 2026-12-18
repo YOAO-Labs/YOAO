@@ -24,14 +24,14 @@ import httpx
 
 from app.services.plugin_image_resolver import (
     ImageResolveError,
-    ParsedOciReference,
-    _DIGEST_RE,
-    _OCI_MANIFEST_ACCEPT,
-    _is_private_or_loopback_host,
-    _registry_api_host,
-    _registry_get,
-    extract_plugin_metadata_from_labels,
-    parse_oci_image_reference,
+    TargetUnsupportedImageError,
+    resolve_oci_image_reference,
+)
+from yoao.plugin_artifact_cache import (
+    TargetMachineSpec,
+    UnsupportedTargetError,
+    normalize_target_os,
+    select_target_artifact,
 )
 
 TargetArch = Literal["amd64", "arm64"]
@@ -101,6 +101,8 @@ class BundleWeightSpec:
     preparation_hint: str | None = None
     acquisition_instructions: str | None = None
     source_file: Path | None = None
+    auth_scope: str | None = None
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -477,82 +479,6 @@ def _extract_manifest_details_from_doc(doc: Mapping[str, Any]) -> dict[str, Any]
     }
 
 
-def _pick_target_child_manifest_digest(
-    manifests: Sequence[Mapping[str, Any]],
-    *,
-    target_arch: TargetArch,
-) -> str | None:
-    for item in manifests:
-        if not isinstance(item, Mapping):
-            continue
-        annotations = item.get("annotations")
-        if (
-            isinstance(annotations, Mapping)
-            and annotations.get("vnd.docker.reference.type") == "attestation-manifest"
-        ):
-            continue
-        platform = item.get("platform")
-        if not isinstance(platform, Mapping):
-            continue
-        if str(platform.get("os") or "").lower() != "linux":
-            continue
-        arch = normalize_oci_architecture(str(platform.get("architecture") or ""))
-        digest = item.get("digest")
-        if (
-            arch == target_arch
-            and isinstance(digest, str)
-            and _DIGEST_RE.fullmatch(digest.strip())
-        ):
-            return digest.strip()
-    return None
-
-
-def _match_target_cached_image(
-    parsed: ParsedOciReference,
-    cached_images: Sequence[Mapping[str, Any]],
-    *,
-    target_arch: TargetArch,
-    device: InstallDevice,
-) -> dict[str, Any] | None:
-    expected_tag = (
-        f"{parsed.registry_host}/{parsed.repository}:{parsed.tag}"
-        if parsed.tag
-        else None
-    )
-    expected_digest_ref = (
-        f"{parsed.registry_host}/{parsed.repository}@{parsed.digest}"
-        if parsed.digest
-        else None
-    )
-    for item in cached_images:
-        if not isinstance(item, Mapping):
-            continue
-        image_val = str(item.get("image") or "").strip()
-        if not _PINNED_IMAGE_REF_RE.fullmatch(image_val):
-            continue
-        matched = (expected_digest_ref and image_val == expected_digest_ref) or (
-            expected_tag and item.get("repo_tag") == expected_tag
-        )
-        if not matched:
-            continue
-        raw_arch = item.get("architecture") or item.get("target_arch")
-        if isinstance(raw_arch, str) and raw_arch.strip():
-            cached_arch = normalize_oci_architecture(raw_arch)
-            if cached_arch is not None and cached_arch != target_arch:
-                raise ImageResolveError(
-                    f"缓存镜像架构为 {cached_arch}，与请求的目标架构 {target_arch} 不匹配"
-                )
-        raw_dev = item.get("device")
-        if isinstance(raw_dev, str) and raw_dev.strip():
-            cached_dev = raw_dev.strip().lower()
-            if cached_dev in {"cpu", "cuda"} and cached_dev != device:
-                raise ImageResolveError(
-                    f"镜像声明运行设备为 {cached_dev}，与请求的目标设备 {device} 不匹配"
-                )
-        return dict(item)
-    return None
-
-
 async def resolve_oci_image_for_target(
     image_ref: str,
     *,
@@ -560,183 +486,30 @@ async def resolve_oci_image_for_target(
     device: InstallDevice,
     allowed_image_hosts: Sequence[str],
     cached_images: Sequence[Mapping[str, Any]] = (),
+    target_os: str = "linux",
     timeout_seconds: float = 12.0,
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    """Resolve an OCI image tag or digest strictly for (linux/target_arch, device) to @sha256."""
-    parsed = parse_oci_image_reference(
-        image_ref, allowed_image_hosts=allowed_image_hosts
+    """Resolve an OCI image tag or digest strictly for (target_os/target_arch, device) to @sha256."""
+    resolved = await resolve_oci_image_reference(
+        image_ref,
+        allowed_image_hosts=allowed_image_hosts,
+        cached_images=cached_images,
+        target_os=target_os,
+        target_arch=target_arch,
+        target_device=device,
+        timeout_seconds=timeout_seconds,
+        http_client=http_client,
     )
-    api_host = _registry_api_host(parsed.registry_host)
-    private_registry = _is_private_or_loopback_host(parsed.registry_host)
-    schemes = ("http", "https") if private_registry else ("https",)
-
-    async def _query_with_client(client: httpx.AsyncClient) -> dict[str, Any]:
-        last_error: str | None = None
-        for scheme in schemes:
-            base = f"{scheme}://{api_host}/v2/{parsed.repository}"
-            try:
-                manifest_resp, token = await _registry_get(
-                    client,
-                    f"{base}/manifests/{parsed.reference}",
-                    headers={"Accept": _OCI_MANIFEST_ACCEPT},
-                    auth_token=None,
-                )
-            except httpx.HTTPError as exc:
-                last_error = f"{scheme}://{api_host} 连接失败: {exc}"
-                continue
-
-            if manifest_resp.status_code == 404:
-                raise ImageResolveError(
-                    f"镜像仓库中未找到 {parsed.registry_host}/{parsed.repository}:{parsed.reference}"
-                )
-            if manifest_resp.status_code >= 400:
-                last_error = f"镜像仓库返回 HTTP {manifest_resp.status_code}"
-                continue
-
-            raw_bytes = manifest_resp.content
-            header_digest = (
-                manifest_resp.headers.get("docker-content-digest") or ""
-            ).strip()
-            resolved_digest = (
-                header_digest
-                if _DIGEST_RE.fullmatch(header_digest)
-                else f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
-            )
-
-            try:
-                manifest_doc = manifest_resp.json()
-            except ValueError as exc:
-                raise ImageResolveError(f"镜像清单 JSON 解析失败: {exc}") from None
-
-            if isinstance(manifest_doc.get("manifests"), list):
-                child_digest = _pick_target_child_manifest_digest(
-                    manifest_doc["manifests"],
-                    target_arch=target_arch,
-                )
-                if child_digest is None:
-                    raise ImageResolveError(
-                        f"镜像 {parsed.registry_host}/{parsed.repository}:{parsed.reference} "
-                        f"未提供目标架构 linux/{target_arch} 的制品清单"
-                    )
-                child_resp, token = await _registry_get(
-                    client,
-                    f"{base}/manifests/{child_digest}",
-                    headers={"Accept": _OCI_MANIFEST_ACCEPT},
-                    auth_token=token,
-                )
-                if child_resp.status_code != 200:
-                    raise ImageResolveError(
-                        f"拉取目标架构 linux/{target_arch} 子清单失败（HTTP {child_resp.status_code}）"
-                    )
-                try:
-                    manifest_doc = child_resp.json()
-                except ValueError as exc:
-                    raise ImageResolveError(
-                        f"子镜像清单 JSON 解析失败: {exc}"
-                    ) from None
-                resolved_digest = child_digest
-
-            labels: Mapping[str, Any] = {}
-            config_arch: TargetArch | None = None
-            config_obj = manifest_doc.get("config")
-            config_digest = (
-                config_obj.get("digest") if isinstance(config_obj, Mapping) else None
-            )
-            if isinstance(config_digest, str) and _DIGEST_RE.fullmatch(config_digest):
-                blob_resp, _ = await _registry_get(
-                    client,
-                    f"{base}/blobs/{config_digest}",
-                    headers={"Accept": "application/vnd.oci.image.config.v1+json"},
-                    auth_token=token,
-                )
-                if blob_resp.status_code == 200:
-                    try:
-                        config_doc = blob_resp.json()
-                    except ValueError:
-                        config_doc = {}
-                    if isinstance(config_doc, Mapping):
-                        raw_cfg_arch = config_doc.get("architecture")
-                        if isinstance(raw_cfg_arch, str) and raw_cfg_arch.strip():
-                            config_arch = normalize_oci_architecture(raw_cfg_arch)
-                            if config_arch != target_arch:
-                                raise ImageResolveError(
-                                    f"镜像实际架构为 {raw_cfg_arch!r}，与请求的目标架构 {target_arch!r} 不匹配"
-                                )
-                        cfg = config_doc.get("config")
-                        if isinstance(cfg, Mapping) and isinstance(
-                            cfg.get("Labels"), Mapping
-                        ):
-                            labels = cfg["Labels"]
-
-            meta = extract_plugin_metadata_from_labels(labels)
-            extra_details = _extract_manifest_details_from_labels(labels)
-            img_device = meta.get("device")
-            if img_device in {"cpu", "cuda"} and img_device != device:
-                raise ImageResolveError(
-                    f"镜像清单声明运行设备为 {img_device}，与请求的目标设备 {device} 不匹配"
-                )
-
-            return {
-                "resolved_image": f"{parsed.registry_host}/{parsed.repository}@{resolved_digest}",
-                "digest": resolved_digest,
-                "registry_host": parsed.registry_host,
-                "repository": parsed.repository,
-                "tag": parsed.tag,
-                "target_arch": target_arch,
-                "verified_architecture": config_arch or target_arch,
-                "source": "registry",
-                **meta,
-                **extra_details,
-            }
-
-        cached = _match_target_cached_image(
-            parsed,
-            cached_images,
-            target_arch=target_arch,
-            device=device,
-        )
-        if cached is not None:
-            return {
-                "resolved_image": cached["image"],
-                "digest": cached["digest"],
-                "registry_host": cached["registry_host"],
-                "repository": cached["repository"],
-                "tag": cached.get("tag") or parsed.tag,
-                "target_arch": target_arch,
-                "verified_architecture": target_arch,
-                "source": "runner_cache",
-                "plugin_id": cached.get("plugin_id"),
-                "version": cached.get("version"),
-                "display_name": cached.get("display_name"),
-                "device": cached.get("device"),
-                "memory_mb": cached.get("memory_mb"),
-                "gpu_memory_mb": cached.get("gpu_memory_mb"),
-                "models": list(cached.get("models") or []),
-                "has_prepare_assets": bool(cached.get("has_prepare_assets", False)),
-                "has_qualification": bool(cached.get("has_qualification", False)),
-                "asset_manifest_sha256": cached.get("asset_manifest_sha256"),
-                "entrypoint": None,
-                "license": None,
-                "python_requirement": None,
-                "lockfile_sha256": None,
-                "weights": [],
-            }
-
-        raise ImageResolveError(
-            last_error
-            or f"无法连接到镜像仓库 {parsed.registry_host} 解析目标架构镜像摘要"
-        )
-
-    if http_client is not None:
-        return await _query_with_client(http_client)
-
-    async with httpx.AsyncClient(
-        timeout=timeout_seconds,
-        follow_redirects=True,
-        trust_env=not private_registry,
-    ) as client:
-        return await _query_with_client(client)
+    extra_details = _extract_manifest_details_from_labels(resolved.get("labels"))
+    return {
+        **resolved,
+        "entrypoint": extra_details.get("entrypoint"),
+        "license": extra_details.get("license"),
+        "python_requirement": extra_details.get("python_requirement"),
+        "lockfile_sha256": extra_details.get("lockfile_sha256"),
+        "weights": list(extra_details.get("weights") or []),
+    }
 
 
 def load_catalog_plugin_metadata(
@@ -744,9 +517,10 @@ def load_catalog_plugin_metadata(
     *,
     catalog_cache_dir: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Load verified official catalog entry metadata for plugin_id when local cache exists."""
+    """Load verified official catalog entry metadata (synced cache or built-in target matrix)."""
     from app.services.plugin_catalog_sync import (
         CACHE_FILENAME,
+        get_official_catalog_item,
         plugin_catalog_cache_directory,
     )
 
@@ -757,66 +531,161 @@ def load_catalog_plugin_metadata(
         else plugin_catalog_cache_directory()
     )
     cache_file = cache_root / CACHE_FILENAME
-    if not cache_file.is_file() or cache_file.is_symlink():
-        return None
-    try:
-        raw_doc = json.loads(cache_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw_doc, Mapping) or not isinstance(raw_doc.get("items"), list):
-        return None
+    raw_entry: Mapping[str, Any] | None = None
+    if cache_file.is_file() and not cache_file.is_symlink():
+        try:
+            raw_doc = json.loads(cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw_doc = None
+        if isinstance(raw_doc, Mapping) and isinstance(raw_doc.get("items"), list):
+            for entry in raw_doc["items"]:
+                if not isinstance(entry, Mapping):
+                    continue
+                cid = str(entry.get("catalog_id") or "").strip().lower()
+                mids = {
+                    str(m).strip().lower()
+                    for m in (entry.get("match_plugin_ids") or [])
+                    if isinstance(m, str) and m.strip()
+                }
+                if safe_id == cid or safe_id in mids:
+                    raw_entry = entry
+                    break
 
-    for entry in raw_doc["items"]:
-        if not isinstance(entry, Mapping):
-            continue
-        catalog_id = str(entry.get("catalog_id") or "").strip().lower()
-        match_ids = {
-            str(m).strip().lower()
-            for m in (entry.get("match_plugin_ids") or [])
-            if isinstance(m, str) and m.strip()
-        }
-        if safe_id != catalog_id and safe_id not in match_ids:
-            continue
+    from_builtin = False
+    if raw_entry is None:
+        official_item = get_official_catalog_item(
+            safe_id, catalog_cache_dir=catalog_cache_dir
+        )
+        if official_item is None:
+            return None
+        raw_entry = official_item.model_dump(mode="json")
+        from_builtin = official_item.commit_sha == "builtin"
 
-        manifest_details: dict[str, Any] = {
-            "entrypoint": None,
-            "license": None,
-            "python_requirement": None,
-            "lockfile_sha256": None,
-            "weights": [],
-        }
-        raw_manifest_str = entry.get("raw_manifest_json")
-        if isinstance(raw_manifest_str, str) and raw_manifest_str.strip():
+    manifest_details: dict[str, Any] = {
+        "entrypoint": None,
+        "license": None,
+        "python_requirement": None,
+        "lockfile_sha256": None,
+        "weights": [],
+    }
+    raw_manifest_str = raw_entry.get("raw_manifest_json")
+    if isinstance(raw_manifest_str, str) and raw_manifest_str.strip():
+        try:
+            parsed_manifest = json.loads(raw_manifest_str)
+            if isinstance(parsed_manifest, Mapping):
+                manifest_details = _extract_manifest_details_from_doc(parsed_manifest)
+        except ValueError:
+            pass
+
+    if manifest_details["entrypoint"] is None and isinstance(
+        raw_entry.get("entrypoint"), list
+    ):
+        try:
+            manifest_details["entrypoint"] = validate_manifest_entrypoint(
+                raw_entry["entrypoint"]
+            )
+        except OfflineBundleError:
+            pass
+    if manifest_details["python_requirement"] is None and isinstance(
+        raw_entry.get("python_version"), str
+    ):
+        manifest_details["python_requirement"] = (
+            raw_entry["python_version"].strip() or None
+        )
+    if manifest_details["lockfile_sha256"] is None and isinstance(
+        raw_entry.get("lockfile_sha256"), str
+    ):
+        manifest_details["lockfile_sha256"] = _validate_optional_sha256(
+            raw_entry["lockfile_sha256"], label="lockfile_sha256"
+        )
+    if not manifest_details["weights"] and isinstance(raw_entry.get("weights"), list):
+        parsed_w: list[BundleWeightSpec] = []
+        for w_item in raw_entry["weights"]:
+            if not isinstance(w_item, Mapping) or not w_item.get("path"):
+                continue
             try:
-                parsed_manifest = json.loads(raw_manifest_str)
-                if isinstance(parsed_manifest, Mapping):
-                    manifest_details = _extract_manifest_details_from_doc(
-                        parsed_manifest
-                    )
-            except ValueError:
-                pass
+                rel_p = validate_bundle_relpath(str(w_item["path"]))
+            except OfflineBundleError:
+                continue
+            parsed_w.append(
+                BundleWeightSpec(
+                    path=rel_p,
+                    sha256=_validate_optional_sha256(
+                        w_item.get("sha256"), label=f"权重 {rel_p} sha256"
+                    ),
+                    size_bytes=(
+                        int(w_item["size_bytes"])
+                        if isinstance(w_item.get("size_bytes"), int)
+                        and not isinstance(w_item.get("size_bytes"), bool)
+                        else None
+                    ),
+                    license=_validate_license_label(
+                        str(
+                            w_item.get("license")
+                            or raw_entry.get("license")
+                            or "Apache-2.0"
+                        )
+                    ),
+                    redistributable=bool(w_item.get("redistributable", True)),
+                    preparation_hint=(
+                        str(
+                            w_item.get("acquisition_instructions")
+                            or w_item.get("preparation_hint")
+                            or ""
+                        ).strip()
+                        or None
+                    ),
+                    acquisition_instructions=(
+                        str(
+                            w_item.get("acquisition_instructions")
+                            or w_item.get("preparation_hint")
+                            or ""
+                        ).strip()
+                        or None
+                    ),
+                    auth_scope=(
+                        str(w_item["auth_scope"]).strip()
+                        if isinstance(w_item.get("auth_scope"), str)
+                        and w_item["auth_scope"].strip()
+                        else None
+                    ),
+                    source_url=(
+                        str(w_item["source_url"]).strip()
+                        if isinstance(w_item.get("source_url"), str)
+                        and w_item["source_url"].strip()
+                        else None
+                    ),
+                )
+            )
+        manifest_details["weights"] = parsed_w
 
-        artifact = entry.get("artifact")
-        return {
-            "catalog_id": catalog_id or safe_id,
-            "version": str(entry["version"]).strip()
-            if isinstance(entry.get("version"), str) and entry["version"].strip()
-            else None,
-            "license": _validate_license_label(
-                str(entry["license"])
-                if isinstance(entry.get("license"), str)
-                else manifest_details.get("license")
-            ),
-            "source_tier": str(entry.get("source_tier") or "official"),
-            "artifact": str(artifact).strip()
-            if isinstance(artifact, str) and artifact.strip()
-            else None,
-            "repo_path": str(entry["repo_path"]).strip()
-            if isinstance(entry.get("repo_path"), str) and entry["repo_path"].strip()
-            else None,
-            **manifest_details,
-        }
-    return None
+    catalog_id = str(raw_entry.get("catalog_id") or safe_id).strip().lower()
+    artifact = raw_entry.get("artifact")
+    return {
+        "catalog_id": catalog_id or safe_id,
+        "version": str(raw_entry["version"]).strip()
+        if isinstance(raw_entry.get("version"), str) and raw_entry["version"].strip()
+        else None,
+        "license": _validate_license_label(
+            str(raw_entry["license"])
+            if isinstance(raw_entry.get("license"), str)
+            else manifest_details.get("license")
+        ),
+        "source_tier": str(raw_entry.get("source_tier") or "official"),
+        "artifact": str(artifact).strip()
+        if isinstance(artifact, str) and artifact.strip()
+        else None,
+        "lockfile": str(raw_entry["lockfile"]).strip()
+        if isinstance(raw_entry.get("lockfile"), str) and raw_entry["lockfile"].strip()
+        else None,
+        "repo_path": str(raw_entry["repo_path"]).strip()
+        if isinstance(raw_entry.get("repo_path"), str)
+        and raw_entry["repo_path"].strip()
+        else None,
+        "target_artifacts": list(raw_entry.get("target_artifacts") or []),
+        "from_builtin": from_builtin,
+        **manifest_details,
+    }
 
 
 def candidate_uv_package_relpaths(
@@ -962,6 +831,8 @@ def _serialize_weight_spec(weight: BundleWeightSpec) -> dict[str, Any]:
         "size_bytes": weight.size_bytes,
         "license": license_label,
         "redistributable": bool(weight.redistributable),
+        "auth_scope": weight.auth_scope,
+        "source_url": weight.source_url,
         "preparation_hint": instructions,
         "acquisition_instructions": instructions,
     }
@@ -1308,7 +1179,9 @@ async def resolve_plugin_delivery_target(
     execution_mode: BundleExecutionMode = "container",
     image_ref: str | None = None,
     device: InstallDevice = "cpu",
+    target_os: str = "linux",
     target_arch: TargetArch = "amd64",
+    target_python_version: str | None = None,
     host_port: int = 8005,
     container_port: int = 8000,
     uv_package_dir: str | None = None,
@@ -1323,9 +1196,59 @@ async def resolve_plugin_delivery_target(
 ) -> dict[str, Any]:
     """Single resolution engine shared by manual commands and Runner-built offline bundles."""
     safe_id = _validate_plugin_id(plugin_id)
+    normalized_os = normalize_target_os(target_os)
     catalog_meta = load_catalog_plugin_metadata(
         safe_id, catalog_cache_dir=catalog_cache_dir
     )
+
+    selected_catalog_target = None
+    catalog_targets = (
+        list(catalog_meta.get("target_artifacts") or [])
+        if catalog_meta is not None
+        else []
+    )
+    if catalog_targets:
+        try:
+            selected_catalog_target = select_target_artifact(
+                catalog_targets,
+                TargetMachineSpec(
+                    os=normalized_os,
+                    arch=target_arch,
+                    device=device,
+                    python_version=target_python_version,
+                    execution_mode=execution_mode,
+                ),
+                plugin_id=safe_id,
+            )
+        except UnsupportedTargetError as exc:
+            raise TargetUnsupportedImageError(
+                str(exc),
+                plugin_id=safe_id,
+                target=exc.target,
+                supported_targets=exc.supported_targets,
+                reason=exc.reason,
+            ) from None
+    elif normalized_os != "linux":
+        raise TargetUnsupportedImageError(
+            f"插件 {safe_id} 当前不支持目标操作系统 {normalized_os}（已发布目标：linux/{target_arch}）。",
+            plugin_id=safe_id,
+            target={
+                "os": normalized_os,
+                "arch": target_arch,
+                "device": device,
+                "python_version": target_python_version,
+                "execution_mode": execution_mode,
+            },
+            supported_targets=[
+                {
+                    "os": "linux",
+                    "arch": target_arch,
+                    "device": device,
+                    "execution_mode": execution_mode,
+                }
+            ],
+            reason="unsupported_os",
+        )
 
     plugin_version: str | None = (
         catalog_meta.get("version") if catalog_meta is not None else None
@@ -1338,17 +1261,54 @@ async def resolve_plugin_delivery_target(
     resolved_entrypoint: list[str] | None = (
         validate_manifest_entrypoint(uv_entrypoint)
         if uv_entrypoint is not None
-        else (catalog_meta.get("entrypoint") if catalog_meta is not None else None)
+        else (
+            validate_manifest_entrypoint(list(selected_catalog_target.entrypoint))
+            if selected_catalog_target is not None
+            and selected_catalog_target.entrypoint is not None
+            else (catalog_meta.get("entrypoint") if catalog_meta is not None else None)
+        )
     )
-    resolved_lock_name: str | None = uv_lockfile_name
+    resolved_lock_name: str | None = uv_lockfile_name or (
+        selected_catalog_target.lockfile
+        if selected_catalog_target is not None and selected_catalog_target.lockfile
+        else (catalog_meta.get("lockfile") if catalog_meta is not None else None)
+    )
     resolved_lock_sha: str | None = uv_lockfile_sha256 or (
-        catalog_meta.get("lockfile_sha256") if catalog_meta is not None else None
+        selected_catalog_target.lockfile_sha256
+        if selected_catalog_target is not None
+        and selected_catalog_target.lockfile_sha256
+        else (catalog_meta.get("lockfile_sha256") if catalog_meta is not None else None)
     )
     resolved_python_req: str | None = python_requirement or (
-        catalog_meta.get("python_requirement") if catalog_meta is not None else None
+        selected_catalog_target.python_version
+        if selected_catalog_target is not None
+        and selected_catalog_target.python_version
+        else (
+            catalog_meta.get("python_requirement") if catalog_meta is not None else None
+        )
     )
-    merged_weights: list[BundleWeightSpec] = list(weights) or list(
-        (catalog_meta.get("weights") or []) if catalog_meta is not None else []
+    target_level_weights = (
+        [
+            BundleWeightSpec(
+                path=w.path,
+                sha256=w.sha256,
+                size_bytes=w.size_bytes,
+                license=w.license,
+                redistributable=w.redistributable,
+                preparation_hint=w.acquisition_instructions,
+                acquisition_instructions=w.acquisition_instructions,
+                auth_scope=w.auth_scope,
+                source_url=w.source_url,
+            )
+            for w in selected_catalog_target.weights
+        ]
+        if selected_catalog_target is not None and selected_catalog_target.weights
+        else []
+    )
+    merged_weights: list[BundleWeightSpec] = (
+        list(weights)
+        or target_level_weights
+        or list((catalog_meta.get("weights") or []) if catalog_meta is not None else [])
     )
     resolved_uv_dir_label: str | None = uv_package_dir
 
@@ -1379,9 +1339,13 @@ async def resolve_plugin_delivery_target(
         image_ref.strip()
         if isinstance(image_ref, str) and image_ref.strip()
         else (
-            str(catalog_meta["artifact"]).strip()
-            if catalog_meta is not None and catalog_meta.get("artifact")
-            else None
+            selected_catalog_target.artifact
+            if selected_catalog_target is not None and selected_catalog_target.artifact
+            else (
+                str(catalog_meta["artifact"]).strip()
+                if catalog_meta is not None and catalog_meta.get("artifact")
+                else None
+            )
         )
     )
 
@@ -1402,6 +1366,7 @@ async def resolve_plugin_delivery_target(
                 )
             resolved_doc = await resolve_oci_image_for_target(
                 candidate_image,
+                target_os=normalized_os,
                 target_arch=target_arch,
                 device=device,
                 allowed_image_hosts=allowed_hosts,
@@ -1413,9 +1378,15 @@ async def resolve_plugin_delivery_target(
                 plugin_version = str(resolved_doc["version"])
             if resolved_doc.get("license"):
                 plugin_license = _validate_license_label(str(resolved_doc["license"]))
-            if resolved_entrypoint is None and resolved_doc.get("entrypoint"):
+            is_builtin_catalog = bool(catalog_meta and catalog_meta.get("from_builtin"))
+            if resolved_doc.get("entrypoint") and (
+                resolved_entrypoint is None
+                or (uv_entrypoint is None and is_builtin_catalog)
+            ):
                 resolved_entrypoint = list(resolved_doc["entrypoint"])
-            if not merged_weights and resolved_doc.get("weights"):
+            if resolved_doc.get("weights") and (
+                not merged_weights or (not weights and is_builtin_catalog)
+            ):
                 merged_weights = list(resolved_doc["weights"])
 
     catalog_repo_path = (
@@ -1483,7 +1454,10 @@ async def resolve_plugin_delivery_target(
             resolved_python_req = resolved_python_req or uv_meta.get(
                 "python_requirement"
             )
-            if not merged_weights and uv_meta.get("weights"):
+            is_builtin_catalog = bool(catalog_meta and catalog_meta.get("from_builtin"))
+            if uv_meta.get("weights") and (
+                not merged_weights or (not weights and is_builtin_catalog)
+            ):
                 merged_weights = list(uv_meta["weights"])
             if (
                 resolved_uv_dir_label is None

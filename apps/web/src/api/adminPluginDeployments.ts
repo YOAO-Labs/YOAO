@@ -112,6 +112,9 @@ export interface PluginDeployerNodeOut {
   runner_id: string;
   endpoint_host?: string | null;
   hostname?: string | null;
+  host_os?: string | null;
+  host_arch?: string | null;
+  python_version?: string | null;
   transport: "local" | "http";
   online: boolean;
   available: boolean;
@@ -315,6 +318,9 @@ export interface PluginInstallationUpdateStatusOut {
   traffic_halted: boolean;
   active_job: PluginUpdateActiveJobOut | null;
   last_result: PluginUpdateLastResultOut | null;
+  target_supported?: boolean;
+  target_unsupported_reason?: string | null;
+  supported_targets?: Array<Record<string, unknown>>;
 }
 
 export interface PluginUpdatesStatusListOut {
@@ -404,6 +410,9 @@ export interface PluginDeployJobSubmission {
 export interface ResolvePluginImageIn {
   image_ref: string;
   deployment?: string | null;
+  target_os?: string | null;
+  target_arch?: string | null;
+  target_device?: string | null;
 }
 
 export interface ResolvePluginImageOut {
@@ -412,6 +421,10 @@ export interface ResolvePluginImageOut {
   registry_host: string;
   repository: string;
   tag?: string | null;
+  target_os?: string | null;
+  target_arch?: string | null;
+  verified_architecture?: string | null;
+  supported_targets?: Array<Record<string, unknown>>;
   source: "registry" | "runner_cache";
   plugin_id?: string | null;
   version?: string | null;
@@ -423,6 +436,56 @@ export interface ResolvePluginImageOut {
   has_prepare_assets: boolean;
   has_qualification: boolean;
   asset_manifest_sha256?: string | null;
+}
+
+export interface ResolvePluginTargetIn {
+  plugin_id: string;
+  deployment?: string | null;
+  execution_mode?: "container" | "uv_venv";
+  device?: string;
+  target_os?: string | null;
+  target_arch?: string | null;
+  python_version?: string | null;
+  image_ref?: string | null;
+}
+
+export interface ResolvePluginTargetOut {
+  plugin_id: string;
+  version?: string | null;
+  license: string;
+  repo_path?: string | null;
+  target: {
+    os: string;
+    arch: string;
+    device: string;
+    python_version?: string | null;
+    execution_mode?: string | null;
+  };
+  execution_mode: "container" | "uv_venv";
+  supported_targets: Array<{
+    os?: string;
+    arch?: string;
+    device?: string;
+    execution_mode?: string;
+    python_version?: string | null;
+  }>;
+  resolved_image?: string | null;
+  digest?: string | null;
+  package_url?: string | null;
+  package_sha256?: string | null;
+  lockfile?: string | null;
+  lockfile_sha256?: string | null;
+  python_version?: string | null;
+  entrypoint?: string[] | null;
+  weights: Array<{
+    id?: string;
+    path: string;
+    size_bytes?: number | null;
+    sha256?: string | null;
+    license?: string;
+    redistributable?: boolean;
+    auth_scope?: string | null;
+  }>;
 }
 
 export interface NodeReadinessCheckItemOut {
@@ -537,6 +600,8 @@ export const adminPluginDeploymentsApi = {
     apiClient.silentPost<PluginDeployJobsPruneOut>("/admin/plugin-deployments/jobs/prune", body),
   resolveImage: (body: ResolvePluginImageIn) =>
     apiClient.silentPost<ResolvePluginImageOut>("/admin/plugin-deployments/resolve-image", body),
+  resolveTarget: (body: ResolvePluginTargetIn) =>
+    apiClient.silentPost<ResolvePluginTargetOut>("/admin/plugin-deployments/resolve-target", body),
   probeSshFingerprint: (body: SshFingerprintProbeIn) =>
     apiClient.silentPost<SshFingerprintProbeOut>("/admin/plugin-deployments/ssh/fingerprint", body),
   getUpdateStatuses: () =>

@@ -18,6 +18,7 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
       submitJob: vi.fn(),
       readJob: vi.fn(),
       resolveImage: vi.fn(),
+      resolveTarget: vi.fn(),
       probeSshFingerprint: vi.fn(),
     },
   };
@@ -777,5 +778,84 @@ describe("InferenceContainerDeployModal", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /试跑/ })).toBeNull();
     expect(onOpenDetailSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows structured unsupported-target alert and hides local source directory input on unsupported arch", async () => {
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockRejectedValue(
+      new Error("插件 yolo 不支持目标架构 linux/arm64（已发布目标：uv_venv:linux/amd64/cuda）。"),
+    );
+
+    renderModal({
+      prefill: {
+        catalogId: "yolo",
+        displayName: "Ultralytics YOLO",
+        sourceTier: "official",
+      },
+      deployerStatus: {
+        available: true,
+        deployment: "edge-arm64",
+        runner_id: "runner-arm64",
+        endpoint_host: "10.0.0.20",
+        allowed_image_hosts: ["ghcr.io"],
+        docker_network: "yoao-plugins",
+        allowed_ports: [18105],
+        available_gpus: [],
+        owned_installations: [],
+        docker_available: false,
+        uv_available: true,
+        execution_modes: ["uv_venv"],
+        allowed_build_roots: ["/opt/yoao-plugins"],
+        requires_inspection: false,
+        jobs: [],
+        nodes: [
+          {
+            deployment: "edge-arm64",
+            runner_id: "runner-arm64",
+            endpoint_host: "10.0.0.20",
+            hostname: "edge-arm64",
+            host_os: "linux",
+            host_arch: "arm64",
+            python_version: "3.12.3",
+            transport: "http",
+            online: true,
+            available: true,
+            allowed_image_hosts: ["ghcr.io"],
+            docker_network: "yoao-plugins",
+            allowed_ports: [18105],
+            occupied_ports: [],
+            free_ports: [18105],
+            available_gpus: [],
+            owned_installations: [],
+            docker_available: false,
+            uv_available: true,
+            execution_modes: ["uv_venv"],
+            allowed_build_roots: ["/opt/yoao-plugins"],
+            catalog_images: [],
+            requires_inspection: false,
+            last_seen_at: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalledWith(
+        expect.objectContaining({
+          plugin_id: "yolo",
+          deployment: "edge-arm64",
+          target_os: "linux",
+          target_arch: "arm64",
+          execution_mode: "uv_venv",
+        }),
+      );
+    });
+
+    expect(await screen.findByText("当前目标机器暂不受此插件支持")).toBeTruthy();
+    expect(screen.getByText(/不支持目标架构 linux\/arm64/)).toBeTruthy();
+    expect(screen.queryByLabelText(/官方插件包目录/)).toBeNull();
+    const submitBtn = screen.getByRole("button", {
+      name: "一键安装独立 uv 环境",
+    }) as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
   });
 });

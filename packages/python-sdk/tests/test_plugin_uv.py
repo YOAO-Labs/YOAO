@@ -592,3 +592,129 @@ def test_p2b_typed_launch_identity_keeps_strict_64_hex_container_id():
     )
     assert term_req.container_id is None
     assert term_req.process_identity == typed_proc.model_dump(mode="python")
+
+
+def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path):
+    from yoao._plugin_uv import (
+        prepare_uv_package_weights,
+        release_uv_package_weights,
+    )
+    from yoao.plugin_artifact_cache import (
+        DownloadStreamResponse,
+        PluginArtifactCache,
+        TargetMachineSpec,
+        UnsupportedTargetError,
+    )
+
+    shared_bytes = b"RAPIDOCR-SHARED-DET-WEIGHT" * 512
+    shared_sha = hashlib.sha256(shared_bytes).hexdigest()
+
+    def _make_version_pkg(version: str) -> Path:
+        pkg = _write_valid_uv_package(tmp_path / f"rapidocr-{version}")
+        raw = json.loads((pkg / "yoao-plugin.json").read_text(encoding="utf-8"))
+        raw["version"] = version
+        raw["requires_python"] = ">=3.11,<3.14"
+        raw["target_artifacts"] = [
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cpu",
+                "execution_mode": "uv_venv",
+                "python_version": ">=3.11,<3.14",
+                "lockfile": "requirements.lock",
+                "entrypoint": ["python", "server.py", "--port", "18105"],
+            }
+        ]
+        raw["weights"] = [
+            {
+                "id": "det.onnx",
+                "path": "models/det.onnx",
+                "sha256": shared_sha,
+                "size_bytes": len(shared_bytes),
+                "license": "Apache-2.0",
+                "redistributable": True,
+                "auth_scope": "public",
+                "source_url": "https://weights.example/det.onnx",
+            }
+        ]
+        (pkg / "yoao-plugin.json").write_text(json.dumps(raw), encoding="utf-8")
+        return pkg
+
+    pkg_v1 = _make_version_pkg("1.0.0")
+    pkg_v2 = _make_version_pkg("1.1.0")
+
+    with pytest.raises(UnsupportedTargetError) as arch_err:
+        validate_uv_package_source(
+            pkg_v1,
+            source_tier="official",
+            target=TargetMachineSpec(
+                os="linux",
+                arch="arm64",
+                device="cpu",
+                python_version="3.12.4",
+                execution_mode="uv_venv",
+            ),
+        )
+    assert arch_err.value.error_code == "plugin_target_unsupported"
+
+    with pytest.raises(UnsupportedTargetError) as py_err:
+        validate_uv_package_source(
+            pkg_v1,
+            source_tier="official",
+            target=TargetMachineSpec(
+                os="linux",
+                arch="amd64",
+                device="cpu",
+                python_version="3.10.12",
+                execution_mode="uv_venv",
+            ),
+        )
+    assert py_err.value.reason == "unsupported_python_version"
+
+    target_ok = TargetMachineSpec(
+        os="linux",
+        arch="amd64",
+        device="cpu",
+        python_version="3.12.4",
+        execution_mode="uv_venv",
+    )
+    v1 = validate_uv_package_source(pkg_v1, source_tier="official", target=target_ok)
+    v2 = validate_uv_package_source(pkg_v2, source_tier="official", target=target_ok)
+
+    downloads = {"count": 0}
+
+    def fake_dl(_url: str, _offset: int) -> DownloadStreamResponse:
+        downloads["count"] += 1
+        return DownloadStreamResponse(status_code=200, chunks=iter([shared_bytes]))
+
+    cache = PluginArtifactCache(
+        tmp_path / "shared-cache", disk_safety_margin_bytes=1024
+    )
+    m1 = prepare_uv_package_weights(
+        v1,
+        state_dir=tmp_path / "state-v1",
+        owner_ref="rapidocr@1.0.0:inst-1",
+        cache=cache,
+        downloader=fake_dl,
+    )
+    m2 = prepare_uv_package_weights(
+        v2,
+        state_dir=tmp_path / "state-v2",
+        owner_ref="rapidocr@1.1.0:inst-2",
+        cache=cache,
+        downloader=fake_dl,
+    )
+    assert downloads["count"] == 1
+    assert m1[0].downloaded is True
+    assert m2[0].cache_hit is True and m2[0].downloaded is False
+    assert (
+        tmp_path / "state-v1" / "data" / "models" / "det.onnx"
+    ).read_bytes() == shared_bytes
+    assert (
+        tmp_path / "state-v2" / "data" / "models" / "det.onnx"
+    ).read_bytes() == shared_bytes
+
+    report = release_uv_package_weights(cache, owner_ref="rapidocr@1.0.0:inst-1")
+    assert shared_sha in report.retained_digests
+    assert cache.blob_path(shared_sha).is_file()
+    assert cache.ref_count(shared_sha) == 1

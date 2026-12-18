@@ -164,6 +164,34 @@ class PluginCatalogSyncError(Exception):
         self.message = message
 
 
+class CatalogWeightAssetOut(BaseModel):
+    id: str
+    path: str
+    size_bytes: int | None = None
+    sha256: str | None = None
+    license: str = "Apache-2.0"
+    redistributable: bool = True
+    auth_scope: str | None = None
+    license_terms: str | None = None
+    source_url: str | None = None
+    acquisition_instructions: str | None = None
+
+
+class CatalogTargetArtifactOut(BaseModel):
+    os: str = "linux"
+    arch: str
+    device: str
+    execution_mode: Literal["container", "uv_venv"] = "container"
+    python_version: str | None = None
+    artifact: str | None = None
+    package_url: str | None = None
+    package_sha256: str | None = None
+    lockfile: str | None = None
+    lockfile_sha256: str | None = None
+    entrypoint: list[str] | None = None
+    weights: list[CatalogWeightAssetOut] = Field(default_factory=list)
+
+
 class RemoteCatalogPluginItemOut(BaseModel):
     catalog_id: str
     category: CatalogCategoryKind
@@ -190,7 +218,12 @@ class RemoteCatalogPluginItemOut(BaseModel):
     install_markdown_en: str | None = None
     raw_manifest_json: str | None = None
     artifact: str | None = None
+    lockfile: str | None = None
     lockfile_sha256: str | None = None
+    python_version: str | None = None
+    entrypoint: list[str] | None = None
+    target_artifacts: list[CatalogTargetArtifactOut] = Field(default_factory=list)
+    weights: list[CatalogWeightAssetOut] = Field(default_factory=list)
     models: list[str] = Field(default_factory=list)
     files: list[DetectedPluginFileOut] = Field(default_factory=list)
     theme_tokens: dict[str, dict[str, str]] | None = None
@@ -215,6 +248,551 @@ class RemotePluginCatalogSyncResponse(RemotePluginCatalogResponse):
 
 
 _SYNC_LOCK = asyncio.Lock()
+
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_NON_REDISTRIBUTABLE_LICENSES = frozenset({"unverified", "restricted", "proprietary"})
+
+BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS: dict[str, dict[str, Any]] = {
+    "rapidocr": {
+        "catalog_id": "rapidocr",
+        "display_name": "RapidOCR",
+        "version": "0.1.0",
+        "publisher": "YOAO Official",
+        "license": "Apache-2.0",
+        "summary": "YOAO RapidOCR inference plugin for OCR detection, recognition and end-to-end composition.",
+        "capabilities": ["inference", "ocr", "detection"],
+        "repo_path": "plugins/inference/rapidocr",
+        "python_version": ">=3.10",
+        "lockfile": "uv.lock",
+        "entrypoint": ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0"],
+        "models": ["ocr-det", "ocr-rec", "ocr-e2e"],
+        "match_plugin_ids": ["rapidocr", "yoao.rapidocr", "yoao-rapidocr-plugin"],
+        "weights": [
+            {
+                "id": "v5/det/ch_PP-OCRv5_mobile_det.onnx",
+                "path": "models/v5/det/ch_PP-OCRv5_mobile_det.onnx",
+                "size_bytes": 4819576,
+                "sha256": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
+                "license": "Apache-2.0",
+                "redistributable": True,
+                "auth_scope": "public",
+                "license_terms": "https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/",
+                "source_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_mobile_det.onnx",
+            },
+            {
+                "id": "v4/cls/ch_ppocr_mobile_v2.0_cls_infer.onnx",
+                "path": "models/v4/cls/ch_ppocr_mobile_v2.0_cls_infer.onnx",
+                "size_bytes": 9929594,
+                "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+                "license": "Apache-2.0",
+                "redistributable": True,
+                "auth_scope": "public",
+                "license_terms": "https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/",
+                "source_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_infer.onnx",
+            },
+            {
+                "id": "v5/rec/ch_PP-OCRv5_rec_mobile_infer.onnx",
+                "path": "models/v5/rec/ch_PP-OCRv5_rec_mobile_infer.onnx",
+                "size_bytes": 16631306,
+                "sha256": "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5",
+                "license": "Apache-2.0",
+                "redistributable": True,
+                "auth_scope": "public",
+                "license_terms": "https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/",
+                "source_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile_infer.onnx",
+            },
+        ],
+        "target_artifacts": [
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cpu",
+                "execution_mode": "container",
+                "python_version": ">=3.10",
+                "artifact": "ghcr.io/yoao-labs/plugin-rapidocr:cpu",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cuda",
+                "execution_mode": "container",
+                "python_version": ">=3.10",
+                "artifact": "ghcr.io/yoao-labs/plugin-rapidocr:cuda",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+            {
+                "os": "linux",
+                "arch": "arm64",
+                "device": "cpu",
+                "execution_mode": "container",
+                "python_version": ">=3.10",
+                "artifact": "ghcr.io/yoao-labs/plugin-rapidocr:cpu",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cpu",
+                "execution_mode": "uv_venv",
+                "python_version": ">=3.10",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cuda",
+                "execution_mode": "uv_venv",
+                "python_version": ">=3.10",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+            {
+                "os": "linux",
+                "arch": "arm64",
+                "device": "cpu",
+                "execution_mode": "uv_venv",
+                "python_version": ">=3.10",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+        ],
+    },
+    "yolo": {
+        "catalog_id": "yolo",
+        "display_name": "Ultralytics YOLO",
+        "version": "0.1.0",
+        "publisher": "YOAO Official",
+        "license": "AGPL-3.0-only",
+        "summary": "YOLO (Ultralytics) inference plugin for YOAO — det/seg/pose/obb multi-task, multi-series.",
+        "capabilities": [
+            "inference",
+            "detection",
+            "segmentation",
+            "pose",
+            "obb",
+            "managed_models",
+        ],
+        "repo_path": "plugins/inference/yolo",
+        "python_version": ">=3.11,<3.14",
+        "lockfile": "uv.lock",
+        "entrypoint": ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0"],
+        "models": ["yolov8n", "yolov8n-seg", "yolov8s"],
+        "match_plugin_ids": [
+            "yolo",
+            "yoao.yolo",
+            "yolo-backend",
+            "ultralytics-inference",
+            "yoao-yolo-plugin",
+        ],
+        "weights": [
+            {
+                "id": "yolov8n.pt",
+                "path": "models/yolov8n.pt",
+                "size_bytes": 6549796,
+                "sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
+                "license": "AGPL-3.0-only",
+                "redistributable": False,
+                "auth_scope": "license:agpl-3.0",
+                "license_terms": "Ultralytics AGPL-3.0-only; verify commercial or AGPL compliance before use or redistribution.",
+                "source_url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt",
+                "acquisition_instructions": "按 Ultralytics AGPL-3.0 或商业授权条款获取 yolov8n.pt 并放入 data/models/yolov8n.pt，启动前将核验 SHA-256。",
+            },
+            {
+                "id": "yolov8n-seg.pt",
+                "path": "models/yolov8n-seg.pt",
+                "size_bytes": 7071756,
+                "sha256": "a7cd8f929e1903d78a12a48efecab430209f18dc46cb96c3599a5980c63c423c",
+                "license": "AGPL-3.0-only",
+                "redistributable": False,
+                "auth_scope": "license:agpl-3.0",
+                "license_terms": "Ultralytics AGPL-3.0-only; verify commercial or AGPL compliance before use or redistribution.",
+                "source_url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n-seg.pt",
+                "acquisition_instructions": "按 Ultralytics AGPL-3.0 或商业授权条款获取 yolov8n-seg.pt 并放入 data/models/yolov8n-seg.pt，启动前将核验 SHA-256。",
+            },
+        ],
+        "target_artifacts": [
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cuda",
+                "execution_mode": "container",
+                "python_version": ">=3.11,<3.14",
+                "artifact": "ghcr.io/yoao-labs/plugin-yolo:cuda",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cpu",
+                "execution_mode": "container",
+                "python_version": ">=3.11,<3.14",
+                "artifact": "ghcr.io/yoao-labs/plugin-yolo:cpu",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cuda",
+                "execution_mode": "uv_venv",
+                "python_version": ">=3.11,<3.14",
+                "lockfile": "uv.lock",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+            },
+        ],
+    },
+}
+
+
+def _normalize_catalog_sha256(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().lower()
+    if cleaned.startswith("sha256:"):
+        cleaned = cleaned.split(":", 1)[1]
+    return cleaned if _SHA256_HEX_RE.fullmatch(cleaned) else None
+
+
+def _parse_catalog_weight_list(
+    raw_weights: Any,
+    *,
+    default_license: str = "Apache-2.0",
+) -> list[CatalogWeightAssetOut]:
+    if not isinstance(raw_weights, list):
+        return []
+    out: list[CatalogWeightAssetOut] = []
+    seen_paths: set[str] = set()
+    for item in raw_weights:
+        if not isinstance(item, dict):
+            continue
+        raw_path = item.get("path") or item.get("filename") or item.get("id")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        try:
+            rel_path = validate_safe_relative_path(raw_path.strip())
+        except ValueError:
+            continue
+        if rel_path in seen_paths:
+            continue
+        seen_paths.add(rel_path)
+
+        raw_id = item.get("id") or item.get("base_model") or rel_path
+        weight_id = str(raw_id).strip() or rel_path
+        raw_size = item.get("size_bytes")
+        size_bytes = (
+            int(raw_size)
+            if isinstance(raw_size, int)
+            and not isinstance(raw_size, bool)
+            and raw_size >= 0
+            else None
+        )
+        sha256 = _normalize_catalog_sha256(item.get("sha256"))
+        raw_lic = item.get("license")
+        license_terms = (
+            str(item["license_terms"]).strip()
+            if isinstance(item.get("license_terms"), str)
+            and item["license_terms"].strip()
+            else None
+        )
+        if isinstance(raw_lic, dict):
+            lic_id = raw_lic.get("identifier") or raw_lic.get("status") or "unverified"
+            license_str = str(lic_id).strip() or "unverified"
+            if (
+                license_terms is None
+                and isinstance(raw_lic.get("evidence"), str)
+                and raw_lic["evidence"].strip()
+            ):
+                license_terms = raw_lic["evidence"].strip()
+        elif isinstance(raw_lic, str) and raw_lic.strip():
+            license_str = raw_lic.strip()
+        else:
+            license_str = default_license
+
+        default_redist = license_str.lower() not in _NON_REDISTRIBUTABLE_LICENSES
+        redistributable = bool(item.get("redistributable", default_redist))
+        raw_scope = item.get("auth_scope")
+        auth_scope = (
+            str(raw_scope).strip()
+            if isinstance(raw_scope, str) and raw_scope.strip()
+            else ("public" if redistributable else f"license:{license_str.lower()}")
+        )
+        raw_url = item.get("source_url") or item.get("source")
+        source_url = (
+            str(raw_url).strip()
+            if isinstance(raw_url, str) and raw_url.strip()
+            else None
+        )
+        raw_acq = item.get("acquisition_instructions") or item.get("preparation_hint")
+        acq = (
+            str(raw_acq).strip()
+            if isinstance(raw_acq, str) and raw_acq.strip()
+            else None
+        )
+
+        out.append(
+            CatalogWeightAssetOut(
+                id=weight_id,
+                path=rel_path,
+                size_bytes=size_bytes,
+                sha256=sha256,
+                license=license_str,
+                redistributable=redistributable,
+                auth_scope=auth_scope,
+                license_terms=license_terms,
+                source_url=source_url,
+                acquisition_instructions=acq,
+            )
+        )
+    return out
+
+
+def _parse_catalog_target_artifacts(
+    raw_targets: Any,
+    *,
+    default_license: str = "Apache-2.0",
+    default_python_version: str | None = None,
+    default_lockfile: str | None = None,
+    default_lockfile_sha256: str | None = None,
+    default_entrypoint: list[str] | None = None,
+) -> list[CatalogTargetArtifactOut]:
+    if not isinstance(raw_targets, list):
+        return []
+    out: list[CatalogTargetArtifactOut] = []
+    for item in raw_targets:
+        if not isinstance(item, dict):
+            continue
+        raw_os = str(item.get("os") or "linux").strip().lower()
+        raw_arch = (
+            str(item.get("arch") or item.get("target_arch") or "").strip().lower()
+        )
+        raw_dev = str(item.get("device") or "cpu").strip().lower()
+        if not raw_arch:
+            continue
+        if raw_arch == "x86_64":
+            raw_arch = "amd64"
+        elif raw_arch == "aarch64":
+            raw_arch = "arm64"
+        raw_mode = str(item.get("execution_mode") or "container").strip().lower()
+        if raw_mode not in {"container", "uv_venv"}:
+            continue
+        raw_entry = item.get("entrypoint")
+        entrypoint: list[str] | None = None
+        if isinstance(raw_entry, list):
+            cleaned_entry = [str(tok).strip() for tok in raw_entry if str(tok).strip()]
+            if cleaned_entry:
+                entrypoint = cleaned_entry
+        if entrypoint is None and default_entrypoint is not None:
+            entrypoint = list(default_entrypoint)
+
+        py_ver = (
+            str(item["python_version"]).strip()
+            if isinstance(item.get("python_version"), str)
+            and item["python_version"].strip()
+            else default_python_version
+        )
+        lockfile_val = (
+            str(item["lockfile"]).strip()
+            if isinstance(item.get("lockfile"), str) and item["lockfile"].strip()
+            else default_lockfile
+        )
+        lock_sha = (
+            _normalize_catalog_sha256(item.get("lockfile_sha256"))
+            or default_lockfile_sha256
+        )
+        weights = _parse_catalog_weight_list(
+            item.get("weights"),
+            default_license=default_license,
+        )
+        out.append(
+            CatalogTargetArtifactOut(
+                os=raw_os,
+                arch=raw_arch,
+                device=raw_dev,
+                execution_mode="uv_venv" if raw_mode == "uv_venv" else "container",
+                python_version=py_ver,
+                artifact=(
+                    str(item["artifact"]).strip()
+                    if isinstance(item.get("artifact"), str)
+                    and item["artifact"].strip()
+                    else None
+                ),
+                package_url=(
+                    str(item["package_url"]).strip()
+                    if isinstance(item.get("package_url"), str)
+                    and item["package_url"].strip()
+                    else None
+                ),
+                package_sha256=_normalize_catalog_sha256(item.get("package_sha256")),
+                lockfile=lockfile_val,
+                lockfile_sha256=lock_sha,
+                entrypoint=entrypoint,
+                weights=weights,
+            )
+        )
+    return out
+
+
+def get_builtin_official_catalog_item(
+    plugin_id: str,
+) -> RemoteCatalogPluginItemOut | None:
+    """Return built-in official target/weight catalog item for known official plugins."""
+    needle = (plugin_id or "").strip().lower()
+    if not needle:
+        return None
+    for spec in BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS.values():
+        cid = str(spec["catalog_id"]).lower()
+        matches = {str(m).lower() for m in spec.get("match_plugin_ids") or ()}
+        if needle != cid and needle not in matches:
+            continue
+        weights = _parse_catalog_weight_list(
+            spec.get("weights"),
+            default_license=str(spec.get("license") or "Apache-2.0"),
+        )
+        targets = _parse_catalog_target_artifacts(
+            spec.get("target_artifacts"),
+            default_license=str(spec.get("license") or "Apache-2.0"),
+            default_python_version=spec.get("python_version"),
+            default_lockfile=spec.get("lockfile"),
+            default_entrypoint=spec.get("entrypoint"),
+        )
+        payload_hash = hashlib.sha256(
+            json.dumps(spec, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        repo_path = str(spec["repo_path"])
+        return RemoteCatalogPluginItemOut(
+            catalog_id=str(spec["catalog_id"]),
+            category="inference",
+            extension_point="inference",
+            scope_tier="project",
+            display_name=str(spec["display_name"]),
+            version=str(spec["version"]),
+            publisher=str(spec["publisher"]),
+            license=str(spec["license"]),
+            source_tier="official",
+            summary=str(spec["summary"]),
+            capabilities=list(spec["capabilities"]),
+            homepage=f"https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/{repo_path}",
+            source_url=f"https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/{repo_path}",
+            repo_path=repo_path,
+            commit_sha="builtin",
+            content_hash=payload_hash,
+            artifact=targets[0].artifact if targets else None,
+            lockfile=spec.get("lockfile"),
+            python_version=spec.get("python_version"),
+            entrypoint=list(spec["entrypoint"]) if spec.get("entrypoint") else None,
+            target_artifacts=targets,
+            weights=weights,
+            models=list(spec.get("models") or ()),
+            match_plugin_ids=list(spec.get("match_plugin_ids") or ()),
+        )
+    return None
+
+
+def get_official_catalog_item(
+    plugin_id: str,
+    *,
+    catalog_cache_dir: Path | None = None,
+) -> RemoteCatalogPluginItemOut | None:
+    """Resolve official catalog item from local synced cache first, falling back to built-in manifests."""
+    needle = (plugin_id or "").strip().lower()
+    if not needle:
+        return None
+    cache_root = (
+        catalog_cache_dir
+        if catalog_cache_dir is not None
+        else plugin_catalog_cache_directory()
+    )
+    snapshot = PluginCatalogCacheStore(cache_root).read()
+    if snapshot.cached:
+        for item in snapshot.items:
+            cid = item.catalog_id.strip().lower()
+            matches = {m.strip().lower() for m in item.match_plugin_ids if m.strip()}
+            if needle == cid or needle in matches:
+                if not item.target_artifacts or not item.weights:
+                    builtin = get_builtin_official_catalog_item(cid)
+                    if builtin is not None:
+                        updates: dict[str, Any] = {}
+                        if not item.target_artifacts:
+                            updates["target_artifacts"] = builtin.target_artifacts
+                        if not item.weights:
+                            updates["weights"] = builtin.weights
+                        if item.python_version is None and builtin.python_version:
+                            updates["python_version"] = builtin.python_version
+                        if item.entrypoint is None and builtin.entrypoint:
+                            updates["entrypoint"] = builtin.entrypoint
+                        if updates:
+                            return item.model_copy(update=updates)
+                return item
+    return get_builtin_official_catalog_item(needle)
 
 
 def plugin_catalog_cache_directory() -> Path:
@@ -686,7 +1264,12 @@ async def _sync_single_plugin(
         declared_icon: str | None = None
         raw_manifest_json: str | None = None
         artifact: str | None = None
+        lockfile_name: str | None = None
         lockfile_sha256: str | None = None
+        python_version: str | None = None
+        entrypoint: list[str] | None = None
+        target_artifacts: list[CatalogTargetArtifactOut] = []
+        catalog_weights: list[CatalogWeightAssetOut] = []
         catalog_models: list[str] = []
 
         docs_bytes, license_bytes = await _fetch_docs_and_license(
@@ -739,6 +1322,68 @@ async def _sync_single_plugin(
             )
             artifact = manifest.artifact
             declared_icon = manifest.icon
+            raw_py = manifest.extension.get("python_version") or manifest.extension.get(
+                "requires_python"
+            )
+            if isinstance(raw_py, str) and raw_py.strip():
+                python_version = raw_py.strip()
+            raw_lock = manifest.extension.get("lockfile")
+            if isinstance(raw_lock, str) and raw_lock.strip():
+                lockfile_name = raw_lock.strip()
+            raw_lock_sha = _normalize_catalog_sha256(
+                manifest.extension.get("lockfile_sha256")
+            )
+            if raw_lock_sha:
+                lockfile_sha256 = raw_lock_sha
+            raw_entry = manifest.extension.get("entrypoint")
+            if isinstance(raw_entry, list):
+                cleaned_entry = [
+                    str(tok).strip() for tok in raw_entry if str(tok).strip()
+                ]
+                if cleaned_entry:
+                    entrypoint = cleaned_entry
+            catalog_weights = _parse_catalog_weight_list(
+                manifest.extension.get("weights"),
+                default_license=license_name,
+            )
+            target_artifacts = _parse_catalog_target_artifacts(
+                manifest.extension.get("target_artifacts")
+                or manifest.extension.get("targets"),
+                default_license=license_name,
+                default_python_version=python_version,
+                default_lockfile=lockfile_name,
+                default_lockfile_sha256=lockfile_sha256,
+                default_entrypoint=entrypoint,
+            )
+            for lock_candidate in (
+                lockfile_name,
+                "uv.lock",
+                "requirements.lock",
+                *(t.lockfile for t in target_artifacts if t.lockfile),
+            ):
+                if (
+                    lock_candidate
+                    and lock_candidate in rel_files
+                    and lock_candidate not in hashed_files
+                ):
+                    l_code, lock_bytes = await _safe_fetch_bytes(
+                        bytes_fetcher, f"{raw_base}/{lock_candidate}", MAX_README_BYTES
+                    )
+                    if l_code == 200 and lock_bytes:
+                        hashed_files[lock_candidate] = lock_bytes
+                        computed_sha = hashlib.sha256(lock_bytes).hexdigest()
+                        if lockfile_name is None:
+                            lockfile_name = lock_candidate
+                        if lockfile_sha256 is None and lock_candidate == lockfile_name:
+                            lockfile_sha256 = computed_sha
+                        for idx, target_item in enumerate(target_artifacts):
+                            if (
+                                target_item.lockfile == lock_candidate
+                                and target_item.lockfile_sha256 is None
+                            ):
+                                target_artifacts[idx] = target_item.model_copy(
+                                    update={"lockfile_sha256": computed_sha}
+                                )
             raw_ext_models = manifest.extension.get("models")
             if isinstance(raw_ext_models, list):
                 for entry in raw_ext_models[:32]:
@@ -831,6 +1476,9 @@ async def _sync_single_plugin(
             pkg_name = str(project.get("name") or slug).strip() or slug
             version = str(project.get("version") or "0.1.0").strip() or "0.1.0"
             pyproject_desc = str(project.get("description") or "").strip()
+            raw_req_py = project.get("requires-python")
+            if isinstance(raw_req_py, str) and raw_req_py.strip():
+                python_version = raw_req_py.strip()
             license_name = _detect_pyproject_license(project, rel_files, license_bytes)
             readme_title, readme_intro = _extract_readme_title_and_intro(
                 readme_markdown
@@ -869,9 +1517,115 @@ async def _sync_single_plugin(
                         bytes_fetcher, f"{raw_base}/{lock_name}", MAX_README_BYTES
                     )
                     if l_code == 200 and lock_bytes:
+                        lockfile_name = lock_name
                         lockfile_sha256 = hashlib.sha256(lock_bytes).hexdigest()
                         hashed_files[lock_name] = lock_bytes
                     break
+
+            for aux_name in (
+                "catalog-artifacts.json",
+                "yoao-plugin.json",
+                "pretrained-assets.json",
+                f"{slug}_plugin/pretrained-assets.json",
+            ):
+                if aux_name not in rel_files:
+                    continue
+                a_code, aux_bytes = await _safe_fetch_bytes(
+                    bytes_fetcher, f"{raw_base}/{aux_name}", MAX_MANIFEST_BYTES
+                )
+                if a_code != 200 or not aux_bytes:
+                    continue
+                try:
+                    aux_doc = loads_strict_json(
+                        aux_bytes, max_bytes=MAX_MANIFEST_BYTES, label=aux_name
+                    )
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                hashed_files[aux_name] = aux_bytes
+                if (
+                    isinstance(aux_doc.get("python_version"), str)
+                    and aux_doc["python_version"].strip()
+                ):
+                    python_version = aux_doc["python_version"].strip()
+                if isinstance(aux_doc.get("entrypoint"), list) and entrypoint is None:
+                    cleaned_ep = [
+                        str(tok).strip()
+                        for tok in aux_doc["entrypoint"]
+                        if str(tok).strip()
+                    ]
+                    if cleaned_ep:
+                        entrypoint = cleaned_ep
+                if (
+                    isinstance(aux_doc.get("artifact"), str)
+                    and aux_doc["artifact"].strip()
+                    and artifact is None
+                ):
+                    artifact = aux_doc["artifact"].strip()
+                if not catalog_weights:
+                    catalog_weights = _parse_catalog_weight_list(
+                        aux_doc.get("weights") or aux_doc.get("assets"),
+                        default_license=license_name,
+                    )
+                if not target_artifacts:
+                    target_artifacts = _parse_catalog_target_artifacts(
+                        aux_doc.get("target_artifacts") or aux_doc.get("targets"),
+                        default_license=license_name,
+                        default_python_version=python_version,
+                        default_lockfile=lockfile_name,
+                        default_lockfile_sha256=lockfile_sha256,
+                        default_entrypoint=entrypoint,
+                    )
+
+            for idx, target_item in enumerate(target_artifacts):
+                if (
+                    target_item.lockfile
+                    and target_item.lockfile in rel_files
+                    and target_item.lockfile_sha256 is None
+                ):
+                    if target_item.lockfile in hashed_files:
+                        t_sha = hashlib.sha256(
+                            hashed_files[target_item.lockfile]
+                        ).hexdigest()
+                        target_artifacts[idx] = target_item.model_copy(
+                            update={"lockfile_sha256": t_sha}
+                        )
+                    else:
+                        tl_code, tl_bytes = await _safe_fetch_bytes(
+                            bytes_fetcher,
+                            f"{raw_base}/{target_item.lockfile}",
+                            MAX_README_BYTES,
+                        )
+                        if tl_code == 200 and tl_bytes:
+                            hashed_files[target_item.lockfile] = tl_bytes
+                            t_sha = hashlib.sha256(tl_bytes).hexdigest()
+                            target_artifacts[idx] = target_item.model_copy(
+                                update={"lockfile_sha256": t_sha}
+                            )
+
+            builtin_fallback = get_builtin_official_catalog_item(slug)
+            if builtin_fallback is not None:
+                if not target_artifacts:
+                    target_artifacts = [
+                        t.model_copy(
+                            update={
+                                "lockfile": t.lockfile or lockfile_name,
+                                "lockfile_sha256": t.lockfile_sha256 or lockfile_sha256,
+                                "python_version": t.python_version or python_version,
+                            }
+                        )
+                        for t in builtin_fallback.target_artifacts
+                    ]
+                if not catalog_weights:
+                    catalog_weights = list(builtin_fallback.weights)
+                if entrypoint is None:
+                    entrypoint = builtin_fallback.entrypoint
+                if artifact is None:
+                    artifact = builtin_fallback.artifact
+                if not catalog_models:
+                    catalog_models = list(builtin_fallback.models)
+                match_plugin_ids = _dedupe_strings(
+                    [*match_plugin_ids, *builtin_fallback.match_plugin_ids]
+                )
 
         for doc_spec in PLUGIN_DOC_SPECS:
             doc_bytes = docs_bytes.get(doc_spec.filename)
@@ -929,7 +1683,12 @@ async def _sync_single_plugin(
                 install_markdown_en=docs.install_en,
                 raw_manifest_json=raw_manifest_json,
                 artifact=artifact,
+                lockfile=lockfile_name,
                 lockfile_sha256=lockfile_sha256,
+                python_version=python_version,
+                entrypoint=entrypoint,
+                target_artifacts=target_artifacts,
+                weights=catalog_weights,
                 models=catalog_models,
                 files=files,
                 theme_tokens=theme_tokens,

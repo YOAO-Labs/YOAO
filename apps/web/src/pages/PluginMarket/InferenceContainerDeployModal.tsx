@@ -8,6 +8,7 @@ import {
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
   type ResolvePluginImageOut,
+  type ResolvePluginTargetOut,
   type SshFingerprintProbeOut,
   type SshManageOperation,
 } from "@/api/adminPluginDeployments";
@@ -199,6 +200,9 @@ export function InferenceContainerDeployModal({
   const [runQualify, setRunQualify] = useState(false);
   const [resolvingImage, setResolvingImage] = useState(false);
   const [resolvedMeta, setResolvedMeta] = useState<ResolvePluginImageOut | null>(null);
+  const [resolvedTargetArtifact, setResolvedTargetArtifact] =
+    useState<ResolvePluginTargetOut | null>(null);
+  const [targetUnsupportedReason, setTargetUnsupportedReason] = useState<string | null>(null);
   const [rewriteNotice, setRewriteNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -252,6 +256,8 @@ export function InferenceContainerDeployModal({
     setErrorMsg(null);
     setSubmitting(false);
     setResolvedMeta(null);
+    setResolvedTargetArtifact(null);
+    setTargetUnsupportedReason(null);
     setRewriteNotice(null);
     setSshPassword("");
     setSshPrivateKey("");
@@ -666,6 +672,60 @@ export function InferenceContainerDeployModal({
     }
   };
 
+  useEffect(() => {
+    if (
+      !open ||
+      isSshManageMode ||
+      installLocation !== "local" ||
+      !prefill?.catalogId ||
+      !selectedNode ||
+      (!selectedNode.host_os && !selectedNode.host_arch)
+    ) {
+      setResolvedTargetArtifact(null);
+      setTargetUnsupportedReason(null);
+      return;
+    }
+    let cancelled = false;
+    const requestedDevice = gpuChoice === "cpu" ? "cpu" : "cuda";
+    void adminPluginDeploymentsApi
+      .resolveTarget({
+        plugin_id: prefill.catalogId,
+        deployment: selectedNode.deployment,
+        execution_mode: installRuntimeMode,
+        device: requestedDevice,
+        target_os: selectedNode.host_os ?? "linux",
+        target_arch: selectedNode.host_arch ?? "amd64",
+        python_version: selectedNode.python_version ?? null,
+        image_ref: installRuntimeMode === "container" ? image.trim() || null : null,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setResolvedTargetArtifact(res);
+        setTargetUnsupportedReason(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setResolvedTargetArtifact(null);
+        setTargetUnsupportedReason(
+          err instanceof Error
+            ? err.message
+            : `当前目标机（${selectedNode.host_os ?? "linux"}/${selectedNode.host_arch ?? "unknown"}）无匹配插件包。`,
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    open,
+    isSshManageMode,
+    installLocation,
+    prefill?.catalogId,
+    selectedNode,
+    installRuntimeMode,
+    gpuChoice,
+    image,
+  ]);
+
   const handleResolveImage = async (): Promise<string | null> => {
     const raw = image.trim();
     if (!raw) {
@@ -678,9 +738,13 @@ export function InferenceContainerDeployModal({
       const resolved = await adminPluginDeploymentsApi.resolveImage({
         image_ref: raw,
         deployment: selectedNode?.deployment ?? null,
+        ...(selectedNode?.host_os ? { target_os: selectedNode.host_os } : {}),
+        ...(selectedNode?.host_arch ? { target_arch: selectedNode.host_arch } : {}),
+        ...(gpuChoice ? { target_device: gpuChoice === "cpu" ? "cpu" : "cuda" } : {}),
       });
       setImage(resolved.resolved_image);
       setResolvedMeta(resolved);
+      setTargetUnsupportedReason(null);
       if (
         resolved.device === "cuda" &&
         selectedNode?.available_gpus.length &&
@@ -691,7 +755,12 @@ export function InferenceContainerDeployModal({
       }
       return resolved.resolved_image;
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "解析镜像摘要失败，请检查仓库与标签。");
+      const msg = err instanceof Error ? err.message : "解析镜像摘要失败，请检查仓库与标签。";
+      if (msg.includes("不支持目标") || msg.includes("架构") || msg.includes("操作系统")) {
+        setTargetUnsupportedReason(msg);
+      } else {
+        setErrorMsg(msg);
+      }
       return null;
     } finally {
       setResolvingImage(false);
@@ -1707,7 +1776,7 @@ export function InferenceContainerDeployModal({
             )}
 
             {(installLocation === "local"
-              ? installRuntimeMode === "uv_venv"
+              ? installRuntimeMode === "uv_venv" && !targetUnsupportedReason
               : sshRuntimeMode === "uv_venv") && (
               <div className="flex flex-col gap-1">
                 <label htmlFor={uvPackageId} className="text-xs font-medium text-foreground">
@@ -1741,6 +1810,41 @@ export function InferenceContainerDeployModal({
                       </>
                     )}
                 </span>
+              </div>
+            )}
+
+            {targetUnsupportedReason && (
+              <div
+                role="alert"
+                className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                <div className="font-medium">当前目标机器暂不受此插件支持</div>
+                <p className="m-0 mt-1">{targetUnsupportedReason}</p>
+              </div>
+            )}
+
+            {resolvedTargetArtifact && !targetUnsupportedReason && (
+              <div className="flex flex-wrap items-center gap-3 border-t border-border pt-2 text-xs text-muted-foreground">
+                <span>
+                  目标制品解析：
+                  <span className="font-mono text-foreground">
+                    {resolvedTargetArtifact.target.os}/{resolvedTargetArtifact.target.arch}/
+                    {resolvedTargetArtifact.target.device}
+                  </span>
+                </span>
+                {resolvedTargetArtifact.python_version && (
+                  <span>
+                    Python 要求：
+                    <span className="font-mono text-foreground">
+                      {resolvedTargetArtifact.python_version}
+                    </span>
+                  </span>
+                )}
+                {resolvedTargetArtifact.weights.length > 0 && (
+                  <span className="font-sans tabular-nums">
+                    关联权重：{resolvedTargetArtifact.weights.length} 项（已启用共享缓存复用）
+                  </span>
+                )}
               </div>
             )}
 
@@ -1827,6 +1931,14 @@ export function InferenceContainerDeployModal({
                     {effectiveSourceTier === "official" ? "官方认证（目录校验）" : "第三方 / 自建"}
                   </span>
                 </span>
+                {(selectedNode?.host_os || selectedNode?.host_arch) && (
+                  <span>
+                    目标平台：
+                    <span className="font-mono text-foreground">
+                      {selectedNode.host_os ?? "linux"}/{selectedNode.host_arch ?? "amd64"}
+                    </span>
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -2070,6 +2182,7 @@ export function InferenceContainerDeployModal({
                   selectedNode.requires_inspection ||
                   Boolean(noExecutionModeReason) ||
                   Boolean(uvRootsMissingReason) ||
+                  Boolean(targetUnsupportedReason) ||
                   (installLocation === "local" && Boolean(cudaGpuMissingReason)) ||
                   (installLocation === "ssh" && (!sshFingerprint || !sshFingerprintConfirmed))
                 }

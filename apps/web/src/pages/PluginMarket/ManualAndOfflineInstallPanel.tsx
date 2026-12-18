@@ -6,6 +6,7 @@ import {
   type BundleExecutionMode,
   type BundleInstallDevice,
   type BundleTargetArch,
+  type BundleTargetOs,
   type ManualBundlePlanOut,
   type OfflineBundleExportJobOut,
 } from "@/api/adminPluginBundles";
@@ -62,6 +63,7 @@ export function ManualAndOfflineInstallPanel({
   const [expanded, setExpanded] = useState(false);
   const [executionMode, setExecutionMode] = useState<BundleExecutionMode>("container");
   const [device, setDevice] = useState<BundleInstallDevice>("cpu");
+  const [targetOs, setTargetOs] = useState<BundleTargetOs>("linux");
   const [targetArch, setTargetArch] = useState<BundleTargetArch>("amd64");
   const [hostPort, setHostPort] = useState("8005");
   const [plan, setPlan] = useState<ManualBundlePlanOut | null>(null);
@@ -80,7 +82,7 @@ export function ManualAndOfflineInstallPanel({
     setAckRestrictedWeights(false);
     setExportJob(null);
     activeExportIdRef.current = null;
-  }, [pluginId, executionMode, device, targetArch]);
+  }, [pluginId, executionMode, device, targetOs, targetArch]);
 
   useEffect(() => {
     if (executionMode === "uv_venv") {
@@ -110,6 +112,7 @@ export function ManualAndOfflineInstallPanel({
         image_ref: imageRef || null,
         uv_package_dir: uvPackageDir || null,
         device,
+        target_os: targetOs,
         target_arch: targetArch,
         host_port: parsedPort,
       })
@@ -134,7 +137,17 @@ export function ManualAndOfflineInstallPanel({
     return () => {
       cancelled = true;
     };
-  }, [expanded, pluginId, executionMode, imageRef, uvPackageDir, device, targetArch, hostPort]);
+  }, [
+    expanded,
+    pluginId,
+    executionMode,
+    imageRef,
+    uvPackageDir,
+    device,
+    targetOs,
+    targetArch,
+    hostPort,
+  ]);
 
   const downloadFinishedBundle = async (job: OfflineBundleExportJobOut) => {
     const controller = new AbortController();
@@ -215,6 +228,7 @@ export function ManualAndOfflineInstallPanel({
         image_ref: imageRef || null,
         uv_package_dir: uvPackageDir || null,
         device,
+        target_os: targetOs,
         target_arch: targetArch,
         host_port: parsedPort,
         acknowledge_restricted_weights: ackRestrictedWeights,
@@ -251,6 +265,8 @@ export function ManualAndOfflineInstallPanel({
 
   const modeId = `${idPrefix}-bundle-mode`;
   const modeHintId = `${idPrefix}-bundle-mode-hint`;
+  const osId = `${idPrefix}-bundle-os`;
+  const osHintId = `${idPrefix}-bundle-os-hint`;
   const archId = `${idPrefix}-bundle-arch`;
   const archHintId = `${idPrefix}-bundle-arch-hint`;
   const deviceId = `${idPrefix}-bundle-device`;
@@ -316,7 +332,7 @@ export function ManualAndOfflineInstallPanel({
             <span className="font-mono">IP:port</span> 即可试跑与预标注。
           </p>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="flex flex-col gap-1">
               <label htmlFor={modeId} className="text-xs font-medium text-foreground">
                 交付运行方式
@@ -342,6 +358,31 @@ export function ManualAndOfflineInstallPanel({
             </div>
 
             <div className="flex flex-col gap-1">
+              <label htmlFor={osId} className="text-xs font-medium text-foreground">
+                目标操作系统
+              </label>
+              <Select
+                id={osId}
+                label="目标操作系统"
+                aria-describedby={osHintId}
+                className="w-full"
+                disabled={isExportInFlight}
+                value={targetOs}
+                onValueChange={(next) =>
+                  setTargetOs(next === "darwin" || next === "windows" ? next : "linux")
+                }
+                items={[
+                  { value: "linux", label: "Linux" },
+                  { value: "darwin", label: "macOS (Darwin)" },
+                  { value: "windows", label: "Windows" },
+                ]}
+              />
+              <p id={osHintId} className="m-0 text-xs text-muted-foreground">
+                按目标机器系统筛选官方发布包，不支持时直接提示。
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1">
               <label htmlFor={archId} className="text-xs font-medium text-foreground">
                 目标架构
               </label>
@@ -359,7 +400,7 @@ export function ManualAndOfflineInstallPanel({
                 ]}
               />
               <p id={archHintId} className="m-0 text-xs text-muted-foreground">
-                须与无外网目标机 CPU 架构一致。
+                须与无外网目标机 CPU 架构一致（解析结果与目标机绑定）。
               </p>
             </div>
 

@@ -646,9 +646,22 @@ class LocalFileJobTransport:
     ) -> dict[str, Any]:
         full = dict(payload)
         full["transport"] = "local"
-        return self.store.record_node_heartbeat(
+        recorded = self.store.record_node_heartbeat(
             full, recover=recover, acknowledge_jobs=acknowledge_jobs
         )
+        if full.get("host_os") or full.get("host_arch") or full.get("python_version"):
+            try:
+                from app.services.plugin_image_resolver import NodeTargetPlatformStore
+
+                NodeTargetPlatformStore(self.store.directory).write(
+                    str(full["deployment"]),
+                    host_os=full.get("host_os"),
+                    host_arch=full.get("host_arch"),
+                    python_version=full.get("python_version"),
+                )
+            except Exception:
+                pass
+        return recorded
 
     def claim_next_job(
         self, *, deployment: str, runner_id: str
@@ -837,6 +850,9 @@ class HttpApiJobTransport:
             "runner_id": payload["runner_id"],
             "endpoint_host": payload.get("endpoint_host"),
             "hostname": payload.get("hostname"),
+            "host_os": payload.get("host_os"),
+            "host_arch": payload.get("host_arch"),
+            "python_version": payload.get("python_version"),
             "allowed_image_hosts": list(payload["allowed_image_hosts"]),
             "docker_network": payload["docker_network"],
             "allowed_ports": list(payload["allowed_ports"]),
@@ -1374,6 +1390,16 @@ class PluginDeployerRunner:
         self._insecure_cache_at = 0.0
         self._cached_catalog_images: list[dict[str, Any]] = []
         self._catalog_cache_at = 0.0
+        from yoao.plugin_artifact_cache import (
+            PluginArtifactCache,
+            detect_local_target_machine,
+        )
+
+        local_target = detect_local_target_machine()
+        self.host_os = local_target.os
+        self.host_arch = local_target.arch
+        self.python_version = local_target.python_version
+        self.artifact_cache = PluginArtifactCache(self.state_root / "artifact-cache")
 
     def _runtime(self) -> Any:
         if self.runtime is None:
@@ -1633,6 +1659,9 @@ class PluginDeployerRunner:
             "runner_id": self.runner_id,
             "endpoint_host": self.endpoint_host,
             "hostname": self.hostname,
+            "host_os": self.host_os,
+            "host_arch": self.host_arch,
+            "python_version": self.python_version,
             "transport": self.transport.transport_kind,
             "allowed_image_hosts": list(self.allowed_image_hosts),
             "docker_network": self.docker_network,
@@ -1661,8 +1690,19 @@ class PluginDeployerRunner:
         )
 
     def resolve_image_reference(
-        self, raw_image: str, reporter: _JobProgressReporter | None = None
+        self,
+        raw_image: str,
+        reporter: _JobProgressReporter | None = None,
+        *,
+        target_os: str | None = None,
+        target_arch: str | None = None,
+        target_device: str | None = None,
     ) -> str:
+        from yoao.plugin_artifact_cache import (
+            normalize_target_arch,
+            normalize_target_os,
+        )
+
         cleaned = raw_image.strip()
         if not cleaned:
             raise DeployerRunnerError("必须提供容器镜像引用", rolled_back=True)
@@ -1678,17 +1718,32 @@ class PluginDeployerRunner:
         if _OCI_DIGEST_RE.fullmatch(cleaned):
             return validate_digest_pinned_image(cleaned, self.allowed_image_hosts)
 
+        effective_os = normalize_target_os(target_os or self.host_os)
+        effective_arch = normalize_target_arch(target_arch or self.host_arch)
+
         last_seg = cleaned.rsplit("/", 1)[-1]
         normalized_tag_ref = cleaned if ":" in last_seg else f"{cleaned}:latest"
 
         if self._image_resolver is not None:
-            resolved_candidate = self._image_resolver(normalized_tag_ref).strip()
+            import inspect
+
+            sig = inspect.signature(self._image_resolver)
+            resolver_kwargs: dict[str, Any] = {}
+            if "target_os" in sig.parameters:
+                resolver_kwargs["target_os"] = effective_os
+            if "target_arch" in sig.parameters:
+                resolver_kwargs["target_arch"] = effective_arch
+            if "target_device" in sig.parameters and target_device is not None:
+                resolver_kwargs["target_device"] = target_device
+            resolved_candidate = self._image_resolver(
+                normalized_tag_ref, **resolver_kwargs
+            ).strip()
             pinned = validate_digest_pinned_image(
                 resolved_candidate, self.allowed_image_hosts
             )
             if reporter is not None:
                 reporter.log(
-                    f"已将镜像标签 {normalized_tag_ref} 解析为不可变摘要：{pinned}",
+                    f"已按目标平台 {effective_os}/{effective_arch} 将镜像标签 {normalized_tag_ref} 解析为不可变摘要：{pinned}",
                     stream="system",
                     phase="validating",
                 )
@@ -1697,6 +1752,13 @@ class PluginDeployerRunner:
         for item in self._current_catalog_images():
             repo_tag = str(item.get("repo_tag") or "").strip()
             candidate_img = str(item.get("image") or "").strip()
+            item_arch = item.get("architecture") or item.get("target_arch")
+            if (
+                isinstance(item_arch, str)
+                and item_arch.strip()
+                and normalize_target_arch(item_arch) != effective_arch
+            ):
+                continue
             if (
                 repo_tag
                 and repo_tag.lower() == normalized_tag_ref.lower()
@@ -1707,7 +1769,7 @@ class PluginDeployerRunner:
                 )
                 if reporter is not None:
                     reporter.log(
-                        f"已从节点目录缓存将 {normalized_tag_ref} 锁定为摘要：{pinned}",
+                        f"已从节点目录缓存将 {normalized_tag_ref}（{effective_os}/{effective_arch}）锁定为摘要：{pinned}",
                         stream="system",
                         phase="validating",
                     )
@@ -1717,6 +1779,7 @@ class PluginDeployerRunner:
             try:
                 import asyncio
                 from app.services.plugin_image_resolver import (
+                    TargetUnsupportedImageError,
                     resolve_oci_image_reference,
                 )
 
@@ -1725,6 +1788,9 @@ class PluginDeployerRunner:
                         normalized_tag_ref,
                         allowed_image_hosts=list(self.allowed_image_hosts),
                         cached_images=self._current_catalog_images(),
+                        target_os=effective_os,
+                        target_arch=effective_arch,
+                        target_device=target_device,
                     )
                 )
                 pinned = validate_digest_pinned_image(
@@ -1732,11 +1798,13 @@ class PluginDeployerRunner:
                 )
                 if reporter is not None:
                     reporter.log(
-                        f"已通过 OCI 仓库清单将 {normalized_tag_ref} 锁定为摘要：{pinned}",
+                        f"已通过 OCI 仓库清单按目标平台 {effective_os}/{effective_arch} 将 {normalized_tag_ref} 锁定为摘要：{pinned}",
                         stream="system",
                         phase="validating",
                     )
                 return pinned
+            except TargetUnsupportedImageError as exc:
+                raise DeployerRunnerError(str(exc), rolled_back=True) from None
             except Exception:
                 pass
 
@@ -3213,9 +3281,15 @@ class PluginDeployerRunner:
     ) -> dict[str, Any]:
         from yoao._plugin_uv import (
             ensure_isolated_venv,
+            prepare_uv_package_weights,
             spawn_uv_plugin_process,
             stop_uv_plugin_process,
             validate_uv_package_source,
+        )
+        from yoao.plugin_artifact_cache import (
+            ArtifactCacheError,
+            TargetMachineSpec,
+            UnsupportedTargetError,
         )
         from yoao_inference_contract.plugin import (
             PluginActivateRequest,
@@ -3260,11 +3334,22 @@ class PluginDeployerRunner:
             )
 
         reporter.event("validating", f"正在核验官方 uv 插件包与锁文件：{package_path}")
-        validated = validate_uv_package_source(
-            package_path,
-            source_tier=source_tier,
-            allowed_roots=self.allowed_build_roots,
+        local_uv_target = TargetMachineSpec(
+            os=self.host_os,
+            arch=self.host_arch,
+            device="cuda" if (gpu_resource_id or physical_gpu_uuid) else "cpu",
+            python_version=self.python_version,
+            execution_mode="uv_venv",
         )
+        try:
+            validated = validate_uv_package_source(
+                package_path,
+                source_tier=source_tier,
+                allowed_roots=self.allowed_build_roots,
+                target=local_uv_target,
+            )
+        except UnsupportedTargetError as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
         if validated.manifest.resource.device == "cuda" and not (
             gpu_resource_id and physical_gpu_uuid
         ):
@@ -3314,6 +3399,31 @@ class PluginDeployerRunner:
                 )
             )
             prepared_id = str(prepared.installation.installation_id)
+
+            if validated.weights:
+                reporter.event(
+                    "preparing",
+                    f"正在从共享引用计数缓存准备并核验 {len(validated.weights)} 个权重文件",
+                )
+                try:
+                    materialized_weights = prepare_uv_package_weights(
+                        validated,
+                        state_dir=state_dir,
+                        owner_ref=f"installation:{prepared_id}",
+                        cache=self.artifact_cache,
+                        caller_auth_scopes=list(
+                            payload.get("caller_auth_scopes") or ("public",)
+                        ),
+                        accepted_licenses=list(payload.get("accepted_licenses") or ()),
+                    )
+                except ArtifactCacheError as exc:
+                    raise DeployerRunnerError(str(exc), rolled_back=True) from None
+                reused_cnt = sum(1 for w in materialized_weights if w.cache_hit)
+                reporter.log(
+                    f"权重准备完成（总数={len(materialized_weights)}, 复用缓存={reused_cnt}）",
+                    stream="stdout",
+                    phase="preparing",
+                )
 
             reporter.event(
                 "activating", "正在以受限身份启动独立 uv 插件进程并等待健康检查"
@@ -3419,6 +3529,7 @@ class PluginDeployerRunner:
                     pass
             rolled_back = True
             if prepared_id is not None:
+                self.artifact_cache.release_owner_refs(f"installation:{prepared_id}")
                 rolled_back = self._cancel_prepared_installation(prepared_id, reporter)
             if rolled_back:
                 shutil.rmtree(state_dir, ignore_errors=True)
@@ -3655,6 +3766,7 @@ class PluginDeployerRunner:
             token_file = state_dir / "data" / "token"
             token_file.unlink(missing_ok=True)
             shutil.rmtree(Path(receipt["venv_path"]), ignore_errors=True)
+            self.artifact_cache.release_owner_refs(f"installation:{inst_id}")
             receipt.pop("token", None)
             receipt.pop("requires_inspection", None)
             receipt["phase"] = "retired"
@@ -3746,6 +3858,7 @@ class PluginDeployerRunner:
         deployment = self._make_deployment(state_dir)
         reporter.event("retiring", "正在核验无依赖并退役清理推理容器")
         res = deployment.uninstall()
+        self.artifact_cache.release_owner_refs(f"installation:{normalized}")
         inst = res.installation
         reporter.log(
             f"推理容器已退役并清理：installation_id={inst.installation_id} rev={inst.revision}",
@@ -4120,15 +4233,20 @@ class PluginDeployerRunner:
                 raise DeployerRunnerError(
                     "SSH 容器部署必须提供镜像引用", rolled_back=True
                 )
-            pinned_image = self.resolve_image_reference(
-                raw_image_ref, reporter=reporter
-            )
-            local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
-            first_part = pinned_image.split("@", 1)[0]
-            if "/" in first_part:
-                cand_host = first_part.split("/", 1)[0]
-                if "." in cand_host or ":" in cand_host or cand_host == "localhost":
-                    registry_host = cand_host
+            try:
+                registry_host = extract_oci_registry_host_any(raw_image_ref)
+            except ValueError as exc:
+                raise DeployerRunnerError(str(exc), rolled_back=True) from None
+            if registry_host not in self.allowed_image_hosts:
+                raise DeployerRunnerError(
+                    f"镜像仓库主机 {registry_host!r} 不在部署节点允许的镜像源白名单中",
+                    rolled_back=True,
+                )
+            if _OCI_DIGEST_RE.fullmatch(raw_image_ref):
+                pinned_image = validate_digest_pinned_image(
+                    raw_image_ref, self.allowed_image_hosts
+                )
+                local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
         else:
             if source_tier != "official":
                 raise DeployerRunnerError(
@@ -4196,6 +4314,7 @@ class PluginDeployerRunner:
             )
             reporter.log(
                 f"远端预检事实：os={facts.os_name}, arch={facts.normalized_arch}, "
+                f"python={facts.python_version}, "
                 f"docker={facts.docker_available}, uv={facts.uv_available}, "
                 f"free_disk_mb={facts.free_disk_mb}, gpus={len(facts.gpus)}, "
                 f"nvidia_driver={facts.nvidia_driver_version}, "
@@ -4203,6 +4322,16 @@ class PluginDeployerRunner:
                 stream="system",
                 phase="validating",
             )
+            remote_device = "cuda" if gpu_uuid else "cpu"
+            if runtime_mode == "container" and pinned_image is None:
+                pinned_image = self.resolve_image_reference(
+                    raw_image_ref,
+                    reporter=reporter,
+                    target_os=facts.os_name,
+                    target_arch=facts.normalized_arch,
+                    target_device=remote_device,
+                )
+                local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
             plugin_ssh_deployer.validate_remote_host_preflight(
                 facts,
                 runtime_mode=runtime_mode,

@@ -1,6 +1,7 @@
 import { apiClient } from "./client";
 
 export type BundleExecutionMode = "container" | "uv_venv";
+export type BundleTargetOs = "linux" | "darwin" | "windows";
 export type BundleTargetArch = "amd64" | "arm64";
 export type BundleInstallDevice = "cpu" | "cuda";
 export type BundleCompletenessStatus = "complete" | "incomplete_restricted_weights";
@@ -24,6 +25,7 @@ export interface ManualBundleWeightIn {
   size_bytes?: number | null;
   license?: string;
   redistributable?: boolean;
+  auth_scope?: string | null;
   preparation_hint?: string | null;
   acquisition_instructions?: string | null;
 }
@@ -33,7 +35,9 @@ export interface ManualBundlePlanIn {
   execution_mode?: BundleExecutionMode;
   image_ref?: string | null;
   device?: BundleInstallDevice;
+  target_os?: BundleTargetOs;
   target_arch?: BundleTargetArch;
+  target_python_version?: string | null;
   host_port?: number;
   container_port?: number;
   uv_package_dir?: string | null;
@@ -53,6 +57,7 @@ export interface ManualBundleWeightOut {
   size_bytes?: number | null;
   license: string;
   redistributable: boolean;
+  auth_scope?: string | null;
   preparation_hint?: string | null;
   acquisition_instructions?: string | null;
 }

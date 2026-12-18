@@ -54,6 +54,12 @@ from app.services.plugin_offline_bundle import (  # noqa: E402
     write_offline_bundle_tar_gz_to_path,
 )
 from yoao._plugin_uv import UvPluginError, validate_uv_package_source  # noqa: E402
+from yoao.plugin_artifact_cache import (  # noqa: E402
+    ArtifactAuthorizationError,
+    ArtifactOfflineMissError,
+    PluginArtifactCache,
+    WeightArtifactSpec,
+)
 
 _SKIP_PACKAGE_DIRS = frozenset(
     {
@@ -1380,6 +1386,9 @@ def _locate_redistributable_weights(
     *,
     weight_search_roots: Sequence[Path],
     explicit_weight_files: Mapping[str, Path] | None = None,
+    artifact_cache: PluginArtifactCache | None = None,
+    caller_auth_scopes: Sequence[str] = (),
+    accepted_licenses: Sequence[str] = (),
 ) -> list[BundleWeightSpec]:
     resolved_weights: list[BundleWeightSpec] = []
     explicit_map = dict(explicit_weight_files or {})
@@ -1387,6 +1396,45 @@ def _locate_redistributable_weights(
     for entry in plan.get("redistributable_weights") or []:
         rel = validate_bundle_relpath(str(entry["path"]))
         found: Path | None = explicit_map.get(rel)
+        entry_sha = entry.get("sha256")
+        entry_license = str(
+            entry.get("license") or plan.get("plugin_license") or "Apache-2.0"
+        )
+        entry_redistributable = bool(entry.get("redistributable", True))
+        entry_auth_scope = (
+            str(entry["auth_scope"]).strip()
+            if isinstance(entry.get("auth_scope"), str) and entry["auth_scope"].strip()
+            else None
+        )
+        if not entry_redistributable:
+            raise OfflineBundleError(
+                f"权重 {rel}（许可：{entry_license}）不可再分发，即使本地缓存存在相同摘要也禁止打包。"
+            )
+        if (
+            found is None
+            and artifact_cache is not None
+            and isinstance(entry_sha, str)
+            and entry_sha.strip()
+        ):
+            cache_spec = WeightArtifactSpec(
+                id=str(entry.get("id") or rel),
+                path=rel,
+                sha256=entry_sha.strip(),
+                size_bytes=entry.get("size_bytes"),
+                license=entry_license,
+                redistributable=entry_redistributable,
+                auth_scope=entry_auth_scope,
+            )
+            try:
+                found = artifact_cache.resolve_cached_weight_for_bundle(
+                    cache_spec,
+                    caller_auth_scopes=caller_auth_scopes,
+                    accepted_licenses=accepted_licenses,
+                )
+            except ArtifactAuthorizationError as exc:
+                raise OfflineBundleError(str(exc)) from exc
+            except ArtifactOfflineMissError:
+                found = None
         if found is None:
             for root in weight_search_roots:
                 for candidate in (
@@ -1411,12 +1459,11 @@ def _locate_redistributable_weights(
         resolved_weights.append(
             BundleWeightSpec(
                 path=rel,
-                sha256=entry.get("sha256"),
+                sha256=entry_sha,
                 size_bytes=entry.get("size_bytes"),
-                license=str(
-                    entry.get("license") or plan.get("plugin_license") or "Apache-2.0"
-                ),
+                license=entry_license,
                 redistributable=True,
+                auth_scope=entry_auth_scope,
                 source_file=found,
             )
         )
@@ -1436,6 +1483,9 @@ def execute_offline_bundle_export_job(
     weight_search_roots: Sequence[Path] = (),
     wheel_search_dirs: Sequence[Path] = (),
     explicit_weight_files: Mapping[str, Path] | None = None,
+    artifact_cache: PluginArtifactCache | None = None,
+    caller_auth_scopes: Sequence[str] = (),
+    accepted_licenses: Sequence[str] = (),
     container_image_exporter: Callable[
         [str, TargetArch, Path, Callable[[], bool]], None
     ]
@@ -1620,10 +1670,19 @@ def execute_offline_bundle_export_job(
         else:
             raise OfflineBundleError(f"不支持的离线导出模式：{execution_mode}")
 
+        effective_cache = artifact_cache
+        if effective_cache is None and state_root is not None:
+            default_cache_dir = state_root / "artifact-cache"
+            if default_cache_dir.is_dir():
+                effective_cache = PluginArtifactCache(default_cache_dir)
+
         weight_specs = _locate_redistributable_weights(
             plan,
             weight_search_roots=search_roots,
             explicit_weight_files=explicit_weight_files,
+            artifact_cache=effective_cache,
+            caller_auth_scopes=caller_auth_scopes,
+            accepted_licenses=accepted_licenses,
         )
 
         _report("packaging", 60, "正在磁盘流式封装离线交付包并生成 SHA256SUMS")
@@ -1716,6 +1775,7 @@ def poll_and_execute_bundle_export_once(runner: Any) -> dict[str, Any] | None:
             allowed_image_hosts=list(getattr(runner, "allowed_image_hosts", ()) or ()),
             allowed_build_roots=list(getattr(runner, "allowed_build_roots", ()) or ()),
             state_root=getattr(runner, "state_root", None),
+            artifact_cache=getattr(runner, "artifact_cache", None),
         )
     except BundleExportCancelledError:
         return None

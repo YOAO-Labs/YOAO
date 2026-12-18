@@ -17,6 +17,18 @@ import time
 from typing import Any
 from uuid import UUID
 
+from yoao.plugin_artifact_cache import (
+    CleanupReport,
+    DownloadOpener,
+    MaterializedWeight,
+    PluginArtifactCache,
+    TargetArtifactSpec,
+    TargetMachineSpec,
+    UnsupportedTargetError,
+    WeightArtifactSpec,
+    python_version_satisfies,
+    select_target_artifact,
+)
 from yoao_inference_contract.plugin import (
     PluginImageManifest,
     PluginManifest,
@@ -60,6 +72,9 @@ class ValidatedUvPackage:
     lockfile_path: Path
     lockfile_sha256: str
     entrypoint_sha256: str
+    weights: tuple[WeightArtifactSpec, ...] = ()
+    selected_target: TargetArtifactSpec | None = None
+    python_requirement: str | None = None
 
 
 @dataclass(frozen=True)
@@ -357,11 +372,43 @@ def _validate_entrypoint_argv(package_dir: Path, entrypoint: Sequence[str]) -> N
                     raise UvPluginError(f"uv_venv 启动入口文件超出包目录边界：{token}")
 
 
+def _extract_uv_manifest_weights(
+    raw_manifest: Mapping[str, Any],
+    selected_target: TargetArtifactSpec | None = None,
+) -> tuple[WeightArtifactSpec, ...]:
+    if selected_target is not None and selected_target.weights:
+        return selected_target.weights
+    extension = (
+        raw_manifest.get("extension")
+        if isinstance(raw_manifest.get("extension"), Mapping)
+        else {}
+    )
+    assets_obj = (
+        raw_manifest.get("assets")
+        if isinstance(raw_manifest.get("assets"), Mapping)
+        else {}
+    )
+    raw_weights = (
+        raw_manifest.get("weights")
+        or extension.get("weights")
+        or assets_obj.get("weights")
+        or assets_obj.get("files")
+        or ()
+    )
+    parsed: list[WeightArtifactSpec] = []
+    if isinstance(raw_weights, Sequence) and not isinstance(raw_weights, (str, bytes)):
+        for item in raw_weights:
+            if isinstance(item, Mapping) and item.get("sha256"):
+                parsed.append(WeightArtifactSpec.from_mapping(item))
+    return tuple(parsed)
+
+
 def validate_uv_package_source(
     package_dir: Path,
     *,
     source_tier: str,
     allowed_roots: Sequence[str | Path] | None = None,
+    target: TargetMachineSpec | None = None,
 ) -> ValidatedUvPackage:
     if source_tier != "official":
         raise UvPluginError(
@@ -376,21 +423,6 @@ def validate_uv_package_source(
         raise UvPluginError(f"插件包路径必须为非符号链接目录：{abs_dir}")
     if allowed_roots is not None:
         validate_package_within_allowed_roots(abs_dir, allowed_roots)
-
-    lockfile_path: Path | None = None
-    for candidate_name in ("uv.lock", "requirements.lock"):
-        candidate = abs_dir / candidate_name
-        if candidate.exists() or candidate.is_symlink():
-            cst = candidate.lstat()
-            if stat.S_ISLNK(cst.st_mode) or not stat.S_ISREG(cst.st_mode):
-                raise UvPluginError(f"依赖锁文件必须为普通文件：{candidate}")
-            lockfile_path = candidate
-            break
-    if lockfile_path is None:
-        raise UvPluginError(
-            "插件包缺少锁定依赖文件（需要 uv.lock 或 requirements.lock）"
-        )
-    lockfile_sha256 = hashlib.sha256(lockfile_path.read_bytes()).hexdigest()
 
     manifest_path: Path | None = None
     for candidate_name in ("yoao-plugin.json", "plugin-manifest.json"):
@@ -410,12 +442,124 @@ def validate_uv_package_source(
     if not isinstance(raw_manifest, dict):
         raise UvPluginError("插件清单必须为 JSON 对象")
 
+    extension = (
+        raw_manifest.get("extension")
+        if isinstance(raw_manifest.get("extension"), Mapping)
+        else {}
+    )
+    plugin_id_hint = str(
+        raw_manifest.get("plugin_id") or raw_manifest.get("id") or abs_dir.name
+    ).strip()
+    raw_targets = raw_manifest.get("target_artifacts") or extension.get(
+        "target_artifacts"
+    )
+    python_req_raw = (
+        raw_manifest.get("requires_python")
+        or raw_manifest.get("python_version")
+        or extension.get("requires_python")
+        or extension.get("python_version")
+    )
+    python_requirement = (
+        str(python_req_raw).strip()
+        if isinstance(python_req_raw, str) and python_req_raw.strip()
+        else None
+    )
+
+    selected_target: TargetArtifactSpec | None = None
+    if target is not None:
+        effective_target = TargetMachineSpec(
+            os=target.os,
+            arch=target.arch,
+            device=target.device,
+            python_version=target.python_version,
+            execution_mode=target.execution_mode or "uv_venv",
+        ).normalized()
+        if (
+            isinstance(raw_targets, Sequence)
+            and not isinstance(raw_targets, (str, bytes))
+            and raw_targets
+        ):
+            selected_target = select_target_artifact(
+                raw_targets,
+                effective_target,
+                plugin_id=plugin_id_hint,
+            )
+            if selected_target.python_version:
+                python_requirement = selected_target.python_version
+        elif python_requirement and not python_version_satisfies(
+            effective_target.python_version, python_requirement
+        ):
+            raise UnsupportedTargetError(
+                f"插件 {plugin_id_hint} 要求目标机 Python {python_requirement}，当前目标机为 {effective_target.python_version}。",
+                plugin_id=plugin_id_hint,
+                target=effective_target,
+                supported_targets=[
+                    {
+                        "os": effective_target.os,
+                        "arch": effective_target.arch,
+                        "device": effective_target.device,
+                        "execution_mode": "uv_venv",
+                        "python_version": python_requirement,
+                    }
+                ],
+                reason="unsupported_python_version",
+            )
+
+    lockfile_candidates: list[str] = []
+    if selected_target is not None and selected_target.lockfile:
+        lockfile_candidates.append(selected_target.lockfile)
+    for default_lock in ("uv.lock", "requirements.lock"):
+        if default_lock not in lockfile_candidates:
+            lockfile_candidates.append(default_lock)
+
+    lockfile_path: Path | None = None
+    for candidate_name in lockfile_candidates:
+        candidate = (abs_dir / candidate_name).absolute()
+        if candidate.exists() or candidate.is_symlink():
+            cst = candidate.lstat()
+            if stat.S_ISLNK(cst.st_mode) or not stat.S_ISREG(cst.st_mode):
+                raise UvPluginError(f"依赖锁文件必须为普通文件：{candidate}")
+            resolved_lock = candidate.resolve()
+            resolved_pkg = abs_dir.resolve()
+            if (
+                resolved_lock != resolved_pkg
+                and resolved_pkg not in resolved_lock.parents
+            ):
+                raise UvPluginError(f"依赖锁文件超出包目录边界：{candidate_name}")
+            lockfile_path = candidate
+            break
+    if lockfile_path is None:
+        raise UvPluginError(
+            "插件包缺少锁定依赖文件（需要 uv.lock 或 requirements.lock）"
+        )
+    lockfile_sha256 = hashlib.sha256(lockfile_path.read_bytes()).hexdigest()
+    if (
+        selected_target is not None
+        and selected_target.lockfile_sha256
+        and selected_target.lockfile_sha256 != lockfile_sha256
+    ):
+        raise UvPluginError(
+            f"目标依赖锁文件 {lockfile_path.name} SHA-256 与目录发布摘要不匹配"
+            f"（期望 {selected_target.lockfile_sha256[:12]}，实际 {lockfile_sha256[:12]}）"
+        )
+
     manifest_payload = {
         **raw_manifest,
         "execution_mode": "uv_venv",
         "lockfile_sha256": lockfile_sha256,
     }
-    manifest_payload.pop("artifact", None)
+    if selected_target is not None and selected_target.entrypoint:
+        manifest_payload["entrypoint"] = list(selected_target.entrypoint)
+    for extra_key in (
+        "artifact",
+        "requires_python",
+        "python_version",
+        "target_artifacts",
+        "weights",
+        "extension",
+        "assets",
+    ):
+        manifest_payload.pop(extra_key, None)
     try:
         image_manifest = PluginImageManifest.model_validate(manifest_payload)
         manifest = PluginManifest.model_validate(
@@ -427,12 +571,16 @@ def validate_uv_package_source(
     assert manifest.entrypoint is not None
     _validate_entrypoint_argv(abs_dir, manifest.entrypoint)
     entrypoint_sha256 = _compute_entrypoint_sha256(abs_dir, manifest.entrypoint)
+    weights = _extract_uv_manifest_weights(raw_manifest, selected_target)
     return ValidatedUvPackage(
         package_dir=abs_dir,
         manifest=manifest,
         lockfile_path=lockfile_path,
         lockfile_sha256=lockfile_sha256,
         entrypoint_sha256=entrypoint_sha256,
+        weights=weights,
+        selected_target=selected_target,
+        python_requirement=python_requirement,
     )
 
 
@@ -1023,3 +1171,46 @@ def read_uv_plugin_logs(
             cleaned = pattern.sub(repl, cleaned)
         result.append(cleaned)
     return result
+
+
+def prepare_uv_package_weights(
+    validated: ValidatedUvPackage,
+    *,
+    state_dir: Path,
+    owner_ref: str,
+    cache: PluginArtifactCache,
+    weights: Sequence[WeightArtifactSpec] | None = None,
+    caller_auth_scopes: Sequence[str] = (),
+    accepted_licenses: Sequence[str] = (),
+    downloader: DownloadOpener | None = None,
+    cancel_check: Any = None,
+    enforce_license_acceptance: bool = False,
+    offline: bool = False,
+) -> list[MaterializedWeight]:
+    """Ensure and materialize verified shared weights for a uv_venv plugin installation."""
+    effective_weights = tuple(weights) if weights is not None else validated.weights
+    if not effective_weights:
+        return []
+    return cache.materialize_weights_for_owner(
+        effective_weights,
+        target_data_dir=state_dir / "data",
+        owner_ref=owner_ref,
+        plugin_id=validated.manifest.plugin_id,
+        plugin_version=validated.manifest.version,
+        caller_auth_scopes=caller_auth_scopes,
+        accepted_licenses=accepted_licenses,
+        downloader=downloader,
+        cancel_check=cancel_check,
+        enforce_license_acceptance=enforce_license_acceptance,
+        offline=offline,
+    )
+
+
+def release_uv_package_weights(
+    cache: PluginArtifactCache,
+    *,
+    owner_ref: str,
+    gc: bool = True,
+) -> CleanupReport:
+    """Release weight ref-counts owned by a retired uv_venv installation without deleting in-use weights."""
+    return cache.release_owner_refs(owner_ref, gc=gc)
