@@ -100,6 +100,8 @@ x-private-env: &private-env
   FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ""
   NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ""
   NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ""
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ""
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ""
   ASSETS_SOURCE_URL: ""
   ASSETS_SOURCE_DATABASE_URL: ""
   ASSETS_SOURCE_DATABASE_URL_FILE: ""
@@ -216,6 +218,18 @@ x-notification-channel-key-secret: &notification-channel-key-secret
   bind:
     create_host_path: false
 
+x-inference-plugin-key-env: &inference-plugin-key-env
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
+
+x-inference-plugin-key-secret: &inference-plugin-key-secret
+  type: bind
+  source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/inference_plugin_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
 x-notification-publication-secret: &notification-publication-secret
   type: bind
   source: ${NOTIFICATION_PUBLICATION_TOKEN_FILE:-/dev/null}
@@ -250,6 +264,7 @@ services:
           *assets-source-cleanup-env,
           *format-adapter-key-env,
           *notification-channel-key-env,
+          *inference-plugin-key-env,
           *private-env,
         ]
       ASSETS_SOURCE_CONNECTIONS_TOKEN_FILE: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:+/run/secrets/assets_source_connections_token}
@@ -272,6 +287,7 @@ services:
       - *notification-publication-secret
       - *format-adapter-key-secret
       - *notification-channel-key-secret
+      - *inference-plugin-key-secret
       - type: bind
         source: ${ASSETS_SOURCE_CLIENT_READ_TOKEN_FILE:-/dev/null}
         target: /run/secrets/assets_source_saved_io_read_token
@@ -403,6 +419,7 @@ services:
           *assets-source-cleanup-env,
           *format-adapter-key-env,
           *notification-channel-key-env,
+          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
@@ -427,7 +444,7 @@ services:
     env_file:
       - .env.production
     environment:
-      <<: *prod-infra-env
+      <<: [*inference-plugin-key-env, *prod-infra-env]
 
   celery-worker-gpu:
     env_file:
@@ -440,6 +457,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       ASSETS_MASK_CLEANUP_URL: ""
@@ -458,6 +476,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb

@@ -482,6 +482,7 @@ GRANT EXECUTE ON FUNCTION
     yoao_inference_topology_v1.registry_url_owner(text),
     yoao_inference_topology_v1.remove_member(uuid,uuid,text),
     yoao_inference_topology_v1.resume_member(uuid,uuid),
+    yoao_inference_topology_v1.rotate_plugin_auth_token(uuid,integer,text,text),
     yoao_inference_topology_v1.seed_registry_by_url(text),
     yoao_inference_topology_v1.set_plugin_asset_approval(uuid,integer,text),
     yoao_inference_topology_v1.set_project_pool_enablement(uuid,uuid,boolean,text),

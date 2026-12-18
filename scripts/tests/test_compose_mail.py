@@ -911,10 +911,13 @@ class ComposeMailTests(unittest.TestCase):
         fmt_file.write_text("fmt-secret-fixture\n", encoding="utf-8")
         notif_file = self.root / "notification_channel_encryption_key"
         notif_file.write_text("notif-secret-fixture\n", encoding="utf-8")
+        inf_file = self.root / "inference_plugin_encryption_key"
+        inf_file.write_text("inf-secret-fixture\n", encoding="utf-8")
         values = {
             **PRODUCTION,
             "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE": str(fmt_file),
             "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE": str(notif_file),
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE": str(inf_file),
         }
         expected = {
             "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE": (
@@ -926,6 +929,17 @@ class ComposeMailTests(unittest.TestCase):
                 "/run/secrets/notification_channel_encryption_key",
                 notif_file,
                 {"api", "celery-worker"},
+            ),
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE": (
+                "/run/secrets/inference_plugin_encryption_key",
+                inf_file,
+                {
+                    "api",
+                    "celery-worker",
+                    "celery-worker-gpu",
+                    "celery-worker-cpu",
+                    "celery-worker-gpu-control",
+                },
             ),
         }
         for lan in (False, True):

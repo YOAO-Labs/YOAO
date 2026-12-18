@@ -44,6 +44,7 @@ from .backend_endpoint import (
     BackendEndpointSnapshot,
     BackendEndpointUnavailable,
 )
+from .plugin_credential_crypto import resolve_endpoint_auth_token
 from .backend_transport import (
     BackendOptions,
     BackendTransport,
@@ -701,7 +702,11 @@ def _endpoint_identity(url: str) -> tuple[str, str] | None:
 def _endpoint_headers(endpoint: BackendRequestOnlyEndpoint) -> dict[str, str]:
     headers = {"Content-Type": "application/json"}
     if endpoint.auth_method == "token" and endpoint.auth_token:
-        headers["Authorization"] = f"Bearer {endpoint.auth_token}"
+        token = resolve_endpoint_auth_token(
+            endpoint.auth_token, auth_method=endpoint.auth_method
+        )
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
     return headers
 
 

@@ -6,6 +6,7 @@ from uuid import UUID
 
 from yoao_inference_contract.capabilities import CapabilityLimits
 from .capabilities import extract_capabilities
+from .plugin_credential_crypto import resolve_endpoint_auth_token
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,11 @@ async def fetch_backend_setup(locator: BackendSetupLocator, *, timeout: float) -
 
     headers = {"Content-Type": "application/json"}
     if locator.auth_method == "token" and locator.auth_token:
-        headers["Authorization"] = f"Bearer {locator.auth_token}"
+        token = resolve_endpoint_auth_token(
+            locator.auth_token, auth_method=locator.auth_method
+        )
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
     headers["Cache-Control"] = "no-cache"
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.get(f"{locator.url.rstrip('/')}/setup", headers=headers)

@@ -108,6 +108,8 @@ x-private-env: &private-env
   FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ""
   NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ""
   NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ""
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ""
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ""
   ASSETS_SOURCE_URL: ""
   ASSETS_SOURCE_DATABASE_URL: ""
   ASSETS_SOURCE_DATABASE_URL_FILE: ""
@@ -288,6 +290,18 @@ x-notification-channel-key-secret: &notification-channel-key-secret
   bind:
     create_host_path: false
 
+x-inference-plugin-key-env: &inference-plugin-key-env
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
+
+x-inference-plugin-key-secret: &inference-plugin-key-secret
+  type: bind
+  source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/inference_plugin_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
 x-export-execution-secret: &export-execution-secret
   type: bind
   source: ${EXPORT_EXECUTION_DATABASE_URL_FILE:-/dev/null}
@@ -341,6 +355,7 @@ services:
           *assets-source-cleanup-env,
           *format-adapter-key-env,
           *notification-channel-key-env,
+          *inference-plugin-key-env,
           *runtime-env,
         ]
       ASSETS_SOURCE_CONNECTIONS_TOKEN_FILE: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:+/run/secrets/assets_source_connections_token}
@@ -359,6 +374,7 @@ services:
       - *assets-source-cleanup-secret
       - *format-adapter-key-secret
       - *notification-channel-key-secret
+      - *inference-plugin-key-secret
       - type: bind
         source: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:-/dev/null}
         target: /run/secrets/assets_source_connections_token
@@ -479,6 +495,7 @@ services:
           *assets-source-cleanup-env,
           *format-adapter-key-env,
           *notification-channel-key-env,
+          *inference-plugin-key-env,
           *runtime-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
@@ -496,6 +513,7 @@ services:
       - *assets-source-cleanup-secret
       - *format-adapter-key-secret
       - *notification-channel-key-secret
+      - *inference-plugin-key-secret
       - type: bind
         source: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:-/dev/null}
         target: /run/secrets/notification_publish_database_url
@@ -543,6 +561,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
           *runtime-env,
         ]
       ASSETS_MASK_CONTENT_URL: ${ASSETS_MASK_CONTENT_URL:-}
@@ -557,6 +576,7 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *inference-plugin-key-secret
 
   celery-worker-cpu:
     <<: *worker
@@ -569,6 +589,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
           *runtime-env,
         ]
     volumes:
@@ -578,6 +599,7 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *inference-plugin-key-secret
 
   celery-worker-export:
     <<: *worker
@@ -620,6 +642,10 @@ services:
   celery-worker-gpu-control:
     <<: *worker
     command: celery -A app.workers.celery_app worker -l info -Q gpu.control --concurrency=1 --prefetch-multiplier=1
+    environment:
+      <<: [*inference-plugin-key-env, *runtime-env]
+    volumes:
+      - *inference-plugin-key-secret
 
   celery-worker-jobs-recovery:
     <<: *process

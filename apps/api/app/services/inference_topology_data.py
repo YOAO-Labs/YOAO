@@ -54,6 +54,11 @@ _LOCK_PLUGIN_REGISTRY = text(
 _PREPARE_PLUGIN = text(
     f"SELECT {_SCHEMA}.prepare_plugin_installation(CAST(:intent AS text))"
 )
+_ROTATE_PLUGIN_AUTH_TOKEN = text(
+    f"SELECT {_SCHEMA}.rotate_plugin_auth_token("
+    "CAST(:id AS uuid),CAST(:expected_revision AS integer),"
+    "CAST(:new_auth_token AS text),CAST(:new_auth_token_sha256 AS text))"
+)
 _GET_PLUGIN = text(f"SELECT {_SCHEMA}.plugin_installation(CAST(:id AS uuid))")
 _LIST_PLUGINS = text(f"SELECT {_SCHEMA}.plugin_installations()")
 _PLUGIN_EVIDENCE = text(
@@ -422,6 +427,31 @@ class InferenceTopologyData:
                 raise ValueError(_primary_message(error)) from error
             raise
 
+    def _prepare_plugin_auth_token(self, plaintext: str) -> tuple[str, str]:
+        from app.config import resolve_optional_secret, settings
+        from yoao_inference.plugin_credential_crypto import (
+            encrypt_plugin_token,
+            plugin_token_sha256,
+            resolve_runtime_inference_plugin_key,
+        )
+
+        digest = plugin_token_sha256(plaintext)
+        key = (
+            resolve_optional_secret(
+                settings.inference_plugin_encryption_key,
+                settings.inference_plugin_encryption_key_file,
+                "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            )
+            or resolve_runtime_inference_plugin_key()
+        )
+        if key:
+            return encrypt_plugin_token(plaintext, key), digest
+        if settings.environment == "production":
+            raise ValueError(
+                "INFERENCE_PLUGIN_ENCRYPTION_KEY is required to store inference plugin credentials in production"
+            )
+        return plaintext, digest
+
     async def prepare_plugin_installation(
         self, payload: PreparePluginInstallation
     ) -> PluginInstallationResponse:
@@ -439,9 +469,11 @@ class InferenceTopologyData:
             payload.manifest.resource.gpu_memory_mb or None,
             config=settings,
         )
-        row = await self._plugin_scalar(
-            _PREPARE_PLUGIN, {"intent": payload.model_dump_json()}
-        )
+        stored_token, token_sha256 = self._prepare_plugin_auth_token(payload.auth_token)
+        intent = payload.model_dump(mode="json")
+        intent["auth_token"] = stored_token
+        intent["auth_token_sha256"] = token_sha256
+        row = await self._plugin_scalar(_PREPARE_PLUGIN, {"intent": _json(intent)})
         response = PluginInstallationResponse.model_validate(_object(row))
         await BackendTopologyCoordinator(self).ensure_singleton_pool(
             response.registry_id
@@ -496,11 +528,13 @@ class InferenceTopologyData:
             physical_gpu_uuid=None,
             logical_device="cpu",
         )
+        stored_token, token_sha256 = self._prepare_plugin_auth_token(payload.auth_token)
         intent = {
             "installation_id": str(installation_id),
             "name": payload.name,
             "url": normalized_url,
-            "auth_token": payload.auth_token,
+            "auth_token": stored_token,
+            "auth_token_sha256": token_sha256,
             "manifest": provisional_manifest.model_dump(mode="json"),
             "resource": resource.model_dump(mode="json"),
             "execution_mode": "direct",
@@ -512,6 +546,29 @@ class InferenceTopologyData:
             response.registry_id
         )
         return response
+
+    async def rotate_plugin_auth_token(
+        self,
+        installation_id: UUID,
+        *,
+        expected_revision: int,
+        new_auth_token: str,
+    ) -> PluginInstallationResponse:
+        if len(new_auth_token) < 32:
+            raise ValueError(
+                "inference plugin auth_token must be at least 32 characters"
+            )
+        stored_token, token_sha256 = self._prepare_plugin_auth_token(new_auth_token)
+        row = await self._plugin_scalar(
+            _ROTATE_PLUGIN_AUTH_TOKEN,
+            {
+                "id": installation_id,
+                "expected_revision": expected_revision,
+                "new_auth_token": stored_token,
+                "new_auth_token_sha256": token_sha256,
+            },
+        )
+        return PluginInstallationResponse.model_validate(_object(row))
 
     async def get_plugin_installation(
         self, installation_id: UUID

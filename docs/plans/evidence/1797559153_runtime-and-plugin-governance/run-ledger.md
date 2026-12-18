@@ -13,3 +13,14 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
 - Verification:
   - `uv run pytest ../../scripts/tests/test_yoao_init.py ../../scripts/tests/test_compose_mail.py tests/test_assembly_compose_overlays.py ../storage-gateway/tests/test_config.py ../storage-gateway/tests/test_connector_credential_fingerprint.py -v`: 42 passed.
   - Verified fresh install (`manual_internal_keys_required=0`, `unexpected_rotations=0`, `0700` dir, `0600` secret files), existing-data missing-key fail-closed, overly permissive permission fail-closed, mutual exclusion, backup/restore integrity, real consumer decryption & two-phase rotation (format, notifications, connector, GPU Ed25519), and `docker compose config --format json` consumer scoping.
+
+## G02 — Inference plugin credential encryption at rest
+
+- Implementation:
+  - Added versioned ciphertext (`enc:v1:<fernet>`) and `MultiFernet` rotation module [plugin_credential_crypto.py](../../../../apps/inference/src/yoao_inference/plugin_credential_crypto.py) and resumable CAS batch migration module [plugin_credential_migration.py](../../../../apps/inference/src/yoao_inference/plugin_credential_migration.py).
+  - Wired restricted decryption (`resolve_endpoint_auth_token`) across `backend_transport.py`, `probe.py`, `backend_control_manager.py`, `routing_backend_control.py`, and `scope_retirement_transport.py`, guaranteeing `enc:v1:` and `retired-sha256:` values are never sent as Bearer tokens and list reads perform zero decryptions.
+  - Added forward Alembic migration [0562_inference_plugin_credential_encryption.py](../../../../apps/api/alembic/versions/0562_inference_plugin_credential_encryption.py) (`bo0562`) + SQL [0562_inference_plugin_credential_encryption.sql](../../../../apps/api/alembic/sql/0562_inference_plugin_credential_encryption.sql) for digest-based idempotency (`auth_token_sha256`), plaintext-digest retirement, and CAS token rotation (`rotate_plugin_auth_token`), plus grant in `m2b-runtime-grants.sql`.
+  - Wired `INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE` into `yoao_credentials.py`, `.env.example`, and Compose stacks strictly scoped to inference consumers.
+- Verification:
+  - `uv run alembic heads` confirmed single head `bo0562`.
+  - `uv run pytest tests/test_inference_plugin_credential_encryption.py ../../scripts/tests/test_compose_mail.py ../../scripts/tests/test_yoao_init.py -v`: all 26 passed.

@@ -11,6 +11,11 @@ from uuid import UUID
 import httpx
 
 from .host_guard import InferenceHostDenied, build_pinned_http_transport
+from .plugin_credential_crypto import (
+    InferencePluginCredentialError,
+    InferencePluginKeyNotConfigured,
+    resolve_endpoint_auth_token,
+)
 
 _MAX_BACKEND_RETIREMENT_BYTES = 65_536
 _TIMEOUT_SECONDS = 5.0
@@ -178,7 +183,15 @@ async def execute_backend_scope_retirement(
 ):
     """Submit one immutable control to its selected backend and validate reply."""
     context = _private_context(private_context)
-    raw_body, url, auth_token = _command(context)
+    raw_body, url, raw_auth_token = _command(context)
+    try:
+        auth_token = resolve_endpoint_auth_token(
+            raw_auth_token, auth_method=context["endpoint"].get("auth_method")
+        )
+    except (InferencePluginCredentialError, InferencePluginKeyNotConfigured):
+        raise BackendScopeRetirementUnavailable() from None
+    if not auth_token:
+        raise BackendScopeRetirementUnavailable()
     from yoao_protocol_v2.scope_retirement import (
         decode_backend_scope_retirement_reply,
     )

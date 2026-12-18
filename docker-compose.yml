@@ -90,6 +90,18 @@ x-notification-channel-key-secret: &notification-channel-key-secret
   bind:
     create_host_path: false
 
+x-inference-plugin-key-env: &inference-plugin-key-env
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
+
+x-inference-plugin-key-secret: &inference-plugin-key-secret
+  type: bind
+  source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/inference_plugin_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
 x-export-execution-secret: &export-execution-secret
   type: bind
   source: ${EXPORT_EXECUTION_DATABASE_URL_FILE:-/dev/null}
@@ -260,6 +272,7 @@ services:
           *assets-source-cleanup-env,
           *format-adapter-key-env,
           *notification-channel-key-env,
+          *inference-plugin-key-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
       NOTIFICATION_PUBLISH_DATABASE_URL_FILE: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:+/run/secrets/notification_publish_database_url}
@@ -306,6 +319,7 @@ services:
       - *assets-source-cleanup-secret
       - *format-adapter-key-secret
       - *notification-channel-key-secret
+      - *inference-plugin-key-secret
       - type: bind
         source: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:-/dev/null}
         target: /run/secrets/notification_publish_database_url
@@ -399,7 +413,7 @@ services:
       dockerfile: infra/docker/Dockerfile.api
     command: celery -A app.workers.celery_app worker -l info -Q gpu.control --concurrency=1 --prefetch-multiplier=1
     environment:
-      <<: *celery-env
+      <<: [*celery-env, *inference-plugin-key-env]
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql+asyncpg://user:pass@postgres:5432/annotation}
       ALEMBIC_AUTO_UPGRADE: "false"
       ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
@@ -415,6 +429,7 @@ services:
       GPU_LIFECYCLE_SIGNING_KEYS_FILE: /run/secrets/gpu_lifecycle_signing_keys
       GPU_LIFECYCLE_ACTIVE_SIGNING_KID: ${GPU_LIFECYCLE_ACTIVE_SIGNING_KID:-}
     volumes:
+      - *inference-plugin-key-secret
       - ./apps/api:/app
       - /app/.venv
       - type: bind
@@ -459,6 +474,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
         ]
       ASSETS_MASK_CONTENT_URL: ${ASSETS_MASK_CONTENT_URL:-}
       ASSETS_MASK_CONTENT_TOKEN: ${ASSETS_MASK_CONTENT_TOKEN:-}
@@ -483,6 +499,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *jobs-publication-secret
+      - *inference-plugin-key-secret
       - ./data/duckdb:/var/lib/duckdb
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - ./apps/api:/app
@@ -525,6 +542,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
         ]
       ALEMBIC_AUTO_UPGRADE: "false"
       ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
@@ -544,6 +562,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *jobs-publication-secret
+      - *inference-plugin-key-secret
       - ./data/duckdb:/var/lib/duckdb
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - ./apps/api:/app

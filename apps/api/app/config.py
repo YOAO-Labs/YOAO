@@ -342,6 +342,8 @@ class Settings(BaseSettings):
     notification_channel_sweep_interval_seconds: int = Field(default=10, ge=2, le=300)
     format_adapter_encryption_key: str = Field(default="", repr=False)
     format_adapter_encryption_key_file: str = ""
+    inference_plugin_encryption_key: str = Field(default="", repr=False)
+    inference_plugin_encryption_key_file: str = ""
     format_adapter_host_allowlist: Annotated[list[str], NoDecode] = []
     format_adapter_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
     inference_plugin_private_host_allowlist: Annotated[list[str], NoDecode] = []

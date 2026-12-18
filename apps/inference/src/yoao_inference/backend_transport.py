@@ -35,6 +35,7 @@ from yoao_protocol_v2.lifecycle import (
     parse_managed_unload_response_json,
 )
 from .capabilities import resolve_model_task
+from .plugin_credential_crypto import resolve_endpoint_auth_token
 from .host_guard import (
     build_pinned_http_transport,
     env_host_allowlists,
@@ -341,7 +342,11 @@ class BackendTransport:
     def _headers(self, grant: BackendDispatchGrant | None = None) -> dict[str, str]:
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if self.auth_method != "none" and self.auth_token:
-            headers["Authorization"] = f"Bearer {self.auth_token}"
+            token = resolve_endpoint_auth_token(
+                self.auth_token, auth_method=self.auth_method
+            )
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
         if grant is not None:
             headers[GPU_GENERATION_HEADER] = grant.generation
             headers[GPU_ADMISSION_TOKEN_HEADER] = grant.admission_token

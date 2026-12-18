@@ -24,6 +24,11 @@ from yoao_protocol_v2.routing import (
 )
 
 from .host_guard import InferenceHostDenied, build_pinned_http_transport
+from .plugin_credential_crypto import (
+    InferencePluginCredentialError,
+    InferencePluginKeyNotConfigured,
+    resolve_endpoint_auth_token,
+)
 
 _CONTROL_CONTEXT_FIELDS = frozenset(
     {
@@ -227,8 +232,16 @@ class BackendRoutingControl:
             raise BackendRoutingControlUnavailable()
         endpoint = context["endpoint"]
         url = endpoint["url"].rstrip("/") + ROUTE_STATUS_PATH
+        try:
+            bearer = resolve_endpoint_auth_token(
+                endpoint["auth_token"], auth_method=endpoint.get("auth_method")
+            )
+        except (InferencePluginCredentialError, InferencePluginKeyNotConfigured):
+            raise BackendRoutingControlUnavailable() from None
+        if not bearer:
+            raise BackendRoutingControlUnavailable()
         headers = {
-            "Authorization": f"Bearer {endpoint['auth_token']}",
+            "Authorization": f"Bearer {bearer}",
             "Accept": "application/json",
             "Accept-Encoding": "identity",
         }
@@ -279,8 +292,16 @@ class BackendRoutingControl:
     async def _post(
         self, context: Mapping[str, Any], *, action: str
     ) -> BackendRouteControlReply:
-        raw_body, auth_token = _control_command(context, action=action)
+        raw_body, raw_auth_token = _control_command(context, action=action)
         endpoint = context["endpoint"]
+        try:
+            auth_token = resolve_endpoint_auth_token(
+                raw_auth_token, auth_method=endpoint.get("auth_method")
+            )
+        except (InferencePluginCredentialError, InferencePluginKeyNotConfigured):
+            raise BackendRoutingControlUnavailable() from None
+        if not auth_token:
+            raise BackendRoutingControlUnavailable()
         url = endpoint["url"].rstrip("/") + ROUTE_CONTROL_PATH
         headers = {
             "Authorization": f"Bearer {auth_token}",
