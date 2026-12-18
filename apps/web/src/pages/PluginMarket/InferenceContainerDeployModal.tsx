@@ -36,7 +36,20 @@ interface InferenceDeployDraft {
   gpuChoice?: string;
   prepareAssets?: boolean;
   runQualify?: boolean;
-  sourceTier?: ExternalPluginSourceTier;
+}
+
+function parseHeartbeatMs(lastSeenAt?: string | null): number {
+  if (!lastSeenAt) return Number.NEGATIVE_INFINITY;
+  const parsed = Date.parse(lastSeenAt);
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+}
+
+function extractPinnedDigest(imageRef?: string | null): string | null {
+  if (!imageRef) return null;
+  const trimmed = imageRef.trim();
+  const atIdx = trimmed.indexOf("@sha256:");
+  if (atIdx <= 0) return null;
+  return trimmed.slice(atIdx + 1).toLowerCase();
 }
 
 function draftStorageKey(catalogId?: string): string {
@@ -146,7 +159,6 @@ export function InferenceContainerDeployModal({
   const [gpuChoice, setGpuChoice] = useState("cpu");
   const [prepareAssets, setPrepareAssets] = useState(true);
   const [runQualify, setRunQualify] = useState(false);
-  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
   const [resolvingImage, setResolvingImage] = useState(false);
   const [resolvedMeta, setResolvedMeta] = useState<ResolvePluginImageOut | null>(null);
   const [rewriteNotice, setRewriteNotice] = useState<string | null>(null);
@@ -173,7 +185,23 @@ export function InferenceContainerDeployModal({
   const [sshFingerprint, setSshFingerprint] = useState<SshFingerprintProbeOut | null>(null);
   const [sshFingerprintConfirmed, setSshFingerprintConfirmed] = useState(false);
 
-  const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
+  const nodes = useMemo(() => {
+    const raw = resolveDeployerNodes(deployerStatus);
+    return [...raw].sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      const aReady = a.online && a.available && !a.requires_inspection;
+      const bReady = b.online && b.available && !b.requires_inspection;
+      if (aReady !== bReady) return aReady ? -1 : 1;
+      const freshnessDiff = parseHeartbeatMs(b.last_seen_at) - parseHeartbeatMs(a.last_seen_at);
+      if (freshnessDiff !== 0) return freshnessDiff;
+      return a.deployment.localeCompare(b.deployment);
+    });
+  }, [deployerStatus]);
+
+  useEffect(() => {
+    if (!open) return;
+    onRefreshStatus();
+  }, [open, onRefreshStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -193,7 +221,6 @@ export function InferenceContainerDeployModal({
       setShowAdvanced(true);
       setName(prefill.name ?? "");
       setImage(prefill.image ?? "");
-      setSourceTier(prefill.sourceTier ?? "third_party");
       setCpus(prefill.cpus ? String(prefill.cpus) : "2");
       setHostPort(prefill.hostPort ? String(prefill.hostPort) : "");
       const retryGpu = prefill.gpuResourceId ?? "cpu";
@@ -211,7 +238,6 @@ export function InferenceContainerDeployModal({
     const initialImage = prefill?.image || savedDraft?.image || "";
     setName(savedDraft?.name || prefill?.name || prefill?.catalogId || "");
     setImage(initialImage);
-    setSourceTier(savedDraft?.sourceTier ?? prefill?.sourceTier ?? "third_party");
     setCpus(savedDraft?.cpus || "2");
     setHostPort(savedDraft?.hostPort || "");
     const initialGpu = savedDraft?.gpuChoice || "cpu";
@@ -229,16 +255,24 @@ export function InferenceContainerDeployModal({
   }, [open, prefill]);
 
   const selectedNode = useMemo(() => {
+    const hasOnlineNode = nodes.some((n) => n.online);
     if (selectedDeployment) {
       const match = nodes.find((n) => n.deployment === selectedDeployment);
-      if (match) return match;
+      if (match && (match.online || !hasOnlineNode)) return match;
     }
     if (prefill?.deployment) {
       const prefillMatch = nodes.find((n) => n.deployment === prefill.deployment);
-      if (prefillMatch) return prefillMatch;
+      if (prefillMatch && (prefillMatch.online || prefill.isRetry || !hasOnlineNode)) {
+        return prefillMatch;
+      }
     }
-    return nodes.find((n) => n.available) ?? nodes[0] ?? null;
-  }, [nodes, selectedDeployment, prefill?.deployment]);
+    return (
+      nodes.find((n) => n.online && n.available && !n.requires_inspection) ??
+      nodes.find((n) => n.online) ??
+      nodes[0] ??
+      null
+    );
+  }, [nodes, selectedDeployment, prefill?.deployment, prefill?.isRetry]);
 
   const supportsContainer = selectedNode?.docker_available !== false;
   const supportsUv = Boolean(
@@ -293,6 +327,63 @@ export function InferenceContainerDeployModal({
     () => catalogImageOptions.find((item) => item.image === image.trim()) ?? null,
     [catalogImageOptions, image],
   );
+
+  const effectiveSourceTier = useMemo<ExternalPluginSourceTier>(() => {
+    const catalogId = prefill?.catalogId?.trim();
+    if (prefill?.sourceTier !== "official" || !catalogId || prefill.isRetry) {
+      if (
+        prefill?.isRetry &&
+        prefill.sourceTier === "official" &&
+        catalogId &&
+        prefill.image &&
+        image.trim() === prefill.image.trim()
+      ) {
+        return "official";
+      }
+      return "third_party";
+    }
+    const activeRuntimeMode = installLocation === "ssh" ? sshRuntimeMode : installRuntimeMode;
+    if (activeRuntimeMode === "uv_venv") {
+      return "official";
+    }
+    const currentImage = image.trim();
+    const prefillImage = prefill.image?.trim() ?? "";
+    if (prefillImage) {
+      if (!currentImage) return "official";
+      const rewrittenPrefill = selectedNode
+        ? rewriteLoopbackRegistryForNode(prefillImage, selectedNode.allowed_image_hosts)
+        : prefillImage;
+      if (currentImage === prefillImage || currentImage === rewrittenPrefill) {
+        return "official";
+      }
+      const prefillDigest = extractPinnedDigest(prefillImage);
+      const currentDigest = extractPinnedDigest(currentImage);
+      if (prefillDigest && currentDigest && prefillDigest === currentDigest) {
+        return "official";
+      }
+      return "third_party";
+    }
+    if (!currentImage) return "official";
+    if (matchedCatalogImage) {
+      const lowerCat = catalogId.toLowerCase();
+      const matchedId = (matchedCatalogImage.plugin_id ?? "").toLowerCase();
+      if (matchedId && (matchedId === lowerCat || matchedId.endsWith(`.${lowerCat}`))) {
+        return "official";
+      }
+    }
+    return "third_party";
+  }, [
+    prefill?.catalogId,
+    prefill?.sourceTier,
+    prefill?.image,
+    prefill?.isRetry,
+    installLocation,
+    sshRuntimeMode,
+    installRuntimeMode,
+    image,
+    selectedNode,
+    matchedCatalogImage,
+  ]);
 
   const requiredDevice = useMemo(() => {
     const raw = resolvedMeta?.device ?? matchedCatalogImage?.device ?? null;
@@ -386,7 +477,6 @@ export function InferenceContainerDeployModal({
       gpuChoice,
       prepareAssets,
       runQualify,
-      sourceTier,
     });
   }, [
     open,
@@ -401,7 +491,6 @@ export function InferenceContainerDeployModal({
     gpuChoice,
     prepareAssets,
     runQualify,
-    sourceTier,
   ]);
 
   const selectedGpuSlot = useMemo(() => {
@@ -512,9 +601,9 @@ export function InferenceContainerDeployModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
-    if (!selectedNode?.available) {
+    if (!selectedNode?.online || !selectedNode.available || selectedNode.requires_inspection) {
       setErrorMsg(
-        selectedNode?.reason ?? "所选部署节点当前不可用，请切换在线节点或刷新状态后重试。",
+        selectedNode?.reason ?? "所选部署节点当前离线、心跳已过期或待核查，请刷新在线节点后重试。",
       );
       return;
     }
@@ -567,7 +656,7 @@ export function InferenceContainerDeployModal({
         }
         finalSshImage = candidate;
       } else {
-        if (sourceTier !== "official") {
+        if (effectiveSourceTier !== "official") {
           setErrorMsg("远程独立 uv 环境仅允许部署受信任的官方插件包。");
           return;
         }
@@ -600,7 +689,7 @@ export function InferenceContainerDeployModal({
             package_path: finalSshPkg,
             host_port: parsedTargetPort,
             gpu_uuid: sshGpuUuid.trim() || null,
-            source_tier: sshRuntimeMode === "uv_venv" ? "official" : sourceTier,
+            source_tier: effectiveSourceTier,
           },
         });
         setSshPassword("");
@@ -626,7 +715,7 @@ export function InferenceContainerDeployModal({
         );
         return;
       }
-      if (sourceTier !== "official") {
+      if (effectiveSourceTier !== "official") {
         setErrorMsg("独立 uv 环境仅隔离依赖而不隔离不可信代码，仅支持受信任官方插件包。");
         return;
       }
@@ -717,7 +806,7 @@ export function InferenceContainerDeployModal({
           physical_gpu_uuid: selectedGpuSlot?.physical_gpu_uuid ?? null,
           prepare_assets: prepareAssets,
           run_qualify: Boolean(selectedGpuSlot && runQualify),
-          source_tier: sourceTier,
+          source_tier: effectiveSourceTier,
         },
       });
       setActiveJobId(created.id);
@@ -733,6 +822,14 @@ export function InferenceContainerDeployModal({
   };
 
   const handleRetryFailedJob = (job: PluginDeployJobOut) => {
+    const jobNode = nodes.find((n) => n.deployment === job.deployment);
+    if (job.requires_inspection || jobNode?.requires_inspection) {
+      onRefreshStatus();
+      setErrorMsg(
+        "该中断任务存在待核查的宿主机容器状态，请等待 Runner 自动对账或核实容器状态解除锁定后再重试。",
+      );
+      return;
+    }
     const summary = job.request_summary;
     if (summary) {
       if (typeof summary.name === "string") setName(summary.name);
@@ -743,9 +840,6 @@ export function InferenceContainerDeployModal({
       setGpuChoice(gpuId);
       if (typeof summary.prepare_assets === "boolean") setPrepareAssets(summary.prepare_assets);
       if (typeof summary.run_qualify === "boolean") setRunQualify(summary.run_qualify);
-      if (summary.source_tier === "official" || summary.source_tier === "third_party") {
-        setSourceTier(summary.source_tier);
-      }
     }
     setSelectedDeployment(job.deployment);
     setActiveJobId(null);
@@ -802,17 +896,27 @@ export function InferenceContainerDeployModal({
         />
 
         {activeJobId ? (
-          <DeployJobProgressPanel
-            open={open}
-            jobId={activeJobId}
-            onClose={() => {
-              saveActiveJobId(prefill?.catalogId, null);
-              handleCloseModal();
-            }}
-            onJobCompleted={handleJobCompletedAndClear}
-            onOpenInstallationDetail={onOpenInstallationDetail}
-            onRetryJob={handleRetryFailedJob}
-          />
+          <div className="flex flex-col gap-3">
+            {errorMsg && (
+              <div
+                role="alert"
+                className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                {errorMsg}
+              </div>
+            )}
+            <DeployJobProgressPanel
+              open={open}
+              jobId={activeJobId}
+              onClose={() => {
+                saveActiveJobId(prefill?.catalogId, null);
+                handleCloseModal();
+              }}
+              onJobCompleted={handleJobCompletedAndClear}
+              onOpenInstallationDetail={onOpenInstallationDetail}
+              onRetryJob={handleRetryFailedJob}
+            />
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <div className="flex flex-col gap-1">
@@ -1167,7 +1271,7 @@ export function InferenceContainerDeployModal({
                 <span>
                   来源：
                   <span className="text-foreground">
-                    {sourceTier === "official" ? "官方认证" : "第三方 / 自建"}
+                    {effectiveSourceTier === "official" ? "官方认证（目录校验）" : "第三方 / 自建"}
                   </span>
                 </span>
               </div>
@@ -1357,17 +1461,12 @@ export function InferenceContainerDeployModal({
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-foreground">来源层级</span>
-                    <Select
-                      label="来源层级"
-                      className="w-full"
-                      value={sourceTier}
-                      onValueChange={(next) => setSourceTier(next as ExternalPluginSourceTier)}
-                      items={[
-                        { value: "official", label: "官方认证" },
-                        { value: "third_party", label: "第三方 / 自建" },
-                      ]}
-                    />
+                    <span className="text-xs font-medium text-foreground">来源信任层级</span>
+                    <div className="flex h-(--sc-ctrl-h-md) items-center text-xs text-foreground">
+                      {effectiveSourceTier === "official"
+                        ? "官方认证（目录制品校验）"
+                        : "第三方 / 自建（需审批资产）"}
+                    </div>
                   </div>
                 </div>
 
@@ -1413,7 +1512,9 @@ export function InferenceContainerDeployModal({
                 disabled={
                   submitting ||
                   resolvingImage ||
-                  !selectedNode?.available ||
+                  !selectedNode?.online ||
+                  !selectedNode.available ||
+                  selectedNode.requires_inspection ||
                   (installLocation === "local" &&
                     installRuntimeMode === "container" &&
                     Boolean(cudaGpuMissingReason)) ||

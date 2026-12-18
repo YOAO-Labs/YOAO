@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+import grp
 import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import secrets
 import stat
 import tempfile
 from typing import Literal, Mapping
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_UNIX_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
+_DOCKER_NETWORK_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 
 Mode = Literal["compose", "bare-metal"]
 SecurityProfile = Literal["strict", "lan"]
@@ -646,6 +652,142 @@ def check_secret_file_permissions(path: Path) -> str | None:
     return None
 
 
+def resolve_non_root_runner_identity(
+    *,
+    runner_user: str | None = None,
+    runner_group: str | None = None,
+    docker_group: str = "docker",
+) -> dict[str, str]:
+    user = (runner_user or "").strip()
+    if not user:
+        if os.geteuid() != 0:
+            try:
+                user = pwd.getpwuid(os.geteuid()).pw_name
+            except KeyError:
+                user = "yoao"
+        else:
+            sudo_user = os.environ.get("SUDO_USER", "").strip()
+            user = sudo_user if sudo_user and sudo_user != "root" else "yoao"
+    if user == "root" or not _UNIX_NAME_RE.fullmatch(user):
+        raise CredentialInitError(
+            f"Plugin deployer runner must use a valid non-root host user, got {user!r}."
+        )
+    try:
+        pw_entry = pwd.getpwnam(user)
+    except KeyError:
+        pw_entry = None
+    if pw_entry is not None and pw_entry.pw_uid == 0:
+        raise CredentialInitError(
+            f"Plugin deployer runner user {user!r} has UID 0; use an authorized non-root account."
+        )
+    group = (runner_group or "").strip()
+    if not group:
+        if pw_entry is not None:
+            try:
+                group = grp.getgrgid(pw_entry.pw_gid).gr_name
+            except KeyError:
+                group = user
+        else:
+            group = user
+    if group == "root" or not _UNIX_NAME_RE.fullmatch(group):
+        raise CredentialInitError(
+            f"Plugin deployer runner must use a valid non-root group, got {group!r}."
+        )
+    cleaned_docker_group = docker_group.strip() or "docker"
+    if not _UNIX_NAME_RE.fullmatch(cleaned_docker_group):
+        raise CredentialInitError(
+            f"Invalid Docker supplementary group name: {docker_group!r}."
+        )
+    return {
+        "runner_user": user,
+        "runner_group": group,
+        "docker_group": cleaned_docker_group,
+    }
+
+
+def _default_plugin_deployer_api_url(mode: Mode, env_map: Mapping[str, str]) -> str:
+    existing = env_map.get("PLUGIN_DEPLOYER_API_URL", "").strip()
+    if existing:
+        return existing
+    if mode == "compose":
+        if env_map.get("LAN_BIND_IP", "").strip():
+            return "http://127.0.0.1:18080"
+        proxy_host = env_map.get("PROXY_BIND_HOST", "").strip() or "127.0.0.1"
+        if proxy_host in {"0.0.0.0", "::"}:
+            proxy_host = "127.0.0.1"
+        return f"http://{proxy_host}:8080"
+    return "http://127.0.0.1:8000"
+
+
+def render_plugin_deployer_systemd_units(
+    *,
+    repo_root: Path = REPO_ROOT,
+    env_file: Path,
+    runtime_dir: Path,
+    python_bin: str | None = None,
+    runner_user: str | None = None,
+    runner_group: str | None = None,
+    docker_group: str = "docker",
+    write_files: bool = True,
+) -> dict[str, object]:
+    identity = resolve_non_root_runner_identity(
+        runner_user=runner_user,
+        runner_group=runner_group,
+        docker_group=docker_group,
+    )
+    resolved_repo = repo_root.expanduser().resolve()
+    resolved_env = env_file.expanduser().resolve()
+    py = python_bin or str(resolved_repo / "apps" / "api" / ".venv" / "bin" / "python")
+    template_path = (
+        resolved_repo / "infra" / "systemd" / "yoao-plugin-deployer.service.in"
+    )
+    raw_template = template_path.read_text(encoding="utf-8")
+    replacements = {
+        "@REPO_ROOT@": str(resolved_repo),
+        "@ENV_FILE@": str(resolved_env),
+        "@PYTHON_BIN@": py,
+        "@RUNNER_USER@": identity["runner_user"],
+        "@RUNNER_GROUP@": identity["runner_group"],
+        "@DOCKER_GROUP@": identity["docker_group"],
+    }
+    system_unit = raw_template
+    for token, val in replacements.items():
+        system_unit = system_unit.replace(token, val)
+
+    user_lines: list[str] = []
+    for line in system_unit.splitlines():
+        if line.startswith(("User=", "Group=", "SupplementaryGroups=")):
+            continue
+        if line.startswith("WantedBy="):
+            user_lines.append("WantedBy=default.target")
+            continue
+        user_lines.append(line)
+    user_unit = "\n".join(user_lines) + "\n"
+
+    systemd_dir = runtime_dir.expanduser().resolve() / "systemd"
+    system_unit_path = systemd_dir / "yoao-plugin-deployer.service"
+    user_unit_path = systemd_dir / "user" / "yoao-plugin-deployer.service"
+    if write_files:
+        _atomic_write_bytes(system_unit_path, system_unit.encode("utf-8"), mode=0o644)
+        _atomic_write_bytes(user_unit_path, user_unit.encode("utf-8"), mode=0o644)
+
+    runner_script = str(resolved_repo / "scripts" / "ops" / "plugin-deployer-runner.py")
+    return {
+        **identity,
+        "python_bin": py,
+        "system_unit_path": str(system_unit_path),
+        "user_unit_path": str(user_unit_path),
+        "preflight_argv": [
+            py,
+            runner_script,
+            "--transport",
+            "http",
+            "--preflight-only",
+        ],
+        "exec_argv": [py, runner_script, "--transport", "http"],
+    }
+
+
 def generate_fernet_key() -> str:
     return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
 
@@ -978,6 +1120,40 @@ def check_credentials(
         if acc.capability in caps
     ]
 
+    deployer_net = env_map.get("PLUGIN_DEPLOYER_DOCKER_NETWORK", "yoao-plugins").strip()
+    if deployer_net == "host" or not _DOCKER_NETWORK_RE.fullmatch(deployer_net):
+        errors.append(
+            f"PLUGIN_DEPLOYER_DOCKER_NETWORK ({deployer_net!r}) must be an explicit non-host Docker network."
+        )
+    raw_state_root = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
+    if raw_state_root:
+        state_root_path = Path(raw_state_root)
+        if state_root_path.exists():
+            errors.extend(ensure_private_dir(state_root_path, create=False))
+
+    host_runner_summary = {
+        "deployment_name": env_map.get(
+            "PLUGIN_DEPLOYER_DEPLOYMENT_NAME", "local"
+        ).strip()
+        or "local",
+        "api_url": _default_plugin_deployer_api_url(mode, env_map),
+        "endpoint_host": env_map.get(
+            "PLUGIN_DEPLOYER_ENDPOINT_HOST",
+            "host.docker.internal" if mode == "compose" else "127.0.0.1",
+        ).strip(),
+        "docker_network": deployer_net,
+        "allowed_ports": env_map.get(
+            "PLUGIN_DEPLOYER_ALLOWED_PORTS", "18100-18120"
+        ).strip(),
+        "state_root": raw_state_root
+        or str((secrets_dir.parent / "plugin-deployer-state").resolve()),
+        "token_configured": any(
+            item["spec_id"] == "plugin_deployer_runner_token"
+            and item["status"] == "configured"
+            for item in generated_items
+        ),
+    }
+
     return {
         "ok": len(errors) == 0,
         "mode": mode,
@@ -987,6 +1163,7 @@ def check_credentials(
         "external_dependencies": ext_deps,
         "restricted_db_accounts": db_accounts,
         "generated_items": generated_items,
+        "host_runner": host_runner_summary,
         "errors": errors,
         "warnings": warnings,
         "recovery_hints": recovery_hints,
@@ -1002,6 +1179,10 @@ def initialize_credentials(
     capabilities: tuple[str, ...] = ("core", "format", "notifications", "connectors"),
     existing_data: bool = False,
     dry_run: bool = False,
+    runner_user: str | None = None,
+    runner_group: str | None = None,
+    docker_group: str = "docker",
+    repo_root: Path = REPO_ROOT,
 ) -> dict[str, object]:
     secrets_dir = secrets_dir.expanduser().resolve()
     caps = resolve_capabilities(capabilities)
@@ -1146,6 +1327,47 @@ def initialize_credentials(
                 updates[spec.active_kid_var] = kid
             created.append(spec.spec_id)
 
+    host_runner_units: dict[str, object] | None = None
+    if "core" in caps:
+        configured_state_root = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
+        state_root_path = (
+            Path(configured_state_root).expanduser().resolve()
+            if configured_state_root
+            else (secrets_dir.parent / "plugin-deployer-state").resolve()
+        )
+        state_issues = ensure_private_dir(state_root_path, create=not dry_run)
+        if state_issues and not dry_run:
+            raise CredentialInitError("\n".join(state_issues))
+        runner_defaults = {
+            "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": "local",
+            "PLUGIN_DEPLOYER_API_URL": _default_plugin_deployer_api_url(mode, env_map),
+            "PLUGIN_DEPLOYER_ENDPOINT_HOST": (
+                "host.docker.internal" if mode == "compose" else "127.0.0.1"
+            ),
+            "PLUGIN_DEPLOYER_DOCKER_NETWORK": "yoao-plugins",
+            "PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS": "ghcr.io,docker.io",
+            "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18100-18120",
+            "PLUGIN_DEPLOYER_STATE_ROOT": str(state_root_path),
+        }
+        for key, default_val in runner_defaults.items():
+            if not env_map.get(key, "").strip() and key not in updates:
+                updates[key] = default_val
+        gpu_pub_path = secrets_dir / "gpu_lifecycle_verify_public_keys.json"
+        if (
+            gpu_pub_path.is_file()
+            and not env_map.get("GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE", "").strip()
+        ):
+            updates["GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"] = str(gpu_pub_path)
+        host_runner_units = render_plugin_deployer_systemd_units(
+            repo_root=repo_root,
+            env_file=env_file,
+            runtime_dir=secrets_dir.parent,
+            runner_user=runner_user,
+            runner_group=runner_group,
+            docker_group=docker_group,
+            write_files=not dry_run,
+        )
+
     if updates and not dry_run:
         write_env_file_atomic(env_file, updates)
 
@@ -1156,6 +1378,8 @@ def initialize_credentials(
         capabilities=caps,
         existing_data=existing_data,
     )
+    if host_runner_units is not None and isinstance(report.get("host_runner"), dict):
+        report["host_runner"] = {**report["host_runner"], **host_runner_units}
     return {
         **report,
         "dry_run": dry_run,

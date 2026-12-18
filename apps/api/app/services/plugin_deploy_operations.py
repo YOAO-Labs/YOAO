@@ -1698,6 +1698,71 @@ class PluginDeployJobStore:
             if not job.get("submitted"):
                 (self.directory / f"{job['id']}.json").unlink(missing_ok=True)
 
+    def pending_inspection_jobs(self, *, deployment: str) -> list[dict[str, Any]]:
+        if not _DEPLOYMENT_NAME_RE.fullmatch(deployment):
+            raise DeployerValidationError("无效的部署节点标识")
+        with self.lock():
+            matched = [
+                j
+                for j in self.jobs()
+                if j["deployment"] == deployment and j.get("requires_inspection")
+            ]
+        matched.sort(key=lambda item: item["created_at"])
+        return matched
+
+    def reconcile_job(
+        self,
+        *,
+        job_id: str,
+        deployment: str,
+        runner_id: str,
+        message: str,
+        verified_clean: bool,
+        result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if not _DEPLOYMENT_NAME_RE.fullmatch(deployment):
+            raise DeployerValidationError("无效的部署节点标识")
+        normalized = str(uuid.UUID(job_id))
+        with self.lock():
+            hb = self.heartbeat(deployment)
+            if hb is None or hb["runner_id"] != runner_id:
+                raise DeployerTargetChanged()
+            job = self.read(f"{normalized}.json")
+            self.validate_job(job, normalized)
+            if job["deployment"] != deployment:
+                raise DeployerTargetChanged()
+            now_iso = utc_now_iso()
+            job["requires_inspection"] = not verified_clean
+            job["updated_at"] = now_iso
+            kind: Literal["info", "success", "error"] = (
+                "info" if verified_clean else "error"
+            )
+            job["events"] = [
+                *job["events"][-(MAX_JOB_EVENTS - 1) :],
+                {
+                    "at": now_iso,
+                    "phase": job["phase"],
+                    "message": message,
+                    "kind": kind,
+                },
+            ]
+            self._append_logs_to_job(
+                job,
+                [
+                    {
+                        "at": now_iso,
+                        "phase": job["phase"],
+                        "stream": "system" if verified_clean else "stderr",
+                        "line": message,
+                    }
+                ],
+                job["phase"],
+            )
+            if result is not None:
+                job["result"] = result
+            self.write(f"{normalized}.json", job)
+            return job
+
     def acknowledge(self, job_id: str) -> dict[str, Any]:
         with self.lock():
             normalized = str(uuid.UUID(job_id))

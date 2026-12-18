@@ -591,6 +591,70 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         deployer_cmd = next(item for item in plan if item.name == "plugin-deployer")
         self.assertIn("plugin-deployer-runner.py", " ".join(deployer_cmd.argv))
 
+    def test_p2a_init_renders_non_root_runner_units_and_compose_vs_bare_metal_defaults(
+        self,
+    ) -> None:
+        compose_env = self.root / "compose.env"
+        compose_secrets = self.root / "compose_secrets"
+        res_compose = initialize_credentials(
+            env_file=compose_env,
+            secrets_dir=compose_secrets,
+            mode="compose",
+            capabilities=("core", "gpu"),
+        )
+        self.assertTrue(res_compose["ok"], res_compose["errors"])
+        c_map = parse_env_file(compose_env)
+        self.assertEqual(c_map["PLUGIN_DEPLOYER_ENDPOINT_HOST"], "host.docker.internal")
+        self.assertEqual(c_map["PLUGIN_DEPLOYER_DOCKER_NETWORK"], "yoao-plugins")
+        self.assertEqual(c_map["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:8080")
+        c_state = Path(c_map["PLUGIN_DEPLOYER_STATE_ROOT"])
+
+        lan_env = self.root / "lan_compose.env"
+        lan_secrets = self.root / "lan_compose_secrets"
+        lan_env.write_text("LAN_BIND_IP=192.168.10.25\n", encoding="utf-8")
+        res_lan = initialize_credentials(
+            env_file=lan_env,
+            secrets_dir=lan_secrets,
+            mode="compose",
+            capabilities=("core",),
+        )
+        self.assertTrue(res_lan["ok"], res_lan["errors"])
+        self.assertEqual(
+            parse_env_file(lan_env)["PLUGIN_DEPLOYER_API_URL"],
+            "http://127.0.0.1:18080",
+        )
+        self.assertTrue(c_state.is_dir())
+        self.assertEqual(stat.S_IMODE(c_state.stat().st_mode), 0o700)
+        self.assertTrue(Path(c_map["GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"]).is_file())
+
+        sys_unit = Path(res_compose["host_runner"]["system_unit_path"])
+        usr_unit = Path(res_compose["host_runner"]["user_unit_path"])
+        self.assertTrue(sys_unit.is_file())
+        self.assertTrue(usr_unit.is_file())
+        sys_text = sys_unit.read_text(encoding="utf-8")
+        self.assertNotIn("User=root", sys_text)
+        self.assertIn("--preflight-only", sys_text)
+        self.assertNotIn("@RUNNER_USER@", sys_text)
+
+        chk = check_credentials(
+            env_file=compose_env,
+            secrets_dir=compose_secrets,
+            mode="compose",
+            capabilities=("core", "gpu"),
+        )
+        self.assertTrue(chk["ok"], chk["errors"])
+        self.assertTrue(chk["host_runner"]["token_configured"])
+        self.assertEqual(Path(chk["host_runner"]["state_root"]), c_state.resolve())
+
+        with self.assertRaises(CredentialInitError):
+            initialize_credentials(
+                env_file=self.root / "root_bad.env",
+                secrets_dir=self.root / "root_bad_secrets",
+                mode="bare-metal",
+                capabilities=("core",),
+                runner_user="root",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

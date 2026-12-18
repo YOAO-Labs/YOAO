@@ -17,6 +17,7 @@ from yoao_credentials import (  # noqa: E402
     check_credentials,
     grants_plan,
     initialize_credentials,
+    parse_env_file,
     restore_credentials,
     rotate_credential,
 )
@@ -49,6 +50,16 @@ def build_parser() -> argparse.ArgumentParser:
     init_p.add_argument("--profile", choices=("strict", "lan"), default="lan")
     init_p.add_argument("--existing-data", action="store_true")
     init_p.add_argument("--dry-run", action="store_true")
+    init_p.add_argument(
+        "--runner-user",
+        default=None,
+        help="Authorized non-root host user for yoao-plugin-deployer.service",
+    )
+    init_p.add_argument(
+        "--enable-runner-service",
+        action="store_true",
+        help="Verify preflight and install/enable user systemd service for host plugin deployer runner",
+    )
 
     check_p = sub.add_parser(
         "check", help="Read-only credential, permission, and consumer verification"
@@ -263,7 +274,50 @@ def main(argv: list[str] | None = None) -> int:
                 capabilities=_parse_capabilities(args.capabilities),
                 existing_data=args.existing_data,
                 dry_run=args.dry_run,
+                runner_user=args.runner_user,
             )
+            if args.enable_runner_service and not args.dry_run and result["ok"]:
+                import shutil
+                import subprocess
+                from yoao_host import verify_plugin_deployer_preflight
+
+                env_map = parse_env_file(args.env_file)
+                preflight = verify_plugin_deployer_preflight(
+                    env_map=env_map,
+                    require_non_root=True,
+                    require_docker=True,
+                    ensure_network=True,
+                )
+                result["runner_preflight"] = preflight
+                if not preflight["ok"]:
+                    raise CredentialInitError(
+                        f"Host plugin deployer preflight failed: {preflight['failed_components']}"
+                    )
+                host_runner = result.get("host_runner")
+                if isinstance(host_runner, dict) and host_runner.get("user_unit_path"):
+                    user_systemd_dir = Path.home() / ".config" / "systemd" / "user"
+                    user_systemd_dir.mkdir(parents=True, exist_ok=True)
+                    dest_unit = user_systemd_dir / "yoao-plugin-deployer.service"
+                    shutil.copyfile(str(host_runner["user_unit_path"]), dest_unit)
+                    subprocess.run(
+                        ["systemctl", "--user", "daemon-reload"],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                    subprocess.run(
+                        [
+                            "systemctl",
+                            "--user",
+                            "enable",
+                            "--now",
+                            "yoao-plugin-deployer.service",
+                        ],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                    result["runner_service_enabled"] = str(dest_unit)
             exit_code = 0 if result["ok"] else 1
         elif args.command == "check":
             result = check_credentials(

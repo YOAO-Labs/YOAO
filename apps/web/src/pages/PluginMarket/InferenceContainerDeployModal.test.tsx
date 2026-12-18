@@ -330,4 +330,195 @@ describe("InferenceContainerDeployModal", () => {
       expect(val ?? "").not.toContain(secretPw);
     }
   });
+
+  it("selects the freshest online node over offline or stale nodes and refreshes status on open", async () => {
+    const onRefreshStatus = vi.fn();
+    const fakeJob: PluginDeployJobOut = {
+      id: "55555555-5555-5555-5555-555555555555",
+      action: "deploy_inference_container",
+      status: "queued",
+      phase: "queued",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "fresh-node",
+      endpoint_host: "172.26.1.20",
+      events: [],
+      logs: [],
+      requires_inspection: false,
+    };
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
+
+    renderModal({
+      onRefreshStatus,
+      deployerStatus: {
+        available: true,
+        deployment: "stale-offline",
+        runner_id: "runner-offline",
+        endpoint_host: "127.0.0.1",
+        allowed_image_hosts: ["ghcr.io"],
+        docker_network: "yoao-plugins",
+        allowed_ports: [18100],
+        available_gpus: [],
+        owned_installations: [],
+        requires_inspection: false,
+        jobs: [],
+        nodes: [
+          {
+            deployment: "stale-offline",
+            runner_id: "runner-offline",
+            endpoint_host: "127.0.0.1",
+            hostname: "offline-box",
+            transport: "http",
+            online: false,
+            available: false,
+            allowed_image_hosts: ["ghcr.io"],
+            docker_network: "yoao-plugins",
+            allowed_ports: [18100],
+            occupied_ports: [],
+            free_ports: [18100],
+            available_gpus: [],
+            owned_installations: [],
+            catalog_images: [],
+            requires_inspection: false,
+            last_seen_at: "2026-12-18T10:00:00Z",
+          },
+          {
+            deployment: "older-online",
+            runner_id: "runner-older",
+            endpoint_host: "172.26.1.19",
+            hostname: "older-box",
+            transport: "http",
+            online: true,
+            available: true,
+            allowed_image_hosts: ["ghcr.io"],
+            docker_network: "yoao-plugins",
+            allowed_ports: [18102],
+            occupied_ports: [],
+            free_ports: [18102],
+            available_gpus: [],
+            owned_installations: [],
+            catalog_images: [],
+            requires_inspection: false,
+            last_seen_at: "2026-12-18T10:01:00Z",
+          },
+          {
+            deployment: "fresh-node",
+            runner_id: "runner-fresh",
+            endpoint_host: "172.26.1.20",
+            hostname: "fresh-box",
+            transport: "http",
+            online: true,
+            available: true,
+            allowed_image_hosts: ["ghcr.io"],
+            docker_network: "yoao-plugins",
+            allowed_ports: [18109],
+            occupied_ports: [],
+            free_ports: [18109],
+            available_gpus: [],
+            owned_installations: [],
+            catalog_images: [],
+            requires_inspection: false,
+            last_seen_at: "2026-12-18T10:05:00Z",
+          },
+        ],
+      },
+    });
+
+    expect(onRefreshStatus).toHaveBeenCalled();
+    expect(screen.getByText("18109")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expected_deployment: "fresh-node",
+          expected_runner_id: "runner-fresh",
+        }),
+      );
+    });
+  });
+
+  it("omits editable source tier selector and downgrades official prefill when image is modified", async () => {
+    const fakeJob: PluginDeployJobOut = {
+      id: "66666666-6666-6666-6666-666666666666",
+      action: "deploy_inference_container",
+      status: "queued",
+      phase: "queued",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "local",
+      endpoint_host: "127.0.0.1",
+      events: [],
+      logs: [],
+      requires_inspection: false,
+    };
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
+
+    renderModal();
+
+    fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
+    expect(screen.queryByRole("combobox", { name: "来源层级" })).toBeNull();
+    expect(screen.getByText("官方认证（目录制品校验）")).toBeTruthy();
+
+    const customImage = `ghcr.io/custom-org/unverified-ocr@sha256:${"c".repeat(64)}`;
+    fireEvent.change(screen.getByLabelText(/容器镜像/), {
+      target: { value: customImage },
+    });
+    expect(screen.getByText("第三方 / 自建（需审批资产）")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deploy_inference: expect.objectContaining({
+            image: customImage,
+            source_tier: "third_party",
+          }),
+        }),
+      );
+    });
+  });
+
+  it("blocks retrying an interrupted job while requires_inspection remains true", async () => {
+    const lockedJobId = "77777777-7777-7777-7777-777777777777";
+    window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", lockedJobId);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
+      id: lockedJobId,
+      action: "deploy_inference_container",
+      status: "interrupted",
+      phase: "activating",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "local",
+      endpoint_host: "127.0.0.1",
+      request_summary: {
+        name: "rapidocr-local",
+        image: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"a".repeat(64)}`,
+        host_port: 18101,
+        cpus: 2,
+      },
+      events: [
+        {
+          at: new Date().toISOString(),
+          phase: "activating",
+          message: "Runner 重启中断",
+          kind: "error",
+        },
+      ],
+      logs: [],
+      requires_inspection: true,
+    });
+
+    renderModal();
+
+    const retryBtn = await screen.findByRole("button", { name: /修改参数并重试/ });
+    fireEvent.click(retryBtn);
+
+    expect(await screen.findByText(/该中断任务存在待核查的宿主机容器状态/)).toBeTruthy();
+    expect(window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr")).toBe(
+      lockedJobId,
+    );
+  });
 });

@@ -78,16 +78,22 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def extract_oci_registry_host(image_ref: str) -> str:
-    if not isinstance(image_ref, str) or not _OCI_DIGEST_RE.fullmatch(image_ref):
-        raise ValueError("容器镜像必须固定为 @sha256:<64位十六进制摘要> 格式")
-    name_part = image_ref.split("@", 1)[0]
+def extract_oci_registry_host_any(image_ref: str) -> str:
+    if not isinstance(image_ref, str) or not image_ref.strip():
+        raise ValueError("必须提供非空容器镜像引用")
+    name_part = image_ref.strip().split("@", 1)[0]
     first, sep, rest = name_part.partition("/")
     if not sep or not rest:
         return "docker.io"
     if "." in first or ":" in first or first == "localhost":
         return first.lower()
     return "docker.io"
+
+
+def extract_oci_registry_host(image_ref: str) -> str:
+    if not isinstance(image_ref, str) or not _OCI_DIGEST_RE.fullmatch(image_ref):
+        raise ValueError("容器镜像必须固定为 @sha256:<64位十六进制摘要> 格式")
+    return extract_oci_registry_host_any(image_ref)
 
 
 def validate_digest_pinned_image(
@@ -586,6 +592,25 @@ class JobTransport(Protocol):
         log_lines: Sequence[Mapping[str, Any]] = (),
     ) -> dict[str, Any]: ...
 
+    def list_pending_inspection_jobs(
+        self, *, deployment: str
+    ) -> list[dict[str, Any]]: ...
+
+    def reconcile_job(
+        self,
+        *,
+        job_id: str,
+        deployment: str,
+        runner_id: str,
+        message: str,
+        verified_clean: bool,
+        result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+    def check_retirement_eligibility(
+        self, *, installation_id: str
+    ) -> dict[str, Any]: ...
+
 
 class LocalFileJobTransport:
     """Adapter around PluginDeployJobStore for local file-queue deployments."""
@@ -645,6 +670,36 @@ class LocalFileJobTransport:
         job.update(updated)
         return job
 
+    def list_pending_inspection_jobs(self, *, deployment: str) -> list[dict[str, Any]]:
+        if not hasattr(self.store, "pending_inspection_jobs"):
+            return []
+        return [
+            dict(item)
+            for item in self.store.pending_inspection_jobs(deployment=deployment)
+        ]
+
+    def reconcile_job(
+        self,
+        *,
+        job_id: str,
+        deployment: str,
+        runner_id: str,
+        message: str,
+        verified_clean: bool,
+        result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self.store.reconcile_job(
+            job_id=job_id,
+            deployment=deployment,
+            runner_id=runner_id,
+            message=message,
+            verified_clean=verified_clean,
+            result=result,
+        )
+
+    def check_retirement_eligibility(self, *, installation_id: str) -> dict[str, Any]:
+        return {"eligible": True, "installation_id": str(installation_id)}
+
 
 class HttpApiJobTransport:
     """HTTP transport allowing runners on remote hosts (e.g. 172.26.1.17) to register & run jobs."""
@@ -674,6 +729,21 @@ class HttpApiJobTransport:
             headers={"Authorization": f"Bearer {self.api_token}"},
             timeout=self.timeout,
         )
+
+    def _get(
+        self, path: str, params: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        query = dict(params) if params is not None else None
+        if self._external_client is not None:
+            resp = self._external_client.get(path, params=query)
+        else:
+            with self._client() as client:
+                resp = client.get(path, params=query)
+        if resp.status_code >= 400:
+            raise DeployerRunnerError(
+                f"平台部署控制接口返回 HTTP {resp.status_code}: {resp.text[:300]}"
+            )
+        return dict(resp.json())
 
     def _post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
         if self._external_client is not None:
@@ -708,6 +778,9 @@ class HttpApiJobTransport:
             "docker_insecure_registries": list(
                 payload.get("docker_insecure_registries") or []
             ),
+            "docker_available": bool(payload.get("docker_available", True)),
+            "uv_available": bool(payload.get("uv_available", False)),
+            "execution_modes": list(payload.get("execution_modes") or ["container"]),
             "build_enabled": bool(payload.get("build_enabled", False)),
             "allowed_build_roots": list(payload.get("allowed_build_roots") or []),
             "allowed_git_hosts": list(payload.get("allowed_git_hosts") or []),
@@ -768,6 +841,42 @@ class HttpApiJobTransport:
         job.clear()
         job.update(updated)
         return job
+
+    def list_pending_inspection_jobs(self, *, deployment: str) -> list[dict[str, Any]]:
+        res = self._get(
+            "/api/v1/admin/plugin-deployments/runners/pending-inspection",
+            {"deployment": deployment},
+        )
+        raw_jobs = res.get("jobs") or []
+        return [dict(item) for item in raw_jobs if isinstance(item, Mapping)]
+
+    def reconcile_job(
+        self,
+        *,
+        job_id: str,
+        deployment: str,
+        runner_id: str,
+        message: str,
+        verified_clean: bool,
+        result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "deployment": deployment,
+            "runner_id": runner_id,
+            "message": message,
+            "verified_clean": bool(verified_clean),
+        }
+        if result is not None:
+            body["result"] = result
+        return self._post(
+            f"/api/v1/admin/plugin-deployments/runners/jobs/{job_id}/reconcile",
+            body,
+        )
+
+    def check_retirement_eligibility(self, *, installation_id: str) -> dict[str, Any]:
+        return self._get(
+            f"/api/v1/admin/plugin-deployments/runners/installations/{installation_id}/retirement-check"
+        )
 
 
 class _JobProgressReporter:
@@ -1039,6 +1148,13 @@ class PluginDeployerRunner:
         catalog_prober: Callable[[Sequence[str]], list[dict[str, Any]]] | None = None,
         image_builder: Callable[[dict[str, Any], _JobProgressReporter], dict[str, Any]]
         | None = None,
+        image_resolver: Callable[[str], str] | None = None,
+        endpoint_prober: Callable[
+            [int, str | None], tuple[Mapping[str, Any], Mapping[str, Any]]
+        ]
+        | None = None,
+        reconcile_inspector: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
+        retirement_checker: Callable[[str], None] | None = None,
     ) -> None:
         if not _DEPLOYMENT_RE.fullmatch(deployment):
             raise ValueError("Invalid deployment identifier")
@@ -1111,6 +1227,10 @@ class PluginDeployerRunner:
         self._registry_info_prober = registry_info_prober
         self._catalog_prober = catalog_prober
         self._image_builder = image_builder
+        self._image_resolver = image_resolver
+        self._endpoint_prober = endpoint_prober
+        self._reconcile_inspector = reconcile_inspector
+        self._retirement_checker = retirement_checker
         self._cached_insecure_registries: list[str] = []
         self._insecure_cache_at = 0.0
         self._cached_catalog_images: list[dict[str, Any]] = []
@@ -1333,8 +1453,341 @@ class PluginDeployerRunner:
             payload, recover=recover, acknowledge_jobs=acknowledge_jobs
         )
 
+    def resolve_image_reference(
+        self, raw_image: str, reporter: _JobProgressReporter | None = None
+    ) -> str:
+        cleaned = raw_image.strip()
+        if not cleaned:
+            raise DeployerRunnerError("必须提供容器镜像引用", rolled_back=True)
+        try:
+            host = extract_oci_registry_host_any(cleaned)
+        except ValueError as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
+        if host not in self.allowed_image_hosts:
+            raise DeployerRunnerError(
+                f"镜像仓库主机 {host!r} 不在部署节点允许的镜像源白名单中",
+                rolled_back=True,
+            )
+        if _OCI_DIGEST_RE.fullmatch(cleaned):
+            return validate_digest_pinned_image(cleaned, self.allowed_image_hosts)
+
+        last_seg = cleaned.rsplit("/", 1)[-1]
+        normalized_tag_ref = cleaned if ":" in last_seg else f"{cleaned}:latest"
+
+        if self._image_resolver is not None:
+            resolved_candidate = self._image_resolver(normalized_tag_ref).strip()
+            pinned = validate_digest_pinned_image(
+                resolved_candidate, self.allowed_image_hosts
+            )
+            if reporter is not None:
+                reporter.log(
+                    f"已将镜像标签 {normalized_tag_ref} 解析为不可变摘要：{pinned}",
+                    stream="system",
+                    phase="validating",
+                )
+            return pinned
+
+        for item in self._current_catalog_images():
+            repo_tag = str(item.get("repo_tag") or "").strip()
+            candidate_img = str(item.get("image") or "").strip()
+            if (
+                repo_tag
+                and repo_tag.lower() == normalized_tag_ref.lower()
+                and _OCI_DIGEST_RE.fullmatch(candidate_img)
+            ):
+                pinned = validate_digest_pinned_image(
+                    candidate_img, self.allowed_image_hosts
+                )
+                if reporter is not None:
+                    reporter.log(
+                        f"已从节点目录缓存将 {normalized_tag_ref} 锁定为摘要：{pinned}",
+                        stream="system",
+                        phase="validating",
+                    )
+                return pinned
+
+        if self._use_real_host_probes:
+            try:
+                import asyncio
+                from app.services.plugin_image_resolver import (
+                    resolve_oci_image_reference,
+                )
+
+                resolved_doc = asyncio.run(
+                    resolve_oci_image_reference(
+                        normalized_tag_ref,
+                        allowed_image_hosts=list(self.allowed_image_hosts),
+                        cached_images=self._current_catalog_images(),
+                    )
+                )
+                pinned = validate_digest_pinned_image(
+                    str(resolved_doc["resolved_image"]), self.allowed_image_hosts
+                )
+                if reporter is not None:
+                    reporter.log(
+                        f"已通过 OCI 仓库清单将 {normalized_tag_ref} 锁定为摘要：{pinned}",
+                        stream="system",
+                        phase="validating",
+                    )
+                return pinned
+            except Exception:
+                pass
+
+            for pull_first in (False, True):
+                if pull_first:
+                    self._call_image_puller(
+                        normalized_tag_ref, reporter
+                    ) if reporter else _default_image_puller(normalized_tag_ref)
+                insp = subprocess.run(
+                    [
+                        "docker",
+                        "--context",
+                        "default",
+                        "image",
+                        "inspect",
+                        "--format",
+                        "{{json .RepoDigests}}",
+                        normalized_tag_ref,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                if insp.returncode == 0 and insp.stdout.strip():
+                    try:
+                        digests = json.loads(insp.stdout)
+                    except ValueError:
+                        digests = []
+                    for item_digest in digests if isinstance(digests, list) else []:
+                        if isinstance(item_digest, str) and _OCI_DIGEST_RE.fullmatch(
+                            item_digest.strip()
+                        ):
+                            try:
+                                pinned = validate_digest_pinned_image(
+                                    item_digest.strip(), self.allowed_image_hosts
+                                )
+                            except ValueError:
+                                continue
+                            if reporter is not None:
+                                reporter.log(
+                                    f"已通过本机 Docker 摘要锁定 {normalized_tag_ref} -> {pinned}",
+                                    stream="system",
+                                    phase="validating",
+                                )
+                            return pinned
+
+        raise DeployerRunnerError(
+            f"无法将容器镜像标签 {normalized_tag_ref!r} 解析为不可变 @sha256 摘要",
+            rolled_back=True,
+        )
+
+    def _docker_container_exists_by_name(self, container_name: str) -> bool | None:
+        if not self._use_real_host_probes:
+            return None
+        try:
+            proc = subprocess.run(
+                [
+                    "docker",
+                    "--context",
+                    "default",
+                    "inspect",
+                    "--format",
+                    "{{.Id}}",
+                    container_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+            )
+        except OSError:
+            return None
+        return proc.returncode == 0 and bool(proc.stdout.strip())
+
+    def _inspect_pending_job_for_reconcile(
+        self, job: Mapping[str, Any]
+    ) -> tuple[bool, str]:
+        if self._reconcile_inspector is not None:
+            return self._reconcile_inspector(dict(job))
+
+        phase = str(job.get("phase") or "")
+        action = str(job.get("action") or "")
+        payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
+
+        if phase in {
+            "queued",
+            "validating",
+            "pulling",
+            "describing",
+            "building",
+            "pushing",
+        }:
+            raw_port = payload.get("host_port")
+            if isinstance(raw_port, int) and raw_port in self._current_occupied_ports():
+                return (
+                    False,
+                    f"Runner 重启对账：任务虽中断于 {phase} 阶段，但端口 {raw_port} 当前被占用，保留 requires_inspection 等待人工核实。",
+                )
+            return (
+                True,
+                f"Runner 重启对账：任务中断于容器创建前（phase={phase}），宿主机端口与收据状态已确认干净，自动解除核查锁。",
+            )
+
+        if action == "deploy_inference_container":
+            target_port = payload.get("host_port")
+            target_name = str(payload.get("name") or "").strip()
+            matched_dirs: list[tuple[Path, dict[str, Any]]] = []
+            if self.state_root.exists():
+                for child in sorted(self.state_root.iterdir()):
+                    if not child.is_dir() or child.is_symlink():
+                        continue
+                    rp = child / "receipt.json"
+                    if not rp.is_file() or rp.is_symlink():
+                        continue
+                    try:
+                        rdata = json.loads(rp.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    cfg = (
+                        rdata.get("config")
+                        if isinstance(rdata.get("config"), Mapping)
+                        else {}
+                    )
+                    if (
+                        isinstance(target_port, int)
+                        and cfg.get("host_port") == target_port
+                    ) or (target_name and cfg.get("name") == target_name):
+                        matched_dirs.append((child, rdata))
+            if (
+                isinstance(target_port, int)
+                and target_port in self._current_occupied_ports()
+            ):
+                return (
+                    False,
+                    f"Runner 重启对账：目标宿主端口 {target_port} 仍被占用，保留 requires_inspection 禁止盲目重试。",
+                )
+            for sdir, rdata in matched_dirs:
+                inst_id = str(rdata.get("installation_id") or "").strip()
+                if (
+                    rdata.get("requires_inspection")
+                    or rdata.get("launch")
+                    or rdata.get("launch_attempted")
+                ):
+                    return (
+                        False,
+                        f"Runner 重启对账：检测到实例 {inst_id or sdir.name} 已进入启动或待核查阶段，保留 requires_inspection 等待核查。",
+                    )
+                exists = (
+                    self._docker_container_exists_by_name(f"yoao-plugin-{inst_id}")
+                    if inst_id
+                    else None
+                )
+                if exists is not False:
+                    return (
+                        False,
+                        f"Runner 重启对账：无法证明容器 yoao-plugin-{inst_id} 未残留，保留 requires_inspection。",
+                    )
+                noop_reporter = _JobProgressReporter(
+                    self.transport,
+                    dict(job),
+                    deployment=self.deployment,
+                    runner_id=self.runner_id,
+                )
+                if not inst_id or not self._cancel_prepared_installation(
+                    inst_id, noop_reporter
+                ):
+                    return (
+                        False,
+                        f"Runner 重启对账：未激活预留 {inst_id or sdir.name} 未能自动撤销，保留 requires_inspection。",
+                    )
+                shutil.rmtree(sdir, ignore_errors=True)
+            if not matched_dirs and not self._use_real_host_probes:
+                return (
+                    False,
+                    "Runner 重启对账：缺少宿主机实时容器探针证据，保留 requires_inspection 等待核查。",
+                )
+            return (
+                True,
+                "Runner 重启对账：已确认无残留容器与未决收据，自动解除核查锁。",
+            )
+
+        if action in {"stop_inference_container", "retire_inference_container"}:
+            inst_id = str(payload.get("installation_id") or "").strip()
+            if not inst_id:
+                return (
+                    False,
+                    "Runner 重启对账：缺少目标 installation_id，保留 requires_inspection。",
+                )
+            owned = self.discover_owned_installations()
+            sdir = owned.get(inst_id)
+            if sdir is not None:
+                try:
+                    rdata = json.loads(
+                        (sdir / "receipt.json").read_text(encoding="utf-8")
+                    )
+                except (OSError, ValueError):
+                    rdata = {}
+                if rdata.get("requires_inspection"):
+                    return (
+                        False,
+                        f"Runner 重启对账：本地收据标记实例 {inst_id} 需要宿主机核查，保留 requires_inspection。",
+                    )
+            exists = self._docker_container_exists_by_name(f"yoao-plugin-{inst_id}")
+            if exists is not False:
+                return (
+                    False,
+                    f"Runner 重启对账：容器 yoao-plugin-{inst_id} 仍存在或状态未知，保留 requires_inspection。",
+                )
+            if action == "retire_inference_container" and sdir is not None:
+                return (
+                    False,
+                    f"Runner 重启对账：实例 {inst_id} 尚未完成平台退役闭环，保留 requires_inspection。",
+                )
+            return (
+                True,
+                f"Runner 重启对账：已确认容器 yoao-plugin-{inst_id} 已退出且无残留，自动解除核查锁。",
+            )
+
+        return (
+            False,
+            f"Runner 重启对账：动作 {action} 中断于 {phase} 阶段，保留 requires_inspection 等待人工核实。",
+        )
+
+    def reconcile_pending_jobs(
+        self, *, skip_job_ids: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
+        skip = {str(x) for x in skip_job_ids}
+        try:
+            pending = self.transport.list_pending_inspection_jobs(
+                deployment=self.deployment
+            )
+        except Exception:
+            return []
+        reconciled: list[dict[str, Any]] = []
+        changed_clean = False
+        for item in pending:
+            job_id = str(item.get("id") or "")
+            if not job_id or job_id in skip:
+                continue
+            verified_clean, message = self._inspect_pending_job_for_reconcile(item)
+            updated = self.transport.reconcile_job(
+                job_id=job_id,
+                deployment=self.deployment,
+                runner_id=self.runner_id,
+                message=message,
+                verified_clean=verified_clean,
+            )
+            reconciled.append(updated)
+            if verified_clean:
+                changed_clean = True
+        if changed_clean:
+            self.write_heartbeat()
+        return reconciled
+
     def recover(self, acknowledged: Sequence[str] = ()) -> None:
         self.write_heartbeat(recover=True, acknowledge_jobs=acknowledged)
+        self.reconcile_pending_jobs(skip_job_ids=acknowledged)
 
     def _capture_container_diagnostics(
         self, container_name: str, reporter: _JobProgressReporter
@@ -1483,12 +1936,353 @@ class PluginDeployerRunner:
             return True
         return False
 
+    def _rollback_activated_deploy(
+        self,
+        deployment: Any,
+        prepared_id: str,
+        state_dir: Path,
+        reporter: _JobProgressReporter,
+    ) -> bool:
+        try:
+            if callable(getattr(deployment, "uninstall", None)):
+                res = deployment.uninstall()
+                status = getattr(getattr(res, "installation", None), "status", None)
+                if status == "retired":
+                    shutil.rmtree(state_dir, ignore_errors=True)
+                    reporter.log(
+                        f"已自动回滚并退役未通过投产前核验的实例 installation_id={prepared_id}。",
+                        stream="system",
+                    )
+                    return True
+        except Exception as exc:
+            reporter.log(f"自动退役未通过核验的实例失败：{exc}", stream="stderr")
+        return False
+
+    def _probe_activated_container_endpoints(
+        self, host_port: int, auth_token: str | None
+    ) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+        if self._endpoint_prober is not None:
+            return self._endpoint_prober(host_port, auth_token)
+        if not self._use_real_host_probes:
+            return {}, {}
+        import httpx
+
+        headers: dict[str, str] = {}
+        if auth_token:
+            headers["Authorization"] = f"Bearer {auth_token}"
+        with httpx.Client(
+            base_url=f"http://127.0.0.1:{host_port}",
+            headers=headers,
+            timeout=10.0,
+            trust_env=False,
+            follow_redirects=False,
+        ) as client:
+            h_resp = client.get("/health")
+            if h_resp.status_code != 200:
+                raise DeployerRunnerError(
+                    f"激活后容器 /health 核验失败（HTTP {h_resp.status_code}）"
+                )
+            health_doc = h_resp.json() if h_resp.content else {}
+            s_resp = client.get("/setup")
+            setup_doc: Mapping[str, Any] = {}
+            if s_resp.status_code == 200 and s_resp.content:
+                parsed_setup = s_resp.json()
+                if isinstance(parsed_setup, Mapping):
+                    setup_doc = parsed_setup
+            elif s_resp.status_code not in {200, 404}:
+                raise DeployerRunnerError(
+                    f"激活后容器 /setup 能力核验失败（HTTP {s_resp.status_code}）"
+                )
+        return (
+            health_doc if isinstance(health_doc, Mapping) else {},
+            setup_doc,
+        )
+
+    def _verify_disk_weights_integrity(
+        self, state_dir: Path, expected_manifest_sha256: str, *, require_present: bool
+    ) -> bool:
+        data_dir = state_dir / "data"
+        found = False
+        for candidate_name in (
+            "asset-descriptor.json",
+            "assets-descriptor.json",
+            "assets.json",
+        ):
+            candidate = data_dir / candidate_name
+            if not candidate.is_file():
+                continue
+            found = True
+            raw_bytes = candidate.read_bytes()
+            raw_data = json.loads(raw_bytes.decode("utf-8"))
+            if isinstance(raw_data, Mapping) and raw_data.get("schema_version") == 1:
+                if raw_data.get("asset_manifest_sha256") != expected_manifest_sha256:
+                    raise DeployerRunnerError("容器权重描述符摘要与镜像清单声明不一致")
+                for sel in raw_data.get("selections") or []:
+                    if not isinstance(sel, Mapping):
+                        continue
+                    for asset in sel.get("assets") or []:
+                        if not isinstance(asset, Mapping):
+                            continue
+                        rel_path = str(asset.get("path") or "").strip()
+                        expected_file_sha = (
+                            str(asset.get("sha256") or "").strip().lower()
+                        )
+                        if not rel_path or not expected_file_sha:
+                            continue
+                        disk_file = data_dir / rel_path
+                        if not disk_file.is_file():
+                            raise DeployerRunnerError(f"容器权重文件缺失：{rel_path}")
+                        actual_sha = hashlib.sha256(disk_file.read_bytes()).hexdigest()
+                        if actual_sha != expected_file_sha:
+                            raise DeployerRunnerError(
+                                f"容器权重文件摘要不匹配：{rel_path}"
+                            )
+                return True
+            if (
+                candidate_name == "assets.json"
+                and isinstance(raw_data, Mapping)
+                and isinstance(raw_data.get("files"), list)
+            ):
+                actual_manifest_sha = hashlib.sha256(raw_bytes).hexdigest()
+                if actual_manifest_sha != expected_manifest_sha256:
+                    raise DeployerRunnerError(
+                        "容器 assets.json 权重清单摘要与镜像声明不一致"
+                    )
+                for entry in raw_data["files"]:
+                    if not isinstance(entry, Mapping):
+                        continue
+                    rel_raw = str(entry.get("path") or "").strip()
+                    file_sha = str(entry.get("sha256") or "").strip().lower()
+                    if not rel_raw or not file_sha:
+                        continue
+                    disk_path = data_dir / rel_raw
+                    if (
+                        not disk_path.is_file()
+                        and (data_dir / f"models/{rel_raw}").is_file()
+                    ):
+                        disk_path = data_dir / f"models/{rel_raw}"
+                    if not disk_path.is_file():
+                        raise DeployerRunnerError(f"容器权重文件缺失：{rel_raw}")
+                    if hashlib.sha256(disk_path.read_bytes()).hexdigest() != file_sha:
+                        raise DeployerRunnerError(f"容器权重文件摘要不匹配：{rel_raw}")
+                return True
+        if require_present and not found:
+            raise DeployerRunnerError(
+                "插件声明了模型权重清单，但未生成可核验的权重描述符文件"
+            )
+        return found
+
+    def _verify_activated_instance_readiness(
+        self,
+        *,
+        state_dir: Path,
+        inst: Any,
+        pinned_image: str,
+        expected_device: str,
+        gpu_resource_id: str | None,
+        physical_gpu_uuid: str | None,
+        host_port: int,
+        ran_prepare_assets: bool,
+        auto_approved_assets: bool,
+    ) -> dict[str, Any]:
+        receipt_path = state_dir / "receipt.json"
+        if not receipt_path.is_file() or receipt_path.is_symlink():
+            raise DeployerRunnerError("激活后缺少受管私有启动收据 receipt.json")
+        receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+        if not isinstance(receipt_data, Mapping):
+            raise DeployerRunnerError("启动收据格式非法")
+        if str(receipt_data.get("installation_id") or "") != str(inst.installation_id):
+            raise DeployerRunnerError("启动收据 installation_id 与平台激活记录不一致")
+
+        launch = receipt_data.get("launch")
+        if self._deployment_factory is None or launch is not None:
+            if not isinstance(launch, Mapping):
+                raise DeployerRunnerError("启动收据缺少容器进程身份证据 launch")
+            if str(launch.get("artifact") or "") != pinned_image:
+                raise DeployerRunnerError(
+                    "启动收据记录的镜像摘要与请求锁定的 @sha256 镜像不一致"
+                )
+            if not _DIGEST_ONLY_RE.fullmatch(str(launch.get("image_id") or "")):
+                raise DeployerRunnerError("启动收据缺少不可变本地 image_id 摘要")
+            if not re.fullmatch(r"[0-9a-f]{64}", str(launch.get("container_id") or "")):
+                raise DeployerRunnerError("启动收据缺少 64 位容器进程 container_id")
+            launch_res = (
+                launch.get("resource")
+                if isinstance(launch.get("resource"), Mapping)
+                else {}
+            )
+            logical_dev = str(launch_res.get("logical_device") or "").lower()
+            if expected_device == "cuda":
+                if not logical_dev.startswith("cuda"):
+                    raise DeployerRunnerError(
+                        f"CUDA 插件启动收据逻辑设备异常：{logical_dev!r}"
+                    )
+                if (
+                    launch_res.get("physical_gpu_uuid") != physical_gpu_uuid
+                    or launch_res.get("gpu_resource_id") != gpu_resource_id
+                ):
+                    raise DeployerRunnerError("启动收据绑定的物理 GPU 槽位与分配不一致")
+            elif logical_dev and logical_dev != "cpu":
+                raise DeployerRunnerError(
+                    f"CPU 插件启动收据逻辑设备异常：{logical_dev!r}"
+                )
+
+        expected_asset_sha = getattr(inst.manifest, "asset_manifest_sha256", None)
+        weights_verified_on_disk = False
+        if expected_asset_sha:
+            weights_verified_on_disk = self._verify_disk_weights_integrity(
+                state_dir,
+                expected_asset_sha,
+                require_present=bool(ran_prepare_assets or auto_approved_assets),
+            )
+
+        auth_token = (
+            str(receipt_data["token"])
+            if isinstance(receipt_data.get("token"), str)
+            else None
+        )
+        health_doc, setup_doc = self._probe_activated_container_endpoints(
+            host_port, auth_token
+        )
+        if health_doc:
+            if health_doc.get("ready") is False:
+                raise DeployerRunnerError(
+                    "容器 /health 报告服务尚未就绪（ready=false）"
+                )
+            if (
+                health_doc.get("weights_ready") is False
+                or setup_doc.get("weights_ready") is False
+                or health_doc.get("assets_status") in {"missing", "failed", "corrupted"}
+                or setup_doc.get("assets_status") in {"missing", "failed", "corrupted"}
+            ):
+                raise DeployerRunnerError(
+                    "容器报告模型权重未就绪或损坏，已阻止开放试跑"
+                )
+            compute = (
+                health_doc.get("compute")
+                if isinstance(health_doc.get("compute"), Mapping)
+                else {}
+            )
+            runtime_info = (
+                health_doc.get("runtime_info")
+                if isinstance(health_doc.get("runtime_info"), Mapping)
+                else {}
+            )
+            gpu_info = (
+                health_doc.get("gpu_info")
+                if isinstance(health_doc.get("gpu_info"), Mapping)
+                else {}
+            )
+            device_candidates = [
+                str(val).strip().lower()
+                for val in (
+                    compute.get("effective_device"),
+                    compute.get("configured_device"),
+                    runtime_info.get("device"),
+                    health_doc.get("device"),
+                    setup_doc.get("device"),
+                )
+                if isinstance(val, str) and val.strip()
+            ]
+            if expected_device == "cuda":
+                if compute.get("cpu_fallback_supported") is True or any(
+                    d == "cpu" or d.startswith("cpu:") for d in device_candidates
+                ):
+                    raise DeployerRunnerError(
+                        "CUDA 插件容器实际运行设备回退为 CPU，拒绝开放试跑"
+                    )
+                if device_candidates and not all(
+                    d == "cuda" or d.startswith("cuda:") for d in device_candidates
+                ):
+                    raise DeployerRunnerError(
+                        f"CUDA 插件容器报告的实际运行设备不匹配：{device_candidates}"
+                    )
+                reported_uuid = gpu_info.get("device_uuid")
+                if (
+                    physical_gpu_uuid
+                    and isinstance(reported_uuid, str)
+                    and reported_uuid.strip()
+                    and reported_uuid.strip().lower() != physical_gpu_uuid.lower()
+                ):
+                    raise DeployerRunnerError(
+                        f"容器实际绑定 GPU UUID ({reported_uuid}) 与分配槽位 ({physical_gpu_uuid}) 不一致"
+                    )
+            else:
+                if any(d != "cpu" for d in device_candidates):
+                    raise DeployerRunnerError(
+                        f"CPU 插件容器报告了非预期运行设备：{device_candidates}"
+                    )
+
+        declared_models = list(getattr(inst.manifest, "models", None) or [])
+        declared_ids = [m.id for m in declared_models if getattr(m, "id", None)]
+        declared_tasks = {
+            m.id: getattr(m, "task", None)
+            for m in declared_models
+            if getattr(m, "id", None)
+        }
+        raw_reported_models = (
+            setup_doc.get("models")
+            if isinstance(setup_doc.get("models"), list)
+            else (
+                health_doc.get("models")
+                if isinstance(health_doc.get("models"), list)
+                else None
+            )
+        )
+        if raw_reported_models is not None and declared_ids:
+            reported_by_id: dict[str, Mapping[str, Any]] = {}
+            reported_ids: set[str] = set()
+            for entry in raw_reported_models:
+                if isinstance(entry, str) and entry.strip():
+                    reported_ids.add(entry.strip())
+                elif isinstance(entry, Mapping):
+                    mid = entry.get("id") or entry.get("model_id") or entry.get("name")
+                    if isinstance(mid, str) and mid.strip():
+                        mid_clean = mid.strip()
+                        reported_ids.add(mid_clean)
+                        reported_by_id[mid_clean] = entry
+                        if entry.get("ready") is False:
+                            raise DeployerRunnerError(
+                                f"容器模型 {mid_clean} 报告未就绪（ready=false）"
+                            )
+            missing_models = [mid for mid in declared_ids if mid not in reported_ids]
+            if missing_models:
+                raise DeployerRunnerError(
+                    f"容器实际暴露的模型能力缺少清单声明项：{', '.join(missing_models)}"
+                )
+            for mid, expected_task in declared_tasks.items():
+                rep_entry = reported_by_id.get(mid)
+                rep_task = rep_entry.get("task") if rep_entry else None
+                if (
+                    expected_task
+                    and isinstance(rep_task, str)
+                    and rep_task.strip()
+                    and rep_task.strip() != expected_task
+                ):
+                    raise DeployerRunnerError(
+                        f"容器模型 {mid} 任务能力不匹配：期望 {expected_task}，实际 {rep_task}"
+                    )
+
+        if not expected_asset_sha:
+            weights_state = "asset_free"
+        elif auto_approved_assets or weights_verified_on_disk:
+            weights_state = "verified"
+        else:
+            weights_state = "pending_approval"
+
+        return {
+            "verified_receipt": True,
+            "verified_device": expected_device,
+            "verified_weights": weights_state,
+            "verified_models": declared_ids,
+        }
+
     def _deploy_inference_container(
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         payload = job["payload"]
-        image = validate_digest_pinned_image(
-            str(payload.get("image") or ""), self.allowed_image_hosts
+        image = self.resolve_image_reference(
+            str(payload.get("image") or ""), reporter=reporter
         )
         host_port = int(payload["host_port"])
         if host_port not in self.allowed_ports:
@@ -1581,6 +2375,7 @@ class PluginDeployerRunner:
             phase="preparing",
         )
 
+        ran_prepare_assets = False
         try:
             if payload.get("prepare_assets") and inspected_meta.get(
                 "prepare_assets_command"
@@ -1589,6 +2384,7 @@ class PluginDeployerRunner:
                     "preparing", "正在执行插件镜像声明的受控模型资产准备步骤"
                 )
                 deployment.prepare_assets()
+                ran_prepare_assets = True
                 reporter.log(
                     "模型资产准备命令执行完成。", stream="stdout", phase="preparing"
                 )
@@ -1678,17 +2474,52 @@ class PluginDeployerRunner:
             stream="stdout",
             phase="activating",
         )
+        allow_auto_approve = bool(
+            payload.get("auto_approve_official_assets")
+            and payload.get("catalog_verified_official") is not False
+        )
         auto_approved_assets = False
-        if inst.manifest.asset_manifest_sha256 and payload.get(
-            "auto_approve_official_assets"
-        ):
-            auto_approved_assets = self._auto_approve_official_assets(
-                deployment, state_dir, inst, reporter
+        try:
+            if inst.manifest.asset_manifest_sha256 and allow_auto_approve:
+                auto_approved_assets = self._auto_approve_official_assets(
+                    deployment, state_dir, inst, reporter
+                )
+            expected_device = str(
+                getattr(getattr(inst.manifest, "resource", None), "device", None)
+                or resolved.config.manifest.resource.device
+            ).lower()
+            readiness = self._verify_activated_instance_readiness(
+                state_dir=state_dir,
+                inst=inst,
+                pinned_image=image,
+                expected_device=expected_device,
+                gpu_resource_id=gpu_resource_id,
+                physical_gpu_uuid=physical_gpu_uuid,
+                host_port=host_port,
+                ran_prepare_assets=ran_prepare_assets,
+                auto_approved_assets=auto_approved_assets,
             )
+        except Exception as verify_exc:
+            diag_line = self._capture_container_diagnostics(
+                f"yoao-plugin-{prepared_id}", reporter
+            )
+            rolled_back = self._rollback_activated_deploy(
+                deployment, prepared_id, state_dir, reporter
+            )
+            reporter.flush()
+            detail = f"{verify_exc}"
+            if diag_line and diag_line not in detail:
+                detail = f"{detail}（容器诊断：{diag_line[:240]}）"
+            raise DeployerRunnerError(detail, rolled_back=rolled_back) from None
+
+        needs_asset_approval = bool(
+            inst.manifest.asset_manifest_sha256 and not auto_approved_assets
+        )
         return {
             "installation_id": str(inst.installation_id),
             "plugin_id": inst.manifest.plugin_id,
             "version": getattr(inst.manifest, "version", None),
+            "artifact": image,
             "models": [
                 model.id for model in (getattr(inst.manifest, "models", None) or [])
             ],
@@ -1697,10 +2528,10 @@ class PluginDeployerRunner:
             "revision": inst.revision,
             "deployment": self.deployment,
             "endpoint_host": self.endpoint_host,
-            "needs_asset_approval": bool(
-                inst.manifest.asset_manifest_sha256 and not auto_approved_assets
-            ),
+            "needs_asset_approval": needs_asset_approval,
             "auto_approved_assets": auto_approved_assets,
+            "trial_ready": not needs_asset_approval,
+            **readiness,
         }
 
     def _auto_approve_official_assets(
@@ -1740,6 +2571,20 @@ class PluginDeployerRunner:
                     raise DeployerRunnerError(
                         "官方插件权重描述符摘要与镜像清单声明不一致，已阻止自动批准"
                     )
+                for sel in parsed.selections:
+                    for asset in sel.assets:
+                        disk_file = data_dir / asset.path
+                        if not disk_file.is_file():
+                            raise DeployerRunnerError(
+                                f"官方插件权重文件缺失：{asset.path}"
+                            )
+                        actual_file_sha = hashlib.sha256(
+                            disk_file.read_bytes()
+                        ).hexdigest()
+                        if actual_file_sha != asset.sha256.lower():
+                            raise DeployerRunnerError(
+                                f"官方插件权重文件摘要不匹配：{asset.path}"
+                            )
                 descriptor = parsed
                 break
             if (
@@ -2175,6 +3020,11 @@ class PluginDeployerRunner:
             "rebuilt_venv": rebuilt,
         }
 
+    def _verify_installation_retirement_eligible(self, installation_id: str) -> None:
+        if self._retirement_checker is not None:
+            self._retirement_checker(installation_id)
+        self.transport.check_retirement_eligibility(installation_id=installation_id)
+
     def _stop_uv_inference(
         self,
         inst_id: str,
@@ -2189,6 +3039,9 @@ class PluginDeployerRunner:
         if self.api_client is None or not hasattr(self.api_client, "plugins"):
             raise DeployerRunnerError("未配置平台 API 客户端，无法停止 uv 插件")
 
+        if retire:
+            self._verify_installation_retirement_eligible(inst_id)
+
         current = self.api_client.plugins.get(inst_id)
         if current.installation.status == "active":
             current = self.api_client.plugins.disable(
@@ -2199,29 +3052,40 @@ class PluginDeployerRunner:
                 inst_id, current.installation.revision
             )
             current = proof
-            if retire:
-                current = self.api_client.plugins.retire(
-                    inst_id, current.installation.revision
-                )
+            if getattr(proof, "safe_to_stop", True) is False:
+                raise DeployerRunnerError("推理实例尚有在途流量未排空，拒绝强制停止")
         launch = receipt.get("launch")
         if isinstance(launch, Mapping) and launch.get("pid"):
-            outcome = stop_uv_plugin_process(
-                pid=int(launch["pid"]),
-                pgid=int(launch["pgid"]),
-                expected_start_ticks=str(launch["start_ticks"]),
-                expected_venv_path=str(launch["venv_path"]),
-                expected_host_boot_id=receipt.get("host_boot_id"),
-            )
+            try:
+                outcome = stop_uv_plugin_process(
+                    pid=int(launch["pid"]),
+                    pgid=int(launch["pgid"]),
+                    expected_start_ticks=str(launch["start_ticks"]),
+                    expected_venv_path=str(launch["venv_path"]),
+                    expected_host_boot_id=receipt.get("host_boot_id"),
+                )
+            except Exception as exc:
+                receipt["requires_inspection"] = True
+                receipt["phase"] = "requires_inspection"
+                self._save_uv_receipt(state_dir, receipt)
+                raise DeployerRunnerError(
+                    f"终止受管 uv 进程组失败，保留待核查状态：{exc}"
+                ) from None
             reporter.log(
                 f"受管 uv 进程组已终止（outcome={outcome}, pgid={launch['pgid']}）",
                 stream="stdout",
                 phase="retiring" if retire else "stopping",
             )
         if retire:
+            if current.installation.status != "retired":
+                current = self.api_client.plugins.retire(
+                    inst_id, current.installation.revision
+                )
             token_file = state_dir / "data" / "token"
             token_file.unlink(missing_ok=True)
             shutil.rmtree(Path(receipt["venv_path"]), ignore_errors=True)
             receipt.pop("token", None)
+            receipt.pop("requires_inspection", None)
             receipt["phase"] = "retired"
         else:
             receipt["phase"] = "disabled"
@@ -2291,6 +3155,7 @@ class PluginDeployerRunner:
             return self._stop_uv_inference(
                 normalized, state_dir, receipt, reporter, retire=True
             )
+        self._verify_installation_retirement_eligible(normalized)
         deployment = self._make_deployment(state_dir)
         reporter.event("retiring", "正在核验无依赖并退役清理推理容器")
         res = deployment.uninstall()
@@ -4202,8 +5067,51 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--once", action="store_true", help="Run a single poll iteration and exit"
     )
+    parser.add_argument(
+        "--preflight-only",
+        action="store_true",
+        help="Verify non-root user, token permissions, Docker daemon, network, and allowed ports then exit",
+    )
+    parser.add_argument(
+        "--allow-no-docker",
+        action="store_true",
+        help="Allow running in uv_venv-only mode when Docker daemon is unavailable",
+    )
 
     args = parser.parse_args(argv)
+    from yoao_host import verify_plugin_deployer_preflight
+
+    preflight_env: dict[str, str] = {
+        "PLUGIN_DEPLOYER_STATE_ROOT": str(args.state_root),
+        "PLUGIN_DEPLOYER_DOCKER_NETWORK": str(args.docker_network),
+        "PLUGIN_DEPLOYER_ALLOWED_PORTS": str(args.allowed_ports),
+    }
+    if args.token_file:
+        preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(args.token_file)
+    if os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip():
+        preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN"] = os.environ[
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN"
+        ]
+    require_docker = not args.allow_no_docker
+    preflight = verify_plugin_deployer_preflight(
+        env_map=preflight_env,
+        require_non_root=True,
+        require_docker=require_docker,
+        ensure_network=require_docker,
+    )
+    if args.preflight_only:
+        sys.stdout.write(json.dumps(preflight, ensure_ascii=False, indent=2) + "\n")
+        sys.stdout.flush()
+        return 0 if preflight["ok"] else 1
+    if not preflight["ok"]:
+        sys.stderr.write(
+            "plugin-deployer preflight failed: "
+            + json.dumps(preflight, ensure_ascii=False)
+            + "\n"
+        )
+        sys.stderr.flush()
+        return 1
+
     allowed_hosts = [
         h.strip() for h in args.allowed_image_hosts.split(",") if h.strip()
     ]
