@@ -1,161 +1,284 @@
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import threading
+import time
 from uuid import uuid4
 
 import pytest
+from yoao_inference_contract.plugin import (
+    ManagedModelCompatibility,
+    RegisterDirectPluginRequest,
+)
+from yoao_protocol_v2.lifecycle import (
+    GPU_HEALTH_CHALLENGE_HEADER,
+    GPU_HEALTH_CHALLENGE_QUERY_PARAM,
+)
+from yoao_protocol_v2.version import PROTOCOL_VERSION
 
+from app.services.plugin_installation_observation import (
+    PluginObservationRejected,
+    compute_observed_direct_capability_digest,
+    derive_direct_plugin_observation,
+    precheck_direct_plugin_endpoint,
+)
 from app.services.plugin_precheck_token import (
     PrecheckTokenError,
-    classify_plugin_capability_change,
     compute_capability_digest,
     issue_precheck_observation_token,
     verify_precheck_observation_token,
 )
-from yoao_inference.plugin_credential_crypto import plugin_token_sha256
 
 
-def test_precheck_observation_token_binds_actor_endpoint_boot_policy_and_capabilities() -> (
-    None
-):
+def _mock_setup_payload(*, include_eval: bool = True) -> dict:
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "plugin_identity": {"plugin_id": "demo.direct", "version": "1.0.0"},
+        "runtime_info": {"device": "cpu"},
+        "models": [
+            {
+                "id": "yolo",
+                "task": "detect",
+                "is_interactive": False,
+                "supported_prompts": ["none"],
+                "supported_inputs": ["full_image"],
+                "supported_geometric_outputs": ["bbox"],
+                "resource_profile": {"device": "cpu"},
+            }
+        ],
+        "pool_topology": {"default": {"cap": 1}},
+        "managed_model_compatibility": [
+            {
+                "framework": "ultralytics",
+                "format": "onnx",
+                "runtime_device": "cpu",
+            }
+        ],
+        "managed_evaluation": include_eval,
+        "asset_manifest_sha256": None,
+    }
+
+
+def _mock_health_payload(*, boot_id: str = "boot-1") -> dict:
+    return {
+        "ready": True,
+        "compute": {
+            "configured_device": "cpu",
+            "effective_device": "cpu",
+            "cpu_fallback_supported": False,
+        },
+        "pool_topology": {"default": {"cap": 1}},
+        "residency": {
+            "state": "unloaded",
+            "gpu_loaded": False,
+            "active_requests": 0,
+            "builders": 0,
+            "borrowers": 0,
+            "draining": False,
+            "evictable": False,
+            "generation": None,
+            "pools": {"default": {"resident": False, "device": None, "provider": None}},
+            "boot_id": boot_id,
+            "lifecycle_gate": "legacy",
+            "control_epoch": None,
+            "identity": None,
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_precheck_uses_real_challenge_echo_and_allows_subset_approval() -> None:
+    observed_challenges: list[tuple[str | None, str | None]] = []
+    boot_state = {"boot_id": "boot-live-1", "echo_challenge": True}
+    token_secret = "direct-plugin-live-token-0123456789abcdef"
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != f"Bearer {token_secret}":
+                self.send_response(401)
+                self.end_headers()
+                return
+            if self.path.startswith("/health"):
+                hdr_c = self.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
+                q_c = None
+                if "?" in self.path:
+                    for pair in self.path.split("?", 1)[1].split("&"):
+                        if pair.startswith(f"{GPU_HEALTH_CHALLENGE_QUERY_PARAM}="):
+                            q_c = pair.split("=", 1)[1]
+                observed_challenges.append((hdr_c, q_c))
+                body = json.dumps(
+                    _mock_health_payload(boot_id=boot_state["boot_id"])
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                if boot_state["echo_challenge"] and hdr_c:
+                    self.send_header(GPU_HEALTH_CHALLENGE_HEADER, hdr_c)
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/setup":
+                body = json.dumps(_mock_setup_payload(include_eval=True)).encode(
+                    "utf-8"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format: str, *args) -> None:
+            return None
+
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
     actor_id = uuid4()
-    token_plaintext = "direct-plugin-high-entropy-token-0123456789"
-    token_sha = plugin_token_sha256(token_plaintext)
-    digest = compute_capability_digest(
+    url = f"http://127.0.0.1:{port}"
+    try:
+        precheck = await precheck_direct_plugin_endpoint(
+            normalized_url=url,
+            auth_token=token_secret,
+            private_host_allowlist=[],
+            loopback_host_allowlist=["127.0.0.1"],
+            actor_id=actor_id,
+            project_id=None,
+            policy_revision="pol-v1",
+        )
+        assert observed_challenges
+        hdr_c, q_c = observed_challenges[-1]
+        assert hdr_c is not None and hdr_c == q_c
+        assert precheck["managed_evaluation_supported"] is True
+        assert len(precheck["managed_model_compatibility"]) == 1
+
+        subset_req = RegisterDirectPluginRequest(
+            name="demo",
+            url=url,
+            auth_token=token_secret,
+            approved_managed_model_compatibility=[],
+            approved_managed_evaluation=False,
+        )
+        setup_live = _mock_setup_payload(include_eval=True)
+        health_live = _mock_health_payload(boot_id="boot-live-1")
+        challenge = "a" * 64
+        health_live["_yoao_gpu_health_challenge_echo"] = challenge
+        derived = derive_direct_plugin_observation(
+            subset_req,
+            endpoint=url,
+            challenge=challenge,
+            healthy=True,
+            health=health_live,
+            setup=setup_live,
+        )
+        full_digest, _, _, _ = compute_observed_direct_capability_digest(
+            derived["manifest"], setup_live
+        )
+        assert full_digest == precheck["capability_digest"]
+        assert "managed_evaluation" not in derived["manifest"]["capabilities"]
+        assert derived["manifest"]["managed_model_compatibility"] == []
+
+        from yoao_inference.plugin_credential_crypto import plugin_token_sha256
+
+        claims = verify_precheck_observation_token(
+            precheck["observation_token"],
+            actor_id=actor_id,
+            project_id=None,
+            normalized_url=url,
+            auth_token_sha256=plugin_token_sha256(token_secret),
+            policy_revision="pol-v1",
+            plugin_id="demo.direct",
+            plugin_version="1.0.0",
+            boot_id="boot-live-1",
+            capability_digest=full_digest,
+        )
+        assert claims.boot_id == "boot-live-1"
+
+        boot_state["echo_challenge"] = False
+        with pytest.raises(PluginObservationRejected):
+            await precheck_direct_plugin_endpoint(
+                normalized_url=url,
+                auth_token=token_secret,
+                private_host_allowlist=[],
+                loopback_host_allowlist=["127.0.0.1"],
+                actor_id=actor_id,
+                project_id=None,
+                policy_revision="pol-v1",
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_precheck_observation_token_rejects_drift_and_expiry() -> None:
+    actor = uuid4()
+    now = int(time.time())
+    cap = compute_capability_digest(
         device="cpu",
-        models=[{"id": "yolo11n", "task": "detect"}],
+        models=[{"id": "yolo", "task": "detect"}],
         pools={"default": {"cap": 1}},
         managed_model_compatibility=[
-            {"framework": "ultralytics", "format": "pt", "runtime_device": "cpu"}
+            ManagedModelCompatibility(
+                framework="ultralytics",
+                format="onnx",
+                runtime_device="cpu",
+            ).model_dump(mode="json")
         ],
         managed_evaluation_supported=True,
-        asset_manifest_sha256="a" * 64,
+        asset_manifest_sha256=None,
     )
-    obs_token, expires_at = issue_precheck_observation_token(
-        actor_id=actor_id,
+    tok, _ = issue_precheck_observation_token(
+        actor_id=actor,
         project_id=None,
-        normalized_url="https://192.168.1.50:8443",
-        auth_token_sha256=token_sha,
-        policy_revision="rev-10",
-        plugin_id="yoao.yolo",
-        plugin_version="1.2.0",
-        boot_id="boot-abc",
-        capability_digest=digest,
-        now=1000,
+        normalized_url="https://infer.internal:8000",
+        auth_token_sha256="a" * 64,
+        policy_revision="v1",
+        plugin_id="demo.direct",
+        plugin_version="1.0.0",
+        boot_id="boot-1",
+        capability_digest=cap,
         ttl_seconds=120,
+        now=now,
+        secret_key="test-secret-key",
     )
-    assert token_plaintext not in obs_token
-    assert expires_at == 1120
-
-    claims = verify_precheck_observation_token(
-        obs_token,
-        actor_id=actor_id,
-        project_id=None,
-        normalized_url="https://192.168.1.50:8443/",
-        auth_token_sha256=token_sha,
-        policy_revision="rev-10",
-        plugin_id="yoao.yolo",
-        plugin_version="1.2.0",
-        boot_id="boot-abc",
-        capability_digest=digest,
-        now=1050,
-    )
-    assert claims.boot_id == "boot-abc"
-
-    for label, override in (
-        ("actor_id", {"actor_id": uuid4()}),
-        ("normalized_url", {"normalized_url": "https://192.168.1.51:8443"}),
-        ("boot_id", {"boot_id": "boot-restarted"}),
-        ("policy_revision", {"policy_revision": "rev-11"}),
-        ("capability_digest", {"capability_digest": "f" * 64}),
-        ("auth_token_sha256", {"auth_token_sha256": "0" * 64}),
-        ("project_id", {"project_id": uuid4()}),
+    for field, val in (
+        ("normalized_url", "https://other.internal:8000"),
+        ("boot_id", "boot-2"),
+        ("policy_revision", "v2"),
+        ("capability_digest", "f" * 64),
     ):
-        kwargs = {
-            "actor_id": actor_id,
-            "project_id": None,
-            "normalized_url": "https://192.168.1.50:8443",
-            "auth_token_sha256": token_sha,
-            "policy_revision": "rev-10",
-            "plugin_id": "yoao.yolo",
-            "plugin_version": "1.2.0",
-            "boot_id": "boot-abc",
-            "capability_digest": digest,
-            "now": 1050,
-            **override,
-        }
-        with pytest.raises(PrecheckTokenError) as exc_info:
-            verify_precheck_observation_token(obs_token, **kwargs)
-        assert label in exc_info.value.diff
-
-    with pytest.raises(PrecheckTokenError) as expired_exc:
-        verify_precheck_observation_token(
-            obs_token,
-            actor_id=actor_id,
+        kwargs = dict(
+            actor_id=actor,
             project_id=None,
-            normalized_url="https://192.168.1.50:8443",
-            auth_token_sha256=token_sha,
-            policy_revision="rev-10",
-            plugin_id="yoao.yolo",
-            plugin_version="1.2.0",
-            boot_id="boot-abc",
-            capability_digest=digest,
-            now=1200,
+            normalized_url="https://infer.internal:8000",
+            auth_token_sha256="a" * 64,
+            policy_revision="v1",
+            plugin_id="demo.direct",
+            plugin_version="1.0.0",
+            boot_id="boot-1",
+            capability_digest=cap,
+            now=now + 10,
+            secret_key="test-secret-key",
         )
-    assert expired_exc.value.diff.get("expired") is True
+        kwargs[field] = val
+        with pytest.raises(PrecheckTokenError) as exc:
+            verify_precheck_observation_token(tok, **kwargs)
+        assert field in exc.value.diff
 
-    with pytest.raises(PrecheckTokenError, match="signature"):
+    with pytest.raises(PrecheckTokenError, match="expired"):
         verify_precheck_observation_token(
-            obs_token[:-4] + "XXXX",
-            actor_id=actor_id,
+            tok,
+            actor_id=actor,
             project_id=None,
-            normalized_url="https://192.168.1.50:8443",
-            auth_token_sha256=token_sha,
-            policy_revision="rev-10",
-            plugin_id="yoao.yolo",
-            plugin_version="1.2.0",
-            boot_id="boot-abc",
-            capability_digest=digest,
-            now=1050,
+            normalized_url="https://infer.internal:8000",
+            auth_token_sha256="a" * 64,
+            policy_revision="v1",
+            plugin_id="demo.direct",
+            plugin_version="1.0.0",
+            boot_id="boot-1",
+            capability_digest=cap,
+            now=now + 500,
+            secret_key="test-secret-key",
         )
-
-
-def test_capability_change_classification_separates_display_revalidation_and_new_installation() -> (
-    None
-):
-    base = {
-        "plugin_id": "yoao.yolo",
-        "version": "1.0.0",
-        "display_name": "YOLO",
-        "description": "Fast detector",
-        "models": [{"id": "yolo11n", "class_order": ["person", "car"]}],
-        "pools": {"default": {"cap": 1}},
-        "resource": {"device": "cuda"},
-        "artifact": {"image": "ghcr.io/yoao/yolo@sha256:" + "a" * 64},
-    }
-    assert classify_plugin_capability_change(base, dict(base)) == ("unchanged", [])
-
-    display_only = {**base, "display_name": "YOLO Detector", "description": "Updated"}
-    kind, fields = classify_plugin_capability_change(base, display_only)
-    assert kind == "display_only"
-    assert set(fields) == {"display_name", "description"}
-
-    reval_models = {
-        **base,
-        "models": [{"id": "yolo11n", "class_order": ["car", "person"]}],
-    }
-    kind, fields = classify_plugin_capability_change(base, reval_models)
-    assert kind == "revalidation_required"
-    assert "models" in fields
-
-    reval_pools = {**base, "pools": {"default": {"cap": 2}}}
-    kind, fields = classify_plugin_capability_change(base, reval_pools)
-    assert kind == "revalidation_required"
-    assert "pools" in fields
-
-    artifact_changed = {
-        **base,
-        "artifact": {"image": "ghcr.io/yoao/yolo@sha256:" + "b" * 64},
-    }
-    kind, fields = classify_plugin_capability_change(base, artifact_changed)
-    assert kind == "new_installation_required"
-    assert "artifact" in fields

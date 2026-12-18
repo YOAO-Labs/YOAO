@@ -102,3 +102,15 @@ Baseline range: `335309206..7fca778bc`
   - `cd apps/api && uv run alembic heads`: `bo0565 (head)`.
   - `uv run pytest --noconftest tests/test_inference_plugin_credential_encryption.py ../../scripts/tests/test_yoao_init.py -v`: 11 passed (including `extra="forbid"` rejection of leaked `auth_token_sha256`, 500-char encrypted token length vs `Text` column, revision CAS conflict, and readback verification).
   - Isolated PostgreSQL live upgrade & restricted-account run: not executed in this local worktree (remains unchecked in plan).
+
+## C4 — Unify precheck and registration probe rules, remove unwired egress/drift duplicates
+
+- **Implementation**:
+  - Replaced hand-rolled `httpx` client in `precheck_direct_plugin_endpoint` ([plugin_installation_observation.py](../../../../apps/api/app/services/plugin_installation_observation.py)) with the real `BackendTransport` (`health_meta(gpu_health_challenge=challenge)` + `setup()`), unifying health challenge header/query/echo, `ready` check, pinned IP, and redirect rejection with real registration.
+  - Added shared `compute_observed_direct_capability_digest` so BOTH precheck and `register_direct_plugin` ([admin_plugin_installations.py](../../../../apps/api/app/api/v1/admin_plugin_installations.py)) hash the **full observed** endpoint capabilities before validating the user-approved subset (fixing false `409 plugin_precheck_drift` when an admin unchecks optional compatibility or evaluation).
+  - Removed unwired `classify_plugin_capability_change` from [plugin_precheck_token.py](../../../../apps/api/app/services/plugin_precheck_token.py), unwired `build_inference_egress_policy` from [plugin_egress_settings.py](../../../../apps/api/app/services/plugin_egress_settings.py), and unwired `ScopedEgressTarget`/`EgressPolicyContext`/`parse_scoped_egress_target`/`authorize_inference_egress` from [host_guard.py](../../../../apps/inference/src/yoao_inference/host_guard.py) while retaining real `_hard_blocked` rules and IP pinning.
+- **Verification**:
+  - `apps/api`: `uv run pytest --noconftest tests/test_inference_egress_governance.py tests/test_plugin_precheck_and_drift.py -v`: 14 passed (live loopback HTTP mock server proving challenge header+query echo, subset approval matching full-observation digest, missing challenge echo rejection, hard-blocked addresses, mixed DNS, and live 302 redirect refusal).
+  - `apps/inference`: `pytest tests/test_backend_transport.py -q`: 6 passed.
+  - `pnpm --filter web exec vitest run src/pages/PluginMarket/PluginMarketPage.test.tsx`: 31 passed.
+  - Live browser walkthrough in `DirectInferenceConnectModal.tsx`: not executed in this local worktree (remains unchecked in plan).

@@ -90,9 +90,9 @@ flowchart LR
 
 ### C4 预检和注册共用一次定义的探测规则
 
-- [ ] 依赖 C3。G03、G04 保留默认 `strict`、分域名单、元数据硬拒绝、固定目标 IP 和现有直连弹窗。删除[预检自写 HTTP 流程](../../apps/api/app/services/plugin_installation_observation.py#L1011-L1049)，复用[实际健康挑战和回显处理](../../apps/inference/src/yoao_inference/backend_transport.py#L413-L465)。预检和提交各独立取新证据，不使用上次响应代替复查。
-- [ ] 两次都对完整观测结果计算摘要，再校验用户批准的子集。删除没有调用方的重复漂移分类。`plugin_egress_settings.py`、`host_guard.py` 中没有接到实际连接端的策略不得显示为已执行。检查探测、推理、控制和退役各自的连接权限，不能借简化默认开放私网、回环或其他扩展域。
-- [ ] 单测：`test_inference_egress_governance.py`、`test_plugin_precheck_and_drift.py` 和 `PluginMarketPage.test.tsx`。覆盖只批准部分能力、挑战缺失、换 boot、策略变更、重定向、混合 DNS 和撤权。
+- [x] 依赖 C3。G03、G04 保留默认 `strict`、分域名单、元数据硬拒绝、固定目标 IP 和现有直连弹窗。删除[预检自写 HTTP 流程](../../apps/api/app/services/plugin_installation_observation.py#L1011-L1049)，复用[实际健康挑战和回显处理](../../apps/inference/src/yoao_inference/backend_transport.py#L413-L465)。预检和提交各独立取新证据，不使用上次响应代替复查。
+- [x] 两次都对完整观测结果计算摘要，再校验用户批准的子集。删除没有调用方的重复漂移分类。`plugin_egress_settings.py`、`host_guard.py` 中没有接到实际连接端的策略不得显示为已执行。检查探测、推理、控制和退役各自的连接权限，不能借简化默认开放私网、回环或其他扩展域。
+- [x] 单测：`test_inference_egress_governance.py`、`test_plugin_precheck_and_drift.py` 和 `PluginMarketPage.test.tsx`。覆盖只批准部分能力、挑战缺失、换 boot、策略变更、重定向、混合 DNS 和撤权。
 - [ ] 实机：超管从 `DirectInferenceConnectModal.tsx` 预检真实端点，取消一项回流授权再提交，刷新并实际预测。仅撤回的能力不可用。对端发生漂移时拒绝旧确认，保留不使用预检的合法既有流程。
 - [ ] 对照：同端点对比原注册请求记录，每次预检只需一组正常的健康与配置请求，预检写库次数、拒绝目标收到的请求数和未授权能力增量均为零。故障只撤预填入口，不撤安全校验。
 
@@ -144,4 +144,4 @@ flowchart LR
 
 ## 当前状态
 
-已完成 C0–C3（迁移头 `bo0565` 修复安装公开投影与 `auth_token` 列长并接入受限运维回填 CLI；远端/隔离 PG 实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C4（预检和注册共用一次定义的探测规则）。
+已完成 C0–C4（预检已统一复用 `BackendTransport` 健康挑战与完整观测摘要，并删去未接线出网策略与重复漂移分类；远端/浏览器实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C5（让初始化凭据可消费，保证训练和预览可以重放）。

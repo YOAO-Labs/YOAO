@@ -62,7 +62,6 @@ from app.services.plugin_installation_observation import (
 )
 from app.services.plugin_precheck_token import (
     PrecheckTokenError,
-    compute_capability_digest,
     verify_precheck_observation_token,
 )
 from app.services.system_settings_service import SystemSettingsService
@@ -400,22 +399,13 @@ async def register_direct(
                 )
             except ValueError:
                 raise _conflict() from None
-            evidence = await observe_direct_plugin_registration(db, reserved, data)
+            evidence, observed_cap_digest = await observe_direct_plugin_registration(
+                db, reserved, data
+            )
             if data.observation_token:
                 from yoao_inference.plugin_credential_crypto import plugin_token_sha256
 
                 manifest = evidence["manifest"]
-                cap_digest = compute_capability_digest(
-                    device=manifest["resource"]["device"],
-                    models=manifest["models"],
-                    pools=manifest["pools"],
-                    managed_model_compatibility=manifest.get(
-                        "managed_model_compatibility", []
-                    ),
-                    managed_evaluation_supported="managed_evaluation"
-                    in manifest.get("capabilities", []),
-                    asset_manifest_sha256=manifest.get("asset_manifest_sha256"),
-                )
                 try:
                     verify_precheck_observation_token(
                         data.observation_token,
@@ -427,7 +417,7 @@ async def register_direct(
                         plugin_id=manifest["plugin_id"],
                         plugin_version=manifest["version"],
                         boot_id=evidence["boot_id"],
-                        capability_digest=cap_digest,
+                        capability_digest=observed_cap_digest,
                     )
                 except PrecheckTokenError as exc:
                     raise HTTPException(

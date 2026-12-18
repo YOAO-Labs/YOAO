@@ -6,31 +6,13 @@ import hashlib
 import hmac
 import json
 import time
-from typing import Any, Literal, Mapping
+from typing import Any
 from uuid import UUID
 
 from app.config import settings
 
 PRECHECK_TOKEN_DOMAIN = b"yoao-plugin-precheck-observation/v1"
 DEFAULT_PRECHECK_TTL_SECONDS = 300
-
-_DISPLAY_ONLY_FIELDS = frozenset(
-    {"display_name", "description", "homepage", "publisher", "license"}
-)
-_REVALIDATION_FIELDS = frozenset(
-    {
-        "models",
-        "pools",
-        "resource",
-        "capabilities",
-        "managed_model_compatibility",
-        "asset_manifest_sha256",
-        "allowed_asset_sources",
-        "default_params",
-        "class_order",
-        "labels",
-    }
-)
 
 
 class PrecheckTokenError(ValueError):
@@ -236,45 +218,3 @@ def verify_precheck_observation_token(
             diff=diff,
         )
     return claims
-
-
-ChangeClassification = Literal[
-    "unchanged",
-    "display_only",
-    "revalidation_required",
-    "new_installation_required",
-]
-
-
-def classify_plugin_capability_change(
-    previous_manifest: Mapping[str, Any],
-    candidate_manifest: Mapping[str, Any],
-) -> tuple[ChangeClassification, list[str]]:
-    changed_fields: list[str] = []
-    if previous_manifest.get("artifact") != candidate_manifest.get("artifact") or (
-        previous_manifest.get("plugin_id") != candidate_manifest.get("plugin_id")
-    ):
-        if previous_manifest.get("artifact") != candidate_manifest.get("artifact"):
-            changed_fields.append("artifact")
-        if previous_manifest.get("plugin_id") != candidate_manifest.get("plugin_id"):
-            changed_fields.append("plugin_id")
-        return "new_installation_required", changed_fields
-
-    all_keys = set(previous_manifest.keys()) | set(candidate_manifest.keys())
-    reval_changed: list[str] = []
-    display_changed: list[str] = []
-    for key in sorted(all_keys):
-        if previous_manifest.get(key) == candidate_manifest.get(key):
-            continue
-        if key in _DISPLAY_ONLY_FIELDS:
-            display_changed.append(key)
-        elif key in _REVALIDATION_FIELDS or key == "version":
-            reval_changed.append(key)
-        else:
-            reval_changed.append(key)
-
-    if reval_changed:
-        return "revalidation_required", reval_changed
-    if display_changed:
-        return "display_only", display_changed
-    return "unchanged", []

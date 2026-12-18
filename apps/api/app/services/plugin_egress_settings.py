@@ -239,30 +239,6 @@ async def get_inference_plugin_allowlists(
     return private_hosts, loopback_hosts
 
 
-async def build_inference_egress_policy(
-    db: AsyncSession,
-    *,
-    expected_revision: str | None = None,
-    scoped_targets: Sequence = (),
-    project_targets: Sequence | None = None,
-    deployment_deny_hosts: Sequence[str] = (),
-):
-    from yoao_inference.host_guard import EgressPolicyContext
-
-    private_hosts, loopback_hosts = await get_inference_plugin_allowlists(db)
-    snapshot = await SystemSettingsService.snapshot(db, actor_id=None)
-    return EgressPolicyContext(
-        security_profile=settings.plugin_security_profile,
-        policy_revision=snapshot.version,
-        expected_policy_revision=expected_revision,
-        deployment_deny_hosts=tuple(deployment_deny_hosts),
-        private_host_allowlist=tuple(private_hosts),
-        loopback_host_allowlist=tuple(loopback_hosts),
-        scoped_targets=tuple(scoped_targets),
-        project_targets=tuple(project_targets) if project_targets is not None else None,
-    )
-
-
 async def get_format_adapter_allowlists(
     db: AsyncSession,
 ) -> tuple[list[str], list[str]]:

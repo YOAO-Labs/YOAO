@@ -963,11 +963,34 @@ def verify_direct_endpoint_observation(
     }
 
 
+def compute_observed_direct_capability_digest(
+    manifest: dict[str, Any], setup: dict[str, Any]
+) -> tuple[str, list[dict[str, Any]], bool, str | None]:
+    from app.services.plugin_precheck_token import compute_capability_digest
+
+    observed_compat = _parse_observed_compatibility(
+        setup.get("managed_model_compatibility")
+    )
+    compat_dicts = [entry.model_dump(mode="json") for entry in observed_compat]
+    managed_eval_supported = setup.get("managed_evaluation") is True
+    asset_sha = setup.get("asset_manifest_sha256")
+    asset_sha_str = asset_sha if isinstance(asset_sha, str) else None
+    cap_digest = compute_capability_digest(
+        device=manifest["resource"]["device"],
+        models=manifest["models"],
+        pools=manifest["pools"],
+        managed_model_compatibility=compat_dicts,
+        managed_evaluation_supported=managed_eval_supported,
+        asset_manifest_sha256=asset_sha_str,
+    )
+    return cap_digest, compat_dicts, managed_eval_supported, asset_sha_str
+
+
 async def observe_direct_plugin_registration(
     db,
     reserved: PluginInstallationResponse,
     request: RegisterDirectPluginRequest,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str]:
     registry = await InferenceTopologyData(db).registry_facts(reserved.registry_id)
     if registry is None:
         raise PluginObservationRejected("reserved registry no longer exists")
@@ -978,7 +1001,7 @@ async def observe_direct_plugin_registration(
         setup = await client.setup()
     except Exception:
         raise PluginObservationRejected("authenticated setup unavailable") from None
-    return derive_direct_plugin_observation(
+    observed = derive_direct_plugin_observation(
         request,
         endpoint=registry.url,
         challenge=challenge,
@@ -986,6 +1009,10 @@ async def observe_direct_plugin_registration(
         health=health,
         setup=setup,
     )
+    cap_digest, _, _, _ = compute_observed_direct_capability_digest(
+        observed["manifest"], setup
+    )
+    return observed, cap_digest
 
 
 async def precheck_direct_plugin_endpoint(
@@ -999,43 +1026,38 @@ async def precheck_direct_plugin_endpoint(
     policy_revision: str,
     timeout_seconds: float = 10.0,
 ) -> dict[str, Any]:
-    import httpx
-    from yoao_inference.host_guard import build_pinned_http_transport
+    from types import SimpleNamespace
+    from yoao_inference.backend_transport import BackendTransport
     from yoao_inference.plugin_credential_crypto import plugin_token_sha256
-    from app.services.plugin_precheck_token import (
-        compute_capability_digest,
-        issue_precheck_observation_token,
-    )
+    from app.services.plugin_precheck_token import issue_precheck_observation_token
 
-    challenge = secrets.token_hex(32)
-    transport = build_pinned_http_transport(
-        private_host_allowlist=private_host_allowlist,
-        loopback_host_allowlist=loopback_host_allowlist,
-        enforce_private_and_loopback=True,
+    backend = SimpleNamespace(
+        id=None,
+        url=normalized_url,
+        auth_method="token",
+        auth_token=auth_token,
+        extra_params={},
+        gpu_resource_id=None,
+        health_meta=None,
     )
-    headers = {
-        "Authorization": f"Bearer {auth_token}",
-        "Accept": "application/json",
-    }
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout_seconds),
-        follow_redirects=False,
-        trust_env=False,
-        transport=transport,
-    ) as client:
-        health_resp = await client.get(
-            f"{normalized_url}/health",
-            params={"gpu_health_challenge": challenge},
-            headers=headers,
-        )
-        health_resp.raise_for_status()
-        health = health_resp.json()
-        setup_resp = await client.get(
-            f"{normalized_url}/setup",
-            headers=headers,
-        )
-        setup_resp.raise_for_status()
-        setup = setup_resp.json()
+    options = SimpleNamespace(
+        ml_health_timeout=timeout_seconds,
+        ml_predict_timeout=timeout_seconds,
+        ml_backend_storage_host="",
+        video_tracker_window_size_frames=300,
+        video_tracker_sam3_window_size_frames=16,
+        inference_plugin_private_host_allowlist=tuple(private_host_allowlist),
+        inference_plugin_loopback_host_allowlist=tuple(loopback_host_allowlist),
+    )
+    transport = BackendTransport(
+        backend, options=options, dispatch_context=None, observe=None
+    )
+    challenge = secrets.token_hex(32)
+    healthy, health = await transport.health_meta(gpu_health_challenge=challenge)
+    try:
+        setup = await transport.setup()
+    except Exception:
+        raise PluginObservationRejected("authenticated setup unavailable") from None
 
     probe_request = RegisterDirectPluginRequest(
         name="precheck",
@@ -1046,25 +1068,14 @@ async def precheck_direct_plugin_endpoint(
         probe_request,
         endpoint=normalized_url,
         challenge=challenge,
-        healthy=True,
+        healthy=healthy,
         health=health,
         setup=setup,
     )
-    observed_compat = _parse_observed_compatibility(
-        setup.get("managed_model_compatibility")
-    )
-    managed_eval_supported = setup.get("managed_evaluation") is True
-    asset_sha = setup.get("asset_manifest_sha256")
     manifest = observed["manifest"]
     resource = observed["resource"]
-    compat_dicts = [entry.model_dump(mode="json") for entry in observed_compat]
-    cap_digest = compute_capability_digest(
-        device=manifest["resource"]["device"],
-        models=manifest["models"],
-        pools=manifest["pools"],
-        managed_model_compatibility=compat_dicts,
-        managed_evaluation_supported=managed_eval_supported,
-        asset_manifest_sha256=asset_sha if isinstance(asset_sha, str) else None,
+    cap_digest, compat_dicts, managed_eval_supported, asset_sha_str = (
+        compute_observed_direct_capability_digest(manifest, setup)
     )
     obs_token, expires_at = issue_precheck_observation_token(
         actor_id=actor_id,
@@ -1091,7 +1102,7 @@ async def precheck_direct_plugin_endpoint(
         "pools": manifest["pools"],
         "managed_model_compatibility": compat_dicts,
         "managed_evaluation_supported": managed_eval_supported,
-        "asset_manifest_sha256": asset_sha if isinstance(asset_sha, str) else None,
+        "asset_manifest_sha256": asset_sha_str,
         "terminal_drain_supported": observed["terminal_drain_supported"],
         "capability_digest": cap_digest,
     }
