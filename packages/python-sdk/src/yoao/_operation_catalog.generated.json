@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 843,
+  "operation_count": 844,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -37196,6 +37196,54 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/TrainingNodeProvisionIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/training/nodes/ssh-fingerprint",
+      "method": "POST",
+      "path": "/api/v1/admin/training/nodes/ssh-fingerprint",
+      "operation_id": "probe_training_node_ssh_fingerprint_api_v1_admin_training_nodes_ssh_fingerprint_post",
+      "summary": "Probe Training Node Ssh Fingerprint",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeIn"
             }
           }
         }

@@ -73277,6 +73277,22 @@
             "title": "Created At",
             "type": "string"
           },
+          "draining": {
+            "default": false,
+            "title": "Draining",
+            "type": "boolean"
+          },
+          "executor_api_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executor Api Url"
+          },
           "host": {
             "title": "Host",
             "type": "string"
@@ -73288,6 +73304,29 @@
               "manual"
             ],
             "title": "Install Mode",
+            "type": "string"
+          },
+          "last_install_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Install Error"
+          },
+          "lifecycle_state": {
+            "default": "registered",
+            "enum": [
+              "registered",
+              "installed",
+              "online",
+              "claimable",
+              "revoked"
+            ],
+            "title": "Lifecycle State",
             "type": "string"
           },
           "node_id": {
@@ -73309,6 +73348,16 @@
             },
             "title": "Slots",
             "type": "array"
+          },
+          "ssh_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingNodeSshTargetOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "title": "Updated At",
@@ -73335,6 +73384,13 @@
             "minLength": 1,
             "title": "Api Base Url",
             "type": "string"
+          },
+          "cpu_slots": {
+            "default": 1,
+            "maximum": 32.0,
+            "minimum": 1.0,
+            "title": "Cpu Slots",
+            "type": "integer"
           },
           "gpus": {
             "items": {
@@ -73366,6 +73422,21 @@
             "title": "Node Id",
             "type": "string"
           },
+          "re_pair": {
+            "default": false,
+            "title": "Re Pair",
+            "type": "boolean"
+          },
+          "ssh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingNodeSshAuthIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state_root": {
             "default": "/var/lib/yoao-training-executor",
             "maxLength": 255,
@@ -73384,6 +73455,13 @@
       },
       "TrainingNodeProvisionOut": {
         "properties": {
+          "configured_units": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Configured Units",
+            "type": "array"
+          },
           "contains_lease_signing_key": {
             "default": false,
             "title": "Contains Lease Signing Key",
@@ -73400,9 +73478,21 @@
           "node": {
             "$ref": "#/components/schemas/TrainingNodeOut"
           },
+          "re_paired": {
+            "default": false,
+            "title": "Re Paired",
+            "type": "boolean"
+          },
           "reused_existing": {
             "title": "Reused Existing",
             "type": "boolean"
+          },
+          "skipped_existing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped Existing",
+            "type": "array"
           }
         },
         "required": [
@@ -73435,17 +73525,115 @@
       },
       "TrainingNodeSlotOut": {
         "properties": {
+          "active_subject_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Subject Id"
+          },
+          "busy": {
+            "default": false,
+            "title": "Busy",
+            "type": "boolean"
+          },
+          "claimable": {
+            "default": false,
+            "title": "Claimable",
+            "type": "boolean"
+          },
+          "cpu_slot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Slot"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
           },
           "device_kind": {
             "enum": [
+              "gpu",
               "cuda",
               "cpu"
             ],
             "title": "Device Kind",
             "type": "string"
+          },
+          "draining": {
+            "default": false,
+            "title": "Draining",
+            "type": "boolean"
+          },
+          "generation": {
+            "default": 1,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "installed": {
+            "default": false,
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "installed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed At"
+          },
+          "installed_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Unit"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "lifecycle_state": {
+            "default": "registered",
+            "enum": [
+              "registered",
+              "installed",
+              "online",
+              "claimable",
+              "revoked"
+            ],
+            "title": "Lifecycle State",
+            "type": "string"
+          },
+          "online": {
+            "default": false,
+            "title": "Online",
+            "type": "boolean"
           },
           "physical_gpu_uuid": {
             "anyOf": [
@@ -73509,6 +73697,155 @@
           "created_at"
         ],
         "title": "TrainingNodeSlotOut",
+        "type": "object"
+      },
+      "TrainingNodeSshAuthIn": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_method": {
+            "default": "password",
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "expected_host_key_fingerprint": {
+            "maxLength": 128,
+            "minLength": 10,
+            "title": "Expected Host Key Fingerprint",
+            "type": "string"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "private_key": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Key"
+          },
+          "username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "expected_host_key_fingerprint"
+        ],
+        "title": "TrainingNodeSshAuthIn",
+        "type": "object"
+      },
+      "TrainingNodeSshFingerprintProbeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "title": "TrainingNodeSshFingerprintProbeIn",
+        "type": "object"
+      },
+      "TrainingNodeSshFingerprintProbeOut": {
+        "properties": {
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "key_type": {
+            "title": "Key Type",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "key_type",
+          "fingerprint"
+        ],
+        "title": "TrainingNodeSshFingerprintProbeOut",
+        "type": "object"
+      },
+      "TrainingNodeSshTargetOut": {
+        "properties": {
+          "host_key_fingerprint": {
+            "title": "Host Key Fingerprint",
+            "type": "string"
+          },
+          "port": {
+            "default": 22,
+            "title": "Port",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "host_key_fingerprint"
+        ],
+        "title": "TrainingNodeSshTargetOut",
         "type": "object"
       },
       "TrainingOrigin": {
@@ -87680,6 +88017,52 @@
           }
         ],
         "summary": "Provision Training Node",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes/ssh-fingerprint": {
+      "post": {
+        "operationId": "probe_training_node_ssh_fingerprint_api_v1_admin_training_nodes_ssh_fingerprint_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Probe Training Node Ssh Fingerprint",
         "tags": [
           "admin-training"
         ]
