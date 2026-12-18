@@ -141,3 +141,12 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
 - Verification:
   - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_local_process_inference.py -v`: 2 passed.
   - `apps/api/.venv/bin/python -m pytest apps/inference/tests/test_gpu_cross_carrier_sharing.py apps/inference/tests/test_gpu_non_container_qualification.py apps/inference/tests/test_gpu_cold_start_contention.py -v`: 11 passed (direct-vs-direct, process-vs-container, direct-vs-container, concurrent cold start with peak VRAM <= allocatable, active tracker, unload refusal, unknown external VRAM, cross-host fake duplicate UUID, dual control plane, D1 collision, Redis loss & reconciliation, and live `local_process` GPU launch/stop).
+
+## G15 — Zero-manual-JSON trainer onboarding and isolated trial-train qualification
+
+- Implementation:
+  - Added [trainer_auto_qualification.py](../../../../apps/api/app/services/trainer_auto_qualification.py) providing zero-manual-JSON artifact discovery (`discover_and_normalize_trainer` for pinned OCI images and node-listed trusted local packages, rejecting arbitrary host paths, shell entrypoints, and self-declared `official` tier), real isolated trial-train evidence evaluation (`evaluate_trial_train_evidence` checking immutable inputs, native loaded members, `events.jsonl`, `result.json`, output/checkpoint digests, cancel/process cleanup, optional declared CPU preview, non-publishable `trial_only` guard, and CPU-never-grants-GPU gating), and trusted HMAC node receipt verification (`sign_node_qualification_receipt` / `verify_node_qualification_receipt`).
+  - Added `TrainerAutoOnboardingService` enforcing `expected_revision` CAS transitions (`registered -> qualified -> enabled`), `strict` explicit super-admin enable vs `lan` exact-identity pre-authorized auto-enable, receipt anti-replay, plugin ID & active framework uniqueness (idempotent same-intent replay, retire-before-replace), drift re-qualification without mutating already-frozen jobs, and step resumption.
+- Verification:
+  - `cd apps/api && uv run pytest --noconftest tests/test_trainer_auto_qualification.py -v`: 3 passed.
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/contracts/training_contract/ -q`: 143 passed.

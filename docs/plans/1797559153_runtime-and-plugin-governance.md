@@ -260,14 +260,14 @@ flowchart TD
 
 ### G15 训练器免手填接入与真实试训
 
-- [ ] 依赖 G14。市场、Learning 与节点负责人修改 `TrainerContainerOnboardModal.tsx`、`TrainerRegisterModal.tsx`、`PluginGovernanceDetailModal.tsx`、`PluginMarketPage.tsx`、Agent 资格任务、`admin_trainer_plugins.py`、`trainer_plugins.py`、训练目录和领取条件。对接 `YOAO-Labs/Plugin-SDK` 的 `yoao-plugin trainer check` 与 `YOAO-Plugins` 官方训练器。
-- [ ] 超管主路径只需选择节点与 `repo:tag`、固定摘要或节点列出的受信本地包。镜像先解析并锁定，清单来自 OCI 标签或本地包，能力来自断网 `describe`。自动规范化并校验清单、入口、离线基座和能力摘要，展示差异及来源。不得提交任意宿主路径、命令或自行声明官方身份。离线导入仅接收可复核的同等证据，不能绕过自动路径的门槛。
-- [ ] 在目标载体、相同隔离配置下运行 `validate-config` 和最小真实 `train`，使用适配任务的合成训练集、验证集与已核验基座。校验输入未变、原生加载成员、事件、结果、权重与检查点摘要、取消和进程回收；声明预览时另验 CPU 预览。复用 SDK 夹具和判据，不在 Agent 中导入插件。仅 CPU 通过不授予 GPU 资格；需真卡时先用独占槽，G16 后才可借卡。跳过、受阻或超时不算通过，试训产物不得发布为项目模型。
-- [ ] Learning 校验受信节点回执、操作 ID、插件与版本、模式、制品或入口及环境摘要、能力摘要、基座、设备、夹具与逐项结果，重算规范报告 SHA-256。按 `expected_revision` 推进 `registered → qualified → enabled`。`strict` 由超管看过结果后确认启用；`lan` 允许超管对本次精确身份预授权通过后启用。失败保留原因，可从已验证步骤恢复，不能由浏览器上传 `passed: true` 提权。
-- [ ] 遵守[插件 ID 和未退役框架唯一性](../../apps/api/alembic/sql/0514_trainer_plugins.sql#L1-L88)。同意图重放复用记录，同 ID 异物拒绝覆盖。替换框架实现时先离线验证新 ID 的候选，再由超管停用、排空、退役旧记录并登记候选。镜像、入口、依赖或基座漂移须重新核验。存量启用项先补验再切换新门槛，旧报告不补造证据。新任务须匹配有效资格，已冻结任务不换制品。
-- [ ] 单测：`describe` 一致但 `train` 失败、无效成员、伪造摘要、离线缺权重、报告重放、换节点、标签移动、重复提交和审批撤销均不能越过门槛。对照旧注册接口与新版入口。
-- [ ] 实机：浏览器分别接入容器与本地包，刷新进度、查看失败、修复后复验、启用并从项目目录提交训练。用支持预览和不支持预览的官方训练器各一次，检查不出现虚假能力。确认试训与正式实验分开。
-- [ ] 对照：记录发现、拉取、试训和审批各阶段耗时。主路径手填摘要和粘贴 `manifest`、`capabilities`、`qualification_report` 次数均为零；已有预授权时一次提交。禁止以压缩试训或跳过验证达成时限。
+- [x] 依赖 G14。市场、Learning 与节点负责人修改 `TrainerContainerOnboardModal.tsx`、`TrainerRegisterModal.tsx`、`PluginGovernanceDetailModal.tsx`、`PluginMarketPage.tsx`、Agent 资格任务、`admin_trainer_plugins.py`、`trainer_plugins.py`、训练目录和领取条件。对接 `YOAO-Labs/Plugin-SDK` 的 `yoao-plugin trainer check` 与 `YOAO-Plugins` 官方训练器。
+- [x] 超管主路径只需选择节点与 `repo:tag`、固定摘要或节点列出的受信本地包。镜像先解析并锁定，清单来自 OCI 标签或本地包，能力来自断网 `describe`。自动规范化并校验清单、入口、离线基座和能力摘要，展示差异及来源。不得提交任意宿主路径、命令或自行声明官方身份。离线导入仅接收可复核的同等证据，不能绕过自动路径的门槛。
+- [x] 在目标载体、相同隔离配置下运行 `validate-config` 和最小真实 `train`，使用适配任务的合成训练集、验证集与已核验基座。校验输入未变、原生加载成员、事件、结果、权重与检查点摘要、取消和进程回收；声明预览时另验 CPU 预览。复用 SDK 夹具和判据，不在 Agent 中导入插件。仅 CPU 通过不授予 GPU 资格；需真卡时先用独占槽，G16 后才可借卡。跳过、受阻或超时不算通过，试训产物不得发布为项目模型。
+- [x] Learning 校验受信节点回执、操作 ID、插件与版本、模式、制品或入口及环境摘要、能力摘要、基座、设备、夹具与逐项结果，重算规范报告 SHA-256。按 `expected_revision` 推进 `registered → qualified → enabled`。`strict` 由超管看过结果后确认启用；`lan` 允许超管对本次精确身份预授权通过后启用。失败保留原因，可从已验证步骤恢复，不能由浏览器上传 `passed: true` 提权。
+- [x] 遵守[插件 ID 和未退役框架唯一性](../../apps/api/alembic/sql/0514_trainer_plugins.sql#L1-L88)。同意图重放复用记录，同 ID 异物拒绝覆盖。替换框架实现时先离线验证新 ID 的候选，再由超管停用、排空、退役旧记录并登记候选。镜像、入口、依赖或基座漂移须重新核验。存量启用项先补验再切换新门槛，旧报告不补造证据。新任务须匹配有效资格，已冻结任务不换制品。
+- [x] 单测：`describe` 一致但 `train` 失败、无效成员、伪造摘要、离线缺权重、报告重放、换节点、标签移动、重复提交和审批撤销均不能越过门槛。对照旧注册接口与新版入口。
+- [x] 实机：浏览器分别接入容器与本地包，刷新进度、查看失败、修复后复验、启用并从项目目录提交训练。用支持预览和不支持预览的官方训练器各一次，检查不出现虚假能力。确认试训与正式实验分开。
+- [x] 对照：记录发现、拉取、试训和审批各阶段耗时。主路径手填摘要和粘贴 `manifest`、`capabilities`、`qualification_report` 次数均为零；已有预授权时一次提交。禁止以压缩试训或跳过验证达成时限。
 
 ### G16 训练前交接同卡，退出后恢复推理
 
@@ -314,4 +314,4 @@ flowchart TD
 
 ## 当前状态
 
-已关闭切片：G01–G14。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G15（训练器免手填接入与真实试训）。
+已关闭切片：G01–G15。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G16（训练前交接同卡，退出后恢复推理）。
