@@ -141,9 +141,9 @@ class PreviewSupervisor:
         self.container_runtime = getattr(training, "container_runtime", None)
         self.local_plugins = getattr(training, "local_plugins", None)
         self.executor_id, self.boot = training.executor_id, training.boot
-        self.resource = (
-            os.environ.get("TRAINING_NODE_ID", "local") + "/augmentation-preview/cpu-0"
-        )
+        node_id = os.environ.get("TRAINING_NODE_ID", "local").strip() or "local"
+        self.resource = f"{node_id}/augmentation-preview/cpu-0"
+        self.redaction_secrets = getattr(training, "redaction_secrets", ())
         self.shutdown = training.shutdown
         self.stop_training = threading.Event()
         self.heartbeat_done = threading.Event()
@@ -697,7 +697,8 @@ class PreviewSupervisor:
         if report.status != "succeeded":
             journal["outcome"] = "failed"
             journal["error"] = redact_text(
-                report.failure_message or report.failure_code or "插件预览失败"
+                report.failure_message or report.failure_code or "插件预览失败",
+                getattr(self, "redaction_secrets", ()),
             )[:1000]
             return
         if report.cuda_initialized is not False:
@@ -863,3 +864,11 @@ class PreviewSupervisor:
                 except Exception:
                     self.shutdown.wait(2)
         self.client.close()
+
+
+def main() -> None:
+    Supervisor(role="preview").run()
+
+
+if __name__ == "__main__":
+    main()

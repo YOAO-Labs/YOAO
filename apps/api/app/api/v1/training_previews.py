@@ -42,7 +42,7 @@ from app.schemas.training_run import (
 from app.services import training_previews as service
 from app.services.training_dataset_analysis import stream_media
 from app.services.training_authority_contract import TrainingAuthorityPort
-from app.services.training_preview_data import get_preview
+from app.services.training_preview_data import executor_preview, get_preview
 from app.services.identity_contracts import IdentityActorFacts
 
 router = APIRouter(
@@ -234,6 +234,25 @@ async def image(
         raise
 
 
+async def _assert_preview_slot_ownership(
+    db: AsyncSession, preview_id: uuid.UUID, identity
+) -> None:
+    if not getattr(identity, "scoped", False):
+        return
+    if getattr(identity, "purpose", None) != "preview":
+        raise HTTPException(
+            status_code=403, detail="非预览用途凭据禁止操作原生增强预览"
+        )
+    preview = await executor_preview(db, preview_id)
+    if preview is None:
+        raise HTTPException(status_code=404, detail="原生预览不存在")
+    if not preview.resource_id or not identity.allows_resource(preview.resource_id):
+        raise HTTPException(
+            status_code=403,
+            detail="预览执行器令牌仅限绑定槽位使用，禁止跨槽或跨节点操作预览",
+        )
+
+
 @executor_router.post("/claim", response_model=PreviewClaimResponse)
 async def claim(
     body: PreviewClaim,
@@ -258,7 +277,9 @@ async def heartbeat(
     body: ExecutorFence,
     db: AsyncSession = Depends(get_db),
     training_authority: TrainingAuthorityPort = Depends(get_training_authority),
+    identity=Depends(preview_executor_auth),
 ):
+    await _assert_preview_slot_ownership(db, preview_id, identity)
     result = await service.heartbeat(
         db, preview_id, body, training_authority=training_authority
     )
@@ -272,7 +293,9 @@ async def uploads(
     body: PreviewUploads,
     db: AsyncSession = Depends(get_db),
     training_authority: TrainingAuthorityPort = Depends(get_training_authority),
+    identity=Depends(preview_executor_auth),
 ):
+    await _assert_preview_slot_ownership(db, preview_id, identity)
     result = await service.uploads(
         db, preview_id, body, training_authority=training_authority
     )
@@ -286,7 +309,9 @@ async def finish(
     body: PreviewFinish,
     db: AsyncSession = Depends(get_db),
     training_authority: TrainingAuthorityPort = Depends(get_training_authority),
+    identity=Depends(preview_executor_auth),
 ):
+    await _assert_preview_slot_ownership(db, preview_id, identity)
     preview = await service.finish(
         db, preview_id, body, training_authority=training_authority
     )
@@ -299,7 +324,9 @@ async def recover(
     preview_id: uuid.UUID,
     body: PreviewRecovery,
     db: AsyncSession = Depends(get_db),
+    identity=Depends(preview_executor_auth),
 ) -> dict:
+    await _assert_preview_slot_ownership(db, preview_id, identity)
     await service.recover(db, preview_id, body)
     await db.commit()
     return {"recovered": True}

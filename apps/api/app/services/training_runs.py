@@ -707,7 +707,14 @@ async def fenced(db, attempt_id, fence: ExecutorFence, *, allow_terminal=False):
         or not await data.attempt_matches(db, attempt.id, fence)
         or (
             not allow_terminal
-            and (lease.attempt_id != attempt.id or attempt.status in TERMINAL)
+            and (
+                lease.attempt_id != attempt.id
+                or attempt.status in TERMINAL
+                or (
+                    attempt.lease_fence_epoch is not None
+                    and int(lease.fence_epoch or 0) != int(attempt.lease_fence_epoch)
+                )
+            )
         )
     ):
         raise HTTPException(
@@ -766,8 +773,13 @@ def claim_token(
             fence_token=resolved_fence,
             keyring_raw=lease_key,
         )
+    fallback_secret = (
+        settings.training_executor_token.encode()
+        if settings.training_executor_token
+        else f"yoao-training-lease:{settings.secret_key}".encode()
+    )
     return hmac.new(
-        settings.training_executor_token.encode(),
+        fallback_secret,
         f"{attempt.id}:{claim_id}".encode(),
         hashlib.sha256,
     ).hexdigest()
@@ -818,6 +830,14 @@ def candidate_claim_tokens(
         ).hexdigest()
         if legacy not in candidates:
             candidates.append(legacy)
+    elif not lease_key:
+        fallback = hmac.new(
+            f"yoao-training-lease:{settings.secret_key}".encode(),
+            f"{attempt.id}:{claim_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if fallback not in candidates:
+            candidates.append(fallback)
     return candidates
 
 
@@ -922,10 +942,15 @@ async def assignment(db, run, attempt, token):
 
 
 async def claim(db, body, *, training_authority: TrainingAuthorityPort):
-    slots = {slot["resource_id"]: slot for slot in configured_resource_slots()}
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    slots = {
+        slot["resource_id"]: slot
+        for slot in configured_resource_slots(include_draining=True)
+    }
     slot = slots.get(body.resource_id)
     if (
-        not training_executor_configured()
+        not training_executor_configured(include_draining=True)
         or slot is None
         or (
             slot["device_kind"] == "gpu"
@@ -975,7 +1000,11 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 )
             return await assignment(db, run, attempt, matched_token)
         return None
-    if body.recover_only:
+    if (
+        body.recover_only
+        or slot.get("draining")
+        or TrainingNodeRegistry().is_resource_draining(body.resource_id)
+    ):
         return None
     candidates = await data.gpu_queue(db)
     for run in candidates:
@@ -1812,28 +1841,40 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
     if body.new_boot_id == body.boot_id:
         raise HTTPException(status_code=422, detail="恢复需要新的执行器启动身份")
     lease, run, attempt = await fenced(db, attempt_id, body, allow_terminal=True)
-    if attempt.status not in TERMINAL:
-        if lease.attempt_id != attempt.id:
-            raise HTTPException(status_code=409, detail="GPU 租约已变化")
-        status = "cancelled" if run.status == "cancelling" else "failed"
-        error = "执行器重启，已通过独占资源锁确认旧进程退出"
-        at = now()
-        failure = failure_receipt(
-            "execution_lost",
-            "execution",
-            run.config_digest,
-            error,
-            source="platform",
-        )
-        await data.finish_executor_attempt(
-            db,
-            run.id,
-            attempt.id,
-            body,
-            status,
-            at,
-            error,
-            failure=failure,
-            recovery_boot=body.new_boot_id,
-        )
-        await _terminal_job(db, run, attempt, status, at, error)
+    if attempt.status in TERMINAL:
+        if attempt.finish_request_digest is not None or (
+            attempt.lease_fence_epoch is not None
+            and int(lease.fence_epoch or 0) != int(attempt.lease_fence_epoch)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "stale_attempt",
+                    "message": "执行尝试或租约已变化，拒绝迟到恢复回报",
+                },
+            )
+        return
+    if lease.attempt_id != attempt.id:
+        raise HTTPException(status_code=409, detail="GPU 租约已变化")
+    status = "cancelled" if run.status == "cancelling" else "failed"
+    error = "执行器重启，已通过独占资源锁确认旧进程退出"
+    at = now()
+    failure = failure_receipt(
+        "execution_lost",
+        "execution",
+        run.config_digest,
+        error,
+        source="platform",
+    )
+    await data.finish_executor_attempt(
+        db,
+        run.id,
+        attempt.id,
+        body,
+        status,
+        at,
+        error,
+        failure=failure,
+        recovery_boot=body.new_boot_id,
+    )
+    await _terminal_job(db, run, attempt, status, at, error)

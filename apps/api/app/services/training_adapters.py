@@ -96,9 +96,14 @@ def supports_managed_evaluation(framework: str, *, backend: Any = None) -> bool:
     return backend_supports_managed_evaluation(backend, framework)
 
 
-def configured_resource_slots() -> tuple[dict[str, Any], ...]:
+def configured_resource_slots(
+    *, include_draining: bool = False
+) -> tuple[dict[str, Any], ...]:
+    from app.services.training_node_registry import TrainingNodeRegistry
+
     node = settings.training_node_id
     slots: list[dict[str, Any]] = []
+    seen_resources: set[str] = set()
     seen_gpu: set[str] = set()
     candidates: list[str] = []
     primary = settings.training_gpu_uuid.strip()
@@ -111,29 +116,58 @@ def configured_resource_slots() -> tuple[dict[str, Any], ...]:
     for gpu_uuid in candidates:
         if gpu_uuid.startswith("GPU-") and gpu_uuid not in seen_gpu:
             seen_gpu.add(gpu_uuid)
+            res_id = f"{node}/{gpu_uuid}"
+            seen_resources.add(res_id)
             slots.append(
                 {
-                    "resource_id": f"{node}/{gpu_uuid}",
+                    "resource_id": res_id,
                     "device_kind": "gpu",
                     "gpu_uuid": gpu_uuid,
+                    "draining": False,
                 }
             )
     for index in range(max(0, int(settings.training_cpu_slots))):
-        slots.append(
-            {
-                "resource_id": f"{node}/cpu-{index}",
-                "device_kind": "cpu",
-                "gpu_uuid": None,
-            }
-        )
+        res_id = f"{node}/cpu-{index}"
+        if res_id not in seen_resources:
+            seen_resources.add(res_id)
+            slots.append(
+                {
+                    "resource_id": res_id,
+                    "device_kind": "cpu",
+                    "gpu_uuid": None,
+                    "draining": False,
+                }
+            )
+    for reg_slot in TrainingNodeRegistry().active_training_slots(
+        include_draining=include_draining
+    ):
+        res_id = reg_slot["resource_id"]
+        if res_id not in seen_resources:
+            seen_resources.add(res_id)
+            slots.append(
+                {
+                    "resource_id": res_id,
+                    "device_kind": reg_slot["device_kind"],
+                    "gpu_uuid": reg_slot["gpu_uuid"],
+                    "draining": bool(reg_slot.get("draining", False)),
+                }
+            )
     return tuple(slots)
 
 
-def training_executor_configured() -> bool:
-    return bool(
-        settings.training_enabled
-        and len(settings.training_executor_token) >= 32
-        and configured_resource_slots()
+def training_executor_configured(*, include_draining: bool = False) -> bool:
+    if not settings.training_enabled:
+        return False
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    static_ready = bool(
+        len(settings.training_executor_token) >= 32
+        and configured_resource_slots(include_draining=include_draining)
+    )
+    if static_ready:
+        return True
+    return TrainingNodeRegistry().has_active_training_slots(
+        include_draining=include_draining
     )
 
 

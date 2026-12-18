@@ -1,13 +1,14 @@
 """Project training and the separately authenticated executor protocol."""
 
+import asyncio
 import secrets
 import uuid
 from copy import deepcopy
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,14 +84,19 @@ async def executor_auth(x_training_executor_token: str = Header(default="")):
     from app.services.training_node_registry import (
         ScopedExecutorIdentity,
         TrainingNodeRegistry,
+        is_scoped_executor_token,
     )
 
     if not settings.training_enabled:
         raise HTTPException(status_code=403, detail="执行器认证失败")
-    scoped = TrainingNodeRegistry().verify_scoped_token(
-        x_training_executor_token, expected_purpose="training"
-    )
-    if scoped is not None:
+    if is_scoped_executor_token(x_training_executor_token):
+        scoped = TrainingNodeRegistry().verify_scoped_token(
+            x_training_executor_token, expected_purpose="training"
+        )
+        if scoped is None:
+            raise HTTPException(
+                status_code=403, detail="训练槽位受限凭据无效、已撤权或用途不符"
+            )
         return scoped
     expected = settings.training_executor_token
     if len(expected) < 32 or not secrets.compare_digest(
@@ -110,14 +116,19 @@ async def preview_executor_auth(x_training_executor_token: str = Header(default=
     from app.services.training_node_registry import (
         ScopedExecutorIdentity,
         TrainingNodeRegistry,
+        is_scoped_executor_token,
     )
 
     if not settings.training_enabled:
         raise HTTPException(status_code=403, detail="预览执行器认证失败")
-    scoped = TrainingNodeRegistry().verify_scoped_token(
-        x_training_executor_token, expected_purpose="preview"
-    )
-    if scoped is not None:
+    if is_scoped_executor_token(x_training_executor_token):
+        scoped = TrainingNodeRegistry().verify_scoped_token(
+            x_training_executor_token, expected_purpose="preview"
+        )
+        if scoped is None:
+            raise HTTPException(
+                status_code=403, detail="预览槽位受限凭据无效、已撤权或用途不符"
+            )
         return scoped
     expected = settings.training_executor_token
     if len(expected) < 32 or not secrets.compare_digest(
@@ -131,6 +142,25 @@ async def preview_executor_auth(x_training_executor_token: str = Header(default=
         resource_id=None,
         scoped=False,
     )
+
+
+async def _assert_attempt_slot_ownership(
+    db: AsyncSession, attempt_id: uuid.UUID, identity: Any
+) -> None:
+    if not getattr(identity, "scoped", False):
+        return
+    if getattr(identity, "purpose", None) != "training":
+        raise HTTPException(
+            status_code=403, detail="非训练用途凭据禁止操作训练执行尝试"
+        )
+    attempt = await data.get_attempt(db, attempt_id)
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="执行尝试不存在")
+    if not attempt.resource_id or not identity.allows_resource(attempt.resource_id):
+        raise HTTPException(
+            status_code=403,
+            detail="执行器令牌仅限绑定槽位使用，禁止跨槽或跨节点操作尝试",
+        )
 
 
 executor_router = APIRouter(
@@ -625,7 +655,9 @@ async def heartbeat(
     body: ExecutorHeartbeat,
     db: AsyncSession = Depends(get_db),
     training_authority: TrainingAuthorityPort = Depends(get_training_authority),
+    identity=Depends(executor_auth),
 ) -> dict:
+    await _assert_attempt_slot_ownership(db, attempt_id, identity)
     result = await service.heartbeat(
         db, attempt_id, body, training_authority=training_authority
     )
@@ -637,8 +669,12 @@ async def heartbeat(
     "/attempts/{attempt_id}/uploads", response_model=ExecutorUploadResponse
 )
 async def uploads(
-    attempt_id: uuid.UUID, body: ExecutorUpload, db: AsyncSession = Depends(get_db)
+    attempt_id: uuid.UUID,
+    body: ExecutorUpload,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(executor_auth),
 ) -> dict:
+    await _assert_attempt_slot_ownership(db, attempt_id, identity)
     result = await service.authorize_upload(db, attempt_id, body)
     await db.commit()
     return result
@@ -652,7 +688,9 @@ async def finish(
     body: ExecutorFinish,
     db: AsyncSession = Depends(get_db),
     training_authority: TrainingAuthorityPort = Depends(get_training_authority),
+    identity=Depends(executor_auth),
 ):
+    await _assert_attempt_slot_ownership(db, attempt_id, identity)
     result = await service.finish(
         db, attempt_id, body, training_authority=training_authority
     )
@@ -664,8 +702,12 @@ async def finish(
     "/attempts/{attempt_id}/recover", response_model=ExecutorRecoveryResponse
 )
 async def recover(
-    attempt_id: uuid.UUID, body: ExecutorRecovery, db: AsyncSession = Depends(get_db)
+    attempt_id: uuid.UUID,
+    body: ExecutorRecovery,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(executor_auth),
 ) -> dict:
+    await _assert_attempt_slot_ownership(db, attempt_id, identity)
     await service.recover(db, attempt_id, body)
     await db.commit()
     return {"recovered": True}
@@ -684,6 +726,32 @@ class TrainingNodeGpuIn(BaseModel):
     name: StrictStr | None = Field(default=None, max_length=255)
 
 
+class TrainingNodeSshAuthIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    port: StrictInt = Field(default=22, ge=1, le=65535)
+    username: StrictStr = Field(min_length=1, max_length=64)
+    expected_host_key_fingerprint: StrictStr = Field(min_length=10, max_length=128)
+    auth_method: Literal["password", "private_key"] = "password"
+    password: StrictStr | None = Field(default=None, max_length=512, repr=False)
+    private_key: StrictStr | None = Field(default=None, max_length=16384, repr=False)
+    passphrase: StrictStr | None = Field(default=None, max_length=512, repr=False)
+
+
+class TrainingNodeSshFingerprintProbeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: StrictStr = Field(min_length=1, max_length=254)
+    port: StrictInt = Field(default=22, ge=1, le=65535)
+
+
+class TrainingNodeSshFingerprintProbeOut(BaseModel):
+    host: str
+    port: int
+    key_type: str
+    fingerprint: str
+
+
 class TrainingNodeProvisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -692,22 +760,45 @@ class TrainingNodeProvisionIn(BaseModel):
     install_mode: Literal["local", "ssh", "manual"] = "local"
     api_base_url: StrictStr = Field(min_length=1, max_length=512)
     gpus: list[TrainingNodeGpuIn] = Field(default_factory=list, max_length=64)
+    cpu_slots: StrictInt = Field(default=1, ge=1, le=32)
     state_root: StrictStr = Field(
         default="/var/lib/yoao-training-executor", min_length=1, max_length=255
     )
+    re_pair: StrictBool = False
+    ssh: TrainingNodeSshAuthIn | None = None
 
 
 class TrainingNodeSlotOut(BaseModel):
     slot_id: str
     purpose: Literal["training", "preview"]
     resource_id: str
-    device_kind: Literal["cuda", "cpu"]
+    device_kind: Literal["gpu", "cuda", "cpu"]
     physical_gpu_uuid: str | None = None
+    cpu_slot: int | None = None
     state_dir: str
     token_id: str
+    generation: int = 1
+    installed: bool = False
+    installed_unit: str | None = None
+    online: bool = False
+    busy: bool = False
+    claimable: bool = False
+    draining: bool = False
+    lifecycle_state: Literal[
+        "registered", "installed", "online", "claimable", "revoked"
+    ] = "registered"
+    active_subject_id: str | None = None
+    last_seen_at: str | None = None
     revoked: bool = False
     created_at: str
+    installed_at: str | None = None
     revoked_at: str | None = None
+
+
+class TrainingNodeSshTargetOut(BaseModel):
+    port: int = 22
+    username: str
+    host_key_fingerprint: str
 
 
 class TrainingNodeOut(BaseModel):
@@ -715,7 +806,14 @@ class TrainingNodeOut(BaseModel):
     host: str
     install_mode: Literal["local", "ssh", "manual"]
     api_base_url: str
+    executor_api_url: str | None = None
     preview_slot_id: str
+    lifecycle_state: Literal[
+        "registered", "installed", "online", "claimable", "revoked"
+    ] = "registered"
+    draining: bool = False
+    last_install_error: str | None = None
+    ssh_target: TrainingNodeSshTargetOut | None = None
     revoked: bool = False
     created_at: str
     updated_at: str
@@ -725,7 +823,10 @@ class TrainingNodeOut(BaseModel):
 class TrainingNodeProvisionOut(BaseModel):
     node: TrainingNodeOut
     reused_existing: bool
+    re_paired: bool = False
     newly_issued_slots: int
+    configured_units: list[str] = Field(default_factory=list)
+    skipped_existing: list[str] = Field(default_factory=list)
     manual_setup_command: str
     contains_lease_signing_key: bool = False
 
@@ -737,33 +838,86 @@ class TrainingNodeRevokeIn(BaseModel):
 
 
 @admin_router.get("/nodes", response_model=list[TrainingNodeOut])
-async def list_training_nodes() -> list[TrainingNodeOut]:
-    from app.services.training_node_registry import TrainingNodeRegistry
+async def list_training_nodes(
+    db: AsyncSession = Depends(get_db),
+) -> list[TrainingNodeOut]:
+    from app.services.training_node_provisioner import list_projected_training_nodes
 
-    return [
-        TrainingNodeOut.model_validate(item)
-        for item in TrainingNodeRegistry().list_nodes()
-    ]
+    items = await list_projected_training_nodes(db)
+    return [TrainingNodeOut.model_validate(item) for item in items]
+
+
+@admin_router.post(
+    "/nodes/ssh-fingerprint",
+    response_model=TrainingNodeSshFingerprintProbeOut,
+)
+async def probe_training_node_ssh_fingerprint(
+    body: TrainingNodeSshFingerprintProbeIn,
+) -> TrainingNodeSshFingerprintProbeOut:
+    from app.services.ssh_ephemeral_credentials import probe_ssh_host_fingerprint
+
+    try:
+        probed = await asyncio.to_thread(
+            probe_ssh_host_fingerprint, body.host, body.port
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "training_node_ssh_probe_failed",
+                "message": f"获取目标训练节点 SSH 指纹失败：{exc}",
+            },
+        ) from None
+    return TrainingNodeSshFingerprintProbeOut.model_validate(probed)
 
 
 @admin_router.post("/nodes/provision", response_model=TrainingNodeProvisionOut)
 async def provision_training_node(
     body: TrainingNodeProvisionIn,
+    db: AsyncSession = Depends(get_db),
 ) -> TrainingNodeProvisionOut:
+    from app.services.training_node_provisioner import (
+        provision_and_start_training_node,
+    )
     from app.services.training_node_registry import (
+        TrainingNodeDrainingError,
         TrainingNodeError,
-        TrainingNodeRegistry,
     )
 
+    ssh_dict = None
+    if body.ssh is not None:
+        ssh_dict = {
+            "port": body.ssh.port,
+            "username": body.ssh.username,
+            "expected_host_key_fingerprint": body.ssh.expected_host_key_fingerprint,
+            "auth_method": body.ssh.auth_method,
+            "password": body.ssh.password,
+            "private_key": body.ssh.private_key,
+            "passphrase": body.ssh.passphrase,
+        }
     try:
-        res = TrainingNodeRegistry().provision_node(
+        res = await provision_and_start_training_node(
+            db,
             node_id=body.node_id,
             host=body.host,
             install_mode=body.install_mode,
             api_base_url=body.api_base_url,
             gpus=[g.model_dump(mode="json") for g in body.gpus],
+            cpu_slots=body.cpu_slots,
             state_root=body.state_root,
+            re_pair=body.re_pair,
+            ssh_auth=ssh_dict,
         )
+    except TrainingNodeDrainingError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "training_node_draining_inflight",
+                "message": str(exc),
+                "draining_resources": exc.draining_resources,
+                "inflight_by_resource": exc.inflight_by_resource,
+            },
+        ) from None
     except TrainingNodeError as exc:
         raise HTTPException(
             status_code=422,
@@ -779,15 +933,16 @@ async def provision_training_node(
 async def revoke_training_node(
     node_id: str,
     body: TrainingNodeRevokeIn | None = None,
+    db: AsyncSession = Depends(get_db),
 ) -> TrainingNodeOut:
-    from app.services.training_node_registry import (
-        TrainingNodeError,
-        TrainingNodeRegistry,
+    from app.services.training_node_provisioner import (
+        revoke_training_node_and_stop_local,
     )
+    from app.services.training_node_registry import TrainingNodeError
 
     try:
-        res = TrainingNodeRegistry().revoke_node(
-            node_id, slot_id=body.slot_id if body else None
+        res = await revoke_training_node_and_stop_local(
+            db, node_id, slot_id=body.slot_id if body else None
         )
     except TrainingNodeError as exc:
         raise HTTPException(

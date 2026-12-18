@@ -161,6 +161,7 @@ def runtime_identity(
     *,
     container_runtime_available: bool | None = None,
     local_plugins: Mapping[str, Any] | None = None,
+    force_cpu: bool = False,
 ):
     from training_contract.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
     from training_contract.input_membership import POLICY_DIGEST as INPUT_POLICY_DIGEST
@@ -169,8 +170,10 @@ def runtime_identity(
     device_env = os.environ.get("TRAINING_DEVICE_KIND", "").strip().lower()
     if device_env not in {"", "gpu", "cpu"}:
         raise ValueError(f"Unsupported TRAINING_DEVICE_KIND: {device_env}")
+    if force_cpu and device_env == "gpu":
+        raise ValueError("Preview-only supervisor requires TRAINING_DEVICE_KIND=cpu")
     models_dir = os.environ.get("TRAINING_MODELS_DIR", "/models")
-    device_kind = "cpu" if device_env == "cpu" else "gpu"
+    device_kind = "cpu" if (force_cpu or device_env == "cpu") else "gpu"
     if device_kind == "gpu":
         gpu_uuid: str | None = os.environ["TRAINING_GPU_UUID"]
         gpu_name, driver_version = _probe_nvidia_gpu(gpu_uuid)
@@ -391,8 +394,27 @@ def _slot_state_dirname(resource: str) -> str:
 
 class Supervisor:
     def __init__(
-        self, *, container_runtime: ContainerRuntimePort | None | object = _UNSET
+        self,
+        *,
+        container_runtime: ContainerRuntimePort | None | object = _UNSET,
+        role: str | None = None,
     ):
+        raw_role = (
+            role
+            if role is not None
+            else os.environ.get("TRAINING_EXECUTOR_ROLE", "training")
+        )
+        cleaned_role = raw_role.strip().lower() or "training"
+        if cleaned_role not in {"training", "preview"}:
+            raise ValueError(f"Unsupported TRAINING_EXECUTOR_ROLE: {cleaned_role}")
+        if (
+            cleaned_role == "preview"
+            and os.environ.get("TRAINING_DEVICE_KIND", "").strip().lower() == "gpu"
+        ):
+            raise ValueError(
+                "Preview-only supervisor requires TRAINING_DEVICE_KIND=cpu"
+            )
+        self.role = cleaned_role
         self.models = Path(os.environ.get("TRAINING_MODELS_DIR", "/models"))
         self.boot = str(uuid.uuid4())
         self.container_runtime: ContainerRuntimePort | None = (
@@ -404,9 +426,12 @@ class Supervisor:
         self.runtime = runtime_identity(
             container_runtime_available=self.container_runtime is not None,
             local_plugins=self.local_plugins,
+            force_cpu=self.role == "preview",
         )
-        node_id = os.environ.get("TRAINING_NODE_ID", "local")
-        if self.runtime.get("device_kind") == "cpu":
+        node_id = os.environ.get("TRAINING_NODE_ID", "local").strip() or "local"
+        if self.role == "preview":
+            self.resource = f"{node_id}/augmentation-preview/cpu-0"
+        elif self.runtime.get("device_kind") == "cpu":
             self.resource = f"{node_id}/cpu-{_cpu_slot()}"
         else:
             self.resource = f"{node_id}/{self.runtime['gpu_uuid']}"
@@ -1622,6 +1647,16 @@ class Supervisor:
     def run(self):
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda signum, frame: self.shutdown.set())
+        if self.role == "preview":
+            from .preview_worker import PreviewSupervisor
+
+            preview = PreviewSupervisor(self)
+            try:
+                preview.run()
+            finally:
+                self.shutdown.set()
+                self.close()
+            return
         embedded_preview = os.environ.get(
             "TRAINING_ENABLE_EMBEDDED_PREVIEW", "1"
         ).strip().lower() not in {"0", "false", "no", "off"}
@@ -1642,6 +1677,7 @@ class Supervisor:
                     raise RuntimeError(
                         "CPU preview is still stopping; its lease remains held"
                     )
+            self.close()
 
     def run_training(self):
         lock_path = self.state / (
@@ -1700,8 +1736,20 @@ class Supervisor:
                 self.shutdown.wait(5)
 
 
-def main():
-    Supervisor().run()
+def main(argv: list[str] | None = None):
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="YOAO training/preview slot supervisor"
+    )
+    parser.add_argument(
+        "--role",
+        choices=("training", "preview"),
+        default=None,
+        help="Supervisor purpose; defaults to TRAINING_EXECUTOR_ROLE or training",
+    )
+    args = parser.parse_args(argv)
+    Supervisor(role=args.role).run()
 
 
 if __name__ == "__main__":
