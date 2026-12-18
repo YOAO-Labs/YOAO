@@ -653,9 +653,30 @@ class InferenceTopologyData:
         control_id: UUID,
         *,
         endpoint: str,
-        container_id: str,
         boot_id: str,
+        container_id: str | None = None,
+        process_identity: Mapping[str, Any] | Any | None = None,
     ) -> None:
+        import re
+        from yoao_inference_contract.gpu import GPUProcessLaunchIdentity
+
+        if (container_id is None) == (process_identity is None):
+            raise ValueError("invalid_identity")
+        if container_id is not None:
+            if container_id != "direct" and (
+                not isinstance(container_id, str)
+                or re.fullmatch(r"^[0-9a-f]{64}$", container_id) is None
+            ):
+                raise ValueError("invalid_identity")
+            serialized_identity = container_id
+        else:
+            typed_proc = (
+                process_identity
+                if isinstance(process_identity, GPUProcessLaunchIdentity)
+                else GPUProcessLaunchIdentity.model_validate(process_identity)
+            )
+            serialized_identity = _json(typed_proc.model_dump(mode="json"))
+
         result = _object(
             await self._plugin_scalar(
                 _AUTHORIZE_PLUGIN_ROUTING_REPLACEMENT,
@@ -664,7 +685,7 @@ class InferenceTopologyData:
                     "revision": expected_revision,
                     "control_id": control_id,
                     "endpoint": endpoint,
-                    "container_id": container_id,
+                    "container_id": serialized_identity,
                     "boot_id": boot_id,
                 },
             )

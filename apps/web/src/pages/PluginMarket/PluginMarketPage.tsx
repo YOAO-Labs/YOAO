@@ -1476,7 +1476,14 @@ export function PluginMarketPage({
       if (!url.retired && entry.lifecycleGroup === "retired") return false;
       if (url.ext !== "all" && entry.extensionPoint !== url.ext) return false;
       if (url.tier !== "all" && entry.sourceTier !== url.tier) return false;
-      if (url.mode !== "all" && entry.runtimeKind !== url.mode) return false;
+      if (
+        url.mode !== "all" &&
+        (url.mode === "local_process"
+          ? entry.runtimeKind !== "local_process" && entry.runtimeKind !== "uv_venv"
+          : entry.runtimeKind !== url.mode)
+      ) {
+        return false;
+      }
       if (url.status !== "all" && entry.lifecycleGroup !== url.status) return false;
       if (query) {
         const hay = [
@@ -1800,14 +1807,31 @@ export function PluginMarketPage({
 
   const handleRetryDeployJob = (job: PluginDeployJobOut) => {
     const summary = job.request_summary ?? {};
-    if (job.action === "deploy_inference_container") {
+    if (job.action === "deploy_inference_container" || job.action === "deploy_inference_uv") {
+      const catId =
+        typeof summary.catalog_id === "string" ? summary.catalog_id : selectedPluginItem?.catalogId;
+      if (job.action === "deploy_inference_uv") {
+        try {
+          window.sessionStorage.setItem(
+            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
+            JSON.stringify({
+              deployment: job.deployment,
+              name: typeof summary.name === "string" ? summary.name : "",
+              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
+              gpuChoice:
+                typeof summary.gpu_resource_id === "string" ? summary.gpu_resource_id : "cpu",
+              installRuntimeMode: "uv_venv",
+              uvPackagePath: typeof summary.package_path === "string" ? summary.package_path : "",
+            }),
+          );
+        } catch {
+          void 0;
+        }
+      }
       setDeployModalState({
         kind: "inference",
         prefill: {
-          catalogId:
-            typeof summary.catalog_id === "string"
-              ? summary.catalog_id
-              : selectedPluginItem?.catalogId,
+          catalogId: catId,
           displayName: selectedPluginItem?.displayName,
           name: typeof summary.name === "string" ? summary.name : undefined,
           image: typeof summary.image === "string" ? summary.image : undefined,
@@ -1822,7 +1846,9 @@ export function PluginMarketPage({
           sourceTier:
             summary.source_tier === "official" || summary.source_tier === "third_party"
               ? summary.source_tier
-              : undefined,
+              : job.action === "deploy_inference_uv"
+                ? "official"
+                : undefined,
           isRetry: true,
         },
       });
@@ -1996,20 +2022,34 @@ export function PluginMarketPage({
         msg:
           ownerNode?.reason ??
           status?.reason ??
-          "纳管该容器的部署节点当前不可用，请检查 Runner 状态。",
+          "纳管该受管实例的部署节点当前不可用，请检查 Runner 状态。",
         kind: "error",
       });
       return;
     }
+    const isUvManaged = entry.runtimeKind === "uv_venv";
+    const entryIsActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
     const actionLabel =
       action === "start_inference_container"
-        ? "启动推理容器"
+        ? isUvManaged
+          ? entryIsActive
+            ? "重启受管推理进程"
+            : "启动受管推理进程"
+          : entryIsActive
+            ? "重启推理容器"
+            : "启动推理容器"
         : action === "stop_inference_container"
-          ? "停止推理容器"
+          ? isUvManaged
+            ? "停止受管推理进程"
+            : "停止推理容器"
           : action === "retire_inference_container"
-            ? "卸载推理容器"
+            ? isUvManaged
+              ? "卸载受管推理实例"
+              : "卸载推理容器"
             : action === "logs_inference_container"
-              ? "查看容器日志"
+              ? isUvManaged
+                ? "查看受管进程日志"
+                : "查看容器日志"
               : action === "start_notification_channel_container"
                 ? "启动通知渠道容器"
                 : action === "stop_notification_channel_container"
@@ -2213,6 +2253,7 @@ export function PluginMarketPage({
         matchesTokenText(summary.name) ||
         matchesTokenText(summary.image_repo) ||
         matchesTokenText(summary.image) ||
+        matchesTokenText(summary.package_path) ||
         matchesTokenText(summary.source_path) ||
         matchesTokenText(result.image)
       );
@@ -2310,7 +2351,9 @@ export function PluginMarketPage({
       }
       const isActive = targetEntry.rawStatus === "active" || targetEntry.rawStatus === "enabled";
       const isInfContainer =
-        targetEntry.extensionPoint === "inference" && targetEntry.runtimeKind === "container";
+        targetEntry.extensionPoint === "inference" &&
+        (targetEntry.runtimeKind === "container" || targetEntry.runtimeKind === "uv_venv");
+      const isUvTarget = targetEntry.runtimeKind === "uv_venv";
       const runnerOwns =
         isInfContainer &&
         Boolean(deployerStatusQ.data?.available) &&
@@ -2332,7 +2375,9 @@ export function PluginMarketPage({
           disabled,
           label: "已开启",
           title: disabled
-            ? "宿主机部署器未在线，请连接部署器或使用 CLI 停止该容器"
+            ? isUvTarget
+              ? "宿主机部署器未在线，请连接部署器停止该受管推理进程"
+              : "宿主机部署器未在线，请连接部署器或使用 CLI 停止该容器"
             : `关闭：${item.displayName}`,
           onToggle: (next) => {
             if (!next) handleToggleAdminEntry(targetEntry, false);
@@ -2350,17 +2395,21 @@ export function PluginMarketPage({
         };
       }
       if (isInfContainer) {
-        const canStart =
-          targetEntry.rawStatus === "disabled" && targetEntry.assetApproved && runnerOwns;
+        const assetReady = isUvTarget || Boolean(targetEntry.assetApproved);
+        const canStart = targetEntry.rawStatus === "disabled" && assetReady && runnerOwns;
         return {
           checked: false,
           disabled: !canStart,
           label: "已关闭",
           title: canStart
-            ? `开启推理容器：${item.displayName}`
-            : !targetEntry.assetApproved
+            ? isUvTarget
+              ? `开启受管推理进程：${item.displayName}`
+              : `开启推理容器：${item.displayName}`
+            : !assetReady
               ? "需先审批模型权重资产清单"
-              : "宿主机部署器未在线或未纳管该推理容器",
+              : isUvTarget
+                ? "宿主机部署器未在线或未纳管该受管推理进程"
+                : "宿主机部署器未在线或未纳管该推理容器",
           onToggle: (next) => {
             if (next && canStart) handleToggleAdminEntry(targetEntry, true);
           },
@@ -3275,10 +3324,12 @@ export function PluginMarketPage({
                           entry={entry}
                           runnerOwnsContainer={
                             Boolean(deployerStatusQ.data?.available) &&
-                            entry.runtimeKind === "container" &&
                             ((entry.extensionPoint === "inference" &&
+                              (entry.runtimeKind === "container" ||
+                                entry.runtimeKind === "uv_venv") &&
                               ownedContainerIds.has(entry.primaryId)) ||
                               (entry.extensionPoint === "notification_channel" &&
+                                entry.runtimeKind === "container" &&
                                 ownedContainerIds.has(entry.uid)))
                           }
                           onOpenDetail={() => patchUrl({ detail: entry.uid })}
@@ -3753,6 +3804,7 @@ function GovernanceTableRow({
   const isInferenceContainer =
     entry.extensionPoint === "inference" &&
     (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv");
+  const isUvManaged = entry.runtimeKind === "uv_venv";
   const isBuiltinFormat =
     entry.extensionPoint === "format_adapter" && entry.runtimeKind === "builtin";
   const blockedByRequiredDep =
@@ -3766,11 +3818,16 @@ function GovernanceTableRow({
       entry.rawStatus === "qualified" ||
       entry.rawStatus === "disabled");
 
+  const assetGateReady =
+    isUvManaged || (entry.extensionPoint === "inference" && Boolean(entry.assetApproved));
+
   const canEnableContainer =
+    isInferenceContainer && runnerOwnsContainer && entry.rawStatus === "disabled" && assetGateReady;
+
+  const canRestartManaged =
     isInferenceContainer &&
     runnerOwnsContainer &&
-    entry.rawStatus === "disabled" &&
-    entry.assetApproved;
+    (isActive || (entry.rawStatus === "disabled" && assetGateReady));
 
   const canTurnOff =
     isActive && !blockedByRequiredDep && (!isInferenceContainer || runnerOwnsContainer);
@@ -3784,14 +3841,18 @@ function GovernanceTableRow({
         ? (entry.disableBlockerReason ?? "平台能力依赖此格式，不可停用")
         : canTurnOff
           ? `关闭：${entry.displayName}`
-          : "请连接宿主机部署器或使用 CLI 停止该推理容器"
+          : isUvManaged
+            ? "请连接宿主机部署器停止该受管推理进程"
+            : "请连接宿主机部署器或使用 CLI 停止该推理容器"
       : canTurnOn
         ? `开启：${entry.displayName}`
         : entry.extensionPoint === "trainer" && entry.rawStatus === "registered"
           ? "需先提交隔离冒烟资格核验报告（qualify）"
-          : isInferenceContainer && !entry.assetApproved
+          : isInferenceContainer && !assetGateReady
             ? "需先审批模型权重资产清单"
-            : "宿主机部署器未在线或未纳管该推理容器";
+            : isUvManaged
+              ? "宿主机部署器未在线或未纳管该受管推理进程"
+              : "宿主机部署器未在线或未纳管该推理容器";
 
   const needsTrainerQualify =
     entry.extensionPoint === "trainer" && entry.rawStatus === "registered";
@@ -3924,7 +3985,18 @@ function GovernanceTableRow({
                 <DropdownMenuItem onClick={onOpenDetail}>查看清单与只读探活</DropdownMenuItem>
                 {isInferenceContainer && runnerOwnsContainer && (
                   <DropdownMenuItem onClick={() => onContainerAction("logs_inference_container")}>
-                    查看容器日志
+                    {isUvManaged ? "查看运行日志" : "查看容器日志"}
+                  </DropdownMenuItem>
+                )}
+                {canRestartManaged && (
+                  <DropdownMenuItem onClick={() => onContainerAction("start_inference_container")}>
+                    {isActive
+                      ? isUvManaged
+                        ? "重启受管进程"
+                        : "重启受管容器"
+                      : isUvManaged
+                        ? "启动受管进程"
+                        : "启动受管容器"}
                   </DropdownMenuItem>
                 )}
                 {entry.extensionPoint === "inference" &&
@@ -3945,7 +4017,7 @@ function GovernanceTableRow({
                     className="text-status-danger"
                     onClick={() => onContainerAction("retire_inference_container")}
                   >
-                    卸载并清理容器
+                    {isUvManaged ? "卸载并清理受管实例" : "卸载并清理容器"}
                   </DropdownMenuItem>
                 ) : !isActive &&
                   entry.extensionPoint === "notification_channel" &&

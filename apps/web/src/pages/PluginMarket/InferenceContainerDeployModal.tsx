@@ -36,6 +36,8 @@ interface InferenceDeployDraft {
   gpuChoice?: string;
   prepareAssets?: boolean;
   runQualify?: boolean;
+  installRuntimeMode?: "container" | "uv_venv";
+  uvPackagePath?: string;
 }
 
 function parseHeartbeatMs(lastSeenAt?: string | null): number {
@@ -216,17 +218,23 @@ export function InferenceContainerDeployModal({
     setSshFingerprintConfirmed(false);
 
     if (prefill?.isRetry) {
+      const retryDraft = readDeployDraft(prefill.catalogId);
       setActiveJobId(null);
       saveActiveJobId(prefill.catalogId, null);
       setShowAdvanced(true);
-      setName(prefill.name ?? "");
+      setName(prefill.name ?? retryDraft?.name ?? "");
       setImage(prefill.image ?? "");
       setCpus(prefill.cpus ? String(prefill.cpus) : "2");
-      setHostPort(prefill.hostPort ? String(prefill.hostPort) : "");
-      const retryGpu = prefill.gpuResourceId ?? "cpu";
+      setHostPort(prefill.hostPort ? String(prefill.hostPort) : (retryDraft?.hostPort ?? ""));
+      const retryGpu = prefill.gpuResourceId ?? retryDraft?.gpuChoice ?? "cpu";
       setGpuChoice(retryGpu);
       setPrepareAssets(prefill.prepareAssets ?? true);
       setRunQualify(prefill.runQualify ?? retryGpu !== "cpu");
+      if (retryDraft?.installRuntimeMode === "uv_venv" && !prefill.image) {
+        setInstallLocation("local");
+        setInstallRuntimeMode("uv_venv");
+        setUvPackagePath(retryDraft.uvPackagePath ?? "");
+      }
       if (prefill.deployment) setSelectedDeployment(prefill.deployment);
       return;
     }
@@ -244,6 +252,9 @@ export function InferenceContainerDeployModal({
     setGpuChoice(initialGpu);
     setPrepareAssets(savedDraft?.prepareAssets ?? true);
     setRunQualify(savedDraft?.runQualify ?? initialGpu !== "cpu");
+    if (savedDraft?.uvPackagePath) {
+      setUvPackagePath(savedDraft.uvPackagePath);
+    }
     setShowAdvanced(!initialImage);
     if (prefill?.deployment) {
       setSelectedDeployment(prefill.deployment);
@@ -274,10 +285,26 @@ export function InferenceContainerDeployModal({
     );
   }, [nodes, selectedDeployment, prefill?.deployment, prefill?.isRetry]);
 
-  const supportsContainer = selectedNode?.docker_available !== false;
+  const supportsContainer = selectedNode
+    ? Array.isArray(selectedNode.execution_modes)
+      ? selectedNode.execution_modes.includes("container")
+      : selectedNode.docker_available !== false
+    : true;
   const supportsUv = Boolean(
-    selectedNode?.uv_available || selectedNode?.execution_modes?.includes("uv_venv"),
+    selectedNode?.execution_modes?.includes("uv_venv") || selectedNode?.uv_available,
   );
+  const noExecutionModeReason =
+    installLocation === "local" && selectedNode && !supportsContainer && !supportsUv
+      ? `节点 ${selectedNode.deployment} 既未启用 Docker 也未检测到 uv，无法在本机部署推理插件。`
+      : null;
+  const configuredBuildRoots = selectedNode?.allowed_build_roots;
+  const uvRootsMissingReason =
+    installLocation === "local" &&
+    installRuntimeMode === "uv_venv" &&
+    Array.isArray(configuredBuildRoots) &&
+    configuredBuildRoots.length === 0
+      ? `节点 ${selectedNode?.deployment ?? ""} 未初始化受控插件包根目录（PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS），已阻止任意磁盘路径执行。`
+      : null;
 
   useEffect(() => {
     if (!open || !selectedNode) return;
@@ -335,8 +362,8 @@ export function InferenceContainerDeployModal({
         prefill?.isRetry &&
         prefill.sourceTier === "official" &&
         catalogId &&
-        prefill.image &&
-        image.trim() === prefill.image.trim()
+        ((installLocation === "local" ? installRuntimeMode : sshRuntimeMode) === "uv_venv" ||
+          (prefill.image && image.trim() === prefill.image.trim()))
       ) {
         return "official";
       }
@@ -477,6 +504,8 @@ export function InferenceContainerDeployModal({
       gpuChoice,
       prepareAssets,
       runQualify,
+      installRuntimeMode,
+      uvPackagePath,
     });
   }, [
     open,
@@ -491,6 +520,8 @@ export function InferenceContainerDeployModal({
     gpuChoice,
     prepareAssets,
     runQualify,
+    installRuntimeMode,
+    uvPackagePath,
   ]);
 
   const selectedGpuSlot = useMemo(() => {
@@ -708,10 +739,40 @@ export function InferenceContainerDeployModal({
       return;
     }
     if (installRuntimeMode === "uv_venv") {
+      if (noExecutionModeReason) {
+        setErrorMsg(noExecutionModeReason);
+        return;
+      }
+      if (uvRootsMissingReason) {
+        setErrorMsg(uvRootsMissingReason);
+        return;
+      }
+      if (cudaGpuMissingReason) {
+        setErrorMsg(cudaGpuMissingReason);
+        return;
+      }
+      if (requiredDevice === "cuda" && !selectedGpuSlot) {
+        setErrorMsg("该插件需要 CUDA GPU，请选择可用 GPU 槽位（不会静默改为 CPU）。");
+        return;
+      }
       const trimmedPkg = uvPackagePath.trim();
       if (!trimmedPkg) {
         setErrorMsg(
           "请填写受信任官方插件包在目标机上的目录路径（含 uv.lock 与 yoao-plugin.json）。",
+        );
+        return;
+      }
+      if (
+        Array.isArray(configuredBuildRoots) &&
+        configuredBuildRoots.length > 0 &&
+        (trimmedPkg.split("/").includes("..") ||
+          !configuredBuildRoots.some((root) => {
+            const cleanRoot = root.replace(/\/+$/, "");
+            return trimmedPkg === cleanRoot || trimmedPkg.startsWith(`${cleanRoot}/`);
+          }))
+      ) {
+        setErrorMsg(
+          `插件包路径必须位于节点受控包根目录内（允许目录：${configuredBuildRoots.join(", ")}）。`,
         );
         return;
       }
@@ -840,6 +901,13 @@ export function InferenceContainerDeployModal({
       setGpuChoice(gpuId);
       if (typeof summary.prepare_assets === "boolean") setPrepareAssets(summary.prepare_assets);
       if (typeof summary.run_qualify === "boolean") setRunQualify(summary.run_qualify);
+      if (job.action === "deploy_inference_uv" || typeof summary.package_path === "string") {
+        setInstallLocation("local");
+        setInstallRuntimeMode("uv_venv");
+        if (typeof summary.package_path === "string") {
+          setUvPackagePath(summary.package_path);
+        }
+      }
     }
     setSelectedDeployment(job.deployment);
     setActiveJobId(null);
@@ -1195,7 +1263,11 @@ export function InferenceContainerDeployModal({
                   id={uvPackageId}
                   value={uvPackagePath}
                   onChange={(e) => setUvPackagePath(e.target.value)}
-                  placeholder="/opt/yoao-plugins/rapidocr"
+                  placeholder={
+                    installLocation === "local" && configuredBuildRoots?.length
+                      ? `${configuredBuildRoots[0].replace(/\/+$/, "")}/${prefill?.catalogId || "rapidocr"}`
+                      : "/opt/yoao-plugins/rapidocr"
+                  }
                   aria-describedby={uvPackageHintId}
                   className="font-mono"
                   required
@@ -1205,7 +1277,34 @@ export function InferenceContainerDeployModal({
                   <span className="font-mono">requirements.lock</span>）与{" "}
                   <span className="font-mono">yoao-plugin.json</span>
                   。uv 仅隔离依赖，不隔离不可信代码；进程以非 root 受限身份运行。
+                  {installLocation === "local" &&
+                    Array.isArray(configuredBuildRoots) &&
+                    configuredBuildRoots.length > 0 && (
+                      <>
+                        {" "}
+                        受控包根目录：
+                        <span className="font-mono">{configuredBuildRoots.join(", ")}</span>
+                      </>
+                    )}
                 </span>
+              </div>
+            )}
+
+            {noExecutionModeReason && (
+              <div
+                role="alert"
+                className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                {noExecutionModeReason}
+              </div>
+            )}
+
+            {uvRootsMissingReason && (
+              <div
+                role="alert"
+                className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                {uvRootsMissingReason}
               </div>
             )}
 
@@ -1515,9 +1614,9 @@ export function InferenceContainerDeployModal({
                   !selectedNode?.online ||
                   !selectedNode.available ||
                   selectedNode.requires_inspection ||
-                  (installLocation === "local" &&
-                    installRuntimeMode === "container" &&
-                    Boolean(cudaGpuMissingReason)) ||
+                  Boolean(noExecutionModeReason) ||
+                  Boolean(uvRootsMissingReason) ||
+                  (installLocation === "local" && Boolean(cudaGpuMissingReason)) ||
                   (installLocation === "ssh" && (!sshFingerprint || !sshFingerprintConfirmed))
                 }
               >

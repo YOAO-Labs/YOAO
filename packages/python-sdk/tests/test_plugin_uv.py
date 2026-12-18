@@ -19,12 +19,19 @@ from yoao._plugin_uv import (
     UvProcessIdentityMismatch,
     ensure_isolated_venv,
     find_process_group_members,
+    find_process_tree_members,
+    is_pid_alive,
     read_proc_start_ticks,
     read_uv_plugin_logs,
     stop_uv_plugin_process,
     validate_uv_package_source,
     verify_entrypoint_unchanged,
     verify_process_identity,
+)
+from yoao_inference_contract.backend_endpoint import BackendTerminalEndpointRequest
+from yoao_inference_contract.gpu import (
+    GPUInstallationControlRequest,
+    GPUProcessLaunchIdentity,
 )
 from yoao_inference_contract.plugin import (
     PluginActivateRequest,
@@ -298,8 +305,10 @@ def test_uv_venv_contract_and_redacted_logs(tmp_path):
         pid=12345,
         pgid=12345,
         start_ticks="987654",
+        launch_generation=2,
         python_executable="/srv/venv/bin/python",
         venv_path="/srv/venv",
+        entrypoint=list(validated.manifest.entrypoint or []),
         lockfile_sha256=validated.lockfile_sha256,
         entrypoint_sha256=validated.entrypoint_sha256,
         resource=PluginResourceBinding(logical_device="cpu"),
@@ -319,3 +328,267 @@ def test_uv_venv_contract_and_redacted_logs(tmp_path):
     assert "top-secret-token-value" not in joined
     assert "my-secret-value" not in joined
     assert "[REDACTED]" in joined
+
+
+def test_p2b_controlled_allowed_roots_never_allows_empty_or_outside(tmp_path):
+    controlled_root = tmp_path / "controlled-packages"
+    controlled_root.mkdir()
+    inside_pkg = _write_valid_uv_package(controlled_root / "rapidocr")
+    outside_pkg = _write_valid_uv_package(tmp_path / "outside-pkg")
+
+    with pytest.raises(UvPluginError, match="allowed_build_roots"):
+        validate_uv_package_source(inside_pkg, source_tier="official", allowed_roots=())
+
+    with pytest.raises(UvPluginError, match="根目录 /"):
+        validate_uv_package_source(
+            inside_pkg, source_tier="official", allowed_roots=("/",)
+        )
+
+    with pytest.raises(UvPluginError, match="不在受控包根目录白名单"):
+        validate_uv_package_source(
+            outside_pkg, source_tier="official", allowed_roots=(controlled_root,)
+        )
+
+    symlink_escape = controlled_root / "escape-link"
+    symlink_escape.symlink_to(outside_pkg)
+    with pytest.raises(UvPluginError, match="非符号链接目录"):
+        validate_uv_package_source(
+            symlink_escape, source_tier="official", allowed_roots=(controlled_root,)
+        )
+
+    validated = validate_uv_package_source(
+        inside_pkg, source_tier="official", allowed_roots=(controlled_root,)
+    )
+    assert validated.package_dir == inside_pkg.resolve()
+
+
+def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
+    tmp_path, monkeypatch
+):
+    orig_is_file = Path.is_file
+
+    def fake_no_proc_stat(self: Path) -> bool:
+        if str(self).startswith("/proc/"):
+            return False
+        return orig_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", fake_no_proc_stat)
+    assert read_proc_start_ticks(os.getpid()) is None
+    monkeypatch.setattr(
+        Path, "is_dir", lambda self: False if str(self) == "/proc" else True
+    )
+    assert is_pid_alive(os.getpid()) is True
+    monkeypatch.undo()
+
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    validated = validate_uv_package_source(pkg, source_tier="official")
+    venv_dir = tmp_path / "state" / "venv"
+    venv_dir.parent.mkdir(parents=True)
+    uv_calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        uv_calls.append(list(cmd))
+        if cmd[1] == "venv":
+            target = Path(cmd[-1])
+            (target / "bin").mkdir(parents=True, exist_ok=True)
+            (target / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    _, rebuilt1 = ensure_isolated_venv(
+        venv_dir,
+        validated.package_dir,
+        validated.lockfile_path,
+        validated.lockfile_sha256,
+        uv_bin="/usr/bin/uv",
+        python_preference="3.11",
+        run_fn=fake_run,
+    )
+    assert rebuilt1 is True
+    assert len(uv_calls) == 2
+
+    _, rebuilt2 = ensure_isolated_venv(
+        venv_dir,
+        validated.package_dir,
+        validated.lockfile_path,
+        validated.lockfile_sha256,
+        uv_bin="/usr/bin/uv",
+        python_preference="3.11",
+        run_fn=fake_run,
+    )
+    assert rebuilt2 is False
+    assert len(uv_calls) == 2
+
+    _, rebuilt3 = ensure_isolated_venv(
+        venv_dir,
+        validated.package_dir,
+        validated.lockfile_path,
+        validated.lockfile_sha256,
+        uv_bin="/usr/bin/uv",
+        python_preference="3.12",
+        run_fn=fake_run,
+    )
+    assert rebuilt3 is True
+    assert len(uv_calls) == 4
+
+
+def test_p2b_stale_generation_guard_and_zero_orphan_descendant_reap(tmp_path):
+    child_pid_file = tmp_path / "escaped-child.pid"
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os, pathlib, subprocess, sys, time; "
+                "c1 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "c2 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True); "
+                f"pathlib.Path({str(child_pid_file)!r}).write_text(f'{{c1.pid}},{{c2.pid}}'); "
+                "time.sleep(60)"
+            ),
+        ],
+        start_new_session=True,
+    )
+    escaped_pids: list[int] = []
+    try:
+        pid = proc.pid
+        pgid = os.getpgid(pid)
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            if child_pid_file.is_file():
+                raw = child_pid_file.read_text(encoding="utf-8").strip()
+                if "," in raw:
+                    escaped_pids = [int(x) for x in raw.split(",")]
+                    break
+            time.sleep(0.05)
+        assert len(escaped_pids) == 2
+        tree_before = find_process_tree_members(pid, pgid)
+        for cpid in escaped_pids:
+            assert cpid in tree_before
+
+        start_ticks = read_proc_start_ticks(pid)
+        with pytest.raises(UvProcessIdentityMismatch, match="stale_generation"):
+            stop_uv_plugin_process(
+                pid=pid,
+                pgid=pgid,
+                expected_start_ticks=start_ticks,
+                expected_venv_path="",
+                expected_launch_generation=1,
+                active_launch_generation=2,
+            )
+        assert is_pid_alive(pid) is True
+        for cpid in escaped_pids:
+            assert is_pid_alive(cpid) is True
+
+        outcome = stop_uv_plugin_process(
+            pid=pid,
+            pgid=pgid,
+            expected_start_ticks=start_ticks,
+            expected_venv_path="",
+            expected_launch_generation=2,
+            active_launch_generation=2,
+            timeout=2.0,
+        )
+        assert outcome in {"stopped", "killed"}
+        proc.wait(timeout=3)
+        assert find_process_tree_members(pid, pgid) == []
+        for cpid in escaped_pids:
+            assert is_pid_alive(cpid) is False
+    finally:
+        for cpid in escaped_pids:
+            try:
+                os.kill(cpid, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+
+
+def test_p2b_typed_launch_identity_keeps_strict_64_hex_container_id():
+    reg_id = uuid4()
+    op_id = uuid4()
+    with pytest.raises(ValueError):
+        GPUInstallationControlRequest(
+            registry_id=reg_id,
+            resource_id="gpu-0",
+            endpoint="http://127.0.0.1:18105",
+            boot_id="boot-1",
+            operation_id=op_id,
+            container_id="proc:12345:987654",
+            pool_ids=["ocr"],
+        )
+
+    with pytest.raises(ValueError, match="start_ticks"):
+        GPUProcessLaunchIdentity(
+            pid=123,
+            pgid=123,
+            start_ticks="alive",
+            launch_generation=1,
+            python_executable="/srv/venv/bin/python",
+            venv_path="/srv/venv",
+            entrypoint=["python", "server.py"],
+            lockfile_sha256="a" * 64,
+            entrypoint_sha256="b" * 64,
+        )
+
+    typed_proc = GPUProcessLaunchIdentity(
+        pid=123,
+        pgid=123,
+        start_ticks="987654",
+        launch_generation=2,
+        python_executable="/srv/venv/bin/python",
+        venv_path="/srv/venv",
+        entrypoint=["python", "server.py"],
+        lockfile_sha256="a" * 64,
+        entrypoint_sha256="b" * 64,
+    )
+    with pytest.raises(ValueError, match="Specify exactly one"):
+        GPUInstallationControlRequest(
+            registry_id=reg_id,
+            resource_id="gpu-0",
+            endpoint="http://127.0.0.1:18105",
+            boot_id="boot-1",
+            operation_id=op_id,
+            container_id="a" * 64,
+            process_identity=typed_proc,
+            pool_ids=["ocr"],
+        )
+
+    req = GPUInstallationControlRequest(
+        registry_id=reg_id,
+        resource_id="gpu-0",
+        endpoint="http://127.0.0.1:18105",
+        boot_id="boot-1",
+        operation_id=op_id,
+        process_identity=typed_proc,
+        pool_ids=["ocr"],
+    )
+    native_dict = req.to_native_request_dict()
+    assert "container_id" not in native_dict
+    assert native_dict["process_identity"]["launch_generation"] == 2
+
+    with pytest.raises(ValueError):
+        BackendTerminalEndpointRequest(
+            registry_id=reg_id,
+            resource_id="gpu-0",
+            endpoint="http://127.0.0.1:18105",
+            boot_id="boot-1",
+            operation_id=op_id,
+            container_id="proc:123:987",
+            pool_ids=["ocr"],
+        )
+    term_req = BackendTerminalEndpointRequest(
+        registry_id=reg_id,
+        resource_id="gpu-0",
+        endpoint="http://127.0.0.1:18105",
+        boot_id="boot-1",
+        operation_id=op_id,
+        process_identity=typed_proc,
+        pool_ids=["ocr"],
+    )
+    assert term_req.container_id is None
+    assert term_req.process_identity == typed_proc.model_dump(mode="python")

@@ -2452,8 +2452,10 @@ def test_p2b_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch
                 pid=43210,
                 pgid=43210,
                 start_ticks="777888",
+                launch_generation=int(kwargs.get("launch_generation", 1)),
                 python_executable=str(kwargs["venv_dir"] / "bin" / "python"),
                 venv_path=str(kwargs["venv_dir"]),
+                entrypoint=list(kwargs["entrypoint"]),
                 lockfile_sha256=kwargs["lockfile_sha256"],
                 entrypoint_sha256=kwargs["entrypoint_sha256"],
                 resource=kwargs["resource"],
@@ -2622,7 +2624,13 @@ async def test_p2a_submit_job_resolves_tag_to_digest_and_rejects_spoofed_officia
     async def fake_audit(*_args, **_kwargs):
         return None
 
+    async def fake_active_ports(_db):
+        return {}
+
     monkeypatch.setattr(deploy_api.AuditService, "log", fake_audit)
+    monkeypatch.setattr(
+        deploy_api, "collect_active_registry_ports_by_host", fake_active_ports
+    )
 
     official_digest = f"sha256:{'a' * 64}"
     spoof_digest = f"sha256:{'b' * 64}"
@@ -3297,3 +3305,941 @@ def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_sh
     assert not (state_dir / "data" / "token").exists()
     assert local_asset.is_file()
     assert shared_weight_file.read_bytes() == b"shared-immutable-weights"
+
+
+@pytest.mark.asyncio
+async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled_roots_end_to_end(
+    tmp_path, monkeypatch
+):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1 import admin_plugin_deployments as deploy_api
+    from app.config import settings as app_settings
+    from app.deps import get_current_user, get_db
+    from app.services.identity_contracts import IdentityActorFacts
+
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "ops")
+    controlled_root = tmp_path / "controlled-packages"
+    controlled_root.mkdir(mode=0o700)
+    pkg_dir = controlled_root / "rapidocr"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
+    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
+    (pkg_dir / "yoao-plugin.json").write_text("{}", encoding="utf-8")
+
+    outside_dir = tmp_path / "uncontrolled" / "rapidocr"
+    outside_dir.mkdir(parents=True)
+
+    runner_token = "scoped-p2b-runner-token-0123456789abcdef"
+    monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
+    monkeypatch.setattr(app_settings, "plugin_deployer_runner_token", runner_token)
+
+    async def fake_audit(*_args, **_kwargs):
+        return None
+
+    async def fake_active_ports(_db):
+        return {}
+
+    monkeypatch.setattr(deploy_api.AuditService, "log", fake_audit)
+    monkeypatch.setattr(
+        deploy_api, "collect_active_registry_ports_by_host", fake_active_ports
+    )
+
+    class FakeDB:
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    async def fake_db():
+        yield FakeDB()
+
+    async def fake_user():
+        return IdentityActorFacts(
+            id=uuid4(),
+            name="admin",
+            email="admin@example.com",
+            role="super_admin",
+            is_active=True,
+        )
+
+    app = FastAPI()
+    app.include_router(deploy_api.router, prefix="/api/v1")
+    app.dependency_overrides[get_db] = fake_db
+    app.dependency_overrides[get_current_user] = fake_user
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {runner_token}"},
+    ) as async_client:
+        posted_bodies: list[dict] = []
+
+        class _SyncBridgeClient:
+            def __init__(self) -> None:
+                self.pending_responses: list[tuple[str, dict]] = []
+
+            def post(self, path: str, *, json: dict):
+                posted_bodies.append({"path": path, "json": dict(json)})
+                return SimpleNamespace(
+                    status_code=200, text="{}", json=lambda: {"ok": True}
+                )
+
+        bridge = _SyncBridgeClient()
+        http_transport = runner_mod.HttpApiJobTransport(
+            "http://test", runner_token, http_client=bridge
+        )
+
+        bare_empty_runner = runner_mod.PluginDeployerRunner(
+            deployment="neither-node",
+            api_url="http://test",
+            transport=http_transport,
+            state_root=tmp_path / "state-neither",
+            allowed_image_hosts=["ghcr.io"],
+            docker_network="yoao-plugins",
+            allowed_ports=[18105],
+            docker_prober=lambda: False,
+            uv_prober=lambda: False,
+            port_prober=lambda _ports: [],
+        )
+        assert bare_empty_runner._detect_execution_capabilities() == (False, False, [])
+        bare_empty_runner.write_heartbeat()
+        hb_neither = posted_bodies[-1]["json"]
+        assert hb_neither["docker_available"] is False
+        assert hb_neither["uv_available"] is False
+        assert hb_neither["execution_modes"] == []
+
+        resp_neither = await async_client.post(
+            "/api/v1/admin/plugin-deployments/runners/heartbeat", json=hb_neither
+        )
+        assert resp_neither.status_code == 200
+        status_neither = (
+            await async_client.get("/api/v1/admin/plugin-deployments/status")
+        ).json()
+        assert status_neither["available"] is False
+        assert status_neither["execution_modes"] == []
+        assert status_neither["nodes"][0]["available"] is False
+        assert status_neither["nodes"][0]["execution_modes"] == []
+
+        uv_only_runner = runner_mod.PluginDeployerRunner(
+            deployment="uv-only-node",
+            api_url="http://test",
+            transport=http_transport,
+            state_root=tmp_path / "state-uv-only",
+            allowed_image_hosts=["ghcr.io"],
+            docker_network="yoao-plugins",
+            allowed_ports=[18105],
+            allowed_build_roots=[str(controlled_root)],
+            build_push_registries=["ghcr.io"],
+            docker_prober=lambda: False,
+            uv_prober=lambda: True,
+            port_prober=lambda _ports: [],
+        )
+        assert uv_only_runner._detect_execution_capabilities() == (
+            False,
+            True,
+            ["uv_venv"],
+        )
+        uv_only_runner.write_heartbeat()
+        hb_uv = posted_bodies[-1]["json"]
+        assert hb_uv["docker_available"] is False
+        assert hb_uv["uv_available"] is True
+        assert hb_uv["execution_modes"] == ["uv_venv"]
+        assert hb_uv["build_enabled"] is False
+        assert hb_uv["allowed_build_roots"] == [str(controlled_root.resolve())]
+
+        resp_uv = await async_client.post(
+            "/api/v1/admin/plugin-deployments/runners/heartbeat", json=hb_uv
+        )
+        assert resp_uv.status_code == 200
+        status_uv = (
+            await async_client.get("/api/v1/admin/plugin-deployments/status")
+        ).json()
+        assert status_uv["available"] is True
+        uv_node = next(
+            n for n in status_uv["nodes"] if n["deployment"] == "uv-only-node"
+        )
+        assert uv_node["available"] is True
+        assert uv_node["docker_available"] is False
+        assert uv_node["uv_available"] is True
+        assert uv_node["execution_modes"] == ["uv_venv"]
+        assert uv_node["build_enabled"] is False
+        assert uv_node["allowed_build_roots"] == [str(controlled_root.resolve())]
+
+        reject_container = await async_client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "deploy_inference_container",
+                "expected_deployment": "uv-only-node",
+                "expected_runner_id": uv_only_runner.runner_id,
+                "deploy_inference": {
+                    "name": "no-docker-here",
+                    "image": f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}",
+                    "host_port": 18105,
+                    "cpus": 2,
+                },
+            },
+        )
+        assert reject_container.status_code == 422
+        assert "Docker" in reject_container.text
+
+        monkeypatch.setattr(
+            deploy_api,
+            "_is_verified_official_catalog_entry",
+            lambda cid: cid == "rapidocr",
+        )
+        reject_unverified_catalog = await async_client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "deploy_inference_uv",
+                "expected_deployment": "uv-only-node",
+                "expected_runner_id": uv_only_runner.runner_id,
+                "deploy_uv": {
+                    "catalog_id": "unverified-third-party",
+                    "name": "untrusted-uv",
+                    "package_path": str(pkg_dir),
+                    "host_port": 18105,
+                    "source_tier": "official",
+                },
+            },
+        )
+        assert reject_unverified_catalog.status_code == 422
+        assert "官方插件包" in reject_unverified_catalog.text
+
+        reject_outside = await async_client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "deploy_inference_uv",
+                "expected_deployment": "uv-only-node",
+                "expected_runner_id": uv_only_runner.runner_id,
+                "deploy_uv": {
+                    "catalog_id": "rapidocr",
+                    "name": "outside-uv",
+                    "package_path": str(outside_dir),
+                    "host_port": 18105,
+                    "source_tier": "official",
+                },
+            },
+        )
+        assert reject_outside.status_code == 422
+        assert "白名单" in reject_outside.text
+
+        hb_empty_roots = {
+            **hb_uv,
+            "deployment": "uv-empty-roots",
+            "allowed_build_roots": [],
+        }
+        await async_client.post(
+            "/api/v1/admin/plugin-deployments/runners/heartbeat", json=hb_empty_roots
+        )
+        reject_empty_roots = await async_client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "deploy_inference_uv",
+                "expected_deployment": "uv-empty-roots",
+                "expected_runner_id": uv_only_runner.runner_id,
+                "deploy_uv": {
+                    "catalog_id": "rapidocr",
+                    "name": "empty-roots-uv",
+                    "package_path": str(pkg_dir),
+                    "host_port": 18105,
+                    "source_tier": "official",
+                },
+            },
+        )
+        assert reject_empty_roots.status_code == 422
+        assert "allowed-build-roots" in reject_empty_roots.text
+
+        accept_uv = await async_client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "deploy_inference_uv",
+                "expected_deployment": "uv-only-node",
+                "expected_runner_id": uv_only_runner.runner_id,
+                "deploy_uv": {
+                    "catalog_id": "rapidocr",
+                    "name": "valid-uv-ocr",
+                    "package_path": str(pkg_dir),
+                    "host_port": 18105,
+                    "source_tier": "official",
+                },
+            },
+        )
+        assert accept_uv.status_code == 202
+
+
+def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_preserves_inspection_on_retire(
+    tmp_path, monkeypatch
+):
+    import yoao._plugin_uv as uv_mod
+
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "queue")
+    state_root = tmp_path / "state"
+    pkg_root = tmp_path / "packages"
+    pkg_dir = pkg_root / "rapidocr"
+    pkg_dir.mkdir(parents=True)
+    shared_weight = tmp_path / "shared-weights" / "ocr.onnx"
+    shared_weight.parent.mkdir(parents=True)
+    shared_weight.write_bytes(b"immutable-shared-weights")
+
+    (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
+    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
+    (pkg_dir / "yoao-plugin.json").write_text(
+        json.dumps(
+            {
+                "plugin_id": "yoao.infer.rapidocr",
+                "version": "1.0.0",
+                "publisher": "YOAO",
+                "license": "Apache-2.0",
+                "execution_mode": "uv_venv",
+                "entrypoint": ["python", "server.py", "--port", "18105"],
+                "capabilities": ["inference", "ocr"],
+                "models": [
+                    {
+                        "id": "ocr-v1",
+                        "task": "ocr",
+                        "is_interactive": False,
+                        "supported_prompts": ["auto"],
+                        "supported_inputs": ["image"],
+                        "supported_geometric_outputs": ["bbox"],
+                    }
+                ],
+                "pools": {"ocr": {"cap": 1}},
+                "resource": {"device": "cpu", "memory_mb": 1024, "gpu_memory_mb": 0},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    api_state: dict[str, object] = {
+        "status": "prepared",
+        "rev": 1,
+        "inst_id": None,
+        "manifest": None,
+        "active_launch": None,
+    }
+    api_calls: list[str] = []
+
+    class _FakePluginsClient:
+        def prepare(self, req):
+            api_calls.append("prepare")
+            api_state["inst_id"] = req.installation_id
+            api_state["manifest"] = req.manifest
+            api_state["status"] = "prepared"
+            api_state["rev"] = 1
+            return self.get(req.installation_id)
+
+        def get(self, _inst_id):
+            return SimpleNamespace(
+                registry_id=api_state["inst_id"],
+                installation=SimpleNamespace(
+                    installation_id=api_state["inst_id"],
+                    status=api_state["status"],
+                    revision=api_state["rev"],
+                    manifest=api_state["manifest"],
+                ),
+            )
+
+        def activate(self, _inst_id, req):
+            assert req.process_receipt is not None and req.receipt is None
+            api_calls.append(f"activate:gen={req.process_receipt.launch_generation}")
+            api_state["status"] = "active"
+            api_state["rev"] = int(api_state["rev"]) + 1
+            api_state["active_launch"] = req.process_receipt
+            return self.get(_inst_id)
+
+        def disable(self, _inst_id, _rev):
+            api_calls.append("disable")
+            api_state["status"] = "disabled"
+            api_state["rev"] = int(api_state["rev"]) + 1
+            return self.get(_inst_id)
+
+        def quiesce(self, _inst_id, _rev):
+            api_calls.append("quiesce")
+            api_state["rev"] = int(api_state["rev"]) + 1
+            base = self.get(_inst_id)
+            return SimpleNamespace(
+                registry_id=base.registry_id,
+                installation=base.installation,
+                safe_to_stop=True,
+                process_launch=api_state["active_launch"],
+            )
+
+        def retire(self, _inst_id, _rev):
+            api_calls.append("retire")
+            api_state["status"] = "retired"
+            api_state["rev"] = int(api_state["rev"]) + 1
+            return self.get(_inst_id)
+
+    uv_subprocess_calls: list[list[str]] = []
+
+    def fake_uv_run(cmd, **_kwargs):
+        uv_subprocess_calls.append(list(cmd))
+        if cmd[1] == "venv":
+            target = Path(cmd[-1])
+            (target / "bin").mkdir(parents=True, exist_ok=True)
+            (target / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    orig_ensure = uv_mod.ensure_isolated_venv
+    monkeypatch.setattr(
+        uv_mod,
+        "ensure_isolated_venv",
+        lambda venv_dir, pkg, lock_p, lock_sha, **kw: orig_ensure(
+            venv_dir,
+            pkg,
+            lock_p,
+            lock_sha,
+            uv_bin="/usr/bin/uv",
+            run_fn=fake_uv_run,
+            **kw,
+        ),
+    )
+
+    spawn_counter = {"pid": 50000}
+
+    def fake_spawn(**kwargs):
+        from yoao_inference_contract.plugin import PluginProcessLaunchReceipt
+
+        spawn_counter["pid"] += 1
+        pid = spawn_counter["pid"]
+        data_dir = kwargs["state_dir"] / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / "token").write_text(kwargs["auth_token"], encoding="utf-8")
+        return (
+            PluginProcessLaunchReceipt(
+                installation_id=kwargs["installation_id"],
+                registry_id=kwargs["registry_id"],
+                pid=pid,
+                pgid=pid,
+                start_ticks=str(900000 + pid),
+                launch_generation=int(kwargs["launch_generation"]),
+                python_executable=str(kwargs["venv_dir"] / "bin" / "python"),
+                venv_path=str(kwargs["venv_dir"]),
+                entrypoint=list(kwargs["entrypoint"]),
+                lockfile_sha256=kwargs["lockfile_sha256"],
+                entrypoint_sha256=kwargs["entrypoint_sha256"],
+                resource=kwargs["resource"],
+            ),
+            "boot-p2b",
+        )
+
+    stop_state = {"fail": False, "stopped": []}
+
+    def fake_stop(**kwargs):
+        if (
+            kwargs.get("expected_launch_generation") is not None
+            and kwargs.get("active_launch_generation") is not None
+            and kwargs["expected_launch_generation"]
+            != kwargs["active_launch_generation"]
+        ):
+            raise uv_mod.UvProcessIdentityMismatch("stale_generation")
+        if stop_state["fail"]:
+            raise uv_mod.UvPluginError("lingering child in process group")
+        stop_state["stopped"].append(
+            (kwargs["pid"], kwargs.get("expected_launch_generation"))
+        )
+        return "stopped"
+
+    monkeypatch.setattr(uv_mod, "spawn_uv_plugin_process", fake_spawn)
+    monkeypatch.setattr(uv_mod, "stop_uv_plugin_process", fake_stop)
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="uv-p2b",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18105],
+        allowed_build_roots=[str(pkg_root)],
+        api_client=SimpleNamespace(plugins=_FakePluginsClient()),
+        docker_prober=lambda: False,
+        uv_prober=lambda: True,
+        port_prober=lambda _p: [],
+    )
+    monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *_a, **_kw: None)
+    runner.write_heartbeat()
+
+    dep_job = store.reserve(
+        action="deploy_inference_uv",
+        payload={
+            "name": "rapidocr-uv",
+            "package_path": str(pkg_dir),
+            "host_port": 18105,
+            "source_tier": "official",
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-p2b",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(dep_job["id"])
+    ran_dep = runner.poll_once()
+    assert ran_dep is not None and ran_dep["status"] == "succeeded"
+    assert ran_dep["result"]["launch_generation"] == 1
+    assert ran_dep["result"]["rebuilt_venv"] is True
+    assert len(uv_subprocess_calls) == 2
+    inst_id = ran_dep["result"]["installation_id"]
+
+    restart_job = store.reserve(
+        action="start_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 2},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-p2b",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(restart_job["id"])
+    ran_restart = runner.poll_once()
+    assert ran_restart is not None and ran_restart["status"] == "succeeded"
+    assert ran_restart["result"]["launch_generation"] == 2
+    assert ran_restart["result"]["rebuilt_venv"] is False
+    assert len(uv_subprocess_calls) == 2
+    assert stop_state["stopped"] == [(50001, 1)]
+
+    _norm, inst_state_dir, inst_receipt = runner._require_owned_state(inst_id)
+    with pytest.raises(runner_mod.DeployerRunnerError, match="过期进程代次"):
+        runner._stop_uv_inference(
+            inst_id,
+            inst_state_dir,
+            inst_receipt,
+            SimpleNamespace(log=lambda *_a, **_kw: None, event=lambda *_a, **_kw: None),
+            retire=False,
+            expected_launch_generation=1,
+        )
+    assert stop_state["stopped"] == [(50001, 1)]
+    assert api_state["status"] == "active"
+
+    stop_state["fail"] = True
+    api_calls.clear()
+    retire_fail_job = store.reserve(
+        action="retire_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 5},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-p2b",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(retire_fail_job["id"])
+    ran_retire_fail = runner.poll_once()
+    assert ran_retire_fail is not None and ran_retire_fail["status"] == "failed"
+    assert api_calls == ["disable", "quiesce"]
+    assert "retire" not in api_calls
+    saved_mid = json.loads(
+        (inst_state_dir / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert saved_mid["requires_inspection"] is True
+    assert saved_mid["phase"] == "requires_inspection"
+    assert (inst_state_dir / "venv").is_dir()
+    assert (inst_state_dir / "data" / "token").is_file()
+
+    stop_state["fail"] = False
+    api_calls.clear()
+    saved_mid.pop("requires_inspection", None)
+    runner._save_uv_receipt(inst_state_dir, saved_mid)
+    runner.recover(acknowledged=[ran_retire_fail["id"]])
+
+    retire_ok_job = store.reserve(
+        action="retire_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 7},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-p2b",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(retire_ok_job["id"])
+    ran_retire_ok = runner.poll_once()
+    assert ran_retire_ok is not None and ran_retire_ok["status"] == "succeeded"
+    assert api_calls == ["quiesce", "retire"]
+    saved_final = json.loads(
+        (inst_state_dir / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert saved_final["phase"] == "retired"
+    assert "requires_inspection" not in saved_final
+    assert "token" not in saved_final
+    assert not (inst_state_dir / "venv").exists()
+    assert not (inst_state_dir / "data" / "token").exists()
+    assert (pkg_dir / "server.py").is_file()
+    assert shared_weight.read_bytes() == b"immutable-shared-weights"
+
+
+@pytest.mark.asyncio
+async def test_p2b_bo0570_postgres_typed_uv_process_identity_and_strict_64_hex_container_id(
+    db_session,
+):
+    from uuid import uuid5
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    from app.services.inference_topology_data import InferenceTopologyData
+    from yoao_inference_contract.gpu import GPUProcessLaunchIdentity
+    from yoao_inference_contract.plugin import (
+        PluginLaunchReceipt,
+        PluginManifest,
+        PluginProcessLaunchReceipt,
+        PluginResourceBinding,
+        PreparePluginInstallation,
+    )
+
+    inst_id = uuid4()
+    container_inst_id = uuid4()
+    uv_url = f"http://127.0.0.1:18109/{inst_id.hex[:8]}"
+    ct_url = f"http://127.0.0.1:18110/{container_inst_id.hex[:8]}"
+    cpu_resource = PluginResourceBinding(
+        gpu_resource_id=None,
+        physical_gpu_uuid=None,
+        logical_device="cpu",
+    )
+    uv_manifest = PluginManifest.model_validate(
+        {
+            "plugin_id": "yoao.infer.uvpg",
+            "version": "1.0.0",
+            "publisher": "YOAO",
+            "license": "Apache-2.0",
+            "execution_mode": "uv_venv",
+            "entrypoint": ["python", "server.py", "--port", "18109"],
+            "lockfile_sha256": "a" * 64,
+            "artifact": None,
+            "capabilities": ["inference", "ocr"],
+            "models": [
+                {
+                    "id": "ocr-pg",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["full_image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"ocr": {"cap": 1}},
+            "resource": {"device": "cpu", "memory_mb": 1024, "gpu_memory_mb": 0},
+            "allowed_asset_sources": [],
+            "managed_model_compatibility": [],
+        }
+    )
+    ct_artifact = f"ghcr.io/yoao-labs/ctpg@sha256:{'c' * 64}"
+    ct_manifest = PluginManifest.model_validate(
+        {
+            "plugin_id": "yoao.infer.ctpg",
+            "version": "1.0.0",
+            "publisher": "YOAO",
+            "license": "Apache-2.0",
+            "execution_mode": "container",
+            "entrypoint": ["python", "server.py", "--port", "18110"],
+            "asset_manifest_sha256": "e" * 64,
+            "lockfile_sha256": None,
+            "artifact": ct_artifact,
+            "capabilities": ["inference", "ocr"],
+            "models": [
+                {
+                    "id": "ocr-ct",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["full_image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"ocr": {"cap": 1}},
+            "resource": {"device": "cpu", "memory_mb": 1024, "gpu_memory_mb": 0},
+            "allowed_asset_sources": [],
+            "managed_model_compatibility": [],
+        }
+    )
+
+    topo = InferenceTopologyData(db_session)
+    uv_prepared = await topo.prepare_plugin_installation(
+        PreparePluginInstallation(
+            installation_id=inst_id,
+            name=f"uv-pg-{inst_id.hex[:8]}",
+            url=uv_url,
+            auth_token="t" * 40,
+            manifest=uv_manifest,
+            resource=cpu_resource,
+        )
+    )
+    ct_prepared = await topo.prepare_plugin_installation(
+        PreparePluginInstallation(
+            installation_id=container_inst_id,
+            name=f"ct-pg-{container_inst_id.hex[:8]}",
+            url=ct_url,
+            auth_token="c" * 40,
+            manifest=ct_manifest,
+            resource=cpu_resource,
+        )
+    )
+
+    receipt_gen1 = PluginProcessLaunchReceipt(
+        installation_id=inst_id,
+        registry_id=uv_prepared.registry_id,
+        pid=31001,
+        pgid=31001,
+        start_ticks="555111",
+        launch_generation=1,
+        python_executable="/srv/yoao/uv/venv/bin/python",
+        venv_path="/srv/yoao/uv/venv",
+        entrypoint=["python", "server.py", "--port", "18109"],
+        lockfile_sha256="a" * 64,
+        entrypoint_sha256="b" * 64,
+        resource=cpu_resource,
+    )
+    proc_gen1: GPUProcessLaunchIdentity = receipt_gen1.to_gpu_process_identity()
+    receipt_gen1_dict = receipt_gen1.model_dump(mode="json")
+
+    with pytest.raises(DBAPIError, match="invalid plugin process launch receipt"):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "SELECT yoao_inference_topology_v1.command_plugin_installation("
+                    "CAST(:id AS uuid), :rev, 'record_launch', CAST(:evidence AS text))"
+                ),
+                {
+                    "id": str(inst_id),
+                    "rev": uv_prepared.installation.revision,
+                    "evidence": json.dumps(
+                        {**receipt_gen1_dict, "start_ticks": "alive"}
+                    ),
+                },
+            )
+
+    ct_receipt = PluginLaunchReceipt(
+        installation_id=container_inst_id,
+        registry_id=ct_prepared.registry_id,
+        artifact=ct_artifact,
+        image_id=f"sha256:{'e' * 64}",
+        container_id="f" * 64,
+        resource=cpu_resource,
+    )
+    ct_recorded = await topo.command_plugin_installation(
+        container_inst_id,
+        ct_prepared.installation.revision,
+        "record_launch",
+        ct_receipt.model_dump(mode="json"),
+    )
+    with pytest.raises(ValueError, match="invalid_identity"):
+        await topo.authorize_plugin_routing_replacement(
+            container_inst_id,
+            ct_recorded.installation.revision,
+            uuid4(),
+            endpoint=ct_url,
+            container_id="proc:31001:555111",
+            boot_id="boot-ct-1",
+        )
+    raw_ct_reject = (
+        await db_session.execute(
+            text(
+                "SELECT yoao_inference_topology_v1.authorize_plugin_routing_replacement("
+                "CAST(:id AS uuid), :rev, CAST(:ctrl AS uuid), :endpoint, 'proc:31001:555111', 'boot-ct-1')"
+            ),
+            {
+                "id": str(container_inst_id),
+                "rev": ct_recorded.installation.revision,
+                "ctrl": str(uuid4()),
+                "endpoint": ct_url,
+            },
+        )
+    ).scalar_one()
+    assert raw_ct_reject["status"] == "rejected"
+    assert raw_ct_reject["reason"] == "invalid_identity"
+
+    uv_recorded = await topo.command_plugin_installation(
+        inst_id,
+        uv_prepared.installation.revision,
+        "record_launch",
+        receipt_gen1_dict,
+    )
+    with pytest.raises(ValueError, match="control_identity"):
+        await topo.authorize_plugin_routing_replacement(
+            inst_id,
+            uv_recorded.installation.revision,
+            uuid4(),
+            endpoint=uv_url,
+            process_identity=proc_gen1,
+            boot_id="boot-uv-1",
+        )
+    ctrl_id_1 = uuid5(
+        inst_id,
+        f"plugin:bind-routing:{proc_gen1.control_operation_token()}:boot-uv-1",
+    )
+    await topo.authorize_plugin_routing_replacement(
+        inst_id,
+        uv_recorded.installation.revision,
+        ctrl_id_1,
+        endpoint=uv_url,
+        process_identity=proc_gen1,
+        boot_id="boot-uv-1",
+    )
+    activate_ev_1 = {
+        **receipt_gen1_dict,
+        "endpoint": uv_url,
+        "boot_id": "boot-uv-1",
+        "control_epoch": None,
+    }
+    uv_active_1 = await topo.command_plugin_installation(
+        inst_id,
+        uv_recorded.installation.revision,
+        "activate",
+        activate_ev_1,
+    )
+    assert uv_active_1.installation.status == "active"
+
+    uv_disabled_1 = await topo.command_plugin_installation(
+        inst_id,
+        uv_active_1.installation.revision,
+        "disable",
+    )
+    assert uv_disabled_1.installation.status == "disabled"
+
+    quiesce_ev_1 = {
+        **activate_ev_1,
+        "generation": None,
+        "operation_id": str(uuid4()),
+        "pool_ids": ["ocr"],
+    }
+    uv_quiesced_1 = await topo.command_plugin_installation(
+        inst_id,
+        uv_disabled_1.installation.revision,
+        "quiesce",
+        quiesce_ev_1,
+    )
+
+    stale_receipt_dict = {
+        **receipt_gen1_dict,
+        "pid": 31002,
+        "pgid": 31002,
+        "start_ticks": "555222",
+        "launch_generation": 1,
+    }
+    with pytest.raises(ValueError, match="stopped launch cannot be reactivated"):
+        async with db_session.begin_nested():
+            await topo.command_plugin_installation(
+                inst_id,
+                uv_quiesced_1.installation.revision,
+                "record_launch",
+                stale_receipt_dict,
+            )
+
+    receipt_gen2_dict = {
+        **stale_receipt_dict,
+        "start_ticks": None,
+        "launch_generation": 2,
+    }
+    uv_recorded_2 = await topo.command_plugin_installation(
+        inst_id,
+        uv_quiesced_1.installation.revision,
+        "record_launch",
+        receipt_gen2_dict,
+    )
+    proc_gen2 = GPUProcessLaunchIdentity.model_validate(
+        {
+            k: v
+            for k, v in receipt_gen2_dict.items()
+            if k not in {"installation_id", "registry_id", "resource"}
+        }
+    )
+    ctrl_id_2 = uuid5(
+        inst_id,
+        f"plugin:bind-routing:{proc_gen2.control_operation_token()}:boot-uv-2",
+    )
+    await topo.authorize_plugin_routing_replacement(
+        inst_id,
+        uv_recorded_2.installation.revision,
+        ctrl_id_2,
+        endpoint=uv_url,
+        process_identity=proc_gen2.model_dump(mode="json"),
+        boot_id="boot-uv-2",
+    )
+    activate_ev_2 = {
+        **receipt_gen2_dict,
+        "endpoint": uv_url,
+        "boot_id": "boot-uv-2",
+        "control_epoch": None,
+    }
+    uv_active_2 = await topo.command_plugin_installation(
+        inst_id,
+        uv_recorded_2.installation.revision,
+        "activate",
+        activate_ev_2,
+    )
+    assert uv_active_2.installation.status == "active"
+
+    uv_disabled_2 = await topo.command_plugin_installation(
+        inst_id,
+        uv_active_2.installation.revision,
+        "disable",
+    )
+    uv_quiesced_2 = await topo.command_plugin_installation(
+        inst_id,
+        uv_disabled_2.installation.revision,
+        "quiesce",
+        {
+            **activate_ev_2,
+            "generation": None,
+            "operation_id": str(uuid4()),
+            "pool_ids": ["ocr"],
+        },
+    )
+    uv_retired = await topo.command_plugin_installation(
+        inst_id,
+        uv_quiesced_2.installation.revision,
+        "retire",
+    )
+    assert uv_retired.installation.status == "retired"
+
+    with pytest.raises(
+        DBAPIError, match="ck_plugin_replacement_bindings_typed_identity"
+    ):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "INSERT INTO yoao_inference_routing_v1.plugin_replacement_bindings "
+                    "(control_id, registry_id, revision, endpoint, container_id, process_identity, boot_id) "
+                    "VALUES (CAST(:cid AS uuid), CAST(:rid AS uuid), 1, :ep, 'proc:31001:555111', NULL, 'boot-bad')"
+                ),
+                {
+                    "cid": str(uuid4()),
+                    "rid": str(container_inst_id),
+                    "ep": ct_url,
+                },
+            )
+
+    with pytest.raises(
+        DBAPIError, match="ck_plugin_replacement_bindings_typed_identity"
+    ):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "INSERT INTO yoao_inference_routing_v1.plugin_replacement_bindings "
+                    "(control_id, registry_id, revision, endpoint, container_id, process_identity, boot_id) "
+                    "VALUES (CAST(:cid AS uuid), CAST(:rid AS uuid), 1, :ep, :ctid, CAST(:proc AS jsonb), 'boot-both')"
+                ),
+                {
+                    "cid": str(uuid4()),
+                    "rid": str(container_inst_id),
+                    "ep": ct_url,
+                    "ctid": "f" * 64,
+                    "proc": json.dumps(proc_gen1.model_dump(mode="json")),
+                },
+            )
+
+    with pytest.raises(DBAPIError, match="plugin_replacement_bindings_control_id_fkey"):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "INSERT INTO yoao_inference_routing_v1.plugin_replacement_bindings "
+                    "(control_id, registry_id, revision, endpoint, container_id, process_identity, boot_id) "
+                    "VALUES (CAST(:cid AS uuid), CAST(:rid AS uuid), 1, :ep, NULL, CAST(:proc AS jsonb), 'boot-typed-uv')"
+                ),
+                {
+                    "cid": str(uuid4()),
+                    "rid": str(inst_id),
+                    "ep": uv_url,
+                    "proc": json.dumps(proc_gen1.model_dump(mode="json")),
+                },
+            )

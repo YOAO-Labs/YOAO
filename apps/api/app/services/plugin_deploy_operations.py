@@ -195,12 +195,21 @@ def _normalize_absolute_posix(raw: str) -> PurePosixPath | None:
 
 def _validate_build_source_path(raw_path: str, allowed_roots: Sequence[str]) -> str:
     target = _normalize_absolute_posix(raw_path)
-    if target is None:
-        raise DeployerValidationError("源码目录必须为合法绝对路径且不能包含 ..")
+    if target is None or target.as_posix() == "/":
+        raise DeployerValidationError(
+            "源码目录必须为合法绝对路径且不能为根目录或包含 .."
+        )
+    valid_roots: list[PurePosixPath] = []
     for root in allowed_roots:
         root_path = _normalize_absolute_posix(root)
-        if root_path is None:
+        if root_path is None or root_path.as_posix() == "/":
             continue
+        valid_roots.append(root_path)
+    if not valid_roots:
+        raise DeployerValidationError(
+            "目标部署节点未配置受控本地包目录（--allowed-build-roots），拒绝在未授权目录执行"
+        )
+    for root_path in valid_roots:
         if target == root_path or root_path in target.parents:
             return target.as_posix()
     raise DeployerValidationError(
@@ -524,14 +533,13 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         else []
     )
 
-    build_enabled = bool(hb.get("build_enabled", False))
     build_roots_raw = hb.get("allowed_build_roots")
     allowed_build_roots: list[str] = []
     if isinstance(build_roots_raw, list):
         for item in build_roots_raw[:32]:
             if isinstance(item, str):
                 normalized = _normalize_absolute_posix(item)
-                if normalized is not None:
+                if normalized is not None and normalized.as_posix() != "/":
                     allowed_build_roots.append(normalized.as_posix())
 
     git_hosts_raw = hb.get("allowed_git_hosts")
@@ -562,20 +570,26 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
 
     docker_available = bool(hb.get("docker_available", True))
     uv_available = bool(hb.get("uv_available", False))
+    build_enabled = bool(docker_available and hb.get("build_enabled", False))
     raw_modes = hb.get("execution_modes")
     if isinstance(raw_modes, list):
-        execution_modes = [
-            m for m in raw_modes if isinstance(m, str) and m in {"container", "uv_venv"}
-        ]
+        execution_modes = list(
+            dict.fromkeys(
+                m
+                for m in raw_modes
+                if isinstance(m, str)
+                and (
+                    (m == "container" and docker_available)
+                    or (m == "uv_venv" and uv_available)
+                )
+            )
+        )
     else:
         execution_modes = []
-    if not execution_modes:
         if docker_available:
             execution_modes.append("container")
         if uv_available:
             execution_modes.append("uv_venv")
-    if not execution_modes:
-        execution_modes = ["container"]
 
     catalog_images = _validate_catalog_images(hb.get("catalog_images"))
 
@@ -1127,12 +1141,15 @@ class PluginDeployJobStore:
             )
             if not online and uncertain is None and active is None:
                 continue
+            node_modes = list(hb.get("execution_modes") or [])
             node_reason: str | None = None
             if not online:
                 node_reason = f"部署节点 {deployment} 离线或心跳已过期。"
+            elif not node_modes:
+                node_reason = f"部署节点 {deployment} 未检测到可用运行环境（Docker 与 uv 均不可用）。"
             elif uncertain is not None:
                 node_reason = (
-                    "存在待核查的中断部署任务，请在核实宿主机容器状态后执行恢复确认。"
+                    "存在待核查的中断部署任务，请在核实宿主机实例状态后执行恢复确认。"
                 )
             elif active is not None:
                 node_reason = "该节点已有插件部署或启停任务正在执行。"
@@ -1151,7 +1168,7 @@ class PluginDeployJobStore:
                     "hostname": hb.get("hostname"),
                     "transport": hb.get("transport", "local"),
                     "online": online,
-                    "available": online and uncertain is None,
+                    "available": online and uncertain is None and len(node_modes) > 0,
                     "reason": node_reason,
                     "allowed_image_hosts": list(hb["allowed_image_hosts"]),
                     "docker_network": hb["docker_network"],
@@ -1163,9 +1180,9 @@ class PluginDeployJobStore:
                     "docker_insecure_registries": list(
                         hb.get("docker_insecure_registries") or []
                     ),
-                    "docker_available": bool(hb.get("docker_available", True)),
+                    "docker_available": bool(hb.get("docker_available", False)),
                     "uv_available": bool(hb.get("uv_available", False)),
-                    "execution_modes": list(hb.get("execution_modes") or ["container"]),
+                    "execution_modes": node_modes,
                     "build_enabled": bool(hb.get("build_enabled", False)),
                     "allowed_build_roots": list(hb.get("allowed_build_roots") or []),
                     "allowed_git_hosts": list(hb.get("allowed_git_hosts") or []),
@@ -1239,6 +1256,12 @@ class PluginDeployJobStore:
             "allowed_ports": list(primary["allowed_ports"]) if primary else [],
             "available_gpus": list(primary["available_gpus"]) if primary else [],
             "owned_installations": all_owned,
+            "docker_available": bool(primary["docker_available"]) if primary else False,
+            "uv_available": bool(primary["uv_available"]) if primary else False,
+            "execution_modes": list(primary["execution_modes"]) if primary else [],
+            "allowed_build_roots": list(primary["allowed_build_roots"])
+            if primary
+            else [],
             "requires_inspection": any_uncertain,
             "nodes": node_views,
             "jobs": sanitized_jobs,
@@ -1248,6 +1271,12 @@ class PluginDeployJobStore:
         self, action: DeployAction, payload: Mapping[str, Any], hb: Mapping[str, Any]
     ) -> None:
         if action == "deploy_inference_container":
+            if not bool(hb.get("docker_available", True)) or "container" not in (
+                hb.get("execution_modes") or []
+            ):
+                raise DeployerValidationError(
+                    f"部署节点 {hb['deployment']} 未检测到可用 Docker 环境，请改用独立 uv 环境模式部署"
+                )
             image = str(payload.get("image") or "")
             try:
                 validate_digest_pinned_image(image, hb["allowed_image_hosts"])
@@ -1280,7 +1309,9 @@ class PluginDeployJobStore:
                         f"所选 GPU 槽位不在部署节点 {hb['deployment']} 上报的可用 GPU 列表中"
                     )
         elif action == "deploy_inference_uv":
-            if not bool(hb.get("uv_available", False)):
+            if not bool(hb.get("uv_available", False)) or "uv_venv" not in (
+                hb.get("execution_modes") or []
+            ):
                 raise DeployerValidationError(
                     f"部署节点 {hb['deployment']} 未安装 uv 或未启用独立 uv 环境模式"
                 )

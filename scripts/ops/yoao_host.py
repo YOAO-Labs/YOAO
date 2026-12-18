@@ -212,37 +212,50 @@ def redact_log_text(raw: str) -> str:
 
 
 def _process_start_ticks(pid: int) -> str | None:
+    if pid < 1:
+        return None
     try:
         os.waitpid(pid, os.WNOHANG)
-    except ChildProcessError:
+    except (ChildProcessError, PermissionError, OSError):
         pass
     stat_path = Path(f"/proc/{pid}/stat")
-    if stat_path.is_file():
-        try:
-            content = stat_path.read_text(encoding="utf-8")
-            rparen = content.rfind(")")
-            if rparen != -1:
-                fields = content[rparen + 2 :].split()
-                if fields and fields[0] == "Z":
-                    return None
-                if len(fields) > 19:
-                    return fields[19]
-        except OSError:
-            return None
+    if not stat_path.is_file():
+        return None
     try:
-        os.kill(pid, 0)
-        return "alive"
+        content = stat_path.read_text(encoding="utf-8")
+        rparen = content.rfind(")")
+        if rparen != -1:
+            fields = content[rparen + 2 :].split()
+            if fields and fields[0] == "Z":
+                return None
+            if len(fields) > 19 and fields[19].isascii() and fields[19].isdigit():
+                return fields[19]
     except OSError:
         return None
+    return None
 
 
 def is_owned_process_alive(record: ManagedProcessRecord) -> bool:
-    ticks = _process_start_ticks(record.pid)
-    if ticks is None:
+    if record.pid < 1:
         return False
-    if record.start_ticks and ticks != "alive":
-        return ticks == record.start_ticks
-    return True
+    if Path("/proc").is_dir():
+        ticks = _process_start_ticks(record.pid)
+        if ticks is None:
+            return False
+        if record.start_ticks:
+            return ticks == record.start_ticks
+        return True
+    try:
+        os.waitpid(record.pid, os.WNOHANG)
+    except (ChildProcessError, PermissionError, OSError):
+        pass
+    try:
+        os.kill(record.pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def is_port_available(host: str, port: int) -> bool:
@@ -417,6 +430,24 @@ def verify_plugin_deployer_preflight(
                 else f"State root {sr_path} must be a 0700 non-symlink directory",
             )
 
+    raw_build_roots = env_map.get("PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS", "").strip()
+    if raw_build_roots:
+        roots_list = [p.strip() for p in raw_build_roots.split(",") if p.strip()]
+        root_errors: list[str] = []
+        for item in roots_list:
+            rp = Path(item).expanduser()
+            if not rp.is_absolute():
+                root_errors.append(f"relative root rejected: {item}")
+            elif rp == Path("/") or (rp.exists() and rp.resolve() == Path("/")):
+                root_errors.append("filesystem root '/' is forbidden")
+            elif rp.exists() and (rp.is_symlink() or not rp.is_dir()):
+                root_errors.append(f"must be a real non-symlink directory: {rp}")
+        record(
+            "allowed_build_roots",
+            len(roots_list) > 0 and not root_errors,
+            ",".join(roots_list) if not root_errors else "; ".join(root_errors),
+        )
+
     docker_network = (
         env_map.get("PLUGIN_DEPLOYER_DOCKER_NETWORK", "yoao-plugins").strip()
         or "yoao-plugins"
@@ -454,6 +485,16 @@ def verify_plugin_deployer_preflight(
             )
     except ValueError as exc:
         record("allowed_ports", False, str(exc))
+
+    if not require_docker:
+        uv_bin = which_fn("uv")
+        record(
+            "uv_cli",
+            uv_bin is not None,
+            uv_bin
+            or "uv CLI binary not found in PATH (required when Docker is unavailable)",
+            required=True,
+        )
 
     if require_docker or ensure_network:
         docker_bin = which_fn("docker")

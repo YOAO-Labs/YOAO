@@ -764,6 +764,20 @@ class HttpApiJobTransport:
         recover: bool = False,
         acknowledge_jobs: Sequence[str] = (),
     ) -> dict[str, Any]:
+        docker_available = bool(payload.get("docker_available", False))
+        uv_available = bool(payload.get("uv_available", False))
+        raw_modes = payload.get("execution_modes")
+        if raw_modes is not None:
+            execution_modes = list(raw_modes)
+        else:
+            execution_modes = [
+                mode
+                for mode, ok in (
+                    ("container", docker_available),
+                    ("uv_venv", uv_available),
+                )
+                if ok
+            ]
         body = {
             "deployment": payload["deployment"],
             "runner_id": payload["runner_id"],
@@ -778,9 +792,9 @@ class HttpApiJobTransport:
             "docker_insecure_registries": list(
                 payload.get("docker_insecure_registries") or []
             ),
-            "docker_available": bool(payload.get("docker_available", True)),
-            "uv_available": bool(payload.get("uv_available", False)),
-            "execution_modes": list(payload.get("execution_modes") or ["container"]),
+            "docker_available": docker_available,
+            "uv_available": uv_available,
+            "execution_modes": execution_modes,
             "build_enabled": bool(payload.get("build_enabled", False)),
             "allowed_build_roots": list(payload.get("allowed_build_roots") or []),
             "allowed_git_hosts": list(payload.get("allowed_git_hosts") or []),
@@ -1155,6 +1169,8 @@ class PluginDeployerRunner:
         | None = None,
         reconcile_inspector: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
         retirement_checker: Callable[[str], None] | None = None,
+        docker_prober: Callable[[], bool] | None = None,
+        uv_prober: Callable[[], bool] | None = None,
     ) -> None:
         if not _DEPLOYMENT_RE.fullmatch(deployment):
             raise ValueError("Invalid deployment identifier")
@@ -1190,15 +1206,32 @@ class PluginDeployerRunner:
         self._image_puller = image_puller or _default_image_puller
         self.runner_id = runner_id or str(uuid.uuid4())
 
-        self.allowed_build_roots = tuple(
-            sorted(
-                {
-                    str(Path(r).expanduser().resolve())
-                    for r in allowed_build_roots
-                    if isinstance(r, str) and r.strip()
-                }
-            )
-        )
+        normalized_build_roots: set[str] = set()
+        for raw_root in allowed_build_roots:
+            if not isinstance(raw_root, str) or not raw_root.strip():
+                continue
+            candidate = Path(raw_root.strip()).expanduser()
+            if not candidate.is_absolute():
+                raise ValueError(
+                    f"allowed_build_roots entry must be an absolute path: {raw_root!r}"
+                )
+            if candidate == Path("/"):
+                raise ValueError(
+                    "allowed_build_roots must not include filesystem root '/'"
+                )
+            if candidate.exists():
+                st = candidate.lstat()
+                if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                    raise ValueError(
+                        f"allowed_build_roots entry must be a real non-symlink directory: {candidate}"
+                    )
+            resolved_root = candidate.resolve()
+            if resolved_root == Path("/"):
+                raise ValueError(
+                    f"allowed_build_roots entry resolves to filesystem root '/': {raw_root!r}"
+                )
+            normalized_build_roots.add(str(resolved_root))
+        self.allowed_build_roots = tuple(sorted(normalized_build_roots))
         self.allowed_git_hosts = tuple(
             sorted(
                 {
@@ -1231,6 +1264,8 @@ class PluginDeployerRunner:
         self._endpoint_prober = endpoint_prober
         self._reconcile_inspector = reconcile_inspector
         self._retirement_checker = retirement_checker
+        self._docker_prober = docker_prober
+        self._uv_prober = uv_prober
         self._cached_insecure_registries: list[str] = []
         self._insecure_cache_at = 0.0
         self._cached_catalog_images: list[dict[str, Any]] = []
@@ -1379,9 +1414,10 @@ class PluginDeployerRunner:
         return owned
 
     def _detect_execution_capabilities(self) -> tuple[bool, bool, list[str]]:
-        if not self._use_real_host_probes:
+        if self._docker_prober is not None:
+            docker_ok = bool(self._docker_prober())
+        elif not self._use_real_host_probes:
             docker_ok = True
-            uv_ok = bool(shutil.which("uv"))
         else:
             docker_ok = False
             if shutil.which("docker"):
@@ -1400,17 +1436,18 @@ class PluginDeployerRunner:
                         timeout=4,
                         check=False,
                     )
-                    docker_ok = proc.returncode == 0
+                    docker_ok = proc.returncode == 0 and bool(proc.stdout.strip())
                 except OSError:
                     docker_ok = False
+        if self._uv_prober is not None:
+            uv_ok = bool(self._uv_prober())
+        else:
             uv_ok = bool(shutil.which("uv"))
         modes: list[str] = []
         if docker_ok:
             modes.append("container")
         if uv_ok:
             modes.append("uv_venv")
-        if not modes:
-            modes.append("container")
         return docker_ok, uv_ok, modes
 
     def _heartbeat_payload(self) -> dict[str, Any]:
@@ -1421,6 +1458,16 @@ class PluginDeployerRunner:
             }
         )
         docker_ok, uv_ok, execution_modes = self._detect_execution_capabilities()
+        insecure_registries = (
+            self._current_insecure_registries()
+            if (docker_ok or self._registry_info_prober is not None)
+            else []
+        )
+        catalog_images = (
+            self._current_catalog_images()
+            if (docker_ok or self._catalog_prober is not None)
+            else []
+        )
         return {
             "timestamp": time.time(),
             "deployment": self.deployment,
@@ -1434,15 +1481,15 @@ class PluginDeployerRunner:
             "occupied_ports": self._current_occupied_ports(),
             "available_gpus": list(self.available_gpus),
             "owned_installations": owned,
-            "docker_insecure_registries": self._current_insecure_registries(),
+            "docker_insecure_registries": insecure_registries,
             "docker_available": docker_ok,
             "uv_available": uv_ok,
             "execution_modes": execution_modes,
-            "build_enabled": self.build_enabled,
+            "build_enabled": bool(docker_ok and self.build_enabled),
             "allowed_build_roots": list(self.allowed_build_roots),
             "allowed_git_hosts": list(self.allowed_git_hosts),
             "build_push_registries": list(self.build_push_registries),
-            "catalog_images": self._current_catalog_images(),
+            "catalog_images": catalog_images,
         }
 
     def write_heartbeat(
@@ -1712,6 +1759,68 @@ class PluginDeployerRunner:
                 "Runner 重启对账：已确认无残留容器与未决收据，自动解除核查锁。",
             )
 
+        if action == "deploy_inference_uv":
+            from yoao._plugin_uv import (
+                find_process_tree_members,
+                verify_process_identity,
+            )
+
+            target_port = payload.get("host_port")
+            if (
+                isinstance(target_port, int)
+                and target_port in self._current_occupied_ports()
+            ):
+                return (
+                    False,
+                    f"Runner 重启对账：目标宿主端口 {target_port} 仍被占用，保留 requires_inspection 禁止盲目重试。",
+                )
+            matched_uv: list[tuple[Path, dict[str, Any]]] = []
+            if self.state_root.exists():
+                for child in sorted(self.state_root.iterdir()):
+                    if not child.is_dir() or child.is_symlink():
+                        continue
+                    rp = child / "receipt.json"
+                    if not rp.is_file() or rp.is_symlink():
+                        continue
+                    try:
+                        rdata = json.loads(rp.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if rdata.get("execution_mode") == "uv_venv" and (
+                        isinstance(target_port, int)
+                        and rdata.get("host_port") == target_port
+                    ):
+                        matched_uv.append((child, rdata))
+            for sdir, rdata in matched_uv:
+                inst_id = str(rdata.get("installation_id") or "").strip()
+                if rdata.get("requires_inspection"):
+                    return (
+                        False,
+                        f"Runner 重启对账：uv 实例 {inst_id or sdir.name} 处于待核查状态，保留 requires_inspection。",
+                    )
+                launch = rdata.get("launch")
+                if isinstance(launch, Mapping) and launch.get("pid"):
+                    pid = int(launch["pid"])
+                    pgid = (
+                        int(launch["pgid"]) if launch.get("pgid") is not None else None
+                    )
+                    alive, _reason = verify_process_identity(
+                        pid=pid,
+                        pgid=pgid,
+                        expected_start_ticks=launch.get("start_ticks"),
+                        expected_venv_path=str(launch.get("venv_path") or ""),
+                        expected_host_boot_id=rdata.get("host_boot_id"),
+                    )
+                    if alive or find_process_tree_members(pid, pgid):
+                        return (
+                            False,
+                            f"Runner 重启对账：uv 进程组 (PID={pid}/PGID={pgid}) 仍在运行，保留 requires_inspection。",
+                        )
+            return (
+                True,
+                "Runner 重启对账：已确认无残留 uv 受管进程与端口占用，自动解除核查锁。",
+            )
+
         if action in {"stop_inference_container", "retire_inference_container"}:
             inst_id = str(payload.get("installation_id") or "").strip()
             if not inst_id:
@@ -1721,6 +1830,7 @@ class PluginDeployerRunner:
                 )
             owned = self.discover_owned_installations()
             sdir = owned.get(inst_id)
+            rdata: dict[str, Any] = {}
             if sdir is not None:
                 try:
                     rdata = json.loads(
@@ -1733,6 +1843,39 @@ class PluginDeployerRunner:
                         False,
                         f"Runner 重启对账：本地收据标记实例 {inst_id} 需要宿主机核查，保留 requires_inspection。",
                     )
+            if rdata.get("execution_mode") == "uv_venv":
+                from yoao._plugin_uv import (
+                    find_process_tree_members,
+                    verify_process_identity,
+                )
+
+                launch = rdata.get("launch")
+                if isinstance(launch, Mapping) and launch.get("pid"):
+                    pid = int(launch["pid"])
+                    pgid = (
+                        int(launch["pgid"]) if launch.get("pgid") is not None else None
+                    )
+                    alive, _reason = verify_process_identity(
+                        pid=pid,
+                        pgid=pgid,
+                        expected_start_ticks=launch.get("start_ticks"),
+                        expected_venv_path=str(launch.get("venv_path") or ""),
+                        expected_host_boot_id=rdata.get("host_boot_id"),
+                    )
+                    if alive or find_process_tree_members(pid, pgid):
+                        return (
+                            False,
+                            f"Runner 重启对账：受管 uv 进程组 (PID={pid}/PGID={pgid}) 仍存在，保留 requires_inspection。",
+                        )
+                if action == "retire_inference_container" and sdir is not None:
+                    return (
+                        False,
+                        f"Runner 重启对账：uv 实例 {inst_id} 尚未完成平台退役闭环，保留 requires_inspection。",
+                    )
+                return (
+                    True,
+                    f"Runner 重启对账：已确认受管 uv 进程组 {inst_id} 已退出且无残留，自动解除核查锁。",
+                )
             exists = self._docker_container_exists_by_name(f"yoao-plugin-{inst_id}")
             if exists is not False:
                 return (
@@ -2687,18 +2830,93 @@ class PluginDeployerRunner:
         _normalized, state_dir, _receipt = self._require_owned_state(installation_id)
         return self._make_deployment(state_dir)
 
+    def _validate_uv_health_device(
+        self,
+        health_doc: Mapping[str, Any],
+        setup_doc: Mapping[str, Any],
+        *,
+        expected_device: str,
+        physical_gpu_uuid: str | None,
+    ) -> None:
+        if not health_doc:
+            return
+        compute = (
+            health_doc.get("compute")
+            if isinstance(health_doc.get("compute"), Mapping)
+            else {}
+        )
+        runtime_info = (
+            health_doc.get("runtime_info")
+            if isinstance(health_doc.get("runtime_info"), Mapping)
+            else {}
+        )
+        gpu_info = (
+            health_doc.get("gpu_info")
+            if isinstance(health_doc.get("gpu_info"), Mapping)
+            else {}
+        )
+        device_candidates = [
+            str(val).strip().lower()
+            for val in (
+                compute.get("effective_device"),
+                compute.get("configured_device"),
+                runtime_info.get("device"),
+                health_doc.get("device"),
+                setup_doc.get("device"),
+            )
+            if isinstance(val, str) and val.strip()
+        ]
+        if expected_device == "cuda":
+            if compute.get("cpu_fallback_supported") is True or any(
+                d == "cpu" or d.startswith("cpu:") for d in device_candidates
+            ):
+                raise DeployerRunnerError(
+                    "CUDA uv 插件进程实际运行设备回退为 CPU，拒绝激活"
+                )
+            if device_candidates and not all(
+                d == "cuda" or d.startswith("cuda:") for d in device_candidates
+            ):
+                raise DeployerRunnerError(
+                    f"CUDA uv 插件进程报告的实际运行设备不匹配：{device_candidates}"
+                )
+            reported_uuid = gpu_info.get("device_uuid")
+            if (
+                physical_gpu_uuid
+                and isinstance(reported_uuid, str)
+                and reported_uuid.strip()
+                and reported_uuid.strip().lower() != physical_gpu_uuid.lower()
+            ):
+                raise DeployerRunnerError(
+                    f"uv 插件进程实际绑定 GPU UUID ({reported_uuid}) 与分配槽位 ({physical_gpu_uuid}) 不一致"
+                )
+        elif any(d != "cpu" for d in device_candidates):
+            raise DeployerRunnerError(
+                f"CPU uv 插件进程报告了非预期运行设备：{device_candidates}"
+            )
+
     def _wait_local_http_ready(
-        self, host_port: int, *, pid: int, start_ticks: str
+        self,
+        host_port: int,
+        *,
+        pid: int,
+        start_ticks: str | None,
+        expected_device: str | None = None,
+        physical_gpu_uuid: str | None = None,
     ) -> None:
         import httpx
-        from yoao._plugin_uv import read_proc_start_ticks
+        from yoao._plugin_uv import is_pid_alive, read_proc_start_ticks
 
         deadline = time.monotonic() + 60.0
         with httpx.Client(
             timeout=1.5, trust_env=False, follow_redirects=False
         ) as client:
             while time.monotonic() < deadline:
-                if read_proc_start_ticks(pid) != start_ticks:
+                still_alive = (
+                    read_proc_start_ticks(pid) == start_ticks
+                    if start_ticks is not None
+                    else is_pid_alive(pid)
+                )
+                if not still_alive:
                     raise DeployerRunnerError(
                         "uv_venv 插件进程在健康检查就绪前已退出，请检查日志"
                     )
@@ -2717,6 +2935,13 @@ class PluginDeployerRunner:
                         except Exception:
                             body = None
                         if not (isinstance(body, dict) and body.get("ready") is False):
+                            if isinstance(body, Mapping) and expected_device:
+                                self._validate_uv_health_device(
+                                    body,
+                                    {},
+                                    expected_device=expected_device,
+                                    physical_gpu_uuid=physical_gpu_uuid,
+                                )
                             return
                     elif resp.status_code != 503:
                         raise DeployerRunnerError(
@@ -2783,8 +3008,18 @@ class PluginDeployerRunner:
                     "指定的 GPU 槽位不属于当前部署节点可用列表", rolled_back=True
                 )
 
+        if not self.allowed_build_roots:
+            raise DeployerRunnerError(
+                "当前节点未初始化受控插件包根目录 allowed_build_roots，已拒绝任意路径 uv_venv 安装",
+                rolled_back=True,
+            )
+
         reporter.event("validating", f"正在核验官方 uv 插件包与锁文件：{package_path}")
-        validated = validate_uv_package_source(package_path, source_tier=source_tier)
+        validated = validate_uv_package_source(
+            package_path,
+            source_tier=source_tier,
+            allowed_roots=self.allowed_build_roots,
+        )
         if validated.manifest.resource.device == "cuda" and not (
             gpu_resource_id and physical_gpu_uuid
         ):
@@ -2853,12 +3088,26 @@ class PluginDeployerRunner:
                 gpu_verify_keyring=(
                     self.gpu_verify_keyring if physical_gpu_uuid else None
                 ),
+                launch_generation=1,
+                plugin_id=validated.manifest.plugin_id,
+                plugin_version=validated.manifest.version,
             )
+            expected_dev = validated.manifest.resource.device
             self._wait_local_http_ready(
                 host_port,
                 pid=spawned_receipt.pid,
                 start_ticks=spawned_receipt.start_ticks,
+                expected_device=expected_dev,
+                physical_gpu_uuid=physical_gpu_uuid,
             )
+            if self._endpoint_prober is not None:
+                h_doc, s_doc = self._endpoint_prober(host_port, auth_token)
+                self._validate_uv_health_device(
+                    h_doc,
+                    s_doc,
+                    expected_device=expected_dev,
+                    physical_gpu_uuid=physical_gpu_uuid,
+                )
 
             activated = self.api_client.plugins.activate(
                 prepared_id,
@@ -2878,6 +3127,7 @@ class PluginDeployerRunner:
                     "registry_id": str(activated.registry_id),
                     "token": auth_token,
                     "phase": "active",
+                    "launch_generation": spawned_receipt.launch_generation,
                     "package_dir": str(validated.package_dir),
                     "venv_path": str(venv_dir),
                     "host_port": host_port,
@@ -2900,6 +3150,9 @@ class PluginDeployerRunner:
                 "endpoint_url": endpoint_url,
                 "execution_mode": "uv_venv",
                 "pid": spawned_receipt.pid,
+                "pgid": spawned_receipt.pgid,
+                "launch_generation": spawned_receipt.launch_generation,
+                "rebuilt_venv": rebuilt,
                 "status": inst.status,
                 "revision": inst.revision,
                 "deployment": self.deployment,
@@ -2937,6 +3190,7 @@ class PluginDeployerRunner:
             ensure_isolated_venv,
             spawn_uv_plugin_process,
             stop_uv_plugin_process,
+            validate_package_within_allowed_roots,
             verify_entrypoint_unchanged,
         )
         from yoao_inference_contract.plugin import (
@@ -2946,26 +3200,50 @@ class PluginDeployerRunner:
 
         if self.api_client is None or not hasattr(self.api_client, "plugins"):
             raise DeployerRunnerError("未配置平台 API 客户端，无法重启 uv 插件")
+        if not self.allowed_build_roots:
+            raise DeployerRunnerError(
+                "当前节点未配置受控插件包根目录 allowed_build_roots，拒绝启动 uv 插件"
+            )
 
         package_dir = Path(receipt["package_dir"])
+        validate_package_within_allowed_roots(package_dir, self.allowed_build_roots)
         venv_dir = Path(receipt["venv_path"])
         lockfile_path = Path(receipt["lockfile_path"])
         lockfile_sha256 = str(receipt["lockfile_sha256"])
         entrypoint = list(receipt["entrypoint"])
         entrypoint_sha256 = str(receipt["entrypoint_sha256"])
 
+        current = self.api_client.plugins.get(inst_id)
+        if current.installation.status == "active":
+            reporter.event("stopping", "正在排空在途请求并安全停止上一代受管 uv 进程组")
+            self._stop_uv_inference(inst_id, state_dir, receipt, reporter, retire=False)
+            current = self.api_client.plugins.get(inst_id)
+            reporter.event("activating", "正在核验锁文件并拉起新一代独立 uv 推理进程")
+
+        prev_gen = int(
+            receipt.get("launch_generation")
+            or (
+                receipt.get("launch", {}).get("launch_generation")
+                if isinstance(receipt.get("launch"), Mapping)
+                else 0
+            )
+            or 0
+        )
+        next_generation = prev_gen + 1
+
         verify_entrypoint_unchanged(package_dir, entrypoint, entrypoint_sha256)
         _py, rebuilt = ensure_isolated_venv(
             venv_dir, package_dir, lockfile_path, lockfile_sha256
         )
         reporter.log(
-            f"核验 uv 虚拟环境完成（锁未变更则跳过重建，rebuilt={rebuilt}）",
+            f"核验 uv 虚拟环境完成（锁与解释器未变更则跳过重建，rebuilt={rebuilt}, generation={next_generation}）",
             stream="stdout",
             phase="activating",
         )
-        current = self.api_client.plugins.get(inst_id)
         binding = PluginResourceBinding.model_validate(receipt["resource"])
         host_port = int(receipt["host_port"])
+        auth_token = str(receipt["token"])
+        expected_dev = "cuda" if binding.logical_device.startswith("cuda") else "cpu"
         spawned_receipt, boot_id = spawn_uv_plugin_process(
             installation_id=current.installation.installation_id,
             registry_id=current.registry_id,
@@ -2976,18 +3254,31 @@ class PluginDeployerRunner:
             lockfile_sha256=lockfile_sha256,
             entrypoint_sha256=entrypoint_sha256,
             host_port=host_port,
-            auth_token=str(receipt["token"]),
+            auth_token=auth_token,
             resource=binding,
             gpu_verify_keyring=(
                 self.gpu_verify_keyring if binding.physical_gpu_uuid else None
             ),
+            launch_generation=next_generation,
+            plugin_id=getattr(current.installation.manifest, "plugin_id", None),
+            plugin_version=getattr(current.installation.manifest, "version", None),
         )
         try:
             self._wait_local_http_ready(
                 host_port,
                 pid=spawned_receipt.pid,
                 start_ticks=spawned_receipt.start_ticks,
+                expected_device=expected_dev,
+                physical_gpu_uuid=binding.physical_gpu_uuid,
             )
+            if self._endpoint_prober is not None:
+                h_doc, s_doc = self._endpoint_prober(host_port, auth_token)
+                self._validate_uv_health_device(
+                    h_doc,
+                    s_doc,
+                    expected_device=expected_dev,
+                    physical_gpu_uuid=binding.physical_gpu_uuid,
+                )
             activated = self.api_client.plugins.activate(
                 inst_id,
                 PluginActivateRequest(
@@ -3003,13 +3294,17 @@ class PluginDeployerRunner:
                     expected_start_ticks=spawned_receipt.start_ticks,
                     expected_venv_path=spawned_receipt.venv_path,
                     expected_host_boot_id=boot_id,
+                    expected_launch_generation=spawned_receipt.launch_generation,
+                    active_launch_generation=spawned_receipt.launch_generation,
                 )
             except Exception:
                 pass
             raise
         receipt["phase"] = "active"
+        receipt["launch_generation"] = spawned_receipt.launch_generation
         receipt["launch"] = spawned_receipt.model_dump(mode="json")
         receipt["host_boot_id"] = boot_id
+        receipt.pop("requires_inspection", None)
         self._save_uv_receipt(state_dir, receipt)
         inst = activated.installation
         return {
@@ -3017,6 +3312,8 @@ class PluginDeployerRunner:
             "status": inst.status,
             "revision": inst.revision,
             "pid": spawned_receipt.pid,
+            "pgid": spawned_receipt.pgid,
+            "launch_generation": spawned_receipt.launch_generation,
             "rebuilt_venv": rebuilt,
         }
 
@@ -3033,11 +3330,27 @@ class PluginDeployerRunner:
         reporter: _JobProgressReporter,
         *,
         retire: bool = False,
+        expected_launch_generation: int | None = None,
     ) -> dict[str, Any]:
         from yoao._plugin_uv import stop_uv_plugin_process
 
         if self.api_client is None or not hasattr(self.api_client, "plugins"):
             raise DeployerRunnerError("未配置平台 API 客户端，无法停止 uv 插件")
+
+        launch = receipt.get("launch")
+        launch_gen: int | None = None
+        if isinstance(launch, Mapping) and launch.get("launch_generation") is not None:
+            launch_gen = int(launch["launch_generation"])
+        active_gen = int(receipt.get("launch_generation") or launch_gen or 1)
+        target_gen = (
+            expected_launch_generation
+            if expected_launch_generation is not None
+            else (launch_gen if launch_gen is not None else active_gen)
+        )
+        if target_gen != active_gen:
+            raise DeployerRunnerError(
+                f"拒绝过期进程代次停止请求（expected_generation={target_gen}, active_generation={active_gen}）"
+            )
 
         if retire:
             self._verify_installation_retirement_eligible(inst_id)
@@ -3054,15 +3367,28 @@ class PluginDeployerRunner:
             current = proof
             if getattr(proof, "safe_to_stop", True) is False:
                 raise DeployerRunnerError("推理实例尚有在途流量未排空，拒绝强制停止")
-        launch = receipt.get("launch")
+            proof_launch = getattr(proof, "process_launch", None)
+            if (
+                proof_launch is not None
+                and proof_launch.launch_generation != active_gen
+            ):
+                raise DeployerRunnerError(
+                    f"平台排空证明代次（{proof_launch.launch_generation}）与本地受管进程代次（{active_gen}）不一致，拒绝发送信号"
+                )
         if isinstance(launch, Mapping) and launch.get("pid"):
+            raw_pgid = launch.get("pgid")
+            raw_ticks = launch.get("start_ticks")
             try:
                 outcome = stop_uv_plugin_process(
                     pid=int(launch["pid"]),
-                    pgid=int(launch["pgid"]),
-                    expected_start_ticks=str(launch["start_ticks"]),
-                    expected_venv_path=str(launch["venv_path"]),
+                    pgid=int(raw_pgid) if raw_pgid is not None else None,
+                    expected_start_ticks=(
+                        str(raw_ticks) if raw_ticks is not None else None
+                    ),
+                    expected_venv_path=str(launch.get("venv_path") or ""),
                     expected_host_boot_id=receipt.get("host_boot_id"),
+                    expected_launch_generation=target_gen,
+                    active_launch_generation=active_gen,
                 )
             except Exception as exc:
                 receipt["requires_inspection"] = True
@@ -3072,7 +3398,7 @@ class PluginDeployerRunner:
                     f"终止受管 uv 进程组失败，保留待核查状态：{exc}"
                 ) from None
             reporter.log(
-                f"受管 uv 进程组已终止（outcome={outcome}, pgid={launch['pgid']}）",
+                f"受管 uv 进程组已终止（outcome={outcome}, pgid={raw_pgid}, generation={active_gen}）",
                 stream="stdout",
                 phase="retiring" if retire else "stopping",
             )
@@ -3088,6 +3414,7 @@ class PluginDeployerRunner:
             receipt.pop("requires_inspection", None)
             receipt["phase"] = "retired"
         else:
+            receipt.pop("requires_inspection", None)
             receipt["phase"] = "disabled"
         self._save_uv_receipt(state_dir, receipt)
         inst = current.installation
@@ -5029,8 +5356,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--allowed-build-roots",
-        default="",
-        help="Comma-separated allowlisted local source root directories for frontend image builds",
+        default=None,
+        help="Comma-separated allowlisted local source/package root directories (defaults to PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS or controlled <state_root>/../packages)",
     )
     parser.add_argument(
         "--allowed-git-hosts",
@@ -5081,18 +5408,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     from yoao_host import verify_plugin_deployer_preflight
 
+    if args.allowed_build_roots is not None:
+        raw_build_roots = args.allowed_build_roots
+    elif "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS" in os.environ:
+        raw_build_roots = os.environ["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"]
+    else:
+        default_pkg_dir = _safe_private_dir(
+            Path(args.state_root).expanduser().absolute().parent / "packages"
+        )
+        raw_build_roots = str(default_pkg_dir)
+
     preflight_env: dict[str, str] = {
         "PLUGIN_DEPLOYER_STATE_ROOT": str(args.state_root),
         "PLUGIN_DEPLOYER_DOCKER_NETWORK": str(args.docker_network),
         "PLUGIN_DEPLOYER_ALLOWED_PORTS": str(args.allowed_ports),
     }
+    if raw_build_roots.strip():
+        preflight_env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = raw_build_roots.strip()
     if args.token_file:
         preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(args.token_file)
     if os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip():
         preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN"] = os.environ[
             "PLUGIN_DEPLOYER_RUNNER_TOKEN"
         ]
-    require_docker = not args.allow_no_docker
+    env_allow_no_docker = os.environ.get(
+        "PLUGIN_DEPLOYER_ALLOW_NO_DOCKER", ""
+    ).strip().lower() in {"1", "true", "yes"} or (
+        os.environ.get("PLUGIN_DEPLOYER_REQUIRE_DOCKER", "").strip().lower()
+        in {"0", "false", "no"}
+    )
+    require_docker = not (args.allow_no_docker or env_allow_no_docker)
     preflight = verify_plugin_deployer_preflight(
         env_map=preflight_env,
         require_non_root=True,
@@ -5156,9 +5501,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         store = PluginDeployJobStore(ops_dir)
         transport = LocalFileJobTransport(store)
 
-    allowed_build_roots = [
-        p.strip() for p in args.allowed_build_roots.split(",") if p.strip()
-    ]
+    allowed_build_roots = [p.strip() for p in raw_build_roots.split(",") if p.strip()]
     allowed_git_hosts = [
         h.strip() for h in args.allowed_git_hosts.split(",") if h.strip()
     ]

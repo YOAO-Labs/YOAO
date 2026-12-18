@@ -133,6 +133,10 @@ export interface PluginDeployerStatusOut {
   allowed_ports: number[];
   available_gpus: PluginDeployGpuSlotOut[];
   owned_installations: string[];
+  docker_available?: boolean;
+  uv_available?: boolean;
+  execution_modes?: Array<"container" | "uv_venv">;
+  allowed_build_roots?: string[];
   requires_inspection: boolean;
   nodes?: PluginDeployerNodeOut[];
   jobs: PluginDeployJobOut[];
@@ -469,7 +473,7 @@ export function resolveDeployerNodes(
   if (Array.isArray(status.nodes) && status.nodes.length > 0) {
     return status.nodes;
   }
-  if (status.deployment && status.runner_id && status.docker_network) {
+  if (status.deployment && status.runner_id) {
     return [
       {
         deployment: status.deployment,
@@ -481,15 +485,18 @@ export function resolveDeployerNodes(
         available: status.available,
         reason: status.reason ?? null,
         allowed_image_hosts: status.allowed_image_hosts,
-        docker_network: status.docker_network,
+        docker_network: status.docker_network ?? "yoao-plugins",
         allowed_ports: status.allowed_ports,
         occupied_ports: [],
         free_ports: status.allowed_ports,
         available_gpus: status.available_gpus,
         owned_installations: status.owned_installations,
         docker_insecure_registries: [],
+        docker_available: status.docker_available,
+        uv_available: status.uv_available,
+        execution_modes: status.execution_modes,
         build_enabled: false,
-        allowed_build_roots: [],
+        allowed_build_roots: status.allowed_build_roots ?? [],
         allowed_git_hosts: [],
         build_push_registries: [],
         catalog_images: [],

@@ -60,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Verify preflight and install/enable user systemd service for host plugin deployer runner",
     )
+    init_p.add_argument(
+        "--allow-no-docker",
+        action="store_true",
+        help="Configure host plugin deployer for uv_venv-only operation when Docker is unavailable",
+    )
 
     check_p = sub.add_parser(
         "check", help="Read-only credential, permission, and consumer verification"
@@ -275,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
                 existing_data=args.existing_data,
                 dry_run=args.dry_run,
                 runner_user=args.runner_user,
+                allow_no_docker=args.allow_no_docker,
             )
             if args.enable_runner_service and not args.dry_run and result["ok"]:
                 import shutil
@@ -282,11 +288,18 @@ def main(argv: list[str] | None = None) -> int:
                 from yoao_host import verify_plugin_deployer_preflight
 
                 env_map = parse_env_file(args.env_file)
+                allow_no_docker = bool(
+                    args.allow_no_docker
+                    or env_map.get("PLUGIN_DEPLOYER_ALLOW_NO_DOCKER", "")
+                    .strip()
+                    .lower()
+                    in {"1", "true", "yes"}
+                )
                 preflight = verify_plugin_deployer_preflight(
                     env_map=env_map,
                     require_non_root=True,
-                    require_docker=True,
-                    ensure_network=True,
+                    require_docker=not allow_no_docker,
+                    ensure_network=not allow_no_docker,
                 )
                 result["runner_preflight"] = preflight
                 if not preflight["ok"]:

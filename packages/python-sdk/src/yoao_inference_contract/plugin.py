@@ -939,17 +939,53 @@ class PluginProcessLaunchReceipt(BaseModel):
     installation_id: UUID
     registry_id: UUID
     pid: StrictInt = Field(ge=1)
-    pgid: StrictInt = Field(ge=1)
-    start_ticks: StrictStr = Field(min_length=1, max_length=64)
+    pgid: StrictInt | None = Field(default=None, ge=1)
+    start_ticks: StrictStr | None = Field(
+        default=None, pattern=r"^[0-9]+$", max_length=64
+    )
+    launch_generation: StrictInt = Field(default=1, ge=1)
     python_executable: StrictStr = Field(min_length=1, max_length=512)
     venv_path: StrictStr = Field(min_length=1, max_length=512)
+    entrypoint: list[StrictStr] = Field(min_length=1, max_length=64)
     lockfile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     entrypoint_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     resource: PluginResourceBinding
 
-    @property
-    def process_identity(self) -> str:
-        return f"proc:{self.pid}:{self.start_ticks}"
+    @field_validator("entrypoint")
+    @classmethod
+    def _validate_receipt_entrypoint(cls, value: list[str]) -> list[str]:
+        return _validate_non_shell_entrypoint(value)
+
+    @model_validator(mode="after")
+    def _validate_paths(self) -> PluginProcessLaunchReceipt:
+        if (
+            self.python_executable.strip() != self.python_executable
+            or self.venv_path.strip() != self.venv_path
+            or any(ch in self.python_executable for ch in "\x00\r\n")
+            or any(ch in self.venv_path for ch in "\x00\r\n")
+        ):
+            raise ValueError(
+                "process launch paths must be canonical single-line strings"
+            )
+        return self
+
+    def to_gpu_process_identity(self):
+        from .gpu import GPUProcessLaunchIdentity
+
+        return GPUProcessLaunchIdentity(
+            pid=self.pid,
+            pgid=self.pgid,
+            start_ticks=self.start_ticks,
+            launch_generation=self.launch_generation,
+            python_executable=self.python_executable,
+            venv_path=self.venv_path,
+            entrypoint=list(self.entrypoint),
+            lockfile_sha256=self.lockfile_sha256,
+            entrypoint_sha256=self.entrypoint_sha256,
+        )
+
+    def control_operation_token(self) -> str:
+        return self.to_gpu_process_identity().control_operation_token()
 
 
 class PluginLifecycleQualification(BaseModel):

@@ -15,6 +15,7 @@ from yoao_inference_contract.gpu import (
     GPUInstallationActivationReply,
     GPUInstallationControlRequest,
     GPUInstallationQuiesceReply,
+    GPUProcessLaunchIdentity,
 )
 
 
@@ -260,3 +261,76 @@ def test_gpu_client_rejects_malformed_or_mismatched_errors(body, status):
     assert caught.value.error_code == GPUArbiterErrorCode.UNAVAILABLE.value
     assert caught.value.status_code == 503
     assert caught.value.headers == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["activate", "quiesce"])
+async def test_p2b_installation_wire_round_trips_typed_uv_process_identity_without_container_id(
+    operation,
+):
+    proc_identity = GPUProcessLaunchIdentity(
+        pid=24680,
+        pgid=24680,
+        start_ticks="123456789",
+        launch_generation=2,
+        python_executable="/srv/yoao/uv-1/venv/bin/python",
+        venv_path="/srv/yoao/uv-1/venv",
+        entrypoint=["python", "server.py", "--port", "18105"],
+        lockfile_sha256="a" * 64,
+        entrypoint_sha256="b" * 64,
+    )
+    request = GPUInstallationControlRequest(
+        registry_id=uuid4(),
+        resource_id="node-1/gpu-0",
+        endpoint="http://127.0.0.1:18105",
+        boot_id="boot-uv-2",
+        operation_id=uuid4(),
+        process_identity=proc_identity,
+        pool_ids=["ocr"],
+    )
+    fields = dict(
+        registry_id=request.registry_id,
+        resource_id=request.resource_id,
+        endpoint=request.endpoint,
+        boot_id=request.boot_id,
+        control_epoch="3",
+        pool_ids=request.pool_ids,
+    )
+    if operation == "activate":
+        reply = GPUInstallationActivationReply(**fields)
+    else:
+        reply = GPUInstallationQuiesceReply(
+            **fields,
+            generation="4",
+            operation_id=request.operation_id,
+            process_identity=proc_identity,
+            unloaded=True,
+        )
+    manager = _Manager(reply)
+    server = PipelineHttpServer(
+        None, None, "control-token", gpu_manager=manager, gpu_control_token="gpu-token"
+    )
+    transport = _Transport(server)
+    client = GPUAuthorityHTTPClient("http://authority", transport)
+
+    result = await getattr(client, f"{operation}_installation")(request)
+    assert len(manager.calls) == 1
+    received_req = manager.calls[0][1]
+    assert received_req.container_id is None
+    assert received_req.process_identity == proc_identity
+    if operation == "quiesce":
+        assert result.container_id is None
+        assert result.process_identity == proc_identity
+
+    bad_payload = {
+        **request.model_dump(mode="json"),
+        "container_id": "proc:24680:123456789",
+        "process_identity": None,
+    }
+    status, _ = await server._dispatch(
+        "POST",
+        GPU_ADMIN_INSTALLATION_ACTIVATE_PATH,
+        {"authorization": "Bearer gpu-token"},
+        json_module.dumps(bad_payload).encode(),
+    )
+    assert status == 400

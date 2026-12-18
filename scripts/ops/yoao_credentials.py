@@ -615,6 +615,56 @@ def _atomic_write_bytes(target: Path, data: bytes, *, mode: int = 0o600) -> None
         raise
 
 
+def validate_allowed_build_roots_config(
+    raw_roots: str, *, create_missing: bool = False
+) -> tuple[list[str], list[str]]:
+    issues: list[str] = []
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for part in raw_roots.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        candidate = Path(item).expanduser()
+        if not candidate.is_absolute():
+            issues.append(
+                f"PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS entry must be an absolute path: {item}"
+            )
+            continue
+        if candidate == Path("/"):
+            issues.append(
+                "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS must not include filesystem root '/'."
+            )
+            continue
+        if not candidate.exists():
+            if create_missing:
+                candidate.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if candidate.exists():
+            try:
+                st = candidate.lstat()
+            except OSError as exc:
+                issues.append(
+                    f"Unable to inspect allowed build root {candidate}: {exc}"
+                )
+                continue
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                issues.append(
+                    f"Allowed build root must be a real directory, not a symlink/file: {candidate}"
+                )
+                continue
+        resolved = candidate.resolve()
+        if resolved == Path("/"):
+            issues.append(
+                f"Allowed build root resolves to filesystem root '/': {candidate}"
+            )
+            continue
+        resolved_str = str(resolved)
+        if resolved_str not in seen:
+            seen.add(resolved_str)
+            normalized.append(resolved_str)
+    return normalized, issues
+
+
 def ensure_private_dir(path: Path, *, create: bool) -> list[str]:
     issues: list[str] = []
     if not path.exists():
@@ -1131,6 +1181,14 @@ def check_credentials(
         if state_root_path.exists():
             errors.extend(ensure_private_dir(state_root_path, create=False))
 
+    raw_build_roots = env_map.get("PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS", "").strip()
+    parsed_build_roots: list[str] = []
+    if raw_build_roots:
+        parsed_build_roots, build_root_issues = validate_allowed_build_roots_config(
+            raw_build_roots, create_missing=False
+        )
+        errors.extend(build_root_issues)
+
     host_runner_summary = {
         "deployment_name": env_map.get(
             "PLUGIN_DEPLOYER_DEPLOYMENT_NAME", "local"
@@ -1147,6 +1205,7 @@ def check_credentials(
         ).strip(),
         "state_root": raw_state_root
         or str((secrets_dir.parent / "plugin-deployer-state").resolve()),
+        "allowed_build_roots": parsed_build_roots,
         "token_configured": any(
             item["spec_id"] == "plugin_deployer_runner_token"
             and item["status"] == "configured"
@@ -1182,6 +1241,7 @@ def initialize_credentials(
     runner_user: str | None = None,
     runner_group: str | None = None,
     docker_group: str = "docker",
+    allow_no_docker: bool = False,
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, object]:
     secrets_dir = secrets_dir.expanduser().resolve()
@@ -1338,6 +1398,23 @@ def initialize_credentials(
         state_issues = ensure_private_dir(state_root_path, create=not dry_run)
         if state_issues and not dry_run:
             raise CredentialInitError("\n".join(state_issues))
+        configured_build_roots = env_map.get(
+            "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS", ""
+        ).strip()
+        if configured_build_roots:
+            normalized_roots, build_root_issues = validate_allowed_build_roots_config(
+                configured_build_roots, create_missing=not dry_run
+            )
+        else:
+            default_package_root = (secrets_dir.parent / "plugin-packages").absolute()
+            normalized_roots, build_root_issues = validate_allowed_build_roots_config(
+                str(default_package_root), create_missing=not dry_run
+            )
+        if build_root_issues or not normalized_roots:
+            raise CredentialInitError(
+                "\n".join(build_root_issues)
+                or "At least one controlled PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS directory is required"
+            )
         runner_defaults = {
             "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": "local",
             "PLUGIN_DEPLOYER_API_URL": _default_plugin_deployer_api_url(mode, env_map),
@@ -1348,7 +1425,10 @@ def initialize_credentials(
             "PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS": "ghcr.io,docker.io",
             "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18100-18120",
             "PLUGIN_DEPLOYER_STATE_ROOT": str(state_root_path),
+            "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS": ",".join(normalized_roots),
         }
+        if allow_no_docker:
+            runner_defaults["PLUGIN_DEPLOYER_ALLOW_NO_DOCKER"] = "true"
         for key, default_val in runner_defaults.items():
             if not env_map.get(key, "").strip() and key not in updates:
                 updates[key] = default_val

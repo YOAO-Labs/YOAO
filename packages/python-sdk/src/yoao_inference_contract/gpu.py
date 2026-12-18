@@ -215,6 +215,58 @@ class GPUDispatchSettleReply(_GPUModel):
     settled: bool
 
 
+_GPU_SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
+
+
+class GPUProcessLaunchIdentity(_GPUModel):
+    pid: int = Field(ge=1)
+    pgid: int | None = Field(default=None, ge=1)
+    start_ticks: str | None = Field(default=None, pattern=r"^[0-9]+$", max_length=64)
+    launch_generation: int = Field(default=1, ge=1)
+    python_executable: str = Field(min_length=1, max_length=512)
+    venv_path: str = Field(min_length=1, max_length=512)
+    entrypoint: list[str] = Field(min_length=1, max_length=64)
+    lockfile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    entrypoint_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def _validate_identity(self) -> GPUProcessLaunchIdentity:
+        if (
+            self.python_executable.strip() != self.python_executable
+            or self.venv_path.strip() != self.venv_path
+            or any(ch in self.python_executable for ch in "\x00\r\n")
+            or any(ch in self.venv_path for ch in "\x00\r\n")
+        ):
+            raise ValueError(
+                "process launch paths must be canonical single-line strings"
+            )
+        if any(
+            not arg or not arg.strip() or any(ch in arg for ch in "\x00\r\n")
+            for arg in self.entrypoint
+        ):
+            raise ValueError(
+                "entrypoint arguments must be non-empty single-line strings"
+            )
+        head = self.entrypoint[0].rsplit("/", 1)[-1].lower()
+        if head in _GPU_SHELL_EXECUTABLES:
+            raise ValueError("entrypoint must not invoke a shell")
+        if head.startswith("python") and any(
+            arg == "-c"
+            or (arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:])
+            for arg in self.entrypoint[1:]
+        ):
+            raise ValueError("entrypoint must not invoke python -c")
+        return self
+
+    def control_operation_token(self) -> str:
+        return (
+            f"uv_venv:{self.launch_generation}:{self.pid}:"
+            f"{self.pgid if self.pgid is not None else 'none'}:"
+            f"{self.start_ticks if self.start_ticks is not None else 'none'}:"
+            f"{self.lockfile_sha256}:{self.entrypoint_sha256}"
+        )
+
+
 class GPUInstallationControlRequest(_GPUModel):
     protocol: Literal["aap-inference-gpu-admin/v1"] = GPU_ADMIN_HTTP_PROTOCOL
     registry_id: UUID
@@ -222,11 +274,14 @@ class GPUInstallationControlRequest(_GPUModel):
     endpoint: str = Field(min_length=1, max_length=2048)
     boot_id: str = Field(min_length=1, max_length=128)
     operation_id: UUID
-    container_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    container_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    process_identity: GPUProcessLaunchIdentity | None = None
     pool_ids: list[str] = Field(min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def valid_pool_ids(self):
+        if (self.container_id is None) == (self.process_identity is None):
+            raise ValueError("Specify exactly one of container_id or process_identity")
         if any(
             not pool or len(pool) > 128 or pool.strip() != pool
             for pool in self.pool_ids
@@ -235,6 +290,15 @@ class GPUInstallationControlRequest(_GPUModel):
         if self.pool_ids != sorted(set(self.pool_ids)):
             raise ValueError("GPU installation pool IDs must be unique and ordered")
         return self
+
+    def to_native_request_dict(self) -> dict[str, Any]:
+        payload = self.model_dump(mode="json", exclude={"protocol"})
+        if self.container_id is None:
+            payload.pop("container_id", None)
+        if self.process_identity is None:
+            payload.pop("process_identity", None)
+        payload["pool_ids"] = sorted(payload["pool_ids"])
+        return payload
 
 
 class GPUInstallationActivationReply(_GPUModel):
@@ -250,8 +314,15 @@ class GPUInstallationActivationReply(_GPUModel):
 class GPUInstallationQuiesceReply(GPUInstallationActivationReply):
     generation: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
     operation_id: UUID
-    container_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    container_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    process_identity: GPUProcessLaunchIdentity | None = None
     unloaded: Literal[True]
+
+    @model_validator(mode="after")
+    def _validate_launch_identity(self) -> GPUInstallationQuiesceReply:
+        if (self.container_id is None) == (self.process_identity is None):
+            raise ValueError("Specify exactly one of container_id or process_identity")
+        return self
 
 
 class GPUActivateMembershipsRequest(_GPUModel):
@@ -559,6 +630,7 @@ __all__ = [
     "GPUInstallationQuiesceReply",
     "GPULedgerResetReply",
     "GPULedgerResetRequest",
+    "GPUProcessLaunchIdentity",
     "GPUResourceObservationRequest",
     "GPUResourceRepairReply",
     "GPUResourceRepairRequest",

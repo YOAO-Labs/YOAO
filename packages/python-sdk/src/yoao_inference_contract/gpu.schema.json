@@ -179,6 +179,37 @@
           "backends": "per-backend GPU config status",
           "rollouts": "typed rollout dispatch readiness projections"
         }
+      },
+      "activate_installation": {
+        "method": "POST",
+        "path": "/internal/inference/gpu/v1/admin/activate-installation",
+        "request": {
+          "registry_id": "registry UUID",
+          "resource_id": "physical GPU resource",
+          "endpoint": "exact registered endpoint URL",
+          "boot_id": "observed residency boot_id",
+          "operation_id": "deterministic installation operation UUID",
+          "container_id": "64-hex container ID (^[0-9a-f]{64}$), mutually exclusive with process_identity",
+          "process_identity": {
+            "pid": "positive OS process ID",
+            "pgid": "positive OS process group ID or null",
+            "start_ticks": "Linux /proc/<pid>/stat decimal clock ticks or null on non-Linux",
+            "launch_generation": "monotonic positive integer generation",
+            "python_executable": "isolated uv venv interpreter path",
+            "venv_path": "isolated uv venv root path",
+            "entrypoint": "validated non-shell command vector",
+            "lockfile_sha256": "64-hex locked dependency digest",
+            "entrypoint_sha256": "64-hex entrypoint digest"
+          },
+          "pool_ids": "ordered unique pool IDs"
+        },
+        "reply": "GPUInstallationActivationReply"
+      },
+      "quiesce_installation": {
+        "method": "POST",
+        "path": "/internal/inference/gpu/v1/admin/quiesce-installation",
+        "request": "GPUInstallationControlRequest (container_id ^[0-9a-f]{64}$ XOR typed process_identity)",
+        "reply": "GPUInstallationQuiesceReply (echoing matching container_id XOR typed process_identity)"
       }
     }
   },

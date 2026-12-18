@@ -5,7 +5,8 @@
   "description": "The endpoint subject seals the exact registry endpoint snapshot. Read purposes have no route authority and open only while the origin transaction is in progress; stateful purposes carry a live scope/control authority. The subject contains no endpoint credential in plaintext.",
   "oneOf": [
     { "$ref": "#/$defs/BackendEndpointSubject" },
-    { "$ref": "#/$defs/BackendEndpointNativePolicy" }
+    { "$ref": "#/$defs/BackendEndpointNativePolicy" },
+    { "$ref": "#/$defs/BackendTerminalEndpointRequest" }
   ],
   "$defs": {
     "BackendEndpointAuthority": {
@@ -105,6 +106,66 @@
         },
         "ready": { "type": "boolean" }
       }
+    },
+    "BackendTerminalEndpointProcessIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "pgid",
+        "start_ticks",
+        "launch_generation",
+        "python_executable",
+        "venv_path",
+        "entrypoint",
+        "lockfile_sha256",
+        "entrypoint_sha256"
+      ],
+      "properties": {
+        "pid": { "type": "integer", "minimum": 1 },
+        "pgid": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+        "start_ticks": {
+          "oneOf": [
+            { "type": "string", "pattern": "^[0-9]+$", "maxLength": 64 },
+            { "type": "null" }
+          ]
+        },
+        "launch_generation": { "type": "integer", "minimum": 1 },
+        "python_executable": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "venv_path": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "entrypoint": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "lockfile_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "entrypoint_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "BackendTerminalEndpointRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registry_id", "resource_id", "endpoint", "boot_id", "operation_id", "pool_ids"],
+      "properties": {
+        "registry_id": { "type": "string", "format": "uuid" },
+        "resource_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "endpoint": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "boot_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "operation_id": { "type": "string", "format": "uuid" },
+        "container_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "process_identity": { "$ref": "#/$defs/BackendTerminalEndpointProcessIdentity" },
+        "pool_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      },
+      "oneOf": [
+        { "required": ["container_id"], "not": { "required": ["process_identity"] } },
+        { "required": ["process_identity"], "not": { "required": ["container_id"] } }
+      ]
     }
   }
 }

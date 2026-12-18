@@ -153,9 +153,7 @@ class PluginDeployerNodeOut(BaseModel):
     docker_insecure_registries: list[str] = Field(default_factory=list)
     docker_available: bool = True
     uv_available: bool = False
-    execution_modes: list[Literal["container", "uv_venv"]] = Field(
-        default_factory=lambda: ["container"]
-    )
+    execution_modes: list[Literal["container", "uv_venv"]] = Field(default_factory=list)
     build_enabled: bool = False
     allowed_build_roots: list[str] = Field(default_factory=list)
     allowed_git_hosts: list[str] = Field(default_factory=list)
@@ -177,6 +175,10 @@ class PluginDeployerStatusOut(BaseModel):
     allowed_ports: list[int] = Field(default_factory=list)
     available_gpus: list[PluginDeployGpuSlotOut] = Field(default_factory=list)
     owned_installations: list[str] = Field(default_factory=list)
+    docker_available: bool = False
+    uv_available: bool = False
+    execution_modes: list[Literal["container", "uv_venv"]] = Field(default_factory=list)
+    allowed_build_roots: list[str] = Field(default_factory=list)
     requires_inspection: bool = False
     nodes: list[PluginDeployerNodeOut] = Field(default_factory=list)
     jobs: list[PluginDeployJobOut] = Field(default_factory=list)
@@ -674,8 +676,8 @@ class RunnerHeartbeatIn(BaseModel):
     )
     docker_available: StrictBool = True
     uv_available: StrictBool = False
-    execution_modes: list[Literal["container", "uv_venv"]] = Field(
-        default_factory=lambda: ["container"], max_length=4
+    execution_modes: list[Literal["container", "uv_venv"]] | None = Field(
+        default=None, max_length=4
     )
     build_enabled: StrictBool = False
     allowed_build_roots: list[StrictStr] = Field(default_factory=list, max_length=32)
@@ -1114,7 +1116,11 @@ async def report_plugin_deployer_heartbeat(
                 "docker_insecure_registries": list(data.docker_insecure_registries),
                 "docker_available": data.docker_available,
                 "uv_available": data.uv_available,
-                "execution_modes": list(data.execution_modes),
+                "execution_modes": (
+                    list(data.execution_modes)
+                    if data.execution_modes is not None
+                    else None
+                ),
                 "build_enabled": data.build_enabled,
                 "allowed_build_roots": list(data.allowed_build_roots),
                 "allowed_git_hosts": list(data.allowed_git_hosts),

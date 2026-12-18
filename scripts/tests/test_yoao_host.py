@@ -649,6 +649,91 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             self.assertFalse(mutual_doc["ok"])
             self.assertIn("deployer_token", mutual_doc["failed_components"])
 
+    def test_p2b_docker_free_init_controlled_package_roots_and_preflight(self) -> None:
+        import tempfile as _tempfile
+        from yoao_credentials import (
+            CredentialInitError,
+            initialize_credentials,
+            parse_env_file,
+        )
+        from yoao_host import _process_start_ticks
+
+        with _tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env_file = root / ".env"
+            secrets_dir = root / "runtime" / "secrets"
+
+            init_res = initialize_credentials(
+                env_file=env_file,
+                secrets_dir=secrets_dir,
+                mode="bare-metal",
+                capabilities=("core", "inference"),
+                allow_no_docker=True,
+            )
+            self.assertTrue(init_res["ok"], init_res)
+            env_map = parse_env_file(env_file)
+            expected_pkg_root = str((secrets_dir.parent / "plugin-packages").resolve())
+            self.assertEqual(
+                env_map.get("PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"), expected_pkg_root
+            )
+            self.assertEqual(env_map.get("PLUGIN_DEPLOYER_ALLOW_NO_DOCKER"), "true")
+            self.assertTrue(Path(expected_pkg_root).is_dir())
+            self.assertEqual(
+                init_res["host_runner"]["allowed_build_roots"], [expected_pkg_root]
+            )
+
+            preflight_ok = verify_plugin_deployer_preflight(
+                env_map=env_map,
+                require_non_root=True,
+                require_docker=False,
+                ensure_network=False,
+                euid=1000,
+                which_fn=lambda name: "/usr/bin/uv" if name == "uv" else None,
+                port_checker=lambda _h, _p: True,
+            )
+            self.assertTrue(preflight_ok["ok"], preflight_ok)
+            self.assertEqual(preflight_ok["docker_invocations"], 0)
+
+            preflight_no_uv = verify_plugin_deployer_preflight(
+                env_map=env_map,
+                require_non_root=True,
+                require_docker=False,
+                ensure_network=False,
+                euid=1000,
+                which_fn=lambda _name: None,
+                port_checker=lambda _h, _p: True,
+            )
+            self.assertFalse(preflight_no_uv["ok"])
+            self.assertIn("uv_cli", preflight_no_uv["failed_components"])
+
+            preflight_root_slash = verify_plugin_deployer_preflight(
+                env_map={**env_map, "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS": "/"},
+                require_non_root=True,
+                require_docker=False,
+                ensure_network=False,
+                euid=1000,
+                which_fn=lambda name: "/usr/bin/uv" if name == "uv" else None,
+                port_checker=lambda _h, _p: True,
+            )
+            self.assertFalse(preflight_root_slash["ok"])
+            self.assertIn(
+                "allowed_build_roots", preflight_root_slash["failed_components"]
+            )
+
+            bad_env = root / ".env.root"
+            bad_env.write_text(
+                "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS=/\n", encoding="utf-8"
+            )
+            with self.assertRaises(CredentialInitError):
+                initialize_credentials(
+                    env_file=bad_env,
+                    secrets_dir=root / "bad-secrets",
+                    mode="bare-metal",
+                    capabilities=("core",),
+                )
+
+            self.assertNotEqual(_process_start_ticks(os.getpid()), "alive")
+
 
 if __name__ == "__main__":
     unittest.main()

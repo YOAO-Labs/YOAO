@@ -2938,4 +2938,228 @@ describe("PluginMarketPage", () => {
       });
     });
   });
+
+  it("exposes logs, restart, and uninstall for managed uv_venv inference installations while keeping direct external services unmanaged", async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState({
+      user: {
+        id: "u-admin",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+
+    const uvInstId = "aaaaaaaa-1111-2222-3333-444444444444";
+    const directInstId = "bbbbbbbb-1111-2222-3333-444444444444";
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([
+      {
+        registry_id: uvInstId,
+        installation: {
+          installation_id: uvInstId,
+          execution_mode: "uv_venv",
+          source_tier: "official",
+          status: "active",
+          revision: 2,
+          manifest: {
+            plugin_id: "rapidocr",
+            version: "1.2.0",
+            display_name: "RapidOCR 受管进程",
+            publisher: "YOAO Official",
+            license: "Apache-2.0",
+            execution_mode: "uv_venv",
+            entrypoint: ["python", "server.py", "--port", "18105"],
+            lockfile_sha256: "a".repeat(64),
+            artifact: null,
+            capabilities: ["inference", "ocr"],
+            models: [
+              {
+                id: "ocr-v1",
+                task: "ocr",
+                is_interactive: false,
+                supported_prompts: ["auto"],
+                supported_inputs: ["image"],
+                supported_geometric_outputs: ["bbox"],
+              },
+            ],
+            pools: { ocr: { cap: 1 } },
+            resource: { device: "cpu", memory_mb: 1024, gpu_memory_mb: 0 },
+            allowed_asset_sources: [],
+            managed_model_compatibility: [],
+          },
+          resource: {
+            gpu_resource_id: null,
+            physical_gpu_uuid: null,
+            logical_device: "cpu",
+          },
+        },
+        summary: {
+          extension_point: "inference",
+          plugin_id: "rapidocr",
+          version: "1.2.0",
+          display_name: "RapidOCR 受管进程",
+          source_tier: "official",
+          execution_mode: "uv_venv",
+          status: "active",
+          device: "cpu",
+          locally_arbitrated_gpu: false,
+        },
+      },
+      {
+        registry_id: directInstId,
+        installation: {
+          installation_id: directInstId,
+          execution_mode: "direct",
+          source_tier: "third_party",
+          status: "active",
+          revision: 1,
+          manifest: {
+            plugin_id: "external.ocr",
+            version: "1.0.0",
+            display_name: "外部直连推理服务",
+            publisher: "External",
+            license: "MIT",
+            execution_mode: "direct",
+            artifact: null,
+            capabilities: ["inference", "ocr"],
+            models: [
+              {
+                id: "ext-ocr",
+                task: "ocr",
+                is_interactive: false,
+                supported_prompts: ["auto"],
+                supported_inputs: ["image"],
+                supported_geometric_outputs: ["bbox"],
+              },
+            ],
+            pools: { ocr: { cap: 1 } },
+            resource: { device: "cpu", memory_mb: 1024, gpu_memory_mb: 0 },
+            allowed_asset_sources: [],
+            managed_model_compatibility: [],
+          },
+          resource: {
+            gpu_resource_id: null,
+            physical_gpu_uuid: null,
+            logical_device: "cpu",
+          },
+        },
+        summary: {
+          extension_point: "inference",
+          plugin_id: "external.ocr",
+          version: "1.0.0",
+          display_name: "外部直连推理服务",
+          source_tier: "third_party",
+          execution_mode: "direct",
+          status: "active",
+          device: "cpu",
+          locally_arbitrated_gpu: false,
+        },
+      },
+    ] as never);
+
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: true,
+      deployment: "bare-uv",
+      runner_id: "runner-uv-1",
+      endpoint_host: "127.0.0.1",
+      allowed_image_hosts: ["ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18105],
+      available_gpus: [],
+      owned_installations: [uvInstId],
+      docker_available: false,
+      uv_available: true,
+      execution_modes: ["uv_venv"],
+      allowed_build_roots: ["/srv/yoao-packages"],
+      requires_inspection: false,
+      nodes: [
+        {
+          deployment: "bare-uv",
+          runner_id: "runner-uv-1",
+          endpoint_host: "127.0.0.1",
+          hostname: "bare-uv",
+          transport: "http",
+          online: true,
+          available: true,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18105],
+          occupied_ports: [18105],
+          free_ports: [],
+          available_gpus: [],
+          owned_installations: [uvInstId],
+          docker_available: false,
+          uv_available: true,
+          execution_modes: ["uv_venv"],
+          allowed_build_roots: ["/srv/yoao-packages"],
+          requires_inspection: false,
+          last_seen_at: new Date().toISOString(),
+        },
+      ],
+      jobs: [],
+    });
+
+    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
+      id: "job-uv-action-1",
+      action: "logs_inference_container",
+      status: "queued",
+      phase: "queued",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "bare-uv",
+      events: [],
+      requires_inspection: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue({
+      id: "job-uv-action-1",
+      action: "logs_inference_container",
+      status: "succeeded",
+      phase: "complete",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "bare-uv",
+      events: [],
+      requires_inspection: false,
+    });
+
+    renderMarket("/plugins?tab=governance");
+
+    expect(await screen.findByText("RapidOCR 受管进程")).toBeInTheDocument();
+    expect(screen.getByText("外部直连推理服务")).toBeInTheDocument();
+
+    const directMenuTrigger = screen.getByRole("button", {
+      name: "更多操作：外部直连推理服务",
+    });
+    await user.click(directMenuTrigger);
+    expect(screen.queryByRole("menuitem", { name: /日志/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /重启/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /卸载/ })).toBeNull();
+    await user.keyboard("{Escape}");
+
+    const uvMenuTrigger = screen.getByRole("button", {
+      name: "更多操作：RapidOCR 受管进程",
+    });
+    await user.click(uvMenuTrigger);
+    expect(screen.getByRole("menuitem", { name: "查看运行日志" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "重启受管进程" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "卸载并清理受管实例" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitem", { name: "重启受管进程" }));
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "start_inference_container",
+          expected_deployment: "bare-uv",
+          expected_runner_id: "runner-uv-1",
+          manage_inference: {
+            installation_id: uvInstId,
+            expected_revision: 2,
+          },
+        }),
+      );
+    });
+  });
 });

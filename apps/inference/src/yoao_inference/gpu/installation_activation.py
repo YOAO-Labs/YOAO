@@ -54,32 +54,90 @@ async def activate_gpu_installation(
     qualification = lifecycle.get("qualification")
     resource = plugin.get("resource")
     stopped = lifecycle.get("stopped")
+    exec_mode = plugin.get("execution_mode", "container")
     if (
         endpoint.registry_id != request.registry_id
         or endpoint.url != request.endpoint
         or endpoint.gpu_resource_id != request.resource_id
         or plugin.get("installation_id") != str(request.registry_id)
         or plugin.get("status") not in {"prepared", "disabled"}
+        or exec_mode not in {"container", "uv_venv"}
         or not isinstance(resource, Mapping)
-        or not isinstance(qualification, Mapping)
-        or not isinstance(qualification.get("report"), Mapping)
-        or not isinstance(qualification.get("sha256"), str)
         or resource.get("gpu_resource_id") != request.resource_id
         or not isinstance(launch, Mapping)
         or launch.get("registry_id") != str(request.registry_id)
-        or launch.get("container_id") != request.container_id
+        or launch.get("installation_id") != str(request.registry_id)
         or launch.get("resource") != resource
         or not isinstance(stopped, (tuple, list))
-        or any(
-            not isinstance(item, Mapping)
-            or item.get("container_id") == request.container_id
-            or item.get("boot_id") == request.boot_id
-            for item in stopped
-        )
     ):
         raise GPUArbiterDispatchError(
             GPUArbiterErrorCode.NOT_READY, message="installation identity changed"
         )
+    if exec_mode == "uv_venv":
+        if request.process_identity is None or request.container_id is not None:
+            raise GPUArbiterDispatchError(
+                GPUArbiterErrorCode.NOT_READY, message="installation identity changed"
+            )
+        if qualification is not None and (
+            not isinstance(qualification, Mapping)
+            or not isinstance(qualification.get("report"), Mapping)
+            or not isinstance(qualification.get("sha256"), str)
+        ):
+            raise GPUArbiterDispatchError(
+                GPUArbiterErrorCode.NOT_READY, message="installation identity changed"
+            )
+        expected_proc = request.process_identity.model_dump(mode="json")
+        launch_proc = {
+            k: v
+            for k, v in launch.items()
+            if k not in {"installation_id", "registry_id", "resource"}
+        }
+        if launch_proc != expected_proc or any(
+            not isinstance(item, Mapping)
+            or item.get("boot_id") == request.boot_id
+            or item.get("process_identity") == expected_proc
+            or (
+                isinstance(item.get("process_identity"), Mapping)
+                and (
+                    (
+                        isinstance(
+                            item["process_identity"].get("launch_generation"), int
+                        )
+                        and item["process_identity"]["launch_generation"]
+                        >= request.process_identity.launch_generation
+                    )
+                    or (
+                        request.process_identity.start_ticks is not None
+                        and item["process_identity"].get("pid")
+                        == request.process_identity.pid
+                        and item["process_identity"].get("start_ticks")
+                        == request.process_identity.start_ticks
+                    )
+                )
+            )
+            for item in stopped
+        ):
+            raise GPUArbiterDispatchError(
+                GPUArbiterErrorCode.NOT_READY, message="installation identity changed"
+            )
+    else:
+        if (
+            request.container_id is None
+            or request.process_identity is not None
+            or not isinstance(qualification, Mapping)
+            or not isinstance(qualification.get("report"), Mapping)
+            or not isinstance(qualification.get("sha256"), str)
+            or launch.get("container_id") != request.container_id
+            or any(
+                not isinstance(item, Mapping)
+                or item.get("container_id") == request.container_id
+                or item.get("boot_id") == request.boot_id
+                for item in stopped
+            )
+        ):
+            raise GPUArbiterDispatchError(
+                GPUArbiterErrorCode.NOT_READY, message="installation identity changed"
+            )
     initial_challenge = secrets.token_hex(32)
     healthy, initial = await backend_transport.health_meta(
         endpoint,

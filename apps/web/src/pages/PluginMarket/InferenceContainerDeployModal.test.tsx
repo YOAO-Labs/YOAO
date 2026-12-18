@@ -220,6 +220,7 @@ describe("InferenceContainerDeployModal", () => {
             docker_available: false,
             uv_available: true,
             execution_modes: ["uv_venv"],
+            allowed_build_roots: ["/opt/yoao-plugins"],
             catalog_images: [],
             requires_inspection: false,
             last_seen_at: new Date().toISOString(),
@@ -520,5 +521,118 @@ describe("InferenceContainerDeployModal", () => {
     expect(window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr")).toBe(
       lockedJobId,
     );
+  });
+
+  it("blocks uv_venv deployment when allowed_build_roots is empty or path escapes controlled root, and restores uv_venv on retry", async () => {
+    const emptyRootsStatus: PluginDeployerStatusOut = {
+      available: true,
+      deployment: "uv-uninit",
+      runner_id: "runner-uv-empty",
+      endpoint_host: "127.0.0.1",
+      allowed_image_hosts: ["ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18105],
+      available_gpus: [],
+      owned_installations: [],
+      requires_inspection: false,
+      jobs: [],
+      nodes: [
+        {
+          deployment: "uv-uninit",
+          runner_id: "runner-uv-empty",
+          endpoint_host: "127.0.0.1",
+          hostname: "uv-uninit",
+          transport: "http",
+          online: true,
+          available: true,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18105],
+          occupied_ports: [],
+          free_ports: [18105],
+          available_gpus: [],
+          owned_installations: [],
+          docker_available: false,
+          uv_available: true,
+          execution_modes: ["uv_venv"],
+          allowed_build_roots: [],
+          catalog_images: [],
+          requires_inspection: false,
+          last_seen_at: new Date().toISOString(),
+        },
+      ],
+    };
+
+    const { unmount } = renderModal({
+      deployerStatus: emptyRootsStatus,
+      prefill: {
+        catalogId: "rapidocr",
+        displayName: "RapidOCR",
+        sourceTier: "official",
+      },
+    });
+
+    expect(screen.getByRole("alert").textContent).toContain("未初始化受控插件包根目录");
+    const blockedBtn = screen.getByRole("button", {
+      name: "一键安装独立 uv 环境",
+    }) as HTMLButtonElement;
+    expect(blockedBtn.disabled).toBe(true);
+    unmount();
+
+    const failedUvJobId = "88888888-8888-8888-8888-888888888888";
+    window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", failedUvJobId);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
+      id: failedUvJobId,
+      action: "deploy_inference_uv",
+      status: "failed",
+      phase: "validating",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "uv-controlled",
+      endpoint_host: "127.0.0.1",
+      request_summary: {
+        catalog_id: "rapidocr",
+        name: "rapidocr-uv",
+        package_path: "/srv/yoao-packages/rapidocr",
+        host_port: 18105,
+        source_tier: "official",
+      },
+      events: [],
+      logs: [],
+      error: "lockfile missing",
+      requires_inspection: false,
+    });
+
+    renderModal({
+      deployerStatus: {
+        ...emptyRootsStatus,
+        deployment: "uv-controlled",
+        runner_id: "runner-uv-ok",
+        nodes: [
+          {
+            ...emptyRootsStatus.nodes![0],
+            deployment: "uv-controlled",
+            runner_id: "runner-uv-ok",
+            allowed_build_roots: ["/srv/yoao-packages"],
+          },
+        ],
+      },
+      prefill: {
+        catalogId: "rapidocr",
+        displayName: "RapidOCR",
+        sourceTier: "official",
+      },
+    });
+
+    const retryBtn = await screen.findByRole("button", { name: /修改参数并重试/ });
+    fireEvent.click(retryBtn);
+
+    const pkgInput = (await screen.findByLabelText(/官方插件包目录/)) as HTMLInputElement;
+    expect(pkgInput.value).toBe("/srv/yoao-packages/rapidocr");
+
+    fireEvent.change(pkgInput, { target: { value: "/tmp/untrusted/rapidocr" } });
+    fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("受控包根目录");
+    expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
   });
 });

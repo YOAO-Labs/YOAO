@@ -16,9 +16,20 @@ from yoao_protocol_v2.lifecycle import (
 
 from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError, GPUArbiterErrorCode
+from yoao_inference.gpu.installation_activation import activate_gpu_installation
 from yoao_inference.gpu.installation_bootstrap import bootstrap_gpu_installation
+from yoao_inference.gpu.installation_quiescence import quiesce_gpu_installation
 from yoao_inference.gpu.signing import GPUAdmissionTokenSigner
-from yoao_inference_contract.gpu import GPUInstallationControlRequest
+from yoao_inference_contract.gpu import (
+    GPUInstallationControlRequest,
+    GPUProcessLaunchIdentity,
+)
+from yoao_inference_contract.plugin import (
+    PluginInstallation,
+    PluginManifest,
+    PluginProcessLaunchReceipt,
+    PluginResourceBinding,
+)
 
 
 class Clock:
@@ -455,3 +466,285 @@ async def test_final_health_must_match_enforced_process_and_all_pools(
     with pytest.raises(GPUArbiterDispatchError):
         await harness.bootstrap()
     assert any(event[0] == "mode" for event in harness.events)
+
+
+@pytest.mark.asyncio
+async def test_p2b_uv_venv_gpu_activation_bootstrap_and_quiesce_enforce_typed_process_identity():
+    reg_id = uuid4()
+    gpu_uuid = "GPU-11111111-2222-3333-4444-555555555555"
+    proc_identity = GPUProcessLaunchIdentity(
+        pid=54321,
+        pgid=54321,
+        start_ticks="99887766",
+        launch_generation=2,
+        python_executable="/srv/yoao/uv/venv/bin/python",
+        venv_path="/srv/yoao/uv/venv",
+        entrypoint=["python", "server.py", "--port", "18105"],
+        lockfile_sha256="a" * 64,
+        entrypoint_sha256="b" * 64,
+    )
+    manifest = PluginManifest.model_validate(
+        {
+            "plugin_id": "yoao.infer.uvcuda",
+            "version": "1.0.0",
+            "publisher": "YOAO",
+            "license": "Apache-2.0",
+            "execution_mode": "uv_venv",
+            "entrypoint": ["python", "server.py", "--port", "18105"],
+            "lockfile_sha256": "a" * 64,
+            "capabilities": ["inference", "ocr"],
+            "models": [
+                {
+                    "id": "ocr-cuda",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["auto"],
+                    "supported_inputs": ["image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"embeddings": {"cap": 1}, "models": {"cap": 1}},
+            "resource": {"device": "cuda", "memory_mb": 2048, "gpu_memory_mb": 4096},
+        }
+    )
+    binding = PluginResourceBinding(
+        gpu_resource_id="node/GPU-a",
+        physical_gpu_uuid=gpu_uuid,
+        logical_device="cuda:0",
+    )
+    installation = PluginInstallation(
+        installation_id=reg_id,
+        execution_mode="uv_venv",
+        status="prepared",
+        revision=3,
+        manifest=manifest,
+        resource=binding,
+    )
+    launch_receipt = PluginProcessLaunchReceipt(
+        installation_id=reg_id,
+        registry_id=reg_id,
+        pid=54321,
+        pgid=54321,
+        start_ticks="99887766",
+        launch_generation=2,
+        python_executable="/srv/yoao/uv/venv/bin/python",
+        venv_path="/srv/yoao/uv/venv",
+        entrypoint=["python", "server.py", "--port", "18105"],
+        lockfile_sha256="a" * 64,
+        entrypoint_sha256="b" * 64,
+        resource=binding,
+    )
+
+    def _make_harness(stopped_gen: int) -> BootstrapHarness:
+        h = BootstrapHarness()
+        h.request = GPUInstallationControlRequest(
+            registry_id=reg_id,
+            resource_id="node/GPU-a",
+            endpoint="http://127.0.0.1:18105",
+            boot_id="boot-uv-2",
+            operation_id=uuid4(),
+            process_identity=proc_identity,
+            pool_ids=["embeddings", "models"],
+        )
+        old_proc = {
+            **proc_identity.model_dump(mode="json"),
+            "pid": 11111,
+            "pgid": 11111,
+            "start_ticks": "111222",
+            "launch_generation": stopped_gen,
+        }
+        h.endpoint = SimpleNamespace(
+            registry_id=reg_id,
+            url=h.request.endpoint,
+            gpu_resource_id=h.request.resource_id,
+            endpoint_sha256="prepared-uv-endpoint",
+            extra_params={
+                "plugin": installation.model_dump(mode="json"),
+                "plugin_lifecycle": {
+                    "launch": launch_receipt.model_dump(mode="json"),
+                    "stopped": [{"boot_id": "boot-uv-1", "process_identity": old_proc}],
+                },
+            },
+        )
+        return h
+
+    harness = _make_harness(stopped_gen=1)
+    act_reply = await activate_gpu_installation(
+        harness.request,
+        data=harness,
+        signer_factory=lambda: harness.signer,
+        endpoint_source=harness,
+        backend_transport=harness,
+        readiness_demoter=harness.demote,
+        enforce=True,
+        clock=harness.clock,
+    )
+    assert act_reply.control_epoch == "8"
+    native_payloads = [event[1] for event in harness.events if event[0] == "native"]
+    assert len(native_payloads) == 2
+    for item in native_payloads:
+        assert "container_id" not in item["request"]
+        assert item["request"]["process_identity"]["launch_generation"] == 2
+
+    stale_harness = _make_harness(stopped_gen=2)
+    with pytest.raises(GPUArbiterDispatchError, match="identity changed"):
+        await activate_gpu_installation(
+            stale_harness.request,
+            data=stale_harness,
+            signer_factory=lambda: stale_harness.signer,
+            endpoint_source=stale_harness,
+            backend_transport=stale_harness,
+            readiness_demoter=stale_harness.demote,
+            enforce=True,
+            clock=stale_harness.clock,
+        )
+
+    import yoao_inference.gpu.installation_quiescence as quiesce_mod
+
+    class _FakeLedgerStore:
+        async def snapshot(self, _rid):
+            return SimpleNamespace(transition=None, allocations=[])
+
+        async def begin_installation_drain(self, *_args, **_kwargs):
+            return SimpleNamespace(status="owned")
+
+        async def finish_installation_drain(self, *_args, **_kwargs):
+            return SimpleNamespace(status="settled")
+
+        async def release_installation_drain(self, *_args, **_kwargs):
+            return SimpleNamespace(status="released")
+
+        async def aclose(self):
+            return None
+
+    class _QuiesceData:
+        def __init__(self, *, settled_first: bool):
+            self.settled_first = settled_first
+            self.terminal_requests = []
+
+        @asynccontextmanager
+        async def transaction(self):
+            yield self
+
+        async def step(self, operation, payload):
+            if operation == "membership_candidates":
+                return {
+                    "candidates": [
+                        {
+                            "backend_id": str(reg_id),
+                            "state": "active",
+                            "membership_epoch": 1,
+                            "pool_ids": ["embeddings", "models"],
+                        }
+                    ]
+                }
+            assert operation == "installation_terminal"
+            assert "container_id" not in payload["request"]
+            assert payload["request"]["process_identity"]["launch_generation"] == 2
+            self.terminal_requests.append(payload["phase"])
+            if payload["phase"] in {"reserve", "authorize"}:
+                return {
+                    "status": "prepared",
+                    "preparation": {
+                        "generation": "9",
+                        "source_generation": "8",
+                        "control_epoch": "8",
+                        "membership_epoch": 1,
+                        "token_expires_at": payload["token_expires_at"],
+                        "settled": self.settled_first,
+                    },
+                }
+            assert payload["phase"] in {"verify", "commit"}
+            return {"status": "verified"}
+
+        async def open_installation_terminal(
+            self, rid, *, request_id, request, preparation, endpoint_sha256
+        ):
+            assert rid == reg_id
+            assert "container_id" not in request
+            assert request["process_identity"]["launch_generation"] == 2
+            return SimpleNamespace(
+                registry_id=reg_id,
+                request_id=request_id,
+                purpose="terminal_drain",
+                authority=None,
+                endpoint_sha256=endpoint_sha256,
+                url=harness.request.endpoint,
+                gpu_resource_id=harness.request.resource_id,
+            )
+
+        async def open_owned(self, rid, *, request_id, purpose, binding):
+            return await harness.open_owned(
+                rid, request_id=request_id, purpose=purpose, binding=binding
+            )
+
+        async def lifecycle_terminal_drain(
+            self, _ep, _grant, *, registry_id, request_id, timeout_seconds
+        ):
+            return {
+                "registry_id": str(registry_id),
+                "gpu_resource_id": harness.request.resource_id,
+                "boot_id": harness.request.boot_id,
+                "operation_id": str(harness.request.operation_id),
+                "control_epoch": "8",
+                "generation": "9",
+                "pool_ids": ["embeddings", "models"],
+                "unloaded": True,
+            }
+
+        async def health_meta(
+            self, endpoint, *, request_id, gpu_health_challenge, timeout_seconds
+        ):
+            return await harness.health_meta(
+                endpoint,
+                request_id=request_id,
+                gpu_health_challenge=gpu_health_challenge,
+                timeout_seconds=timeout_seconds,
+            )
+
+    orig_ensure_domain = quiesce_mod.ensure_installation_domain
+    try:
+
+        async def _noop_ensure_domain(*_a, **_kw):
+            return None
+
+        quiesce_mod.ensure_installation_domain = _noop_ensure_domain
+
+        q_settled = _QuiesceData(settled_first=True)
+        q_reply = await quiesce_gpu_installation(
+            harness.request,
+            data=q_settled,
+            store_factory=_FakeLedgerStore,
+            signer_factory=lambda: harness.signer,
+            endpoint_source=q_settled,
+            backend_transport=q_settled,
+            readiness_demoter=harness.demote,
+            clock=harness.clock,
+        )
+        assert q_settled.terminal_requests == ["reserve", "authorize", "verify"]
+        assert q_reply.container_id is None
+        assert q_reply.process_identity == proc_identity
+        assert q_reply.unloaded is True
+
+        q_unsettled = _QuiesceData(settled_first=False)
+        q_reply2 = await quiesce_gpu_installation(
+            harness.request,
+            data=q_unsettled,
+            store_factory=_FakeLedgerStore,
+            signer_factory=lambda: harness.signer,
+            endpoint_source=q_unsettled,
+            backend_transport=q_unsettled,
+            readiness_demoter=harness.demote,
+            clock=harness.clock,
+        )
+        assert q_unsettled.terminal_requests == [
+            "reserve",
+            "authorize",
+            "verify",
+            "commit",
+        ]
+        assert q_reply2.container_id is None
+        assert q_reply2.process_identity == proc_identity
+        assert q_reply2.unloaded is True
+    finally:
+        quiesce_mod.ensure_installation_domain = orig_ensure_domain

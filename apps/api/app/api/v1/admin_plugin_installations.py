@@ -93,11 +93,23 @@ def _operation_id(
 
 
 def _gpu_control_request(installation, launch, evidence, action):
-    launch_token = (
-        launch.process_identity
-        if isinstance(launch, PluginProcessLaunchReceipt)
-        else launch.container_id
-    )
+    if isinstance(launch, PluginProcessLaunchReceipt):
+        proc_identity = launch.to_gpu_process_identity()
+        return GPUInstallationControlRequest(
+            registry_id=installation.registry_id,
+            resource_id=installation.installation.resource.gpu_resource_id,
+            endpoint=evidence["endpoint"],
+            boot_id=evidence["boot_id"],
+            operation_id=_operation_id(
+                installation.installation.installation_id,
+                proc_identity.control_operation_token(),
+                evidence["boot_id"],
+                action,
+            ),
+            container_id=None,
+            process_identity=proc_identity,
+            pool_ids=sorted(installation.installation.manifest.pools),
+        )
     return GPUInstallationControlRequest(
         registry_id=installation.registry_id,
         resource_id=installation.installation.resource.gpu_resource_id,
@@ -105,11 +117,12 @@ def _gpu_control_request(installation, launch, evidence, action):
         boot_id=evidence["boot_id"],
         operation_id=_operation_id(
             installation.installation.installation_id,
-            launch_token,
+            launch.container_id,
             evidence["boot_id"],
             action,
         ),
-        container_id=launch_token,
+        container_id=launch.container_id,
+        process_identity=None,
         pool_ids=sorted(installation.installation.manifest.pools),
     )
 
@@ -676,11 +689,20 @@ async def activate(
                 )
             },
         )
-    launch_identity = (
-        active_receipt.process_identity
-        if isinstance(active_receipt, PluginProcessLaunchReceipt)
-        else active_receipt.container_id
-    )
+    if isinstance(active_receipt, PluginProcessLaunchReceipt):
+        if list(active_receipt.entrypoint) != list(
+            existing.installation.manifest.entrypoint or []
+        ):
+            raise _conflict()
+        typed_proc_identity = active_receipt.to_gpu_process_identity()
+        launch_ctx_key = "process_identity"
+        launch_ctx_val: object = typed_proc_identity.model_dump(mode="json")
+        routing_op_token = typed_proc_identity.control_operation_token()
+    else:
+        typed_proc_identity = None
+        launch_ctx_key = "container_id"
+        launch_ctx_val = active_receipt.container_id
+        routing_op_token = active_receipt.container_id
     lifecycle = await topology.get_plugin_installation_evidence(installation_id) or {}
     saga_ctx = (
         dict(lifecycle.get("activation_context"))
@@ -721,7 +743,7 @@ async def activate(
         await _audit(db, admin, request, "launch_recorded", reserved)
         await db.commit()
         saga_ctx = {
-            ("process_id" if is_uv_venv else "container_id"): launch_identity,
+            launch_ctx_key: launch_ctx_val,
             "base_revision": data.expected_revision,
         }
 
@@ -745,7 +767,7 @@ async def activate(
             {
                 "phase": "endpoint_observed",
                 "context": {
-                    ("process_id" if is_uv_venv else "container_id"): launch_identity,
+                    launch_ctx_key: launch_ctx_val,
                     "boot_id": evidence["boot_id"],
                     "endpoint": evidence["endpoint"],
                 },
@@ -770,7 +792,7 @@ async def activate(
     await db.commit()
 
     routing_id = _operation_id(
-        installation_id, launch_identity, evidence["boot_id"], "bind-routing"
+        installation_id, routing_op_token, evidence["boot_id"], "bind-routing"
     )
     routing_id_str = str(routing_id)
 
@@ -784,7 +806,12 @@ async def activate(
                 reserved.installation.revision,
                 routing_id,
                 endpoint=evidence["endpoint"],
-                container_id=launch_identity,
+                container_id=(
+                    None
+                    if typed_proc_identity is not None
+                    else active_receipt.container_id
+                ),
+                process_identity=typed_proc_identity,
                 boot_id=evidence["boot_id"],
             )
             await topology.command_plugin_installation(
@@ -1155,13 +1182,13 @@ async def quiesce(
             status_code=409, detail={"error_code": "plugin_endpoint_mismatch"}
         ) from None
     await db.commit()
-    launch_identity = (
-        launch.process_identity
+    quiesce_op_token = (
+        launch.control_operation_token()
         if isinstance(launch, PluginProcessLaunchReceipt)
         else launch.container_id
     )
     operation_id = _operation_id(
-        installation_id, launch_identity, evidence["boot_id"], "quiesce"
+        installation_id, quiesce_op_token, evidence["boot_id"], "quiesce"
     )
     if _is_local_gpu(installation):
         control = _gpu_control_request(installation, launch, evidence, "quiesce")
@@ -1176,6 +1203,7 @@ async def quiesce(
             or reply.boot_id != control.boot_id
             or reply.operation_id != control.operation_id
             or reply.container_id != control.container_id
+            or reply.process_identity != control.process_identity
             or list(reply.pool_ids) != control.pool_ids
             or reply.unloaded is not True
         ):
