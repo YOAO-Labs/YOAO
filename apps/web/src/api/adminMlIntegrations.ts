@@ -211,9 +211,9 @@ export type MLBackendAuthMethod =
   | "token"
   | `managed:${"gsam2" | "sam3" | "yolo" | "onnxtools" | "rapidocr"}`;
 
-export interface MLBackendRegistryCreatePayload {
-  name: string;
-  url: string;
+export interface MLBackendRegistryUpdatePayload {
+  name?: string;
+  url?: string;
   is_interactive?: boolean;
   auth_method?: MLBackendAuthMethod;
   auth_token?: string | null;
@@ -222,8 +222,6 @@ export interface MLBackendRegistryCreatePayload {
   vram_budget_mb?: number | null;
   eviction_priority?: number;
 }
-
-export type MLBackendRegistryUpdatePayload = Partial<MLBackendRegistryCreatePayload>;
 
 export interface RegistryHealthResponse {
   status: "ok" | "error";
@@ -357,6 +355,9 @@ export interface InferenceConnectInspectResponse {
   missing_capabilities: string[];
   existing_backend_id?: string | null;
   existing_backend_name?: string | null;
+  existing_pool_id?: string | null;
+  existing_pool_enabled?: boolean;
+  existing_resumable?: boolean;
 }
 
 export interface InferenceConnectRequest {
@@ -364,6 +365,7 @@ export interface InferenceConnectRequest {
   auth_token?: string | null;
   name?: string | null;
   project_id?: string | null;
+  resume_registry_id?: string | null;
   source_tier?: "official" | "third_party";
   display_name?: string | null;
   description?: string | null;
@@ -383,6 +385,12 @@ export interface InferenceConnectRequest {
   max_concurrency?: number | null;
 }
 
+export type InferenceConnectNextStep =
+  | "ready"
+  | "bind_project"
+  | "check_health_then_bind"
+  | "check_health";
+
 export interface InferenceConnectResponse {
   registry_id: string;
   pool_id?: string | null;
@@ -397,6 +405,9 @@ export interface InferenceConnectResponse {
   is_interactive: boolean;
   project_id?: string | null;
   project_enabled: boolean;
+  reused_existing?: boolean;
+  next_step?: InferenceConnectNextStep;
+  bind_error?: string | null;
 }
 
 export interface RegistryDisconnectResponse {
@@ -434,8 +445,6 @@ export const adminMlIntegrationsApi = {
   observe: () => apiClient.get<ObserveResponse>("/admin/ml-integrations/observe"),
   observeSmokeTest: (payload: SmokeTestRequest) =>
     apiClient.post<SmokeTestResponse>("/admin/ml-integrations/observe/smoke-test", payload),
-  createRegistry: (payload: MLBackendRegistryCreatePayload) =>
-    apiClient.post<MLBackendOut>("/admin/ml-integrations/registry", payload),
   updateRegistry: (id: string, payload: MLBackendRegistryUpdatePayload) =>
     apiClient.put<MLBackendOut>(`/admin/ml-integrations/registry/${id}`, payload),
   deleteRegistry: (id: string) => apiClient.delete<void>(`/admin/ml-integrations/registry/${id}`),

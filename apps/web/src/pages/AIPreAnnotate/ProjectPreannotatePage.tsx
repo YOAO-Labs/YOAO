@@ -26,6 +26,7 @@ export function ProjectPreannotatePage({
         projectId={id}
         section={forcedSection ?? section}
         initialCatalogModelId={searchParams.get("catalog_model")}
+        initialBackendId={searchParams.get("backend")}
         initialPipelineModalMode={initialPipelineModalMode}
         initialPipelineModalId={pipelineId}
         initialPipelineFromId={searchParams.get("from")}

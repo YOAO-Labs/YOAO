@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import {
   adminMlIntegrationsApi,
   type CapabilityDriftAcceptRequest,
-  type MLBackendRegistryCreatePayload,
   type MLBackendRegistryUpdatePayload,
   type ServicePoolCreateRequest,
   type ServicePoolPatchRequest,

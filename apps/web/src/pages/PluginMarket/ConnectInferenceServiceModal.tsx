@@ -10,8 +10,10 @@ import {
 import {
   adminMlIntegrationsApi,
   type InferenceConnectInspectResponse,
+  type InferenceConnectNextStep,
   type InferenceConnectResponse,
 } from "@/api/adminMlIntegrations";
+import { ApiError } from "@/api/client";
 import { mlBackendsApi } from "@/api/ml-backends";
 import { projectsApi } from "@/api/projects";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
@@ -25,11 +27,7 @@ import { useToastStore } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 import { invalidateRegistryQueries } from "@/pages/ModelMarket/useGlobalRegistry";
 
-import {
-  PLUGIN_CATALOG_STATUS_QUERY_KEY,
-  type ExternalPluginSourceTier,
-  type PlatformRegisterPrefill,
-} from "./pluginMarketTypes";
+import { PLUGIN_CATALOG_STATUS_QUERY_KEY, type PlatformRegisterPrefill } from "./pluginMarketTypes";
 import {
   REGISTER_FIELD_ERROR_CLASS,
   REGISTER_HINT_CLASS,
@@ -38,17 +36,96 @@ import {
   REGISTER_TEXTAREA_CLASS,
   RegisterPrefillSourceBanner,
   RegisterSubmitErrorAlert,
-  SHA256_HEX_RE,
-  SourceTierField,
   scrubSecret,
   validatePublicHomepageUrl,
 } from "./pluginRegisterFormHelpers";
+
+export const TRIAL_BACKEND_STORAGE_PREFIX = "yoao:preannotate-trial-backend:";
 
 interface CompatibilityDraftRow {
   rowKey: number;
   framework: string;
   format: string;
   runtime_device: "cpu" | "cuda";
+}
+
+type ConnectModalStep =
+  | { kind: "form" }
+  | { kind: "connected"; connection: InferenceConnectResponse };
+
+interface ParsedConnectFailure {
+  errorCode?: string;
+  missingCapabilities: string[];
+  resumableConflict: {
+    existingRegistryId: string;
+    existingPoolId: string | null;
+    existingBackendName: string | null;
+    nextStep: InferenceConnectNextStep;
+  } | null;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseNextStep(raw: unknown, hasPool: boolean): InferenceConnectNextStep {
+  if (
+    raw === "ready" ||
+    raw === "bind_project" ||
+    raw === "check_health_then_bind" ||
+    raw === "check_health"
+  ) {
+    return raw;
+  }
+  return hasPool ? "bind_project" : "check_health_then_bind";
+}
+
+function parseConnectFailure(err: unknown): ParsedConnectFailure {
+  const detailRaw =
+    err instanceof ApiError
+      ? err.detailRaw
+      : isPlainRecord(err)
+        ? (err.detailRaw ?? err.detail)
+        : undefined;
+  if (!isPlainRecord(detailRaw)) {
+    return { missingCapabilities: [], resumableConflict: null };
+  }
+  const errorCode =
+    typeof detailRaw.error_code === "string"
+      ? detailRaw.error_code
+      : typeof detailRaw.code === "string"
+        ? detailRaw.code
+        : undefined;
+  const missingCapabilities = Array.isArray(detailRaw.missing_capabilities)
+    ? detailRaw.missing_capabilities.filter((cap): cap is string => typeof cap === "string")
+    : [];
+  if (
+    errorCode === "ml_backend_url_conflict" &&
+    detailRaw.resumable === true &&
+    typeof detailRaw.existing_registry_id === "string" &&
+    detailRaw.existing_registry_id.length > 0
+  ) {
+    const existingPoolId =
+      typeof detailRaw.existing_pool_id === "string" && detailRaw.existing_pool_id.length > 0
+        ? detailRaw.existing_pool_id
+        : null;
+    const existingBackendName =
+      typeof detailRaw.existing_backend_name === "string" &&
+      detailRaw.existing_backend_name.length > 0
+        ? detailRaw.existing_backend_name
+        : null;
+    return {
+      errorCode,
+      missingCapabilities,
+      resumableConflict: {
+        existingRegistryId: detailRaw.existing_registry_id,
+        existingPoolId,
+        existingBackendName,
+        nextStep: parseNextStep(detailRaw.next_step, existingPoolId !== null),
+      },
+    };
+  }
+  return { errorCode, missingCapabilities, resumableConflict: null };
 }
 
 function generateHighEntropyToken(): string {
@@ -59,6 +136,12 @@ function generateHighEntropyToken(): string {
     binary += String.fromCharCode(byte);
   }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function normalizeAddressKey(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  return (trimmed.includes("://") ? trimmed : `http://${trimmed}`).toLowerCase();
 }
 
 function validateAddressInput(raw: string): string | null {
@@ -86,6 +169,51 @@ function validateAddressInput(raw: string): string | null {
   }
 }
 
+function inspectStatusBadgeLabel(result: InferenceConnectInspectResponse): string {
+  switch (result.status) {
+    case "ready":
+      if (result.existing_backend_id) {
+        return result.existing_resumable === false ? "地址冲突" : "已登记可续办";
+      }
+      return "检测通过";
+    case "auth_required":
+      return "需要认证";
+    case "auth_failed":
+      return "服务认证失败";
+    case "incompatible":
+      return "协议不兼容";
+    case "gpu_collision":
+      return "GPU 冲突";
+    case "unreachable":
+      return "不可达";
+    default: {
+      const _exhaustive: never = result.status;
+      return _exhaustive;
+    }
+  }
+}
+
+function inspectStatusBadgeVariant(
+  result: InferenceConnectInspectResponse,
+): "success" | "warning" | "danger" {
+  switch (result.status) {
+    case "ready":
+      if (!result.existing_backend_id) return "success";
+      return result.existing_resumable === false ? "danger" : "warning";
+    case "auth_required":
+      return "warning";
+    case "auth_failed":
+    case "incompatible":
+    case "gpu_collision":
+    case "unreachable":
+      return "danger";
+    default: {
+      const _exhaustive: never = result.status;
+      return _exhaustive;
+    }
+  }
+}
+
 export interface ConnectInferenceServiceModalProps {
   open: boolean;
   prefill?: PlatformRegisterPrefill | null;
@@ -110,17 +238,18 @@ export function ConnectInferenceServiceModal({
   const [address, setAddress] = useState("");
   const [authToken, setAuthToken] = useState("");
   const [tokenVisible, setTokenVisible] = useState(false);
+  const [authLockedAddressKey, setAuthLockedAddressKey] = useState<string | null>(null);
   const [customName, setCustomName] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [description, setDescription] = useState("");
   const [homepage, setHomepage] = useState("");
   const [publisher, setPublisher] = useState("");
   const [license, setLicense] = useState("");
-  const [assetManifestSha256, setAssetManifestSha256] = useState("");
+  const [discoveredAssetManifestSha256, setDiscoveredAssetManifestSha256] = useState<string | null>(
+    null,
+  );
   const [compatRows, setCompatRows] = useState<CompatibilityDraftRow[]>([]);
-  const [nextRowKey, setNextRowKey] = useState(1);
   const [approvedManagedEvaluation, setApprovedManagedEvaluation] = useState(false);
   const [maxConcurrency, setMaxConcurrency] = useState("");
   const [generatedTokenNotice, setGeneratedTokenNotice] = useState(false);
@@ -131,7 +260,7 @@ export function ConnectInferenceServiceModal({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [connected, setConnected] = useState<InferenceConnectResponse | null>(null);
+  const [step, setStep] = useState<ConnectModalStep>({ kind: "form" });
   const [bindingProject, setBindingProject] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
@@ -150,17 +279,16 @@ export function ConnectInferenceServiceModal({
     setAddress("");
     setAuthToken("");
     setTokenVisible(false);
+    setAuthLockedAddressKey(null);
     setCustomName(prefill?.name ?? prefill?.displayName ?? "");
     setSelectedProjectId(defaultProjectId ?? "");
-    setSourceTier(prefill?.sourceTier ?? "third_party");
     setAdvancedOpen(false);
     setDescription(prefill?.description ?? "");
     setHomepage(prefill?.homepage ?? "");
     setPublisher(prefill?.publisher ?? "");
     setLicense(prefill?.license ?? "");
-    setAssetManifestSha256("");
+    setDiscoveredAssetManifestSha256(null);
     setCompatRows([]);
-    setNextRowKey(1);
     setApprovedManagedEvaluation(false);
     setMaxConcurrency("");
     setGeneratedTokenNotice(false);
@@ -170,7 +298,7 @@ export function ConnectInferenceServiceModal({
     setSubmitting(false);
     setSubmitError(null);
     setErrors({});
-    setConnected(null);
+    setStep({ kind: "form" });
     setBindingProject(false);
     setDisconnecting(false);
   }, [open, prefill, defaultProjectId]);
@@ -182,36 +310,84 @@ export function ConnectInferenceServiceModal({
     }
   }, [hasValidCompatibility, approvedManagedEvaluation]);
 
-  const invalidateAll = async () => {
+  const currentAddressKey = normalizeAddressKey(address);
+  const authRequiredForTarget =
+    authLockedAddressKey !== null &&
+    currentAddressKey.length > 0 &&
+    authLockedAddressKey === currentAddressKey;
+
+  const invalidateAll = async (projectId?: string | null) => {
     invalidateRegistryQueries(queryClient);
     await queryClient.invalidateQueries({ queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY });
     await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+    await queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
+    if (projectId) {
+      await queryClient.invalidateQueries({ queryKey: ["ml-backends", projectId] });
+      await queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+    }
+  };
+
+  const validateTokenNoAnonymousDowngrade = (): string | null => {
+    if (authToken.length > 0 && authToken.trim().length === 0) {
+      return "访问令牌不能全为空白字符，请填写有效的 Bearer Token。";
+    }
+    if (authRequiredForTarget && authToken.trim().length === 0) {
+      return "该服务需要有效的 Bearer Token，认证失败后不会降级为匿名连接。";
+    }
+    return null;
+  };
+
+  const revealAndFocusToken = (lockForCurrentAddress: boolean) => {
+    if (lockForCurrentAddress && currentAddressKey) {
+      setAuthLockedAddressKey(currentAddressKey);
+    }
+    setTokenVisible(true);
+    setTimeout(() => tokenRef.current?.focus(), 0);
   };
 
   const handleGenerateToken = () => {
     setAuthToken(generateHighEntropyToken());
     setTokenVisible(true);
     setGeneratedTokenNotice(true);
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.token;
+      return next;
+    });
     setInspectResult(null);
     setInspectError(null);
   };
 
   const handleInspect = async () => {
     const addrErr = validateAddressInput(address);
-    if (addrErr) {
-      setErrors((prev) => ({ ...prev, address: addrErr }));
-      addressRef.current?.focus();
+    const tokenErr = validateTokenNoAnonymousDowngrade();
+    if (addrErr || tokenErr) {
+      setErrors((prev) => ({
+        ...prev,
+        ...(addrErr ? { address: addrErr } : {}),
+        ...(tokenErr ? { token: tokenErr } : {}),
+      }));
+      if (addrErr) {
+        addressRef.current?.focus();
+      } else if (tokenErr) {
+        revealAndFocusToken(false);
+      }
       return;
     }
     setErrors((prev) => {
       const next = { ...prev };
       delete next.address;
+      delete next.token;
       return next;
     });
     setInspecting(true);
     setInspectError(null);
     setSubmitError(null);
     const trimmedToken = authToken.trim();
+    if (trimmedToken && currentAddressKey) {
+      setAuthLockedAddressKey(currentAddressKey);
+    }
     try {
       const result = await adminMlIntegrationsApi.inspectConnect({
         address: address.trim(),
@@ -223,16 +399,13 @@ export function ConnectInferenceServiceModal({
         result.status === "auth_failed" ||
         result.strict_auth_required
       ) {
-        setTokenVisible(true);
-        setTimeout(() => tokenRef.current?.focus(), 0);
+        revealAndFocusToken(true);
       }
       if (result.status === "ready") {
         if (!customName.trim() && result.suggested_name) {
           setCustomName(result.suggested_name);
         }
-        if (result.asset_manifest_sha256) {
-          setAssetManifestSha256(result.asset_manifest_sha256);
-        }
+        setDiscoveredAssetManifestSha256(result.asset_manifest_sha256 ?? null);
         if (result.managed_model_compatibility.length > 0 && compatRows.length === 0) {
           setCompatRows(
             result.managed_model_compatibility.map((entry, idx) => ({
@@ -242,14 +415,129 @@ export function ConnectInferenceServiceModal({
               runtime_device: entry.runtime_device === "cuda" ? "cuda" : "cpu",
             })),
           );
-          setNextRowKey(result.managed_model_compatibility.length + 1);
         }
       }
     } catch (err) {
       setInspectResult(null);
+      const parsed = parseConnectFailure(err);
+      if (
+        parsed.errorCode === "inference_auth_required" ||
+        parsed.errorCode === "inference_auth_failed" ||
+        parsed.errorCode === "strict_mode_requires_auth"
+      ) {
+        revealAndFocusToken(true);
+      }
       setInspectError(scrubSecret(formatInferencePluginError(err), trimmedToken));
     } finally {
       setInspecting(false);
+    }
+  };
+
+  const applyConnectedResponse = async (
+    res: InferenceConnectResponse,
+    requestedProjectId: string,
+  ) => {
+    const effectiveProjectId = res.project_id ?? (requestedProjectId || null);
+    await invalidateAll(effectiveProjectId);
+    setStep({ kind: "connected", connection: res });
+    if (effectiveProjectId && !res.project_id) {
+      setSelectedProjectId(effectiveProjectId);
+    } else if (res.project_id) {
+      setSelectedProjectId(res.project_id);
+    }
+
+    const hasPendingBind =
+      Boolean(res.bind_error) ||
+      (Boolean(requestedProjectId) && !res.project_enabled) ||
+      (res.next_step !== undefined && res.next_step !== "ready");
+
+    if (hasPendingBind) {
+      setSubmitError(
+        res.bind_error ??
+          (requestedProjectId && !res.project_enabled
+            ? "推理服务已登记保存，但项目启用未完成；无需重新注册，可直接在此继续为该项目启用。"
+            : null),
+      );
+      pushToast({
+        msg: `已保存推理服务「${res.name}」，请继续完成项目启用`,
+        kind: "warning",
+      });
+    } else {
+      setSubmitError(null);
+      pushToast({
+        msg: res.reused_existing
+          ? `已复用推理服务「${res.name}」`
+          : `已连接推理服务「${res.name}」`,
+        kind: "success",
+      });
+    }
+    onConnected?.(res);
+  };
+
+  const handleResumeInspectedExisting = async (inspected: InferenceConnectInspectResponse) => {
+    if (!inspected.existing_backend_id) return;
+    const trimmedToken = authToken.trim();
+    const baseConnection: InferenceConnectResponse = {
+      registry_id: inspected.existing_backend_id,
+      pool_id: inspected.existing_pool_id ?? null,
+      installation_id: null,
+      registration_mode: inspected.registration_mode ?? "external_backend",
+      name:
+        inspected.existing_backend_name ??
+        (customName.trim() || inspected.suggested_name || inspected.normalized_url),
+      normalized_url: inspected.normalized_url,
+      state: "connected",
+      version: inspected.version ?? null,
+      device: inspected.device ?? null,
+      models: inspected.models,
+      is_interactive: inspected.is_interactive,
+      project_id: selectedProjectId || null,
+      project_enabled: false,
+      reused_existing: true,
+      next_step:
+        inspected.existing_pool_id && inspected.existing_pool_enabled !== false
+          ? "bind_project"
+          : "check_health_then_bind",
+      bind_error: null,
+    };
+
+    if (!selectedProjectId) {
+      setStep({ kind: "connected", connection: baseConnection });
+      setSubmitError(null);
+      return;
+    }
+
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      if (inspected.existing_pool_id && inspected.existing_pool_enabled !== false) {
+        await mlBackendsApi.setPoolEnablement(selectedProjectId, inspected.existing_pool_id, {
+          enabled: true,
+        });
+        const bound: InferenceConnectResponse = {
+          ...baseConnection,
+          project_id: selectedProjectId,
+          project_enabled: true,
+          next_step: "ready",
+        };
+        await invalidateAll(selectedProjectId);
+        setStep({ kind: "connected", connection: bound });
+        pushToast({ msg: `已为所选项目启用既有服务「${bound.name}」`, kind: "success" });
+        onConnected?.(bound);
+      } else {
+        const res = await adminMlIntegrationsApi.connectService({
+          address: address.trim(),
+          ...(trimmedToken ? { auth_token: trimmedToken } : {}),
+          project_id: selectedProjectId,
+          resume_registry_id: inspected.existing_backend_id,
+        });
+        await applyConnectedResponse(res, selectedProjectId);
+      }
+    } catch (err) {
+      setStep({ kind: "connected", connection: baseConnection });
+      setSubmitError(scrubSecret(formatInferencePluginError(err), trimmedToken));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -259,6 +547,9 @@ export function ConnectInferenceServiceModal({
     const addrErr = validateAddressInput(address);
     if (addrErr) nextErrors.address = addrErr;
 
+    const tokenErr = validateTokenNoAnonymousDowngrade();
+    if (tokenErr) nextErrors.token = tokenErr;
+
     const trimmedHomepage = homepage.trim();
     if (trimmedHomepage) {
       const hpErr = validatePublicHomepageUrl(trimmedHomepage);
@@ -266,11 +557,6 @@ export function ConnectInferenceServiceModal({
         nextErrors.homepage = hpErr;
         setAdvancedOpen(true);
       }
-    }
-    const trimmedAssetSha = assetManifestSha256.trim().toLowerCase();
-    if (trimmedAssetSha && !SHA256_HEX_RE.test(trimmedAssetSha)) {
-      nextErrors.assetManifestSha256 = "资产清单 SHA-256 必须是 64 位小写十六进制字符串。";
-      setAdvancedOpen(true);
     }
     let parsedMaxConcurrency: number | undefined;
     if (maxConcurrency.trim()) {
@@ -304,11 +590,30 @@ export function ConnectInferenceServiceModal({
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
-      if (nextErrors.address) addressRef.current?.focus();
+      setSubmitError(null);
+      if (nextErrors.address) {
+        addressRef.current?.focus();
+      } else if (nextErrors.token) {
+        revealAndFocusToken(false);
+      }
+      return;
+    }
+
+    if (
+      inspectResult &&
+      inspectResult.status === "ready" &&
+      inspectResult.existing_backend_id &&
+      inspectResult.existing_resumable !== false
+    ) {
+      setErrors({});
+      await handleResumeInspectedExisting(inspectResult);
       return;
     }
 
     const trimmedToken = authToken.trim();
+    if (trimmedToken && currentAddressKey) {
+      setAuthLockedAddressKey(currentAddressKey);
+    }
     setErrors({});
     setSubmitError(null);
     setSubmitting(true);
@@ -318,40 +623,63 @@ export function ConnectInferenceServiceModal({
         ...(trimmedToken ? { auth_token: trimmedToken } : {}),
         ...(customName.trim() ? { name: customName.trim() } : {}),
         ...(selectedProjectId ? { project_id: selectedProjectId } : {}),
-        source_tier: sourceTier,
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(trimmedHomepage ? { homepage: trimmedHomepage } : {}),
         ...(publisher.trim() ? { publisher: publisher.trim() } : {}),
         ...(license.trim() ? { license: license.trim() } : {}),
-        ...(trimmedAssetSha ? { asset_manifest_sha256: trimmedAssetSha } : {}),
+        ...(discoveredAssetManifestSha256
+          ? { asset_manifest_sha256: discoveredAssetManifestSha256 }
+          : {}),
         ...(approvedCompatibility.length > 0
           ? { approved_managed_model_compatibility: approvedCompatibility }
           : {}),
-        approved_managed_evaluation: approvedManagedEvaluation,
+        ...(approvedManagedEvaluation ? { approved_managed_evaluation: true } : {}),
         ...(parsedMaxConcurrency !== undefined ? { max_concurrency: parsedMaxConcurrency } : {}),
       });
-      await invalidateAll();
-      setConnected(res);
-      pushToast({ msg: `已连接推理服务「${res.name}」`, kind: "success" });
-      onConnected?.(res);
+      await applyConnectedResponse(res, selectedProjectId);
     } catch (err) {
-      const apiErr = err as {
-        status?: number;
-        detailRaw?: { error_code?: string; message?: string; missing_capabilities?: string[] };
-      };
-      const code = apiErr.detailRaw?.error_code;
+      const parsed = parseConnectFailure(err);
+      if (parsed.resumableConflict) {
+        const conflict = parsed.resumableConflict;
+        const normalizedUrl =
+          inspectResult?.normalized_url ??
+          (address.trim().includes("://") ? address.trim() : `http://${address.trim()}`);
+        setStep({
+          kind: "connected",
+          connection: {
+            registry_id: conflict.existingRegistryId,
+            pool_id: conflict.existingPoolId,
+            installation_id: null,
+            registration_mode: inspectResult?.registration_mode ?? "external_backend",
+            name: conflict.existingBackendName ?? (customName.trim() || normalizedUrl),
+            normalized_url: normalizedUrl,
+            state: "connected",
+            version: inspectResult?.version ?? null,
+            device: inspectResult?.device ?? null,
+            models: inspectResult?.models ?? [],
+            is_interactive: inspectResult?.is_interactive ?? false,
+            project_id: selectedProjectId || null,
+            project_enabled: false,
+            reused_existing: true,
+            next_step: conflict.nextStep,
+            bind_error: null,
+          },
+        });
+        setSubmitError(null);
+        return;
+      }
       if (
-        code === "inference_auth_required" ||
-        code === "inference_auth_failed" ||
-        code === "strict_mode_requires_auth"
+        parsed.errorCode === "inference_auth_required" ||
+        parsed.errorCode === "inference_auth_failed" ||
+        parsed.errorCode === "strict_mode_requires_auth"
       ) {
-        setTokenVisible(true);
-        setTimeout(() => tokenRef.current?.focus(), 0);
+        revealAndFocusToken(true);
       }
       const baseMsg = scrubSecret(formatInferencePluginError(err), trimmedToken);
-      const missing = apiErr.detailRaw?.missing_capabilities;
       setSubmitError(
-        missing && missing.length > 0 ? `${baseMsg} 缺失能力：${missing.join("；")}` : baseMsg,
+        parsed.missingCapabilities.length > 0
+          ? `${baseMsg} 缺失能力：${parsed.missingCapabilities.join("；")}`
+          : baseMsg,
       );
     } finally {
       setSubmitting(false);
@@ -359,34 +687,56 @@ export function ConnectInferenceServiceModal({
   };
 
   const handleEnableForProject = async () => {
-    if (!connected || !selectedProjectId) return;
+    if (step.kind !== "connected" || !selectedProjectId) return;
+    const connected = step.connection;
+    const trimmedToken = authToken.trim();
     setBindingProject(true);
     setSubmitError(null);
     try {
-      await mlBackendsApi.setEnablement(selectedProjectId, connected.registry_id, {
-        enabled: true,
-      });
-      await invalidateAll();
-      setConnected({
-        ...connected,
-        project_id: selectedProjectId,
-        project_enabled: true,
-      });
-      pushToast({ msg: "已为所选项目启用该推理服务", kind: "success" });
+      const canBindPoolDirectly =
+        Boolean(connected.pool_id) &&
+        connected.next_step !== "check_health_then_bind" &&
+        connected.next_step !== "check_health";
+
+      if (canBindPoolDirectly && connected.pool_id) {
+        await mlBackendsApi.setPoolEnablement(selectedProjectId, connected.pool_id, {
+          enabled: true,
+        });
+        await invalidateAll(selectedProjectId);
+        const updated: InferenceConnectResponse = {
+          ...connected,
+          project_id: selectedProjectId,
+          project_enabled: true,
+          next_step: "ready",
+          bind_error: null,
+        };
+        setStep({ kind: "connected", connection: updated });
+        pushToast({ msg: "已为所选项目启用该推理服务", kind: "success" });
+        onConnected?.(updated);
+      } else {
+        const res = await adminMlIntegrationsApi.connectService({
+          address: address.trim() || connected.normalized_url,
+          ...(trimmedToken ? { auth_token: trimmedToken } : {}),
+          project_id: selectedProjectId,
+          resume_registry_id: connected.registry_id,
+        });
+        await applyConnectedResponse(res, selectedProjectId);
+      }
     } catch (err) {
-      setSubmitError(formatInferencePluginError(err));
+      setSubmitError(scrubSecret(formatInferencePluginError(err), trimmedToken));
     } finally {
       setBindingProject(false);
     }
   };
 
   const handleDisconnect = async () => {
-    if (!connected) return;
+    if (step.kind !== "connected") return;
+    const connected = step.connection;
     setDisconnecting(true);
     setSubmitError(null);
     try {
       await adminMlIntegrationsApi.disconnectRegistry(connected.registry_id);
-      await invalidateAll();
+      await invalidateAll(connected.project_id);
       pushToast({ msg: `已解除「${connected.name}」的连接并停止派发`, kind: "success" });
       onClose();
     } catch (err) {
@@ -396,29 +746,70 @@ export function ConnectInferenceServiceModal({
     }
   };
 
+  const handleGoToPreannotateTrial = (connection: InferenceConnectResponse) => {
+    const targetProject = connection.project_id;
+    if (!targetProject) return;
+    if (typeof sessionStorage !== "undefined") {
+      try {
+        sessionStorage.setItem(
+          `${TRIAL_BACKEND_STORAGE_PREFIX}${targetProject}`,
+          connection.registry_id,
+        );
+      } catch (storageErr) {
+        void storageErr;
+      }
+    }
+    onClose();
+    navigate(`/projects/${encodeURIComponent(targetProject)}/preannotate`);
+  };
+
   const addressId = `${idPrefix}-address`;
   const tokenId = `${idPrefix}-token`;
   const nameId = `${idPrefix}-name`;
   const projectIdField = `${idPrefix}-project`;
-  const tierId = `${idPrefix}-tier`;
   const descId = `${idPrefix}-desc`;
   const hpId = `${idPrefix}-hp`;
   const pubId = `${idPrefix}-pub`;
   const licId = `${idPrefix}-lic`;
-  const assetShaId = `${idPrefix}-asset-sha`;
   const maxCcId = `${idPrefix}-max-cc`;
   const evalId = `${idPrefix}-managed-eval`;
 
   const projects = projectsQ.data ?? [];
+  const connected = step.kind === "connected" ? step.connection : null;
+
+  const isResumableExistingInspect =
+    Boolean(inspectResult?.existing_backend_id) &&
+    inspectResult?.status === "ready" &&
+    inspectResult?.existing_resumable !== false;
+  const isBlockedExistingInspect =
+    Boolean(inspectResult?.existing_backend_id) && inspectResult?.existing_resumable === false;
+
   const connectDisabled =
     submitting ||
     inspecting ||
     inspectResult?.status === "incompatible" ||
     inspectResult?.status === "gpu_collision" ||
-    Boolean(inspectResult?.existing_backend_id);
+    inspectResult?.status === "auth_failed" ||
+    (inspectResult?.status === "auth_required" && authToken.trim().length === 0) ||
+    (Boolean(inspectResult?.strict_auth_required) && authToken.trim().length === 0) ||
+    isBlockedExistingInspect;
+
+  const submitButtonLabel = isResumableExistingInspect
+    ? selectedProjectId
+      ? "继续启用已有实例"
+      : "复用已有实例"
+    : "连接并启用";
+
+  const hasPendingConnectedStep =
+    connected !== null &&
+    (Boolean(connected.bind_error) ||
+      (connected.next_step !== undefined && connected.next_step !== "ready") ||
+      (Boolean(selectedProjectId) && !connected.project_enabled));
 
   const modalTitle = connected
-    ? `已连接推理服务 · ${connected.name}`
+    ? hasPendingConnectedStep
+      ? `已登记推理服务 · ${connected.name}`
+      : `已连接推理服务 · ${connected.name}`
     : prefill?.displayName
       ? `连接已有服务 · ${prefill.displayName}`
       : "连接已有推理服务";
@@ -426,7 +817,7 @@ export function ConnectInferenceServiceModal({
   return (
     <Modal
       open={open}
-      onClose={submitting || disconnecting ? () => {} : onClose}
+      onClose={submitting || bindingProject || disconnecting ? () => {} : onClose}
       title={modalTitle}
       width={620}
       footer={
@@ -437,7 +828,7 @@ export function ConnectInferenceServiceModal({
                 type="button"
                 variant="ghost"
                 onClick={() => void handleDisconnect()}
-                disabled={disconnecting}
+                disabled={disconnecting || bindingProject}
               >
                 {disconnecting ? "正在解除连接…" : "解除连接"}
               </Button>
@@ -449,11 +840,7 @@ export function ConnectInferenceServiceModal({
                 <Button
                   type="button"
                   variant="primary"
-                  onClick={() => {
-                    const targetProject = connected.project_id;
-                    onClose();
-                    navigate(`/projects/${targetProject}/tasks`);
-                  }}
+                  onClick={() => handleGoToPreannotateTrial(connected)}
                 >
                   前往项目试跑
                 </Button>
@@ -462,6 +849,7 @@ export function ConnectInferenceServiceModal({
                 type="button"
                 variant={connected.project_enabled ? "ghost" : "primary"}
                 onClick={onClose}
+                disabled={bindingProject || disconnecting}
               >
                 完成
               </Button>
@@ -479,7 +867,7 @@ export function ConnectInferenceServiceModal({
                   正在连接并启用…
                 </>
               ) : (
-                "连接并启用"
+                submitButtonLabel
               )}
             </Button>
           </div>
@@ -490,12 +878,23 @@ export function ConnectInferenceServiceModal({
         <div className="flex flex-col gap-4">
           <RegisterSubmitErrorAlert message={submitError} />
           <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
-            <Badge variant="success" dot>
-              已连接
-            </Badge>
+            {connected.project_enabled ? (
+              <Badge variant="success" dot>
+                已在项目启用
+              </Badge>
+            ) : hasPendingConnectedStep ? (
+              <Badge variant="warning" dot>
+                已登记 · 待启用项目
+              </Badge>
+            ) : (
+              <Badge variant="success" dot>
+                已连接
+              </Badge>
+            )}
             <Badge variant="outline">
               {connected.registration_mode === "direct_plugin" ? "直连推理插件" : "外部推理服务"}
             </Badge>
+            {connected.reused_existing && <Badge variant="outline">复用既有实例</Badge>}
             {connected.device && <Badge variant="outline">{connected.device}</Badge>}
             {connected.version && (
               <span className="font-mono text-xs text-muted-foreground">{connected.version}</span>
@@ -546,7 +945,9 @@ export function ConnectInferenceServiceModal({
               </select>
               <Button
                 type="button"
-                variant="default"
+                variant={
+                  !connected.project_enabled && Boolean(selectedProjectId) ? "primary" : "default"
+                }
                 size="sm"
                 disabled={
                   !selectedProjectId ||
@@ -559,11 +960,13 @@ export function ConnectInferenceServiceModal({
                   ? "正在启用…"
                   : connected.project_enabled && connected.project_id === selectedProjectId
                     ? "已在所选项目启用"
-                    : "为该项目启用"}
+                    : hasPendingConnectedStep
+                      ? "继续为该项目启用"
+                      : "为该项目启用"}
               </Button>
             </div>
             <p id={`${projectIdField}-hint`} className={REGISTER_HINT_CLASS}>
-              全局连接不会自动授权给所有项目；选择具体项目启用后可直接进入任务页试跑预标注。
+              全局连接不会自动授权给所有项目；选择具体项目启用后可直接进入项目预标注页完成单张试跑与批量预标注。
             </p>
           </div>
         </div>
@@ -585,6 +988,7 @@ export function ConnectInferenceServiceModal({
               <Input
                 id={addressId}
                 ref={addressRef}
+                required
                 value={address}
                 maxLength={512}
                 placeholder="192.168.1.100:8080"
@@ -593,9 +997,20 @@ export function ConnectInferenceServiceModal({
                   errors.address ? `${addressId}-hint ${addressId}-err` : `${addressId}-hint`
                 }
                 onChange={(e) => {
-                  setAddress(e.target.value);
+                  const nextAddr = e.target.value;
+                  const nextKey = normalizeAddressKey(nextAddr);
+                  setAddress(nextAddr);
+                  if (authLockedAddressKey !== null && nextKey !== authLockedAddressKey) {
+                    setAuthLockedAddressKey(null);
+                  }
                   setInspectResult(null);
                   setInspectError(null);
+                  setErrors((prev) => {
+                    if (!prev.address) return prev;
+                    const next = { ...prev };
+                    delete next.address;
+                    return next;
+                  });
                 }}
                 className="min-w-0 flex-1 font-mono"
               />
@@ -653,19 +1068,33 @@ export function ConnectInferenceServiceModal({
                 value={authToken}
                 maxLength={512}
                 placeholder="输入目标服务配置的 Bearer Token"
-                aria-describedby={`${tokenId}-hint`}
+                aria-invalid={Boolean(errors.token)}
+                aria-describedby={
+                  errors.token ? `${tokenId}-hint ${tokenId}-err` : `${tokenId}-hint`
+                }
                 onChange={(e) => {
                   setAuthToken(e.target.value);
                   setInspectResult(null);
                   setInspectError(null);
+                  setErrors((prev) => {
+                    if (!prev.token) return prev;
+                    const next = { ...prev };
+                    delete next.token;
+                    return next;
+                  });
                 }}
                 className="font-mono"
               />
               <p id={`${tokenId}-hint`} className={REGISTER_HINT_CLASS}>
                 {generatedTokenNotice
                   ? "已生成高熵令牌，请同步配置到远端推理服务后再点击检测或连接。"
-                  : "服务要求认证或当前处于严格模式时需填写令牌；认证失败不会退回匿名连接。"}
+                  : "服务要求认证或当前处于严格模式时需填写令牌；服务认证错误不会退出平台，也不会退回匿名连接。"}
               </p>
+              {errors.token && (
+                <p id={`${tokenId}-err`} className={REGISTER_FIELD_ERROR_CLASS}>
+                  {errors.token}
+                </p>
+              )}
             </div>
           )}
 
@@ -674,29 +1103,8 @@ export function ConnectInferenceServiceModal({
           {inspectResult && (
             <div className="flex flex-col gap-2 border-y border-border py-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge
-                  variant={
-                    inspectResult.status === "ready" && !inspectResult.existing_backend_id
-                      ? "success"
-                      : inspectResult.status === "auth_required"
-                        ? "warning"
-                        : "danger"
-                  }
-                  dot
-                >
-                  {inspectResult.status === "ready"
-                    ? inspectResult.existing_backend_id
-                      ? "地址已存在"
-                      : "检测通过"
-                    : inspectResult.status === "auth_required"
-                      ? "需要认证"
-                      : inspectResult.status === "auth_failed"
-                        ? "认证失败"
-                        : inspectResult.status === "incompatible"
-                          ? "协议不兼容"
-                          : inspectResult.status === "gpu_collision"
-                            ? "GPU 冲突"
-                            : "不可达"}
+                <Badge variant={inspectStatusBadgeVariant(inspectResult)} dot>
+                  {inspectStatusBadgeLabel(inspectResult)}
                 </Badge>
                 <span className="font-mono text-muted-foreground">
                   {inspectResult.normalized_url}
@@ -711,9 +1119,17 @@ export function ConnectInferenceServiceModal({
               )}
 
               {inspectResult.existing_backend_id && (
-                <p className="m-0 text-xs text-status-caution">
-                  该地址已连接为「{inspectResult.existing_backend_name ?? "现有服务"}
-                  」，无需重复注册。
+                <p
+                  className={cn(
+                    "m-0 text-xs",
+                    inspectResult.existing_resumable === false
+                      ? "text-status-danger"
+                      : "text-status-caution",
+                  )}
+                >
+                  {inspectResult.existing_resumable === false
+                    ? `该地址已存在冲突服务「${inspectResult.existing_backend_name ?? "现有服务"}」，无法重复注册。`
+                    : `该地址已登记为「${inspectResult.existing_backend_name ?? "现有服务"}」，不会重复注册；可直接选择项目继续启用并试跑。`}
                 </p>
               )}
 
@@ -787,7 +1203,7 @@ export function ConnectInferenceServiceModal({
                 aria-describedby={`${projectIdField}-hint`}
                 className={REGISTER_SELECT_CLASS}
               >
-                <option value="">仅全局注册，暂不绑定项目</option>
+                <option value="">暂不绑定项目</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -795,7 +1211,7 @@ export function ConnectInferenceServiceModal({
                 ))}
               </select>
               <p id={`${projectIdField}-hint`} className={REGISTER_HINT_CLASS}>
-                留空则只注册到全局服务列表，不自动开放给任何项目。
+                留空则仅注册到全局服务列表，不自动开放给任何项目。
               </p>
             </div>
           )}
@@ -803,10 +1219,11 @@ export function ConnectInferenceServiceModal({
           <div className="border-t border-border pt-3">
             <button
               type="button"
+              aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((prev) => !prev)}
               className="flex w-full items-center justify-between text-left text-xs font-medium text-muted-foreground hover:text-foreground"
             >
-              <span>高级选项（名称、认证令牌、并发与直连插件元数据）</span>
+              <span>高级选项（自定义名称、访问令牌、并发与直连插件说明）</span>
               <Icon name={advancedOpen ? "chevDown" : "chevRight"} size={14} />
             </button>
 
@@ -814,7 +1231,7 @@ export function ConnectInferenceServiceModal({
               <div className="mt-3 flex flex-col gap-3">
                 <div>
                   <label htmlFor={nameId} className={REGISTER_LABEL_CLASS}>
-                    自定义名称（留空自动从服务识别）
+                    自定义名称（选填）
                   </label>
                   <Input
                     id={nameId}
@@ -837,40 +1254,60 @@ export function ConnectInferenceServiceModal({
                     </div>
                     <Input
                       id={tokenId}
+                      ref={tokenRef}
                       type="password"
                       value={authToken}
                       maxLength={512}
                       placeholder="无认证内网服务可留空"
-                      onChange={(e) => setAuthToken(e.target.value)}
+                      aria-invalid={Boolean(errors.token)}
+                      aria-describedby={
+                        errors.token
+                          ? `${tokenId}-adv-hint ${tokenId}-adv-err`
+                          : `${tokenId}-adv-hint`
+                      }
+                      onChange={(e) => {
+                        setAuthToken(e.target.value);
+                        setErrors((prev) => {
+                          if (!prev.token) return prev;
+                          const next = { ...prev };
+                          delete next.token;
+                          return next;
+                        });
+                      }}
                       className="font-mono"
                     />
+                    <p id={`${tokenId}-adv-hint`} className={REGISTER_HINT_CLASS}>
+                      填写令牌后将严格校验服务端认证；若令牌错误会直接报错，不会降级为匿名连接。
+                    </p>
+                    {errors.token && (
+                      <p id={`${tokenId}-adv-err`} className={REGISTER_FIELD_ERROR_CLASS}>
+                        {errors.token}
+                      </p>
+                    )}
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-                  <div>
-                    <label htmlFor={maxCcId} className={REGISTER_LABEL_CLASS}>
-                      最大并发请求数（1–32）
-                    </label>
-                    <Input
-                      id={maxCcId}
-                      type="number"
-                      min={1}
-                      max={32}
-                      value={maxConcurrency}
-                      placeholder="默认 4"
-                      onChange={(e) => setMaxConcurrency(e.target.value)}
-                    />
-                    {errors.maxConcurrency && (
-                      <p className={REGISTER_FIELD_ERROR_CLASS}>{errors.maxConcurrency}</p>
-                    )}
-                  </div>
-                  <SourceTierField id={tierId} value={sourceTier} onChange={setSourceTier} />
+                <div>
+                  <label htmlFor={maxCcId} className={REGISTER_LABEL_CLASS}>
+                    最大并发请求数（1–32，选填）
+                  </label>
+                  <Input
+                    id={maxCcId}
+                    type="number"
+                    min={1}
+                    max={32}
+                    value={maxConcurrency}
+                    placeholder="默认 4"
+                    onChange={(e) => setMaxConcurrency(e.target.value)}
+                  />
+                  {errors.maxConcurrency && (
+                    <p className={REGISTER_FIELD_ERROR_CLASS}>{errors.maxConcurrency}</p>
+                  )}
                 </div>
 
                 <div>
                   <label htmlFor={descId} className={REGISTER_LABEL_CLASS}>
-                    简介（直连插件可选）
+                    简介（直连插件选填）
                   </label>
                   <textarea
                     id={descId}
@@ -919,30 +1356,15 @@ export function ConnectInferenceServiceModal({
                   </div>
                 </div>
 
-                <div>
-                  <label htmlFor={assetShaId} className={REGISTER_LABEL_CLASS}>
-                    资产清单 SHA-256（直连插件可选）
-                  </label>
-                  <Input
-                    id={assetShaId}
-                    value={assetManifestSha256}
-                    onChange={(e) => setAssetManifestSha256(e.target.value)}
-                    placeholder="64 位小写十六进制"
-                    className="font-mono"
-                  />
-                  {errors.assetManifestSha256 && (
-                    <p className={REGISTER_FIELD_ERROR_CLASS}>{errors.assetManifestSha256}</p>
-                  )}
-                </div>
-
                 {compatRows.length > 0 && (
                   <div className="flex flex-col gap-2 border-t border-border pt-2">
                     <div className="text-xs font-medium text-foreground">
-                      受控模型回流兼容项（直连插件）
+                      受控模型回流兼容项（由服务探测自动识别）
                     </div>
-                    {compatRows.map((row) => (
+                    {compatRows.map((row, idx) => (
                       <div key={row.rowKey} className="grid grid-cols-[1fr_1fr_92px_auto] gap-2">
                         <Input
+                          aria-label={`兼容框架 #${idx + 1}`}
                           value={row.framework}
                           placeholder="framework"
                           onChange={(e) =>
@@ -954,6 +1376,7 @@ export function ConnectInferenceServiceModal({
                           }
                         />
                         <Input
+                          aria-label={`兼容格式 #${idx + 1}`}
                           value={row.format}
                           placeholder="format"
                           onChange={(e) =>
@@ -965,6 +1388,7 @@ export function ConnectInferenceServiceModal({
                           }
                         />
                         <select
+                          aria-label={`运行设备 #${idx + 1}`}
                           value={row.runtime_device}
                           onChange={(e) =>
                             setCompatRows((prev) =>

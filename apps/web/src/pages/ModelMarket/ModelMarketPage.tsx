@@ -86,6 +86,9 @@ export function ModelMarketPage() {
 
   if (rawTab === "failed") return <Navigate to="/ai-pre/jobs?status=failed" replace />;
   if (activeTab === "runtime") return <Navigate to="/plugins?tab=governance" replace />;
+  if (params.get("register") === "inference") {
+    return <Navigate to="/plugins?tab=governance&register=inference" replace />;
+  }
 
   return (
     <Page layout="fill">

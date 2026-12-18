@@ -3348,6 +3348,10 @@ export function PluginMarketPage({
       <ConnectInferenceServiceModal
         open={url.register === "inference"}
         prefill={registerPrefill?.extensionPoint === "inference" ? registerPrefill : null}
+        defaultProjectId={
+          new URLSearchParams(search).get("project_id") ??
+          new URLSearchParams(search).get("project")
+        }
         onClose={() => {
           setRegisterPrefill(null);
           patchUrl({ register: "" });
