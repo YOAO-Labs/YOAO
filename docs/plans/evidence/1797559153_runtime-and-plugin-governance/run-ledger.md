@@ -160,3 +160,11 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - Refuses sharing on `off`/`observe`, D1 collision, unknown external VRAM, or ambiguous partitions; keeps physical isolation on agent disconnect, Redis loss, arbiter restart, unload timeout, or manual lease force-release until local log/runtime/device reconciliation succeeds, with zero cross-card interference.
 - Verification:
   - `apps/api/.venv/bin/python -m pytest apps/inference/tests/test_gpu_training_handoff.py apps/inference/tests/test_gpu_cross_carrier_sharing.py apps/inference/tests/test_gpu_non_container_qualification.py apps/inference/tests/test_gpu_cold_start_contention.py -v`: 14 passed.
+
+## G17 — Co-located immutable read-only frozen dataset snapshot reuse
+
+- Implementation:
+  - Added [training_dataset_snapshots.py](../../../../apps/api/app/services/training_dataset_snapshots.py) implementing `FrozenDatasetSnapshotManager` (preserving official ZIP + `package_sha256`, atomically publishing read-only `0444`/`0555` snapshot trees with `data.yaml`, `classes.json`, `manifest.json`, per-file SHA-256, and canonical `tree_sha256` strictly after version commit succeeds, reusing inodes only for verified immutable zero-writable-alias files), `SnapshotReferenceAuthority` (re-checking attempt read authorization and issuing short-lived HMAC-signed node+version-scoped references without exposing raw host paths), and `NodeDatasetSnapshotResolver` (safe `O_NOFOLLOW` beneath-root verification, fail-closed tamper isolation without silent downgrade, authorized ZIP fallback for remote/cache-miss/legacy versions, native loaded member verification, and reference-counted crash-recovery pin files protecting snapshots from GC until process exit and unmount).
+  - Updated `CHANGELOG.md` (`[Unreleased]`) and appended `## Outcome` to the plan document.
+- Verification:
+  - `cd apps/api && uv run pytest --noconftest tests/test_training_dataset_snapshots.py -v`: 2 passed (verified byte-for-byte parity across container `:ro` mount, local read-only path, and remote ZIP fallback with 0 ZIP download/extract bytes on hit, source-mutation immutability, read-only write denial, missing/extra/symlink/tamper fail-closed isolation, attempt revocation, unpublished staging cleanup, cache-unavailable official ZIP preservation, concurrent claims, and GC pin race protection).

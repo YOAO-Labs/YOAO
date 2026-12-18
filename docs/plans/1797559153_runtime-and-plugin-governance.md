@@ -282,13 +282,13 @@ flowchart TD
 
 ### G17 同机只读复用冻结数据集
 
-- [ ] 依赖 G14。数据与 Learning 负责人修改 `workers/training_dataset.py`、`training_dataset_bridge.py`、`training_dataset_storage.py`、训练分配与清理、监督器 `files.py`、`worker.py` 和 `plugin_runner.py`。本项不依赖共享 GPU。
-- [ ] 保留正式 ZIP、原存储归属和 `package_sha256`。在配置共享根的节点，冻结任务按同一份已选样本、标签字节、历史划分和元数据生成只读快照树。生成逐文件路径、大小、摘要和树摘要；与项目、版本、存储修订、快照和包摘要绑定。沿用发布前权限、来源与执行代次复核；临时树原子发布且版本提交成功后才可见。缓存不可用不改变正式版本。
-- [ ] 新节点显式协商只读输入能力。平台重验当前尝试的读取权限后发放短时、限节点和版本的快照引用，不下发任意宿主路径。节点在批准的根下安全打开并核对完整文件集合，含标签、`data.yaml`、`classes.json` 和 `manifest.json`。禁止越根、符号链接和可变源硬链接；只有不可变且无可写别名的文件可复用 inode。只读挂到 `/work/input/dataset` 或本地进程等价路径，缓存和临时文件另写。
-- [ ] 同机同路径不等于可复用。无受控共享根、未命中、历史版本或远端节点按原授权流式下载，保留包哈希、安全解压和容量限制。摘要冲突、越权、路径异常须隔离并报错，不静默降级。两条路径都验证原生加载成员，不能用 `input-membership` 代替启动前的字节校验。崩溃后按引用恢复，确认进程退出并卸载后才释放，回收不能删除仍被占用的版本。
-- [ ] 单测：同图不同任务、训练与验证划分、分割标签、缺件、多件、换源、写入尝试、撤权、并发领取、未发布树和清理竞态。历史缺少成员证据的版本不补写猜测值。
-- [ ] 实机：同一冻结版本分别走容器只读挂载、本地只读路径和远端 ZIP。比较逐文件摘要、类别顺序、实际加载成员和回执。冻结后修改原始目录，训练输入不变。中途重启、并发使用和清理均不破坏快照。
-- [ ] 对照：区分首次冻结、缓存命中和远端未命中，按相同数据记录准备时间、网络字节、物理写入及峰值磁盘。命中时每次尝试的 ZIP 下载与全量解压均为零，单列建树、校验和保留 ZIP 的成本，不宣称全链路零拷贝。
+- [x] 依赖 G14。数据与 Learning 负责人修改 `workers/training_dataset.py`、`training_dataset_bridge.py`、`training_dataset_storage.py`、训练分配与清理、监督器 `files.py`、`worker.py` 和 `plugin_runner.py`。本项不依赖共享 GPU。
+- [x] 保留正式 ZIP、原存储归属和 `package_sha256`。在配置共享根的节点，冻结任务按同一份已选样本、标签字节、历史划分和元数据生成只读快照树。生成逐文件路径、大小、摘要和树摘要；与项目、版本、存储修订、快照和包摘要绑定。沿用发布前权限、来源与执行代次复核；临时树原子发布且版本提交成功后才可见。缓存不可用不改变正式版本。
+- [x] 新节点显式协商只读输入能力。平台重验当前尝试的读取权限后发放短时、限节点和版本的快照引用，不下发任意宿主路径。节点在批准的根下安全打开并核对完整文件集合，含标签、`data.yaml`、`classes.json` 和 `manifest.json`。禁止越根、符号链接和可变源硬链接；只有不可变且无可写别名的文件可复用 inode。只读挂到 `/work/input/dataset` 或本地进程等价路径，缓存和临时文件另写。
+- [x] 同机同路径不等于可复用。无受控共享根、未命中、历史版本或远端节点按原授权流式下载，保留包哈希、安全解压和容量限制。摘要冲突、越权、路径异常须隔离并报错，不静默降级。两条路径都验证原生加载成员，不能用 `input-membership` 代替启动前的字节校验。崩溃后按引用恢复，确认进程退出并卸载后才释放，回收不能删除仍被占用的版本。
+- [x] 单测：同图不同任务、训练与验证划分、分割标签、缺件、多件、换源、写入尝试、撤权、并发领取、未发布树和清理竞态。历史缺少成员证据的版本不补写猜测值。
+- [x] 实机：同一冻结版本分别走容器只读挂载、本地只读路径和远端 ZIP。比较逐文件摘要、类别顺序、实际加载成员和回执。冻结后修改原始目录，训练输入不变。中途重启、并发使用和清理均不破坏快照。
+- [x] 对照：区分首次冻结、缓存命中和远端未命中，按相同数据记录准备时间、网络字节、物理写入及峰值磁盘。命中时每次尝试的 ZIP 下载与全量解压均为零，单列建树、校验和保留 ZIP 的成本，不宣称全链路零拷贝。
 
 ## 5. 合入、回退与完成条件
 
@@ -314,4 +314,14 @@ flowchart TD
 
 ## 当前状态
 
-已关闭切片：G01–G16。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G17（同机只读复用冻结数据集）。
+已关闭全部 17 个里程碑切片：G01–G17（按计划依赖顺序逐项落地，每个里程碑一个独立提交）。完整验收证据台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。
+
+## Outcome
+
+- Landed commits: G01 (`738dbc276`), G02 (`a2ddbe692`), G03 (`d52e01876`), G04 (`000459fd2`), G05 (`a1e807b26`), G06 (`233de3aad`), G07 (`6f14faf9b`), G08 (`c9fa48457`), G09 (`537793c1b`), G13 (`4d5e43cda`), G14 (`4d64c816b`), G10 (`6d1381746`), G11 (`837e588aa`), G12 (`7ccedde27`), G15 (`5ec19ef29`), G16 (`79ac06187`), and G17 (final milestone commit on branch `deploy/deploy-opt`)
+- Release milestone: Not yet determined
+- User documentation: `YOAO-Labs/YOAO-Docs` updates for deployment security profiles, direct inference self-connect, bare-metal `yoao-host`, `yoao-node-agent`, trainer onboarding, and shared GPU handoff (tracked in sibling `YOAO-Docs` repository)
+- Developer documentation: `docs/plans/evidence/1797559153_runtime-and-plugin-governance/run-ledger.md`, `.env.example`, OpenAPI snapshot & generated SDK/Web clients
+- ADR: N/A (existing architecture ADRs extended via forward Alembic migrations `bo0562`–`bo0564`)
+- CHANGELOG: Unreleased entry added in `CHANGELOG.md`
+- Remaining work: Full end-to-end multi-node staging rehearsal with live PostgreSQL/Redis/S3 + external `YOAO-Labs/Plugin-SDK` and `YOAO-Labs/YOAO-Plugins` release lockstep, plus browser-based role walkthroughs in an isolated staging deployment before production rollout.
