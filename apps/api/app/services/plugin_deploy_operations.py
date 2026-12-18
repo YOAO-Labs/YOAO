@@ -21,6 +21,8 @@ import uuid
 DeployAction = Literal[
     "deploy_inference_container",
     "deploy_inference_uv",
+    "deploy_inference_ssh",
+    "manage_inference_ssh",
     "start_inference_container",
     "stop_inference_container",
     "retire_inference_container",
@@ -54,6 +56,8 @@ DEPLOY_ACTIONS: frozenset[str] = frozenset(
     {
         "deploy_inference_container",
         "deploy_inference_uv",
+        "deploy_inference_ssh",
+        "manage_inference_ssh",
         "start_inference_container",
         "stop_inference_container",
         "retire_inference_container",
@@ -101,6 +105,12 @@ _IMAGE_REPO_RE = re.compile(
 _IMAGE_TAG_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$")
 _GIT_REF_RE = re.compile(r"^[a-zA-Z0-9._/@-]{1,128}$")
 _DIGEST_ONLY_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_SSH_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,253}$")
+_SSH_USER_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$")
+_SSH_FINGERPRINT_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
+_FORBIDDEN_PERSISTED_SSH_KEYS = frozenset(
+    {"ssh_password", "ssh_private_key", "ssh_passphrase"}
+)
 HEARTBEAT_TTL_SECONDS = 30.0
 MAX_JOB_EVENTS = 60
 MAX_JOB_LOG_LINES = 400
@@ -302,6 +312,34 @@ def build_request_summary(
             "gpu_resource_id",
             "physical_gpu_uuid",
             "source_tier",
+        )
+    elif action == "deploy_inference_ssh":
+        keys = (
+            "catalog_id",
+            "name",
+            "ssh_host",
+            "ssh_port",
+            "ssh_username",
+            "expected_host_key_fingerprint",
+            "auth_method",
+            "runtime_mode",
+            "image",
+            "package_path",
+            "host_port",
+            "gpu_uuid",
+            "source_tier",
+        )
+    elif action == "manage_inference_ssh":
+        keys = (
+            "installation_id",
+            "ssh_host",
+            "ssh_port",
+            "ssh_username",
+            "expected_host_key_fingerprint",
+            "auth_method",
+            "runtime_mode",
+            "operation",
+            "tail",
         )
     elif action == "onboard_trainer_container":
         keys = ("image", "source_tier", "auto_enable")
@@ -1163,7 +1201,15 @@ class PluginDeployJobStore:
                 public_job["payload"] = {
                     k: v
                     for k, v in raw_payload.items()
-                    if k not in {"encrypted_secrets", "secret_values"}
+                    if k
+                    not in {
+                        "encrypted_secrets",
+                        "secret_values",
+                        "ephemeral_credential_id",
+                        "ssh_password",
+                        "ssh_private_key",
+                        "ssh_passphrase",
+                    }
                 }
             sanitized_jobs.append(public_job)
 
@@ -1258,6 +1304,84 @@ class PluginDeployJobStore:
                     raise DeployerValidationError(
                         f"所选 GPU 槽位不在部署节点 {hb['deployment']} 上报的可用 GPU 列表中"
                     )
+        elif action in {"deploy_inference_ssh", "manage_inference_ssh"}:
+            if any(
+                payload.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS
+            ):
+                raise DeployerValidationError(
+                    "临时 SSH 密码或私钥禁止写入持久化任务队列"
+                )
+            cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
+            if not cred_id:
+                raise DeployerValidationError("缺少一次性 SSH 凭据引用")
+            ssh_host = str(payload.get("ssh_host") or "").strip()
+            if not _SSH_HOST_RE.fullmatch(ssh_host):
+                raise DeployerValidationError("无效的远程 SSH 主机地址")
+            ssh_port = payload.get("ssh_port")
+            if (
+                isinstance(ssh_port, bool)
+                or not isinstance(ssh_port, int)
+                or not (1 <= ssh_port <= 65535)
+            ):
+                raise DeployerValidationError("远程 SSH 端口必须为 1..65535 之间的整数")
+            ssh_user = str(payload.get("ssh_username") or "").strip()
+            if not _SSH_USER_RE.fullmatch(ssh_user):
+                raise DeployerValidationError("无效的远程 SSH 登录账号")
+            fingerprint = str(
+                payload.get("expected_host_key_fingerprint") or ""
+            ).strip()
+            if not _SSH_FINGERPRINT_RE.fullmatch(fingerprint):
+                raise DeployerValidationError(
+                    "必须先核对并固定远程主机的 SHA256 SSH 主机指纹"
+                )
+            if payload.get("auth_method") not in {"password", "private_key"}:
+                raise DeployerValidationError("不支持的 SSH 认证方式")
+            runtime_mode = str(payload.get("runtime_mode") or "container")
+            if runtime_mode not in {"container", "uv_venv"}:
+                raise DeployerValidationError("不支持的远程运行方式")
+            if action == "deploy_inference_ssh":
+                host_port = payload.get("host_port")
+                if (
+                    isinstance(host_port, bool)
+                    or not isinstance(host_port, int)
+                    or not (1 <= host_port <= 65535)
+                ):
+                    raise DeployerValidationError(
+                        "远程推理服务端口必须为 1..65535 之间的整数"
+                    )
+                if runtime_mode == "container":
+                    image = str(payload.get("image") or "")
+                    try:
+                        validate_digest_pinned_image(image, hb["allowed_image_hosts"])
+                    except ValueError as exc:
+                        raise DeployerValidationError(str(exc)) from None
+                else:
+                    if str(payload.get("source_tier") or "third_party") != "official":
+                        raise DeployerValidationError(
+                            "远程独立 uv 环境仅允许部署受信任的官方插件包"
+                        )
+                    pkg = _normalize_absolute_posix(
+                        str(payload.get("package_path") or "")
+                    )
+                    if pkg is None:
+                        raise DeployerValidationError(
+                            "远程 uv 插件包路径必须为合法绝对路径且不能包含 .."
+                        )
+                gpu_uuid = payload.get("gpu_uuid")
+                if gpu_uuid is not None and str(gpu_uuid).strip():
+                    if not _GPU_UUID_RE.fullmatch(str(gpu_uuid).strip()):
+                        raise DeployerValidationError("无效的远程 GPU UUID 格式")
+            else:
+                inst_id = str(payload.get("installation_id") or "").strip()
+                if not inst_id:
+                    raise DeployerValidationError("缺少远程实例标识")
+                if payload.get("operation") not in {
+                    "logs",
+                    "restart",
+                    "stop",
+                    "uninstall",
+                }:
+                    raise DeployerValidationError("不支持的远程实例管理操作")
         elif action in {
             "start_inference_container",
             "stop_inference_container",

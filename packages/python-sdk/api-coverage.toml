@@ -847,3 +847,5 @@ watched_tags = ["*"]
 "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/onboard" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/manual-plan" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/offline-bundle" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/ssh/fingerprint" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume" = { status = "uncovered", reason = "not-implemented" }

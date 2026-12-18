@@ -18,6 +18,7 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
       submitJob: vi.fn(),
       readJob: vi.fn(),
       resolveImage: vi.fn(),
+      probeSshFingerprint: vi.fn(),
     },
   };
 });
@@ -251,5 +252,82 @@ describe("InferenceContainerDeployModal", () => {
         }),
       );
     });
+  });
+
+  it("probes and confirms SSH host fingerprint, submits deploy_inference_ssh, and keeps secrets out of sessionStorage", async () => {
+    const fp = `SHA256:${"A".repeat(43)}`;
+    const secretPw = "OneTimeSshSecret#2026";
+    const fakeJob: PluginDeployJobOut = {
+      id: "44444444-4444-4444-4444-444444444444",
+      action: "deploy_inference_ssh",
+      status: "queued",
+      phase: "queued",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "local",
+      endpoint_host: "127.0.0.1",
+      events: [],
+      logs: [],
+      requires_inspection: false,
+    };
+    vi.mocked(adminPluginDeploymentsApi.probeSshFingerprint).mockResolvedValueOnce({
+      host: "192.168.1.88",
+      port: 22,
+      key_type: "ssh-ed25519",
+      fingerprint: fp,
+    });
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
+
+    renderModal();
+
+    fireEvent.click(screen.getByRole("combobox", { name: "安装位置" }));
+    fireEvent.click(screen.getByRole("option", { name: /远程主机（通过 SSH/ }));
+
+    fireEvent.change(screen.getByLabelText("远程主机地址"), {
+      target: { value: "192.168.1.88" },
+    });
+    fireEvent.change(screen.getByLabelText("SSH 账号"), {
+      target: { value: "ubuntu" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "获取并核对主机指纹" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(fp)).toBeTruthy();
+    });
+
+    const submitBtn = screen.getByRole("button", {
+      name: "通过 SSH 远程安装",
+    }) as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /我已核对上述 SSH 主机指纹/ }));
+    expect(submitBtn.disabled).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("临时 SSH 密码"), {
+      target: { value: secretPw },
+    });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "deploy_inference_ssh",
+          deploy_ssh: expect.objectContaining({
+            ssh_host: "192.168.1.88",
+            ssh_username: "ubuntu",
+            expected_host_key_fingerprint: fp,
+            auth_method: "password",
+            ssh_password: secretPw,
+          }),
+        }),
+      );
+    });
+
+    for (let idx = 0; idx < window.sessionStorage.length; idx += 1) {
+      const key = window.sessionStorage.key(idx);
+      const val = key ? window.sessionStorage.getItem(key) : "";
+      expect(val ?? "").not.toContain(secretPw);
+    }
   });
 });

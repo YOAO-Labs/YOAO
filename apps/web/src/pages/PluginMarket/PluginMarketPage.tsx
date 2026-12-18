@@ -2141,6 +2141,8 @@ export function PluginMarketPage({
     const isInferenceAction = (action: PluginDeployJobOut["action"]) =>
       action === "deploy_inference_container" ||
       action === "deploy_inference_uv" ||
+      action === "deploy_inference_ssh" ||
+      action === "manage_inference_ssh" ||
       action === "start_inference_container" ||
       action === "stop_inference_container" ||
       action === "retire_inference_container" ||

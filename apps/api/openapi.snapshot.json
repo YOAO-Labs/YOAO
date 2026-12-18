@@ -18364,6 +18364,175 @@
         "title": "DeployInferenceContainerPayload",
         "type": "object"
       },
+      "DeployInferenceSshPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_method": {
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "catalog_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
+          "container_port": {
+            "default": 8000,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Container Port",
+            "type": "integer"
+          },
+          "expected_host_key_fingerprint": {
+            "maxLength": 128,
+            "minLength": 10,
+            "title": "Expected Host Key Fingerprint",
+            "type": "string"
+          },
+          "gpu_uuid": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Uuid"
+          },
+          "host_port": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "package_path": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Path"
+          },
+          "runtime_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Runtime Mode",
+            "type": "string"
+          },
+          "source_tier": {
+            "default": "official",
+            "enum": [
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          },
+          "ssh_host": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Passphrase"
+          },
+          "ssh_password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Password"
+          },
+          "ssh_port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "ssh_private_key": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Private Key"
+          },
+          "ssh_username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Ssh Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "ssh_host",
+          "ssh_username",
+          "expected_host_key_fingerprint",
+          "auth_method",
+          "host_port"
+        ],
+        "title": "DeployInferenceSshPayload",
+        "type": "object"
+      },
       "DeployInferenceUvPayload": {
         "additionalProperties": false,
         "properties": {
@@ -30089,6 +30258,122 @@
         "title": "ManageInferenceContainerPayload",
         "type": "object"
       },
+      "ManageInferenceSshPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_method": {
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "expected_host_key_fingerprint": {
+            "maxLength": 128,
+            "minLength": 10,
+            "title": "Expected Host Key Fingerprint",
+            "type": "string"
+          },
+          "installation_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "logs",
+              "restart",
+              "stop",
+              "uninstall"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "runtime_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Runtime Mode",
+            "type": "string"
+          },
+          "ssh_host": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Passphrase"
+          },
+          "ssh_password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Password"
+          },
+          "ssh_port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "ssh_private_key": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Private Key"
+          },
+          "ssh_username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Ssh Username",
+            "type": "string"
+          },
+          "tail": {
+            "default": 120,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Tail",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "installation_id",
+          "ssh_host",
+          "ssh_username",
+          "expected_host_key_fingerprint",
+          "auth_method",
+          "operation"
+        ],
+        "title": "ManageInferenceSshPayload",
+        "type": "object"
+      },
       "ManageNotificationChannelContainerPayload": {
         "additionalProperties": false,
         "properties": {
@@ -41782,6 +42067,8 @@
             "enum": [
               "deploy_inference_container",
               "deploy_inference_uv",
+              "deploy_inference_ssh",
+              "manage_inference_ssh",
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
@@ -41927,6 +42214,8 @@
             "enum": [
               "deploy_inference_container",
               "deploy_inference_uv",
+              "deploy_inference_ssh",
+              "manage_inference_ssh",
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
@@ -41971,6 +42260,16 @@
               }
             ]
           },
+          "deploy_ssh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeployInferenceSshPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "deploy_uv": {
             "anyOf": [
               {
@@ -42007,6 +42306,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ManageNotificationChannelContainerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manage_ssh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManageInferenceSshPayload"
               },
               {
                 "type": "null"
@@ -54807,6 +55116,8 @@
             "enum": [
               "deploy_inference_container",
               "deploy_inference_uv",
+              "deploy_inference_ssh",
+              "manage_inference_ssh",
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
@@ -54954,6 +55265,72 @@
           "payload"
         ],
         "title": "RunnerClaimedJobOut",
+        "type": "object"
+      },
+      "RunnerEphemeralConsumeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "deployment": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Deployment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment"
+        ],
+        "title": "RunnerEphemeralConsumeIn",
+        "type": "object"
+      },
+      "RunnerEphemeralConsumeOut": {
+        "properties": {
+          "auth_method": {
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "private_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Key"
+          }
+        },
+        "required": [
+          "auth_method"
+        ],
+        "title": "RunnerEphemeralConsumeOut",
         "type": "object"
       },
       "RunnerGpuSlotIn": {
@@ -59484,6 +59861,57 @@
           "enabled"
         ],
         "title": "SourceSyncScheduleUpdate",
+        "type": "object"
+      },
+      "SshFingerprintProbeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "title": "SshFingerprintProbeIn",
+        "type": "object"
+      },
+      "SshFingerprintProbeOut": {
+        "properties": {
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "key_type": {
+            "title": "Key Type",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "key_type",
+          "fingerprint"
+        ],
+        "title": "SshFingerprintProbeOut",
         "type": "object"
       },
       "StorageBindingOut": {
@@ -85292,6 +85720,64 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume": {
+      "post": {
+        "operationId": "consume_ephemeral_ssh_credential_api_v1_admin_plugin_deployments_runners_ephemeral_credentials__credential_id__consume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerEphemeralConsumeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerEphemeralConsumeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Consume Ephemeral Ssh Credential",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
     "/api/v1/admin/plugin-deployments/runners/heartbeat": {
       "post": {
         "operationId": "report_plugin_deployer_heartbeat_api_v1_admin_plugin_deployments_runners_heartbeat_post",
@@ -85391,6 +85877,52 @@
           }
         ],
         "summary": "Report Plugin Deploy Job Progress",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/ssh/fingerprint": {
+      "post": {
+        "operationId": "probe_remote_ssh_fingerprint_api_v1_admin_plugin_deployments_ssh_fingerprint_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshFingerprintProbeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshFingerprintProbeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Probe Remote Ssh Fingerprint",
         "tags": [
           "admin-plugin-deployments"
         ]

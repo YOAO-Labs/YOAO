@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Hammer, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Hammer, Search, ShieldCheck } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import {
@@ -8,11 +8,13 @@ import {
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
   type ResolvePluginImageOut,
+  type SshFingerprintProbeOut,
 } from "@/api/adminPluginDeployments";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
+import { Textarea } from "@/components/shadcn/ui/textarea";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -156,6 +158,20 @@ export function InferenceContainerDeployModal({
     "container",
   );
   const [uvPackagePath, setUvPackagePath] = useState("");
+  const [installLocation, setInstallLocation] = useState<"local" | "ssh">("local");
+  const [sshHost, setSshHost] = useState("");
+  const [sshPort, setSshPort] = useState("22");
+  const [sshUsername, setSshUsername] = useState("");
+  const [sshAuthMethod, setSshAuthMethod] = useState<"password" | "private_key">("password");
+  const [sshPassword, setSshPassword] = useState("");
+  const [sshPrivateKey, setSshPrivateKey] = useState("");
+  const [sshPassphrase, setSshPassphrase] = useState("");
+  const [sshTargetPort, setSshTargetPort] = useState("8005");
+  const [sshGpuUuid, setSshGpuUuid] = useState("");
+  const [sshRuntimeMode, setSshRuntimeMode] = useState<"container" | "uv_venv">("container");
+  const [probingFingerprint, setProbingFingerprint] = useState(false);
+  const [sshFingerprint, setSshFingerprint] = useState<SshFingerprintProbeOut | null>(null);
+  const [sshFingerprintConfirmed, setSshFingerprintConfirmed] = useState(false);
 
   const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
 
@@ -165,6 +181,11 @@ export function InferenceContainerDeployModal({
     setSubmitting(false);
     setResolvedMeta(null);
     setRewriteNotice(null);
+    setSshPassword("");
+    setSshPrivateKey("");
+    setSshPassphrase("");
+    setSshFingerprint(null);
+    setSshFingerprintConfirmed(false);
 
     if (prefill?.isRetry) {
       setActiveJobId(null);
@@ -460,6 +481,34 @@ export function InferenceContainerDeployModal({
     }
   };
 
+  const handleProbeSshFingerprint = async () => {
+    const cleanedHost = sshHost.trim();
+    const parsedSshPort = Number.parseInt(sshPort, 10);
+    if (!cleanedHost) {
+      setErrorMsg("请先填写远程主机 IP 或主机名。");
+      return;
+    }
+    if (!Number.isInteger(parsedSshPort) || parsedSshPort < 1 || parsedSshPort > 65535) {
+      setErrorMsg("SSH 端口须为 1..65535 的整数。");
+      return;
+    }
+    setErrorMsg(null);
+    setProbingFingerprint(true);
+    setSshFingerprint(null);
+    setSshFingerprintConfirmed(false);
+    try {
+      const probed = await adminPluginDeploymentsApi.probeSshFingerprint({
+        host: cleanedHost,
+        port: parsedSshPort,
+      });
+      setSshFingerprint(probed);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "获取远程 SSH 主机指纹失败。");
+    } finally {
+      setProbingFingerprint(false);
+    }
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
@@ -472,6 +521,101 @@ export function InferenceContainerDeployModal({
     const trimmedName = name.trim();
     if (!trimmedName) {
       setErrorMsg("请填写推理插件实例名称。");
+      return;
+    }
+    if (installLocation === "ssh") {
+      const cleanedHost = sshHost.trim();
+      const cleanedUser = sshUsername.trim();
+      const parsedSshPort = Number.parseInt(sshPort, 10);
+      const parsedTargetPort = Number.parseInt(sshTargetPort, 10);
+      if (!cleanedHost || !cleanedUser) {
+        setErrorMsg("请填写远程主机地址与 SSH 登录账号。");
+        return;
+      }
+      if (!Number.isInteger(parsedSshPort) || parsedSshPort < 1 || parsedSshPort > 65535) {
+        setErrorMsg("SSH 端口须为 1..65535 的整数。");
+        return;
+      }
+      if (!Number.isInteger(parsedTargetPort) || parsedTargetPort < 1 || parsedTargetPort > 65535) {
+        setErrorMsg("远端推理服务端口须为 1..65535 的整数。");
+        return;
+      }
+      if (!sshFingerprint || !sshFingerprintConfirmed) {
+        setErrorMsg("请先获取并勾选确认远程主机的 SSH 指纹。");
+        return;
+      }
+      if (sshAuthMethod === "password" && !sshPassword) {
+        setErrorMsg("请填写本次安装用的一次性 SSH 密码（仅内存转发，不落盘）。");
+        return;
+      }
+      if (sshAuthMethod === "private_key" && !sshPrivateKey.trim()) {
+        setErrorMsg("请粘贴本次安装用的一次性 SSH 私钥（仅内存转发，不落盘）。");
+        return;
+      }
+      let finalSshImage: string | null = null;
+      let finalSshPkg: string | null = null;
+      if (sshRuntimeMode === "container") {
+        let candidate = image.trim();
+        if (!candidate) {
+          setErrorMsg("请展开高级设置或填写要部署的容器镜像。");
+          return;
+        }
+        if (!OCI_DIGEST_RE.test(candidate)) {
+          const resolved = await handleResolveImage();
+          if (!resolved) return;
+          candidate = resolved;
+        }
+        finalSshImage = candidate;
+      } else {
+        if (sourceTier !== "official") {
+          setErrorMsg("远程独立 uv 环境仅允许部署受信任的官方插件包。");
+          return;
+        }
+        const trimmedPkg = uvPackagePath.trim();
+        if (!trimmedPkg) {
+          setErrorMsg("请填写远端主机上受信任官方插件包的绝对路径。");
+          return;
+        }
+        finalSshPkg = trimmedPkg;
+      }
+      setSubmitting(true);
+      try {
+        const created = await adminPluginDeploymentsApi.submitJob({
+          action: "deploy_inference_ssh",
+          expected_deployment: selectedNode.deployment,
+          expected_runner_id: selectedNode.runner_id,
+          deploy_ssh: {
+            catalog_id: prefill?.catalogId ?? null,
+            name: trimmedName,
+            ssh_host: cleanedHost,
+            ssh_port: parsedSshPort,
+            ssh_username: cleanedUser,
+            expected_host_key_fingerprint: sshFingerprint.fingerprint,
+            auth_method: sshAuthMethod,
+            ssh_password: sshAuthMethod === "password" ? sshPassword : null,
+            ssh_private_key: sshAuthMethod === "private_key" ? sshPrivateKey : null,
+            ssh_passphrase: sshAuthMethod === "private_key" && sshPassphrase ? sshPassphrase : null,
+            runtime_mode: sshRuntimeMode,
+            image: finalSshImage,
+            package_path: finalSshPkg,
+            host_port: parsedTargetPort,
+            gpu_uuid: sshGpuUuid.trim() || null,
+            source_tier: sshRuntimeMode === "uv_venv" ? "official" : sourceTier,
+          },
+        });
+        setSshPassword("");
+        setSshPrivateKey("");
+        setSshPassphrase("");
+        setActiveJobId(created.id);
+        saveActiveJobId(prefill?.catalogId, created.id);
+        onRefreshStatus();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "提交远程 SSH 安装任务失败，请检查参数后重试。",
+        );
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
     if (installRuntimeMode === "uv_venv") {
@@ -612,6 +756,9 @@ export function InferenceContainerDeployModal({
   };
 
   const handleCloseModal = () => {
+    setSshPassword("");
+    setSshPrivateKey("");
+    setSshPassphrase("");
     onClose();
   };
 
@@ -626,6 +773,14 @@ export function InferenceContainerDeployModal({
   const cpusId = `${idPrefix}-cpus`;
   const uvPackageId = `${idPrefix}-uv-package`;
   const uvPackageHintId = `${idPrefix}-uv-package-hint`;
+  const sshHostId = `${idPrefix}-ssh-host`;
+  const sshPortId = `${idPrefix}-ssh-port`;
+  const sshUserId = `${idPrefix}-ssh-user`;
+  const sshSecretId = `${idPrefix}-ssh-secret`;
+  const sshSecretHintId = `${idPrefix}-ssh-secret-hint`;
+  const sshPassphraseId = `${idPrefix}-ssh-passphrase`;
+  const sshTargetPortId = `${idPrefix}-ssh-target-port`;
+  const sshGpuUuidId = `${idPrefix}-ssh-gpu-uuid`;
 
   const modalTitle = activeJobId
     ? "推理容器部署进度与日志"
@@ -660,7 +815,248 @@ export function InferenceContainerDeployModal({
           />
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-            {supportsUv && (
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-foreground">安装位置</span>
+              <Select
+                label="安装位置"
+                className="w-full"
+                value={installLocation}
+                onValueChange={(next) => {
+                  setInstallLocation(next === "ssh" ? "ssh" : "local");
+                  setErrorMsg(null);
+                }}
+                items={[
+                  { value: "local", label: "本机（YOAO 所在服务器）" },
+                  { value: "ssh", label: "远程主机（通过 SSH，免预装 Runner）" },
+                ]}
+              />
+              <span className="text-xs text-muted-foreground">
+                {installLocation === "ssh"
+                  ? "由本机部署器按需 SSH 连接目标主机完成安装并立即断开，目标机无需常驻 YOAO Agent。"
+                  : "直接在本机安装并运行推理插件；局域网无 SSH 主机可在详情页使用手动命令或离线包。"}
+              </span>
+            </div>
+
+            {installLocation === "ssh" && (
+              <div className="flex flex-col gap-3 border-y border-border py-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={sshHostId} className="text-xs font-medium text-foreground">
+                      远程主机地址
+                    </label>
+                    <Input
+                      id={sshHostId}
+                      value={sshHost}
+                      onChange={(e) => {
+                        setSshHost(e.target.value);
+                        setSshFingerprint(null);
+                        setSshFingerprintConfirmed(false);
+                      }}
+                      placeholder="192.168.1.100"
+                      className="font-mono"
+                      required
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={sshPortId} className="text-xs font-medium text-foreground">
+                      SSH 端口
+                    </label>
+                    <Input
+                      id={sshPortId}
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={sshPort}
+                      onChange={(e) => {
+                        setSshPort(e.target.value);
+                        setSshFingerprint(null);
+                        setSshFingerprintConfirmed(false);
+                      }}
+                      className="font-mono tabular-nums"
+                      required
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={sshUserId} className="text-xs font-medium text-foreground">
+                      SSH 账号
+                    </label>
+                    <Input
+                      id={sshUserId}
+                      value={sshUsername}
+                      onChange={(e) => setSshUsername(e.target.value)}
+                      placeholder="ubuntu"
+                      className="font-mono"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">SSH 主机指纹核验</span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="default"
+                      disabled={probingFingerprint || !sshHost.trim()}
+                      onClick={() => void handleProbeSshFingerprint()}
+                    >
+                      {probingFingerprint ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <ShieldCheck size={13} />
+                      )}
+                      {probingFingerprint ? "获取指纹中…" : "获取并核对主机指纹"}
+                    </Button>
+                  </div>
+                  {sshFingerprint && (
+                    <div className="flex flex-col gap-2 rounded-md bg-muted/40 px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline">{sshFingerprint.key_type}</Badge>
+                        <span className="break-all font-mono text-foreground">
+                          {sshFingerprint.fingerprint}
+                        </span>
+                      </div>
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-foreground">
+                        <Checkbox
+                          checked={sshFingerprintConfirmed}
+                          onCheckedChange={(v) => setSshFingerprintConfirmed(Boolean(v))}
+                        />
+                        <span>我已核对上述 SSH 主机指纹与目标机一致，允许连接安装</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-foreground">SSH 一次性认证方式</span>
+                    <Select
+                      label="SSH 认证方式"
+                      className="w-full"
+                      value={sshAuthMethod}
+                      onValueChange={(next) => {
+                        setSshAuthMethod(next === "private_key" ? "private_key" : "password");
+                        setSshPassword("");
+                        setSshPrivateKey("");
+                        setSshPassphrase("");
+                      }}
+                      items={[
+                        { value: "password", label: "临时密码（不落盘）" },
+                        { value: "private_key", label: "一次性私钥（不落盘）" },
+                      ]}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-foreground">远端运行方式</span>
+                    <Select
+                      label="远端运行方式"
+                      className="w-full"
+                      value={sshRuntimeMode}
+                      onValueChange={(next) =>
+                        setSshRuntimeMode(next === "uv_venv" ? "uv_venv" : "container")
+                      }
+                      items={[
+                        { value: "container", label: "Docker 容器（复用 / 直拉 / SSH 推送）" },
+                        { value: "uv_venv", label: "独立 uv 环境（无 Docker，官方包）" },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {sshAuthMethod === "password" ? (
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={sshSecretId} className="text-xs font-medium text-foreground">
+                      临时 SSH 密码
+                    </label>
+                    <Input
+                      id={sshSecretId}
+                      type="password"
+                      autoComplete="off"
+                      value={sshPassword}
+                      onChange={(e) => setSshPassword(e.target.value)}
+                      aria-describedby={sshSecretHintId}
+                      placeholder="仅本次安装内存使用，不写入队列、日志或浏览器存储"
+                      required
+                    />
+                    <span id={sshSecretHintId} className="text-xs text-muted-foreground">
+                      凭据仅在内存中单次转发给本机部署器，安装完成后立即清除并断开 SSH。
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor={sshSecretId} className="text-xs font-medium text-foreground">
+                        一次性 SSH 私钥（PEM）
+                      </label>
+                      <Textarea
+                        id={sshSecretId}
+                        rows={4}
+                        value={sshPrivateKey}
+                        onChange={(e) => setSshPrivateKey(e.target.value)}
+                        aria-describedby={sshSecretHintId}
+                        placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                        className="font-mono text-xs"
+                        required
+                      />
+                      <span id={sshSecretHintId} className="text-xs text-muted-foreground">
+                        私钥仅内存解析一次，不落盘、不写队列、不保存在浏览器存储中。
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={sshPassphraseId}
+                        className="text-xs font-medium text-foreground"
+                      >
+                        私钥口令（如私钥已加密，可选）
+                      </label>
+                      <Input
+                        id={sshPassphraseId}
+                        type="password"
+                        autoComplete="off"
+                        value={sshPassphrase}
+                        onChange={(e) => setSshPassphrase(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor={sshTargetPortId}
+                      className="text-xs font-medium text-foreground"
+                    >
+                      远端推理服务端口
+                    </label>
+                    <Input
+                      id={sshTargetPortId}
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={sshTargetPort}
+                      onChange={(e) => setSshTargetPort(e.target.value)}
+                      className="font-mono tabular-nums"
+                      required
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={sshGpuUuidId} className="text-xs font-medium text-foreground">
+                      远端 GPU UUID（可选，留空为 CPU）
+                    </label>
+                    <Input
+                      id={sshGpuUuidId}
+                      value={sshGpuUuid}
+                      onChange={(e) => setSshGpuUuid(e.target.value)}
+                      placeholder="GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                      className="font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {installLocation === "local" && supportsUv && (
               <div className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-foreground">运行方式</span>
                 <Select
@@ -684,7 +1080,9 @@ export function InferenceContainerDeployModal({
               </div>
             )}
 
-            {installRuntimeMode === "uv_venv" && (
+            {(installLocation === "local"
+              ? installRuntimeMode === "uv_venv"
+              : sshRuntimeMode === "uv_venv") && (
               <div className="flex flex-col gap-1">
                 <label htmlFor={uvPackageId} className="text-xs font-medium text-foreground">
                   官方插件包目录（目标机路径）
@@ -721,31 +1119,33 @@ export function InferenceContainerDeployModal({
                 />
               </div>
 
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-foreground">运行设备</span>
-                <Select
-                  label="运行设备"
-                  className="w-full"
-                  placeholder={requiredDevice === "cuda" ? "无可用 GPU" : "选择运行设备"}
-                  value={gpuChoice || null}
-                  onValueChange={handleGpuChoiceChange}
-                  disabled={Boolean(cudaGpuMissingReason)}
-                  items={[
-                    ...(requiredDevice === "cuda"
-                      ? []
-                      : [{ value: "cpu", label: "仅 CPU（不绑定 GPU）" }]),
-                    ...(selectedNode?.available_gpus ?? []).map((slot) => ({
-                      value: slot.gpu_resource_id,
-                      label: slot.name
-                        ? `${slot.gpu_resource_id} · ${slot.name}`
-                        : slot.gpu_resource_id,
-                    })),
-                  ]}
-                />
-              </div>
+              {installLocation === "local" && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-foreground">运行设备</span>
+                  <Select
+                    label="运行设备"
+                    className="w-full"
+                    placeholder={requiredDevice === "cuda" ? "无可用 GPU" : "选择运行设备"}
+                    value={gpuChoice || null}
+                    onValueChange={handleGpuChoiceChange}
+                    disabled={Boolean(cudaGpuMissingReason)}
+                    items={[
+                      ...(requiredDevice === "cuda"
+                        ? []
+                        : [{ value: "cpu", label: "仅 CPU（不绑定 GPU）" }]),
+                      ...(selectedNode?.available_gpus ?? []).map((slot) => ({
+                        value: slot.gpu_resource_id,
+                        label: slot.name
+                          ? `${slot.gpu_resource_id} · ${slot.name}`
+                          : slot.gpu_resource_id,
+                      })),
+                    ]}
+                  />
+                </div>
+              )}
             </div>
 
-            {cudaGpuMissingReason && (
+            {installLocation === "local" && cudaGpuMissingReason && (
               <div
                 role="alert"
                 className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
@@ -784,39 +1184,46 @@ export function InferenceContainerDeployModal({
 
             {showAdvanced && (
               <div className="flex flex-col gap-3">
-                {installRuntimeMode === "container" && catalogImageOptions.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-foreground">
-                        节点已有镜像（自动锁定摘要）
-                      </span>
-                      {onOpenBuildImage && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => onOpenBuildImage(prefill?.catalogId, prefill?.displayName)}
-                        >
-                          <Hammer size={12} />
-                          现场构建新镜像
-                        </Button>
-                      )}
+                {(installLocation === "local"
+                  ? installRuntimeMode === "container"
+                  : sshRuntimeMode === "container") &&
+                  catalogImageOptions.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-foreground">
+                          节点已有镜像（自动锁定摘要）
+                        </span>
+                        {onOpenBuildImage && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() =>
+                              onOpenBuildImage(prefill?.catalogId, prefill?.displayName)
+                            }
+                          >
+                            <Hammer size={12} />
+                            现场构建新镜像
+                          </Button>
+                        )}
+                      </div>
+                      <Select
+                        label="快速选择节点已有镜像"
+                        className="w-full"
+                        placeholder="从节点私有仓库或本地缓存选择插件镜像…"
+                        value={catalogImageOptions.some((o) => o.image === image) ? image : null}
+                        onValueChange={handleSelectCatalogImage}
+                        items={catalogImageOptions.map((item) => ({
+                          value: item.image,
+                          label: formatCatalogImageOption(item),
+                        }))}
+                      />
                     </div>
-                    <Select
-                      label="快速选择节点已有镜像"
-                      className="w-full"
-                      placeholder="从节点私有仓库或本地缓存选择插件镜像…"
-                      value={catalogImageOptions.some((o) => o.image === image) ? image : null}
-                      onValueChange={handleSelectCatalogImage}
-                      items={catalogImageOptions.map((item) => ({
-                        value: item.image,
-                        label: formatCatalogImageOption(item),
-                      }))}
-                    />
-                  </div>
-                )}
+                  )}
 
-                {installRuntimeMode === "container" && (
+                {(installLocation === "local"
+                  ? installRuntimeMode === "container"
+                  : sshRuntimeMode === "container") && (
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor={imageId} className="text-xs font-medium text-foreground">
@@ -873,36 +1280,41 @@ export function InferenceContainerDeployModal({
                   </div>
                 )}
 
-                {installRuntimeMode === "container" && resolvedMeta && (
-                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs">
-                    <Badge variant="success" dot>
-                      摘要已锁定
-                    </Badge>
-                    {resolvedMeta.plugin_id && (
-                      <span className="font-mono font-medium text-foreground">
-                        {resolvedMeta.plugin_id}
-                        {resolvedMeta.version ? ` v${resolvedMeta.version}` : ""}
-                      </span>
-                    )}
-                    {resolvedMeta.device && (
-                      <Badge variant="outline">{resolvedMeta.device.toUpperCase()}</Badge>
-                    )}
-                    {resolvedMeta.gpu_memory_mb ? (
-                      <span className="font-sans tabular-nums text-muted-foreground">
-                        显存预算 {resolvedMeta.gpu_memory_mb} MB
-                      </span>
-                    ) : null}
-                    {resolvedMeta.models.length > 0 && (
-                      <span className="text-muted-foreground">
-                        模型：<span className="font-mono">{resolvedMeta.models.join(", ")}</span>
-                      </span>
-                    )}
-                    {resolvedMeta.has_prepare_assets && <Badge variant="outline">含资产准备</Badge>}
-                    {resolvedMeta.has_qualification && (
-                      <Badge variant="outline">含 CUDA 资格校验</Badge>
-                    )}
-                  </div>
-                )}
+                {(installLocation === "local"
+                  ? installRuntimeMode === "container"
+                  : sshRuntimeMode === "container") &&
+                  resolvedMeta && (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs">
+                      <Badge variant="success" dot>
+                        摘要已锁定
+                      </Badge>
+                      {resolvedMeta.plugin_id && (
+                        <span className="font-mono font-medium text-foreground">
+                          {resolvedMeta.plugin_id}
+                          {resolvedMeta.version ? ` v${resolvedMeta.version}` : ""}
+                        </span>
+                      )}
+                      {resolvedMeta.device && (
+                        <Badge variant="outline">{resolvedMeta.device.toUpperCase()}</Badge>
+                      )}
+                      {resolvedMeta.gpu_memory_mb ? (
+                        <span className="font-sans tabular-nums text-muted-foreground">
+                          显存预算 {resolvedMeta.gpu_memory_mb} MB
+                        </span>
+                      ) : null}
+                      {resolvedMeta.models.length > 0 && (
+                        <span className="text-muted-foreground">
+                          模型：<span className="font-mono">{resolvedMeta.models.join(", ")}</span>
+                        </span>
+                      )}
+                      {resolvedMeta.has_prepare_assets && (
+                        <Badge variant="outline">含资产准备</Badge>
+                      )}
+                      {resolvedMeta.has_qualification && (
+                        <Badge variant="outline">含 CUDA 资格校验</Badge>
+                      )}
+                    </div>
+                  )}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="flex flex-col gap-1">
@@ -1002,14 +1414,19 @@ export function InferenceContainerDeployModal({
                   submitting ||
                   resolvingImage ||
                   !selectedNode?.available ||
-                  (installRuntimeMode === "container" && Boolean(cudaGpuMissingReason))
+                  (installLocation === "local" &&
+                    installRuntimeMode === "container" &&
+                    Boolean(cudaGpuMissingReason)) ||
+                  (installLocation === "ssh" && (!sshFingerprint || !sshFingerprintConfirmed))
                 }
               >
                 {submitting
                   ? "安装中…"
-                  : installRuntimeMode === "uv_venv"
-                    ? "一键安装独立 uv 环境"
-                    : "一键安装容器"}
+                  : installLocation === "ssh"
+                    ? "通过 SSH 远程安装"
+                    : installRuntimeMode === "uv_venv"
+                      ? "一键安装独立 uv 环境"
+                      : "一键安装容器"}
               </Button>
             </div>
           </form>

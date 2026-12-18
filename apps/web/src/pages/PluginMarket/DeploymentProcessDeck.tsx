@@ -315,6 +315,47 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: Rocket,
       },
     ];
+  } else if (action === "deploy_inference_ssh") {
+    stages = [
+      {
+        id: "validating",
+        label: "核对 SSH 指纹与远端环境",
+        estimateMs: 3000,
+        accent: STAGE_ACCENTS.sky,
+        icon: ShieldCheck,
+      },
+      {
+        id: "pulling",
+        label: "复用、远端直拉或推送镜像",
+        estimateMs: 25000,
+        accent: STAGE_ACCENTS.violet,
+        icon: Download,
+      },
+      {
+        id: "preparing",
+        label: "远端启动并断开 SSH",
+        estimateMs: 12000,
+        accent: STAGE_ACCENTS.amber,
+        icon: Package,
+      },
+      {
+        id: "activating",
+        label: "平台探测并登记实例",
+        estimateMs: 10000,
+        accent: STAGE_ACCENTS.emerald,
+        icon: Rocket,
+      },
+    ];
+  } else if (action === "manage_inference_ssh") {
+    stages = [
+      {
+        id: "validating",
+        label: "按需 SSH 执行固定动作并断开",
+        estimateMs: 5000,
+        accent: STAGE_ACCENTS.sky,
+        icon: ShieldCheck,
+      },
+    ];
   } else if (action === "logs_inference_container") {
     stages = [
       {

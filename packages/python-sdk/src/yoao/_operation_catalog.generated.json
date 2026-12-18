@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 834,
+  "operation_count": 836,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -36379,6 +36379,65 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume",
+      "operation_id": "consume_ephemeral_ssh_credential_api_v1_admin_plugin_deployments_runners_ephemeral_credentials__credential_id__consume_post",
+      "summary": "Consume Ephemeral Ssh Credential",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "credential_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Credential Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerEphemeralConsumeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RunnerEphemeralConsumeIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/plugin-deployments/runners/heartbeat",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/runners/heartbeat",
@@ -36480,6 +36539,54 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/RunnerProgressIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/ssh/fingerprint",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/ssh/fingerprint",
+      "operation_id": "probe_remote_ssh_fingerprint_api_v1_admin_plugin_deployments_ssh_fingerprint_post",
+      "summary": "Probe Remote Ssh Fingerprint",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshFingerprintProbeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SshFingerprintProbeIn"
             }
           }
         }

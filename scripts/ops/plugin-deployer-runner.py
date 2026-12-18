@@ -35,6 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 for extra_path in (
     REPO_ROOT / "apps/api",
     REPO_ROOT / "packages/python-sdk/src",
+    REPO_ROOT / "scripts/ops",
 ):
     if extra_path.is_dir():
         text = str(extra_path)
@@ -2378,6 +2379,387 @@ class PluginDeployerRunner:
             "lines": sanitized_lines,
         }
 
+    def _consume_ephemeral_ssh_credential(self, credential_id: str) -> dict[str, Any]:
+        if not self.api_token:
+            raise DeployerRunnerError(
+                "未配置平台部署器 API 凭据，无法领取一次性 SSH 认证信息",
+                rolled_back=True,
+            )
+        import httpx
+
+        url = f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume"
+        with httpx.Client(
+            base_url=self.api_url,
+            headers={"Authorization": f"Bearer {self.api_token}"},
+            timeout=15.0,
+        ) as client:
+            resp = client.post(url, json={"deployment": self.deployment})
+        if resp.status_code != 200:
+            raise DeployerRunnerError(
+                f"一次性 SSH 凭据已失效或不可用（HTTP {resp.status_code}），请重新发起认证",
+                rolled_back=True,
+            )
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise DeployerRunnerError("一次性 SSH 凭据响应格式异常", rolled_back=True)
+        return data
+
+    def _save_ssh_target_mapping(
+        self, remote_installation_id: str, record: dict[str, Any]
+    ) -> None:
+        targets_dir = _safe_private_dir(self.state_root / "ssh-targets")
+        safe_record = {
+            k: v
+            for k, v in record.items()
+            if k
+            not in {
+                "ssh_password",
+                "ssh_private_key",
+                "ssh_passphrase",
+                "password",
+                "private_key",
+                "passphrase",
+                "ephemeral_credential_id",
+            }
+        }
+        target_path = targets_dir / f"{remote_installation_id}.json"
+        fd, tmp = tempfile.mkstemp(dir=targets_dir, prefix=".ssh-target-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(safe_record, handle, indent=2, ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target_path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+
+    def _connect_remote_service_via_api(
+        self,
+        *,
+        address: str,
+        name: str,
+        source_tier: str,
+        adopted_existing: bool,
+    ) -> dict[str, Any]:
+        if not self.api_token:
+            raise DeployerRunnerError(
+                "未配置平台 API 凭据，无法从平台探测并登记远端推理服务"
+            )
+        import httpx
+
+        deadline = time.monotonic() + 45.0
+        last_err = "远端服务尚未就绪"
+        with httpx.Client(
+            base_url=self.api_url,
+            headers={"Authorization": f"Bearer {self.api_token}"},
+            timeout=15.0,
+        ) as client:
+            while time.monotonic() < deadline:
+                resp = client.post(
+                    "/api/v1/admin/ml-integrations/connect",
+                    json={
+                        "address": address,
+                        "name": name,
+                        "source_tier": source_tier,
+                    },
+                )
+                if resp.status_code in {200, 201}:
+                    data = resp.json()
+                    return data if isinstance(data, dict) else {"address": address}
+                if resp.status_code == 409 and adopted_existing:
+                    return {
+                        "already_registered": True,
+                        "normalized_url": f"http://{address}",
+                    }
+                if resp.status_code in {401, 403, 409, 422}:
+                    raise DeployerRunnerError(
+                        f"平台探测并登记远端服务失败（HTTP {resp.status_code}）：{resp.text[:300]}"
+                    )
+                last_err = f"HTTP {resp.status_code}: {resp.text[:200]}"
+                time.sleep(2.0)
+        raise DeployerRunnerError(f"等待远端服务从平台探活超时：{last_err}")
+
+    def _deploy_inference_ssh(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        import plugin_ssh_deployer
+
+        payload = job["payload"]
+        cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
+        ssh_host = str(payload.get("ssh_host") or "").strip()
+        ssh_port = int(payload.get("ssh_port") or 22)
+        ssh_username = str(payload.get("ssh_username") or "").strip()
+        fingerprint = str(payload.get("expected_host_key_fingerprint") or "").strip()
+        runtime_mode = str(payload.get("runtime_mode") or "container")
+        host_port = int(payload["host_port"])
+        container_port = int(payload.get("container_port") or 8000)
+        name = str(payload.get("name") or "").strip()
+        source_tier = str(payload.get("source_tier") or "official")
+        image_ref = str(payload.get("image") or "").strip() or None
+        package_path = str(payload.get("package_path") or "").strip() or None
+        gpu_uuid = str(payload.get("gpu_uuid") or "").strip() or None
+
+        remote_inst_id = (
+            "ssh-"
+            + hashlib.sha256(
+                f"{ssh_host}:{host_port}:{runtime_mode}:{name}".encode("utf-8")
+            ).hexdigest()[:16]
+        )
+
+        reporter.event(
+            "validating",
+            f"正在领取一次性 SSH 凭据并核对远端主机 {ssh_host}:{ssh_port} 指纹",
+        )
+        cred = self._consume_ephemeral_ssh_credential(cred_id)
+
+        client = plugin_ssh_deployer.connect_pinned_ssh(
+            host=ssh_host,
+            port=ssh_port,
+            username=ssh_username,
+            expected_fingerprint=fingerprint,
+            auth_method="password"
+            if cred.get("auth_method") == "password"
+            else "private_key",
+            password=cred.get("password"),
+            private_key=cred.get("private_key"),
+            passphrase=cred.get("passphrase"),
+        )
+        transfer_strategy: str | None = None
+        ssh_bytes_transferred = 0
+        verified_image_id: str | None = None
+        launch_info: dict[str, Any] = {}
+        try:
+            registry_host: str | None = None
+            if image_ref and "/" in image_ref.split("@", 1)[0]:
+                first = image_ref.split("@", 1)[0].split("/", 1)[0]
+                if "." in first or ":" in first or first == "localhost":
+                    registry_host = first
+            reporter.event(
+                "validating", f"正在检查远端主机 {ssh_host} 架构、运行环境与已有实例"
+            )
+            facts = plugin_ssh_deployer.inspect_remote_host(
+                client,
+                installation_id=remote_inst_id,
+                target_port=host_port,
+                image_ref=image_ref if runtime_mode == "container" else None,
+                registry_host=registry_host,
+            )
+            reporter.log(
+                f"远端主机信息：arch={facts.arch}, docker={facts.docker_available}, "
+                f"uv={facts.uv_available}, free_disk_mb={facts.free_disk_mb}, gpus={len(facts.gpus)}",
+                stream="system",
+                phase="validating",
+            )
+            if runtime_mode == "container":
+                if not facts.docker_available:
+                    raise DeployerRunnerError(
+                        "远端主机未安装或未启动 Docker，可切换为可信 uv 环境安装",
+                        rolled_back=True,
+                    )
+                if not image_ref:
+                    raise DeployerRunnerError(
+                        "容器部署必须提供镜像引用", rolled_back=True
+                    )
+                if not facts.existing_container_id:
+                    reporter.event(
+                        "pulling",
+                        f"正在为远端主机准备容器镜像（优先复用已有镜像或远端直拉）：{image_ref}",
+                    )
+                    transfer = plugin_ssh_deployer.ensure_remote_image(
+                        client,
+                        image_ref=image_ref,
+                        facts=facts,
+                    )
+                    transfer_strategy = transfer.strategy
+                    ssh_bytes_transferred = transfer.ssh_bytes_transferred
+                    verified_image_id = transfer.verified_image_id
+                    reporter.log(
+                        f"镜像准备完成：strategy={transfer.strategy}, ssh_bytes={transfer.ssh_bytes_transferred}",
+                        stream="system",
+                        phase="pulling",
+                    )
+                else:
+                    transfer_strategy = "reused_existing"
+                    ssh_bytes_transferred = 0
+                reporter.event("preparing", f"正在远端启动推理容器（端口 {host_port}）")
+                launch_info = plugin_ssh_deployer.deploy_remote_container(
+                    client,
+                    installation_id=remote_inst_id,
+                    image_ref=image_ref,
+                    host_port=host_port,
+                    container_port=container_port,
+                    gpu_uuid=gpu_uuid,
+                    facts=facts,
+                )
+            else:
+                if not package_path:
+                    raise DeployerRunnerError(
+                        "远程 uv 部署必须提供包路径", rolled_back=True
+                    )
+                reporter.event(
+                    "preparing",
+                    f"正在远端准备独立 uv 环境并启动进程（端口 {host_port}）",
+                )
+                launch_info = plugin_ssh_deployer.deploy_remote_uv(
+                    client,
+                    installation_id=remote_inst_id,
+                    package_path=package_path,
+                    host_port=host_port,
+                    gpu_uuid=gpu_uuid,
+                    facts=facts,
+                )
+        finally:
+            client.close()
+
+        reporter.event(
+            "activating",
+            f"SSH 已断开；正在从平台探测 http://{ssh_host}:{host_port} 并完成登记",
+        )
+        adopted = bool(launch_info.get("adopted_existing", False))
+        connected = self._connect_remote_service_via_api(
+            address=f"{ssh_host}:{host_port}",
+            name=name,
+            source_tier=source_tier,
+            adopted_existing=adopted,
+        )
+        mapping_record = {
+            "remote_installation_id": remote_inst_id,
+            "ssh_host": ssh_host,
+            "ssh_port": ssh_port,
+            "ssh_username": ssh_username,
+            "expected_host_key_fingerprint": fingerprint,
+            "runtime_mode": runtime_mode,
+            "host_port": host_port,
+            "image": image_ref,
+            "package_path": package_path,
+            "registry_id": connected.get("registry_id"),
+            "installation_id": connected.get("installation_id"),
+            "backend_url": connected.get("normalized_url")
+            or f"http://{ssh_host}:{host_port}",
+            "updated_at": _utc_now_iso(),
+        }
+        self._save_ssh_target_mapping(remote_inst_id, mapping_record)
+        return {
+            "remote_installation_id": remote_inst_id,
+            "registry_id": connected.get("registry_id"),
+            "installation_id": connected.get("installation_id"),
+            "backend_url": mapping_record["backend_url"],
+            "ssh_host": ssh_host,
+            "host_port": host_port,
+            "runtime_mode": runtime_mode,
+            "transfer_strategy": transfer_strategy,
+            "ssh_bytes_transferred": ssh_bytes_transferred,
+            "verified_image_id": verified_image_id,
+            "adopted_existing": adopted,
+            "ssh_disconnected": True,
+            **launch_info,
+        }
+
+    def _manage_inference_ssh(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        import plugin_ssh_deployer
+
+        payload = job["payload"]
+        cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
+        remote_inst_id = str(payload.get("installation_id") or "").strip()
+        ssh_host = str(payload.get("ssh_host") or "").strip()
+        ssh_port = int(payload.get("ssh_port") or 22)
+        ssh_username = str(payload.get("ssh_username") or "").strip()
+        fingerprint = str(payload.get("expected_host_key_fingerprint") or "").strip()
+        runtime_mode = str(payload.get("runtime_mode") or "container")
+        operation_raw = str(payload.get("operation") or "")
+        tail = int(payload.get("tail") or 120)
+
+        reporter.event(
+            "validating",
+            f"正在领取一次性 SSH 凭据并连接 {ssh_host}:{ssh_port} 执行固定动作 {operation_raw}",
+        )
+        cred = self._consume_ephemeral_ssh_credential(cred_id)
+        secret_tokens: list[str] = []
+        if self.api_token:
+            secret_tokens.append(self.api_token)
+        if cred.get("password"):
+            secret_tokens.append(str(cred["password"]))
+
+        client = plugin_ssh_deployer.connect_pinned_ssh(
+            host=ssh_host,
+            port=ssh_port,
+            username=ssh_username,
+            expected_fingerprint=fingerprint,
+            auth_method="password"
+            if cred.get("auth_method") == "password"
+            else "private_key",
+            password=cred.get("password"),
+            private_key=cred.get("private_key"),
+            passphrase=cred.get("passphrase"),
+        )
+        try:
+            if operation_raw == "logs":
+                res = plugin_ssh_deployer.manage_remote_instance(
+                    client,
+                    installation_id=remote_inst_id,
+                    runtime_mode="uv_venv"
+                    if runtime_mode == "uv_venv"
+                    else "container",
+                    operation="logs",
+                    tail=tail,
+                )
+            elif operation_raw == "restart":
+                res = plugin_ssh_deployer.manage_remote_instance(
+                    client,
+                    installation_id=remote_inst_id,
+                    runtime_mode="uv_venv"
+                    if runtime_mode == "uv_venv"
+                    else "container",
+                    operation="restart",
+                    tail=tail,
+                )
+            elif operation_raw == "stop":
+                res = plugin_ssh_deployer.manage_remote_instance(
+                    client,
+                    installation_id=remote_inst_id,
+                    runtime_mode="uv_venv"
+                    if runtime_mode == "uv_venv"
+                    else "container",
+                    operation="stop",
+                    tail=tail,
+                )
+            elif operation_raw == "uninstall":
+                res = plugin_ssh_deployer.manage_remote_instance(
+                    client,
+                    installation_id=remote_inst_id,
+                    runtime_mode="uv_venv"
+                    if runtime_mode == "uv_venv"
+                    else "container",
+                    operation="uninstall",
+                    tail=tail,
+                )
+            else:
+                raise DeployerRunnerError(f"不支持的远程管理动作：{operation_raw}")
+        finally:
+            client.close()
+
+        if operation_raw == "logs":
+            sanitized = [
+                _redact_container_log_line(str(ln), secret_tokens)
+                for ln in (res.get("lines") or [])
+            ]
+            for line in sanitized:
+                reporter.log(line, stream="stdout", phase="validating")
+            res["lines"] = sanitized
+        elif operation_raw == "uninstall":
+            mapping_file = self.state_root / "ssh-targets" / f"{remote_inst_id}.json"
+            mapping_file.unlink(missing_ok=True)
+        return {
+            "installation_id": remote_inst_id,
+            "ssh_host": ssh_host,
+            "runtime_mode": runtime_mode,
+            "ssh_disconnected": True,
+            **res,
+        }
+
     def _onboard_trainer_container(
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
@@ -3273,6 +3655,10 @@ class PluginDeployerRunner:
                 result = self._deploy_inference_container(job, reporter)
             elif action == "deploy_inference_uv":
                 result = self._deploy_inference_uv(job, reporter)
+            elif action == "deploy_inference_ssh":
+                result = self._deploy_inference_ssh(job, reporter)
+            elif action == "manage_inference_ssh":
+                result = self._manage_inference_ssh(job, reporter)
             elif action == "start_inference_container":
                 result = self._start_inference_container(job, reporter)
             elif action == "stop_inference_container":
@@ -3314,7 +3700,10 @@ class PluginDeployerRunner:
             return job
         except Exception as exc:
             rolled_back = isinstance(exc, DeployerRunnerError) and exc.rolled_back
-            if action in {"build_plugin_image", "logs_inference_container"}:
+            if action in {"build_plugin_image", "logs_inference_container"} or (
+                action == "manage_inference_ssh"
+                and job.get("payload", {}).get("operation") == "logs"
+            ):
                 uncertain = False
             elif rolled_back:
                 uncertain = False

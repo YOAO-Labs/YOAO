@@ -496,7 +496,7 @@ async def connect_inference_service(
     payload: InferenceConnectRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> InferenceConnectResponse:
     """统一地址直连接入：有完整插件凭据走直连插件，无控制凭据走外部推理后端并自动就绪。"""
     effective_profile = get_effective_inference_security_profile()

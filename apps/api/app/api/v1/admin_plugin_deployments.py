@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 import uuid
 
@@ -224,6 +225,72 @@ class ManageInferenceContainerPayload(BaseModel):
     tail: StrictInt | None = Field(default=None, ge=1, le=500)
 
 
+class DeployInferenceSshPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    catalog_id: StrictStr | None = Field(default=None, max_length=128)
+    name: StrictStr = Field(min_length=1, max_length=255)
+    ssh_host: StrictStr = Field(min_length=1, max_length=254)
+    ssh_port: StrictInt = Field(default=22, ge=1, le=65535)
+    ssh_username: StrictStr = Field(min_length=1, max_length=64)
+    expected_host_key_fingerprint: StrictStr = Field(min_length=10, max_length=128)
+    auth_method: Literal["password", "private_key"]
+    ssh_password: StrictStr | None = Field(default=None, max_length=512)
+    ssh_private_key: StrictStr | None = Field(default=None, max_length=16384)
+    ssh_passphrase: StrictStr | None = Field(default=None, max_length=512)
+    runtime_mode: Literal["container", "uv_venv"] = "container"
+    image: StrictStr | None = Field(default=None, max_length=512)
+    package_path: StrictStr | None = Field(default=None, max_length=512)
+    host_port: StrictInt = Field(ge=1, le=65535)
+    container_port: StrictInt = Field(default=8000, ge=1, le=65535)
+    gpu_uuid: StrictStr | None = Field(default=None, max_length=128)
+    source_tier: Literal["official", "third_party"] = "official"
+
+
+class ManageInferenceSshPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    installation_id: StrictStr = Field(min_length=1, max_length=128)
+    ssh_host: StrictStr = Field(min_length=1, max_length=254)
+    ssh_port: StrictInt = Field(default=22, ge=1, le=65535)
+    ssh_username: StrictStr = Field(min_length=1, max_length=64)
+    expected_host_key_fingerprint: StrictStr = Field(min_length=10, max_length=128)
+    auth_method: Literal["password", "private_key"]
+    ssh_password: StrictStr | None = Field(default=None, max_length=512)
+    ssh_private_key: StrictStr | None = Field(default=None, max_length=16384)
+    ssh_passphrase: StrictStr | None = Field(default=None, max_length=512)
+    runtime_mode: Literal["container", "uv_venv"] = "container"
+    operation: Literal["logs", "restart", "stop", "uninstall"]
+    tail: StrictInt = Field(default=120, ge=1, le=500)
+
+
+class SshFingerprintProbeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: StrictStr = Field(min_length=1, max_length=254)
+    port: StrictInt = Field(default=22, ge=1, le=65535)
+
+
+class SshFingerprintProbeOut(BaseModel):
+    host: str
+    port: int
+    key_type: str
+    fingerprint: str
+
+
+class RunnerEphemeralConsumeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deployment: StrictStr = Field(min_length=1, max_length=64)
+
+
+class RunnerEphemeralConsumeOut(BaseModel):
+    auth_method: Literal["password", "private_key"]
+    password: str | None = None
+    private_key: str | None = None
+    passphrase: str | None = None
+
+
 class OnboardTrainerContainerPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -283,6 +350,8 @@ class PluginDeployJobSubmission(BaseModel):
     expected_runner_id: StrictStr = Field(min_length=1, max_length=128)
     deploy_inference: DeployInferenceContainerPayload | None = None
     deploy_uv: DeployInferenceUvPayload | None = None
+    deploy_ssh: DeployInferenceSshPayload | None = None
+    manage_ssh: ManageInferenceSshPayload | None = None
     manage_inference: ManageInferenceContainerPayload | None = None
     onboard_trainer: OnboardTrainerContainerPayload | None = None
     build_image: BuildPluginImagePayload | None = None
@@ -294,6 +363,8 @@ class PluginDeployJobSubmission(BaseModel):
         populated = {
             "deploy_inference": self.deploy_inference is not None,
             "deploy_uv": self.deploy_uv is not None,
+            "deploy_ssh": self.deploy_ssh is not None,
+            "manage_ssh": self.manage_ssh is not None,
             "manage_inference": self.manage_inference is not None,
             "onboard_trainer": self.onboard_trainer is not None,
             "build_image": self.build_image is not None,
@@ -303,6 +374,8 @@ class PluginDeployJobSubmission(BaseModel):
         expected_field_map = {
             "deploy_inference_container": "deploy_inference",
             "deploy_inference_uv": "deploy_uv",
+            "deploy_inference_ssh": "deploy_ssh",
+            "manage_inference_ssh": "manage_ssh",
             "start_inference_container": "manage_inference",
             "stop_inference_container": "manage_inference",
             "retire_inference_container": "manage_inference",
@@ -328,6 +401,12 @@ class PluginDeployJobSubmission(BaseModel):
         if self.action == "deploy_inference_uv":
             assert self.deploy_uv is not None
             return self.deploy_uv.model_dump(mode="json")
+        if self.action == "deploy_inference_ssh":
+            assert self.deploy_ssh is not None
+            return self.deploy_ssh.model_dump(mode="json")
+        if self.action == "manage_inference_ssh":
+            assert self.manage_ssh is not None
+            return self.manage_ssh.model_dump(mode="json")
         if self.action == "onboard_trainer_container":
             assert self.onboard_trainer is not None
             return self.onboard_trainer.model_dump(mode="json")
@@ -964,6 +1043,81 @@ async def report_plugin_deploy_job_progress(
     return PluginDeployJobOut.model_validate(updated)
 
 
+@router.post("/ssh/fingerprint", response_model=SshFingerprintProbeOut)
+async def probe_remote_ssh_fingerprint(
+    data: SshFingerprintProbeIn,
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> SshFingerprintProbeOut:
+    from yoao_inference.host_guard import (
+        InferenceHostDenied,
+        resolve_pinned_inference_ips,
+    )
+    from app.services.ssh_ephemeral_credentials import probe_ssh_host_fingerprint
+
+    try:
+        resolve_pinned_inference_ips(
+            data.host,
+            enforce_private_and_loopback=False,
+        )
+    except InferenceHostDenied as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "ssh_target_host_denied",
+                "message": str(exc),
+            },
+        ) from None
+    try:
+        probed = await asyncio.to_thread(
+            probe_ssh_host_fingerprint, data.host, data.port
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "ssh_fingerprint_probe_invalid",
+                "message": str(exc),
+            },
+        ) from None
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "error_code": "ssh_fingerprint_probe_failed",
+                "message": f"无法连接远程 SSH 服务获取主机指纹：{exc}",
+            },
+        ) from None
+    return SshFingerprintProbeOut.model_validate(probed)
+
+
+@router.post(
+    "/runners/ephemeral-credentials/{credential_id}/consume",
+    response_model=RunnerEphemeralConsumeOut,
+)
+async def consume_ephemeral_ssh_credential(
+    credential_id: uuid.UUID,
+    data: RunnerEphemeralConsumeIn,
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> RunnerEphemeralConsumeOut:
+    from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+    cred = ssh_ephemeral_vault.consume(str(credential_id), deployment=data.deployment)
+    if cred is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error_code": "ephemeral_ssh_credential_not_found",
+                "message": "一次性 SSH 凭据已过期、已被消费或部署节点不匹配，请重新发起认证。",
+            },
+        )
+    return RunnerEphemeralConsumeOut(
+        auth_method="password" if cred.auth_method == "password" else "private_key",
+        password=cred.password,
+        private_key=cred.private_key,
+        passphrase=cred.passphrase,
+    )
+
+
 @router.post("/jobs", status_code=202, response_model=PluginDeployJobOut)
 async def submit_plugin_deploy_job(
     data: PluginDeployJobSubmission,
@@ -973,6 +1127,45 @@ async def submit_plugin_deploy_job(
 ) -> PluginDeployJobOut:
     store = get_plugin_deploy_store()
     payload = data.extract_payload()
+    ephemeral_ssh_cred_id: str | None = None
+    if data.action in {"deploy_inference_ssh", "manage_inference_ssh"}:
+        from app.services.ssh_ephemeral_credentials import (
+            EphemeralSshCredential,
+            ssh_ephemeral_vault,
+        )
+
+        auth_method = str(payload.get("auth_method") or "")
+        raw_password = payload.pop("ssh_password", None)
+        raw_private_key = payload.pop("ssh_private_key", None)
+        raw_passphrase = payload.pop("ssh_passphrase", None)
+        if auth_method == "password":
+            if not isinstance(raw_password, str) or not raw_password:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "error_code": "plugin_deploy_validation_failed",
+                        "message": "SSH 密码认证必须提供临时密码。",
+                    },
+                )
+        elif auth_method == "private_key":
+            if not isinstance(raw_private_key, str) or not raw_private_key.strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "error_code": "plugin_deploy_validation_failed",
+                        "message": "SSH 密钥认证必须提供私钥内容。",
+                    },
+                )
+        ephemeral_ssh_cred_id = ssh_ephemeral_vault.put(
+            EphemeralSshCredential(
+                auth_method=auth_method,
+                password=raw_password if auth_method == "password" else None,
+                private_key=raw_private_key if auth_method == "private_key" else None,
+                passphrase=raw_passphrase if auth_method == "private_key" else None,
+            ),
+            deployment=data.expected_deployment,
+        )
+        payload["ephemeral_credential_id"] = ephemeral_ssh_cred_id
     if data.action in {"deploy_inference_container", "deploy_inference_uv"}:
         from app.services.plugin_egress_settings import (
             get_effective_inference_security_profile,
@@ -1003,6 +1196,10 @@ async def submit_plugin_deploy_job(
             expected_runner_id=data.expected_runner_id,
         )
     except DeployerTargetChanged:
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=409,
             detail={
@@ -1011,6 +1208,10 @@ async def submit_plugin_deploy_job(
             },
         ) from None
     except DeployerValidationError as exc:
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=422,
             detail={
@@ -1019,6 +1220,10 @@ async def submit_plugin_deploy_job(
             },
         ) from None
     except DeployerConflict as exc:
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=409,
             detail={
@@ -1028,6 +1233,10 @@ async def submit_plugin_deploy_job(
             },
         ) from None
     except (DeployerUnavailable, OSError, ValueError):
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=503,
             detail={
@@ -1097,6 +1306,10 @@ async def submit_plugin_deploy_job(
         )
         await db.commit()
     except BaseException:
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         store.abort_reservation(job["id"])
         raise
 

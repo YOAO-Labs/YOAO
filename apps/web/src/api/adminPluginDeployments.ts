@@ -3,6 +3,8 @@ import { apiClient } from "./client";
 export type PluginDeployAction =
   | "deploy_inference_container"
   | "deploy_inference_uv"
+  | "deploy_inference_ssh"
+  | "manage_inference_ssh"
   | "start_inference_container"
   | "stop_inference_container"
   | "retire_inference_container"
@@ -158,6 +160,53 @@ export interface DeployInferenceUvPayload {
   source_tier?: "official" | "third_party";
 }
 
+export interface DeployInferenceSshPayload {
+  catalog_id?: string | null;
+  name: string;
+  ssh_host: string;
+  ssh_port?: number;
+  ssh_username: string;
+  expected_host_key_fingerprint: string;
+  auth_method: "password" | "private_key";
+  ssh_password?: string | null;
+  ssh_private_key?: string | null;
+  ssh_passphrase?: string | null;
+  runtime_mode?: "container" | "uv_venv";
+  image?: string | null;
+  package_path?: string | null;
+  host_port: number;
+  container_port?: number;
+  gpu_uuid?: string | null;
+  source_tier?: "official" | "third_party";
+}
+
+export interface ManageInferenceSshPayload {
+  installation_id: string;
+  ssh_host: string;
+  ssh_port?: number;
+  ssh_username: string;
+  expected_host_key_fingerprint: string;
+  auth_method: "password" | "private_key";
+  ssh_password?: string | null;
+  ssh_private_key?: string | null;
+  ssh_passphrase?: string | null;
+  runtime_mode?: "container" | "uv_venv";
+  operation: "logs" | "restart" | "stop" | "uninstall";
+  tail?: number;
+}
+
+export interface SshFingerprintProbeIn {
+  host: string;
+  port?: number;
+}
+
+export interface SshFingerprintProbeOut {
+  host: string;
+  port: number;
+  key_type: string;
+  fingerprint: string;
+}
+
 export interface ManageInferenceContainerPayload {
   installation_id: string;
   expected_revision: number;
@@ -213,6 +262,8 @@ export interface PluginDeployJobSubmission {
   expected_runner_id: string;
   deploy_inference?: DeployInferenceContainerPayload;
   deploy_uv?: DeployInferenceUvPayload;
+  deploy_ssh?: DeployInferenceSshPayload;
+  manage_ssh?: ManageInferenceSshPayload;
   manage_inference?: ManageInferenceContainerPayload;
   onboard_trainer?: OnboardTrainerContainerPayload;
   build_image?: BuildPluginImagePayload;
@@ -400,6 +451,8 @@ export const adminPluginDeploymentsApi = {
     apiClient.silentPost<ManualInstallPlanOut>("/admin/plugin-deployments/manual-plan", body),
   downloadOfflineBundle: (body: ManualInstallPlanIn) =>
     apiClient.postBlob("/admin/plugin-deployments/offline-bundle", body),
+  probeSshFingerprint: (body: SshFingerprintProbeIn) =>
+    apiClient.silentPost<SshFingerprintProbeOut>("/admin/plugin-deployments/ssh/fingerprint", body),
   checkNode: (deployment: string) =>
     apiClient.silentPost<NodeReadinessCheckOut>(
       `/admin/plugin-deployments/nodes/${encodeURIComponent(deployment)}/check`,
