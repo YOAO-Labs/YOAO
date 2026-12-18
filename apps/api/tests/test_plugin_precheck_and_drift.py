@@ -139,6 +139,20 @@ async def test_precheck_uses_real_challenge_echo_and_allows_subset_approval() ->
     actor_id = uuid4()
     url = f"http://127.0.0.1:{port}"
     try:
+        from yoao_inference.host_guard import InferenceHostDenied
+
+        with pytest.raises(InferenceHostDenied):
+            await precheck_direct_plugin_endpoint(
+                normalized_url=url,
+                auth_token=token_secret,
+                private_host_allowlist=[],
+                loopback_host_allowlist=[],
+                actor_id=actor_id,
+                project_id=None,
+                policy_revision="pol-v1",
+            )
+        assert observed_challenges == []
+
         precheck = await precheck_direct_plugin_endpoint(
             normalized_url=url,
             auth_token=token_secret,

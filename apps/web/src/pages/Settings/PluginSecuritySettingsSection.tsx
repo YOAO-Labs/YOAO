@@ -412,7 +412,7 @@ export function PluginSecuritySettingsSection({
                     }
                     dot
                   >
-                    安全档位{" "}
+                    部署档位标识{" "}
                     {data.readiness.plugin_security_profile === "lan"
                       ? "局域网 (lan)"
                       : "严格 (strict)"}

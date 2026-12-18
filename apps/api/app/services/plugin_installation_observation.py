@@ -1028,6 +1028,7 @@ async def precheck_direct_plugin_endpoint(
 ) -> dict[str, Any]:
     from types import SimpleNamespace
     from yoao_inference.backend_transport import BackendTransport
+    from yoao_inference.host_guard import InferenceAllowlistInvalid, InferenceHostDenied
     from yoao_inference.plugin_credential_crypto import plugin_token_sha256
     from app.services.plugin_precheck_token import issue_precheck_observation_token
 
@@ -1036,7 +1037,12 @@ async def precheck_direct_plugin_endpoint(
         url=normalized_url,
         auth_method="token",
         auth_token=auth_token,
-        extra_params={},
+        extra_params={
+            "plugin": {
+                "execution_mode": "direct",
+                "manifest": {"execution_mode": "direct"},
+            }
+        },
         gpu_resource_id=None,
         health_meta=None,
     )
@@ -1056,6 +1062,8 @@ async def precheck_direct_plugin_endpoint(
     healthy, health = await transport.health_meta(gpu_health_challenge=challenge)
     try:
         setup = await transport.setup()
+    except (InferenceHostDenied, InferenceAllowlistInvalid):
+        raise
     except Exception:
         raise PluginObservationRejected("authenticated setup unavailable") from None
 
