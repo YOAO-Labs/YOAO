@@ -91,11 +91,27 @@ def _match_serving_entry(
     return None
 
 
+def is_trial_training_config(config: Any) -> bool:
+    if not isinstance(config, Mapping):
+        return False
+    return bool(
+        config.get("trial_mode") is True
+        or config.get("publish_allowed") is False
+        or config.get("run_purpose") == "trainer_trial"
+    )
+
+
 def registration_eligibility(config):
     if not isinstance(config, Mapping):
         return {
             "qualified": False,
             "reason": "训练配置缺失，无法判断模型回流资格",
+            "qualification": None,
+        }
+    if is_trial_training_config(config):
+        return {
+            "qualified": False,
+            "reason": "试训作业仅用于训练器资格核验，禁止注册或发布到正式模型列表",
             "qualification": None,
         }
     try:
@@ -254,6 +270,11 @@ async def register(db, project, user, body):
             return existing
         raise HTTPException(
             status_code=409, detail="该执行已回流到项目模型，请使用已添加的模型"
+        )
+    if is_trial_training_config(run.config):
+        raise HTTPException(
+            status_code=422,
+            detail="试训作业仅用于训练器资格核验，禁止注册或发布到正式模型列表",
         )
     if attempt.status != "succeeded":
         raise HTTPException(status_code=409, detail="只能注册成功训练的权重")
@@ -1123,6 +1144,11 @@ async def publish(db, project, user, body):
     version = deployment = None
     if body.model_version_id:
         version = await load_version(db, project.id, body.model_version_id)
+        if is_trial_training_config(version.provenance):
+            raise HTTPException(
+                status_code=422,
+                detail="试训作业仅用于训练器资格核验，禁止发布到正式模型列表",
+            )
         if model_task(version) != body.task:
             raise HTTPException(status_code=422, detail="模型与发布任务不一致")
         validate_bindings(

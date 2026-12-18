@@ -962,3 +962,43 @@ async def test_frozen_model_revalidates_current_project_bindings(
         await port.validate(request)
     assert failure.value.status_code == 422
     assert failure.value.code == "model_reference_invalid"
+
+
+async def test_trial_mode_training_runs_never_qualify_or_register_in_trained_models(
+    db_session, super_admin, httpx_client, controlled_artifacts
+):
+    owner, token = super_admin
+    project, run, attempt = await seed_source(db_session, owner)
+    for trial_flag in (
+        {"trial_mode": True},
+        {"publish_allowed": False},
+        {"run_purpose": "trainer_trial"},
+    ):
+        trial_cfg = {**run.config, **trial_flag}
+        elig = service.registration_eligibility(trial_cfg)
+        assert elig["qualified"] is False
+        assert "禁止" in (elig["reason"] or "")
+
+    run.config = {**run.config, "trial_mode": True, "publish_allowed": False}
+    await db_session.flush()
+
+    resp = await httpx_client.post(
+        f"/api/v1/projects/{project.id}/trained-models",
+        headers=headers(token),
+        json={
+            "request_id": str(uuid.uuid4()),
+            "name": "Forbidden trial model",
+            "run_id": str(run.id),
+            "attempt_id": str(attempt.id),
+            "bindings": ["person", "car"],
+        },
+    )
+    assert resp.status_code == 422
+    assert "试训" in resp.text
+
+    listed = await httpx_client.get(
+        f"/api/v1/projects/{project.id}/trained-models",
+        headers=headers(token),
+    )
+    assert listed.status_code == 200
+    assert listed.json()["items"] == []

@@ -1,18 +1,10 @@
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   adminInferencePluginsApi,
   type PluginAssetApprovalState,
 } from "@/api/adminInferencePlugins";
+import { adminTrainerPluginsApi, type TrainerTrialJobOut } from "@/api/adminTrainerPlugins";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
@@ -22,16 +14,11 @@ import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
-import { cn } from "@/lib/utils";
 
 import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
-import {
-  canonicalJsonSha256,
-  inspectTrainerQualificationReport,
-  parseStrictJsonObject,
-} from "./pluginCanonicalHash";
+import { canonicalJsonSha256, inspectTrainerQualificationReport } from "./pluginCanonicalHash";
 import {
   formatSourceTierBadgeLabel,
   type BackendExtensionPoint,
@@ -106,7 +93,7 @@ export interface GovernanceInstanceDetailModalProps {
   entry: InstalledPluginEntry | null;
   open: boolean;
   onClose: () => void;
-  onQualifyTrainer: (
+  onQualifyTrainer?: (
     pluginId: string,
     payload: { sha256: string; report: Record<string, unknown> },
   ) => Promise<void> | void;
@@ -130,7 +117,6 @@ export function GovernanceInstanceDetailModal({
   entry,
   open,
   onClose,
-  onQualifyTrainer,
   onApproveInferenceAssets,
   onUpdateChannel,
   onEnableEntry,
@@ -140,12 +126,16 @@ export function GovernanceInstanceDetailModal({
   probeMessage,
 }: GovernanceInstanceDetailModalProps): ReactNode {
   const idPrefix = useId();
-  const reportFileRef = useRef<HTMLInputElement | null>(null);
 
-  const [reportText, setReportText] = useState("");
-  const [computedSha, setComputedSha] = useState<string | null>(null);
+  const [trainerTrial, setTrainerTrial] = useState<TrainerTrialJobOut | null>(null);
   const [qualifyError, setQualifyError] = useState<string | null>(null);
   const [qualifying, setQualifying] = useState(false);
+  const [cancellingTrial, setCancellingTrial] = useState(false);
+  const [fetchedTrainerReport, setFetchedTrainerReport] = useState<
+    Record<string, unknown> | null | undefined
+  >(undefined);
+  const [expectedEntrypointDigest, setExpectedEntrypointDigest] = useState<string | null>(null);
+  const [computedReportSha256, setComputedReportSha256] = useState<string | null>(null);
 
   const [channelRate, setChannelRate] = useState("60");
   const [channelEndpoint, setChannelEndpoint] = useState("");
@@ -179,9 +169,11 @@ export function GovernanceInstanceDetailModal({
 
   useEffect(() => {
     if (!entry || !open) return;
-    setReportText("");
-    setComputedSha(null);
+    setTrainerTrial(null);
     setQualifyError(null);
+    setQualifying(false);
+    setCancellingTrial(false);
+    setFetchedTrainerReport(undefined);
     setChannelUpdateError(null);
     setChannelNewToken("");
     if (entry.extensionPoint === "notification_channel") {
@@ -195,37 +187,110 @@ export function GovernanceInstanceDetailModal({
     }
   }, [entry, open]);
 
-  const parsedTrainerReport = useMemo(() => {
-    if (!entry || entry.extensionPoint !== "trainer" || !reportText.trim()) return null;
-    const parsed = parseStrictJsonObject(reportText, "资格核验报告");
-    if (!parsed.ok) return { ok: false as const, error: parsed.error };
-    const check = inspectTrainerQualificationReport(parsed.value, {
-      pluginId: entry.primaryId,
-      version: entry.version,
-      executionMode: entry.raw.execution_mode,
-      capabilitiesDigest: entry.raw.capabilities_digest,
-      artifact: entry.artifact,
-    });
-    return { ok: true as const, value: parsed.value, check };
-  }, [entry, reportText]);
-
   useEffect(() => {
-    if (!parsedTrainerReport || !parsedTrainerReport.ok) {
-      setComputedSha(null);
+    if (!open || !trainerTrial) return;
+    if (
+      trainerTrial.status === "succeeded" ||
+      trainerTrial.status === "failed" ||
+      trainerTrial.status === "cancelled"
+    ) {
       return;
     }
     let cancelled = false;
-    void canonicalJsonSha256(parsedTrainerReport.value)
-      .then((digest) => {
-        if (!cancelled) setComputedSha(digest);
+    const timer = window.setInterval(() => {
+      void adminTrainerPluginsApi
+        .getTrial(trainerTrial.id)
+        .then((latest) => {
+          if (!cancelled) setTrainerTrial(latest);
+        })
+        .catch(() => undefined);
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, trainerTrial]);
+
+  const inlineTrainerReport =
+    entry?.extensionPoint === "trainer"
+      ? (
+          entry.raw as unknown as {
+            qualification_report?: Record<string, unknown> | null;
+          }
+        ).qualification_report
+      : undefined;
+
+  useEffect(() => {
+    if (
+      !open ||
+      !entry ||
+      entry.extensionPoint !== "trainer" ||
+      inlineTrainerReport !== undefined ||
+      !entry.raw.qualification_report_sha256 ||
+      typeof adminTrainerPluginsApi.get !== "function"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void adminTrainerPluginsApi
+      .get(entry.primaryId)
+      .then((detail) => {
+        if (!cancelled) {
+          setFetchedTrainerReport(detail.qualification_report ?? null);
+        }
       })
       .catch(() => {
-        if (!cancelled) setComputedSha(null);
+        if (!cancelled) {
+          setFetchedTrainerReport(null);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [parsedTrainerReport]);
+  }, [open, entry, inlineTrainerReport]);
+
+  const effectiveTrainerReport =
+    inlineTrainerReport !== undefined ? inlineTrainerReport : fetchedTrainerReport;
+
+  const trainerEntrypointKey =
+    entry?.extensionPoint === "trainer" ? JSON.stringify(entry.raw.entrypoint) : null;
+
+  useEffect(() => {
+    if (!open || !entry || entry.extensionPoint !== "trainer") {
+      setExpectedEntrypointDigest(null);
+      return;
+    }
+    let cancelled = false;
+    setExpectedEntrypointDigest(null);
+    void canonicalJsonSha256({ entrypoint: [...entry.raw.entrypoint] }).then((digest) => {
+      if (!cancelled) setExpectedEntrypointDigest(digest);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, entry, trainerEntrypointKey]);
+
+  useEffect(() => {
+    if (
+      !open ||
+      !entry ||
+      entry.extensionPoint !== "trainer" ||
+      !effectiveTrainerReport ||
+      typeof effectiveTrainerReport !== "object" ||
+      Array.isArray(effectiveTrainerReport)
+    ) {
+      setComputedReportSha256(null);
+      return;
+    }
+    let cancelled = false;
+    setComputedReportSha256(null);
+    void canonicalJsonSha256(effectiveTrainerReport).then((digest) => {
+      if (!cancelled) setComputedReportSha256(digest);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, entry, effectiveTrainerReport]);
 
   const inferenceAssetSha =
     entry?.extensionPoint === "inference"
@@ -284,50 +349,158 @@ export function GovernanceInstanceDetailModal({
   const supportsProbe =
     entry.extensionPoint !== "trainer" && entry.runtimeKind !== "builtin" && !isRetired;
 
+  const storedTrainerEvidence = useMemo(() => {
+    if (entry.extensionPoint !== "trainer") {
+      return { valid: true, verifying: false, issues: [] as string[] };
+    }
+    const expectedSha = entry.raw.qualification_report_sha256;
+    if (!expectedSha) {
+      return {
+        valid: false,
+        verifying: false,
+        issues:
+          entry.rawStatus === "qualified" || entry.rawStatus === "disabled"
+            ? ["当前记录缺少执行器试训证据摘要（qualification_report_sha256）。"]
+            : [],
+      };
+    }
+    if (effectiveTrainerReport === undefined && typeof adminTrainerPluginsApi.get === "function") {
+      return { valid: false, verifying: true, issues: [] as string[] };
+    }
+    if (
+      !effectiveTrainerReport ||
+      typeof effectiveTrainerReport !== "object" ||
+      Array.isArray(effectiveTrainerReport)
+    ) {
+      return {
+        valid: false,
+        verifying: false,
+        issues: ["当前记录缺少可核验的资格核验报告明细（qualification_report）。"],
+      };
+    }
+
+    const baseCheck = inspectTrainerQualificationReport(effectiveTrainerReport, {
+      pluginId: entry.raw.plugin_id,
+      version: entry.raw.version,
+      executionMode: entry.raw.execution_mode,
+      capabilitiesDigest: entry.raw.capabilities_digest,
+      artifact: entry.raw.artifact,
+    });
+    const issues = [...baseCheck.issues];
+
+    if (Array.isArray(effectiveTrainerReport.capabilities)) {
+      const reportCaps = effectiveTrainerReport.capabilities;
+      if (
+        reportCaps.length !== entry.raw.capabilities.length ||
+        reportCaps.some((cap, idx) => cap !== entry.raw.capabilities[idx])
+      ) {
+        issues.push("capabilities 与当前已登记能力列表不一致。");
+      }
+    }
+
+    const trialRun = effectiveTrainerReport.trial_run;
+    if (!trialRun || typeof trialRun !== "object" || Array.isArray(trialRun)) {
+      issues.push("报告缺少执行器真实试训证据（trial_run）。");
+    } else {
+      const tr = trialRun as Record<string, unknown>;
+      if (
+        tr.validate_config_ok !== true ||
+        tr.real_train_ok !== true ||
+        tr.exit_code !== 0 ||
+        tr.trial_published !== false
+      ) {
+        issues.push("trial_run 未通过标准 validate-config / train 试训或违反禁止发布约束。");
+      }
+    }
+
+    let verifying = false;
+    if (entry.raw.execution_mode === "local_process") {
+      if (expectedEntrypointDigest === null) {
+        verifying = true;
+      } else if (effectiveTrainerReport.entrypoint_digest !== expectedEntrypointDigest) {
+        issues.push("entrypoint_digest 与当前已登记执行入口不一致。");
+      }
+    }
+
+    if (computedReportSha256 === null) {
+      verifying = true;
+    } else if (computedReportSha256 !== expectedSha) {
+      issues.push("qualification_report_sha256 与报告正文规范摘要不一致。");
+    }
+
+    return {
+      valid: !verifying && issues.length === 0,
+      verifying,
+      issues,
+    };
+  }, [entry, effectiveTrainerReport, expectedEntrypointDigest, computedReportSha256]);
+
+  const matchingSucceededTrial = useMemo(() => {
+    if (
+      entry.extensionPoint !== "trainer" ||
+      trainerTrial?.status !== "succeeded" ||
+      !trainerTrial.qualification_report_sha256
+    ) {
+      return false;
+    }
+    if (
+      trainerTrial.plugin_id !== entry.raw.plugin_id ||
+      trainerTrial.execution_mode !== entry.raw.execution_mode
+    ) {
+      return false;
+    }
+    if (entry.raw.execution_mode === "container" && trainerTrial.artifact !== entry.raw.artifact) {
+      return false;
+    }
+    if (trainerTrial.result_plugin) {
+      const rp = trainerTrial.result_plugin;
+      if (
+        rp.plugin_id !== entry.raw.plugin_id ||
+        rp.version !== entry.raw.version ||
+        rp.execution_mode !== entry.raw.execution_mode ||
+        rp.capabilities_digest !== entry.raw.capabilities_digest ||
+        (entry.raw.execution_mode === "container" && rp.artifact !== entry.raw.artifact)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }, [entry, trainerTrial]);
+
+  const hasVerifiedTrainerEvidence = matchingSucceededTrial || storedTrainerEvidence.valid;
+
   const canEnableInWeb =
     !isRetired &&
     !isActive &&
     !isInferenceContainer &&
-    (entry.extensionPoint !== "trainer" ||
-      entry.rawStatus === "qualified" ||
-      entry.rawStatus === "disabled");
+    (entry.extensionPoint !== "trainer" || hasVerifiedTrainerEvidence);
 
-  const handleReportFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    try {
-      const text = await file.text();
-      setReportText(text);
-      setQualifyError(null);
-    } catch {
-      setQualifyError("无法读取所选报告 JSON 文件。");
-    }
-  };
-
-  const handleTrainerQualifySubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!parsedTrainerReport || !parsedTrainerReport.ok) {
-      setQualifyError(parsedTrainerReport?.error ?? "请先粘贴或上传合法的冒烟核验报告 JSON。");
-      return;
-    }
-    if (!parsedTrainerReport.check.valid) {
-      setQualifyError(parsedTrainerReport.check.issues[0]);
-      return;
-    }
+  const handleStartTrainerTrial = async () => {
+    if (entry.extensionPoint !== "trainer") return;
     setQualifyError(null);
     setQualifying(true);
     try {
-      const digest = computedSha ?? (await canonicalJsonSha256(parsedTrainerReport.value));
-      await onQualifyTrainer(entry.primaryId, {
-        sha256: digest,
-        report: parsedTrainerReport.value,
+      const job = await adminTrainerPluginsApi.retryPluginTrial(entry.primaryId, {
+        auto_enable: false,
       });
-      setReportText("");
+      setTrainerTrial(job);
     } catch (err) {
-      setQualifyError(err instanceof Error ? err.message : "资格核验提交失败");
+      setQualifyError(err instanceof Error ? err.message : "发起执行器试训核验失败");
     } finally {
       setQualifying(false);
+    }
+  };
+
+  const handleCancelTrainerTrial = async () => {
+    if (!trainerTrial) return;
+    setCancellingTrial(true);
+    try {
+      const updated = await adminTrainerPluginsApi.cancelTrial(trainerTrial.id);
+      setTrainerTrial(updated);
+    } catch (err) {
+      setQualifyError(err instanceof Error ? err.message : "取消试训任务失败");
+    } finally {
+      setCancellingTrial(false);
     }
   };
 
@@ -622,17 +795,17 @@ export function GovernanceInstanceDetailModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="m-0 text-sm font-semibold text-foreground">
-                    训练器三步资格门禁（发现不等于资格）
+                    训练器三步资格门禁（执行器标准试训）
                   </h3>
                   <p className="m-0 mt-0.5 text-xs text-muted-foreground">
-                    上传或粘贴断网沙箱冒烟核验报告 JSON，前端自动按规范 JSON 计算 SHA-256
-                    并向后端提交校验。
+                    由在线训练执行器按 <span className="font-mono">yoao-trainer/v1</span>{" "}
+                    标准协议运行小型固定样本试训，无需手工填写或粘贴资格报告；试训产物禁止发布。
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs">
                   <Badge variant="success">1. 清单已登记</Badge>
-                  <Badge variant={entry.raw.qualification_report_sha256 ? "success" : "warning"}>
-                    2. 资格核验
+                  <Badge variant={hasVerifiedTrainerEvidence ? "success" : "warning"}>
+                    2. 试训核验
                   </Badge>
                   <Badge variant={entry.rawStatus === "enabled" ? "success" : "outline"}>
                     3. 生产启用
@@ -640,124 +813,125 @@ export function GovernanceInstanceDetailModal({
                 </div>
               </div>
 
-              {entry.raw.qualification_report_sha256 ? (
+              {(entry.raw.qualification_report_sha256 ??
+                trainerTrial?.qualification_report_sha256) && (
                 <dl className="m-0 grid grid-cols-1 gap-2">
                   <DetailField
-                    label="已核验隔离冒烟报告 SHA-256"
+                    label="已核验执行器试训证据 SHA-256"
                     value={
                       <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
                         <span className="break-all font-mono text-xs">
-                          {entry.raw.qualification_report_sha256}
+                          {trainerTrial?.qualification_report_sha256 ??
+                            entry.raw.qualification_report_sha256}
                         </span>
                         <CopyValueButton
-                          value={entry.raw.qualification_report_sha256}
+                          value={
+                            (trainerTrial?.qualification_report_sha256 ??
+                              entry.raw.qualification_report_sha256) ||
+                            ""
+                          }
                           kind="hash"
-                          label="复制冒烟报告哈希"
+                          label="复制试训证据哈希"
                         />
                       </span>
                     }
                   />
                 </dl>
-              ) : (
-                <form
-                  noValidate
-                  onSubmit={(e) => void handleTrainerQualifySubmit(e)}
-                  className="flex flex-col gap-2.5"
-                >
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <label
-                        htmlFor={`${idPrefix}-qual-report`}
-                        className="text-xs font-medium text-foreground"
+              )}
+
+              {trainerTrial && (
+                <div className="flex flex-col gap-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant={
+                          trainerTrial.status === "succeeded"
+                            ? "success"
+                            : trainerTrial.status === "failed"
+                              ? "danger"
+                              : trainerTrial.status === "cancelled"
+                                ? "warning"
+                                : "accent"
+                        }
+                        dot
                       >
-                        隔离冒烟资格核验报告 JSON (
-                        <span className="font-mono">qualification-report.json</span>)
-                      </label>
+                        {trainerTrial.status === "succeeded"
+                          ? "试训核验已通过"
+                          : trainerTrial.status === "failed"
+                            ? "试训未通过"
+                            : trainerTrial.status === "cancelled"
+                              ? "试训已取消"
+                              : `正在试训 (${trainerTrial.phase})`}
+                      </Badge>
+                      {trainerTrial.resource_id && (
+                        <span className="font-mono text-muted-foreground">
+                          {trainerTrial.resource_id}
+                        </span>
+                      )}
+                    </div>
+                    {(trainerTrial.status === "queued" || trainerTrial.status === "running") && (
                       <Button
                         type="button"
                         size="xs"
                         variant="ghost"
-                        onClick={() => reportFileRef.current?.click()}
+                        disabled={cancellingTrial || trainerTrial.cancel_requested}
+                        onClick={() => void handleCancelTrainerTrial()}
                       >
-                        <Icon name="upload" size={12} />
-                        上传报告文件
+                        {trainerTrial.cancel_requested ? "正在取消…" : "取消试训"}
                       </Button>
-                      <input
-                        ref={reportFileRef}
-                        type="file"
-                        accept="application/json,.json"
-                        className="hidden"
-                        onChange={(e) => void handleReportFileUpload(e)}
-                      />
-                    </div>
-                    <textarea
-                      id={`${idPrefix}-qual-report`}
-                      rows={5}
-                      value={reportText}
-                      placeholder={`{"passed":true,"plugin_id":"${entry.primaryId}","version":"${entry.version}","execution_mode":"${entry.raw.execution_mode}","capabilities_digest":"${entry.raw.capabilities_digest}",...}`}
-                      aria-invalid={Boolean(qualifyError)}
-                      aria-describedby={qualifyError ? `${idPrefix}-qual-err` : undefined}
-                      onChange={(e) => {
-                        setReportText(e.target.value);
-                        setQualifyError(null);
-                      }}
-                      className={cn(TEXTAREA_CLASS, "font-mono text-xs")}
-                    />
+                    )}
                   </div>
-
-                  {parsedTrainerReport && parsedTrainerReport.ok && (
-                    <div className="flex flex-col gap-1.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge
-                          variant={parsedTrainerReport.check.valid ? "success" : "warning"}
-                          dot
-                        >
-                          {parsedTrainerReport.check.valid
-                            ? "关键绑定字段与当前登记记录一致"
-                            : "报告字段存在不匹配项"}
-                        </Badge>
-                        {computedSha && (
-                          <span className="text-muted-foreground">
-                            自动计算 SHA-256：
-                            <span className="font-mono text-foreground">
-                              {computedSha.slice(0, 16)}…
-                            </span>
-                          </span>
-                        )}
-                      </div>
-                      {!parsedTrainerReport.check.valid && (
-                        <ul className="m-0 flex flex-col gap-0.5 pl-4 text-status-danger">
-                          {parsedTrainerReport.check.issues.map((issue) => (
-                            <li key={issue}>{issue}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
+                  {trainerTrial.error_message && (
+                    <p className="m-0 text-status-danger">{trainerTrial.error_message}</p>
                   )}
+                </div>
+              )}
 
-                  {qualifyError && (
-                    <p id={`${idPrefix}-qual-err`} className={FIELD_ERROR_CLASS}>
-                      {qualifyError}
-                    </p>
-                  )}
+              {!hasVerifiedTrainerEvidence &&
+                !storedTrainerEvidence.verifying &&
+                storedTrainerEvidence.issues.length > 0 && (
+                  <p className="m-0 text-xs text-status-danger" role="alert">
+                    当前试训证据未通过匹配核验，禁止直接启用：
+                    {storedTrainerEvidence.issues.join(" ")}
+                  </p>
+                )}
 
+              {qualifyError && <p className={FIELD_ERROR_CLASS}>{qualifyError}</p>}
+
+              {!isRetired &&
+                (!hasVerifiedTrainerEvidence ||
+                  entry.rawStatus === "disabled" ||
+                  trainerTrial?.status === "failed" ||
+                  trainerTrial?.status === "cancelled") &&
+                trainerTrial?.status !== "queued" &&
+                trainerTrial?.status !== "running" && (
                   <div className="flex justify-end">
                     <Button
-                      type="submit"
+                      type="button"
                       size="sm"
-                      variant="primary"
-                      disabled={qualifying || !reportText.trim()}
+                      variant={
+                        !hasVerifiedTrainerEvidence || trainerTrial?.status === "failed"
+                          ? "primary"
+                          : "default"
+                      }
+                      disabled={qualifying}
+                      onClick={() => void handleStartTrainerTrial()}
                     >
                       {qualifying ? (
                         <Spinner className="size-3.5" />
                       ) : (
                         <Icon name="clipboardCheck" size={12} />
                       )}
-                      {qualifying ? "正在核验并提交…" : "提交资格核验报告并晋升"}
+                      {qualifying
+                        ? "正在派发试训…"
+                        : trainerTrial?.status === "failed" || trainerTrial?.status === "cancelled"
+                          ? "原地重试试训"
+                          : entry.raw.qualification_report_sha256
+                            ? "重新发起试训核验"
+                            : "发起执行器试训核验"}
                     </Button>
                   </div>
-                </form>
-              )}
+                )}
             </section>
           </>
         )}

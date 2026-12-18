@@ -32,11 +32,21 @@ from training_contract.observability import (
 )
 from training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
+    TrainerCapabilitiesV1,
     TrainEventV1,
     TrainReceiptV1,
     TrainSpecV1,
     atomic_write_json,
     canonical_json_digest,
+    trainer_entrypoint_digest,
+)
+from yoao._trainer_trial import (
+    TrainerTrialError,
+    build_trial_train_spec,
+    parse_validate_config_stdout,
+    set_tree_readonly,
+    verify_trial_output_directory,
+    write_fixed_trial_fixture,
 )
 from yoao.container_runtime import ContainerRuntimePort
 
@@ -49,6 +59,7 @@ from .files import (
 from .plugin_runner import (
     JobHandle,
     LeaseRetainedError,
+    build_oneshot_trainer_container_spec,
     build_train_container_spec,
     launch_container_job,
     launch_local_process,
@@ -58,9 +69,11 @@ from .plugin_runner import (
     reconcile_orphan_containers,
     resolve_container_runtime,
     resolve_local_plugin_entrypoint,
+    resolve_local_plugin_package_dir,
     stop_process_group,
     trainer_container_labels,
     trainer_container_name,
+    validate_plugin_entrypoint,
 )
 
 _UNSET = object()
@@ -548,13 +561,32 @@ class Supervisor:
         return "attempts/" + journal["assignment"]["attempt_id"] + "/" + suffix
 
     def claim(self, journal):
-        result = self.api("claim", journal["claim"])["assignment"]
+        body = self.api("claim", journal["claim"])
+        result = body.get("assignment")
         if result:
             journal["assignment"] = result
             journal["phase"] = "preparing"
             journal["stage"] = "Claimed"
             self.save(journal)
-        return result
+            return result
+        trial = body.get("trial_assignment")
+        if trial:
+            journal["trial_assignment"] = trial
+            journal["phase"] = "preparing"
+            journal["stage"] = "Claimed"
+            self.save(journal)
+            return trial
+        return None
+
+    def trial_fence(self, journal):
+        return {
+            "executor_id": journal["claim"]["executor_id"],
+            "boot_id": journal["claim"]["boot_id"],
+            "lease_token": journal["trial_assignment"]["lease_token"],
+        }
+
+    def trial_endpoint(self, journal, suffix):
+        return "trials/" + journal["trial_assignment"]["trial_id"] + "/" + suffix
 
     def events(self, directory):
         plugin_path = directory / "output" / "events.jsonl"
@@ -1457,6 +1489,745 @@ class Supervisor:
                 code, "execution", config_digest, journal["error"], secrets=secrets
             )
 
+    def _trial_heartbeat_loop(self, journal, state_box: dict[str, Any]):
+        sent_logs = 0
+        last_success = time.monotonic()
+        with httpx.Client(
+            base_url=self.client.base_url,
+            headers=self.client.headers,
+            timeout=10,
+            trust_env=False,
+        ) as transport:
+            while not self.heartbeat_done.is_set():
+                try:
+                    all_logs = list(state_box.get("logs", ()))
+                    batch = all_logs[sent_logs : sent_logs + 50]
+                    response = transport.post(
+                        self.trial_endpoint(journal, "heartbeat"),
+                        json={
+                            **self.trial_fence(journal),
+                            "phase": state_box.get("phase", "preparing"),
+                            "logs": batch,
+                        },
+                    )
+                    if response.status_code in {403, 404}:
+                        self.stop_reason = "executor_authority_lost"
+                        self.stop_training.set()
+                        return
+                    response.raise_for_status()
+                    payload = response.json()
+                    if payload.get("stop"):
+                        self.stop_reason = payload.get("reason") or "cancel_requested"
+                        self.stop_training.set()
+                    sent_logs += len(batch)
+                    last_success = time.monotonic()
+                except Exception:
+                    if time.monotonic() - last_success > 30:
+                        self.stop_reason = "heartbeat_unavailable"
+                        self.stop_training.set()
+                self.heartbeat_done.wait(2.0)
+
+    def _run_local_oneshot_checked(
+        self,
+        *,
+        plugin_id: str,
+        allowlist: Mapping[str, Mapping[str, Any]],
+        entrypoint: list[str] | tuple[str, ...],
+        args: list[str],
+        cwd: Path | None,
+        memory_mb: int | None,
+        timeout_seconds: float,
+    ) -> str:
+        handle = launch_local_process(
+            plugin_id=plugin_id,
+            allowlist=allowlist,
+            requested_entrypoint=entrypoint,
+            args=args,
+            cwd=cwd,
+            memory_mb=memory_mb,
+            grace_seconds=(1.0, 2.0, 2.0),
+        )
+        chunks: list[str] = []
+
+        def _drain() -> None:
+            if handle.stdout is None:
+                return
+            while True:
+                raw = handle.stdout.read(65536)
+                if not raw:
+                    break
+                text_chunk = (
+                    raw.decode("utf-8", errors="replace")
+                    if isinstance(raw, (bytes, bytearray))
+                    else str(raw)
+                )
+                chunks.append(text_chunk)
+
+        reader = threading.Thread(target=_drain, daemon=True)
+        reader.start()
+        deadline = time.monotonic() + timeout_seconds
+        try:
+            while handle.poll() is None:
+                if self.stop_training.is_set() or self.shutdown.is_set():
+                    handle.stop()
+                    raise StopTraining()
+                if time.monotonic() > deadline:
+                    handle.stop()
+                    raise TrainerTrialError(
+                        f"本地训练器命令 {' '.join(args[:2])} 超时，进程树已终止"
+                    )
+                time.sleep(0.03)
+            if handle.is_alive():
+                handle.stop()
+            rc = handle.wait(timeout=5.0)
+            reader.join(timeout=2.0)
+        finally:
+            if handle.is_alive():
+                handle.stop()
+        out_text = "".join(chunks)
+        if rc in (137, -9):
+            raise RuntimeError("trial_oom:137")
+        if rc != 0:
+            raise TrainerTrialError(
+                f"命令 {args[0]} 执行失败（退出码 {rc}）：{out_text.strip()[:500]}"
+            )
+        return out_text
+
+    def execute_trial(self, journal, *, recovery=False):
+        import shutil
+
+        trial = journal["trial_assignment"]
+        trial_id = str(trial["trial_id"])
+        directory = self.state / "trials" / trial_id
+        directory.mkdir(parents=True, exist_ok=True)
+        raw_secrets = list(getattr(self, "redaction_secrets", ()))
+        if trial.get("lease_token"):
+            raw_secrets.append(str(trial["lease_token"]))
+        secrets = tuple(raw_secrets)
+
+        self.stop_training.clear()
+        self.stop_reason = None
+        self.heartbeat_done.clear()
+        state_box: dict[str, Any] = {"phase": "preparing", "logs": []}
+
+        def _append_log(msg: str) -> None:
+            cleaned = redact_text(msg, secrets)[:1000]
+            state_box["logs"].append(cleaned)
+
+        if recovery:
+            container_id = journal.get("container_id")
+            container_name = journal.get("container_name")
+            if container_id or container_name:
+                container_runtime = getattr(self, "container_runtime", None)
+                if container_runtime is None:
+                    raise LeaseRetainedError(
+                        "Container runtime unavailable during trial recovery; retaining lease"
+                    )
+                reconcile_container_by_id_or_name(
+                    container_runtime,
+                    container_id=container_id,
+                    name=container_name,
+                )
+            else:
+                previous = journal.get("process")
+                if (
+                    previous
+                    and "pid" in previous
+                    and journal["claim"]["boot_id"] == self.boot
+                    and live_group(previous["pid"])
+                ):
+                    raise LeaseRetainedError(
+                        "Previous trial process group is still alive; retaining lease"
+                    )
+            while not self.shutdown.is_set():
+                try:
+                    self.api(
+                        self.trial_endpoint(journal, "recover"),
+                        {
+                            **self.trial_fence(journal),
+                            "new_boot_id": self.boot,
+                            "exclusive_resource_lock": True,
+                            "process_exited": True,
+                        },
+                    )
+                    shutil.rmtree(directory, ignore_errors=True)
+                    self.journal_path.unlink(missing_ok=True)
+                    return
+                except RetiredAttempt:
+                    shutil.rmtree(directory, ignore_errors=True)
+                    self.journal_path.unlink(missing_ok=True)
+                    return
+                except Exception:
+                    self.shutdown.wait(5)
+            return
+
+        self.heartbeat_thread = threading.Thread(
+            target=self._trial_heartbeat_loop,
+            args=(journal, state_box),
+            daemon=True,
+        )
+        self.heartbeat_thread.start()
+
+        input_dir = directory / "input"
+        output_dir = directory / "output"
+        input_dir.mkdir(parents=True, exist_ok=True)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        finish_payload: dict[str, Any]
+        try:
+            if "trial_finish_body" not in journal:
+                execution_mode = str(trial.get("execution_mode") or "container")
+                timeout_seconds = float(trial.get("timeout_seconds") or 180.0)
+                container_runtime = getattr(self, "container_runtime", None)
+                local_allowlist = getattr(self, "local_plugins", None)
+                if local_allowlist is None:
+                    local_allowlist = load_local_plugins_allowlist()
+
+                manifest: dict[str, Any] | None = (
+                    dict(trial["manifest"])
+                    if isinstance(trial.get("manifest"), Mapping)
+                    else None
+                )
+                image = (
+                    str(trial["image"]).strip()
+                    if isinstance(trial.get("image"), str) and trial["image"].strip()
+                    else None
+                )
+                image_id: str | None = None
+                package_dir: Path | None = None
+                plugin_id = (
+                    str(trial["plugin_id"]).strip()
+                    if isinstance(trial.get("plugin_id"), str)
+                    and trial["plugin_id"].strip()
+                    else None
+                )
+
+                state_box["phase"] = "describing"
+                try:
+                    if execution_mode == "container":
+                        if container_runtime is None:
+                            raise InputMismatchError(
+                                "当前训练节点未启用容器运行时，无法执行容器试训"
+                            )
+                        if not image:
+                            raise InputMismatchError("容器试训缺少摘要锁定镜像地址")
+                        _append_log(f"正在核验训练器镜像摘要：{image}")
+                        try:
+                            image_info = container_runtime.inspect_image(image)
+                        except Exception:
+                            pull_fn = getattr(container_runtime, "pull_image", None)
+                            if callable(pull_fn):
+                                pull_fn(image)
+                            elif hasattr(container_runtime, "executable"):
+                                subprocess.run(
+                                    [container_runtime.executable, "pull", image],
+                                    check=True,
+                                    capture_output=True,
+                                    text=True,
+                                    timeout=300,
+                                )
+                            image_info = container_runtime.inspect_image(image)
+                        image_id = image_info.image_id
+                        if manifest is None:
+                            raw_label = image_info.labels.get(
+                                "io.yoao.plugin.manifest"
+                            ) or image_info.labels.get("org.yoao.plugin.manifest")
+                            if not raw_label:
+                                raise InputMismatchError(
+                                    "训练器镜像缺少 OCI 标签 io.yoao.plugin.manifest"
+                                )
+                            manifest = json.loads(raw_label)
+                        if not isinstance(manifest, dict):
+                            raise InputMismatchError("训练器清单必须为 JSON 对象")
+                        manifest = dict(manifest)
+                        manifest.pop("artifact", None)
+                        entrypoint = list(
+                            validate_plugin_entrypoint(manifest.get("entrypoint") or ())
+                        )
+                        plugin_id = str(manifest.get("plugin_id") or plugin_id or "")
+                        resource_cfg = (
+                            dict(manifest["resource"])
+                            if isinstance(manifest.get("resource"), Mapping)
+                            else {"memory_mb": 1024, "cpus": 1.0, "pids_limit": 128}
+                        )
+                        if isinstance(trial.get("capabilities_snapshot"), Mapping):
+                            capabilities = TrainerCapabilitiesV1.model_validate(
+                                trial["capabilities_snapshot"]
+                            )
+                        else:
+                            describe_spec = build_oneshot_trainer_container_spec(
+                                image=image,
+                                entrypoint=entrypoint,
+                                args=("describe",),
+                                resource=resource_cfg,
+                                requires_gpu=False,
+                            )
+                            describe_out = container_runtime.run_oneshot(describe_spec)
+                            capabilities = TrainerCapabilitiesV1.model_validate(
+                                json.loads(describe_out)
+                            )
+                    elif execution_mode == "local_process":
+                        req_pkg = trial.get("package_path")
+                        if not plugin_id and req_pkg:
+                            target_resolved = Path(str(req_pkg).strip()).resolve()
+                            for cand_id in local_allowlist:
+                                cand_dir = resolve_local_plugin_package_dir(
+                                    cand_id, local_allowlist
+                                )
+                                if cand_dir == target_resolved:
+                                    plugin_id = cand_id
+                                    break
+                        if not plugin_id:
+                            raise InputMismatchError(
+                                "本地训练器包不在训练节点 TRAINING_LOCAL_PLUGINS 白名单内"
+                            )
+                        package_dir = resolve_local_plugin_package_dir(
+                            plugin_id,
+                            local_allowlist,
+                            requested_package_dir=req_pkg,
+                        )
+                        if manifest is None:
+                            if package_dir is None:
+                                raise InputMismatchError(
+                                    f"本地训练器 {plugin_id!r} 未配置可信包目录"
+                                )
+                            manifest_file = package_dir / "yoao-plugin.json"
+                            if (
+                                not manifest_file.is_file()
+                                or manifest_file.is_symlink()
+                            ):
+                                raise InputMismatchError(
+                                    f"本地训练器包缺少合法的 yoao-plugin.json：{manifest_file}"
+                                )
+                            manifest = json.loads(
+                                manifest_file.read_text(encoding="utf-8")
+                            )
+                        if not isinstance(manifest, dict):
+                            raise InputMismatchError("训练器清单必须为 JSON 对象")
+                        manifest = dict(manifest)
+                        manifest.pop("artifact", None)
+                        if (
+                            manifest.get("plugin_id")
+                            and manifest["plugin_id"] != plugin_id
+                        ):
+                            raise InputMismatchError(
+                                "yoao-plugin.json 的 plugin_id 与节点白名单标识不匹配"
+                            )
+                        entrypoint = list(
+                            resolve_local_plugin_entrypoint(
+                                plugin_id,
+                                local_allowlist,
+                                requested_entrypoint=manifest.get("entrypoint"),
+                            )
+                        )
+                        manifest["entrypoint"] = entrypoint
+                        resource_cfg = (
+                            dict(manifest["resource"])
+                            if isinstance(manifest.get("resource"), Mapping)
+                            else {}
+                        )
+                        mem_mb = (
+                            int(resource_cfg["memory_mb"])
+                            if isinstance(resource_cfg.get("memory_mb"), int)
+                            else 1024
+                        )
+                        if isinstance(trial.get("capabilities_snapshot"), Mapping):
+                            capabilities = TrainerCapabilitiesV1.model_validate(
+                                trial["capabilities_snapshot"]
+                            )
+                        else:
+                            describe_out = self._run_local_oneshot_checked(
+                                plugin_id=plugin_id,
+                                allowlist=local_allowlist,
+                                entrypoint=entrypoint,
+                                args=["describe"],
+                                cwd=package_dir,
+                                memory_mb=mem_mb,
+                                timeout_seconds=30.0,
+                            )
+                            capabilities = TrainerCapabilitiesV1.model_validate(
+                                json.loads(describe_out)
+                            )
+                    else:
+                        raise InputMismatchError(
+                            f"不支持的训练器运行方式：{execution_mode}"
+                        )
+
+                    first_arch = capabilities.architectures[0]
+                    trial_arch = first_arch.id
+                    trial_task = first_arch.tasks[0]
+                    trial_contract = capabilities.supported_dataset_contracts[0]
+                    trial_attempt_id = str(uuid.uuid4())
+                    fixture = write_fixed_trial_fixture(
+                        input_dir,
+                        framework_id=capabilities.framework_id,
+                        architecture=trial_arch,
+                        task=trial_task,
+                        dataset_contract=trial_contract,
+                        run_id=trial_id,
+                        attempt_id=trial_attempt_id,
+                    )
+
+                    state_box["phase"] = "validating_config"
+                    _append_log(
+                        f"正在执行 yoao-trainer/v1 validate-config（arch={trial_arch}, task={trial_task}）"
+                    )
+                    if execution_mode == "container":
+                        assert container_runtime is not None and image is not None
+                        val_spec = build_oneshot_trainer_container_spec(
+                            image=image,
+                            entrypoint=entrypoint,
+                            args=(
+                                "validate-config",
+                                "--config",
+                                "/work/input/validate-config.json",
+                            ),
+                            input_dir=input_dir,
+                            resource=resource_cfg,
+                            requires_gpu=False,
+                        )
+                        val_out = container_runtime.run_oneshot(val_spec)
+                    else:
+                        assert plugin_id is not None
+                        mem_mb = (
+                            int(resource_cfg["memory_mb"])
+                            if isinstance(resource_cfg.get("memory_mb"), int)
+                            else 1024
+                        )
+                        val_out = self._run_local_oneshot_checked(
+                            plugin_id=plugin_id,
+                            allowlist=local_allowlist,
+                            entrypoint=entrypoint,
+                            args=[
+                                "validate-config",
+                                "--config",
+                                str(fixture.validate_config_path),
+                            ],
+                            cwd=package_dir,
+                            memory_mb=mem_mb,
+                            timeout_seconds=min(timeout_seconds, 30.0),
+                        )
+                    validated_cfg = parse_validate_config_stdout(val_out)
+
+                    state_box["phase"] = "training"
+                    train_spec = build_trial_train_spec(
+                        fixture,
+                        execution_mode=(
+                            "container"
+                            if execution_mode == "container"
+                            else "local_process"
+                        ),
+                        validated_config=validated_cfg,
+                    )
+                    if execution_mode == "local_process":
+                        set_tree_readonly(input_dir, readonly=True)
+
+                    slot_gpu_uuid = getattr(self, "runtime", {}).get("gpu_uuid")
+                    ext_cfg = (
+                        manifest.get("extension")
+                        if isinstance(manifest.get("extension"), Mapping)
+                        else {}
+                    )
+                    requires_gpu = bool(
+                        ext_cfg.get("requires_gpu", False) and slot_gpu_uuid
+                    )
+
+                    journal["phase"] = "training"
+                    journal["stage"] = "Spawning"
+                    journal["execution_mode"] = execution_mode
+                    journal["spawn_intent"] = True
+                    container_spec = None
+                    if execution_mode == "container":
+                        assert container_runtime is not None and image is not None
+                        container_spec = build_train_container_spec(
+                            resource_id=self.resource,
+                            attempt_id=trial_attempt_id,
+                            run_id=trial_id,
+                            plugin_id=plugin_id or "trial",
+                            image=image,
+                            entrypoint=entrypoint,
+                            input_dir=input_dir,
+                            output_dir=output_dir,
+                            models_dir=self.models,
+                            resource=resource_cfg,
+                            requires_gpu=requires_gpu,
+                            slot_gpu_uuid=slot_gpu_uuid,
+                        )
+                        journal["container_name"] = container_spec.name
+                        journal["container_labels"] = dict(container_spec.labels)
+                    self.save(journal)
+                    if self.stop_training.is_set() or self.shutdown.is_set():
+                        raise StopTraining()
+
+                    _append_log(
+                        "正在启动 yoao-trainer/v1 小型固定样本试训（train --spec ... --output ...，禁止发布）"
+                    )
+                    if execution_mode == "container":
+                        assert (
+                            container_runtime is not None and container_spec is not None
+                        )
+                        handle: JobHandle = launch_container_job(
+                            container_runtime, container_spec
+                        )
+                    else:
+                        assert plugin_id is not None
+                        lock_fd = self.lock.fileno() if self.lock is not None else None
+                        mem_mb = (
+                            int(resource_cfg["memory_mb"])
+                            if isinstance(resource_cfg.get("memory_mb"), int)
+                            else 1024
+                        )
+                        handle = launch_local_process(
+                            plugin_id=plugin_id,
+                            allowlist=local_allowlist,
+                            requested_entrypoint=entrypoint,
+                            args=[
+                                "train",
+                                "--spec",
+                                str((input_dir / "spec.json").resolve()),
+                                "--output",
+                                str(output_dir.resolve()),
+                            ],
+                            requires_gpu=requires_gpu,
+                            gpu_uuid=slot_gpu_uuid,
+                            lock_fd=lock_fd,
+                            cwd=package_dir,
+                            memory_mb=mem_mb,
+                        )
+                    self.active_process = handle
+                    log_reader: threading.Thread | None = None
+                    if handle.stdout is not None:
+
+                        def _capture_trial_stdout(stream: Any) -> None:
+                            for raw_line in iter(stream.readline, b""):
+                                if not raw_line:
+                                    break
+                                line_str = (
+                                    raw_line.decode("utf-8", errors="replace")
+                                    if isinstance(raw_line, (bytes, bytearray))
+                                    else str(raw_line)
+                                ).rstrip("\r\n")
+                                if line_str:
+                                    _append_log(line_str)
+
+                        log_reader = threading.Thread(
+                            target=_capture_trial_stdout,
+                            args=(handle.stdout,),
+                            daemon=True,
+                        )
+                        log_reader.start()
+
+                    if execution_mode == "container":
+                        cid = getattr(handle, "container_id", "")
+                        journal["container_id"] = cid
+                        journal["process"] = {
+                            "container_id": cid,
+                            "container_name": getattr(handle, "name", ""),
+                        }
+                    else:
+                        try:
+                            started_at = psutil.Process(int(handle.pid)).create_time()
+                        except Exception:
+                            started_at = time.time()
+                        journal["process"] = {
+                            "pid": handle.pid,
+                            "started_at": started_at,
+                        }
+                    journal["stage"] = "Running"
+                    self.save(journal)
+
+                    timed_out = False
+                    deadline = time.monotonic() + timeout_seconds
+                    while handle.poll() is None:
+                        if self.stop_training.is_set() or self.shutdown.is_set():
+                            self.terminate_process(
+                                handle,
+                                "shutdown" if self.shutdown.is_set() else "cancel",
+                            )
+                            break
+                        if time.monotonic() > deadline:
+                            timed_out = True
+                            self.terminate_process(handle, "timeout")
+                            break
+                        time.sleep(0.05)
+                    if handle.is_alive():
+                        self.terminate_process(handle)
+                    exit_code = handle.wait()
+                    self.active_process = None
+                    if log_reader is not None:
+                        log_reader.join(timeout=2.0)
+
+                    if self.stop_training.is_set():
+                        raise StopTraining()
+                    if timed_out:
+                        raise TrainerTrialError(
+                            "试训执行超时，训练进程已强制终止并回收"
+                        )
+                    if exit_code in (137, -9):
+                        raise RuntimeError("trial_oom:137")
+                    if exit_code != 0:
+                        receipt_path = output_dir / "result.json"
+                        detail_msg = f"试训进程退出码 {exit_code}"
+                        if receipt_path.is_file() and not receipt_path.is_symlink():
+                            try:
+                                r_doc = TrainReceiptV1.model_validate(
+                                    json.loads(receipt_path.read_text(encoding="utf-8"))
+                                )
+                                if r_doc.failure_message or r_doc.failure_code:
+                                    detail_msg = (
+                                        f"{detail_msg}：{r_doc.failure_code or ''} "
+                                        f"{r_doc.failure_message or ''}"
+                                    ).strip()
+                            except Exception:
+                                pass
+                        raise TrainerTrialError(detail_msg)
+
+                    state_box["phase"] = "verifying"
+                    evidence = verify_trial_output_directory(
+                        output_dir,
+                        trial_config=fixture.trial_config,
+                        run_id=fixture.run_id,
+                        attempt_id=fixture.attempt_id,
+                    )
+                    evidence["schema_id"] = train_spec.schema_id
+                    evidence["schema_digest"] = train_spec.schema_digest
+                    evidence["network_mode"] = (
+                        "none"
+                        if execution_mode == "container"
+                        else "local_isolated_process"
+                    )
+                    evidence["input_readonly"] = True
+                    evidence["entrypoint_digest"] = trainer_entrypoint_digest(
+                        entrypoint
+                    )
+                    _append_log(
+                        f"试训产物核验通过：events={evidence['events_count']}, "
+                        f"weights={len(evidence['weights'])}, trial_published=False"
+                    )
+                    finish_payload = {
+                        **self.trial_fence(journal),
+                        "status": "succeeded",
+                        "exit_code": 0,
+                        "process_exited": True,
+                        "manifest": manifest,
+                        "capabilities_snapshot": capabilities.model_dump(mode="json"),
+                        "image_id": image_id,
+                        "trial_evidence": evidence,
+                        "logs": list(state_box["logs"]),
+                    }
+                except StopTraining:
+                    finish_payload = {
+                        **self.trial_fence(journal),
+                        "status": "cancelled",
+                        "exit_code": 130,
+                        "process_exited": True,
+                        "error_code": "trial_cancelled",
+                        "error_message": "试训任务已取消，执行环境已清理",
+                        "logs": list(state_box["logs"]),
+                    }
+                except LeaseRetainedError:
+                    raise
+                except RuntimeError as exc:
+                    if str(exc).startswith("trial_oom:"):
+                        finish_payload = {
+                            **self.trial_fence(journal),
+                            "status": "failed",
+                            "exit_code": 137,
+                            "process_exited": True,
+                            "error_code": "trial_oom",
+                            "error_message": "试训进程因内存不足（OOM / 退出码 137）终止",
+                            "logs": list(state_box["logs"]),
+                        }
+                    else:
+                        finish_payload = {
+                            **self.trial_fence(journal),
+                            "status": "failed",
+                            "exit_code": 1,
+                            "process_exited": True,
+                            "error_code": "trial_execution_failed",
+                            "error_message": redact_text(str(exc), secrets)[:1000],
+                            "logs": list(state_box["logs"]),
+                        }
+                except Exception as exc:
+                    if getattr(self, "active_process", None) is not None:
+                        self.terminate_process(self.active_process)
+                        self.active_process = None
+                    elif journal.get("execution_mode") == "container" and (
+                        journal.get("spawn_intent")
+                        or journal.get("container_id")
+                        or journal.get("container_name")
+                    ):
+                        if container_runtime is None:
+                            raise LeaseRetainedError(
+                                "Container runtime unavailable after trial spawn intent; retaining lease"
+                            ) from exc
+                        reconcile_container_by_id_or_name(
+                            container_runtime,
+                            container_id=journal.get("container_id"),
+                            name=journal.get("container_name"),
+                        )
+                    err_code = (
+                        "trial_input_mismatch"
+                        if isinstance(exc, InputMismatchError)
+                        else "trial_verification_failed"
+                        if isinstance(exc, TrainerTrialError)
+                        else "trial_execution_failed"
+                    )
+                    finish_payload = {
+                        **self.trial_fence(journal),
+                        "status": "failed",
+                        "exit_code": 1,
+                        "process_exited": True,
+                        "error_code": err_code,
+                        "error_message": redact_text(str(exc), secrets)[:1000],
+                        "logs": list(state_box["logs"]),
+                    }
+                finally:
+                    set_tree_readonly(input_dir, readonly=False)
+
+                journal["trial_finish_body"] = finish_payload
+                journal["stage"] = "Finishing"
+                self.save(journal)
+            else:
+                finish_payload = journal["trial_finish_body"]
+
+            finished = False
+            while not self.shutdown.is_set():
+                try:
+                    self.api(
+                        self.trial_endpoint(journal, "finish"),
+                        finish_payload,
+                    )
+                    finished = True
+                    break
+                except RetiredAttempt:
+                    finished = True
+                    break
+                except httpx.HTTPStatusError as exc:
+                    if (
+                        400 <= exc.response.status_code < 500
+                        and exc.response.status_code
+                        not in {
+                            408,
+                            425,
+                            429,
+                        }
+                    ):
+                        finished = True
+                        break
+                    self.shutdown.wait(3)
+                except Exception:
+                    self.shutdown.wait(3)
+        finally:
+            self.heartbeat_done.set()
+            if self.heartbeat_thread is not None:
+                self.heartbeat_thread.join(timeout=10)
+            set_tree_readonly(input_dir, readonly=False)
+
+        if finished:
+            shutil.rmtree(directory, ignore_errors=True)
+            self.journal_path.unlink(missing_ok=True)
+
     def execute(self, journal, *, recovery=False):
         from .log_capture import LogCapture
         from .observability import ObservationSession
@@ -1702,16 +2473,22 @@ class Supervisor:
 
                 journal = normalize_journal(json.loads(self.journal_path.read_text()))
                 try:
-                    if "assignment" not in journal:
+                    if (
+                        "assignment" not in journal
+                        and "trial_assignment" not in journal
+                    ):
                         journal["claim"]["recover_only"] = True
                         if not self.claim(journal):
                             self.journal_path.unlink()
                             continue
-                    self.execute(
-                        journal,
-                        recovery=journal["claim"]["boot_id"] != self.boot
-                        or journal["phase"] != "preparing",
+                    is_recovery = (
+                        journal["claim"]["boot_id"] != self.boot
+                        or journal["phase"] != "preparing"
                     )
+                    if "trial_assignment" in journal:
+                        self.execute_trial(journal, recovery=is_recovery)
+                    else:
+                        self.execute(journal, recovery=is_recovery)
                 except Exception:
                     self.shutdown.wait(5)
                 continue
@@ -1728,7 +2505,10 @@ class Supervisor:
             self.save(journal)
             try:
                 if self.claim(journal):
-                    self.execute(journal)
+                    if "trial_assignment" in journal:
+                        self.execute_trial(journal)
+                    else:
+                        self.execute(journal)
                 else:
                     self.journal_path.unlink(missing_ok=True)
                     self.shutdown.wait(5)
