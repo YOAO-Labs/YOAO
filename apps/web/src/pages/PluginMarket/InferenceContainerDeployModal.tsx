@@ -9,6 +9,7 @@ import {
   type PluginDeployJobOut,
   type ResolvePluginImageOut,
   type SshFingerprintProbeOut,
+  type SshManageOperation,
 } from "@/api/adminPluginDeployments";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
@@ -128,9 +129,34 @@ function formatCatalogImageOption(item: PluginCatalogImageOut): string {
   return parts.join(" · ");
 }
 
+export interface SshManageTargetPrefill {
+  installationId: string;
+  displayName: string;
+  expectedRevision: number;
+  deployment: string;
+  sshHost: string;
+  sshPort: number;
+  sshUsername: string;
+  expectedHostKeyFingerprint: string;
+  authMethod?: "password" | "private_key";
+  runtimeMode: "container" | "uv_venv";
+  hostPort: number;
+  operation: SshManageOperation;
+  reconcileJobId?: string | null;
+}
+
+const SSH_MANAGE_OPERATION_ITEMS: Array<{ value: SshManageOperation; label: string }> = [
+  { value: "logs", label: "查看脱敏运行日志" },
+  { value: "restart", label: "安全排空并重启实例" },
+  { value: "stop", label: "安全排空并停止实例" },
+  { value: "reauth_preflight", label: "更新预授权核验" },
+  { value: "uninstall", label: "卸载远端实例并退役" },
+];
+
 export interface InferenceContainerDeployModalProps {
   open: boolean;
   prefill: InferenceContainerDeployPrefill | null;
+  sshManageTarget?: SshManageTargetPrefill | null;
   deployerStatus: PluginDeployerStatusOut | null;
   statusLoading: boolean;
   onRefreshStatus: () => void;
@@ -143,6 +169,7 @@ export interface InferenceContainerDeployModalProps {
 export function InferenceContainerDeployModal({
   open,
   prefill,
+  sshManageTarget = null,
   deployerStatus,
   statusLoading,
   onRefreshStatus,
@@ -186,6 +213,12 @@ export function InferenceContainerDeployModal({
   const [probingFingerprint, setProbingFingerprint] = useState(false);
   const [sshFingerprint, setSshFingerprint] = useState<SshFingerprintProbeOut | null>(null);
   const [sshFingerprintConfirmed, setSshFingerprintConfirmed] = useState(false);
+  const [sshManageOperation, setSshManageOperation] = useState<SshManageOperation>("logs");
+  const [sshHostKeyDriftAlert, setSshHostKeyDriftAlert] = useState<string | null>(null);
+  const [completedReachabilityWarning, setCompletedReachabilityWarning] = useState<string | null>(
+    null,
+  );
+  const isSshManageMode = Boolean(sshManageTarget);
 
   const nodes = useMemo(() => {
     const raw = resolveDeployerNodes(deployerStatus);
@@ -214,8 +247,30 @@ export function InferenceContainerDeployModal({
     setSshPassword("");
     setSshPrivateKey("");
     setSshPassphrase("");
+    setSshHostKeyDriftAlert(null);
+    setCompletedReachabilityWarning(null);
     setSshFingerprint(null);
     setSshFingerprintConfirmed(false);
+
+    if (sshManageTarget) {
+      setActiveJobId(null);
+      setSelectedDeployment(sshManageTarget.deployment);
+      setSshHost(sshManageTarget.sshHost);
+      setSshPort(String(sshManageTarget.sshPort || 22));
+      setSshUsername(sshManageTarget.sshUsername);
+      setSshAuthMethod(sshManageTarget.authMethod ?? "password");
+      setSshRuntimeMode(sshManageTarget.runtimeMode);
+      setSshTargetPort(String(sshManageTarget.hostPort));
+      setSshManageOperation(sshManageTarget.operation);
+      setSshFingerprint({
+        host: sshManageTarget.sshHost,
+        port: sshManageTarget.sshPort || 22,
+        key_type: "pinned-host-key",
+        fingerprint: sshManageTarget.expectedHostKeyFingerprint,
+      });
+      setSshFingerprintConfirmed(true);
+      return;
+    }
 
     if (prefill?.isRetry) {
       const retryDraft = readDeployDraft(prefill.catalogId);
@@ -263,7 +318,7 @@ export function InferenceContainerDeployModal({
     } else {
       setSelectedDeployment("");
     }
-  }, [open, prefill]);
+  }, [open, prefill, sshManageTarget]);
 
   const selectedNode = useMemo(() => {
     const hasOnlineNode = nodes.some((n) => n.online);
@@ -494,7 +549,7 @@ export function InferenceContainerDeployModal({
   }, [open, selectedNode, image]);
 
   useEffect(() => {
-    if (!open || activeJobId) return;
+    if (!open || activeJobId || isSshManageMode) return;
     saveDeployDraft(prefill?.catalogId, {
       deployment: selectedNode?.deployment ?? selectedDeployment,
       name,
@@ -522,6 +577,7 @@ export function InferenceContainerDeployModal({
     runQualify,
     installRuntimeMode,
     uvPackagePath,
+    isSshManageMode,
   ]);
 
   const selectedGpuSlot = useMemo(() => {
@@ -613,15 +669,29 @@ export function InferenceContainerDeployModal({
       return;
     }
     setErrorMsg(null);
+    setSshHostKeyDriftAlert(null);
     setProbingFingerprint(true);
-    setSshFingerprint(null);
-    setSshFingerprintConfirmed(false);
+    if (!isSshManageMode) {
+      setSshFingerprint(null);
+      setSshFingerprintConfirmed(false);
+    }
     try {
       const probed = await adminPluginDeploymentsApi.probeSshFingerprint({
         host: cleanedHost,
         port: parsedSshPort,
       });
+      if (sshManageTarget && probed.fingerprint !== sshManageTarget.expectedHostKeyFingerprint) {
+        setSshFingerprint(probed);
+        setSshFingerprintConfirmed(false);
+        setSshHostKeyDriftAlert(
+          `检测到远程主机指纹已变更（原固定指纹 ${sshManageTarget.expectedHostKeyFingerprint}，当前返回 ${probed.fingerprint}），已阻止连接以防中间人或主机替换风险。`,
+        );
+        return;
+      }
       setSshFingerprint(probed);
+      if (sshManageTarget) {
+        setSshFingerprintConfirmed(true);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "获取远程 SSH 主机指纹失败。");
     } finally {
@@ -632,10 +702,76 @@ export function InferenceContainerDeployModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
-    if (!selectedNode?.online || !selectedNode.available || selectedNode.requires_inspection) {
+    const allowReconcileLockedNode = Boolean(
+      isSshManageMode && sshManageTarget?.reconcileJobId && selectedNode?.online,
+    );
+    if (
+      !selectedNode?.online ||
+      (!allowReconcileLockedNode && (!selectedNode.available || selectedNode.requires_inspection))
+    ) {
       setErrorMsg(
         selectedNode?.reason ?? "所选部署节点当前离线、心跳已过期或待核查，请刷新在线节点后重试。",
       );
+      return;
+    }
+    if (sshManageTarget) {
+      const cleanedUser = sshUsername.trim();
+      const parsedSshPort = Number.parseInt(sshPort, 10);
+      if (!cleanedUser) {
+        setErrorMsg("请填写 SSH 登录账号。");
+        return;
+      }
+      if (!Number.isInteger(parsedSshPort) || parsedSshPort < 1 || parsedSshPort > 65535) {
+        setErrorMsg("SSH 端口须为 1..65535 的整数。");
+        return;
+      }
+      if (sshHostKeyDriftAlert || !sshFingerprint || !sshFingerprintConfirmed) {
+        setErrorMsg("远程主机 SSH 指纹未通过核对，请核实目标机指纹后再继续。");
+        return;
+      }
+      if (sshAuthMethod === "password" && !sshPassword) {
+        setErrorMsg("请填写本次操作用的一次性 SSH 密码（仅内存单次转发，不落盘）。");
+        return;
+      }
+      if (sshAuthMethod === "private_key" && !sshPrivateKey.trim()) {
+        setErrorMsg("请粘贴本次操作用的一次性 SSH 私钥（仅内存单次转发，不落盘）。");
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const created = await adminPluginDeploymentsApi.submitJob({
+          action: "manage_inference_ssh",
+          expected_deployment: selectedNode.deployment,
+          expected_runner_id: selectedNode.runner_id,
+          manage_ssh: {
+            installation_id: sshManageTarget.installationId,
+            expected_revision: sshManageTarget.expectedRevision,
+            reconcile_job_id: sshManageTarget.reconcileJobId ?? null,
+            ssh_host: sshManageTarget.sshHost,
+            ssh_port: parsedSshPort,
+            ssh_username: cleanedUser,
+            expected_host_key_fingerprint: sshManageTarget.expectedHostKeyFingerprint,
+            auth_method: sshAuthMethod,
+            ssh_password: sshAuthMethod === "password" ? sshPassword : null,
+            ssh_private_key: sshAuthMethod === "private_key" ? sshPrivateKey : null,
+            ssh_passphrase: sshAuthMethod === "private_key" && sshPassphrase ? sshPassphrase : null,
+            runtime_mode: sshManageTarget.runtimeMode,
+            operation: sshManageOperation,
+            tail: 120,
+          },
+        });
+        setSshPassword("");
+        setSshPrivateKey("");
+        setSshPassphrase("");
+        setActiveJobId(created.id);
+        onRefreshStatus();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "提交远程 SSH 受管操作失败，请检查凭据后重试。",
+        );
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
     const trimmedName = name.trim();
@@ -901,7 +1037,23 @@ export function InferenceContainerDeployModal({
       setGpuChoice(gpuId);
       if (typeof summary.prepare_assets === "boolean") setPrepareAssets(summary.prepare_assets);
       if (typeof summary.run_qualify === "boolean") setRunQualify(summary.run_qualify);
-      if (job.action === "deploy_inference_uv" || typeof summary.package_path === "string") {
+      if (job.action === "deploy_inference_ssh") {
+        setInstallLocation("ssh");
+        if (typeof summary.ssh_host === "string") setSshHost(summary.ssh_host);
+        if (typeof summary.ssh_port === "number") setSshPort(String(summary.ssh_port));
+        if (typeof summary.ssh_username === "string") setSshUsername(summary.ssh_username);
+        if (summary.auth_method === "private_key" || summary.auth_method === "password") {
+          setSshAuthMethod(summary.auth_method);
+        }
+        if (summary.runtime_mode === "uv_venv" || summary.runtime_mode === "container") {
+          setSshRuntimeMode(summary.runtime_mode);
+        }
+        if (typeof summary.host_port === "number") setSshTargetPort(String(summary.host_port));
+        if (typeof summary.package_path === "string") setUvPackagePath(summary.package_path);
+        setSshPassword("");
+        setSshPrivateKey("");
+        setSshPassphrase("");
+      } else if (job.action === "deploy_inference_uv" || typeof summary.package_path === "string") {
         setInstallLocation("local");
         setInstallRuntimeMode("uv_venv");
         if (typeof summary.package_path === "string") {
@@ -925,7 +1077,27 @@ export function InferenceContainerDeployModal({
   };
 
   const handleJobCompletedAndClear = (job: PluginDeployJobOut) => {
-    saveActiveJobId(prefill?.catalogId, null);
+    if (!isSshManageMode) {
+      saveActiveJobId(prefill?.catalogId, null);
+    }
+    const resultObj = job.result;
+    if (resultObj && resultObj.trial_ready === false) {
+      const dir =
+        typeof resultObj.failed_direction === "string"
+          ? resultObj.failed_direction
+          : "remote_to_platform";
+      const reachObj =
+        resultObj.reachability && typeof resultObj.reachability === "object"
+          ? (resultObj.reachability as { message?: unknown })
+          : null;
+      setCompletedReachabilityWarning(
+        typeof reachObj?.message === "string" && reachObj.message
+          ? reachObj.message
+          : `网络探测未完全就绪（方向：${dir}），实例已登记但当前不能直接试跑，请检查跨主机防火墙与回程地址。`,
+      );
+    } else {
+      setCompletedReachabilityWarning(null);
+    }
     onJobCompleted(job);
   };
 
@@ -943,12 +1115,17 @@ export function InferenceContainerDeployModal({
   const sshPassphraseId = `${idPrefix}-ssh-passphrase`;
   const sshTargetPortId = `${idPrefix}-ssh-target-port`;
   const sshGpuUuidId = `${idPrefix}-ssh-gpu-uuid`;
+  const sshManageOpHintId = `${idPrefix}-ssh-manage-op-hint`;
 
   const modalTitle = activeJobId
-    ? "推理容器部署进度与日志"
-    : prefill?.displayName
-      ? `部署推理容器 · ${prefill.displayName}`
-      : "部署推理容器";
+    ? isSshManageMode
+      ? "SSH 远程受管实例任务进度与日志"
+      : "推理容器部署进度与日志"
+    : sshManageTarget
+      ? `SSH 远程实例重新授权 · ${sshManageTarget.displayName}`
+      : prefill?.displayName
+        ? `部署推理容器 · ${prefill.displayName}`
+        : "部署推理容器";
 
   return (
     <Modal open={open} onClose={handleCloseModal} title={modalTitle} width={760}>
@@ -965,6 +1142,14 @@ export function InferenceContainerDeployModal({
 
         {activeJobId ? (
           <div className="flex flex-col gap-3">
+            {completedReachabilityWarning && (
+              <div
+                role="alert"
+                className="rounded-lg bg-status-warning-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-warning"
+              >
+                {completedReachabilityWarning}
+              </div>
+            )}
             {errorMsg && (
               <div
                 role="alert"
@@ -977,14 +1162,231 @@ export function InferenceContainerDeployModal({
               open={open}
               jobId={activeJobId}
               onClose={() => {
-                saveActiveJobId(prefill?.catalogId, null);
+                if (!isSshManageMode) {
+                  saveActiveJobId(prefill?.catalogId, null);
+                }
                 handleCloseModal();
               }}
               onJobCompleted={handleJobCompletedAndClear}
               onOpenInstallationDetail={onOpenInstallationDetail}
-              onRetryJob={handleRetryFailedJob}
+              onRetryJob={isSshManageMode ? undefined : handleRetryFailedJob}
             />
           </div>
+        ) : sshManageTarget ? (
+          <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline">SSH 远程受管</Badge>
+                <span className="font-mono text-foreground">
+                  {sshManageTarget.sshHost}:{sshManageTarget.hostPort}
+                </span>
+                <span className="text-muted-foreground">实例：</span>
+                <span className="font-mono text-foreground">
+                  {sshManageTarget.installationId.slice(0, 8)}
+                </span>
+                <span className="font-sans tabular-nums text-muted-foreground">
+                  修订 r{sshManageTarget.expectedRevision}
+                </span>
+              </div>
+              <Badge variant="default">
+                {sshManageTarget.runtimeMode === "uv_venv" ? "独立 uv 环境" : "Docker 容器"}
+              </Badge>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-foreground">受管运维动作</span>
+              <Select
+                label="受管运维动作"
+                className="w-full"
+                value={sshManageOperation}
+                aria-describedby={sshManageOpHintId}
+                onValueChange={(next) => {
+                  if (
+                    next === "logs" ||
+                    next === "restart" ||
+                    next === "stop" ||
+                    next === "reauth_preflight" ||
+                    next === "uninstall"
+                  ) {
+                    setSshManageOperation(next);
+                    setErrorMsg(null);
+                  }
+                }}
+                items={SSH_MANAGE_OPERATION_ITEMS}
+              />
+              <span id={sshManageOpHintId} className="text-xs text-muted-foreground">
+                仅允许对已登记的受管实例执行固定生命周期动作，核对启动身份后立即断开 SSH。
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor={sshPortId} className="text-xs font-medium text-foreground">
+                  SSH 端口
+                </label>
+                <Input
+                  id={sshPortId}
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={sshPort}
+                  onChange={(e) => setSshPort(e.target.value)}
+                  className="font-mono tabular-nums"
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor={sshUserId} className="text-xs font-medium text-foreground">
+                  SSH 账号
+                </label>
+                <Input
+                  id={sshUserId}
+                  value={sshUsername}
+                  onChange={(e) => setSshUsername(e.target.value)}
+                  className="font-mono"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 border-y border-border py-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-foreground">已固定 SSH 主机指纹</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  disabled={probingFingerprint}
+                  onClick={() => void handleProbeSshFingerprint()}
+                >
+                  {probingFingerprint ? (
+                    <Spinner className="size-3.5" />
+                  ) : (
+                    <ShieldCheck size={13} />
+                  )}
+                  {probingFingerprint ? "校验中…" : "重新探测当前主机指纹"}
+                </Button>
+              </div>
+              <span className="break-all font-mono text-muted-foreground">
+                {sshManageTarget.expectedHostKeyFingerprint}
+              </span>
+              {sshHostKeyDriftAlert && (
+                <div
+                  role="alert"
+                  className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+                >
+                  {sshHostKeyDriftAlert}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-foreground">SSH 一次性认证方式</span>
+              <Select
+                label="SSH 认证方式"
+                className="w-full"
+                value={sshAuthMethod}
+                onValueChange={(next) => {
+                  setSshAuthMethod(next === "private_key" ? "private_key" : "password");
+                  setSshPassword("");
+                  setSshPrivateKey("");
+                  setSshPassphrase("");
+                }}
+                items={[
+                  { value: "password", label: "临时密码" },
+                  { value: "private_key", label: "一次性私钥" },
+                ]}
+              />
+            </div>
+
+            {sshAuthMethod === "password" ? (
+              <div className="flex flex-col gap-1">
+                <label htmlFor={sshSecretId} className="text-xs font-medium text-foreground">
+                  临时 SSH 密码
+                </label>
+                <Input
+                  id={sshSecretId}
+                  type="password"
+                  autoComplete="off"
+                  value={sshPassword}
+                  onChange={(e) => setSshPassword(e.target.value)}
+                  aria-describedby={sshSecretHintId}
+                  placeholder="仅本次运维单次内存使用，不落盘且不写入浏览器存储"
+                  required
+                />
+                <span id={sshSecretHintId} className="text-xs text-muted-foreground">
+                  密码仅在内存中单次消费，执行完毕后立即清除并断开 SSH 会话。
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={sshSecretId} className="text-xs font-medium text-foreground">
+                    一次性 SSH 私钥（PEM）
+                  </label>
+                  <Textarea
+                    id={sshSecretId}
+                    rows={4}
+                    value={sshPrivateKey}
+                    onChange={(e) => setSshPrivateKey(e.target.value)}
+                    aria-describedby={sshSecretHintId}
+                    placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                    className="font-mono text-xs"
+                    required
+                  />
+                  <span id={sshSecretHintId} className="text-xs text-muted-foreground">
+                    私钥仅内存单次消费，不写入磁盘、任务队列、日志或浏览器存储。
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={sshPassphraseId} className="text-xs font-medium text-foreground">
+                    私钥口令（可选）
+                  </label>
+                  <Input
+                    id={sshPassphraseId}
+                    type="password"
+                    autoComplete="off"
+                    value={sshPassphrase}
+                    onChange={(e) => setSshPassphrase(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                {errorMsg}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+              <Button type="button" size="sm" variant="ghost" onClick={handleCloseModal}>
+                取消
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                variant={sshManageOperation === "uninstall" ? "danger" : "primary"}
+                disabled={
+                  submitting ||
+                  !selectedNode?.online ||
+                  (!sshManageTarget.reconcileJobId &&
+                    (!selectedNode.available || selectedNode.requires_inspection)) ||
+                  Boolean(sshHostKeyDriftAlert) ||
+                  !sshFingerprintConfirmed
+                }
+              >
+                {submitting
+                  ? "执行中…"
+                  : sshManageOperation === "uninstall"
+                    ? "授权并卸载远端实例"
+                    : "授权并执行远程动作"}
+              </Button>
+            </div>
+          </form>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <div className="flex flex-col gap-1">

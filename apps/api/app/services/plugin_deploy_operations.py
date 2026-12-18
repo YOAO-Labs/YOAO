@@ -113,6 +113,9 @@ _SSH_FINGERPRINT_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
 _FORBIDDEN_PERSISTED_SSH_KEYS = frozenset(
     {"ssh_password", "ssh_private_key", "ssh_passphrase"}
 )
+_ALLOWED_SSH_MANAGE_OPERATIONS = frozenset(
+    {"logs", "restart", "stop", "uninstall", "reauth_preflight"}
+)
 HEARTBEAT_TTL_SECONDS = 30.0
 MAX_JOB_EVENTS = 60
 MAX_JOB_LOG_LINES = 400
@@ -297,6 +300,74 @@ def _validate_catalog_images(raw_items: Any) -> list[dict[str, Any]]:
     return result
 
 
+def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, list):
+        return []
+    result: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in raw_items[:512]:
+        if not isinstance(item, Mapping):
+            continue
+        if any(item.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS):
+            continue
+        raw_inst_id = item.get("installation_id")
+        if not isinstance(raw_inst_id, str) or not raw_inst_id.strip():
+            continue
+        try:
+            normalized_id = str(uuid.UUID(raw_inst_id.strip()))
+        except ValueError:
+            continue
+        if normalized_id in seen_ids:
+            continue
+        ssh_host = item.get("ssh_host")
+        ssh_port = item.get("ssh_port", 22)
+        ssh_username = item.get("ssh_username")
+        fingerprint = item.get("expected_host_key_fingerprint")
+        runtime_mode = item.get("runtime_mode", "container")
+        host_port = item.get("host_port")
+        if (
+            not isinstance(ssh_host, str)
+            or not _SSH_HOST_RE.fullmatch(ssh_host.strip())
+            or isinstance(ssh_port, bool)
+            or not isinstance(ssh_port, int)
+            or not (1 <= ssh_port <= 65535)
+            or not isinstance(ssh_username, str)
+            or not _SSH_USER_RE.fullmatch(ssh_username.strip())
+            or not isinstance(fingerprint, str)
+            or not _SSH_FINGERPRINT_RE.fullmatch(fingerprint.strip())
+            or runtime_mode not in {"container", "uv_venv"}
+            or isinstance(host_port, bool)
+            or not isinstance(host_port, int)
+            or not (1 <= host_port <= 65535)
+        ):
+            continue
+        auth_method = item.get("auth_method")
+        normalized_auth = (
+            auth_method if auth_method in {"password", "private_key"} else "password"
+        )
+        last_verified_at = (
+            str(item["last_verified_at"]).strip()
+            if isinstance(item.get("last_verified_at"), str)
+            and item["last_verified_at"].strip()
+            else None
+        )
+        seen_ids.add(normalized_id)
+        result.append(
+            {
+                "installation_id": normalized_id,
+                "ssh_host": ssh_host.strip(),
+                "ssh_port": int(ssh_port),
+                "ssh_username": ssh_username.strip(),
+                "expected_host_key_fingerprint": fingerprint.strip(),
+                "auth_method": normalized_auth,
+                "runtime_mode": runtime_mode,
+                "host_port": int(host_port),
+                "last_verified_at": last_verified_at,
+            }
+        )
+    return result
+
+
 def build_request_summary(
     action: DeployAction, payload: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -337,12 +408,18 @@ def build_request_summary(
             "image",
             "package_path",
             "host_port",
+            "container_port",
+            "cpus",
+            "gpu_resource_id",
             "gpu_uuid",
+            "return_probe_url",
             "source_tier",
         )
     elif action == "manage_inference_ssh":
         keys = (
             "installation_id",
+            "expected_revision",
+            "reconcile_job_id",
             "ssh_host",
             "ssh_port",
             "ssh_username",
@@ -592,6 +669,9 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
             execution_modes.append("uv_venv")
 
     catalog_images = _validate_catalog_images(hb.get("catalog_images"))
+    ssh_targets = _validate_ssh_targets(hb.get("ssh_targets"))
+    for target_entry in ssh_targets:
+        owned.append(target_entry["installation_id"])
 
     return {
         "timestamp": float(timestamp),
@@ -606,6 +686,7 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         "occupied_ports": sorted(set(occupied_ports)),
         "available_gpus": gpus,
         "owned_installations": sorted(set(owned)),
+        "ssh_targets": ssh_targets,
         "docker_insecure_registries": insecure_registries,
         "docker_available": docker_available,
         "uv_available": uv_available,
@@ -881,6 +962,16 @@ class PluginDeployJobStore:
                 return node
         return None
 
+    def ssh_target_for_installation(
+        self, installation_id: str
+    ) -> dict[str, Any] | None:
+        normalized = str(installation_id)
+        for node in self.online_nodes():
+            for item in node.get("ssh_targets") or []:
+                if item.get("installation_id") == normalized:
+                    return {**item, "deployment": node["deployment"]}
+        return None
+
     def record_node_heartbeat(
         self,
         heartbeat: Mapping[str, Any],
@@ -929,17 +1020,25 @@ class PluginDeployJobStore:
             if hb is None or hb["runner_id"] != runner_id:
                 raise DeployerTargetChanged()
             node_jobs = [j for j in self.jobs() if j["deployment"] == deployment]
-            if any(
-                j["status"] == "running" or j.get("requires_inspection")
-                for j in node_jobs
-            ):
+            if any(j["status"] == "running" for j in node_jobs):
                 return None
+            locked_ids = {j["id"] for j in node_jobs if j.get("requires_inspection")}
             queued = [
                 j
                 for j in node_jobs
                 if j["status"] == "queued"
                 and j.get("submitted")
                 and j["runner_id"] == runner_id
+                and (
+                    not locked_ids
+                    or (
+                        j.get("action") == "manage_inference_ssh"
+                        and {
+                            str((j.get("payload") or {}).get("reconcile_job_id") or "")
+                        }
+                        == locked_ids
+                    )
+                )
             ]
             if not queued:
                 return None
@@ -1123,6 +1222,7 @@ class PluginDeployJobStore:
                 "allowed_ports": [],
                 "available_gpus": [],
                 "owned_installations": [],
+                "ssh_targets": [],
                 "requires_inspection": True,
                 "nodes": [],
                 "jobs": [],
@@ -1177,6 +1277,7 @@ class PluginDeployJobStore:
                     "free_ports": free_ports,
                     "available_gpus": list(hb["available_gpus"]),
                     "owned_installations": list(hb["owned_installations"]),
+                    "ssh_targets": list(hb.get("ssh_targets") or []),
                     "docker_insecure_registries": list(
                         hb.get("docker_insecure_registries") or []
                     ),
@@ -1222,6 +1323,14 @@ class PluginDeployJobStore:
         all_owned = sorted(
             {inst for node in online_views for inst in node["owned_installations"]}
         )
+        all_ssh_targets: list[dict[str, Any]] = []
+        seen_ssh_ids: set[str] = set()
+        for node in online_views:
+            for item in node.get("ssh_targets") or []:
+                inst_key = str(item.get("installation_id") or "")
+                if inst_key and inst_key not in seen_ssh_ids:
+                    seen_ssh_ids.add(inst_key)
+                    all_ssh_targets.append({**item, "deployment": node["deployment"]})
 
         sanitized_jobs: list[dict[str, Any]] = []
         for raw_job in jobs[:30]:
@@ -1256,6 +1365,7 @@ class PluginDeployJobStore:
             "allowed_ports": list(primary["allowed_ports"]) if primary else [],
             "available_gpus": list(primary["available_gpus"]) if primary else [],
             "owned_installations": all_owned,
+            "ssh_targets": all_ssh_targets,
             "docker_available": bool(primary["docker_available"]) if primary else False,
             "uv_available": bool(primary["uv_available"]) if primary else False,
             "execution_modes": list(primary["execution_modes"]) if primary else [],
@@ -1415,16 +1525,59 @@ class PluginDeployJobStore:
                 if gpu_uuid is not None and str(gpu_uuid).strip():
                     if not _GPU_UUID_RE.fullmatch(str(gpu_uuid).strip()):
                         raise DeployerValidationError("无效的远程 GPU UUID 格式")
+                raw_cpus = payload.get("cpus")
+                if raw_cpus is not None:
+                    if (
+                        isinstance(raw_cpus, bool)
+                        or not isinstance(raw_cpus, (int, float))
+                        or not (0 < float(raw_cpus) <= 256)
+                    ):
+                        raise DeployerValidationError("CPU 核数必须位于 (0, 256] 区间")
+                return_probe_url = payload.get("return_probe_url")
+                if return_probe_url is not None and str(return_probe_url).strip():
+                    parsed_return = urlparse(str(return_probe_url).strip())
+                    if (
+                        parsed_return.scheme not in {"http", "https"}
+                        or not (parsed_return.hostname or "").strip()
+                    ):
+                        raise DeployerValidationError(
+                            "数据回程探测地址必须为合法的 http:// 或 https:// URL"
+                        )
             else:
-                inst_id = str(payload.get("installation_id") or "").strip()
-                if not inst_id:
+                raw_inst_id = str(payload.get("installation_id") or "").strip()
+                if not raw_inst_id:
                     raise DeployerValidationError("缺少远程实例标识")
-                if payload.get("operation") not in {
-                    "logs",
-                    "restart",
-                    "stop",
-                    "uninstall",
-                }:
+                try:
+                    inst_id = str(uuid.UUID(raw_inst_id))
+                except ValueError:
+                    raise DeployerValidationError(
+                        "远程实例标识必须为平台预留的受管 installation_id UUID，禁止使用伪造标识"
+                    ) from None
+                reconcile_raw = payload.get("reconcile_job_id")
+                reconcile_job_id: str | None = None
+                if reconcile_raw is not None and str(reconcile_raw).strip():
+                    try:
+                        reconcile_job_id = str(uuid.UUID(str(reconcile_raw).strip()))
+                    except ValueError:
+                        raise DeployerValidationError("无效的待补录任务 ID") from None
+                owned = {str(x) for x in hb.get("owned_installations") or []}
+                ssh_owned = {
+                    str(item.get("installation_id"))
+                    for item in (hb.get("ssh_targets") or [])
+                    if isinstance(item, Mapping)
+                }
+                if reconcile_job_id is None and inst_id not in (owned | ssh_owned):
+                    raise DeployerValidationError(
+                        f"目标远程实例不由部署节点 {hb['deployment']} 纳管，拒绝越权操作"
+                    )
+                expected_rev = payload.get("expected_revision")
+                if expected_rev is not None and (
+                    isinstance(expected_rev, bool)
+                    or not isinstance(expected_rev, int)
+                    or expected_rev < 1
+                ):
+                    raise DeployerValidationError("expected_revision 必须为正整数")
+                if payload.get("operation") not in _ALLOWED_SSH_MANAGE_OPERATIONS:
                     raise DeployerValidationError("不支持的远程实例管理操作")
         elif action == "update_inference_plugin":
             inst_id = str(payload.get("installation_id") or "").strip()
@@ -1634,11 +1787,18 @@ class PluginDeployJobStore:
             )
             if hb is None or hb["runner_id"] != expected_runner_id:
                 raise DeployerTargetChanged()
+            reconcile_target = (
+                str(payload.get("reconcile_job_id") or "").strip()
+                if action == "manage_inference_ssh"
+                else ""
+            )
             for existing in self.jobs():
                 if existing["deployment"] != hb["deployment"]:
                     continue
-                if existing["status"] not in TERMINAL_STATUSES or existing.get(
-                    "requires_inspection"
+                if existing["status"] not in TERMINAL_STATUSES:
+                    raise DeployerConflict(existing["id"])
+                if existing.get("requires_inspection") and (
+                    not reconcile_target or existing["id"] != reconcile_target
                 ):
                     raise DeployerConflict(existing["id"])
             self._validate_against_heartbeat(action, payload, hb)

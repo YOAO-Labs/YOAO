@@ -33,6 +33,21 @@ export type PluginDeployPhase =
 
 export type PluginDeployLogStream = "stdout" | "stderr" | "system";
 
+export type SshManageOperation = "logs" | "restart" | "stop" | "uninstall" | "reauth_preflight";
+
+export interface PluginSshTargetOut {
+  installation_id: string;
+  deployment?: string | null;
+  ssh_host: string;
+  ssh_port: number;
+  ssh_username: string;
+  expected_host_key_fingerprint: string;
+  auth_method?: "password" | "private_key";
+  runtime_mode: "container" | "uv_venv";
+  host_port: number;
+  last_verified_at?: string | null;
+}
+
 export interface PluginDeployEventOut {
   at: string;
   phase?: PluginDeployPhase | null;
@@ -108,6 +123,7 @@ export interface PluginDeployerNodeOut {
   free_ports?: number[];
   available_gpus: PluginDeployGpuSlotOut[];
   owned_installations: string[];
+  ssh_targets?: PluginSshTargetOut[];
   docker_insecure_registries?: string[];
   docker_available?: boolean;
   uv_available?: boolean;
@@ -133,6 +149,7 @@ export interface PluginDeployerStatusOut {
   allowed_ports: number[];
   available_gpus: PluginDeployGpuSlotOut[];
   owned_installations: string[];
+  ssh_targets?: PluginSshTargetOut[];
   docker_available?: boolean;
   uv_available?: boolean;
   execution_modes?: Array<"container" | "uv_venv">;
@@ -181,12 +198,17 @@ export interface DeployInferenceSshPayload {
   package_path?: string | null;
   host_port: number;
   container_port?: number;
+  cpus?: number;
+  gpu_resource_id?: string | null;
   gpu_uuid?: string | null;
+  return_probe_url?: string | null;
   source_tier?: "official" | "third_party";
 }
 
 export interface ManageInferenceSshPayload {
   installation_id: string;
+  expected_revision?: number | null;
+  reconcile_job_id?: string | null;
   ssh_host: string;
   ssh_port?: number;
   ssh_username: string;
@@ -196,7 +218,7 @@ export interface ManageInferenceSshPayload {
   ssh_private_key?: string | null;
   ssh_passphrase?: string | null;
   runtime_mode?: "container" | "uv_venv";
-  operation: "logs" | "restart" | "stop" | "uninstall";
+  operation: SshManageOperation;
   tail?: number;
 }
 
@@ -482,6 +504,7 @@ export function resolveDeployerNodes(
         free_ports: status.allowed_ports,
         available_gpus: status.available_gpus,
         owned_installations: status.owned_installations,
+        ssh_targets: status.ssh_targets ?? [],
         docker_insecure_registries: [],
         docker_available: status.docker_available,
         uv_available: status.uv_available,

@@ -54,12 +54,17 @@ class EphemeralSshCredential:
     def __repr__(self) -> str:
         return f"EphemeralSshCredential(auth_method={self.auth_method!r}, secret=[REDACTED])"
 
+    def __str__(self) -> str:
+        return self.__repr__()
+
 
 @dataclass(frozen=True)
 class _VaultEntry:
     credential: EphemeralSshCredential
     expires_at: float
     deployment: str
+    action: str | None = None
+    installation_id: str | None = None
 
 
 class EphemeralSshVault:
@@ -78,6 +83,8 @@ class EphemeralSshVault:
         credential: EphemeralSshCredential,
         *,
         deployment: str,
+        action: str | None = None,
+        installation_id: str | None = None,
         ttl_seconds: float | None = None,
     ) -> str:
         now = time.monotonic()
@@ -89,11 +96,18 @@ class EphemeralSshVault:
                 credential=credential,
                 expires_at=now + ttl,
                 deployment=deployment,
+                action=action,
+                installation_id=installation_id,
             )
         return cred_id
 
     def consume(
-        self, credential_id: str, *, deployment: str | None = None
+        self,
+        credential_id: str,
+        *,
+        deployment: str | None = None,
+        action: str | None = None,
+        installation_id: str | None = None,
     ) -> EphemeralSshCredential | None:
         now = time.monotonic()
         with self._lock:
@@ -102,6 +116,18 @@ class EphemeralSshVault:
             if entry is None:
                 return None
             if deployment is not None and entry.deployment != deployment:
+                return None
+            if (
+                action is not None
+                and entry.action is not None
+                and entry.action != action
+            ):
+                return None
+            if (
+                installation_id is not None
+                and entry.installation_id is not None
+                and entry.installation_id != installation_id
+            ):
                 return None
             self._entries.pop(credential_id, None)
             return entry.credential

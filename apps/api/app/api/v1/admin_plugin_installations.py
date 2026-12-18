@@ -759,6 +759,22 @@ async def activate(
                 "message": "Authenticated endpoint facts do not match the installation.",
             },
         ) from None
+    except (InferenceHostDenied, RuntimeError) as exc:
+        if is_host_denied_error(exc):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_installation_host_denied",
+                    "message": str(exc),
+                },
+            ) from None
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_endpoint_unavailable",
+                "message": str(exc),
+            },
+        ) from None
     try:
         await topology.command_plugin_installation(
             installation_id,
@@ -1180,6 +1196,22 @@ async def quiesce(
     except (ValueError, PluginObservationRejected):
         raise HTTPException(
             status_code=409, detail={"error_code": "plugin_endpoint_mismatch"}
+        ) from None
+    except (InferenceHostDenied, RuntimeError) as exc:
+        if is_host_denied_error(exc):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_installation_host_denied",
+                    "message": str(exc),
+                },
+            ) from None
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_endpoint_unavailable",
+                "message": str(exc),
+            },
         ) from None
     await db.commit()
     quiesce_op_token = (

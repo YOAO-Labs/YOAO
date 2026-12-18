@@ -94,6 +94,19 @@ class PluginCatalogImageOut(BaseModel):
     source: Literal["local", "registry"] = "registry"
 
 
+class PluginSshTargetOut(BaseModel):
+    installation_id: str
+    deployment: str | None = None
+    ssh_host: str
+    ssh_port: int = 22
+    ssh_username: str
+    expected_host_key_fingerprint: str
+    auth_method: Literal["password", "private_key"] = "password"
+    runtime_mode: Literal["container", "uv_venv"] = "container"
+    host_port: int
+    last_verified_at: str | None = None
+
+
 class PluginDeployJobOut(BaseModel):
     id: str
     action: DeployAction
@@ -150,6 +163,7 @@ class PluginDeployerNodeOut(BaseModel):
     free_ports: list[int] = Field(default_factory=list)
     available_gpus: list[PluginDeployGpuSlotOut] = Field(default_factory=list)
     owned_installations: list[str] = Field(default_factory=list)
+    ssh_targets: list[PluginSshTargetOut] = Field(default_factory=list)
     docker_insecure_registries: list[str] = Field(default_factory=list)
     docker_available: bool = True
     uv_available: bool = False
@@ -175,6 +189,7 @@ class PluginDeployerStatusOut(BaseModel):
     allowed_ports: list[int] = Field(default_factory=list)
     available_gpus: list[PluginDeployGpuSlotOut] = Field(default_factory=list)
     owned_installations: list[str] = Field(default_factory=list)
+    ssh_targets: list[PluginSshTargetOut] = Field(default_factory=list)
     docker_available: bool = False
     uv_available: bool = False
     execution_modes: list[Literal["container", "uv_venv"]] = Field(default_factory=list)
@@ -333,14 +348,21 @@ class DeployInferenceSshPayload(BaseModel):
     package_path: StrictStr | None = Field(default=None, max_length=512)
     host_port: StrictInt = Field(ge=1, le=65535)
     container_port: StrictInt = Field(default=8000, ge=1, le=65535)
+    cpus: StrictFloat | StrictInt = Field(default=2, gt=0, le=256)
+    gpu_resource_id: StrictStr | None = Field(
+        default=None, min_length=1, max_length=255
+    )
     gpu_uuid: StrictStr | None = Field(default=None, max_length=128)
+    return_probe_url: StrictStr | None = Field(default=None, max_length=512)
     source_tier: Literal["official", "third_party"] = "official"
 
 
 class ManageInferenceSshPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    installation_id: StrictStr = Field(min_length=1, max_length=128)
+    installation_id: uuid.UUID
+    expected_revision: StrictInt | None = Field(default=None, ge=1)
+    reconcile_job_id: uuid.UUID | None = None
     ssh_host: StrictStr = Field(min_length=1, max_length=254)
     ssh_port: StrictInt = Field(default=22, ge=1, le=65535)
     ssh_username: StrictStr = Field(min_length=1, max_length=64)
@@ -350,7 +372,7 @@ class ManageInferenceSshPayload(BaseModel):
     ssh_private_key: StrictStr | None = Field(default=None, max_length=16384)
     ssh_passphrase: StrictStr | None = Field(default=None, max_length=512)
     runtime_mode: Literal["container", "uv_venv"] = "container"
-    operation: Literal["logs", "restart", "stop", "uninstall"]
+    operation: Literal["logs", "restart", "stop", "uninstall", "reauth_preflight"]
     tail: StrictInt = Field(default=120, ge=1, le=500)
 
 
@@ -372,6 +394,8 @@ class RunnerEphemeralConsumeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     deployment: StrictStr = Field(min_length=1, max_length=64)
+    action: Literal["deploy_inference_ssh", "manage_inference_ssh"] | None = None
+    installation_id: uuid.UUID | None = None
 
 
 class RunnerEphemeralConsumeOut(BaseModel):
@@ -660,6 +684,20 @@ class RunnerCatalogImageIn(BaseModel):
     source: Literal["local", "registry"] = "registry"
 
 
+class RunnerSshTargetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    installation_id: uuid.UUID
+    ssh_host: StrictStr = Field(min_length=1, max_length=254)
+    ssh_port: StrictInt = Field(default=22, ge=1, le=65535)
+    ssh_username: StrictStr = Field(min_length=1, max_length=64)
+    expected_host_key_fingerprint: StrictStr = Field(min_length=10, max_length=128)
+    auth_method: Literal["password", "private_key"] = "password"
+    runtime_mode: Literal["container", "uv_venv"] = "container"
+    host_port: StrictInt = Field(ge=1, le=65535)
+    last_verified_at: StrictStr | None = Field(default=None, max_length=64)
+
+
 class RunnerHeartbeatIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -673,6 +711,7 @@ class RunnerHeartbeatIn(BaseModel):
     occupied_ports: list[StrictInt] = Field(default_factory=list, max_length=512)
     available_gpus: list[RunnerGpuSlotIn] = Field(default_factory=list, max_length=64)
     owned_installations: list[StrictStr] = Field(default_factory=list, max_length=512)
+    ssh_targets: list[RunnerSshTargetIn] = Field(default_factory=list, max_length=512)
     docker_insecure_registries: list[StrictStr] = Field(
         default_factory=list, max_length=64
     )
@@ -1115,6 +1154,9 @@ async def report_plugin_deployer_heartbeat(
                     slot.model_dump(mode="json") for slot in data.available_gpus
                 ],
                 "owned_installations": list(data.owned_installations),
+                "ssh_targets": [
+                    item.model_dump(mode="json") for item in data.ssh_targets
+                ],
                 "docker_insecure_registries": list(data.docker_insecure_registries),
                 "docker_available": data.docker_available,
                 "uv_available": data.uv_available,
@@ -1363,6 +1405,12 @@ async def _build_installation_update_evaluations(
     cached_images = [
         item for n in online_nodes for item in (n.get("catalog_images") or [])
     ]
+    ssh_managed_ids = {
+        str(item["installation_id"])
+        for n in online_nodes
+        for item in (n.get("ssh_targets") or [])
+        if isinstance(item, dict) and item.get("installation_id")
+    }
 
     catalog_offline = False
     catalog_error: str | None = None
@@ -1475,6 +1523,9 @@ async def _build_installation_update_evaluations(
                 if isinstance(obs.get("artifact"), str) and obs["artifact"].strip():
                     running_artifact = obs["artifact"].strip()
 
+        is_ssh_managed = inst_id_str in ssh_managed_ids or bool(
+            saved.get("is_ssh_managed")
+        )
         evaluated = evaluate_installation_update_status(
             installation_id=inst_id_str,
             plugin_id=plugin_id,
@@ -1494,6 +1545,8 @@ async def _build_installation_update_evaluations(
             installed_models=[m.id for m in inst.manifest.models],
             upstream_models=upstream_models,
             security_profile=security_profile,
+            is_ssh_managed=is_ssh_managed,
+            has_remote_ssh_auth=False,
             offline=offline,
             last_checked_at=last_checked_at,
             last_successful_check_at=last_successful_check_at,
@@ -1733,7 +1786,14 @@ async def consume_ephemeral_ssh_credential(
 ) -> RunnerEphemeralConsumeOut:
     from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
 
-    cred = ssh_ephemeral_vault.consume(str(credential_id), deployment=data.deployment)
+    cred = ssh_ephemeral_vault.consume(
+        str(credential_id),
+        deployment=data.deployment,
+        action=data.action,
+        installation_id=(
+            str(data.installation_id) if data.installation_id is not None else None
+        ),
+    )
     if cred is None:
         raise HTTPException(
             status_code=404,
@@ -1761,10 +1821,46 @@ async def submit_plugin_deploy_job(
     payload = data.extract_payload()
     ephemeral_ssh_cred_id: str | None = None
     if data.action in {"deploy_inference_ssh", "manage_inference_ssh"}:
+        from yoao_inference.host_guard import (
+            InferenceAllowlistInvalid,
+            InferenceHostDenied,
+            resolve_pinned_inference_ips,
+        )
+        from app.services.plugin_egress_settings import (
+            get_effective_inference_security_profile,
+            get_inference_plugin_allowlists,
+        )
         from app.services.ssh_ephemeral_credentials import (
             EphemeralSshCredential,
             ssh_ephemeral_vault,
         )
+
+        ssh_host = str(payload.get("ssh_host") or "").strip()
+        effective_profile = get_effective_inference_security_profile()
+        private_allowlist: list[str] = []
+        loopback_allowlist: list[str] = []
+        enforce_allowlist = False
+        if effective_profile == "strict" and isinstance(db, AsyncSession):
+            (
+                private_allowlist,
+                loopback_allowlist,
+            ) = await get_inference_plugin_allowlists(db)
+            enforce_allowlist = True
+        try:
+            resolve_pinned_inference_ips(
+                ssh_host,
+                private_host_allowlist=private_allowlist,
+                loopback_host_allowlist=loopback_allowlist,
+                enforce_private_and_loopback=enforce_allowlist,
+            )
+        except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "ssh_target_host_denied",
+                    "message": str(exc),
+                },
+            ) from None
 
         auth_method = str(payload.get("auth_method") or "")
         raw_password = payload.pop("ssh_password", None)
@@ -1788,6 +1884,11 @@ async def submit_plugin_deploy_job(
                         "message": "SSH 密钥认证必须提供私钥内容。",
                     },
                 )
+        target_inst_for_vault = (
+            str(payload["installation_id"])
+            if payload.get("installation_id") is not None
+            else None
+        )
         ephemeral_ssh_cred_id = ssh_ephemeral_vault.put(
             EphemeralSshCredential(
                 auth_method=auth_method,
@@ -1796,6 +1897,8 @@ async def submit_plugin_deploy_job(
                 passphrase=raw_passphrase if auth_method == "private_key" else None,
             ),
             deployment=data.expected_deployment,
+            action=data.action,
+            installation_id=target_inst_for_vault,
         )
         payload["ephemeral_credential_id"] = ephemeral_ssh_cred_id
     if data.action == "deploy_inference_container" or (
@@ -1851,21 +1954,34 @@ async def submit_plugin_deploy_job(
             "official" if verified_official_entry else "third_party"
         )
 
-    if data.action in {"deploy_inference_container", "deploy_inference_uv"}:
+    if data.action in {
+        "deploy_inference_container",
+        "deploy_inference_uv",
+        "deploy_inference_ssh",
+    }:
         from app.services.plugin_egress_settings import (
             get_effective_inference_security_profile,
         )
 
         is_trusted_official = (
             bool(payload.get("catalog_verified_official"))
-            if data.action == "deploy_inference_container"
+            if data.action in {"deploy_inference_container", "deploy_inference_ssh"}
             else payload.get("source_tier") == "official"
         )
         payload["auto_approve_official_assets"] = (
             get_effective_inference_security_profile() == "lan" and is_trusted_official
         )
 
-    if data.action == "retire_inference_container" and hasattr(db, "execute"):
+    if (
+        data.action == "retire_inference_container"
+        or (
+            data.action == "manage_inference_ssh"
+            and payload.get("operation") == "uninstall"
+        )
+    ) and (
+        isinstance(db, AsyncSession)
+        or asyncio.iscoroutinefunction(getattr(db, "execute", None))
+    ):
         from app.services import learning_registry_usage
         from app.services.inference_topology_data import InferenceTopologyData
 
@@ -1877,6 +1993,12 @@ async def submit_plugin_deploy_job(
                 db, existing_inst.registry_id
             )
             if usage.active_releases or usage.frozen_executions:
+                if ephemeral_ssh_cred_id is not None:
+                    from app.services.ssh_ephemeral_credentials import (
+                        ssh_ephemeral_vault,
+                    )
+
+                    ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
                 raise HTTPException(
                     status_code=409,
                     detail={

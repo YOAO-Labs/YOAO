@@ -635,4 +635,144 @@ describe("InferenceContainerDeployModal", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("受控包根目录");
     expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
   });
+
+  it("submits re-authenticated manage_inference_ssh with expected_revision, blocks on host key drift, and keeps secrets out of storage", async () => {
+    const pinnedFp = `SHA256:${"C".repeat(43)}`;
+    const driftedFp = `SHA256:${"D".repeat(43)}`;
+    const instId = "99999999-9999-4999-8999-999999999999";
+    const secretPw = "ReauthOnlyInMemory#88";
+
+    vi.mocked(adminPluginDeploymentsApi.probeSshFingerprint).mockResolvedValueOnce({
+      host: "192.168.10.50",
+      port: 22,
+      key_type: "ssh-ed25519",
+      fingerprint: driftedFp,
+    });
+
+    const { unmount } = renderModal({
+      prefill: null,
+      sshManageTarget: {
+        installationId: instId,
+        displayName: "RapidOCR 远端容器",
+        expectedRevision: 4,
+        deployment: "local",
+        sshHost: "192.168.10.50",
+        sshPort: 22,
+        sshUsername: "ubuntu",
+        expectedHostKeyFingerprint: pinnedFp,
+        authMethod: "password",
+        runtimeMode: "container",
+        hostPort: 8005,
+        operation: "restart",
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "重新探测当前主机指纹" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("指纹已变更");
+    const driftedBtn = screen.getByRole("button", {
+      name: "授权并执行远程动作",
+    }) as HTMLButtonElement;
+    expect(driftedBtn.disabled).toBe(true);
+    unmount();
+
+    const manageJob: PluginDeployJobOut = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      action: "manage_inference_ssh",
+      status: "succeeded",
+      phase: "complete",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "local",
+      events: [],
+      logs: [],
+      result: {
+        installation_id: instId,
+        operation: "uninstall",
+        status: "retired",
+        ssh_disconnected: true,
+      },
+      requires_inspection: false,
+    };
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(manageJob);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(manageJob);
+
+    renderModal({
+      prefill: null,
+      sshManageTarget: {
+        installationId: instId,
+        displayName: "RapidOCR 远端容器",
+        expectedRevision: 4,
+        deployment: "local",
+        sshHost: "192.168.10.50",
+        sshPort: 22,
+        sshUsername: "ubuntu",
+        expectedHostKeyFingerprint: pinnedFp,
+        authMethod: "password",
+        runtimeMode: "container",
+        hostPort: 8005,
+        operation: "uninstall",
+      },
+    });
+
+    fireEvent.change(screen.getByLabelText("临时 SSH 密码"), {
+      target: { value: secretPw },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "授权并卸载远端实例" }));
+
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "manage_inference_ssh",
+          expected_deployment: "local",
+          manage_ssh: expect.objectContaining({
+            installation_id: instId,
+            expected_revision: 4,
+            ssh_host: "192.168.10.50",
+            expected_host_key_fingerprint: pinnedFp,
+            ssh_password: secretPw,
+            operation: "uninstall",
+          }),
+        }),
+      );
+    });
+
+    for (const storage of [window.sessionStorage, window.localStorage]) {
+      for (let idx = 0; idx < storage.length; idx += 1) {
+        const key = storage.key(idx);
+        const val = key ? storage.getItem(key) : "";
+        expect(val ?? "").not.toContain(secretPw);
+      }
+    }
+  });
+
+  it("shows directional warning instead of claiming trial ready when remote_to_platform return probe fails", async () => {
+    const returnWarnJobId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", returnWarnJobId);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
+      id: returnWarnJobId,
+      action: "deploy_inference_ssh",
+      status: "succeeded",
+      phase: "complete",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "local",
+      events: [],
+      logs: [],
+      result: {
+        installation_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        trial_ready: false,
+        failed_direction: "remote_to_platform",
+        reachability: {
+          message: "远端到平台数据回程不可达（failed_direction=remote_to_platform）：不能直接试跑",
+        },
+      },
+      requires_inspection: false,
+    });
+
+    renderModal();
+
+    expect(
+      await screen.findByText(/远端到平台数据回程不可达（failed_direction=remote_to_platform）/),
+    ).toBeTruthy();
+  });
 });
