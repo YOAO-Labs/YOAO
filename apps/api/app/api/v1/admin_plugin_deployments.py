@@ -47,6 +47,7 @@ from app.services.plugin_image_resolver import (
     enrich_deployer_status_with_db_ports,
     inspect_node_readiness,
     onboard_deployer_node,
+    parse_oci_image_reference,
     resolve_oci_image_reference,
     resolve_plugin_target_artifact,
 )
@@ -115,6 +116,9 @@ class PluginSshTargetOut(BaseModel):
     runtime_mode: Literal["container", "uv_venv"] = "container"
     host_port: int
     last_verified_at: str | None = None
+    host_os: str | None = None
+    host_arch: str | None = None
+    python_version: str | None = None
 
 
 class PluginDeployJobOut(BaseModel):
@@ -736,6 +740,9 @@ class RunnerSshTargetIn(BaseModel):
     runtime_mode: Literal["container", "uv_venv"] = "container"
     host_port: StrictInt = Field(ge=1, le=65535)
     last_verified_at: StrictStr | None = Field(default=None, max_length=64)
+    host_os: StrictStr | None = Field(default=None, max_length=32)
+    host_arch: StrictStr | None = Field(default=None, max_length=32)
+    python_version: StrictStr | None = Field(default=None, max_length=64)
 
 
 class RunnerHeartbeatIn(BaseModel):
@@ -1229,13 +1236,22 @@ async def report_plugin_deployer_heartbeat(
             recover=data.recover,
             acknowledge_jobs=[str(item) for item in data.acknowledge_jobs],
         )
+        platform_store = NodeTargetPlatformStore(store.directory)
         if data.host_os or data.host_arch or data.python_version:
-            NodeTargetPlatformStore(store.directory).write(
+            platform_store.write(
                 data.deployment,
                 host_os=data.host_os,
                 host_arch=data.host_arch,
                 python_version=data.python_version,
             )
+        for ssh_item in data.ssh_targets:
+            if ssh_item.host_os or ssh_item.host_arch or ssh_item.python_version:
+                platform_store.write_ssh_target_platform(
+                    str(ssh_item.installation_id),
+                    host_os=ssh_item.host_os,
+                    host_arch=ssh_item.host_arch,
+                    python_version=ssh_item.python_version,
+                )
     except DeployerValidationError as exc:
         raise HTTPException(
             status_code=422,
@@ -2123,21 +2139,68 @@ async def _build_installation_update_evaluations(
             owner_node, getattr(store, "directory", None)
         )
 
-        node_target_os = (
-            str(owner_node["host_os"])
-            if owner_node and isinstance(owner_node.get("host_os"), str)
-            else "linux"
-        )
-        node_target_arch = (
-            str(owner_node["host_arch"])
-            if owner_node and isinstance(owner_node.get("host_arch"), str)
-            else None
-        )
-        node_python_ver = (
-            str(owner_node["python_version"])
-            if owner_node and isinstance(owner_node.get("python_version"), str)
-            else None
-        )
+        if is_ssh_managed:
+            ssh_plat = (
+                NodeTargetPlatformStore(store.directory).read_ssh_target_platform(
+                    inst_id_str
+                )
+                if getattr(store, "directory", None) is not None
+                else {}
+            )
+            raw_ssh_os = (
+                (ssh_target.get("host_os") if isinstance(ssh_target, Mapping) else None)
+                or ssh_plat.get("host_os")
+                or saved.get("ssh_target_os")
+            )
+            raw_ssh_arch = (
+                (
+                    ssh_target.get("host_arch")
+                    if isinstance(ssh_target, Mapping)
+                    else None
+                )
+                or ssh_plat.get("host_arch")
+                or saved.get("ssh_target_arch")
+            )
+            raw_ssh_py = (
+                (
+                    ssh_target.get("python_version")
+                    if isinstance(ssh_target, Mapping)
+                    else None
+                )
+                or ssh_plat.get("python_version")
+                or saved.get("ssh_target_python_version")
+            )
+            node_target_os = (
+                str(raw_ssh_os)
+                if isinstance(raw_ssh_os, str) and raw_ssh_os.strip()
+                else "linux"
+            )
+            node_target_arch = (
+                str(raw_ssh_arch)
+                if isinstance(raw_ssh_arch, str) and raw_ssh_arch.strip()
+                else None
+            )
+            node_python_ver = (
+                str(raw_ssh_py)
+                if isinstance(raw_ssh_py, str) and raw_ssh_py.strip()
+                else None
+            )
+        else:
+            node_target_os = (
+                str(owner_node["host_os"])
+                if owner_node and isinstance(owner_node.get("host_os"), str)
+                else "linux"
+            )
+            node_target_arch = (
+                str(owner_node["host_arch"])
+                if owner_node and isinstance(owner_node.get("host_arch"), str)
+                else None
+            )
+            node_python_ver = (
+                str(owner_node["python_version"])
+                if owner_node and isinstance(owner_node.get("python_version"), str)
+                else None
+            )
         inst_device = str(inst.manifest.resource.device or "cpu").lower()
         target_supported = True
         target_unsupported_reason: str | None = None
@@ -2147,7 +2210,11 @@ async def _build_installation_update_evaluations(
             upstream_version = cat_match.version
             upstream_content_hash = cat_match.content_hash
             cat_targets = list(getattr(cat_match, "target_artifacts", None) or [])
-            if cat_targets and inst.execution_mode in {"container", "uv_venv"}:
+            if (
+                cat_targets
+                and inst.execution_mode in {"container", "uv_venv"}
+                and (not is_ssh_managed or node_target_arch is not None)
+            ):
                 try:
                     selected_up_target = select_target_artifact(
                         [
@@ -2196,7 +2263,11 @@ async def _build_installation_update_evaluations(
         if refresh_upstream:
             last_checked_at = now_iso
             check_succeeded = not catalog_offline
-            if tracked_ref and allowed_hosts:
+            if (
+                tracked_ref
+                and allowed_hosts
+                and (not is_ssh_managed or node_target_arch is not None)
+            ):
                 try:
                     resolved = await _call_resolve_oci_image_reference(
                         tracked_ref,
@@ -2645,39 +2716,58 @@ async def enqueue_plugin_installation_update_job(
 
     candidate_image = apply_in.candidate_image or ev.candidate_artifact
     if candidate_image and "@sha256:" not in candidate_image:
-        try:
-            resolved_img = await _call_resolve_oci_image_reference(
-                candidate_image,
-                allowed_image_hosts=list(owner_node.get("allowed_image_hosts") or []),
-                cached_images=list(owner_node.get("catalog_images") or []),
-                target_os=(
-                    str(owner_node["host_os"])
-                    if isinstance(owner_node.get("host_os"), str)
-                    else None
-                ),
-                target_arch=(
-                    str(owner_node["host_arch"])
-                    if isinstance(owner_node.get("host_arch"), str)
-                    else None
-                ),
-                target_device=str(
-                    inst_resp.installation.manifest.resource.device or "cpu"
-                ).lower(),
-            )
-            candidate_image = str(resolved_img["resolved_image"])
-        except TargetUnsupportedImageError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=exc.to_detail(),
-            ) from None
-        except ImageResolveError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "plugin_image_resolve_failed",
-                    "message": str(exc),
-                },
-            ) from None
+        if ev.is_ssh_managed:
+            try:
+                parse_oci_image_reference(
+                    candidate_image,
+                    allowed_image_hosts=list(
+                        owner_node.get("allowed_image_hosts") or []
+                    ),
+                )
+            except ImageResolveError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "error_code": "plugin_image_resolve_failed",
+                        "message": str(exc),
+                    },
+                ) from None
+        else:
+            try:
+                resolved_img = await _call_resolve_oci_image_reference(
+                    candidate_image,
+                    allowed_image_hosts=list(
+                        owner_node.get("allowed_image_hosts") or []
+                    ),
+                    cached_images=list(owner_node.get("catalog_images") or []),
+                    target_os=(
+                        str(owner_node["host_os"])
+                        if isinstance(owner_node.get("host_os"), str)
+                        else None
+                    ),
+                    target_arch=(
+                        str(owner_node["host_arch"])
+                        if isinstance(owner_node.get("host_arch"), str)
+                        else None
+                    ),
+                    target_device=str(
+                        inst_resp.installation.manifest.resource.device or "cpu"
+                    ).lower(),
+                )
+                candidate_image = str(resolved_img["resolved_image"])
+            except TargetUnsupportedImageError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=exc.to_detail(),
+                ) from None
+            except ImageResolveError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "error_code": "plugin_image_resolve_failed",
+                        "message": str(exc),
+                    },
+                ) from None
 
     candidate_pkg = apply_in.candidate_package_path or saved_state.get(
         "tracked_package_path"

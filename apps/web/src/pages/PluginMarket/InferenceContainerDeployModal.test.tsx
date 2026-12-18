@@ -782,7 +782,10 @@ describe("InferenceContainerDeployModal", () => {
 
   it("shows structured unsupported-target alert and hides local source directory input on unsupported arch", async () => {
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockRejectedValue(
-      new Error("插件 yolo 不支持目标架构 linux/arm64（已发布目标：uv_venv:linux/amd64/cuda）。"),
+      Object.assign(
+        new Error("插件 yolo 不支持目标架构 linux/arm64（已发布目标：uv_venv:linux/amd64/cuda）。"),
+        { code: "plugin_target_unsupported" },
+      ),
     );
 
     renderModal({
@@ -857,5 +860,79 @@ describe("InferenceContainerDeployModal", () => {
       name: "一键安装独立 uv 环境",
     }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
+  });
+
+  it("does not misclassify transient resolveTarget failures as unsupported target", async () => {
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockRejectedValue(
+      Object.assign(new Error("镜像仓库暂时不可达"), {
+        code: "plugin_image_resolve_failed",
+      }),
+    );
+
+    renderModal({
+      prefill: {
+        catalogId: "rapidocr",
+        displayName: "RapidOCR",
+        sourceTier: "official",
+      },
+      deployerStatus: {
+        available: true,
+        deployment: "uv-offline",
+        runner_id: "runner-uv-offline",
+        endpoint_host: "127.0.0.1",
+        allowed_image_hosts: ["ghcr.io"],
+        docker_network: "yoao-plugins",
+        allowed_ports: [18105],
+        available_gpus: [],
+        owned_installations: [],
+        docker_available: false,
+        uv_available: true,
+        execution_modes: ["uv_venv"],
+        allowed_build_roots: ["/opt/yoao-plugins"],
+        requires_inspection: false,
+        jobs: [],
+        nodes: [
+          {
+            deployment: "uv-offline",
+            runner_id: "runner-uv-offline",
+            endpoint_host: "127.0.0.1",
+            hostname: "uv-offline",
+            host_os: "linux",
+            host_arch: "amd64",
+            python_version: "3.12.3",
+            transport: "http",
+            online: true,
+            available: true,
+            allowed_image_hosts: ["ghcr.io"],
+            docker_network: "yoao-plugins",
+            allowed_ports: [18105],
+            occupied_ports: [],
+            free_ports: [18105],
+            available_gpus: [],
+            owned_installations: [],
+            docker_available: false,
+            uv_available: true,
+            execution_modes: ["uv_venv"],
+            allowed_build_roots: ["/opt/yoao-plugins"],
+            catalog_images: [],
+            requires_inspection: false,
+            last_seen_at: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalled();
+    });
+
+    expect(screen.queryByText("当前目标机器暂不受此插件支持")).toBeNull();
+    const pkgInput = screen.getByLabelText(/官方插件包目录/) as HTMLInputElement;
+    expect(pkgInput).toBeTruthy();
+    fireEvent.change(pkgInput, { target: { value: "/opt/yoao-plugins/rapidocr" } });
+    const submitBtn = screen.getByRole("button", {
+      name: "一键安装独立 uv 环境",
+    }) as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(false);
   });
 });

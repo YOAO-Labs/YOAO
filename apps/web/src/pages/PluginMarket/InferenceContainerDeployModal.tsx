@@ -130,6 +130,20 @@ function rewriteLoopbackRegistryForNode(imageRef: string, allowedHosts: readonly
   return `${replacement}${trimmed.slice(slashIdx)}`;
 }
 
+function isTargetUnsupportedError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { code?: unknown; detailRaw?: unknown };
+  if (rec.code === "plugin_target_unsupported") return true;
+  if (
+    rec.detailRaw &&
+    typeof rec.detailRaw === "object" &&
+    (rec.detailRaw as { error_code?: unknown }).error_code === "plugin_target_unsupported"
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function formatCatalogImageOption(item: PluginCatalogImageOut): string {
   const title = item.repo_tag ?? `${item.registry_host}/${item.repository}`;
   const parts: string[] = [title];
@@ -706,11 +720,15 @@ export function InferenceContainerDeployModal({
       .catch((err) => {
         if (cancelled) return;
         setResolvedTargetArtifact(null);
-        setTargetUnsupportedReason(
-          err instanceof Error
-            ? err.message
-            : `当前目标机（${selectedNode.host_os ?? "linux"}/${selectedNode.host_arch ?? "unknown"}）无匹配插件包。`,
-        );
+        if (isTargetUnsupportedError(err)) {
+          setTargetUnsupportedReason(
+            err instanceof Error
+              ? err.message
+              : `当前目标机（${selectedNode.host_os ?? "linux"}/${selectedNode.host_arch ?? "unknown"}）无匹配插件包。`,
+          );
+        } else {
+          setTargetUnsupportedReason(null);
+        }
       });
     return () => {
       cancelled = true;
@@ -756,9 +774,10 @@ export function InferenceContainerDeployModal({
       return resolved.resolved_image;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "解析镜像摘要失败，请检查仓库与标签。";
-      if (msg.includes("不支持目标") || msg.includes("架构") || msg.includes("操作系统")) {
+      if (isTargetUnsupportedError(err)) {
         setTargetUnsupportedReason(msg);
       } else {
+        setTargetUnsupportedReason(null);
         setErrorMsg(msg);
       }
       return null;

@@ -649,16 +649,44 @@ class LocalFileJobTransport:
         recorded = self.store.record_node_heartbeat(
             full, recover=recover, acknowledge_jobs=acknowledge_jobs
         )
-        if full.get("host_os") or full.get("host_arch") or full.get("python_version"):
+        if (
+            full.get("host_os")
+            or full.get("host_arch")
+            or full.get("python_version")
+            or full.get("ssh_targets")
+        ):
             try:
                 from app.services.plugin_image_resolver import NodeTargetPlatformStore
 
-                NodeTargetPlatformStore(self.store.directory).write(
-                    str(full["deployment"]),
-                    host_os=full.get("host_os"),
-                    host_arch=full.get("host_arch"),
-                    python_version=full.get("python_version"),
-                )
+                platform_store = NodeTargetPlatformStore(self.store.directory)
+                if (
+                    full.get("host_os")
+                    or full.get("host_arch")
+                    or full.get("python_version")
+                ):
+                    platform_store.write(
+                        str(full["deployment"]),
+                        host_os=full.get("host_os"),
+                        host_arch=full.get("host_arch"),
+                        python_version=full.get("python_version"),
+                    )
+                for ssh_item in full.get("ssh_targets") or []:
+                    if not isinstance(ssh_item, Mapping):
+                        continue
+                    ssh_inst_id = ssh_item.get("installation_id")
+                    if not isinstance(ssh_inst_id, str) or not ssh_inst_id.strip():
+                        continue
+                    if (
+                        ssh_item.get("host_os")
+                        or ssh_item.get("host_arch")
+                        or ssh_item.get("python_version")
+                    ):
+                        platform_store.write_ssh_target_platform(
+                            ssh_inst_id.strip(),
+                            host_os=ssh_item.get("host_os"),
+                            host_arch=ssh_item.get("host_arch"),
+                            python_version=ssh_item.get("python_version"),
+                        )
             except Exception:
                 pass
         return recorded
@@ -1612,26 +1640,29 @@ class PluginDeployerRunner:
                 if locator.get("auth_method") == "private_key"
                 else "password"
             )
-            targets.append(
-                {
-                    "installation_id": inst_id,
-                    "ssh_host": ssh_host,
-                    "ssh_port": int(locator.get("ssh_port") or 22),
-                    "ssh_username": ssh_username,
-                    "expected_host_key_fingerprint": fingerprint,
-                    "auth_method": auth_method,
-                    "runtime_mode": runtime_mode,
-                    "host_port": int(
-                        locator.get("host_port") or data.get("host_port") or 8000
-                    ),
-                    "last_verified_at": (
-                        str(locator["last_verified_at"])
-                        if isinstance(locator.get("last_verified_at"), str)
-                        and locator["last_verified_at"].strip()
-                        else None
-                    ),
-                }
-            )
+            entry: dict[str, Any] = {
+                "installation_id": inst_id,
+                "ssh_host": ssh_host,
+                "ssh_port": int(locator.get("ssh_port") or 22),
+                "ssh_username": ssh_username,
+                "expected_host_key_fingerprint": fingerprint,
+                "auth_method": auth_method,
+                "runtime_mode": runtime_mode,
+                "host_port": int(
+                    locator.get("host_port") or data.get("host_port") or 8000
+                ),
+                "last_verified_at": (
+                    str(locator["last_verified_at"])
+                    if isinstance(locator.get("last_verified_at"), str)
+                    and locator["last_verified_at"].strip()
+                    else None
+                ),
+            }
+            for plat_key in ("host_os", "host_arch", "python_version"):
+                raw_val = locator.get(plat_key)
+                if isinstance(raw_val, str) and raw_val.strip():
+                    entry[plat_key] = raw_val.strip()
+            targets.append(entry)
         return targets
 
     def _heartbeat_payload(self) -> dict[str, Any]:
@@ -2737,8 +2768,12 @@ class PluginDeployerRunner:
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         payload = job["payload"]
+        gpu_resource_id = payload.get("gpu_resource_id")
+        physical_gpu_uuid = payload.get("physical_gpu_uuid")
         image = self.resolve_image_reference(
-            str(payload.get("image") or ""), reporter=reporter
+            str(payload.get("image") or ""),
+            reporter=reporter,
+            target_device="cuda" if (gpu_resource_id or physical_gpu_uuid) else "cpu",
         )
         host_port = int(payload["host_port"])
         if host_port not in self.allowed_ports:
@@ -2750,8 +2785,6 @@ class PluginDeployerRunner:
             )
         cpus = float(payload["cpus"])
         name = str(payload["name"]).strip()
-        gpu_resource_id = payload.get("gpu_resource_id")
-        physical_gpu_uuid = payload.get("physical_gpu_uuid")
         if gpu_resource_id or physical_gpu_uuid:
             matched = any(
                 slot.get("gpu_resource_id") == gpu_resource_id
@@ -4394,6 +4427,10 @@ class PluginDeployerRunner:
                     client,
                     package_path=package_path,
                     source_tier=source_tier,
+                    target=facts.to_target_machine_spec(
+                        device=remote_device,
+                        execution_mode="uv_venv",
+                    ),
                 )
                 manifest = uv_pkg.manifest
                 plugin_ssh_deployer.validate_remote_host_preflight(
@@ -4463,6 +4500,9 @@ class PluginDeployerRunner:
                 "runtime_mode": runtime_mode,
                 "host_port": host_port,
                 "container_port": effective_container_port,
+                "host_os": facts.os_name,
+                "host_arch": facts.normalized_arch,
+                "python_version": facts.python_version,
                 "last_verified_at": _utc_now_iso(),
             }
             receipt_doc = {
@@ -6280,6 +6320,10 @@ class PluginDeployerRunner:
                     return
                 except Exception:
                     pass
+            try:
+                self.artifact_cache.release_owner_refs(f"installation:{cand_id}")
+            except Exception:
+                pass
             if self._cancel_prepared_installation(cand_id, reporter) and cand_state_dir:
                 shutil.rmtree(cand_state_dir, ignore_errors=True)
 
@@ -6390,13 +6434,20 @@ class PluginDeployerRunner:
         payload = job["payload"]
         if not candidate_image_raw:
             raise DeployerRunnerError("容器更新缺少候选镜像引用", rolled_back=True)
-        pinned_candidate = self.resolve_image_reference(
-            candidate_image_raw, reporter=reporter
-        )
         raw_cfg = old_receipt.get("config")
         if not isinstance(raw_cfg, Mapping):
             raise DeployerRunnerError("原容器收据缺少锁定配置 config", rolled_back=True)
         orig_cfg = LocalPluginConfig.model_validate(raw_cfg)
+        target_device = (
+            str(orig_cfg.manifest.resource.device).lower()
+            if orig_cfg.manifest.resource.device
+            else ("cuda" if orig_cfg.physical_gpu_uuid else "cpu")
+        )
+        pinned_candidate = self.resolve_image_reference(
+            candidate_image_raw,
+            reporter=reporter,
+            target_device=target_device,
+        )
         current_artifact = str(
             orig_cfg.manifest.artifact
             or current_resp.installation.manifest.artifact
@@ -6777,8 +6828,14 @@ class PluginDeployerRunner:
     ) -> dict[str, Any]:
         from yoao._plugin_uv import (
             ensure_isolated_venv,
+            prepare_uv_package_weights,
             spawn_uv_plugin_process,
             validate_uv_package_source,
+        )
+        from yoao.plugin_artifact_cache import (
+            ArtifactCacheError,
+            TargetMachineSpec,
+            UnsupportedTargetError,
         )
         from yoao_inference_contract.plugin import (
             PluginActivateRequest,
@@ -6792,12 +6849,31 @@ class PluginDeployerRunner:
                 "当前节点未配置受控插件包根目录 allowed_build_roots，拒绝 uv_venv 升级",
                 rolled_back=True,
             )
-        pkg_path = Path(candidate_pkg_raw or str(old_receipt.get("package_dir") or ""))
-        validated = validate_uv_package_source(
-            pkg_path,
-            source_tier="official",
-            allowed_roots=self.allowed_build_roots,
+        binding = PluginResourceBinding.model_validate(old_receipt["resource"])
+        local_uv_target = TargetMachineSpec(
+            os=self.host_os,
+            arch=self.host_arch,
+            device=(
+                "cuda"
+                if (
+                    binding.physical_gpu_uuid
+                    or current_resp.installation.manifest.resource.device == "cuda"
+                )
+                else "cpu"
+            ),
+            python_version=self.python_version,
+            execution_mode="uv_venv",
         )
+        pkg_path = Path(candidate_pkg_raw or str(old_receipt.get("package_dir") or ""))
+        try:
+            validated = validate_uv_package_source(
+                pkg_path,
+                source_tier="official",
+                allowed_roots=self.allowed_build_roots,
+                target=local_uv_target,
+            )
+        except UnsupportedTargetError as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
         old_lock = str(old_receipt.get("lockfile_sha256") or "")
         old_entry_sha = str(old_receipt.get("entrypoint_sha256") or "")
         old_ver = str(current_resp.installation.manifest.version or "")
@@ -6836,7 +6912,6 @@ class PluginDeployerRunner:
                 "message": msg,
             }
 
-        binding = PluginResourceBinding.model_validate(old_receipt["resource"])
         if binding.physical_gpu_uuid or validated.manifest.resource.device == "cuda":
             strategy = "drain_and_replace"
 
@@ -6918,6 +6993,30 @@ class PluginDeployerRunner:
                 )
             )
             cand_id = str(prepared.installation.installation_id)
+            if validated.weights:
+                reporter.event(
+                    "preparing",
+                    f"正在从共享引用计数缓存准备并核验 {len(validated.weights)} 个候选权重文件",
+                )
+                try:
+                    materialized_weights = prepare_uv_package_weights(
+                        validated,
+                        state_dir=cand_state_dir,
+                        owner_ref=f"installation:{cand_id}",
+                        cache=self.artifact_cache,
+                        caller_auth_scopes=list(
+                            payload.get("caller_auth_scopes") or ("public",)
+                        ),
+                        accepted_licenses=list(payload.get("accepted_licenses") or ()),
+                    )
+                except ArtifactCacheError as exc:
+                    raise DeployerRunnerError(str(exc), rolled_back=True) from None
+                reused_cnt = sum(1 for w in materialized_weights if w.cache_hit)
+                reporter.log(
+                    f"候选权重准备完成（总数={len(materialized_weights)}, 复用缓存={reused_cnt}）",
+                    stream="stdout",
+                    phase="preparing",
+                )
             self._write_update_job_ledger(
                 job_id,
                 {
@@ -7166,27 +7265,43 @@ class PluginDeployerRunner:
                 raise DeployerRunnerError(
                     "远端容器升级缺少候选镜像摘要", rolled_back=True
                 )
-            pinned_image = self.resolve_image_reference(
-                candidate_image_raw, reporter=reporter
-            )
-            if pinned_image == str(old_receipt.get("image") or ""):
-                msg = "远端候选镜像摘要与当前运行实例一致，跳过重复传输与重装。"
-                reporter.event("complete", msg)
-                return {
-                    "outcome": "no_change",
-                    "status": "no_change",
-                    "skipped_no_change": True,
-                    "installation_id": normalized,
-                    "previous_installation_id": normalized,
-                    "candidate_installation_id": None,
-                    "active_installation_id": normalized,
-                    "artifact": pinned_image,
-                    "ssh_bytes_transferred": 0,
-                    "message": msg,
-                }
-            local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
-            first_part = pinned_image.split("@", 1)[0]
-            if "/" in first_part:
+            if "@sha256:" in candidate_image_raw:
+                pinned_image = self.resolve_image_reference(
+                    candidate_image_raw, reporter=reporter
+                )
+                if pinned_image == str(old_receipt.get("image") or ""):
+                    msg = "远端候选镜像摘要与当前运行实例一致，跳过重复传输与重装。"
+                    reporter.event("complete", msg)
+                    return {
+                        "outcome": "no_change",
+                        "status": "no_change",
+                        "skipped_no_change": True,
+                        "installation_id": normalized,
+                        "previous_installation_id": normalized,
+                        "candidate_installation_id": None,
+                        "active_installation_id": normalized,
+                        "artifact": pinned_image,
+                        "ssh_bytes_transferred": 0,
+                        "message": msg,
+                    }
+                local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
+                first_part = pinned_image.split("@", 1)[0]
+            else:
+                try:
+                    from app.services.plugin_image_resolver import (
+                        ImageResolveError,
+                        parse_oci_image_reference,
+                    )
+
+                    parsed_ref = parse_oci_image_reference(
+                        candidate_image_raw,
+                        allowed_image_hosts=self.allowed_image_hosts,
+                    )
+                    registry_host = parsed_ref.registry_host
+                except ImageResolveError as exc:
+                    raise DeployerRunnerError(str(exc), rolled_back=True) from None
+                first_part = candidate_image_raw.split("@", 1)[0]
+            if registry_host is None and "/" in first_part:
                 cand_host = first_part.split("/", 1)[0]
                 if "." in cand_host or ":" in cand_host or cand_host == "localhost":
                     registry_host = cand_host
@@ -7249,6 +7364,7 @@ class PluginDeployerRunner:
                 fingerprint=fingerprint,
                 auth_method=auth_method,
                 pinned_image=pinned_image,
+                candidate_image_raw=candidate_image_raw,
                 local_image_arch=local_image_arch,
                 registry_host=registry_host,
                 candidate_pkg=candidate_pkg,
@@ -7277,6 +7393,7 @@ class PluginDeployerRunner:
         fingerprint: str,
         auth_method: Literal["password", "private_key"],
         pinned_image: str | None,
+        candidate_image_raw: str = "",
         local_image_arch: str | None,
         registry_host: str | None,
         candidate_pkg: str | None,
@@ -7380,6 +7497,40 @@ class PluginDeployerRunner:
                     rolled_back=True,
                 )
 
+            remote_device = (
+                "cuda"
+                if (
+                    binding.physical_gpu_uuid
+                    or current_resp.installation.manifest.resource.device == "cuda"
+                )
+                else "cpu"
+            )
+            if runtime_mode == "container" and pinned_image is None:
+                pinned_image = self.resolve_image_reference(
+                    candidate_image_raw,
+                    reporter=reporter,
+                    target_os=facts.os_name,
+                    target_arch=facts.normalized_arch,
+                    target_device=remote_device,
+                )
+                if pinned_image == str(old_receipt.get("image") or ""):
+                    msg = "远端候选镜像摘要与当前运行实例一致，跳过重复传输与重装。"
+                    reporter.event("complete", msg)
+                    return {
+                        "outcome": "no_change",
+                        "status": "no_change",
+                        "skipped_no_change": True,
+                        "installation_id": normalized,
+                        "previous_installation_id": normalized,
+                        "candidate_installation_id": None,
+                        "active_installation_id": normalized,
+                        "artifact": pinned_image,
+                        "ssh_bytes_transferred": 0,
+                        "ssh_disconnected": True,
+                        "message": msg,
+                    }
+                local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
+
             manifest: Any = None
             verified_image_id: str | None = None
             image_target: str | None = None
@@ -7412,6 +7563,10 @@ class PluginDeployerRunner:
                     client,
                     package_path=candidate_pkg,
                     source_tier="official",
+                    target=facts.to_target_machine_spec(
+                        device=remote_device,
+                        execution_mode="uv_venv",
+                    ),
                 )
                 if (
                     uv_pkg.lockfile_sha256
@@ -7493,6 +7648,9 @@ class PluginDeployerRunner:
                 "runtime_mode": runtime_mode,
                 "host_port": cand_port,
                 "container_port": container_port,
+                "host_os": facts.os_name,
+                "host_arch": facts.normalized_arch,
+                "python_version": facts.python_version,
                 "last_verified_at": _utc_now_iso(),
             }
             cand_receipt_doc: dict[str, Any] = {

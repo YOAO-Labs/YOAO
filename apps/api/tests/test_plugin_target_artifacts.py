@@ -761,7 +761,7 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
         transport=transport,
         deployment="local",
         runner_id="runner-1",
-        allowed_build_roots=[pkg_root],
+        allowed_build_roots=[str(pkg_root)],
         state_root=state_root,
         artifact_cache=cache,
         wheelhouse_exporter=fake_wheelhouse,
@@ -826,3 +826,602 @@ def test_update_evaluation_blocks_unsupported_target_machine():
     assert ev.can_auto_execute is False
     assert ev.candidate_artifact is None
     assert any("linux/arm64" in reason for reason in ev.blocked_reasons)
+
+
+def test_bundle_exporter_enforces_auth_scope_on_explicit_and_search_root_weights(
+    tmp_path: Path,
+):
+    body = b"PRO-WEIGHT-EXPLICIT-PAYLOAD" * 128
+    digest = hashlib.sha256(body).hexdigest()
+    local_file = tmp_path / "models" / "pro.onnx"
+    local_file.parent.mkdir(parents=True)
+    local_file.write_bytes(body)
+
+    plan = {
+        "redistributable_weights": [
+            {
+                "id": "pro.onnx",
+                "path": "models/pro.onnx",
+                "sha256": digest,
+                "size_bytes": len(body),
+                "license": "Apache-2.0",
+                "redistributable": True,
+                "auth_scope": "entitlement:pro-tier",
+            }
+        ]
+    }
+    with pytest.raises(OfflineBundleError, match="权限"):
+        plugin_bundle_exporter._locate_redistributable_weights(
+            plan,
+            weight_search_roots=[tmp_path],
+            explicit_weight_files={"models/pro.onnx": local_file},
+            artifact_cache=None,
+            caller_auth_scopes=("public",),
+        )
+    resolved = plugin_bundle_exporter._locate_redistributable_weights(
+        plan,
+        weight_search_roots=[tmp_path],
+        explicit_weight_files={"models/pro.onnx": local_file},
+        artifact_cache=None,
+        caller_auth_scopes=("entitlement:pro-tier",),
+    )
+    assert len(resolved) == 1
+    assert resolved[0].source_file == local_file.resolve()
+
+
+def test_local_uv_update_validates_target_and_preserves_shared_weights_across_retire(
+    tmp_path: Path, monkeypatch
+):
+    runner_mod = _load_deployer_runner_module()
+    store = PluginDeployJobStore(tmp_path / "ops")
+    state_root = tmp_path / "state"
+    pkg_root = tmp_path / "pkgs"
+    pkg_root.mkdir()
+
+    shared_body = b"SHARED-UV-UPDATE-WEIGHT" * 512
+    shared_sha = hashlib.sha256(shared_body).hexdigest()
+    downloads: list[str] = []
+
+    def _make_uv_pkg(
+        rel: str, version: str, *, supported_arch: str, extra_line: str = ""
+    ) -> Path:
+        p = pkg_root / rel
+        p.mkdir(parents=True)
+        (p / "server.py").write_text(
+            f"print('v={version}')\n{extra_line}", encoding="utf-8"
+        )
+        (p / "requirements.lock").write_text(f"rapidocr=={version}\n", encoding="utf-8")
+        manifest = {
+            "plugin_id": "rapidocr",
+            "version": version,
+            "publisher": "YOAO Official",
+            "license": "Apache-2.0",
+            "execution_mode": "uv_venv",
+            "entrypoint": ["python", "server.py"],
+            "requires_python": ">=3.10",
+            "capabilities": ["inference", "ocr"],
+            "models": [
+                {
+                    "id": "ocr-det",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["auto"],
+                    "supported_inputs": ["image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"ocr": {"cap": 1}},
+            "resource": {"device": "cpu", "memory_mb": 256, "gpu_memory_mb": 0},
+            "target_artifacts": [
+                {
+                    "os": "linux",
+                    "arch": supported_arch,
+                    "device": "cpu",
+                    "execution_mode": "uv_venv",
+                    "python_version": ">=3.10",
+                    "lockfile": "requirements.lock",
+                    "entrypoint": ["python", "server.py"],
+                    "weights": [
+                        {
+                            "id": "det.onnx",
+                            "path": "models/det.onnx",
+                            "sha256": shared_sha,
+                            "size_bytes": len(shared_body),
+                            "license": "Apache-2.0",
+                            "redistributable": True,
+                            "auth_scope": "public",
+                            "source_url": "https://weights.example/det.onnx",
+                        }
+                    ],
+                }
+            ],
+        }
+        (p / "yoao-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return p
+
+    v1_dir = _make_uv_pkg("rapidocr-v1", "1.0.0", supported_arch="amd64")
+    v2_bad_arch = _make_uv_pkg("rapidocr-v2-arm64", "1.1.0", supported_arch="arm64")
+    v2_good_dir = _make_uv_pkg(
+        "rapidocr-v2-amd64", "1.1.0", supported_arch="amd64", extra_line="x = 2\n"
+    )
+
+    old_id = str(uuid4())
+    cand_id = str(uuid4())
+    old_state = state_root / old_id
+    old_state.mkdir(parents=True)
+    old_receipt = {
+        "version": 1,
+        "execution_mode": "uv_venv",
+        "installation_id": old_id,
+        "registry_id": str(uuid4()),
+        "name": "rapidocr-uv",
+        "phase": "active",
+        "package_dir": str(v1_dir),
+        "venv_path": str(old_state / "venv"),
+        "host_port": 18105,
+        "lockfile_sha256": hashlib.sha256(
+            (v1_dir / "requirements.lock").read_bytes()
+        ).hexdigest(),
+        "entrypoint_sha256": hashlib.sha256(
+            (v1_dir / "server.py").read_bytes()
+        ).hexdigest(),
+        "resource": {"logical_device": "cpu"},
+        "launch": {"pid": 999999, "venv_path": str(old_state / "venv")},
+    }
+    (old_state / "receipt.json").write_text(json.dumps(old_receipt), encoding="utf-8")
+
+    fake_plugins = MagicMock()
+    fake_plugins.prepare.return_value = SimpleNamespace(
+        installation=SimpleNamespace(installation_id=cand_id, revision=1),
+        registry_id=uuid4(),
+    )
+    fake_plugins.activate.return_value = SimpleNamespace(
+        installation=SimpleNamespace(installation_id=cand_id, revision=2)
+    )
+    current_resp = SimpleNamespace(
+        installation=SimpleNamespace(
+            installation_id=old_id,
+            revision=2,
+            status="active",
+            manifest=SimpleNamespace(
+                version="1.0.0",
+                resource=SimpleNamespace(device="cpu"),
+            ),
+        )
+    )
+
+    runner = runner_mod.PluginDeployerRunner(
+        store=store,
+        deployment="local",
+        state_root=state_root,
+        api_url="http://127.0.0.1:8000",
+        docker_network="yoao-plugins",
+        allowed_image_hosts=["ghcr.io"],
+        allowed_ports=[18105, 18106],
+        allowed_build_roots=[str(pkg_root)],
+        api_client=SimpleNamespace(plugins=fake_plugins),
+        runtime=MagicMock(),
+        port_prober=lambda _ports: [18105],
+        in_flight_checker=lambda _iid: {"in_flight_jobs": 0},
+        fixed_sample_runner=lambda iid, prev=None: {
+            "ok": True,
+            "installation_id": iid,
+            "liveness_ok": True,
+            "fixed_sample_ok": True,
+            "shape_count": 1,
+        },
+        cutover_executor=lambda prev, cand, retire: {
+            "previous_installation_id": prev,
+            "candidate_installation_id": cand,
+            "migrated_project_ids": ["p1"],
+            "replaced_primary_bindings": 1,
+            "previous_retired": retire,
+        },
+    )
+    runner.host_os = "linux"
+    runner.host_arch = "amd64"
+    runner.python_version = "3.12.3"
+
+    def _fake_opener(url: str, _offset: int) -> DownloadStreamResponse:
+        downloads.append(url)
+        return DownloadStreamResponse(status_code=200, chunks=iter([shared_body]))
+
+    runner.artifact_cache.ensure_weight(
+        WeightArtifactSpec(
+            id="det.onnx",
+            path="models/det.onnx",
+            sha256=shared_sha,
+            size_bytes=len(shared_body),
+            license="Apache-2.0",
+            redistributable=True,
+            auth_scope="public",
+            source_url="https://weights.example/det.onnx",
+        ),
+        owner_ref=f"installation:{old_id}",
+        plugin_id="rapidocr",
+        plugin_version="1.0.0",
+        downloader=_fake_opener,
+    )
+    assert len(downloads) == 1
+    assert runner.artifact_cache.ref_count(shared_sha) == 1
+
+    reporter = MagicMock()
+    with pytest.raises(runner_mod.DeployerRunnerError, match="不支持"):
+        runner._update_local_uv_plugin(
+            job={"id": str(uuid4()), "payload": {"candidate_host_port": 18106}},
+            job_id=str(uuid4()),
+            normalized=old_id,
+            old_state_dir=old_state,
+            old_receipt=old_receipt,
+            current_resp=current_resp,
+            candidate_pkg_raw=str(v2_bad_arch),
+            strategy="blue_green",
+            defer_when_busy=True,
+            reporter=reporter,
+        )
+
+    import yoao._plugin_uv as plugin_uv_mod
+
+    monkeypatch.setattr(
+        plugin_uv_mod,
+        "ensure_isolated_venv",
+        lambda venv_dir, *_a, **_kw: (venv_dir / "bin" / "python", True),
+    )
+    from yoao_inference_contract.plugin import PluginProcessLaunchReceipt
+
+    monkeypatch.setattr(
+        plugin_uv_mod,
+        "spawn_uv_plugin_process",
+        lambda **kw: (
+            PluginProcessLaunchReceipt(
+                installation_id=kw["installation_id"],
+                registry_id=kw["registry_id"],
+                pid=424242,
+                pgid=424242,
+                start_ticks="100",
+                venv_path=str(kw["venv_dir"]),
+                python_executable=str(kw["venv_dir"] / "bin" / "python"),
+                entrypoint=list(kw["entrypoint"]),
+                lockfile_sha256=kw["lockfile_sha256"],
+                entrypoint_sha256=kw["entrypoint_sha256"],
+                launch_generation=1,
+                resource=kw["resource"],
+            ),
+            "boot-1",
+        ),
+    )
+    monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *_a, **_kw: None)
+
+    result = runner._update_local_uv_plugin(
+        job={"id": str(uuid4()), "payload": {"candidate_host_port": 18106}},
+        job_id=str(uuid4()),
+        normalized=old_id,
+        old_state_dir=old_state,
+        old_receipt=old_receipt,
+        current_resp=current_resp,
+        candidate_pkg_raw=str(v2_good_dir),
+        strategy="blue_green",
+        defer_when_busy=True,
+        reporter=reporter,
+    )
+    assert result["outcome"] == "succeeded"
+    assert len(downloads) == 1
+    assert runner.artifact_cache.ref_count(shared_sha) == 2
+
+    retire_report = runner.artifact_cache.release_owner_refs(f"installation:{old_id}")
+    assert shared_sha in retire_report.retained_digests
+    assert shared_sha not in retire_report.deleted_digests
+    assert runner.artifact_cache.blob_path(shared_sha).is_file()
+    assert runner.artifact_cache.ref_count(shared_sha) == 1
+
+
+def test_ssh_update_resolves_untagged_image_by_remote_arch_after_inspect_and_persists_platform(
+    tmp_path: Path, monkeypatch
+):
+    runner_mod = _load_deployer_runner_module()
+    store = PluginDeployJobStore(tmp_path / "ops")
+    state_root = tmp_path / "state"
+    call_order: list[str] = []
+    resolve_calls: list[tuple[str, str | None, str | None, str | None]] = []
+
+    arm64_v2 = f"ghcr.io/yoao-labs/plugin-rapidocr@sha256:{'c' * 64}"
+
+    def fake_resolver(
+        image_ref: str,
+        *,
+        target_os: str | None = None,
+        target_arch: str | None = None,
+        target_device: str | None = None,
+    ):
+        call_order.append("resolve")
+        resolve_calls.append((image_ref, target_os, target_arch, target_device))
+        return arm64_v2
+
+    old_id = str(uuid4())
+    old_dir = state_root / old_id
+    old_dir.mkdir(parents=True)
+    old_receipt = {
+        "delivery_mode": "ssh",
+        "execution_mode": "container",
+        "installation_id": old_id,
+        "name": "rapidocr-edge",
+        "phase": "active",
+        "host_port": 18105,
+        "container_port": 8000,
+        "image": f"ghcr.io/yoao-labs/plugin-rapidocr@sha256:{'a' * 64}",
+        "resource": {"logical_device": "cpu"},
+        "launch": {
+            "container_id": "1" * 64,
+            "image_id": f"sha256:{'2' * 64}",
+        },
+        "ssh_target": {
+            "installation_id": old_id,
+            "ssh_host": "10.0.0.55",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": "SHA256:testfingerprint1234",
+            "auth_method": "password",
+            "runtime_mode": "container",
+            "host_port": 18105,
+            "host_os": "linux",
+            "host_arch": "arm64",
+            "python_version": "3.12.2",
+        },
+    }
+    (old_dir / "receipt.json").write_text(json.dumps(old_receipt), encoding="utf-8")
+
+    runner = runner_mod.PluginDeployerRunner(
+        store=store,
+        deployment="relay-amd64",
+        state_root=state_root,
+        api_url="http://127.0.0.1:8000",
+        docker_network="yoao-plugins",
+        allowed_image_hosts=["ghcr.io"],
+        allowed_ports=[18105, 18106],
+        api_client=SimpleNamespace(plugins=MagicMock()),
+        runtime=MagicMock(),
+        image_resolver=fake_resolver,
+        in_flight_checker=lambda _iid: {"in_flight_jobs": 0},
+        ssh_credential_consumer=lambda cid, **_kw: {
+            "auth_method": "password",
+            "password": "ephemeral-pass",
+        },
+        ssh_client_factory=lambda **_kw: MagicMock(),
+    )
+    runner.host_os = "linux"
+    runner.host_arch = "amd64"
+    runner.write_heartbeat()
+
+    persisted_ssh = NodeTargetPlatformStore(store.directory).read_ssh_target_platform(
+        old_id
+    )
+    assert persisted_ssh["host_os"] == "linux"
+    assert persisted_ssh["host_arch"] == "arm64"
+    assert persisted_ssh["python_version"] == "3.12.2"
+
+    remote_arm64_facts = plugin_ssh_deployer.RemoteHostFacts(
+        arch="aarch64",
+        os_name="linux",
+        python_version="3.12.2",
+        docker_available=True,
+        uv_available=True,
+        free_disk_mb=4096,
+        gpus=[],
+        port_in_use=False,
+        remote_has_image=True,
+        remote_can_pull=True,
+    )
+
+    monkeypatch.setattr(
+        "plugin_ssh_deployer.manage_remote_instance",
+        lambda *_a, **_kw: {"ok": True},
+    )
+
+    def _fake_inspect(*_a, **_kw):
+        call_order.append("inspect_remote_host")
+        return remote_arm64_facts
+
+    monkeypatch.setattr("plugin_ssh_deployer.inspect_remote_host", _fake_inspect)
+
+    def _stop_after_resolve(_client, *, image_ref, facts, **_kw):
+        assert image_ref == arm64_v2
+        assert facts.normalized_arch == "arm64"
+        raise RuntimeError("SENTINEL_SSH_UPDATE_RESOLVED")
+
+    monkeypatch.setattr("plugin_ssh_deployer.ensure_remote_image", _stop_after_resolve)
+
+    current_resp = SimpleNamespace(
+        installation=SimpleNamespace(
+            installation_id=old_id,
+            revision=2,
+            manifest=SimpleNamespace(
+                display_name="RapidOCR",
+                plugin_id="rapidocr",
+                version="1.0.0",
+                resource=SimpleNamespace(device="cpu"),
+            ),
+        )
+    )
+    with pytest.raises(
+        runner_mod.DeployerRunnerError, match="SENTINEL_SSH_UPDATE_RESOLVED"
+    ):
+        runner._update_ssh_managed_plugin(
+            job={
+                "id": str(uuid4()),
+                "payload": {
+                    "ephemeral_credential_id": str(uuid4()),
+                    "candidate_host_port": 18106,
+                },
+            },
+            job_id=str(uuid4()),
+            normalized=old_id,
+            old_state_dir=old_dir,
+            old_receipt=old_receipt,
+            current_resp=current_resp,
+            runtime_mode="container",
+            candidate_image_raw="ghcr.io/yoao-labs/plugin-rapidocr:cpu",
+            candidate_pkg_raw="",
+            strategy="blue_green",
+            defer_when_busy=True,
+            reporter=MagicMock(),
+        )
+
+    assert call_order == ["inspect_remote_host", "resolve"]
+    assert resolve_calls == [
+        ("ghcr.io/yoao-labs/plugin-rapidocr:cpu", "linux", "arm64", "cpu")
+    ]
+
+
+def test_ssh_uv_deploy_rejects_incompatible_remote_target_machine(
+    tmp_path: Path, monkeypatch
+):
+    runner_mod = _load_deployer_runner_module()
+    store = PluginDeployJobStore(tmp_path / "ops")
+    runner = runner_mod.PluginDeployerRunner(
+        store=store,
+        deployment="relay-amd64",
+        state_root=tmp_path / "state",
+        api_url="http://127.0.0.1:8000",
+        docker_network="yoao-plugins",
+        allowed_image_hosts=["ghcr.io"],
+        allowed_ports=[18105],
+        api_client=SimpleNamespace(plugins=MagicMock()),
+        runtime=MagicMock(),
+        ssh_credential_consumer=lambda cid, **_kw: {
+            "auth_method": "password",
+            "password": "ephemeral-pass",
+        },
+        ssh_client_factory=lambda **_kw: MagicMock(),
+    )
+
+    remote_arm64_facts = plugin_ssh_deployer.RemoteHostFacts(
+        arch="aarch64",
+        os_name="linux",
+        python_version="3.12.2",
+        docker_available=False,
+        uv_available=True,
+        free_disk_mb=4096,
+        gpus=[],
+        port_in_use=False,
+    )
+    monkeypatch.setattr(
+        "plugin_ssh_deployer.inspect_remote_host",
+        lambda *_a, **_kw: remote_arm64_facts,
+    )
+
+    amd64_only_manifest = {
+        "plugin_id": "yolo",
+        "version": "1.0.0",
+        "publisher": "YOAO Official",
+        "license": "AGPL-3.0",
+        "execution_mode": "uv_venv",
+        "entrypoint": ["python", "server.py"],
+        "requires_python": ">=3.11",
+        "capabilities": ["inference", "detection"],
+        "models": [
+            {
+                "id": "yolo-n",
+                "task": "detection",
+                "is_interactive": False,
+                "supported_prompts": ["auto"],
+                "supported_inputs": ["image"],
+                "supported_geometric_outputs": ["bbox"],
+            }
+        ],
+        "pools": {"detection": {"cap": 1}},
+        "resource": {"device": "cpu", "memory_mb": 512, "gpu_memory_mb": 0},
+        "target_artifacts": [
+            {
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cpu",
+                "execution_mode": "uv_venv",
+                "python_version": ">=3.11",
+                "lockfile": "uv.lock",
+                "entrypoint": ["python", "server.py"],
+            }
+        ],
+    }
+
+    def _fake_exec(_client, _cmd: str, **_kw):
+        return (
+            0,
+            json.dumps(
+                {
+                    "real_pkg": "/opt/yoao/yolo",
+                    "lock_name": "uv.lock",
+                    "lock_sha256": "a" * 64,
+                    "entrypoint_sha256": "b" * 64,
+                    "manifest": amd64_only_manifest,
+                }
+            )
+            + "\n",
+            "",
+        )
+
+    monkeypatch.setattr("plugin_ssh_deployer._exec_fixed", _fake_exec)
+
+    job = {
+        "id": str(uuid4()),
+        "payload": {
+            "ephemeral_credential_id": str(uuid4()),
+            "ssh_host": "10.0.0.55",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": "SHA256:testfingerprint1234",
+            "auth_method": "password",
+            "runtime_mode": "uv_venv",
+            "package_path": "/opt/yoao/yolo",
+            "host_port": 18105,
+            "name": "yolo-edge-arm64",
+            "source_tier": "official",
+        },
+    }
+    with pytest.raises(runner_mod.DeployerRunnerError, match="不支持"):
+        runner._deploy_inference_ssh(job, MagicMock())
+
+
+def test_local_container_deploy_passes_target_device_to_image_resolver(tmp_path: Path):
+    runner_mod = _load_deployer_runner_module()
+    store = PluginDeployJobStore(tmp_path / "ops")
+    seen_calls: list[tuple[str, str | None]] = []
+
+    def _fake_resolver(
+        image_ref: str,
+        *,
+        target_os: str | None = None,
+        target_arch: str | None = None,
+        target_device: str | None = None,
+    ) -> str:
+        seen_calls.append((image_ref, target_device))
+        raise RuntimeError("SENTINEL_DEVICE_CHECK")
+
+    runner = runner_mod.PluginDeployerRunner(
+        store=store,
+        deployment="local",
+        state_root=tmp_path / "state",
+        api_url="http://127.0.0.1:8000",
+        docker_network="yoao-plugins",
+        allowed_image_hosts=["ghcr.io"],
+        allowed_ports=[18105],
+        available_gpus=[{"gpu_resource_id": "gpu-0", "physical_gpu_uuid": "GPU-1"}],
+        api_client=SimpleNamespace(plugins=MagicMock()),
+        runtime=MagicMock(),
+        image_resolver=_fake_resolver,
+    )
+    with pytest.raises(RuntimeError, match="SENTINEL_DEVICE_CHECK"):
+        runner._deploy_inference_container(
+            {
+                "id": str(uuid4()),
+                "payload": {
+                    "image": "ghcr.io/yoao-labs/plugin-yolo:cuda",
+                    "host_port": 18105,
+                    "cpus": 2,
+                    "name": "yolo-gpu",
+                    "gpu_resource_id": "gpu-0",
+                    "physical_gpu_uuid": "GPU-1",
+                },
+            },
+            MagicMock(),
+        )
+    assert seen_calls == [("ghcr.io/yoao-labs/plugin-yolo:cuda", "cuda")]

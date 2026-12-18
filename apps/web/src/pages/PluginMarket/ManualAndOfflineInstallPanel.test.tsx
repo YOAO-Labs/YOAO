@@ -374,5 +374,16 @@ describe("ManualAndOfflineInstallPanel", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("不支持目标操作系统 darwin");
     expect(screen.queryByLabelText(/源码目录/)).toBeNull();
+
+    const archControl = screen.getByLabelText("目标架构");
+    expect(archControl.textContent).toContain("linux/amd64 (x86_64)");
+    vi.mocked(adminPluginBundlesApi.getManualPlan).mockRejectedValueOnce(
+      new Error("插件 yolo 不支持目标操作系统 darwin（已发布目标：container:linux/amd64/cuda）。"),
+    );
+    fireEvent.click(osControl);
+    fireEvent.click(await screen.findByRole("option", { name: "macOS (Darwin)" }));
+    await waitFor(() => {
+      expect(archControl.textContent).toContain("darwin/amd64 (x86_64)");
+    });
   });
 });

@@ -12,6 +12,7 @@ import pytest
 
 from yoao.plugin_artifact_cache import (
     ArtifactAuthorizationError,
+    ArtifactCacheError,
     ArtifactDownloadCancelledError,
     ArtifactIntegrityError,
     ArtifactOfflineMissError,
@@ -444,3 +445,155 @@ def test_authorization_and_license_change_isolation_on_cache_hit(tmp_path: Path)
             plugin_version="1.0.0",
             offline=True,
         )
+
+
+def test_loopback_download_bypasses_ambient_http_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    body = b"LOOPBACK-PROXY-BYPASS-PAYLOAD" * 256
+    digest = hashlib.sha256(body).hexdigest()
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:9")
+
+    with _RangeFileServer({"/weights/proxy.onnx": body}) as srv:
+        cache = PluginArtifactCache(tmp_path / "cache", disk_safety_margin_bytes=1024)
+        spec = WeightArtifactSpec(
+            id="proxy.onnx",
+            path="models/proxy.onnx",
+            sha256=digest,
+            size_bytes=len(body),
+            license="Apache-2.0",
+            redistributable=True,
+            source_url=f"{srv.base_url}/weights/proxy.onnx",
+        )
+        res = cache.ensure_weight(
+            spec,
+            owner_ref="inst-proxy",
+            plugin_id="rapidocr",
+            plugin_version="1.0.0",
+        )
+        assert res.downloaded is True
+        assert res.blob_path.read_bytes() == body
+
+
+def test_416_retry_and_disk_precheck_close_streams_and_reject_double_416(
+    tmp_path: Path,
+):
+    body = b"DOUBLE-416-PAYLOAD" * 128
+    digest = hashlib.sha256(body).hexdigest()
+    cache = PluginArtifactCache(tmp_path / "cache", disk_safety_margin_bytes=1024)
+    part_path = cache.part_path(digest)
+    part_path.parent.mkdir(parents=True, exist_ok=True)
+    part_path.write_bytes(b"stale-oversized-part" * 50)
+
+    closed_count = 0
+
+    def _always_416(_url: str, _offset: int) -> DownloadStreamResponse:
+        def _close() -> None:
+            nonlocal closed_count
+            closed_count += 1
+
+        return DownloadStreamResponse(
+            status_code=416,
+            chunks=iter(()),
+            close=_close,
+        )
+
+    spec = WeightArtifactSpec(
+        id="double416.onnx",
+        path="models/double416.onnx",
+        sha256=digest,
+        size_bytes=len(body),
+        license="Apache-2.0",
+        redistributable=True,
+        source_url="https://weights.example/double416.onnx",
+    )
+    with pytest.raises(ArtifactCacheError) as err:
+        cache.ensure_weight(
+            spec,
+            owner_ref="inst-416",
+            plugin_id="rapidocr",
+            plugin_version="1.0.0",
+            downloader=_always_416,
+        )
+    assert err.value.error_code == "plugin_artifact_cache_error"
+    assert "416" in str(err.value)
+    assert closed_count == 2
+
+    disk_closed = 0
+
+    def _low_disk_opener(_url: str, _offset: int) -> DownloadStreamResponse:
+        def _close() -> None:
+            nonlocal disk_closed
+            disk_closed += 1
+
+        return DownloadStreamResponse(
+            status_code=200,
+            content_length=10_000_000,
+            chunks=iter([body]),
+            close=_close,
+        )
+
+    tight_cache = PluginArtifactCache(
+        tmp_path / "tight-cache",
+        disk_safety_margin_bytes=1024,
+        statvfs_fn=lambda _p: SimpleNamespace(f_bavail=2, f_frsize=4096),
+    )
+    unsized_spec = WeightArtifactSpec(
+        id="unsized.onnx",
+        path="models/unsized.onnx",
+        sha256=digest,
+        size_bytes=None,
+        license="Apache-2.0",
+        redistributable=True,
+        source_url="https://weights.example/unsized.onnx",
+    )
+    with pytest.raises(InsufficientDiskSpaceError):
+        tight_cache.ensure_weight(
+            unsized_spec,
+            owner_ref="inst-tight",
+            plugin_id="rapidocr",
+            plugin_version="1.0.0",
+            downloader=_low_disk_opener,
+        )
+    assert disk_closed == 1
+
+
+def test_bundle_weight_resolution_enforces_accepted_licenses(tmp_path: Path):
+    body = b"LICENSE-CHECK-WEIGHT" * 128
+    digest = hashlib.sha256(body).hexdigest()
+    cache = PluginArtifactCache(tmp_path / "cache", disk_safety_margin_bytes=1024)
+    spec = WeightArtifactSpec(
+        id="licensed.onnx",
+        path="models/licensed.onnx",
+        sha256=digest,
+        size_bytes=len(body),
+        license="Apache-2.0",
+        redistributable=True,
+        auth_scope="public",
+        source_url="https://weights.example/licensed.onnx",
+    )
+    cache.ensure_weight(
+        spec,
+        owner_ref="inst-lic",
+        plugin_id="rapidocr",
+        plugin_version="1.0.0",
+        downloader=lambda _u, _o: DownloadStreamResponse(
+            status_code=200, chunks=iter([body])
+        ),
+    )
+    with pytest.raises(ArtifactAuthorizationError) as lic_err:
+        cache.resolve_cached_weight_for_bundle(
+            spec,
+            caller_auth_scopes=("public",),
+            accepted_licenses=("MIT",),
+        )
+    assert lic_err.value.error_code == "artifact_authorization_denied"
+    assert "许可协议" in str(lic_err.value)
+    assert cache.resolve_cached_weight_for_bundle(
+        spec,
+        caller_auth_scopes=("public",),
+        accepted_licenses=("Apache-2.0",),
+    ) == cache.blob_path(digest)

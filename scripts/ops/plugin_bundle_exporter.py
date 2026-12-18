@@ -1410,24 +1410,39 @@ def _locate_redistributable_weights(
             raise OfflineBundleError(
                 f"权重 {rel}（许可：{entry_license}）不可再分发，即使本地缓存存在相同摘要也禁止打包。"
             )
+        access_spec = WeightArtifactSpec(
+            id=str(entry.get("id") or rel),
+            path=rel,
+            sha256=(
+                entry_sha.strip()
+                if isinstance(entry_sha, str) and entry_sha.strip()
+                else ("0" * 64)
+            ),
+            size_bytes=entry.get("size_bytes"),
+            license=entry_license,
+            redistributable=entry_redistributable,
+            auth_scope=entry_auth_scope,
+        )
+        try:
+            PluginArtifactCache.verify_weight_access(
+                access_spec,
+                caller_auth_scopes=caller_auth_scopes,
+                accepted_licenses=accepted_licenses,
+                require_redistribution=True,
+                enforce_license_acceptance=bool(accepted_licenses),
+            )
+        except ArtifactAuthorizationError as exc:
+            raise OfflineBundleError(str(exc)) from exc
+
         if (
             found is None
             and artifact_cache is not None
             and isinstance(entry_sha, str)
             and entry_sha.strip()
         ):
-            cache_spec = WeightArtifactSpec(
-                id=str(entry.get("id") or rel),
-                path=rel,
-                sha256=entry_sha.strip(),
-                size_bytes=entry.get("size_bytes"),
-                license=entry_license,
-                redistributable=entry_redistributable,
-                auth_scope=entry_auth_scope,
-            )
             try:
                 found = artifact_cache.resolve_cached_weight_for_bundle(
-                    cache_spec,
+                    access_spec,
                     caller_auth_scopes=caller_auth_scopes,
                     accepted_licenses=accepted_licenses,
                 )

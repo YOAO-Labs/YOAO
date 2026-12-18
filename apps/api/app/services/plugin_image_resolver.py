@@ -1037,6 +1037,24 @@ def node_active_db_ports(
     return sorted(ports)
 
 
+def _merge_ssh_target_platform(
+    item: Mapping[str, Any],
+    platform_store: NodeTargetPlatformStore | None,
+) -> dict[str, Any]:
+    merged = dict(item)
+    inst_id = merged.get("installation_id")
+    if platform_store is not None and isinstance(inst_id, str) and inst_id.strip():
+        plat = platform_store.read_ssh_target_platform(inst_id.strip())
+        if plat:
+            if not merged.get("host_os") and plat.get("host_os"):
+                merged["host_os"] = plat["host_os"]
+            if not merged.get("host_arch") and plat.get("host_arch"):
+                merged["host_arch"] = plat["host_arch"]
+            if not merged.get("python_version") and plat.get("python_version"):
+                merged["python_version"] = plat["python_version"]
+    return merged
+
+
 def enrich_deployer_status_with_db_ports(
     status_payload: dict[str, Any],
     active_ports_by_host: Mapping[str, set[int]],
@@ -1059,6 +1077,12 @@ def enrich_deployer_status_with_db_ports(
                 node.setdefault("host_os", plat.get("host_os"))
                 node.setdefault("host_arch", plat.get("host_arch"))
                 node.setdefault("python_version", plat.get("python_version"))
+        if isinstance(node.get("ssh_targets"), list):
+            node["ssh_targets"] = [
+                _merge_ssh_target_platform(item, platform_store)
+                for item in node["ssh_targets"]
+                if isinstance(item, Mapping)
+            ]
         allowed = [int(p) for p in node.get("allowed_ports") or []]
         runner_occupied = {int(p) for p in node.get("occupied_ports") or []}
         db_occupied = set(node_active_db_ports(node, active_ports_by_host))
@@ -1068,11 +1092,17 @@ def enrich_deployer_status_with_db_ports(
         node["free_ports"] = free
         nodes.append(node)
     enriched["nodes"] = nodes
+    if isinstance(enriched.get("ssh_targets"), list):
+        enriched["ssh_targets"] = [
+            _merge_ssh_target_platform(item, platform_store)
+            for item in enriched["ssh_targets"]
+            if isinstance(item, Mapping)
+        ]
     return enriched
 
 
 class NodeTargetPlatformStore:
-    """Atomic JSON sidecar persisting each deployer node's target (host_os, host_arch, python_version)."""
+    """Atomic JSON sidecar persisting each deployer node and SSH target's (host_os, host_arch, python_version)."""
 
     def __init__(self, base_dir: Any) -> None:
         from pathlib import Path
@@ -1085,33 +1115,21 @@ class NodeTargetPlatformStore:
             raise ValueError(f"invalid deployment: {deployment!r}")
         return self.directory / f"{safe}.json"
 
-    def write(
-        self,
-        deployment: str,
-        *,
-        host_os: str | None = None,
-        host_arch: str | None = None,
-        python_version: str | None = None,
-    ) -> dict[str, Any]:
+    def _ssh_path(self, installation_id: str) -> Any:
+        safe = "".join(c for c in installation_id if c.isalnum() or c in "-_.")
+        if not safe or safe in {".", ".."}:
+            raise ValueError(f"invalid installation_id: {installation_id!r}")
+        return self.directory / f"ssh-{safe}.json"
+
+    def _atomic_write_json(self, target: Any, payload: Mapping[str, Any]) -> None:
         import os
         import tempfile
 
-        if not any((host_os, host_arch, python_version)):
-            return {}
         self.directory.mkdir(parents=True, exist_ok=True)
-        target = self._path(deployment)
-        payload = {
-            "deployment": deployment,
-            "host_os": normalize_target_os(host_os) if host_os else None,
-            "host_arch": normalize_target_arch(host_arch) if host_arch else None,
-            "python_version": python_version.strip()
-            if isinstance(python_version, str) and python_version.strip()
-            else None,
-        }
         fd, tmp = tempfile.mkstemp(dir=self.directory, prefix=".node-plat-")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, indent=2, ensure_ascii=False)
+                json.dump(dict(payload), handle, indent=2, ensure_ascii=False)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.chmod(tmp, 0o600)
@@ -1121,11 +1139,67 @@ class NodeTargetPlatformStore:
                 os.unlink(tmp)
             except OSError:
                 pass
+
+    def write(
+        self,
+        deployment: str,
+        *,
+        host_os: str | None = None,
+        host_arch: str | None = None,
+        python_version: str | None = None,
+    ) -> dict[str, Any]:
+        if not any((host_os, host_arch, python_version)):
+            return {}
+        target = self._path(deployment)
+        payload = {
+            "deployment": deployment,
+            "host_os": normalize_target_os(host_os) if host_os else None,
+            "host_arch": normalize_target_arch(host_arch) if host_arch else None,
+            "python_version": python_version.strip()
+            if isinstance(python_version, str) and python_version.strip()
+            else None,
+        }
+        self._atomic_write_json(target, payload)
         return payload
 
     def read(self, deployment: str) -> dict[str, Any]:
         try:
             target = self._path(deployment)
+        except ValueError:
+            return {}
+        if not target.is_file():
+            return {}
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return dict(raw) if isinstance(raw, Mapping) else {}
+
+    def write_ssh_target_platform(
+        self,
+        installation_id: str,
+        *,
+        host_os: str | None = None,
+        host_arch: str | None = None,
+        python_version: str | None = None,
+    ) -> dict[str, Any]:
+        if not any((host_os, host_arch, python_version)):
+            return {}
+        target = self._ssh_path(installation_id)
+        payload = {
+            "installation_id": installation_id,
+            "host_os": normalize_target_os(host_os) if host_os else None,
+            "host_arch": normalize_target_arch(host_arch) if host_arch else None,
+            "python_version": python_version.strip()
+            if isinstance(python_version, str) and python_version.strip()
+            else None,
+        }
+        self._atomic_write_json(target, payload)
+        return payload
+
+    def read_ssh_target_platform(self, installation_id: str) -> dict[str, Any]:
+        try:
+            target = self._ssh_path(installation_id)
         except ValueError:
             return {}
         if not target.is_file():

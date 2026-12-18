@@ -1186,7 +1186,14 @@ def inspect_remote_uv_package(
     *,
     package_path: str,
     source_tier: str = "official",
+    target: Any = None,
 ) -> RemoteUvPackageFacts:
+    from yoao.plugin_artifact_cache import (
+        TargetMachineSpec,
+        UnsupportedTargetError,
+        python_version_satisfies,
+        select_target_artifact,
+    )
     from yoao_inference_contract.plugin import (
         InferenceExtensionManifestV1,
         PluginImageManifest,
@@ -1286,6 +1293,68 @@ def inspect_remote_uv_package(
     real_pkg = str(parsed.get("real_pkg") or normalized_pkg)
     entrypoint_sha256 = str(parsed["entrypoint_sha256"])
 
+    ext_raw = (
+        raw_manifest.get("extension")
+        if isinstance(raw_manifest.get("extension"), Mapping)
+        else {}
+    )
+    plugin_id_hint = str(
+        raw_manifest.get("plugin_id") or raw_manifest.get("id") or real_pkg
+    ).strip()
+    raw_targets = raw_manifest.get("target_artifacts") or ext_raw.get(
+        "target_artifacts"
+    )
+    python_req_raw = (
+        raw_manifest.get("requires_python")
+        or raw_manifest.get("python_version")
+        or ext_raw.get("requires_python")
+        or ext_raw.get("python_version")
+    )
+    python_requirement = (
+        str(python_req_raw).strip()
+        if isinstance(python_req_raw, str) and python_req_raw.strip()
+        else None
+    )
+    selected_target = None
+    if target is not None:
+        effective_target = (
+            target.normalized()
+            if isinstance(target, TargetMachineSpec)
+            else TargetMachineSpec(
+                os=str(getattr(target, "os", "linux")),
+                arch=str(getattr(target, "arch", "amd64")),
+                device=str(getattr(target, "device", "cpu")),
+                python_version=getattr(target, "python_version", None),
+                execution_mode=getattr(target, "execution_mode", None) or "uv_venv",
+            ).normalized()
+        )
+        if (
+            isinstance(raw_targets, Sequence)
+            and not isinstance(raw_targets, (str, bytes))
+            and raw_targets
+        ):
+            try:
+                selected_target = select_target_artifact(
+                    raw_targets, effective_target, plugin_id=plugin_id_hint
+                )
+            except UnsupportedTargetError as exc:
+                raise SshPreflightError(str(exc)) from None
+            if (
+                selected_target.lockfile_sha256
+                and selected_target.lockfile_sha256 != lock_sha256
+            ):
+                raise SshPreflightError(
+                    f"远端 uv 依赖锁文件 {lock_name} SHA-256 与目标制品声明不匹配"
+                    f"（期望 {selected_target.lockfile_sha256[:12]}，实际 {lock_sha256[:12]}）"
+                )
+        elif python_requirement and not python_version_satisfies(
+            effective_target.python_version, python_requirement
+        ):
+            raise SshPreflightError(
+                f"远端 uv 插件 {plugin_id_hint} 要求目标机 Python {python_requirement}，"
+                f"当前远端主机为 {effective_target.python_version}。"
+            )
+
     if "extension" in raw_manifest or "extension_point" in raw_manifest:
         layered_input = dict(raw_manifest)
         layered_input.pop("artifact", None)
@@ -1311,7 +1380,18 @@ def inspect_remote_uv_package(
             "execution_mode": "uv_venv",
             "lockfile_sha256": lock_sha256,
         }
-    manifest_payload.pop("artifact", None)
+    if selected_target is not None and selected_target.entrypoint:
+        manifest_payload["entrypoint"] = list(selected_target.entrypoint)
+    for extra_key in (
+        "artifact",
+        "requires_python",
+        "python_version",
+        "target_artifacts",
+        "weights",
+        "extension",
+        "assets",
+    ):
+        manifest_payload.pop(extra_key, None)
     try:
         image_manifest = PluginImageManifest.model_validate(manifest_payload)
         manifest = PluginManifest.model_validate(
@@ -1358,15 +1438,25 @@ def deploy_remote_uv(
     if facts.port_in_use:
         raise SshDeployError(f"远端端口 {host_port} 已被其他进程占用，拒绝启动")
 
+    remote_uv_target = facts.to_target_machine_spec(
+        device="cuda" if gpu_uuid else "cpu",
+        execution_mode="uv_venv",
+    )
     pkg_facts = (
         uv_package
         if uv_package is not None
         else inspect_remote_uv_package(
-            client, package_path=package_path, source_tier=source_tier
+            client,
+            package_path=package_path,
+            source_tier=source_tier,
+            target=remote_uv_target,
         )
     )
     current_check = inspect_remote_uv_package(
-        client, package_path=pkg_facts.package_path, source_tier=source_tier
+        client,
+        package_path=pkg_facts.package_path,
+        source_tier=source_tier,
+        target=remote_uv_target,
     )
     if current_check.lockfile_sha256 != pkg_facts.lockfile_sha256:
         raise SshDeployError("远端 uv 插件依赖锁摘要已变更，拒绝在未重新审批下启动")

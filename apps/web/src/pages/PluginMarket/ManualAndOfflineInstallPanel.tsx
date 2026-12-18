@@ -395,8 +395,8 @@ export function ManualAndOfflineInstallPanel({
                 value={targetArch}
                 onValueChange={(next) => setTargetArch(next === "arm64" ? "arm64" : "amd64")}
                 items={[
-                  { value: "amd64", label: "linux/amd64" },
-                  { value: "arm64", label: "linux/arm64" },
+                  { value: "amd64", label: `${targetOs}/amd64 (x86_64)` },
+                  { value: "arm64", label: `${targetOs}/arm64 (aarch64)` },
                 ]}
               />
               <p id={archHintId} className="m-0 text-xs text-muted-foreground">

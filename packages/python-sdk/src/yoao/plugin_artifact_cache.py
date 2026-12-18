@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import errno
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import threading
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -659,6 +661,11 @@ class DownloadStreamResponse:
     chunks: Iterator[bytes]
     content_length: int | None = None
     etag: str | None = None
+    close: Callable[[], None] | None = None
+
+    def close_stream(self) -> None:
+        if self.close is not None:
+            self.close()
 
 
 DownloadOpener = Callable[[str, int], DownloadStreamResponse]
@@ -739,6 +746,21 @@ def _hash_file_streaming(
     return hasher.hexdigest(), total
 
 
+def _is_private_or_loopback_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").strip().lower()
+    if not host:
+        return False
+    if host in {"127.0.0.1", "localhost", "::1"} or host.endswith(
+        (".local", ".internal")
+    ):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_loopback or addr.is_private
+
+
 def _default_http_download_opener(
     url: str,
     resume_offset: int,
@@ -749,9 +771,17 @@ def _default_http_download_opener(
     if resume_offset > 0:
         headers["Range"] = f"bytes={resume_offset}-"
 
-    client = httpx.Client(timeout=timeout_seconds, follow_redirects=True)
+    client = httpx.Client(
+        timeout=timeout_seconds,
+        follow_redirects=True,
+        trust_env=not _is_private_or_loopback_url(url),
+    )
     req = client.build_request("GET", url, headers=headers)
-    resp = client.send(req, stream=True)
+    try:
+        resp = client.send(req, stream=True)
+    except Exception:
+        client.close()
+        raise
     if resp.status_code not in {200, 206, 416}:
         status = resp.status_code
         resp.close()
@@ -761,19 +791,30 @@ def _default_http_download_opener(
     raw_len = resp.headers.get("content-length")
     content_length = int(raw_len) if raw_len and raw_len.isdigit() else None
     etag = resp.headers.get("etag")
+    closed = False
+
+    def _close_once() -> None:
+        nonlocal closed
+        if closed:
+            return
+        closed = True
+        try:
+            resp.close()
+        finally:
+            client.close()
 
     def _iter_and_close() -> Iterator[bytes]:
         try:
             yield from resp.iter_bytes(chunk_size=_DEFAULT_CHUNK_BYTES)
         finally:
-            resp.close()
-            client.close()
+            _close_once()
 
     return DownloadStreamResponse(
         status_code=resp.status_code,
         chunks=_iter_and_close(),
         content_length=content_length,
         etag=etag,
+        close=_close_once,
     )
 
 
@@ -939,7 +980,9 @@ class PluginArtifactCache:
         }
         lic_lower = spec.license.strip().lower()
         if enforce_license_acceptance and (
-            not spec.redistributable or lic_lower in _RESTRICTED_LICENSES
+            bool(accepted)
+            or not spec.redistributable
+            or lic_lower in _RESTRICTED_LICENSES
         ):
             if lic_lower not in accepted:
                 raise ArtifactAuthorizationError(
@@ -998,48 +1041,63 @@ class PluginArtifactCache:
             raise ArtifactDownloadCancelledError(f"权重 {spec.path} 下载已取消")
 
         resumed_from = 0
-        if spec.size_bytes is None or existing_bytes < spec.size_bytes:
+        if (
+            not part.is_file()
+            or spec.size_bytes is None
+            or existing_bytes < spec.size_bytes
+        ):
             resp = opener(spec.source_url, existing_bytes)
-            if resp.status_code == 416:
-                if spec.size_bytes is not None and existing_bytes == spec.size_bytes:
-                    resumed_from = existing_bytes
-                else:
-                    part.unlink(missing_ok=True)
-                    existing_bytes = 0
-                    resp = opener(spec.source_url, 0)
-            if resp.status_code == 206 and existing_bytes > 0:
-                open_mode = "ab"
-                resumed_from = existing_bytes
-            elif resp.status_code == 200:
-                open_mode = "wb"
-                existing_bytes = 0
-                resumed_from = 0
-            elif resp.status_code != 416:
-                raise ArtifactCacheError(
-                    f"下载权重 {spec.path} 返回意外状态码 HTTP {resp.status_code}"
-                )
-
-            if resp.status_code in {200, 206}:
-                if spec.size_bytes is None and resp.content_length is not None:
-                    self.check_disk_space(
-                        existing_bytes + resp.content_length,
-                        existing_part_bytes=existing_bytes,
-                    )
-                written = existing_bytes
-                with part.open(open_mode) as out:
-                    for chunk in resp.chunks:
-                        if cancel_check is not None and cancel_check():
-                            out.flush()
-                            os.fsync(out.fileno())
-                            raise ArtifactDownloadCancelledError(
-                                f"权重 {spec.path} 下载已在 {written} 字节处取消（保留 .part 断点）"
+            try:
+                if resp.status_code == 416:
+                    resp.close_stream()
+                    if (
+                        spec.size_bytes is not None
+                        and existing_bytes == spec.size_bytes
+                    ):
+                        resumed_from = existing_bytes
+                    else:
+                        part.unlink(missing_ok=True)
+                        existing_bytes = 0
+                        resp = opener(spec.source_url, 0)
+                        if resp.status_code not in {200, 206}:
+                            raise ArtifactCacheError(
+                                f"下载权重 {spec.path} 重试返回意外状态码 HTTP {resp.status_code}"
                             )
-                        if not chunk:
-                            continue
-                        out.write(chunk)
-                        written += len(chunk)
-                    out.flush()
-                    os.fsync(out.fileno())
+                if resp.status_code == 206 and existing_bytes > 0:
+                    open_mode = "ab"
+                    resumed_from = existing_bytes
+                elif resp.status_code == 200:
+                    open_mode = "wb"
+                    existing_bytes = 0
+                    resumed_from = 0
+                elif resp.status_code != 416:
+                    raise ArtifactCacheError(
+                        f"下载权重 {spec.path} 返回意外状态码 HTTP {resp.status_code}"
+                    )
+
+                if resp.status_code in {200, 206}:
+                    if spec.size_bytes is None and resp.content_length is not None:
+                        self.check_disk_space(
+                            existing_bytes + resp.content_length,
+                            existing_part_bytes=existing_bytes,
+                        )
+                    written = existing_bytes
+                    with part.open(open_mode) as out:
+                        for chunk in resp.chunks:
+                            if cancel_check is not None and cancel_check():
+                                out.flush()
+                                os.fsync(out.fileno())
+                                raise ArtifactDownloadCancelledError(
+                                    f"权重 {spec.path} 下载已在 {written} 字节处取消（保留 .part 断点）"
+                                )
+                            if not chunk:
+                                continue
+                            out.write(chunk)
+                            written += len(chunk)
+                        out.flush()
+                        os.fsync(out.fileno())
+            finally:
+                resp.close_stream()
         else:
             resumed_from = existing_bytes
 
@@ -1278,7 +1336,7 @@ class PluginArtifactCache:
             caller_auth_scopes=caller_auth_scopes,
             accepted_licenses=accepted_licenses,
             require_redistribution=True,
-            enforce_license_acceptance=False,
+            enforce_license_acceptance=bool(accepted_licenses),
         )
         digest = normalize_sha256(spec.sha256, label=f"权重 {spec.path} sha256")
         with self._lock_digest(digest):
