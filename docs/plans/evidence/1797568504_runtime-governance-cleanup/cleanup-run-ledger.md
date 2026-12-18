@@ -1,0 +1,45 @@
+# Runtime Governance Cleanup Run Ledger (`1797568504_runtime-governance-cleanup`)
+
+Reviewed branch: `deploy/deploy-opt`
+Baseline range: `335309206..7fca778bc`
+
+## C0 — Correct delivery status and audit actual usage
+
+- **Baseline recomputation (`git diff --numstat 335309206..7fca778bc`)**:
+  - Handwritten source: 59 files, `+11,542 / -97` (net `+11,445`)
+  - Tests: 18 files, `+5,853 / -0` (net `+5,853`)
+  - Generated artifacts (`apps/api/openapi.snapshot.json`, `packages/python-sdk/src/yoao/_operation_catalog.generated.json`): 2 files, `+1,209 / -168` (net `+1,041`)
+  - Migrations, grants, deploy configs & docs: 21 files, `+1,298 / -51` (net `+1,247`)
+  - **Total**: 100 files, `+19,902 / -316` (net `+19,586`) — matches plan table exactly.
+
+- **External / non-Git entry check**:
+  - Branch `deploy/deploy-opt` has no remote tracking branch and has never been pushed (`git branch -vv`).
+  - Checked `pyproject.toml`, `apps/*/pyproject.toml`, `packages/*/pyproject.toml`, `third-party/Plugin-SDK`, `third-party/YOAO-Plugins`, `third-party/YOAO-Docs`: **0 references** to `yoao_protocol_v2.model_assets`, `model_asset_preparer`, `local_process_inference`, `non_container_qualification`, `cross_carrier_arbiter`, `training_handoff`, `trainer_auto_qualification`, `training_dataset_snapshots`, `plugin_removal_orchestrator`, `project_direct_inference`, or `node_agent_auth`.
+  - No wheels or PyPI packages have been published from `deploy/deploy-opt`.
+
+- **Per-G static audit (entry, real callers, persisted state, status)**:
+  - **G01** (`738dbc276`): **Partially integrated** — CLI entry `scripts/ops/yoao-init.py`, `config.py`, `docker-compose*.yml`; bug: writes `TRAINING_EXECUTOR_TOKEN_PATH` instead of `TRAINING_EXECUTOR_TOKEN_FILE` (fixed in C5).
+  - **G02** (`a2ddbe692`): **Partially integrated** — `bo0562` migration + `plugin_credential_crypto.py` + transport decryption; bug: `auth_token_sha256` returned into `installation` payload conflicts with `extra="forbid"` public model & 500-char column length check needed (fixed in C3).
+  - **G03** (`d52e01876`): **Partially integrated** — `PLUGIN_SECURITY_PROFILE`, `host_guard.py`, `PluginSecuritySettingsSection.tsx`; unwired `EgressPolicyContext` helpers must not claim enforcement without dialer wiring (cleaned in C4).
+  - **G04** (`000459fd2`): **Partially integrated** — `/direct/precheck`, `plugin_precheck_token.py`, `DirectInferenceConnectModal.tsx`; duplicate HTTP probe flow in `plugin_installation_observation.py` and duplicate drift helper (unified in C4).
+  - **G05** (`a1e807b26`): **Partially integrated** — `/remove` route wired to `plugin_removal_orchestrator.py` without real stop callback; withdrawn in C2.
+  - **G06** (`233de3aad`): **Partially integrated** — `bo0563` migration + `/direct-connect` route calling `ProjectAccess.id`, super-admin settings snapshot, and nonexistent `set_project_pool_enablement`; withdrawn in C2.
+  - **G07** (`6f14faf9b`): **Not delivered in main path** — `model_assets.py` & `model_asset_preparer.py` have 0 production callers; removed in C1.
+  - **G08** (`c9fa48457`): **Partially integrated** — `docker-compose.compact.yml` + `runtime_manifest.py`; deduplicated in C7.
+  - **G09** (`537793c1b`): **Partially integrated** — `yoao-host.py` has real CLI/process launcher, but `infra/systemd/yoao-host-worker@.service.in` duplicates queue mapping inaccurately and `migrate` overstates grants; fixed in C7.
+  - **G10** (`6d1381746`): **Not delivered in main path** — `local_process_inference.py` has 0 production callers (`bo0564` retained; write contract narrowed in C1).
+  - **G11** (`837e588aa`): **Not delivered in main path** — `non_container_qualification.py` has no real backend adapter; removed in C1.
+  - **G12** (`7ccedde27`): **Not delivered in main path** — `cross_carrier_arbiter.py` has 0 production callers; removed in C1.
+  - **G13** (`4d5e43cda`): **Partially integrated** — `training_lease_tokens.py` wired into `training_runs.py` & `training_previews.py` with resource/fence replay bug; `node_agent_auth.py` in-memory pairing unused (fixed/trimmed in C5).
+  - **G14** (`4d64c816b`): **Partially integrated** — `docker-compose.training.yml` deleted, `training_executor/worker.py` UUID probe & preview toggle updated, but `yoao-node-agent.service.in` runs `status` and exits; fixed in C6.
+  - **G15** (`5ec19ef29`): **Not delivered in main path** — `trainer_auto_qualification.py` has 0 production callers; removed in C1.
+  - **G16** (`79ac06187`): **Not delivered in main path** — `training_handoff.py` has 0 real callers; removed in C1.
+  - **G17** (`7fca778bc`): **Not delivered in main path** — `training_dataset_snapshots.py` has 0 production callers; removed in C1.
+
+- **Live environment read-only inventory**:
+  - **Status: Unknown (未知)** — No shared/production PostgreSQL cluster, deployed hosts, or remote nodes were queried from this local worktree. Conservatively treated as potentially migrated/used where schema history applies (all forward migrations `bo0562`–`bo0564` preserved verbatim).
+
+- **Changes applied in C0**:
+  - Updated [1797559153_runtime-and-plugin-governance.md](../../1797559153_runtime-and-plugin-governance.md): unchecked unverified items, marked partial vs undelivered status per G01–G17, updated status & Outcome.
+  - Withdrew overstated `[Unreleased]` block from [CHANGELOG.md](../../../../CHANGELOG.md).
+  - Appended C0 errata referencing `7fca778bc` to [run-ledger.md](../1797559153_runtime-and-plugin-governance/run-ledger.md).

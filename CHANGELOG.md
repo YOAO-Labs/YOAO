@@ -40,13 +40,6 @@
 
 ### Added
 
-- 交付运行时、插件与训练治理体系（凭据初始化与轮换、出网分级、多载体推理、宿主机节点与同卡交接）：
-  - **统一凭据与密钥隔离**：新增 `yoao-init` 统一凭据初始化、校验、两阶段 `MultiFernet` 轮换、备份恢复与按消费者最小挂载；推理插件凭据静态加密（`enc:v1:<fernet>`，前向迁移 `bo0562`）并支持分批无感迁移与轮换。
-  - **部署安全档位与直连推理治理**：新增 `PLUGIN_SECURITY_PROFILE=strict|lan`、`ALLOW_PROJECT_ADMIN_DIRECT_INFERENCE` 与元数据地址硬阻断；新增直连预检（`POST /api/v1/admin/ml-integrations/plugins/direct/precheck`）与签名观测令牌、幂等证据化插件移除编排器（`POST/GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove`）、项目私有直连隔离与 HTTPS 预授权自助接入（`POST /api/v1/projects/{project_id}/ml-backends/direct-connect`，前向迁移 `bo0563`），以及可协商的 `GET /models/status` 与 `POST /models/prepare` 单飞权重准备协议。
-  - **运行时精简与无 Docker 本体/进程交付**：新增权威队列与拓扑清单及可选 `infra/compose/docker-compose.compact.yml`；新增无 Docker 裸机监督器 `yoao-host` 与 systemd 模板；新增受管推理本地进程载体 `local_process` 与启动收据（前向迁移 `bo0564`）。
-  - **自动化非容器 GPU 资格验证、跨载体共卡与训练交接**：新增私钥仅留签发端的 Ed25519 密钥轮换与自动化多代次非容器 GPU 资格验证；支持合格 D2 直连、受管本地进程与容器共享受管推理卡；支持推理与训练间单调代次独占交接与退出后按原权重按需恢复推理。
-  - **宿主执行节点、训练器免手填接入与冻结数据集只读复用**：新增节点自动配对、最小权限分用途凭据与服务端独立训练/预览租约签发；新增统一宿主 `yoao-node-agent` 取代训练 DooD 桥接容器并将增强预览收口为单节点单例；新增训练器免手填接入、隔离真实试训与受信节点回执验签；新增同机冻结数据集原子只读快照树复用、引用计数防回收保护与安全 ZIP 回退。
-
 - Python SDK 与 CLI 补齐推理就绪清单、GPU 账本重置与数据集媒体回填状态查询接口：`client.ml_diagnostics.inference_readiness()`（`yoao ml-diagnostics inference-readiness`）、`client.ml_diagnostics.reset_gpu_arbiter_ledger()`（`yoao ml-diagnostics reset-gpu-ledger`）以及 `client.datasets.get_backfill_media_status()`（`yoao datasets backfill-media-status`），同步更新 `packages/python-sdk/api-coverage.toml` 与离线操作目录。
 
 - 升级「执行预标」页与 `predict-test` 单任务实时试跑闭环：
