@@ -121,3 +121,13 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
 - Verification:
   - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_local_process_inference.py packages/python-sdk/tests/contracts/inference_contract/ -v`: 85 passed (including live CPU subprocess launch, idempotent duplicate claim yielding 1 process group, verified env reuse without rebuild, PID-reuse & cross-runner stop rejection, redacted logs, and crash recovery guards).
   - `cd apps/api && uv run alembic heads`: single head `bo0564 (head)`.
+
+## G11 — Automated non-container GPU lifecycle qualification and Ed25519 key rotation
+
+- Implementation:
+  - Extended [yoao_lifecycle_contract](../../../../packages/python-sdk/src/yoao_lifecycle_contract/__init__.py) with secret-free `validate_non_container_gpu_qualification` and `canonical_non_container_qualification_sha256` binding trusted node, carrier (`direct_d2` / `local_process`), physical GPU/partition, logical mapping, artifact/runtime fingerprint, pool topology, approved weight/fixture digests, boot proof, `>= 2` generations with timings/CUDA sync/VRAM stability gates, and zero unaccounted occupancy claims while preserving existing container schema v1 validation.
+  - Extended [signing.py](../../../../apps/inference/src/yoao_inference/gpu/signing.py) with `export_verify_keyring_json`, `generate_ed25519_private_seed_b64`, and `write_private_keyring_file` so private signing seeds stay signer-only (`0600`) and plugins receive only verification public keys.
+  - Added [non_container_qualification.py](../../../../apps/inference/src/yoao_inference/gpu/non_container_qualification.py) providing `VerifyKeyringRotationManager` (3-phase key rotation), `AdmissionTokenGate` (Ed25519, `jti` anti-replay, `exp`, `boot_id`, `control_epoch`, `generation`, `scope`), `NonContainerQualificationRunner` (automated `>= 2` generation qualification without unlocking shared GPU), and `verify_non_container_qualification_binding`.
+- Verification:
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/contracts/lifecycle_contract/ packages/python-sdk/tests/contracts/protocol_v2/test_lifecycle.py -q`: 156 passed.
+  - `apps/api/.venv/bin/python -m pytest apps/inference/tests/test_gpu_non_container_qualification.py apps/inference/tests/test_gpu_cold_start_contention.py apps/inference/tests/test_gpu_installation_wire.py -v`: 17 passed (using live host RTX 3090 `nvidia-smi` identity, verifying 3-phase key rotation, self-signed key rejection, CPU-only & D1 rejections, GPU/boot/artifact drift rejections, and container evidence compatibility).

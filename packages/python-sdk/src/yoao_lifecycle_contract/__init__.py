@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from datetime import datetime
 from statistics import median
@@ -9,6 +11,16 @@ from typing import Any, Mapping, Sequence
 
 
 EVIDENCE_SCHEMA_VERSION = "1"
+NON_CONTAINER_QUALIFICATION_SCHEMA_VERSION = "1"
+NON_CONTAINER_QUALIFICATION_CARRIERS = frozenset({"direct_d2", "local_process"})
+NON_CONTAINER_TRUST_SOURCES = frozenset({"managed_node_agent", "verified_d2_direct"})
+NON_CONTAINER_EXTRA_CHECKS = frozenset(
+    {
+        "cuda_sync_verified",
+        "idle_timer_not_substituted",
+        "signer_public_key_only",
+    }
+)
 MAX_UNLOADED_SPREAD_MB = 64
 MIN_WORKING_SET_RECOVERY_RATIO = 0.90
 REQUIRED_CONTRACT_CHECKS = frozenset(
@@ -431,3 +443,320 @@ def _parse_timestamp(value: str) -> None:
         raise ValueError("generated_at must be an ISO-8601 timestamp") from exc
     if parsed.tzinfo is None:
         raise ValueError("generated_at must include a timezone")
+
+
+_NC_TOP_LEVEL_FIELDS = frozenset(
+    {
+        "schema_version",
+        "carrier",
+        "backend_name",
+        "generated_at",
+        "passed",
+        "blockers",
+        "node_identity",
+        "device_binding",
+        "artifact_fingerprint",
+        "pool_topology",
+        "artifacts",
+        "boot_proof",
+        "cycles",
+        "contract_checks",
+        "final_residency",
+        "runtime_ephemera_clean",
+    }
+)
+_NC_NODE_IDENTITY_FIELDS = frozenset({"node_id", "verified_host", "trust_source"})
+_NC_DEVICE_BINDING_FIELDS = frozenset(
+    {
+        "physical_uuid",
+        "partition_id",
+        "logical_device_mapping",
+        "total_memory_mb",
+        "driver_version",
+        "runtime_version",
+        "visible_device_count",
+    }
+)
+_NC_ARTIFACT_FINGERPRINT_FIELDS = frozenset(
+    {"artifact_sha256", "runtime_fingerprint_sha256", "runtime_versions"}
+)
+_NC_BOOT_PROOF_FIELDS = frozenset(
+    {
+        "backend_registry_id",
+        "gpu_resource_id",
+        "boot_id",
+        "control_epoch",
+        "signer_kid",
+        "verify_keyring_sha256",
+    }
+)
+_NC_CYCLE_FIELDS = _CYCLE_FIELDS | frozenset({"timings_ms", "observed_activity"})
+_NC_TIMINGS_FIELDS = frozenset({"load_ms", "drain_ms", "unload_ms"})
+_NC_ACTIVITY_FIELDS = frozenset(
+    {
+        "active_users",
+        "pools_drained",
+        "tracker_sessions",
+        "native_ops",
+        "cuda_synchronized",
+        "unaccounted_occupancy_treated_as_free",
+    }
+)
+
+
+def _require_sha256_hex(value: object, name: str) -> str:
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(ch not in "0123456789abcdef" for ch in value)
+    ):
+        raise ValueError(f"{name} must be a 64-character lowercase SHA-256 hex string")
+    return value
+
+
+def _require_non_empty_str(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value or value.strip() != value:
+        raise ValueError(f"{name} must be a non-empty canonical string")
+    return value
+
+
+def validate_non_container_gpu_qualification(value: object) -> dict[str, Any]:
+    """Validate secret-free non-container GPU qualification evidence."""
+
+    if not isinstance(value, dict):
+        raise ValueError("non-container qualification evidence must be a JSON object")
+    _require_exact_fields(value, _NC_TOP_LEVEL_FIELDS, "non_container_qualification")
+    if value["schema_version"] != NON_CONTAINER_QUALIFICATION_SCHEMA_VERSION:
+        raise ValueError("unsupported non-container qualification schema_version")
+    if value["carrier"] not in NON_CONTAINER_QUALIFICATION_CARRIERS:
+        raise ValueError(
+            "carrier must be 'direct_d2' or 'local_process'; unverified endpoints remain D1"
+        )
+    _require_non_empty_str(value["backend_name"], "backend_name")
+    _require_non_empty_str(value["generated_at"], "generated_at")
+    _parse_timestamp(value["generated_at"])
+    if type(value["passed"]) is not bool:
+        raise ValueError("passed must be a JSON boolean")
+    if type(value["runtime_ephemera_clean"]) is not bool:
+        raise ValueError("runtime_ephemera_clean must be a JSON boolean")
+
+    node_identity = _object(value["node_identity"], "node_identity")
+    _require_exact_fields(node_identity, _NC_NODE_IDENTITY_FIELDS, "node_identity")
+    _require_non_empty_str(node_identity["node_id"], "node_identity.node_id")
+    _require_non_empty_str(
+        node_identity["verified_host"], "node_identity.verified_host"
+    )
+    if node_identity["trust_source"] not in NON_CONTAINER_TRUST_SOURCES:
+        raise ValueError(
+            "node_identity.trust_source must be a trusted non-container source"
+        )
+
+    device = _object(value["device_binding"], "device_binding")
+    _require_exact_fields(device, _NC_DEVICE_BINDING_FIELDS, "device_binding")
+    _optional_string(device["physical_uuid"], "device_binding.physical_uuid")
+    _optional_string(device["partition_id"], "device_binding.partition_id")
+    _optional_string(
+        device["logical_device_mapping"], "device_binding.logical_device_mapping"
+    )
+    _optional_string(device["driver_version"], "device_binding.driver_version")
+    _optional_string(device["runtime_version"], "device_binding.runtime_version")
+    for key in ("total_memory_mb", "visible_device_count"):
+        field = device[key]
+        if field is not None and (type(field) is not int or field < 0):
+            raise ValueError(
+                f"device_binding.{key} must be a non-negative integer or null"
+            )
+
+    fingerprint = _object(value["artifact_fingerprint"], "artifact_fingerprint")
+    _require_exact_fields(
+        fingerprint, _NC_ARTIFACT_FINGERPRINT_FIELDS, "artifact_fingerprint"
+    )
+    _require_sha256_hex(
+        fingerprint["artifact_sha256"], "artifact_fingerprint.artifact_sha256"
+    )
+    _require_sha256_hex(
+        fingerprint["runtime_fingerprint_sha256"],
+        "artifact_fingerprint.runtime_fingerprint_sha256",
+    )
+    _string_map(
+        fingerprint["runtime_versions"], "artifact_fingerprint.runtime_versions"
+    )
+
+    pool_topology = _object(value["pool_topology"], "pool_topology")
+
+    artifacts = _object_list(value["artifacts"], "artifacts")
+    for artifact in artifacts:
+        _require_exact_fields(artifact, _ARTIFACT_FIELDS, "artifact")
+        if artifact["kind"] not in {"weight", "fixture"}:
+            raise ValueError("artifact.kind must be weight or fixture")
+        _require_non_empty_str(artifact["name"], "artifact.name")
+        if "/" in artifact["name"] or "\\" in artifact["name"]:
+            raise ValueError("artifact.name must not contain a path")
+        if type(artifact["size_bytes"]) is not int or artifact["size_bytes"] <= 0:
+            raise ValueError("artifact.size_bytes must be a positive integer")
+        _require_sha256_hex(artifact["sha256"], "artifact.sha256")
+        _optional_string(artifact["approval_ref"], "artifact.approval_ref")
+
+    boot_proof = _object(value["boot_proof"], "boot_proof")
+    _require_exact_fields(boot_proof, _NC_BOOT_PROOF_FIELDS, "boot_proof")
+    for key in ("backend_registry_id", "gpu_resource_id", "boot_id", "signer_kid"):
+        _require_non_empty_str(boot_proof[key], f"boot_proof.{key}")
+    _require_non_empty_str(boot_proof["control_epoch"], "boot_proof.control_epoch")
+    _require_sha256_hex(
+        boot_proof["verify_keyring_sha256"], "boot_proof.verify_keyring_sha256"
+    )
+
+    cycles = _object_list(value["cycles"], "cycles")
+    for cycle in cycles:
+        expected_fields = _NC_CYCLE_FIELDS
+        if "session_observations" in cycle:
+            expected_fields = expected_fields | {"session_observations"}
+            _validate_session_observations(cycle["session_observations"])
+        _require_exact_fields(cycle, expected_fields, "cycle")
+        if type(cycle["cycle"]) is not int or cycle["cycle"] < 1:
+            raise ValueError("cycle.cycle must be a positive integer")
+        _require_non_empty_str(cycle["generation"], "cycle.generation")
+        expected_cycle = memory_cycle_evidence(
+            cycle=cycle["cycle"],
+            generation=cycle["generation"],
+            context_samples_mb=cycle["context_samples_mb"],
+            loaded_samples_mb=cycle["loaded_samples_mb"],
+            unloaded_samples_mb=cycle["unloaded_samples_mb"],
+        )
+        if cycle["unloaded_spread_mb"] != expected_cycle["unloaded_spread_mb"]:
+            raise ValueError("cycle.unloaded_spread_mb does not match its samples")
+        ratio = cycle["working_set_recovery_ratio"]
+        if (
+            type(ratio) not in {int, float}
+            or not math.isfinite(ratio)
+            or ratio != expected_cycle["working_set_recovery_ratio"]
+        ):
+            raise ValueError(
+                "cycle.working_set_recovery_ratio does not match its samples"
+            )
+        timings = _object(cycle["timings_ms"], "cycle.timings_ms")
+        _require_exact_fields(timings, _NC_TIMINGS_FIELDS, "cycle.timings_ms")
+        for key in _NC_TIMINGS_FIELDS:
+            duration = timings[key]
+            if (
+                type(duration) not in {int, float}
+                or not math.isfinite(duration)
+                or duration < 0
+            ):
+                raise ValueError(
+                    f"cycle.timings_ms.{key} must be a non-negative finite number"
+                )
+        activity = _object(cycle["observed_activity"], "cycle.observed_activity")
+        _require_exact_fields(activity, _NC_ACTIVITY_FIELDS, "cycle.observed_activity")
+        for key in (
+            "active_users",
+            "pools_drained",
+            "tracker_sessions",
+            "native_ops",
+            "unaccounted_occupancy_treated_as_free",
+        ):
+            count = activity[key]
+            if type(count) is not int or count < 0:
+                raise ValueError(
+                    f"cycle.observed_activity.{key} must be a non-negative integer"
+                )
+        if type(activity["cuda_synchronized"]) is not bool:
+            raise ValueError(
+                "cycle.observed_activity.cuda_synchronized must be a boolean"
+            )
+
+    blockers = _object_list(value["blockers"], "blockers")
+    for blocker in blockers:
+        _require_exact_fields(blocker, _BLOCKER_FIELDS, "blocker")
+        if not all(isinstance(blocker[key], str) and blocker[key] for key in blocker):
+            raise ValueError("blocker code and message must be non-empty strings")
+
+    checks = _object(value["contract_checks"], "contract_checks")
+    if any(
+        not isinstance(key, str) or type(item) is not bool
+        for key, item in checks.items()
+    ):
+        raise ValueError("contract_checks must map strings to JSON booleans")
+    if value["final_residency"] is not None:
+        _object(value["final_residency"], "final_residency")
+    if value["passed"] != (not blockers):
+        raise ValueError("passed must be true exactly when blockers is empty")
+
+    if value["passed"]:
+        if not pool_topology or not fingerprint["runtime_versions"]:
+            raise ValueError("passing non-container qualification requires topology")
+        artifact_kinds = {item["kind"] for item in artifacts}
+        if not {"weight", "fixture"}.issubset(artifact_kinds) or any(
+            not item["approval_ref"] for item in artifacts
+        ):
+            raise ValueError(
+                "passing non-container qualification requires approved weight and fixture"
+            )
+        if (
+            not device["physical_uuid"]
+            or not device["logical_device_mapping"]
+            or not device["total_memory_mb"]
+            or not device["driver_version"]
+            or not device["runtime_version"]
+            or device["visible_device_count"] != 1
+        ):
+            raise ValueError(
+                "passing non-container qualification requires one real physical GPU; CPU-only pass cannot qualify"
+            )
+        if len(cycles) < 2:
+            raise ValueError(
+                "passing non-container qualification requires at least two generations"
+            )
+        if len({cycle["cycle"] for cycle in cycles}) != len(cycles) or len(
+            {cycle["generation"] for cycle in cycles}
+        ) != len(cycles):
+            raise ValueError(
+                "passing non-container qualification requires distinct cycles and generations"
+            )
+        for cycle in cycles:
+            if (
+                cycle["unloaded_spread_mb"] > MAX_UNLOADED_SPREAD_MB
+                or cycle["working_set_recovery_ratio"] < MIN_WORKING_SET_RECOVERY_RATIO
+            ):
+                raise ValueError(
+                    "passing non-container qualification does not meet VRAM recovery gates"
+                )
+            activity = cycle["observed_activity"]
+            if (
+                activity["cuda_synchronized"] is not True
+                or activity["pools_drained"] < 1
+                or activity["unaccounted_occupancy_treated_as_free"] != 0
+            ):
+                raise ValueError(
+                    "passing non-container qualification requires CUDA completion, pool drain, and zero unaccounted free claims"
+                )
+        required_checks = REQUIRED_CONTRACT_CHECKS | NON_CONTAINER_EXTRA_CHECKS
+        if required_checks - checks.keys() or not all(checks.values()):
+            raise ValueError(
+                "passing non-container qualification does not meet required contract checks"
+            )
+        if not is_unloaded_residency(value["final_residency"]):
+            raise ValueError(
+                "passing non-container qualification requires unloaded final residency"
+            )
+        if value["runtime_ephemera_clean"] is not True:
+            raise ValueError(
+                "passing non-container qualification requires clean runtime ephemera"
+            )
+
+    _ensure_json_and_secret_free(value)
+    return dict(value)
+
+
+def canonical_non_container_qualification_sha256(value: Mapping[str, Any]) -> str:
+    """Compute canonical SHA-256 over a validated non-container qualification report."""
+
+    validated = validate_non_container_gpu_qualification(dict(value))
+    encoded = json.dumps(
+        validated,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
