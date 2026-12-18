@@ -146,6 +146,7 @@ describe("TrainerContainerOnboardModal", () => {
 
     expect(screen.queryByLabelText("来源层级")).toBeNull();
     expect(screen.queryByRole("textbox", { name: /qualification-report/i })).toBeNull();
+    expect(screen.getByText("训练器交付方式").tagName).toBe("LABEL");
 
     fireEvent.change(screen.getByLabelText("训练器镜像引用"), {
       target: { value: digestImage },

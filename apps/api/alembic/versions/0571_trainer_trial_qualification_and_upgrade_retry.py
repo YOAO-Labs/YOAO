@@ -1349,23 +1349,285 @@ def upgrade() -> None:
     _execute_as_owner(_UPGRADE_STATEMENTS)
 
 
-def downgrade() -> None:
-    _execute_as_owner(
-        (
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.count_blocking_runs_for_trainer(text, text)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.recover_trainer_trial_job(jsonb)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.finish_trainer_trial_job(jsonb)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.heartbeat_trainer_trial_job(jsonb)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.claim_trainer_trial_job(jsonb)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.cancel_trainer_trial_job(uuid)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.list_trainer_trial_jobs(text, integer)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.get_trainer_trial_job(uuid)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.enqueue_trainer_trial_job(jsonb)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1._trainer_trial_job_projection(yoao_learning_v1.trainer_trial_jobs)",
-            "DROP TABLE IF EXISTS yoao_learning_v1.trainer_trial_jobs",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.clear_trainer_plugin_candidate(text)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1.get_trainer_plugin_candidate(text)",
-            "DROP FUNCTION IF EXISTS yoao_learning_v1._trainer_plugin_candidate_projection(yoao_learning_v1.trainer_plugins)",
-            "ALTER TABLE yoao_learning_v1.trainer_plugins DROP COLUMN IF EXISTS candidate_payload",
-        )
+_DOWNGRADE_STATEMENTS: tuple[str, ...] = (
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.count_blocking_runs_for_trainer(text, text)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.recover_trainer_trial_job(jsonb)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.finish_trainer_trial_job(jsonb)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.heartbeat_trainer_trial_job(jsonb)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.claim_trainer_trial_job(jsonb)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.cancel_trainer_trial_job(uuid)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.list_trainer_trial_jobs(text, integer)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.get_trainer_trial_job(uuid)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.enqueue_trainer_trial_job(jsonb)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1._trainer_trial_job_projection(yoao_learning_v1.trainer_trial_jobs)",
+    "DROP TABLE IF EXISTS yoao_learning_v1.trainer_trial_jobs",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.clear_trainer_plugin_candidate(text)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1.get_trainer_plugin_candidate(text)",
+    "DROP FUNCTION IF EXISTS yoao_learning_v1._trainer_plugin_candidate_projection(yoao_learning_v1.trainer_plugins)",
+    "ALTER TABLE yoao_learning_v1.trainer_plugins DROP COLUMN IF EXISTS candidate_payload",
+    """
+    WITH ranked AS (
+        SELECT id,
+               pg_catalog.row_number() OVER (
+                   PARTITION BY framework_id
+                   ORDER BY
+                       CASE status
+                           WHEN 'enabled' THEN 0
+                           WHEN 'qualified' THEN 1
+                           WHEN 'disabled' THEN 2
+                           ELSE 3
+                       END,
+                       updated_at DESC,
+                       id DESC
+               ) AS rn
+        FROM yoao_learning_v1.trainer_plugins
+        WHERE status <> 'retired'
     )
+    UPDATE yoao_learning_v1.trainer_plugins t
+    SET status = 'retired',
+        retired_at = COALESCE(t.retired_at, pg_catalog.now()),
+        updated_at = pg_catalog.now()
+    FROM ranked r
+    WHERE t.id = r.id AND r.rn > 1
+    """,
+    "DROP INDEX IF EXISTS yoao_learning_v1.uq_trainer_plugins_active_framework",
+    """
+    CREATE UNIQUE INDEX uq_trainer_plugins_active_framework
+        ON yoao_learning_v1.trainer_plugins (framework_id)
+        WHERE status <> 'retired'
+    """,
+    """
+    CREATE OR REPLACE FUNCTION yoao_learning_v1.register_trainer_plugin(
+        p_input jsonb
+    ) RETURNS jsonb
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+    DECLARE
+        v_plugin_id text := p_input->>'plugin_id';
+        v_row yoao_learning_v1.trainer_plugins%ROWTYPE;
+    BEGIN
+        IF v_plugin_id IS NULL OR v_plugin_id = '' THEN
+            RAISE EXCEPTION 'plugin_id is required' USING ERRCODE = '22023';
+        END IF;
+
+        INSERT INTO yoao_learning_v1.trainer_plugins (
+            plugin_id,
+            version,
+            framework_id,
+            display_name,
+            description,
+            homepage,
+            publisher,
+            license,
+            source_tier,
+            execution_mode,
+            status,
+            revision,
+            protocol_version,
+            artifact,
+            entrypoint,
+            resource,
+            capabilities,
+            manifest,
+            capabilities_snapshot,
+            capabilities_digest
+        ) VALUES (
+            v_plugin_id,
+            p_input->>'version',
+            p_input->>'framework_id',
+            p_input->>'display_name',
+            CASE
+                WHEN p_input ? 'description' AND pg_catalog.jsonb_typeof(p_input->'description') <> 'null'
+                THEN p_input->>'description'
+                ELSE NULL
+            END,
+            CASE
+                WHEN p_input ? 'homepage' AND pg_catalog.jsonb_typeof(p_input->'homepage') <> 'null'
+                THEN p_input->>'homepage'
+                ELSE NULL
+            END,
+            CASE
+                WHEN p_input ? 'publisher' AND pg_catalog.jsonb_typeof(p_input->'publisher') <> 'null'
+                THEN p_input->>'publisher'
+                ELSE NULL
+            END,
+            CASE
+                WHEN p_input ? 'license' AND pg_catalog.jsonb_typeof(p_input->'license') <> 'null'
+                THEN p_input->>'license'
+                ELSE NULL
+            END,
+            COALESCE(p_input->>'source_tier', 'third_party'),
+            COALESCE(p_input->>'execution_mode', 'container'),
+            'registered',
+            1,
+            p_input->>'protocol_version',
+            CASE
+                WHEN p_input ? 'artifact' AND pg_catalog.jsonb_typeof(p_input->'artifact') <> 'null'
+                THEN p_input->>'artifact'
+                ELSE NULL
+            END,
+            p_input->'entrypoint',
+            COALESCE(p_input->'resource', '{}'::jsonb),
+            p_input->'capabilities',
+            p_input->'manifest',
+            p_input->'capabilities_snapshot',
+            p_input->>'capabilities_digest'
+        )
+        RETURNING * INTO v_row;
+
+        RETURN yoao_learning_v1._trainer_plugin_projection(v_row);
+    END;
+    $$
+    """,
+    """
+    CREATE OR REPLACE FUNCTION yoao_learning_v1.qualify_trainer_plugin(
+        p_input jsonb
+    ) RETURNS jsonb
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+    DECLARE
+        v_plugin_id text := p_input->>'plugin_id';
+        v_expected_revision integer := (p_input->>'expected_revision')::integer;
+        v_report_sha256 text := p_input->>'qualification_report_sha256';
+        v_report jsonb := p_input->'qualification_report';
+        v_row yoao_learning_v1.trainer_plugins%ROWTYPE;
+        v_now timestamptz := pg_catalog.now();
+    BEGIN
+        SELECT * INTO v_row
+        FROM yoao_learning_v1.trainer_plugins
+        WHERE plugin_id = v_plugin_id
+        FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'trainer_plugin_not_found' USING ERRCODE = 'P0002';
+        END IF;
+        IF v_expected_revision IS NULL THEN
+            RAISE EXCEPTION 'expected_revision is required' USING ERRCODE = '22023';
+        END IF;
+        IF v_row.revision <> v_expected_revision THEN
+            RAISE EXCEPTION 'trainer_plugin_revision_conflict' USING ERRCODE = '40001';
+        END IF;
+        IF v_row.status NOT IN ('registered', 'qualified', 'disabled') THEN
+            RAISE EXCEPTION 'trainer_plugin_cannot_qualify_in_status' USING ERRCODE = '22023';
+        END IF;
+        IF v_report_sha256 IS NULL
+           OR v_report_sha256 !~ '^[0-9a-f]{64}$'
+           OR v_report IS NULL
+           OR pg_catalog.jsonb_typeof(v_report) <> 'object'
+        THEN
+            RAISE EXCEPTION 'invalid_qualification_report' USING ERRCODE = '22023';
+        END IF;
+
+        UPDATE yoao_learning_v1.trainer_plugins
+        SET
+            status = CASE WHEN v_row.status = 'registered' THEN 'qualified' ELSE v_row.status END,
+            revision = v_row.revision + 1,
+            qualification_report_sha256 = v_report_sha256,
+            qualification_report = v_report,
+            qualified_at = v_now,
+            updated_at = v_now
+        WHERE id = v_row.id
+        RETURNING * INTO v_row;
+
+        RETURN yoao_learning_v1._trainer_plugin_projection(v_row);
+    END;
+    $$
+    """,
+    """
+    CREATE OR REPLACE FUNCTION yoao_learning_v1.transition_trainer_plugin(
+        p_input jsonb
+    ) RETURNS jsonb
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+    DECLARE
+        v_plugin_id text := p_input->>'plugin_id';
+        v_expected_revision integer := (p_input->>'expected_revision')::integer;
+        v_target_status text := p_input->>'target_status';
+        v_row yoao_learning_v1.trainer_plugins%ROWTYPE;
+        v_now timestamptz := pg_catalog.now();
+    BEGIN
+        SELECT * INTO v_row
+        FROM yoao_learning_v1.trainer_plugins
+        WHERE plugin_id = v_plugin_id
+        FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'trainer_plugin_not_found' USING ERRCODE = 'P0002';
+        END IF;
+        IF v_expected_revision IS NULL THEN
+            RAISE EXCEPTION 'expected_revision is required' USING ERRCODE = '22023';
+        END IF;
+        IF v_row.revision <> v_expected_revision THEN
+            RAISE EXCEPTION 'trainer_plugin_revision_conflict' USING ERRCODE = '40001';
+        END IF;
+        IF v_row.status = 'retired' THEN
+            RAISE EXCEPTION 'trainer_plugin_already_retired' USING ERRCODE = '22023';
+        END IF;
+        IF v_target_status IS NULL OR v_target_status NOT IN ('enabled', 'disabled', 'retired') THEN
+            RAISE EXCEPTION 'invalid_target_status' USING ERRCODE = '22023';
+        END IF;
+        IF v_row.status = 'registered' AND v_target_status <> 'retired' THEN
+            RAISE EXCEPTION 'trainer_plugin_not_qualified' USING ERRCODE = '22023';
+        END IF;
+        IF v_row.status = 'qualified' AND v_target_status NOT IN ('enabled', 'retired') THEN
+            RAISE EXCEPTION 'trainer_plugin_invalid_transition' USING ERRCODE = '22023';
+        END IF;
+        IF v_row.status = 'enabled' AND v_target_status NOT IN ('disabled', 'retired') THEN
+            RAISE EXCEPTION 'trainer_plugin_invalid_transition' USING ERRCODE = '22023';
+        END IF;
+        IF v_row.status = 'disabled' AND v_target_status NOT IN ('enabled', 'retired') THEN
+            RAISE EXCEPTION 'trainer_plugin_invalid_transition' USING ERRCODE = '22023';
+        END IF;
+        IF v_target_status = 'enabled' AND v_row.qualification_report_sha256 IS NULL THEN
+            RAISE EXCEPTION 'trainer_plugin_not_qualified' USING ERRCODE = '22023';
+        END IF;
+
+        UPDATE yoao_learning_v1.trainer_plugins
+        SET
+            status = v_target_status,
+            revision = v_row.revision + 1,
+            enabled_at = CASE
+                WHEN v_target_status = 'enabled' THEN v_now
+                ELSE v_row.enabled_at
+            END,
+            disabled_at = CASE
+                WHEN v_target_status = 'disabled' THEN v_now
+                WHEN v_target_status = 'enabled' THEN NULL
+                ELSE v_row.disabled_at
+            END,
+            retired_at = CASE
+                WHEN v_target_status = 'retired' THEN v_now
+                ELSE v_row.retired_at
+            END,
+            updated_at = v_now
+        WHERE id = v_row.id
+        RETURNING * INTO v_row;
+
+        RETURN yoao_learning_v1._trainer_plugin_projection(v_row);
+    END;
+    $$
+    """,
+    "REVOKE ALL ON FUNCTION yoao_learning_v1.register_trainer_plugin(jsonb) FROM PUBLIC",
+    "REVOKE ALL ON FUNCTION yoao_learning_v1.qualify_trainer_plugin(jsonb) FROM PUBLIC",
+    "REVOKE ALL ON FUNCTION yoao_learning_v1.transition_trainer_plugin(jsonb) FROM PUBLIC",
+    """
+    DO $$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'application_role') THEN
+            GRANT USAGE ON SCHEMA yoao_learning_v1 TO application_role;
+            GRANT EXECUTE ON FUNCTION yoao_learning_v1.register_trainer_plugin(jsonb) TO application_role;
+            GRANT EXECUTE ON FUNCTION yoao_learning_v1.qualify_trainer_plugin(jsonb) TO application_role;
+            GRANT EXECUTE ON FUNCTION yoao_learning_v1.transition_trainer_plugin(jsonb) TO application_role;
+        END IF;
+    END
+    $$
+    """,
+)
+
+
+def downgrade() -> None:
+    _execute_as_owner(_DOWNGRADE_STATEMENTS)

@@ -18,6 +18,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
+import { canonicalJsonSha256, inspectTrainerQualificationReport } from "./pluginCanonicalHash";
 import {
   formatSourceTierBadgeLabel,
   type BackendExtensionPoint,
@@ -130,6 +131,11 @@ export function GovernanceInstanceDetailModal({
   const [qualifyError, setQualifyError] = useState<string | null>(null);
   const [qualifying, setQualifying] = useState(false);
   const [cancellingTrial, setCancellingTrial] = useState(false);
+  const [fetchedTrainerReport, setFetchedTrainerReport] = useState<
+    Record<string, unknown> | null | undefined
+  >(undefined);
+  const [expectedEntrypointDigest, setExpectedEntrypointDigest] = useState<string | null>(null);
+  const [computedReportSha256, setComputedReportSha256] = useState<string | null>(null);
 
   const [channelRate, setChannelRate] = useState("60");
   const [channelEndpoint, setChannelEndpoint] = useState("");
@@ -167,6 +173,7 @@ export function GovernanceInstanceDetailModal({
     setQualifyError(null);
     setQualifying(false);
     setCancellingTrial(false);
+    setFetchedTrainerReport(undefined);
     setChannelUpdateError(null);
     setChannelNewToken("");
     if (entry.extensionPoint === "notification_channel") {
@@ -203,6 +210,87 @@ export function GovernanceInstanceDetailModal({
       window.clearInterval(timer);
     };
   }, [open, trainerTrial]);
+
+  const inlineTrainerReport =
+    entry?.extensionPoint === "trainer"
+      ? (
+          entry.raw as unknown as {
+            qualification_report?: Record<string, unknown> | null;
+          }
+        ).qualification_report
+      : undefined;
+
+  useEffect(() => {
+    if (
+      !open ||
+      !entry ||
+      entry.extensionPoint !== "trainer" ||
+      inlineTrainerReport !== undefined ||
+      !entry.raw.qualification_report_sha256 ||
+      typeof adminTrainerPluginsApi.get !== "function"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void adminTrainerPluginsApi
+      .get(entry.primaryId)
+      .then((detail) => {
+        if (!cancelled) {
+          setFetchedTrainerReport(detail.qualification_report ?? null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFetchedTrainerReport(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, entry, inlineTrainerReport]);
+
+  const effectiveTrainerReport =
+    inlineTrainerReport !== undefined ? inlineTrainerReport : fetchedTrainerReport;
+
+  const trainerEntrypointKey =
+    entry?.extensionPoint === "trainer" ? JSON.stringify(entry.raw.entrypoint) : null;
+
+  useEffect(() => {
+    if (!open || !entry || entry.extensionPoint !== "trainer") {
+      setExpectedEntrypointDigest(null);
+      return;
+    }
+    let cancelled = false;
+    setExpectedEntrypointDigest(null);
+    void canonicalJsonSha256({ entrypoint: [...entry.raw.entrypoint] }).then((digest) => {
+      if (!cancelled) setExpectedEntrypointDigest(digest);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, entry, trainerEntrypointKey]);
+
+  useEffect(() => {
+    if (
+      !open ||
+      !entry ||
+      entry.extensionPoint !== "trainer" ||
+      !effectiveTrainerReport ||
+      typeof effectiveTrainerReport !== "object" ||
+      Array.isArray(effectiveTrainerReport)
+    ) {
+      setComputedReportSha256(null);
+      return;
+    }
+    let cancelled = false;
+    setComputedReportSha256(null);
+    void canonicalJsonSha256(effectiveTrainerReport).then((digest) => {
+      if (!cancelled) setComputedReportSha256(digest);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, entry, effectiveTrainerReport]);
 
   const inferenceAssetSha =
     entry?.extensionPoint === "inference"
@@ -261,14 +349,131 @@ export function GovernanceInstanceDetailModal({
   const supportsProbe =
     entry.extensionPoint !== "trainer" && entry.runtimeKind !== "builtin" && !isRetired;
 
+  const storedTrainerEvidence = useMemo(() => {
+    if (entry.extensionPoint !== "trainer") {
+      return { valid: true, verifying: false, issues: [] as string[] };
+    }
+    const expectedSha = entry.raw.qualification_report_sha256;
+    if (!expectedSha) {
+      return {
+        valid: false,
+        verifying: false,
+        issues:
+          entry.rawStatus === "qualified" || entry.rawStatus === "disabled"
+            ? ["当前记录缺少执行器试训证据摘要（qualification_report_sha256）。"]
+            : [],
+      };
+    }
+    if (effectiveTrainerReport === undefined && typeof adminTrainerPluginsApi.get === "function") {
+      return { valid: false, verifying: true, issues: [] as string[] };
+    }
+    if (
+      !effectiveTrainerReport ||
+      typeof effectiveTrainerReport !== "object" ||
+      Array.isArray(effectiveTrainerReport)
+    ) {
+      return {
+        valid: false,
+        verifying: false,
+        issues: ["当前记录缺少可核验的资格核验报告明细（qualification_report）。"],
+      };
+    }
+
+    const baseCheck = inspectTrainerQualificationReport(effectiveTrainerReport, {
+      pluginId: entry.raw.plugin_id,
+      version: entry.raw.version,
+      executionMode: entry.raw.execution_mode,
+      capabilitiesDigest: entry.raw.capabilities_digest,
+      artifact: entry.raw.artifact,
+    });
+    const issues = [...baseCheck.issues];
+
+    if (Array.isArray(effectiveTrainerReport.capabilities)) {
+      const reportCaps = effectiveTrainerReport.capabilities;
+      if (
+        reportCaps.length !== entry.raw.capabilities.length ||
+        reportCaps.some((cap, idx) => cap !== entry.raw.capabilities[idx])
+      ) {
+        issues.push("capabilities 与当前已登记能力列表不一致。");
+      }
+    }
+
+    const trialRun = effectiveTrainerReport.trial_run;
+    if (!trialRun || typeof trialRun !== "object" || Array.isArray(trialRun)) {
+      issues.push("报告缺少执行器真实试训证据（trial_run）。");
+    } else {
+      const tr = trialRun as Record<string, unknown>;
+      if (
+        tr.validate_config_ok !== true ||
+        tr.real_train_ok !== true ||
+        tr.exit_code !== 0 ||
+        tr.trial_published !== false
+      ) {
+        issues.push("trial_run 未通过标准 validate-config / train 试训或违反禁止发布约束。");
+      }
+    }
+
+    let verifying = false;
+    if (entry.raw.execution_mode === "local_process") {
+      if (expectedEntrypointDigest === null) {
+        verifying = true;
+      } else if (effectiveTrainerReport.entrypoint_digest !== expectedEntrypointDigest) {
+        issues.push("entrypoint_digest 与当前已登记执行入口不一致。");
+      }
+    }
+
+    if (computedReportSha256 === null) {
+      verifying = true;
+    } else if (computedReportSha256 !== expectedSha) {
+      issues.push("qualification_report_sha256 与报告正文规范摘要不一致。");
+    }
+
+    return {
+      valid: !verifying && issues.length === 0,
+      verifying,
+      issues,
+    };
+  }, [entry, effectiveTrainerReport, expectedEntrypointDigest, computedReportSha256]);
+
+  const matchingSucceededTrial = useMemo(() => {
+    if (
+      entry.extensionPoint !== "trainer" ||
+      trainerTrial?.status !== "succeeded" ||
+      !trainerTrial.qualification_report_sha256
+    ) {
+      return false;
+    }
+    if (
+      trainerTrial.plugin_id !== entry.raw.plugin_id ||
+      trainerTrial.execution_mode !== entry.raw.execution_mode
+    ) {
+      return false;
+    }
+    if (entry.raw.execution_mode === "container" && trainerTrial.artifact !== entry.raw.artifact) {
+      return false;
+    }
+    if (trainerTrial.result_plugin) {
+      const rp = trainerTrial.result_plugin;
+      if (
+        rp.plugin_id !== entry.raw.plugin_id ||
+        rp.version !== entry.raw.version ||
+        rp.execution_mode !== entry.raw.execution_mode ||
+        rp.capabilities_digest !== entry.raw.capabilities_digest ||
+        (entry.raw.execution_mode === "container" && rp.artifact !== entry.raw.artifact)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }, [entry, trainerTrial]);
+
+  const hasVerifiedTrainerEvidence = matchingSucceededTrial || storedTrainerEvidence.valid;
+
   const canEnableInWeb =
     !isRetired &&
     !isActive &&
     !isInferenceContainer &&
-    (entry.extensionPoint !== "trainer" ||
-      entry.rawStatus === "qualified" ||
-      trainerTrial?.status === "succeeded" ||
-      (entry.rawStatus === "disabled" && Boolean(entry.raw.qualification_report_sha256)));
+    (entry.extensionPoint !== "trainer" || hasVerifiedTrainerEvidence);
 
   const handleStartTrainerTrial = async () => {
     if (entry.extensionPoint !== "trainer") return;
@@ -599,13 +804,7 @@ export function GovernanceInstanceDetailModal({
                 </div>
                 <div className="flex items-center gap-1.5 text-xs">
                   <Badge variant="success">1. 清单已登记</Badge>
-                  <Badge
-                    variant={
-                      entry.raw.qualification_report_sha256 || trainerTrial?.status === "succeeded"
-                        ? "success"
-                        : "warning"
-                    }
-                  >
+                  <Badge variant={hasVerifiedTrainerEvidence ? "success" : "warning"}>
                     2. 试训核验
                   </Badge>
                   <Badge variant={entry.rawStatus === "enabled" ? "success" : "outline"}>
@@ -688,10 +887,19 @@ export function GovernanceInstanceDetailModal({
                 </div>
               )}
 
+              {!hasVerifiedTrainerEvidence &&
+                !storedTrainerEvidence.verifying &&
+                storedTrainerEvidence.issues.length > 0 && (
+                  <p className="m-0 text-xs text-status-danger" role="alert">
+                    当前试训证据未通过匹配核验，禁止直接启用：
+                    {storedTrainerEvidence.issues.join(" ")}
+                  </p>
+                )}
+
               {qualifyError && <p className={FIELD_ERROR_CLASS}>{qualifyError}</p>}
 
               {!isRetired &&
-                (!entry.raw.qualification_report_sha256 ||
+                (!hasVerifiedTrainerEvidence ||
                   entry.rawStatus === "disabled" ||
                   trainerTrial?.status === "failed" ||
                   trainerTrial?.status === "cancelled") &&
@@ -702,7 +910,7 @@ export function GovernanceInstanceDetailModal({
                       type="button"
                       size="sm"
                       variant={
-                        !entry.raw.qualification_report_sha256 || trainerTrial?.status === "failed"
+                        !hasVerifiedTrainerEvidence || trainerTrial?.status === "failed"
                           ? "primary"
                           : "default"
                       }

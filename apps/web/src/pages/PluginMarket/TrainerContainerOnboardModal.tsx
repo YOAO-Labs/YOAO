@@ -255,7 +255,9 @@ export function TrainerContainerOnboardModal({
     setErrorMsg(null);
   };
 
+  const modeSelectId = `${idPrefix}-mode`;
   const modeHintId = `${idPrefix}-mode-hint`;
+  const catalogImgSelectId = `${idPrefix}-cat-img`;
   const catalogImgHintId = `${idPrefix}-cat-img-hint`;
   const imageId = `${idPrefix}-image`;
   const imageHintId = `${idPrefix}-image-hint`;
@@ -389,7 +391,11 @@ export function TrainerContainerOnboardModal({
             <TrainingNodeSetupPanel selectedDeployerNode={selectedNode} />
 
             <div className="flex flex-col gap-1">
+              <label htmlFor={modeSelectId} className="text-xs font-medium text-foreground">
+                训练器交付方式
+              </label>
               <Select
+                id={modeSelectId}
                 label="训练器交付方式"
                 className="w-full"
                 value={executionMode}
@@ -437,7 +443,11 @@ export function TrainerContainerOnboardModal({
 
             {executionMode === "container" && trainerCatalogImages.length > 0 && (
               <div className="flex flex-col gap-1">
+                <label htmlFor={catalogImgSelectId} className="text-xs font-medium text-foreground">
+                  已有训练器镜像
+                </label>
                 <Select
+                  id={catalogImgSelectId}
                   label="已有训练器镜像"
                   className="w-full"
                   placeholder="选择本地已缓存的训练器镜像"
