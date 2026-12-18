@@ -40,6 +40,13 @@
 
 ### Added
 
+- 重构插件安装、部署与上游更新全流程（覆盖地址直连、本机一键 Docker / 独立 uv 安装、免预装远端 Runner 的按需 SSH 安装、手动与离线交付包、上游更新与失败自动回滚、训练节点自动配置以及训练器真实试训核验）：
+  - **地址直连与真实 LAN 档位**：合并旧直连弹窗为统一 `ConnectInferenceServiceModal`，新增 `POST /api/v1/admin/ml-integrations/connect/inspect`、`POST /api/v1/admin/ml-integrations/connect` 与 `POST /api/v1/admin/ml-integrations/registry/{id}/disconnect` 及前向迁移 `bo0567`，支持输入 `IP:端口` 自动识别协议与能力、按需认证与无侵入解除连接；新增 `PLUGIN_SECURITY_PROFILE=lan` 与 `PLUGIN_LAN_POLICY_ENABLED` 真实档位语义（升级默认保留原严格策略）。
+  - **本机一键容器与独立 uv 环境**：引入受限部署器凭据 `PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE`（隔离给 API 与 `plugin-deployer`），实现自动空闲端口/GPU 选择、CUDA 无卡拒绝不静默降级 CPU、卸载后残留核查与脱敏容器日志查看；前向迁移 `bo0568` 与 `yoao._plugin_uv` 新增 `uv_venv` 模式，持久化真实 OS 进程身份（`pid`/`pgid`/`start_ticks`/`lockfile_sha256`）并在依赖锁未变时跳过重建。
+  - **按需 SSH 安装与离线交付**：新增 `POST /api/v1/admin/plugin-deployments/ssh/fingerprint`、内存单次 TTL 凭据库（临时密码/私钥绝不落盘、队列、日志或浏览器存储）与固定动作 SSH 部署器（优先复用已有镜像或远端直拉，否则流式 `docker save | docker load`，支持重试接管不重复启动并立断 SSH）；新增 `POST /api/v1/admin/plugin-deployments/manual-plan` 与 `offline-bundle`，共用制品解析生成 Docker/Compose/uv 命令与含 `SHA256SUMS` 和架构校验的 `.tar.gz` 离线包。
+  - **上游跟踪与回滚安全更新**：新增 `/api/v1/admin/plugin-deployments/updates/{status,check,{id}/policy,{id}/apply}` 与实例详情更新分区，分开展示上游可用、已安装与实际运行版本及摘要，区分文档/图标变更与同名标签摘要漂移，支持 `notify_only` / `auto_compatible_idle` / `follow_dev` / `pinned` / `external_manual` 策略，并在试跑失败时自动回滚复测、回滚失败时停流告警。
+  - **训练节点自动配置与真实试训核验**：新增 `/api/v1/admin/training/nodes/{,provision,{id}/revoke}`，按节点、用途（`training` / `preview`）与槽位签发受限令牌（强制拦截跨槽领取、保证每节点唯一 CPU 预览与独立状态目录、租约签发密钥留在平台）；训练器接入改用 `validate-config` 与只读固定样本真实 `train`（核对 `events.jsonl`、`result.json` 与权重/检查点哈希且禁止发布试训产物），切版与退役均检查在途训练任务。
+
 - Python SDK 与 CLI 补齐推理就绪清单、GPU 账本重置与数据集媒体回填状态查询接口：`client.ml_diagnostics.inference_readiness()`（`yoao ml-diagnostics inference-readiness`）、`client.ml_diagnostics.reset_gpu_arbiter_ledger()`（`yoao ml-diagnostics reset-gpu-ledger`）以及 `client.datasets.get_backfill_media_status()`（`yoao datasets backfill-media-status`），同步更新 `packages/python-sdk/api-coverage.toml` 与离线操作目录。
 
 - 升级「执行预标」页与 `predict-test` 单任务实时试跑闭环：

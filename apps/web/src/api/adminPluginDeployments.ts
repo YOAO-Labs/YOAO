@@ -289,7 +289,9 @@ export interface ManageInferenceContainerPayload {
 }
 
 export interface OnboardTrainerContainerPayload {
-  image: string;
+  execution_mode?: "container" | "local_process";
+  image?: string | null;
+  package_path?: string | null;
   source_tier?: "official" | "third_party";
   auto_enable?: boolean;
 }

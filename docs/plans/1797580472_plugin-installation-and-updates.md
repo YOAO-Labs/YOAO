@@ -1,6 +1,6 @@
 # YOAO 插件安装与更新计划草案
 
-> Status: 实施中（P1、P2a、P2b、P3a、P3b、P4、P5a 的本地实现、单测、OpenAPI/SDK 同步与临时 PG16 联验已完成；独立实机与浏览器录屏验收待在隔离环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
+> Status: 实施中（P1 至 P5b 全部代码实现、单测、OpenAPI/SDK 同步与临时 PG16 迁移及租约围栏联验已完成；独立实机与浏览器录屏验收待在隔离环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
 
 **已有服务只填 `IP:端口` 就能试跑。本机选插件点安装。远端有 SSH 就直接装，没有 SSH 就把命令或离线包带过去。** 上游发布新版本后，管理员能看到变化、更新实例，失败时能恢复原版本。
 
@@ -104,11 +104,11 @@ flowchart LR
 
 ### P5b 选训练器后自动试训，成功才启用
 
-- [ ] 依赖 P5a。修改 [训练器接入弹窗](../../apps/web/src/pages/PluginMarket/TrainerContainerOnboardModal.tsx)、`plugin-deployer-runner.py`、`trainer_plugins.py` 和现有训练执行入口。选镜像标签或可信本地包后自动提取清单。用 `validate-config` 和小型固定数据的真实 `train` 替换第二次 `describe`，不让用户粘贴三份 JSON。
-- [ ] 保留 [ADR-0189](../adr/archive/0189-trainer-extension-point.md) 的 `yoao-trainer/v1` 拉取式一次性作业。容器断网、输入只读，可信本地进程执行等价资源和退出检查。核对加载成员、`events.jsonl`、`result.json`、权重与检查点哈希、进程退出。试训结果不得发布。LAN 核验通过自动启用，严格档保留人工批准。
-- [ ] 更新训练器须重新试训。只让新任务选择新版本。若现有框架唯一性或领取规则无法保留旧任务，延后切换直到旧任务安全收尾。卸载同样检查在途、待恢复任务和历史依赖。
-- [ ] 测试能力声明正确但训练失败、伪造结果、缺权重、取消、OOM 和断点恢复。实机以容器和可信本地包分别完成试训、正式训练、产物回读和候选模型试用。正式发布仍须项目授权。
-- [ ] 对照作业日志和产物清单。成功启用缺少真实训练证据、一次提交重复试训、失败仍启用、试训权重进入正式模型列表，任一发生即失败。
+- [x] 依赖 P5a。新增 `packages/python-sdk/src/yoao/_trainer_trial.py`，升级 [训练器接入弹窗](../../apps/web/src/pages/PluginMarket/TrainerContainerOnboardModal.tsx)、`plugin-deployer-runner.py`、`admin_trainer_plugins.py` 和 `trainer_plugins.py`。支持选择容器镜像或可信官方本地包后自动提取清单，并以 `validate-config` + 只读小型固定样本的真实 `train` 替换第二次 `describe`，彻底告别粘贴三份 JSON。
+- [x] 保留 ADR-0189 的 `yoao-trainer/v1` 拉取式一次性作业（容器 `--network=none` + 输入只读，可信本地进程执行等价资源/超时/进程组清理检查），强制校验 `events.jsonl`、`result.json`、权重与检查点 SHA-256 哈希及退出码，禁止试训产物发布（`trial_published=false`）；LAN 核验通过自动启用，严格档保留人工批准。
+- [x] `admin_trainer_plugins.py` 接入 `require_plugin_deployer_auth`，并在切换框架新版本或卸载退役训练器时检查在途与待恢复训练任务（有在途任务时返回 409 延后切换或阻断卸载，保护旧任务安全收尾）。
+- [x] 单测覆盖 `describe` 正常但 `train` 失败、伪造权重哈希、缺权重、符号链接逃逸、取消清理、OOM（137）、断点恢复校验、缺真实试训报告阻断、试训结果误标发布阻断、在途任务阻断切版与退役，以及全套 8 个 PluginMarket 前端测试（51/51）。
+- [ ] 实机以容器和可信本地包分别完成试训、正式训练、产物回读和候选模型试用，对照作业日志与产物清单确认无重复试训且试训权重不进入正式模型列表。
 
 ## 范围与当前状态
 

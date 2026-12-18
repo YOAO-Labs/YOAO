@@ -39828,11 +39828,40 @@
             "title": "Auto Enable",
             "type": "boolean"
           },
-          "image": {
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Image",
+          "execution_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "local_process"
+            ],
+            "title": "Execution Mode",
             "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "package_path": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Path"
           },
           "source_tier": {
             "default": "third_party",
@@ -39844,9 +39873,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "image"
-        ],
         "title": "OnboardTrainerContainerPayload",
         "type": "object"
       },

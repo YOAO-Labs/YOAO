@@ -355,7 +355,7 @@ def build_request_summary(
             "defer_when_busy",
         )
     elif action == "onboard_trainer_container":
-        keys = ("image", "source_tier", "auto_enable")
+        keys = ("execution_mode", "image", "package_path", "source_tier", "auto_enable")
     elif action == "build_plugin_image":
         keys = (
             "catalog_id",
@@ -1434,11 +1434,25 @@ class PluginDeployJobStore:
                 ):
                     raise DeployerValidationError("日志行数须为 1..500 之间的整数")
         elif action == "onboard_trainer_container":
-            image = str(payload.get("image") or "")
-            try:
-                validate_digest_pinned_image(image, hb["allowed_image_hosts"])
-            except ValueError as exc:
-                raise DeployerValidationError(str(exc)) from None
+            exec_mode = str(payload.get("execution_mode") or "container")
+            if exec_mode not in {"container", "local_process"}:
+                raise DeployerValidationError(
+                    "训练器接入仅支持 container 或 local_process 模式"
+                )
+            if exec_mode == "container":
+                image = str(payload.get("image") or "")
+                try:
+                    validate_digest_pinned_image(image, hb["allowed_image_hosts"])
+                except ValueError as exc:
+                    raise DeployerValidationError(str(exc)) from None
+            else:
+                if str(payload.get("source_tier") or "third_party") != "official":
+                    raise DeployerValidationError(
+                        "本地可信进程训练器仅允许部署受信任的官方包"
+                    )
+                allowed_roots = list(hb.get("allowed_build_roots") or [])
+                raw_pkg = str(payload.get("package_path") or "")
+                _validate_build_source_path(raw_pkg, allowed_roots)
         elif action == "build_plugin_image":
             if not bool(hb.get("build_enabled", False)):
                 raise DeployerValidationError(

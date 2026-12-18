@@ -483,8 +483,35 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
         def run_oneshot(self, spec):
             oneshot_networks.append(spec.network)
             assert spec.network == "none"
-            assert spec.command[-1] == "describe"
-            return json.dumps(caps_payload)
+            if "describe" in spec.command:
+                return json.dumps(caps_payload)
+            if "validate-config" in spec.command:
+                return json.dumps({"valid": True})
+            if "train" in spec.command:
+                out_mount = next(m for m in spec.mounts if m.target == "/output")
+                in_mount = next(m for m in spec.mounts if m.target == "/input")
+                assert in_mount.readonly is True
+                weight_bytes = b"fake-weights-bytes"
+                (out_mount.source / "best.pt").write_bytes(weight_bytes)
+                ckpt_bytes = b"fake-ckpt-bytes"
+                (out_mount.source / "last.ckpt").write_bytes(ckpt_bytes)
+                (out_mount.source / "events.jsonl").write_text(
+                    json.dumps({"type": "epoch", "epoch": 1, "loss": 0.42}) + "\n",
+                    encoding="utf-8",
+                )
+                (out_mount.source / "result.json").write_text(
+                    json.dumps(
+                        {
+                            "status": "succeeded",
+                            "weights": [{"path": "best.pt"}],
+                            "checkpoints": [{"path": "last.ckpt"}],
+                            "loaded_members": ["libreyolo"],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                return ""
+            raise AssertionError(f"unexpected command: {spec.command}")
 
     trainer_calls: list[tuple[str, dict]] = []
 
@@ -629,7 +656,7 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
     assert done_tr is not None and done_tr["status"] == "succeeded"
     assert done_tr["result"]["status"] == "enabled"
     assert [c[0] for c in trainer_calls] == ["register", "qualify", "enable"]
-    assert oneshot_networks == ["none", "none"]
+    assert oneshot_networks == ["none", "none", "none"]
 
     j_dep = store.reserve(
         action="deploy_inference_container",

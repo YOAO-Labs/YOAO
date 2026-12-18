@@ -382,7 +382,9 @@ class RunnerEphemeralConsumeOut(BaseModel):
 class OnboardTrainerContainerPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    image: StrictStr = Field(min_length=1, max_length=512)
+    execution_mode: Literal["container", "local_process"] = "container"
+    image: StrictStr | None = Field(default=None, min_length=1, max_length=512)
+    package_path: StrictStr | None = Field(default=None, min_length=1, max_length=512)
     source_tier: Literal["official", "third_party"] = "third_party"
     auto_enable: StrictBool = False
 
@@ -1611,6 +1613,17 @@ async def submit_plugin_deploy_job(
             get_effective_inference_security_profile() == "lan"
             and payload.get("source_tier") == "official"
         )
+    if data.action == "onboard_trainer_container":
+        from app.services.plugin_egress_settings import (
+            get_effective_inference_security_profile,
+        )
+
+        effective_profile = get_effective_inference_security_profile()
+        payload["security_profile"] = effective_profile
+        if effective_profile == "strict":
+            payload["auto_enable"] = False
+        elif effective_profile == "lan":
+            payload["auto_enable"] = True
     if data.action == "deploy_notification_channel_container":
         from app.services.notification_channel_delivery import channel_encryption_key
 

@@ -5,10 +5,12 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.enums import UserRole
-from app.deps import get_db, require_roles
+from app.db.models.training_run import TrainingRun
+from app.deps import get_db, require_plugin_deployer_auth, require_roles
 from app.schemas.trainer_plugin import (
     QualifyTrainerPluginRequest,
     RegisterTrainerPluginRequest,
@@ -28,6 +30,30 @@ from app.services.trainer_plugins_data import (
 )
 
 router = APIRouter()
+
+_INFLIGHT_TRAINING_STATUSES = (
+    "queued",
+    "preparing",
+    "training",
+    "evaluating",
+    "uploading",
+    "cancelling",
+    "lost",
+)
+
+
+async def _count_inflight_runs_for_trainer(
+    db: AsyncSession, *, plugin_id: str, framework_id: str
+) -> int:
+    stmt = select(func.count(TrainingRun.id)).where(
+        TrainingRun.status.in_(_INFLIGHT_TRAINING_STATUSES),
+        or_(
+            TrainingRun.config["framework"].astext == framework_id,
+            TrainingRun.config["plugin_id"].astext == plugin_id,
+        ),
+    )
+    count = await db.scalar(stmt)
+    return int(count or 0)
 
 
 @router.get(
@@ -71,7 +97,7 @@ async def get_trainer_plugin(
 async def register_trainer_plugin(
     body: RegisterTrainerPluginRequest,
     request: Request,
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
     db: AsyncSession = Depends(get_db),
 ) -> TrainerPluginRecord:
     try:
@@ -113,7 +139,7 @@ async def qualify_trainer_plugin(
     plugin_id: str,
     body: QualifyTrainerPluginRequest,
     request: Request,
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
     db: AsyncSession = Depends(get_db),
 ) -> TrainerPluginRecord:
     store = TrainerPluginsPostgresData(db)
@@ -199,9 +225,31 @@ async def enable_trainer_plugin(
     plugin_id: str,
     body: TransitionTrainerPluginRequest,
     request: Request,
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
     db: AsyncSession = Depends(get_db),
 ) -> TrainerPluginRecord:
+    store = TrainerPluginsPostgresData(db)
+    existing = await store.get_plugin(plugin_id)
+    if existing is not None:
+        current_enabled = await store.get_enabled_by_framework(existing.framework_id)
+        if (
+            current_enabled is not None
+            and current_enabled.plugin_id != existing.plugin_id
+        ):
+            inflight = await _count_inflight_runs_for_trainer(
+                db,
+                plugin_id=current_enabled.plugin_id,
+                framework_id=existing.framework_id,
+            )
+            if inflight > 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error_code": "trainer_plugin_update_deferred_inflight",
+                        "message": f"框架 {existing.framework_id} 当前仍有 {inflight} 个在途或待恢复训练任务，请等待旧任务安全收尾后再切换新版本。",
+                        "inflight_runs": inflight,
+                    },
+                )
     return await _transition(
         db=db,
         admin=admin,
@@ -246,6 +294,23 @@ async def retire_trainer_plugin(
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> TrainerPluginRecord:
+    store = TrainerPluginsPostgresData(db)
+    existing = await store.get_plugin(plugin_id)
+    if existing is not None:
+        inflight = await _count_inflight_runs_for_trainer(
+            db,
+            plugin_id=existing.plugin_id,
+            framework_id=existing.framework_id,
+        )
+        if inflight > 0:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "trainer_plugin_retire_blocked_inflight",
+                    "message": f"训练器 {existing.plugin_id} 仍有 {inflight} 个在途或待恢复训练任务，禁止卸载退役。",
+                    "inflight_runs": inflight,
+                },
+            )
     return await _transition(
         db=db,
         admin=admin,

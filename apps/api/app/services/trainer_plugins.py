@@ -394,6 +394,45 @@ def validate_registration_payload(
     }
 
 
+_HEX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _validate_trial_artifact_list(
+    raw: Any, *, field_name: str, require_non_empty: bool
+) -> None:
+    if not isinstance(raw, list):
+        raise ValueError(f"qualification_report.trial_run.{field_name} must be a list")
+    if require_non_empty and not raw:
+        raise ValueError(
+            f"qualification_report.trial_run.{field_name} must contain at least one verified artifact"
+        )
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError(
+                f"qualification_report.trial_run.{field_name} entries must be objects"
+            )
+        rel = item.get("path")
+        sha = item.get("sha256")
+        size = item.get("size_bytes")
+        if (
+            not isinstance(rel, str)
+            or not rel.strip()
+            or rel.startswith("/")
+            or ".." in rel.split("/")
+        ):
+            raise ValueError(
+                f"qualification_report.trial_run.{field_name} contains an invalid artifact path"
+            )
+        if not isinstance(sha, str) or not _HEX_SHA256_RE.fullmatch(sha):
+            raise ValueError(
+                f"qualification_report.trial_run.{field_name} requires a 64-hex sha256 digest"
+            )
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise ValueError(
+                f"qualification_report.trial_run.{field_name} requires positive size_bytes"
+            )
+
+
 def validate_qualification_report(
     record: TrainerPluginRecord, body: QualifyTrainerPluginRequest
 ) -> None:
@@ -434,3 +473,39 @@ def validate_qualification_report(
             raise ValueError(
                 "qualification_report.entrypoint_digest does not match registered plugin entrypoint"
             )
+
+    trial = report.get("trial_run")
+    if not isinstance(trial, dict):
+        raise ValueError(
+            "qualification_report.trial_run is required with real validate-config and train evidence"
+        )
+    if trial.get("validate_config_ok") is not True:
+        raise ValueError(
+            "qualification_report.trial_run.validate_config_ok must be true"
+        )
+    if trial.get("real_train_ok") is not True:
+        raise ValueError("qualification_report.trial_run.real_train_ok must be true")
+    if trial.get("exit_code") != 0 or isinstance(trial.get("exit_code"), bool):
+        raise ValueError("qualification_report.trial_run.exit_code must be 0")
+    events_count = trial.get("events_count")
+    if (
+        isinstance(events_count, bool)
+        or not isinstance(events_count, int)
+        or events_count < 1
+    ):
+        raise ValueError("qualification_report.trial_run.events_count must be >= 1")
+    for hash_key in ("events_sha256", "result_sha256"):
+        val = trial.get(hash_key)
+        if not isinstance(val, str) or not _HEX_SHA256_RE.fullmatch(val):
+            raise ValueError(
+                f"qualification_report.trial_run.{hash_key} must be a 64-hex sha256 digest"
+            )
+    if trial.get("trial_published") is not False:
+        raise ValueError("qualification_report.trial_run.trial_published must be false")
+    _validate_trial_artifact_list(
+        trial.get("weights"), field_name="weights", require_non_empty=True
+    )
+    if "checkpoints" in trial and trial["checkpoints"] is not None:
+        _validate_trial_artifact_list(
+            trial.get("checkpoints"), field_name="checkpoints", require_non_empty=False
+        )
