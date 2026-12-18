@@ -198,6 +198,12 @@ export const apiClient = {
       { method: "POST", body: JSON.stringify(body ?? {}), ...extra },
       { silent: true },
     ),
+  postBlob: (path: string, body?: unknown, extra?: RequestInit) =>
+    request<Blob>(
+      path,
+      { method: "POST", body: JSON.stringify(body ?? {}), ...extra },
+      { responseType: "blob", silent: true },
+    ),
   put: <T>(path: string, body?: unknown, extra?: RequestInit) =>
     request<T>(path, { method: "PUT", body: JSON.stringify(body ?? {}), ...extra }),
   patch: <T>(path: string, body?: unknown, extra?: RequestInit) =>

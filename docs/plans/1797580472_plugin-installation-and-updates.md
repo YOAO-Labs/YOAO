@@ -1,6 +1,6 @@
 # YOAO 插件安装与更新计划草案
 
-> Status: 实施中（P1、P2a、P2b 的本地实现、单测、OpenAPI/SDK 同步与临时 PG16 迁移 `bo0567`/`bo0568` 联验已完成；独立实机与浏览器录屏验收待在隔离环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
+> Status: 实施中（P1、P2a、P2b、P3b 的本地实现、单测、OpenAPI/SDK 同步与临时 PG16 迁移联验已完成；独立实机与浏览器录屏验收待在隔离环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
 
 **已有服务只填 `IP:端口` 就能试跑。本机选插件点安装。远端有 SSH 就直接装，没有 SSH 就把命令或离线包带过去。** 上游发布新版本后，管理员能看到变化、更新实例，失败时能恢复原版本。
 
@@ -82,10 +82,10 @@ flowchart LR
 
 ### P3b 自行安装和离线交付
 
-- [ ] 依赖 P2b，不依赖 P3a。在 [插件详情](../../apps/web/src/pages/PluginMarket/PluginDetailView.tsx)提供 Docker 命令、Compose 配置、uv 命令和离线包。与受管部署共用制品解析和启动参数，不再维护另一套手写示例。
-- [ ] 包内列明目标架构、镜像或依赖、允许再分发的权重、校验清单和启动说明。受许可限制的文件在导出前提示另行准备。包内不放平台密钥。用户可自行用 SCP、移动介质或其他方式传输，启动后回到 P1。
-- [ ] 测试错误架构、缺件、篡改、许可限制和路径转义。实机从平台无法 SSH 登录的机器分别验证复制命令和离线包。断开外网后启动完整离线包，仅用地址接入并完成预标注。
-- [ ] 对照目标机网络与包清单。完整离线安装尝试联网下载、需要手贴 JSON 或额外安装管理服务即失败。
+- [x] 依赖 P2b，不依赖 P3a。新增 `apps/api/app/services/plugin_offline_bundle.py`、`POST /admin/plugin-deployments/manual-plan` 与 `POST /admin/plugin-deployments/offline-bundle`，并在 [插件详情](../../apps/web/src/pages/PluginMarket/PluginDetailView.tsx) 接入 `ManualAndOfflineInstallPanel.tsx`，共用制品解析与启动参数生成 Docker 命令、Compose 配置、uv 命令和离线包（`.tar.gz`），不再维护另一套手写示例。
+- [x] 离线包内含 `bundle-manifest.json`、`SHA256SUMS`、`docker-compose.yml`、`start-offline.sh`（启动前核验 CPU 架构与文件哈希，并以 `--pull never` 启动）和 `README-OFFLINE.md`；受许可限制不可再分发的权重在导出前阻断提示另行准备；禁止包含任何平台密钥，启动后引导回到 P1 地址直连。
+- [x] 测试错误架构、缺件、篡改、许可限制、路径穿越/符号链接逃逸、敏感密钥拦截及前端切换与导出交互。
+- [ ] 实机从平台无法 SSH 登录的机器分别验证复制命令和离线包；断开外网后启动完整离线包，仅用地址接入并完成预标注，对照目标机网络与包清单确认无联网下载、无需手贴 JSON 或额外安装管理服务。
 
 ### P4 发现上游变化，一键更新，失败回滚
 

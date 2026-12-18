@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 832,
+  "operation_count": 834,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -36098,6 +36098,54 @@
       "reason": "not-implemented"
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/manual-plan",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/manual-plan",
+      "operation_id": "build_plugin_manual_install_plan_api_v1_admin_plugin_deployments_manual_plan_post",
+      "summary": "Build Plugin Manual Install Plan",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualInstallPlanOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ManualInstallPlanIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/nodes/{deployment}/check",
@@ -36192,6 +36240,47 @@
         }
       },
       "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/offline-bundle",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/offline-bundle",
+      "operation_id": "export_plugin_offline_bundle_api_v1_admin_plugin_deployments_offline_bundle_post",
+      "summary": "Export Plugin Offline Bundle",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ManualInstallPlanIn"
+            }
+          }
+        }
+      }
     },
     {
       "name": "POST /api/v1/admin/plugin-deployments/resolve-image",

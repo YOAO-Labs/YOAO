@@ -32440,6 +32440,274 @@
         "title": "ManagerStatus",
         "type": "object"
       },
+      "ManualInstallPlanIn": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledge_restricted_weights": {
+            "default": false,
+            "title": "Acknowledge Restricted Weights",
+            "type": "boolean"
+          },
+          "container_port": {
+            "default": 8000,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Container Port",
+            "type": "integer"
+          },
+          "device": {
+            "default": "cpu",
+            "enum": [
+              "cpu",
+              "cuda"
+            ],
+            "title": "Device",
+            "type": "string"
+          },
+          "host_port": {
+            "default": 8005,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "image_ref": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Ref"
+          },
+          "plugin_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "target_arch": {
+            "default": "amd64",
+            "enum": [
+              "amd64",
+              "arm64"
+            ],
+            "title": "Target Arch",
+            "type": "string"
+          },
+          "uv_package_dir": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Package Dir"
+          },
+          "weights": {
+            "items": {
+              "$ref": "#/components/schemas/ManualInstallWeightIn"
+            },
+            "maxItems": 64,
+            "title": "Weights",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plugin_id"
+        ],
+        "title": "ManualInstallPlanIn",
+        "type": "object"
+      },
+      "ManualInstallPlanOut": {
+        "properties": {
+          "compose_yaml": {
+            "title": "Compose Yaml",
+            "type": "string"
+          },
+          "container_port": {
+            "title": "Container Port",
+            "type": "integer"
+          },
+          "contains_platform_secrets": {
+            "default": false,
+            "title": "Contains Platform Secrets",
+            "type": "boolean"
+          },
+          "device": {
+            "enum": [
+              "cpu",
+              "cuda"
+            ],
+            "title": "Device",
+            "type": "string"
+          },
+          "docker_command": {
+            "title": "Docker Command",
+            "type": "string"
+          },
+          "host_port": {
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "next_step_hint": {
+            "title": "Next Step Hint",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "redistributable_weights": {
+            "items": {
+              "$ref": "#/components/schemas/ManualInstallWeightOut"
+            },
+            "title": "Redistributable Weights",
+            "type": "array"
+          },
+          "resolved_image": {
+            "title": "Resolved Image",
+            "type": "string"
+          },
+          "restricted_weights": {
+            "items": {
+              "$ref": "#/components/schemas/ManualInstallWeightOut"
+            },
+            "title": "Restricted Weights",
+            "type": "array"
+          },
+          "target_arch": {
+            "enum": [
+              "amd64",
+              "arm64"
+            ],
+            "title": "Target Arch",
+            "type": "string"
+          },
+          "uv_command": {
+            "title": "Uv Command",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "resolved_image",
+          "device",
+          "target_arch",
+          "host_port",
+          "container_port",
+          "docker_command",
+          "compose_yaml",
+          "uv_command",
+          "next_step_hint"
+        ],
+        "title": "ManualInstallPlanOut",
+        "type": "object"
+      },
+      "ManualInstallWeightIn": {
+        "additionalProperties": false,
+        "properties": {
+          "license": {
+            "default": "Apache-2.0",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "preparation_hint": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preparation Hint"
+          },
+          "redistributable": {
+            "default": true,
+            "title": "Redistributable",
+            "type": "boolean"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ManualInstallWeightIn",
+        "type": "object"
+      },
+      "ManualInstallWeightOut": {
+        "properties": {
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "preparation_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preparation Hint"
+          },
+          "redistributable": {
+            "title": "Redistributable",
+            "type": "boolean"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          }
+        },
+        "required": [
+          "path",
+          "license",
+          "redistributable"
+        ],
+        "title": "ManualInstallWeightOut",
+        "type": "object"
+      },
       "MaskAreaMetrics": {
         "additionalProperties": false,
         "properties": {
@@ -84748,6 +85016,52 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/manual-plan": {
+      "post": {
+        "operationId": "build_plugin_manual_install_plan_api_v1_admin_plugin_deployments_manual_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualInstallPlanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualInstallPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Build Plugin Manual Install Plan",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
     "/api/v1/admin/plugin-deployments/nodes/{deployment}/check": {
       "post": {
         "operationId": "check_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__deployment__check_post",
@@ -84837,6 +85151,50 @@
           }
         ],
         "summary": "Onboard Plugin Deployer Node",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/offline-bundle": {
+      "post": {
+        "operationId": "export_plugin_offline_bundle_api_v1_admin_plugin_deployments_offline_bundle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualInstallPlanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Plugin Offline Bundle",
         "tags": [
           "admin-plugin-deployments"
         ]

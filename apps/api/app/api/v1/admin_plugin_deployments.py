@@ -6,6 +6,7 @@ from typing import Any, Literal
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -347,6 +348,54 @@ class PluginDeployJobSubmission(BaseModel):
         return self.manage_inference.model_dump(mode="json")
 
 
+class ManualInstallWeightIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: StrictStr = Field(min_length=1, max_length=255)
+    sha256: StrictStr | None = Field(default=None, min_length=64, max_length=64)
+    license: StrictStr = Field(default="Apache-2.0", min_length=1, max_length=128)
+    redistributable: StrictBool = True
+    preparation_hint: StrictStr | None = Field(default=None, max_length=512)
+
+
+class ManualInstallPlanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: StrictStr = Field(min_length=1, max_length=128)
+    image_ref: StrictStr | None = Field(default=None, max_length=512)
+    device: Literal["cpu", "cuda"] = "cpu"
+    target_arch: Literal["amd64", "arm64"] = "amd64"
+    host_port: StrictInt = Field(default=8005, ge=1, le=65535)
+    container_port: StrictInt = Field(default=8000, ge=1, le=65535)
+    uv_package_dir: StrictStr | None = Field(default=None, max_length=255)
+    weights: list[ManualInstallWeightIn] = Field(default_factory=list, max_length=64)
+    acknowledge_restricted_weights: StrictBool = False
+
+
+class ManualInstallWeightOut(BaseModel):
+    path: str
+    sha256: str | None = None
+    license: str
+    redistributable: bool
+    preparation_hint: str | None = None
+
+
+class ManualInstallPlanOut(BaseModel):
+    plugin_id: str
+    resolved_image: str
+    device: Literal["cpu", "cuda"]
+    target_arch: Literal["amd64", "arm64"]
+    host_port: int
+    container_port: int
+    docker_command: str
+    compose_yaml: str
+    uv_command: str
+    redistributable_weights: list[ManualInstallWeightOut] = Field(default_factory=list)
+    restricted_weights: list[ManualInstallWeightOut] = Field(default_factory=list)
+    contains_platform_secrets: bool = False
+    next_step_hint: str
+
+
 class ResolvePluginImageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -580,6 +629,130 @@ async def resolve_plugin_image(
             },
         ) from None
     return ResolvePluginImageOut.model_validate(resolved)
+
+
+async def _resolve_image_for_manual_delivery(image_ref: str | None) -> str | None:
+    if not image_ref or not image_ref.strip():
+        return None
+    cleaned = image_ref.strip()
+    if "@sha256:" in cleaned:
+        return cleaned
+    store = get_plugin_deploy_store()
+    online_nodes = store.online_nodes()
+    if not online_nodes:
+        return cleaned
+    allowed_hosts = sorted(
+        {h for n in online_nodes for h in n.get("allowed_image_hosts") or []}
+    )
+    cached_images = [
+        item for n in online_nodes for item in (n.get("catalog_images") or [])
+    ]
+    try:
+        resolved = await resolve_oci_image_reference(
+            cleaned,
+            allowed_image_hosts=allowed_hosts,
+            cached_images=cached_images,
+        )
+        return str(resolved["resolved_image"])
+    except ImageResolveError:
+        return cleaned
+
+
+@router.post("/manual-plan", response_model=ManualInstallPlanOut)
+async def build_plugin_manual_install_plan(
+    data: ManualInstallPlanIn,
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> ManualInstallPlanOut:
+    from app.services.plugin_offline_bundle import (
+        BundleWeightSpec,
+        OfflineBundleError,
+        build_manual_install_plan,
+    )
+
+    resolved_image = await _resolve_image_for_manual_delivery(data.image_ref)
+    weight_specs = [
+        BundleWeightSpec(
+            path=w.path,
+            sha256=w.sha256,
+            license=w.license,
+            redistributable=w.redistributable,
+            preparation_hint=w.preparation_hint,
+        )
+        for w in data.weights
+    ]
+    try:
+        plan = build_manual_install_plan(
+            plugin_id=data.plugin_id,
+            image_ref=resolved_image,
+            device=data.device,
+            target_arch=data.target_arch,
+            host_port=data.host_port,
+            container_port=data.container_port,
+            uv_package_dir=data.uv_package_dir,
+            weights=weight_specs,
+        )
+    except OfflineBundleError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_manual_plan_invalid",
+                "message": str(exc),
+            },
+        ) from None
+    return ManualInstallPlanOut.model_validate(plan)
+
+
+@router.post("/offline-bundle")
+async def export_plugin_offline_bundle(
+    data: ManualInstallPlanIn,
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> Response:
+    from app.services.plugin_offline_bundle import (
+        BundleWeightSpec,
+        OfflineBundleError,
+        build_offline_bundle_tar_gz,
+    )
+
+    resolved_image = await _resolve_image_for_manual_delivery(data.image_ref)
+    weight_specs = [
+        BundleWeightSpec(
+            path=w.path,
+            sha256=w.sha256,
+            license=w.license,
+            redistributable=w.redistributable,
+            preparation_hint=w.preparation_hint,
+        )
+        for w in data.weights
+    ]
+    try:
+        archive_bytes, manifest = build_offline_bundle_tar_gz(
+            plugin_id=data.plugin_id,
+            image_ref=resolved_image,
+            device=data.device,
+            target_arch=data.target_arch,
+            host_port=data.host_port,
+            container_port=data.container_port,
+            uv_package_dir=data.uv_package_dir,
+            weights=weight_specs,
+            acknowledge_restricted_weights=data.acknowledge_restricted_weights,
+        )
+    except OfflineBundleError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_offline_bundle_invalid",
+                "message": str(exc),
+            },
+        ) from None
+    filename = f"yoao-offline-{manifest['plugin_id']}-{manifest['target_arch']}.tar.gz"
+    return Response(
+        content=archive_bytes,
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-YOAO-Offline-Arch": manifest["target_arch"],
+        },
+    )
 
 
 @router.post("/nodes/{deployment}/check", response_model=NodeReadinessCheckOut)
