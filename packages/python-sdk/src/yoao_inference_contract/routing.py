@@ -625,7 +625,7 @@ class RoutingQuiescenceResult(_RoutingModel):
                 or self.topology.registry_id != self.registry_id
                 or self.active_scopes != 0
                 or self.uncertain_scopes != 0
-                or self.continuity != "ready"
+                or self.continuity not in {"ready", "unverified"}
             ):
                 raise ValueError("Invalid successful routing quiescence result")
         elif (

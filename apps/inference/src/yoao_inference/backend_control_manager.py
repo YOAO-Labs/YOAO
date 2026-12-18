@@ -766,12 +766,25 @@ def _endpoint_identity(url: str) -> tuple[str, str] | None:
 
 def _endpoint_headers(endpoint: BackendRequestOnlyEndpoint) -> dict[str, str]:
     headers = {"Content-Type": "application/json"}
-    if endpoint.auth_method == "token" and endpoint.auth_token:
-        token = resolve_endpoint_auth_token(
-            endpoint.auth_token, auth_method=endpoint.auth_method
+    if endpoint.auth_method != "none":
+        raw_token = (
+            endpoint.auth_token.strip() if isinstance(endpoint.auth_token, str) else ""
         )
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
+        token = (
+            resolve_endpoint_auth_token(raw_token, auth_method=endpoint.auth_method)
+            if raw_token
+            else None
+        )
+        if not token or not token.strip():
+            raise BackendTransportError(
+                status_code=502,
+                detail={
+                    "error_code": "inference_auth_failed",
+                    "reason": "backend_auth_missing",
+                    "message": "推理服务要求认证凭据，但未配置有效令牌，拒绝降级为匿名请求。",
+                },
+            )
+        headers["Authorization"] = f"Bearer {token.strip()}"
     return headers
 
 
@@ -910,6 +923,24 @@ def _failure(error: Exception) -> BackendControlFailure:
     elif isinstance(error, (httpx.TimeoutException, httpx.RequestError)):
         status_code = 502
         detail = {"reason": "backend_unreachable"}
+    if status_code in {401, 403}:
+        upstream_status = status_code
+        status_code = 502
+        upstream_msg = (
+            str(detail.get("message") or detail.get("reason") or "")
+            if isinstance(detail, dict)
+            else str(detail or "")
+        ).strip()
+        detail = {
+            "error_code": "inference_auth_failed",
+            "reason": "backend_auth_failed",
+            "upstream_status_code": upstream_status,
+            "message": (
+                f"推理服务认证失败 (HTTP {upstream_status})：{upstream_msg}"
+                if upstream_msg
+                else f"推理服务认证失败 (HTTP {upstream_status})，请核对服务端访问令牌。"
+            ),
+        }
     error_code = getattr(error, "error_code", None)
     reason = detail.get("reason") if type(detail) is dict else None
     if not isinstance(reason, str) and isinstance(error_code, str):

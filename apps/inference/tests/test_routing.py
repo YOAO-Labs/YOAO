@@ -1083,3 +1083,186 @@ async def test_runtime_snapshot_accepts_empty_request_and_rejects_unrequested_ro
     )
     with pytest.raises(RoutingUnavailable):
         await _manager(extra_native).runtime(make_routing_runtime_request([_LEGACY_ID]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "backend_kind,auth_method,auth_token,extra_params,expected_continuity,expects_control_header",
+    [
+        (
+            "anonymous_external",
+            "none",
+            None,
+            {"connection_mode": "external_backend", "max_concurrency": 2},
+            "unverified",
+            False,
+        ),
+        (
+            "bearer_external",
+            "token",
+            "external-bearer-token-value",
+            {"connection_mode": "external_backend", "max_concurrency": 2},
+            "unverified",
+            False,
+        ),
+        (
+            "direct_plugin_control",
+            "token",
+            "direct-plugin-bearer-token-value",
+            {
+                "plugin": {
+                    "installation_id": "11111111-2222-3333-4444-555555555555",
+                    "execution_mode": "direct",
+                    "status": "active",
+                }
+            },
+            "ready",
+            True,
+        ),
+    ],
+)
+async def test_enforce_routing_and_quiescence_parity_across_external_and_control_plugins(
+    monkeypatch,
+    backend_kind,
+    auth_method,
+    auth_token,
+    extra_params,
+    expected_continuity,
+    expects_control_header,
+):
+    from yoao_inference.routing_runtime import RoutingRuntime
+    from yoao_inference_contract.routing import make_routing_quiescence_request
+
+    registry_row = {
+        **_registry_row(_LEGACY_ID, capabilities=_CAPABILITIES),
+        "auth_method": auth_method,
+        "auth_token": auth_token,
+        "extra_params": extra_params,
+    }
+    member = _member_row(_LEGACY_ID, weight=1, state="active")
+    snap = _snapshot(
+        members=[
+            {
+                "member": member,
+                "registry": registry_row,
+                "max_concurrency": 2,
+            }
+        ]
+    )
+
+    state = {
+        "draining": False,
+        "pending_or_inflight": 0,
+        "control_bound": not expects_control_header,
+    }
+
+    def handle_begin(args):
+        if expects_control_header and not state["control_bound"]:
+            return _rejected("continuity_unverified")
+        state["pending_or_inflight"] += 1
+        headers = (
+            {"X-YOAO-Route-Admission": "signed-control-proof"}
+            if expects_control_header
+            else {}
+        )
+        return _success(
+            attempt_id=args["attempt_id"],
+            scope={**_scope(_LEGACY_ID, mode="enforce"), "state": "active"},
+            headers=headers,
+        )
+
+    def handle_quiescence(args):
+        assert args == {"registry_id": str(_LEGACY_ID)}
+        if not state["draining"]:
+            return _rejected("member_not_draining")
+        if state["pending_or_inflight"] > 0:
+            return _rejected("member_not_quiescent")
+        if expects_control_header and not state["control_bound"]:
+            return _rejected("continuity_unverified")
+        return _success(
+            topology={
+                "registry_id": str(_LEGACY_ID),
+                "member_id": member["id"],
+                "pool_id": str(_POOL_ID),
+                "routing_generation": 7,
+                "traffic_state": "draining",
+            },
+            active_scopes=0,
+            uncertain_scopes=0,
+            continuity=expected_continuity,
+            control_id=None,
+        )
+
+    native = _Native(
+        snapshot=snap,
+        handlers={
+            "open_transport_subject": lambda _args: _success(
+                transport_identity={"identity_sha256": "d" * 64}
+            ),
+            "begin_attempt": handle_begin,
+            "quiescence": handle_quiescence,
+        },
+    )
+    data_factory = _DataFactory(native)
+    runtime = RoutingRuntime("postgresql://routing_user@127.0.0.1:5432/yoao_wt_test")
+    monkeypatch.setattr(runtime, "_transaction", data_factory)
+    monkeypatch.setattr(runtime.manager, "_data_factory", data_factory)
+
+    acquired = await runtime.execute(_acquire(mode="enforce"))
+    assert acquired.state == "committed", backend_kind
+    assert acquired.result.registry_id == _LEGACY_ID
+
+    begin_cmd = make_routing_command(
+        "begin",
+        {
+            "scope_id": str(_SCOPE_ID),
+            "capability": "private-scope-capability",
+            "attempt_id": str(_ATTEMPT_ID),
+            "method": "POST",
+            "path": "/predict",
+            "transport_subject": "opaque-v1.subject",
+        },
+    )
+
+    if expects_control_header:
+        state["control_bound"] = False
+        unbound_begin = await runtime.execute(
+            make_routing_command("begin", begin_cmd.body.model_dump(mode="json"))
+        )
+        assert isinstance(unbound_begin.result, RoutingRejectedResult)
+        assert unbound_begin.result.reason == "continuity_unverified"
+        state["draining"] = True
+        unbound_quiescence = await runtime.quiescence(
+            make_routing_quiescence_request(_LEGACY_ID)
+        )
+        assert unbound_quiescence.status == "rejected"
+        assert unbound_quiescence.reason == "continuity_unverified"
+        state["draining"] = False
+        state["control_bound"] = True
+
+    begun = await runtime.execute(begin_cmd)
+    assert begun.state == "committed"
+    if expects_control_header:
+        assert begun.result.headers == {
+            "X-YOAO-Route-Admission": "signed-control-proof"
+        }
+    else:
+        assert begun.result.headers == {}
+
+    not_draining = await runtime.quiescence(make_routing_quiescence_request(_LEGACY_ID))
+    assert not_draining.status == "rejected"
+    assert not_draining.reason == "member_not_draining"
+
+    state["draining"] = True
+    inflight_quiescence = await runtime.quiescence(
+        make_routing_quiescence_request(_LEGACY_ID)
+    )
+    assert inflight_quiescence.status == "rejected"
+    assert inflight_quiescence.reason == "member_not_quiescent"
+
+    state["pending_or_inflight"] = 0
+    drained = await runtime.quiescence(make_routing_quiescence_request(_LEGACY_ID))
+    assert drained.status == "ok"
+    assert drained.continuity == expected_continuity
+    assert drained.active_scopes == 0
+    assert drained.uncertain_scopes == 0

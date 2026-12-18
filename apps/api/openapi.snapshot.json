@@ -26290,6 +26290,27 @@
             ],
             "title": "Existing Backend Name"
           },
+          "existing_pool_enabled": {
+            "default": false,
+            "title": "Existing Pool Enabled",
+            "type": "boolean"
+          },
+          "existing_pool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Pool Id"
+          },
+          "existing_resumable": {
+            "default": false,
+            "title": "Existing Resumable",
+            "type": "boolean"
+          },
           "is_interactive": {
             "default": false,
             "title": "Is Interactive",
@@ -26601,6 +26622,18 @@
             ],
             "title": "Publisher"
           },
+          "resume_registry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Registry Id"
+          },
           "source_tier": {
             "default": "third_party",
             "enum": [
@@ -26631,6 +26664,17 @@
       },
       "InferenceConnectResponse": {
         "properties": {
+          "bind_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bind Error"
+          },
           "device": {
             "anyOf": [
               {
@@ -26669,6 +26713,17 @@
           },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "next_step": {
+            "default": "ready",
+            "enum": [
+              "ready",
+              "bind_project",
+              "check_health_then_bind",
+              "check_health"
+            ],
+            "title": "Next Step",
             "type": "string"
           },
           "normalized_url": {
@@ -26716,6 +26771,11 @@
             "format": "uuid",
             "title": "Registry Id",
             "type": "string"
+          },
+          "reused_existing": {
+            "default": false,
+            "title": "Reused Existing",
+            "type": "boolean"
           },
           "state": {
             "title": "State",

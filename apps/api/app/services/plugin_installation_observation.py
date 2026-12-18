@@ -1181,6 +1181,13 @@ async def inspect_inference_address(
                 params={GPU_HEALTH_CHALLENGE_QUERY_PARAM: challenge},
                 headers=health_headers,
             )
+            response_challenge: str | None = challenge
+            if health_resp.status_code in {400, 422}:
+                health_resp = await client.get(
+                    f"{normalized_url}/health",
+                    headers=headers,
+                )
+                response_challenge = None
             if health_resp.status_code in {401, 403}:
                 if token is not None:
                     return _base(
@@ -1221,8 +1228,12 @@ async def inspect_inference_address(
                     message="目标服务 /health 响应格式无效。",
                     missing_capabilities=["/health 必须返回 JSON 对象"],
                 )
-            echoed = health_resp.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
-            if echoed:
+            echoed = (
+                health_resp.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
+                if response_challenge is not None
+                else None
+            )
+            if echoed and echoed == response_challenge:
                 health = {**health, GPU_HEALTH_CHALLENGE_ECHO_MARKER: echoed}
 
             setup_resp = await client.get(f"{normalized_url}/setup", headers=headers)

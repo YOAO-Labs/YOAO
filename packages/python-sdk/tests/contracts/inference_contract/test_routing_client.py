@@ -476,6 +476,87 @@ async def test_quiescence_uses_one_bound_read_only_owner_request(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_quiescence_accepts_unverified_plain_external_and_ready_controlled_only_when_settled(
+    monkeypatch,
+):
+    request = make_routing_quiescence_request(_REGISTRY_ID, request_id=_REQUEST_ID)
+    member_id = uuid.UUID("11111111-2222-3333-4444-555555555555")
+    pool_id = uuid.UUID("66666666-7777-8888-9999-aaaaaaaaaaaa")
+    topology = {
+        "registry_id": str(_REGISTRY_ID),
+        "member_id": str(member_id),
+        "pool_id": str(pool_id),
+        "routing_generation": 2,
+        "traffic_state": "draining",
+    }
+
+    for continuity in ("unverified", "ready"):
+        payload = {
+            "schema": ROUTING_QUIESCENCE_RESULT_PROTOCOL,
+            "request_id": str(_REQUEST_ID),
+            "registry_id": str(_REGISTRY_ID),
+            "status": "ok",
+            "reason": None,
+            "control_id": None,
+            "topology": topology,
+            "active_scopes": 0,
+            "uncertain_scopes": 0,
+            "continuity": continuity,
+        }
+
+        async def handle_ok(
+            _http_request: httpx.Request, reply=payload
+        ) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=routing_quiescence_result_bytes(reply),
+                headers={"content-type": "application/json"},
+            )
+
+        _install_mock_transport(monkeypatch, httpx.MockTransport(handle_ok))
+        client = RoutingHttpClient("http://routing-owner.local", "private-token")
+        parsed = await client.quiescence(request)
+        assert parsed.status == "ok"
+        assert parsed.continuity == continuity
+        assert parsed.active_scopes == 0
+        assert parsed.uncertain_scopes == 0
+
+    for invalid_override in (
+        {"active_scopes": 1, "continuity": "unverified"},
+        {"uncertain_scopes": 1, "continuity": "ready"},
+        {"continuity": None},
+        {"reason": "member_not_quiescent", "continuity": "unverified"},
+    ):
+        bad_payload = {
+            "schema": ROUTING_QUIESCENCE_RESULT_PROTOCOL,
+            "request_id": str(_REQUEST_ID),
+            "registry_id": str(_REGISTRY_ID),
+            "status": "ok",
+            "reason": None,
+            "control_id": None,
+            "topology": topology,
+            "active_scopes": 0,
+            "uncertain_scopes": 0,
+            "continuity": "unverified",
+            **invalid_override,
+        }
+
+        async def handle_bad(
+            _http_request: httpx.Request, reply=bad_payload
+        ) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json=reply,
+                headers={"content-type": "application/json"},
+            )
+
+        _install_mock_transport(monkeypatch, httpx.MockTransport(handle_bad))
+        client = RoutingHttpClient("http://routing-owner.local", "private-token")
+        with pytest.raises(RoutingUnavailable):
+            await client.quiescence(request)
+
+
+@pytest.mark.asyncio
 async def test_quiescence_lost_reply_fails_closed_without_retry(monkeypatch):
     request = make_routing_quiescence_request(_REGISTRY_ID, request_id=_REQUEST_ID)
     calls = 0

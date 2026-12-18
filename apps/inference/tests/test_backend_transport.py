@@ -381,3 +381,128 @@ async def test_generation_transition_is_restricted_and_reports_response(monkeypa
     with pytest.raises(ValueError, match="managed GPU transition endpoint is invalid"):
         await transport._managed_generation_transition("/reload", grant)
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upstream_status", [401, 403])
+async def test_upstream_auth_errors_map_to_502_service_auth_error_and_missing_token_never_downgrades(
+    monkeypatch, upstream_status
+):
+    requests = []
+
+    async def auth_reject_handler(request):
+        requests.append(request)
+        return httpx.Response(upstream_status, json={"detail": "bad plugin token"})
+
+    _install_mock_transport(monkeypatch, auth_reject_handler)
+    transport, trace, _ = _transport(
+        _backend(
+            auth_method="token",
+            auth_token="wrong-plugin-token",
+            extra_params={"connection_mode": "external_backend", "max_concurrency": 2},
+        )
+    )
+
+    for call in (
+        lambda: transport.predict([{"id": "task-1"}]),
+        lambda: transport.setup(),
+        lambda: transport.reload(),
+        lambda: transport.unload(),
+        lambda: transport.warmup({"sample": 1}),
+    ):
+        with pytest.raises(BackendTransportError) as auth_err:
+            await call()
+        assert auth_err.value.status_code == 502
+        assert auth_err.value.detail["error_code"] == "inference_auth_failed"
+        assert auth_err.value.detail["reason"] == "backend_auth_failed"
+        assert auth_err.value.detail["upstream_status_code"] == upstream_status
+
+    assert all(
+        req.headers.get("authorization") == "Bearer wrong-plugin-token"
+        for req in requests
+    )
+    assert any(item[:2] == ("grant.response", upstream_status) for item in trace)
+
+    requests.clear()
+    for missing_token in (None, "", "   "):
+        broken_transport, _, _ = _transport(
+            _backend(
+                auth_method="token",
+                auth_token=missing_token,
+                extra_params={"connection_mode": "external_backend"},
+            )
+        )
+        with pytest.raises(BackendTransportError) as missing_err:
+            await broken_transport.predict([{"id": "task-1"}])
+        assert missing_err.value.status_code == 502
+        assert missing_err.value.detail["error_code"] == "inference_auth_failed"
+        assert missing_err.value.detail["reason"] == "backend_auth_missing"
+        with pytest.raises(BackendTransportError) as health_missing_err:
+            await broken_transport.health_meta()
+        assert health_missing_err.value.status_code == 502
+        assert health_missing_err.value.detail["reason"] == "backend_auth_missing"
+    assert requests == []
+
+
+def test_host_guard_and_runtime_pinning_enforce_strict_lan_upgrade_and_ipv6_mapped_blocks():
+    from yoao_inference.host_guard import (
+        InferenceHostDenied,
+        effective_inference_security_profile,
+        resolve_pinned_inference_ips,
+    )
+
+    assert (
+        effective_inference_security_profile("lan", lan_policy_enabled=False)
+        == "strict"
+    )
+    assert effective_inference_security_profile("lan", lan_policy_enabled=True) == "lan"
+    assert (
+        effective_inference_security_profile("strict", lan_policy_enabled=True)
+        == "strict"
+    )
+
+    for extra in (
+        {"connection_mode": "external_backend"},
+        {"plugin": {"execution_mode": "direct", "status": "active"}},
+    ):
+        strict_opts = SimpleNamespace(
+            ml_health_timeout=2.0,
+            ml_predict_timeout=7.0,
+            plugin_security_profile="lan",
+            plugin_lan_policy_enabled=False,
+            inference_plugin_private_host_allowlist=(),
+            inference_plugin_loopback_host_allowlist=(),
+        )
+        tp, _, _ = _transport(
+            _backend(url="http://127.0.0.1:9100", extra_params=extra),
+            options=strict_opts,
+        )
+        pinned = tp._pinned_transport()
+        assert pinned is not None
+
+    for dangerous_url in (
+        "http://169.254.169.254:80",
+        "http://100.100.100.200:80",
+        "http://[fe80::1]:8080",
+        "http://[::ffff:169.254.169.254]:8080",
+        "http://[::ffff:0:169.254.169.254]:8080",
+        "http://[64:ff9b::a9fe:a9fe]:8080",
+        "http://[64:ff9b:1::a9fe:a9fe]:8080",
+        "http://[2002:a9fe:a9fe::1]:8080",
+    ):
+        with pytest.raises(InferenceHostDenied):
+            resolve_pinned_inference_ips(
+                dangerous_url,
+                enforce_private_and_loopback=False,
+            )
+
+    for bypass_url in (
+        "http://[::ffff:127.0.0.1]:8080",
+        "http://[64:ff9b::7f00:1]:8080",
+        "http://[2002:c0a8:0101::1]:8080",
+    ):
+        with pytest.raises(InferenceHostDenied):
+            resolve_pinned_inference_ips(
+                bypass_url,
+                enforce_private_and_loopback=True,
+            )

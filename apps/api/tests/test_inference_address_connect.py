@@ -458,3 +458,869 @@ async def test_connect_rejects_strict_anonymous_and_duplicate_url(monkeypatch) -
         )
     assert dup_exc.value.status_code == 409
     assert dup_exc.value.detail["error_code"] == "ml_backend_url_conflict"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upstream_status", [401, 403])
+async def test_connect_upstream_401_and_403_return_422_service_auth_error_never_401(
+    monkeypatch, upstream_status: int
+) -> None:
+    expected_token = "service-bearer-token-0123456789abcdef"
+    observed_auth_headers: list[str | None] = []
+
+    class _AuthHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            auth = self.headers.get("Authorization")
+            observed_auth_headers.append(auth)
+            if auth != f"Bearer {expected_token}":
+                self.send_response(upstream_status)
+                self.end_headers()
+                return
+            if self.path.startswith("/health"):
+                if "yoao_gpu_health_challenge=" in self.path:
+                    self.send_response(422)
+                    self.end_headers()
+                    return
+                body = json.dumps(_compatible_health()).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/setup":
+                body = json.dumps(_compatible_setup()).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format: str, *args) -> None:
+            return None
+
+    monkeypatch.setattr(
+        admin_ml_integrations,
+        "get_effective_inference_security_profile",
+        lambda: "lan",
+    )
+
+    async def _allowlists(_db):
+        return ([], [])
+
+    async def _timeout(_db, _key):
+        return 5.0
+
+    monkeypatch.setattr(
+        admin_ml_integrations, "get_inference_plugin_allowlists", _allowlists
+    )
+    monkeypatch.setattr(
+        admin_ml_integrations.SystemSettingsService, "get", staticmethod(_timeout)
+    )
+
+    server, port = _start_mock_server(_AuthHandler)
+    req_obj = SimpleNamespace(client=None, headers={})
+    admin = SimpleNamespace(id=uuid4(), role=UserRole.SUPER_ADMIN)
+    try:
+        with pytest.raises(HTTPException) as missing_exc:
+            await admin_ml_integrations.connect_inference_service(
+                admin_ml_integrations.InferenceConnectRequest(
+                    address=f"127.0.0.1:{port}"
+                ),
+                req_obj,
+                db=SimpleNamespace(),
+                admin=admin,
+            )
+        assert missing_exc.value.status_code == 422
+        assert missing_exc.value.detail["error_code"] == "inference_auth_required"
+        assert missing_exc.value.detail["upstream_status_code"] == upstream_status
+        assert observed_auth_headers == [None]
+
+        observed_auth_headers.clear()
+        with pytest.raises(HTTPException) as wrong_exc:
+            await admin_ml_integrations.connect_inference_service(
+                admin_ml_integrations.InferenceConnectRequest(
+                    address=f"127.0.0.1:{port}",
+                    auth_token="wrong-plugin-token",
+                ),
+                req_obj,
+                db=SimpleNamespace(),
+                admin=admin,
+            )
+        assert wrong_exc.value.status_code == 422
+        assert wrong_exc.value.detail["error_code"] == "inference_auth_failed"
+        assert wrong_exc.value.detail["upstream_status_code"] == upstream_status
+        assert observed_auth_headers == ["Bearer wrong-plugin-token"]
+
+        observed_auth_headers.clear()
+        inspected = await inspect_inference_address(
+            raw_address=f"127.0.0.1:{port}",
+            auth_token=expected_token,
+            effective_security_profile="lan",
+        )
+        assert inspected["status"] == "ready"
+        assert observed_auth_headers == [
+            f"Bearer {expected_token}",
+            f"Bearer {expected_token}",
+            f"Bearer {expected_token}",
+        ]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.asyncio
+async def test_redirect_bypass_ipv6_mapped_and_container_loopback_vs_host_diagnostics(
+    monkeypatch,
+) -> None:
+    import socket
+    import yoao_inference.host_guard as host_guard
+
+    redirect_hits = []
+
+    class _RedirectHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            redirect_hits.append(self.path.split("?", 1)[0])
+            self.send_response(302)
+            self.send_header("Location", "http://169.254.169.254/latest/meta-data/")
+            self.end_headers()
+
+        def log_message(self, format: str, *args) -> None:
+            return None
+
+    server, port = _start_mock_server(_RedirectHandler)
+    try:
+        redirected = await inspect_inference_address(
+            raw_address=f"127.0.0.1:{port}",
+            effective_security_profile="lan",
+        )
+        assert redirected["status"] == "unreachable"
+        assert redirected["status_code"] == 302
+        assert len(redirect_hits) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    for dangerous in (
+        "http://[::ffff:0:169.254.169.254]:8080",
+        "http://[64:ff9b::a9fe:a9fe]:8080",
+        "http://[2002:a9fe:a9fe::1]:8080",
+    ):
+        with pytest.raises(InferenceHostDenied):
+            await inspect_inference_address(
+                raw_address=dangerous,
+                effective_security_profile="lan",
+            )
+        with pytest.raises(ValueError):
+            MLBackendRegistryUpdate(url=dangerous)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    closed_port = sock.getsockname()[1]
+    sock.close()
+
+    monkeypatch.setattr(host_guard, "is_running_in_container", lambda: True)
+    in_container = await inspect_inference_address(
+        raw_address=f"127.0.0.1:{closed_port}",
+        effective_security_profile="lan",
+        timeout_seconds=1.0,
+    )
+    assert in_container["status"] == "unreachable"
+    assert "容器" in (in_container["message"] or "")
+    assert "宿主机" in (in_container["message"] or "")
+
+    monkeypatch.setattr(host_guard, "is_running_in_container", lambda: False)
+    on_host = await inspect_inference_address(
+        raw_address=f"127.0.0.1:{closed_port}",
+        effective_security_profile="lan",
+        timeout_seconds=1.0,
+    )
+    assert on_host["status"] == "unreachable"
+    assert "容器" not in (on_host["message"] or "")
+
+
+@pytest.mark.asyncio
+async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicates_retry_and_blocks_rebind(
+    httpx_client,
+    db_session,
+    super_admin,
+    project_admin,
+    monkeypatch,
+) -> None:
+    from sqlalchemy import func, select
+    from app.config import settings
+    from app.db.models.ml_backend_pool import MLBackendServicePool
+    from app.db.models.ml_backend_registry import (
+        MLBackendRegistry,
+        ProjectMLBackendPool,
+    )
+    from app.deps import PLUGIN_DEPLOYER_ROLE, get_current_user
+    from app.main import app
+    from tests.factory import create_project
+
+    admin_user, admin_token = super_admin
+    pm_user, _pm_token = project_admin
+    project = await create_project(db_session, owner_id=admin_user.id)
+    other_project = await create_project(db_session, owner_id=pm_user.id)
+
+    monkeypatch.setattr(settings, "plugin_security_profile", "lan")
+    monkeypatch.setattr(settings, "plugin_lan_policy_enabled", True)
+    monkeypatch.setattr(settings, "inference_health_observation_url", None)
+
+    expected_token = "external-bearer-secret-0123456789abcdef"
+
+    class _LiveExternalHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != f"Bearer {expected_token}":
+                self.send_response(401)
+                self.end_headers()
+                return
+            if self.path.startswith("/health"):
+                body = json.dumps(_compatible_health()).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/setup":
+                body = json.dumps(_compatible_setup()).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format: str, *args) -> None:
+            return None
+
+    server, port = _start_mock_server(_LiveExternalHandler)
+    normalized_url = f"http://127.0.0.1:{port}"
+    auth_headers = {"Authorization": f"Bearer {admin_token}"}
+    try:
+        missing_proj = await httpx_client.post(
+            "/api/v1/admin/ml-integrations/connect",
+            headers=auth_headers,
+            json={
+                "address": f"127.0.0.1:{port}",
+                "auth_token": expected_token,
+                "project_id": str(uuid4()),
+            },
+        )
+        assert missing_proj.status_code == 404, missing_proj.text
+        count_after_404 = await db_session.scalar(
+            select(func.count())
+            .select_from(MLBackendRegistry)
+            .where(MLBackendRegistry.url == normalized_url)
+        )
+        assert count_after_404 == 0
+
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=pm_user.id, role=UserRole.PROJECT_ADMIN
+        )
+        try:
+            denied_resp = await httpx_client.post(
+                "/api/v1/admin/ml-integrations/connect",
+                json={
+                    "address": f"127.0.0.1:{port}",
+                    "auth_token": expected_token,
+                    "project_id": str(project.id),
+                },
+            )
+            assert denied_resp.status_code == 403
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+
+        from app.db.models.project_member import ProjectMember
+
+        non_manager_admin = SimpleNamespace(id=pm_user.id, role=UserRole.PROJECT_ADMIN)
+        with pytest.raises(HTTPException) as non_member_exc:
+            await admin_ml_integrations._verify_project_bind_access(
+                db_session, non_manager_admin, project.id
+            )
+        assert non_member_exc.value.status_code == 404
+
+        db_session.add(
+            ProjectMember(
+                project_id=project.id,
+                user_id=pm_user.id,
+                role="annotator",
+            )
+        )
+        await db_session.flush()
+        with pytest.raises(HTTPException) as perm_exc:
+            await admin_ml_integrations._verify_project_bind_access(
+                db_session, non_manager_admin, project.id
+            )
+        assert perm_exc.value.status_code == 403
+        await admin_ml_integrations._verify_project_bind_access(
+            db_session,
+            SimpleNamespace(id=uuid4(), role=PLUGIN_DEPLOYER_ROLE),
+            other_project.id,
+        )
+
+        real_set_pool_enabled = admin_ml_integrations.MLBackendService.set_pool_enabled
+        fail_once = {"should_fail": True}
+
+        async def _flaky_set_pool_enabled(
+            self, project_id, pool_id, enabled, **overrides
+        ):
+            if fail_once["should_fail"]:
+                fail_once["should_fail"] = False
+                raise RuntimeError("simulated transient bind failure")
+            return await real_set_pool_enabled(
+                self, project_id, pool_id, enabled, **overrides
+            )
+
+        monkeypatch.setattr(
+            admin_ml_integrations.MLBackendService,
+            "set_pool_enabled",
+            _flaky_set_pool_enabled,
+        )
+
+        partial_resp = await httpx_client.post(
+            "/api/v1/admin/ml-integrations/connect",
+            headers=auth_headers,
+            json={
+                "address": f"127.0.0.1:{port}",
+                "auth_token": expected_token,
+                "project_id": str(project.id),
+            },
+        )
+        assert partial_resp.status_code == 201, partial_resp.text
+        partial_body = partial_resp.json()
+        assert partial_body["project_enabled"] is False
+        assert partial_body["reused_existing"] is False
+        assert partial_body["next_step"] == "bind_project"
+        assert "simulated transient bind failure" in (partial_body["bind_error"] or "")
+        reg_id = partial_body["registry_id"]
+        pool_id = partial_body["pool_id"]
+        assert reg_id and pool_id
+
+        inspect_resp = await httpx_client.post(
+            "/api/v1/admin/ml-integrations/connect/inspect",
+            headers=auth_headers,
+            json={"address": f"127.0.0.1:{port}", "auth_token": expected_token},
+        )
+        assert inspect_resp.status_code == 200, inspect_resp.text
+        inspect_body = inspect_resp.json()
+        assert inspect_body["existing_backend_id"] == reg_id
+        assert inspect_body["existing_pool_id"] == pool_id
+        assert inspect_body["existing_pool_enabled"] is True
+        assert inspect_body["existing_resumable"] is True
+
+        retry_resp = await httpx_client.post(
+            "/api/v1/admin/ml-integrations/connect",
+            headers=auth_headers,
+            json={
+                "address": f"127.0.0.1:{port}",
+                "auth_token": expected_token,
+                "project_id": str(project.id),
+            },
+        )
+        assert retry_resp.status_code == 201, retry_resp.text
+        retry_body = retry_resp.json()
+        assert retry_body["registry_id"] == reg_id
+        assert retry_body["pool_id"] == pool_id
+        assert retry_body["reused_existing"] is True
+        assert retry_body["project_enabled"] is True
+        assert retry_body["next_step"] == "ready"
+        assert retry_body["bind_error"] is None
+
+        total_rows = await db_session.scalar(
+            select(func.count())
+            .select_from(MLBackendRegistry)
+            .where(MLBackendRegistry.url == normalized_url)
+        )
+        assert total_rows == 1
+        assoc = (
+            await db_session.execute(
+                select(ProjectMLBackendPool).where(
+                    ProjectMLBackendPool.project_id == project.id,
+                    ProjectMLBackendPool.pool_id == pool_id,
+                )
+            )
+        ).scalar_one()
+        assert assoc.enabled is True
+        pool_row = await db_session.get(MLBackendServicePool, pool_id)
+        assert pool_row is not None and pool_row.enabled is True
+
+        conflict_resp = await httpx_client.post(
+            "/api/v1/admin/ml-integrations/connect",
+            headers=auth_headers,
+            json={
+                "address": f"127.0.0.1:{port}",
+                "name": "conflicting-different-service-name",
+                "auth_token": expected_token,
+                "project_id": str(other_project.id),
+            },
+        )
+        assert conflict_resp.status_code == 409, conflict_resp.text
+        conflict_detail = conflict_resp.json()["detail"]
+        assert conflict_detail["error_code"] == "ml_backend_url_conflict"
+        assert conflict_detail["existing_registry_id"] == reg_id
+        assert conflict_detail["existing_pool_id"] == pool_id
+        assert conflict_detail["resumable"] is True
+        assert conflict_detail["next_step"] == "bind_project"
+
+        resume_other_resp = await httpx_client.post(
+            "/api/v1/admin/ml-integrations/connect",
+            headers=auth_headers,
+            json={
+                "address": f"127.0.0.1:{port}",
+                "name": "conflicting-different-service-name",
+                "auth_token": expected_token,
+                "project_id": str(other_project.id),
+                "resume_registry_id": reg_id,
+            },
+        )
+        assert resume_other_resp.status_code == 201, resume_other_resp.text
+        assert resume_other_resp.json()["reused_existing"] is True
+        assert resume_other_resp.json()["project_enabled"] is True
+
+        monkeypatch.setattr(settings, "plugin_security_profile", "strict")
+        rebind_resp = await httpx_client.put(
+            f"/api/v1/admin/ml-integrations/registry/{reg_id}",
+            headers=auth_headers,
+            json={"url": f"http://127.0.0.1:{port + 1}"},
+        )
+        assert rebind_resp.status_code == 422, rebind_resp.text
+        assert (
+            rebind_resp.json()["detail"]["error_code"]
+            == "plugin_installation_host_denied"
+        )
+
+        downgrade_resp = await httpx_client.put(
+            f"/api/v1/admin/ml-integrations/registry/{reg_id}",
+            headers=auth_headers,
+            json={"auth_method": "none"},
+        )
+        assert downgrade_resp.status_code == 422, downgrade_resp.text
+        assert (
+            downgrade_resp.json()["detail"]["error_code"] == "strict_mode_requires_auth"
+        )
+
+        disconnect_resp = await httpx_client.post(
+            f"/api/v1/admin/ml-integrations/registry/{reg_id}/disconnect",
+            headers=auth_headers,
+            json={},
+        )
+        assert disconnect_resp.status_code == 200, disconnect_resp.text
+        disc_body = disconnect_resp.json()
+        assert disc_body["traffic_state"] == "draining"
+        assert disc_body["pool_enabled"] is False
+
+        async with httpx.AsyncClient() as probe_alive:
+            still_up = await probe_alive.get(
+                f"{normalized_url}/health",
+                headers={"Authorization": f"Bearer {expected_token}"},
+            )
+            assert still_up.status_code == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.asyncio
+async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and_direct_plugin(
+    db_session,
+    super_admin,
+) -> None:
+    """Verify PostgreSQL _routing_step_0279 (bo0569) under enforce across all 3 backend classes."""
+    from datetime import UTC, datetime
+    import hashlib
+    from sqlalchemy import text
+    from yoao_inference.pool_capability import (
+        canonicalize_capability,
+        capability_fingerprint,
+    )
+    from yoao_inference_contract.routing import (
+        ROUTING_DATA_PROTOCOL,
+        ROUTING_QUIESCENCE_RESULT_PROTOCOL,
+        decode_routing_quiescence_result,
+        make_routing_quiescence_request,
+    )
+    from yoao_protocol_v2.routing import ROUTE_ADMISSION_HEADER
+    from app.db.models.ml_backend_pool import (
+        MLBackendPoolMember,
+        MLBackendServicePool,
+    )
+    from app.db.models.ml_backend_registry import (
+        MLBackendRegistry,
+        ProjectMLBackendPool,
+    )
+    from tests.factory import create_project
+
+    admin_user, _ = super_admin
+    project = await create_project(db_session, owner_id=admin_user.id)
+    caps = canonicalize_capability({"models": [{"id": "yolo11s", "task": "detect"}]})
+    fp = capability_fingerprint(caps)
+
+    async def _step(action: str, arguments: dict) -> dict:
+        raw = await db_session.scalar(
+            text(
+                "SELECT yoao_inference_routing_v1.routing_step("
+                "CAST(:action AS text), CAST(:arguments AS text))"
+            ),
+            {
+                "action": action,
+                "arguments": json.dumps(
+                    arguments,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ),
+            },
+        )
+        return json.loads(raw) if isinstance(raw, (str, bytes)) else dict(raw)
+
+    async def _query_quiescence(reg_id):
+        req = make_routing_quiescence_request(reg_id)
+        facts = await _step("quiescence", {"registry_id": str(reg_id)})
+        assert facts["schema"] == ROUTING_DATA_PROTOCOL
+        base = {
+            "schema": ROUTING_QUIESCENCE_RESULT_PROTOCOL,
+            "request_id": str(req.request_id),
+            "registry_id": str(reg_id),
+            "status": facts["status"],
+        }
+        if facts["status"] == "ok":
+            payload = {
+                **base,
+                "reason": None,
+                "control_id": facts["control_id"],
+                "topology": facts["topology"],
+                "active_scopes": facts["active_scopes"],
+                "uncertain_scopes": facts["uncertain_scopes"],
+                "continuity": facts["continuity"],
+            }
+        else:
+            payload = {
+                **base,
+                "reason": facts["reason"],
+                "control_id": facts.get("control_id"),
+                "topology": None,
+                "active_scopes": None,
+                "uncertain_scopes": None,
+                "continuity": None,
+            }
+        return decode_routing_quiescence_result(req, payload)
+
+    async def _seed_backend_with_pool(
+        *,
+        name: str,
+        auth_method: str,
+        auth_token: str | None,
+        extra_params: dict,
+    ):
+        reg = MLBackendRegistry(
+            id=uuid4(),
+            name=name,
+            url=f"http://127.0.0.1:{50000 + len(name) * 7 + uuid4().int % 8000}",
+            state="connected",
+            is_interactive=False,
+            auth_method=auth_method,
+            auth_token=auth_token,
+            auth_revision=0,
+            extra_params=extra_params,
+            health_meta={"capabilities": caps},
+            source="manual",
+            last_checked_at=datetime.now(UTC),
+        )
+        db_session.add(reg)
+        await db_session.flush()
+        pool = MLBackendServicePool(
+            id=uuid4(),
+            name=f"pool-{name}",
+            enabled=True,
+            routing_policy="smooth_weighted_round_robin",
+            legacy_instance_id=reg.id,
+            routing_generation=1,
+            capability_snapshot=caps,
+            capability_fingerprint=fp,
+        )
+        db_session.add(pool)
+        await db_session.flush()
+        member = MLBackendPoolMember(
+            id=uuid4(),
+            pool_id=pool.id,
+            registry_id=reg.id,
+            traffic_state="active",
+            weight=1,
+        )
+        db_session.add(member)
+        db_session.add(
+            ProjectMLBackendPool(project_id=project.id, pool_id=pool.id, enabled=True)
+        )
+        await db_session.flush()
+        return reg, pool, member
+
+    async def _reserve_and_begin(pool, reg, *, owner: str):
+        snap = await _step(
+            "admission_snapshot",
+            {
+                "pool_id": str(pool.id),
+                "registry_id": None,
+                "project_id": str(project.id),
+                "mode": "enforce",
+                "required_instance_id": None,
+                "health_max_age_seconds": 90,
+            },
+        )
+        assert snap["status"] == "ok", snap
+        scope_id = uuid4()
+        cmd_sha = hashlib.sha256(f"{owner}:{scope_id}".encode("utf-8")).hexdigest()
+        reserved = await _step(
+            "reserve_scope",
+            {
+                "snapshot": snap["snapshot"],
+                "candidate_ids": [str(reg.id)],
+                "scope_id": str(scope_id),
+                "command_sha256": cmd_sha,
+                "owner": owner,
+                "operation": "predict",
+                "ttl_ms": 120_000,
+            },
+        )
+        assert reserved["status"] == "ok", reserved
+        scope = reserved["scope"]
+        attempt_id = uuid4()
+        captured = await _step(
+            "capture_transport_subject",
+            {
+                "parent_kind": "scope",
+                "parent_id": scope["id"],
+                "capability": scope["capability"],
+                "attempt_id": str(attempt_id),
+                "transport_identity": {
+                    "url": reg.url,
+                    "auth_method": reg.auth_method,
+                    "auth_token": reg.auth_token,
+                    "gpu_resource_id": None,
+                    "extra_params": reg.extra_params,
+                },
+            },
+        )
+        assert captured["status"] == "ok", captured
+        opened = await _step(
+            "open_transport_subject",
+            {
+                "parent_kind": "scope",
+                "parent_id": scope["id"],
+                "attempt_id": str(attempt_id),
+                "subject": captured["subject"],
+            },
+        )
+        assert opened["status"] == "ok", opened
+        begun = await _step(
+            "begin_attempt",
+            {
+                "scope_id": scope["id"],
+                "capability": scope["capability"],
+                "attempt_id": str(attempt_id),
+                "method": "POST",
+                "path": "/predict",
+                "transport_identity": opened["transport_identity"],
+            },
+        )
+        return scope, attempt_id, begun
+
+    for label, auth_method, auth_token in (
+        ("anon-ext", "none", None),
+        ("bearer-ext", "token", "plain-external-bearer-token-0123456789"),
+    ):
+        reg, pool, member = await _seed_backend_with_pool(
+            name=label,
+            auth_method=auth_method,
+            auth_token=auth_token,
+            extra_params={"connection_mode": "external_backend", "max_concurrency": 2},
+        )
+        scope, attempt_id, begun = await _reserve_and_begin(
+            pool, reg, owner=f"test:{label}"
+        )
+        assert begun["status"] == "ok", (label, begun)
+        assert begun["headers"] == {}, "plain external must never forge control proof"
+
+        q_active = await _query_quiescence(reg.id)
+        assert q_active.status == "rejected"
+        assert q_active.reason == "member_not_draining"
+
+        member.traffic_state = "draining"
+        await db_session.flush()
+        q_inflight = await _query_quiescence(reg.id)
+        assert q_inflight.status == "rejected"
+        assert q_inflight.reason == "member_not_quiescent"
+
+        settled = await _step(
+            "settle_attempt",
+            {
+                "scope_id": scope["id"],
+                "capability": scope["capability"],
+                "attempt_id": str(attempt_id),
+                "kind": "response",
+                "status_code": 200,
+                "reason": None,
+            },
+        )
+        assert settled["status"] == "ok", settled
+        closed = await _step(
+            "close_scope",
+            {
+                "scope_id": scope["id"],
+                "capability": scope["capability"],
+                "outcome": "success",
+            },
+        )
+        assert closed["status"] == "ok", closed
+
+        q_drained = await _query_quiescence(reg.id)
+        assert q_drained.status == "ok"
+        assert q_drained.continuity == "unverified"
+        assert q_drained.active_scopes == 0
+        assert q_drained.uncertain_scopes == 0
+
+        member.traffic_state = "active"
+        await db_session.flush()
+        unbegun_snap = await _step(
+            "admission_snapshot",
+            {
+                "pool_id": str(pool.id),
+                "registry_id": None,
+                "project_id": str(project.id),
+                "mode": "enforce",
+                "required_instance_id": None,
+                "health_max_age_seconds": 90,
+            },
+        )
+        pending_scope_id = uuid4()
+        pending_reserved = await _step(
+            "reserve_scope",
+            {
+                "snapshot": unbegun_snap["snapshot"],
+                "candidate_ids": [str(reg.id)],
+                "scope_id": str(pending_scope_id),
+                "command_sha256": hashlib.sha256(
+                    f"pending:{pending_scope_id}".encode("utf-8")
+                ).hexdigest(),
+                "owner": f"test:pending:{label}",
+                "operation": "predict",
+                "ttl_ms": 120_000,
+            },
+        )
+        assert pending_reserved["status"] == "ok"
+        member.traffic_state = "draining"
+        await db_session.flush()
+        q_pending = await _query_quiescence(reg.id)
+        assert q_pending.status == "rejected"
+        assert q_pending.reason == "member_not_quiescent"
+        await _step(
+            "close_scope",
+            {
+                "scope_id": pending_reserved["scope"]["id"],
+                "capability": pending_reserved["scope"]["capability"],
+                "outcome": "cancel",
+            },
+        )
+        q_after_cancel = await _query_quiescence(reg.id)
+        assert q_after_cancel.status == "ok"
+        assert q_after_cancel.continuity == "unverified"
+
+    direct_token = "direct-plugin-control-token-0123456789abcdef"
+    direct_reg, direct_pool, direct_member = await _seed_backend_with_pool(
+        name="direct-ctrl",
+        auth_method="token",
+        auth_token=direct_token,
+        extra_params={
+            "plugin": {
+                "installation_id": str(uuid4()),
+                "execution_mode": "direct",
+                "status": "active",
+            }
+        },
+    )
+
+    pre_scope, _pre_attempt, pre_begin = await _reserve_and_begin(
+        direct_pool, direct_reg, owner="test:direct-pre"
+    )
+    assert pre_begin["status"] == "rejected"
+    assert pre_begin["reason"] == "continuity_unverified"
+    await _step(
+        "close_scope",
+        {
+            "scope_id": pre_scope["id"],
+            "capability": pre_scope["capability"],
+            "outcome": "cancel",
+        },
+    )
+
+    direct_member.traffic_state = "draining"
+    await db_session.flush()
+    q_unbound = await _query_quiescence(direct_reg.id)
+    assert q_unbound.status == "rejected"
+    assert q_unbound.reason == "continuity_unverified"
+    direct_member.traffic_state = "active"
+    await db_session.flush()
+
+    control_id = uuid4()
+    prepared = await _step(
+        "prepare_epoch",
+        {"control_id": str(control_id), "registry_id": str(direct_reg.id)},
+    )
+    assert prepared["status"] == "ok", prepared
+    finished = await _step(
+        "finish_epoch",
+        {
+            "control_id": str(control_id),
+            "reply": {
+                "schema": "aap-backend-route-control-reply/v1",
+                "command_id": str(control_id),
+                "registry_id": str(direct_reg.id),
+                "authority_epoch": prepared["new_epoch"],
+                "backend_incarnation": str(uuid4()),
+                "challenge": prepared["challenge"],
+                "phase": "bound",
+                "active_requests": 0,
+            },
+        },
+    )
+    assert finished["status"] == "ok", finished
+
+    post_scope, post_attempt, post_begin = await _reserve_and_begin(
+        direct_pool, direct_reg, owner="test:direct-post"
+    )
+    assert post_begin["status"] == "ok", post_begin
+    assert ROUTE_ADMISSION_HEADER in {k.lower() for k in post_begin["headers"]}
+
+    direct_member.traffic_state = "draining"
+    await db_session.flush()
+    q_direct_inflight = await _query_quiescence(direct_reg.id)
+    assert q_direct_inflight.status == "rejected"
+    assert q_direct_inflight.reason == "member_not_quiescent"
+
+    await _step(
+        "settle_attempt",
+        {
+            "scope_id": post_scope["id"],
+            "capability": post_scope["capability"],
+            "attempt_id": str(post_attempt),
+            "kind": "response",
+            "status_code": 200,
+            "reason": None,
+        },
+    )
+    await _step(
+        "close_scope",
+        {
+            "scope_id": post_scope["id"],
+            "capability": post_scope["capability"],
+            "outcome": "success",
+        },
+    )
+    q_direct_drained = await _query_quiescence(direct_reg.id)
+    assert q_direct_drained.status == "ok"
+    assert q_direct_drained.continuity == "ready"
+    assert q_direct_drained.active_scopes == 0
+    assert q_direct_drained.uncertain_scopes == 0
