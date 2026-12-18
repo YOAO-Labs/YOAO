@@ -10097,6 +10097,201 @@
         "title": "BulkInviteResultItem",
         "type": "object"
       },
+      "BundleIncludedFileOut": {
+        "properties": {
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size_bytes",
+          "sha256",
+          "license"
+        ],
+        "title": "BundleIncludedFileOut",
+        "type": "object"
+      },
+      "BundleManifestOut": {
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "completeness_status": {
+            "enum": [
+              "complete",
+              "incomplete_restricted_weights"
+            ],
+            "title": "Completeness Status",
+            "type": "string"
+          },
+          "container_port": {
+            "title": "Container Port",
+            "type": "integer"
+          },
+          "contains_platform_secrets": {
+            "title": "Contains Platform Secrets",
+            "type": "boolean"
+          },
+          "device": {
+            "enum": [
+              "cpu",
+              "cuda"
+            ],
+            "title": "Device",
+            "type": "string"
+          },
+          "execution_mode": {
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "host_port": {
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "included_files": {
+            "items": {
+              "$ref": "#/components/schemas/BundleIncludedFileOut"
+            },
+            "title": "Included Files",
+            "type": "array"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_license": {
+            "title": "Plugin License",
+            "type": "string"
+          },
+          "plugin_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Version"
+          },
+          "redistributable_weights": {
+            "items": {
+              "$ref": "#/components/schemas/ManualBundleWeightOut"
+            },
+            "title": "Redistributable Weights",
+            "type": "array"
+          },
+          "resolved_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Image"
+          },
+          "restricted_weights": {
+            "items": {
+              "$ref": "#/components/schemas/ManualBundleWeightOut"
+            },
+            "title": "Restricted Weights",
+            "type": "array"
+          },
+          "runtime_prerequisites": {
+            "additionalProperties": true,
+            "title": "Runtime Prerequisites",
+            "type": "object"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "target_arch": {
+            "enum": [
+              "amd64",
+              "arm64"
+            ],
+            "title": "Target Arch",
+            "type": "string"
+          },
+          "uv_entrypoint": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Entrypoint"
+          },
+          "uv_lockfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Lockfile"
+          },
+          "uv_lockfile_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Lockfile Sha256"
+          }
+        },
+        "required": [
+          "schema_version",
+          "plugin_id",
+          "plugin_license",
+          "execution_mode",
+          "target_arch",
+          "device",
+          "host_port",
+          "container_port",
+          "complete",
+          "completeness_status",
+          "contains_platform_secrets",
+          "runtime_prerequisites",
+          "included_files",
+          "redistributable_weights",
+          "restricted_weights"
+        ],
+        "title": "BundleManifestOut",
+        "type": "object"
+      },
       "CacheStateUsage": {
         "properties": {
           "bytes": {
@@ -18394,11 +18589,38 @@
             "title": "Container Port",
             "type": "integer"
           },
+          "cpus": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "default": 2,
+            "gt": 0,
+            "le": 256,
+            "title": "Cpus"
+          },
           "expected_host_key_fingerprint": {
             "maxLength": 128,
             "minLength": 10,
             "title": "Expected Host Key Fingerprint",
             "type": "string"
+          },
+          "gpu_resource_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Resource Id"
           },
           "gpu_uuid": {
             "anyOf": [
@@ -18447,6 +18669,18 @@
               }
             ],
             "title": "Package Path"
+          },
+          "return_probe_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Probe Url"
           },
           "runtime_mode": {
             "default": "container",
@@ -30511,9 +30745,20 @@
             "title": "Expected Host Key Fingerprint",
             "type": "string"
           },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
           "installation_id": {
-            "maxLength": 128,
-            "minLength": 1,
+            "format": "uuid",
             "title": "Installation Id",
             "type": "string"
           },
@@ -30522,10 +30767,23 @@
               "logs",
               "restart",
               "stop",
-              "uninstall"
+              "uninstall",
+              "reauth_preflight"
             ],
             "title": "Operation",
             "type": "string"
+          },
+          "reconcile_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconcile Job Id"
           },
           "runtime_mode": {
             "default": "container",
@@ -32961,8 +33219,7 @@
         "title": "ManagerStatus",
         "type": "object"
       },
-      "ManualInstallPlanIn": {
-        "additionalProperties": false,
+      "ManualBundlePlanIn": {
         "properties": {
           "acknowledge_restricted_weights": {
             "default": false,
@@ -32976,6 +33233,18 @@
             "title": "Container Port",
             "type": "integer"
           },
+          "deployment": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
           "device": {
             "default": "cpu",
             "enum": [
@@ -32983,6 +33252,15 @@
               "cuda"
             ],
             "title": "Device",
+            "type": "string"
+          },
+          "execution_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Execution Mode",
             "type": "string"
           },
           "host_port": {
@@ -33010,6 +33288,18 @@
             "title": "Plugin Id",
             "type": "string"
           },
+          "python_requirement": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Requirement"
+          },
           "target_arch": {
             "default": "amd64",
             "enum": [
@@ -33018,6 +33308,44 @@
             ],
             "title": "Target Arch",
             "type": "string"
+          },
+          "uv_entrypoint": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Entrypoint"
+          },
+          "uv_lockfile_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Lockfile Name"
+          },
+          "uv_lockfile_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Lockfile Sha256"
           },
           "uv_package_dir": {
             "anyOf": [
@@ -33033,9 +33361,8 @@
           },
           "weights": {
             "items": {
-              "$ref": "#/components/schemas/ManualInstallWeightIn"
+              "$ref": "#/components/schemas/ManualBundleWeightIn"
             },
-            "maxItems": 64,
             "title": "Weights",
             "type": "array"
           }
@@ -33043,21 +33370,39 @@
         "required": [
           "plugin_id"
         ],
-        "title": "ManualInstallPlanIn",
+        "title": "ManualBundlePlanIn",
         "type": "object"
       },
-      "ManualInstallPlanOut": {
+      "ManualBundlePlanOut": {
         "properties": {
-          "compose_yaml": {
-            "title": "Compose Yaml",
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "completeness_status": {
+            "enum": [
+              "complete",
+              "incomplete_restricted_weights"
+            ],
+            "title": "Completeness Status",
             "type": "string"
+          },
+          "compose_yaml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compose Yaml"
           },
           "container_port": {
             "title": "Container Port",
             "type": "integer"
           },
           "contains_platform_secrets": {
-            "default": false,
             "title": "Contains Platform Secrets",
             "type": "boolean"
           },
@@ -33070,7 +33415,22 @@
             "type": "string"
           },
           "docker_command": {
-            "title": "Docker Command",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Docker Command"
+          },
+          "execution_mode": {
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Execution Mode",
             "type": "string"
           },
           "host_port": {
@@ -33081,27 +33441,72 @@
             "title": "Next Step Hint",
             "type": "string"
           },
+          "planned_files": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedBundleFileOut"
+            },
+            "title": "Planned Files",
+            "type": "array"
+          },
           "plugin_id": {
             "title": "Plugin Id",
             "type": "string"
           },
+          "plugin_license": {
+            "title": "Plugin License",
+            "type": "string"
+          },
+          "plugin_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Version"
+          },
+          "python_requirement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Requirement"
+          },
           "redistributable_weights": {
             "items": {
-              "$ref": "#/components/schemas/ManualInstallWeightOut"
+              "$ref": "#/components/schemas/ManualBundleWeightOut"
             },
             "title": "Redistributable Weights",
             "type": "array"
           },
           "resolved_image": {
-            "title": "Resolved Image",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Image"
           },
           "restricted_weights": {
             "items": {
-              "$ref": "#/components/schemas/ManualInstallWeightOut"
+              "$ref": "#/components/schemas/ManualBundleWeightOut"
             },
             "title": "Restricted Weights",
             "type": "array"
+          },
+          "runtime_prerequisites": {
+            "additionalProperties": true,
+            "title": "Runtime Prerequisites",
+            "type": "object"
           },
           "target_arch": {
             "enum": [
@@ -33112,28 +33517,92 @@
             "type": "string"
           },
           "uv_command": {
-            "title": "Uv Command",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Command"
+          },
+          "uv_entrypoint": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Entrypoint"
+          },
+          "uv_lockfile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Lockfile Name"
+          },
+          "uv_lockfile_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uv Lockfile Sha256"
+          },
+          "uv_package_dir": {
+            "title": "Uv Package Dir",
             "type": "string"
           }
         },
         "required": [
           "plugin_id",
-          "resolved_image",
+          "plugin_license",
+          "execution_mode",
           "device",
           "target_arch",
           "host_port",
           "container_port",
-          "docker_command",
-          "compose_yaml",
-          "uv_command",
+          "uv_package_dir",
+          "runtime_prerequisites",
+          "redistributable_weights",
+          "restricted_weights",
+          "planned_files",
+          "complete",
+          "completeness_status",
+          "contains_platform_secrets",
           "next_step_hint"
         ],
-        "title": "ManualInstallPlanOut",
+        "title": "ManualBundlePlanOut",
         "type": "object"
       },
-      "ManualInstallWeightIn": {
-        "additionalProperties": false,
+      "ManualBundleWeightIn": {
         "properties": {
+          "acquisition_instructions": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquisition Instructions"
+          },
           "license": {
             "default": "Apache-2.0",
             "maxLength": 128,
@@ -33150,7 +33619,7 @@
           "preparation_hint": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 1000,
                 "type": "string"
               },
               {
@@ -33167,8 +33636,7 @@
           "sha256": {
             "anyOf": [
               {
-                "maxLength": 64,
-                "minLength": 64,
+                "maxLength": 80,
                 "type": "string"
               },
               {
@@ -33176,16 +33644,39 @@
               }
             ],
             "title": "Sha256"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
           }
         },
         "required": [
           "path"
         ],
-        "title": "ManualInstallWeightIn",
+        "title": "ManualBundleWeightIn",
         "type": "object"
       },
-      "ManualInstallWeightOut": {
+      "ManualBundleWeightOut": {
         "properties": {
+          "acquisition_instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquisition Instructions"
+          },
           "license": {
             "title": "License",
             "type": "string"
@@ -33219,14 +33710,30 @@
               }
             ],
             "title": "Sha256"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "target_path": {
+            "title": "Target Path",
+            "type": "string"
           }
         },
         "required": [
           "path",
+          "target_path",
           "license",
           "redistributable"
         ],
-        "title": "ManualInstallWeightOut",
+        "title": "ManualBundleWeightOut",
         "type": "object"
       },
       "MaskAreaMetrics": {
@@ -40056,6 +40563,241 @@
         "title": "OffboardingUnresolvedResult",
         "type": "object"
       },
+      "OfflineBundleExportDeleteOut": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "export_id": {
+            "title": "Export Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "export_id"
+        ],
+        "title": "OfflineBundleExportDeleteOut",
+        "type": "object"
+      },
+      "OfflineBundleExportEventOut": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "phase",
+          "message",
+          "kind"
+        ],
+        "title": "OfflineBundleExportEventOut",
+        "type": "object"
+      },
+      "OfflineBundleExportJobOut": {
+        "properties": {
+          "acknowledge_restricted_weights": {
+            "title": "Acknowledge Restricted Weights",
+            "type": "boolean"
+          },
+          "archive_filename": {
+            "title": "Archive Filename",
+            "type": "string"
+          },
+          "archive_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Sha256"
+          },
+          "archive_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Size Bytes"
+          },
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "completeness_status": {
+            "enum": [
+              "complete",
+              "incomplete_restricted_weights"
+            ],
+            "title": "Completeness Status",
+            "type": "string"
+          },
+          "container_port": {
+            "title": "Container Port",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "device": {
+            "enum": [
+              "cpu",
+              "cuda"
+            ],
+            "title": "Device",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/OfflineBundleExportEventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "execution_mode": {
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "host_port": {
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BundleManifestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phase": {
+            "enum": [
+              "queued",
+              "validating",
+              "pulling",
+              "exporting_artifacts",
+              "packaging",
+              "uploading",
+              "verifying",
+              "complete",
+              "cancelled",
+              "failed"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "progress_percent": {
+            "title": "Progress Percent",
+            "type": "integer"
+          },
+          "runner_id": {
+            "title": "Runner Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_arch": {
+            "enum": [
+              "amd64",
+              "arm64"
+            ],
+            "title": "Target Arch",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "phase",
+          "progress_percent",
+          "created_at",
+          "updated_at",
+          "deployment",
+          "runner_id",
+          "plugin_id",
+          "execution_mode",
+          "target_arch",
+          "device",
+          "host_port",
+          "container_port",
+          "acknowledge_restricted_weights",
+          "complete",
+          "completeness_status",
+          "cancel_requested",
+          "archive_filename",
+          "events"
+        ],
+        "title": "OfflineBundleExportJobOut",
+        "type": "object"
+      },
       "OnboardingPreferences": {
         "additionalProperties": false,
         "description": "Cross-device state for the employee/project start checklist.",
@@ -41536,6 +42278,56 @@
         "title": "PipelineStage",
         "type": "object"
       },
+      "PlannedBundleFileOut": {
+        "properties": {
+          "included": {
+            "title": "Included",
+            "type": "boolean"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "path",
+          "role",
+          "license",
+          "included"
+        ],
+        "title": "PlannedBundleFileOut",
+        "type": "object"
+      },
       "PlatformRole": {
         "description": "Account-level role.  The database/account field stays named ``role``.",
         "enum": [
@@ -42849,6 +43641,13 @@
             "title": "Runner Id",
             "type": "string"
           },
+          "ssh_targets": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSshTargetOut"
+            },
+            "title": "Ssh Targets",
+            "type": "array"
+          },
           "transport": {
             "default": "local",
             "enum": [
@@ -43005,6 +43804,13 @@
               }
             ],
             "title": "Runner Id"
+          },
+          "ssh_targets": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSshTargetOut"
+            },
+            "title": "Ssh Targets",
+            "type": "array"
           },
           "uv_available": {
             "default": false,
@@ -44125,6 +44931,84 @@
           "readiness"
         ],
         "title": "PluginSettingsOut",
+        "type": "object"
+      },
+      "PluginSshTargetOut": {
+        "properties": {
+          "auth_method": {
+            "default": "password",
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
+          "expected_host_key_fingerprint": {
+            "title": "Expected Host Key Fingerprint",
+            "type": "string"
+          },
+          "host_port": {
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "installation_id": {
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "last_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Verified At"
+          },
+          "runtime_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Runtime Mode",
+            "type": "string"
+          },
+          "ssh_host": {
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "default": 22,
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "ssh_username": {
+            "title": "Ssh Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "ssh_host",
+          "ssh_username",
+          "expected_host_key_fingerprint",
+          "host_port"
+        ],
+        "title": "PluginSshTargetOut",
         "type": "object"
       },
       "PluginUpdateApplyIn": {
@@ -55903,11 +56787,38 @@
       "RunnerEphemeralConsumeIn": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "deploy_inference_ssh",
+                  "manage_inference_ssh"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
           "deployment": {
             "maxLength": 64,
             "minLength": 1,
             "title": "Deployment",
             "type": "string"
+          },
+          "installation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation Id"
           }
         },
         "required": [
@@ -56184,6 +57095,14 @@
             "title": "Runner Id",
             "type": "string"
           },
+          "ssh_targets": {
+            "items": {
+              "$ref": "#/components/schemas/RunnerSshTargetIn"
+            },
+            "maxItems": 512,
+            "title": "Ssh Targets",
+            "type": "array"
+          },
           "uv_available": {
             "default": false,
             "title": "Uv Available",
@@ -56414,6 +57333,86 @@
           "runner_id"
         ],
         "title": "RunnerProgressIn",
+        "type": "object"
+      },
+      "RunnerSshTargetIn": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_method": {
+            "default": "password",
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "expected_host_key_fingerprint": {
+            "maxLength": 128,
+            "minLength": 10,
+            "title": "Expected Host Key Fingerprint",
+            "type": "string"
+          },
+          "host_port": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "last_verified_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Verified At"
+          },
+          "runtime_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Runtime Mode",
+            "type": "string"
+          },
+          "ssh_host": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "ssh_username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Ssh Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "ssh_host",
+          "ssh_username",
+          "expected_host_key_fingerprint",
+          "host_port"
+        ],
+        "title": "RunnerSshTargetIn",
         "type": "object"
       },
       "RuntimeBaselineItem": {
@@ -86877,6 +87876,282 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-bundles/exports": {
+      "post": {
+        "operationId": "create_offline_bundle_export_job_api_v1_admin_plugin_bundles_exports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualBundlePlanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineBundleExportJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Offline Bundle Export Job",
+        "tags": [
+          "admin-plugin-bundles"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-bundles/exports/{export_id}": {
+      "delete": {
+        "operationId": "delete_offline_bundle_export_job_api_v1_admin_plugin_bundles_exports__export_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineBundleExportDeleteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Offline Bundle Export Job",
+        "tags": [
+          "admin-plugin-bundles"
+        ]
+      },
+      "get": {
+        "operationId": "get_offline_bundle_export_job_api_v1_admin_plugin_bundles_exports__export_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineBundleExportJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Offline Bundle Export Job",
+        "tags": [
+          "admin-plugin-bundles"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-bundles/exports/{export_id}/cancel": {
+      "post": {
+        "operationId": "cancel_offline_bundle_export_job_api_v1_admin_plugin_bundles_exports__export_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineBundleExportJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Offline Bundle Export Job",
+        "tags": [
+          "admin-plugin-bundles"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-bundles/exports/{export_id}/download": {
+      "get": {
+        "operationId": "download_offline_bundle_archive_api_v1_admin_plugin_bundles_exports__export_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Offline Bundle Archive",
+        "tags": [
+          "admin-plugin-bundles"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-bundles/manual-plan": {
+      "post": {
+        "operationId": "build_shared_manual_install_plan_api_v1_admin_plugin_bundles_manual_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualBundlePlanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualBundlePlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Build Shared Manual Install Plan",
+        "tags": [
+          "admin-plugin-bundles"
+        ]
+      }
+    },
     "/api/v1/admin/plugin-deployments/jobs": {
       "post": {
         "operationId": "submit_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs_post",
@@ -87111,52 +88386,6 @@
         ]
       }
     },
-    "/api/v1/admin/plugin-deployments/manual-plan": {
-      "post": {
-        "operationId": "build_plugin_manual_install_plan_api_v1_admin_plugin_deployments_manual_plan_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManualInstallPlanIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManualInstallPlanOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Build Plugin Manual Install Plan",
-        "tags": [
-          "admin-plugin-deployments"
-        ]
-      }
-    },
     "/api/v1/admin/plugin-deployments/nodes/{deployment}/check": {
       "post": {
         "operationId": "check_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__deployment__check_post",
@@ -87246,50 +88475,6 @@
           }
         ],
         "summary": "Onboard Plugin Deployer Node",
-        "tags": [
-          "admin-plugin-deployments"
-        ]
-      }
-    },
-    "/api/v1/admin/plugin-deployments/offline-bundle": {
-      "post": {
-        "operationId": "export_plugin_offline_bundle_api_v1_admin_plugin_deployments_offline_bundle_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManualInstallPlanIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Export Plugin Offline Bundle",
         "tags": [
           "admin-plugin-deployments"
         ]

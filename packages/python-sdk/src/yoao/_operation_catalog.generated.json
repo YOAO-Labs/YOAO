@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 852,
+  "operation_count": 856,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -1210,6 +1210,54 @@
           }
         }
       }
+    },
+    {
+      "name": "DELETE /api/v1/admin/plugin-bundles/exports/{export_id}",
+      "method": "DELETE",
+      "path": "/api/v1/admin/plugin-bundles/exports/{export_id}",
+      "operation_id": "delete_offline_bundle_export_job_api_v1_admin_plugin_bundles_exports__export_id__delete",
+      "summary": "Delete Offline Bundle Export Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-bundles"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "export_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Export Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfflineBundleExportDeleteOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "DELETE /api/v1/admin/plugin-deployments/jobs/{job_id}",
@@ -4400,6 +4448,95 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/admin/plugin-bundles/exports/{export_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/plugin-bundles/exports/{export_id}",
+      "operation_id": "get_offline_bundle_export_job_api_v1_admin_plugin_bundles_exports__export_id__get",
+      "summary": "Get Offline Bundle Export Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-bundles"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "export_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Export Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfflineBundleExportJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/plugin-bundles/exports/{export_id}/download",
+      "method": "GET",
+      "path": "/api/v1/admin/plugin-bundles/exports/{export_id}/download",
+      "operation_id": "download_offline_bundle_archive_api_v1_admin_plugin_bundles_exports__export_id__download_get",
+      "summary": "Download Offline Bundle Archive",
+      "description": null,
+      "tags": [
+        "admin-plugin-bundles"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "export_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Export Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/plugin-deployments/jobs/{job_id}",
@@ -36134,6 +36271,150 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugin-bundles/exports",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-bundles/exports",
+      "operation_id": "create_offline_bundle_export_job_api_v1_admin_plugin_bundles_exports_post",
+      "summary": "Create Offline Bundle Export Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-bundles"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "201": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfflineBundleExportJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ManualBundlePlanIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-bundles/exports/{export_id}/cancel",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-bundles/exports/{export_id}/cancel",
+      "operation_id": "cancel_offline_bundle_export_job_api_v1_admin_plugin_bundles_exports__export_id__cancel_post",
+      "summary": "Cancel Offline Bundle Export Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-bundles"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "export_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Export Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfflineBundleExportJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-bundles/manual-plan",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-bundles/manual-plan",
+      "operation_id": "build_shared_manual_install_plan_api_v1_admin_plugin_bundles_manual_plan_post",
+      "summary": "Build Shared Manual Install Plan",
+      "description": null,
+      "tags": [
+        "admin-plugin-bundles"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualBundlePlanOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ManualBundlePlanIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/plugin-deployments/jobs",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/jobs",
@@ -36279,54 +36560,6 @@
       "reason": "not-implemented"
     },
     {
-      "name": "POST /api/v1/admin/plugin-deployments/manual-plan",
-      "method": "POST",
-      "path": "/api/v1/admin/plugin-deployments/manual-plan",
-      "operation_id": "build_plugin_manual_install_plan_api_v1_admin_plugin_deployments_manual_plan_post",
-      "summary": "Build Plugin Manual Install Plan",
-      "description": null,
-      "tags": [
-        "admin-plugin-deployments"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManualInstallPlanOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ManualInstallPlanIn"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/nodes/{deployment}/check",
@@ -36421,47 +36654,6 @@
         }
       },
       "reason": "not-implemented"
-    },
-    {
-      "name": "POST /api/v1/admin/plugin-deployments/offline-bundle",
-      "method": "POST",
-      "path": "/api/v1/admin/plugin-deployments/offline-bundle",
-      "operation_id": "export_plugin_offline_bundle_api_v1_admin_plugin_deployments_offline_bundle_post",
-      "summary": "Export Plugin Offline Bundle",
-      "description": null,
-      "tags": [
-        "admin-plugin-deployments"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response"
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ManualInstallPlanIn"
-            }
-          }
-        }
-      }
     },
     {
       "name": "POST /api/v1/admin/plugin-deployments/resolve-image",

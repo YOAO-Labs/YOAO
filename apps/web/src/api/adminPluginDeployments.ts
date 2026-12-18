@@ -429,50 +429,6 @@ export interface PluginDeployJobsPruneOut {
   skipped_count: number;
 }
 
-export interface ManualInstallWeightIn {
-  path: string;
-  sha256?: string | null;
-  license?: string;
-  redistributable?: boolean;
-  preparation_hint?: string | null;
-}
-
-export interface ManualInstallPlanIn {
-  plugin_id: string;
-  image_ref?: string | null;
-  device?: "cpu" | "cuda";
-  target_arch?: "amd64" | "arm64";
-  host_port?: number;
-  container_port?: number;
-  uv_package_dir?: string | null;
-  weights?: ManualInstallWeightIn[];
-  acknowledge_restricted_weights?: boolean;
-}
-
-export interface ManualInstallWeightOut {
-  path: string;
-  sha256?: string | null;
-  license: string;
-  redistributable: boolean;
-  preparation_hint?: string | null;
-}
-
-export interface ManualInstallPlanOut {
-  plugin_id: string;
-  resolved_image: string;
-  device: "cpu" | "cuda";
-  target_arch: "amd64" | "arm64";
-  host_port: number;
-  container_port: number;
-  docker_command: string;
-  compose_yaml: string;
-  uv_command: string;
-  redistributable_weights: ManualInstallWeightOut[];
-  restricted_weights: ManualInstallWeightOut[];
-  contains_platform_secrets: boolean;
-  next_step_hint: string;
-}
-
 export interface NodeOnboardOut {
   deployment: string;
   actions_taken: string[];
@@ -546,10 +502,6 @@ export const adminPluginDeploymentsApi = {
     apiClient.silentPost<PluginDeployJobsPruneOut>("/admin/plugin-deployments/jobs/prune", body),
   resolveImage: (body: ResolvePluginImageIn) =>
     apiClient.silentPost<ResolvePluginImageOut>("/admin/plugin-deployments/resolve-image", body),
-  getManualPlan: (body: ManualInstallPlanIn) =>
-    apiClient.silentPost<ManualInstallPlanOut>("/admin/plugin-deployments/manual-plan", body),
-  downloadOfflineBundle: (body: ManualInstallPlanIn) =>
-    apiClient.postBlob("/admin/plugin-deployments/offline-bundle", body),
   probeSshFingerprint: (body: SshFingerprintProbeIn) =>
     apiClient.silentPost<SshFingerprintProbeOut>("/admin/plugin-deployments/ssh/fingerprint", body),
   getUpdateStatuses: () =>

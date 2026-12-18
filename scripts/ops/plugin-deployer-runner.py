@@ -6129,7 +6129,9 @@ class PluginDeployerRunner:
             deployment=self.deployment, runner_id=self.runner_id
         )
         if claimed is None:
-            return None
+            from plugin_bundle_exporter import poll_and_execute_bundle_export_once
+
+            return poll_and_execute_bundle_export_once(self)
         return self.run_job(claimed)
 
     def run_forever(

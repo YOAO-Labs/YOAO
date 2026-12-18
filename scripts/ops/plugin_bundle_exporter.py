@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Authorized Runner-side offline plugin bundle builder and chunked disk uploader.
-
-Integration wiring note for ``integrator-3`` in ``scripts/ops/plugin-deployer-runner.py``
-(inside ``PluginDeployerRunner.poll_once`` right after ``if claimed is None:``):
-
-    if claimed is None:
-        from plugin_bundle_exporter import poll_and_execute_bundle_export_once
-        return poll_and_execute_bundle_export_once(self)
-"""
+"""Authorized Runner-side offline plugin bundle builder and chunked disk uploader."""
 
 from __future__ import annotations
 
