@@ -24,3 +24,14 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
 - Verification:
   - `uv run alembic heads` confirmed single head `bo0562`.
   - `uv run pytest tests/test_inference_plugin_credential_encryption.py ../../scripts/tests/test_compose_mail.py ../../scripts/tests/test_yoao_init.py -v`: all 26 passed.
+
+## G03 — Deployment security profile and scoped egress governance
+
+- Implementation:
+  - Added deployment-level `PLUGIN_SECURITY_PROFILE=strict|lan` (default `strict`, unknown values rejected at startup) and `ALLOW_PROJECT_ADMIN_DIRECT_INFERENCE=false` in `apps/api/app/config.py`, `.env.example`, and read-only readiness in `system_settings.py` & `PluginSecuritySettingsSection.tsx`.
+  - Extended `apps/inference/src/yoao_inference/host_guard.py` with hard-block coverage for `100.100.100.200`, `0.0.0.0/8`, link-local, multicast, unspecified, reserved, and all IPv4-mapped IPv6 forms; added `ScopedEgressTarget`, `EgressPolicyContext`, and `authorize_inference_egress` enforcing exact `(purpose, scheme, host, port, base_path)` matching, policy-revision freshness, upper-layer intersection denials, DNS rebinding protection, and TLS SNI preservation on pinned IP dials.
+  - Updated `apps/api/openapi.snapshot.json` and regenerated `apps/web/src/api/generated/`.
+- Verification:
+  - `uv run pytest tests/test_inference_egress_governance.py -v`: 19 passed (including live local 302 redirect test confirming 0 dials to `169.254.169.254`).
+  - `pnpm --filter web lint:css-tokens`: passed.
+  - `vitest`: 459 test files / 3413 tests passed.

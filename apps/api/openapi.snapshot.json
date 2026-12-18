@@ -42172,8 +42172,18 @@
       },
       "PluginRuntimeReadinessOut": {
         "properties": {
+          "allow_project_admin_direct_inference": {
+            "default": false,
+            "title": "Allow Project Admin Direct Inference",
+            "type": "boolean"
+          },
           "format_adapter_encryption_key_configured": {
             "title": "Format Adapter Encryption Key Configured",
+            "type": "boolean"
+          },
+          "inference_plugin_encryption_key_configured": {
+            "default": false,
+            "title": "Inference Plugin Encryption Key Configured",
             "type": "boolean"
           },
           "notification_channel_encryption_key_configured": {
@@ -42187,6 +42197,21 @@
           "notification_channel_verify_rate_limit_per_minute": {
             "title": "Notification Channel Verify Rate Limit Per Minute",
             "type": "integer"
+          },
+          "plugin_security_profile": {
+            "default": "strict",
+            "enum": [
+              "strict",
+              "lan"
+            ],
+            "title": "Plugin Security Profile",
+            "type": "string"
+          },
+          "plugin_security_profile_source": {
+            "const": "deployment",
+            "default": "deployment",
+            "title": "Plugin Security Profile Source",
+            "type": "string"
           },
           "training_enabled": {
             "title": "Training Enabled",

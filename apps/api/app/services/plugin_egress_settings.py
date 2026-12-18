@@ -18,6 +18,8 @@ from app.services.system_settings_service import (
 )
 
 _DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_IPV4_THIS_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
+_CLOUD_METADATA_IPV4 = ipaddress.IPv4Address("100.100.100.200")
 _MAX_ALLOWLIST_ENTRIES = 256
 _MAX_ALLOWLIST_ENTRY_LENGTH = 253
 
@@ -124,12 +126,18 @@ def _normalize_single_entry(
         if public_only and (addr.is_private or not addr.is_global):
             raise ValueError("个人通知公网白名单禁止放行私网或非公网 IP 地址")
         if (
-            addr.is_link_local
+            (
+                isinstance(addr, ipaddress.IPv4Address)
+                and (addr in _IPV4_THIS_NETWORK or addr == _CLOUD_METADATA_IPV4)
+            )
+            or addr.is_link_local
             or addr.is_multicast
             or addr.is_unspecified
             or addr.is_reserved
         ):
-            raise ValueError("禁止放行链路本地、多播、未指定或保留网段地址")
+            raise ValueError(
+                "禁止放行链路本地、云元数据、0.0.0.0/8、多播、未指定或保留网段地址"
+            )
         return str(addr)
     except ValueError as exc:
         if "禁止放行" in str(exc) or "不允许放行" in str(exc):
@@ -148,12 +156,18 @@ def _normalize_single_entry(
                 raise ValueError("该白名单不允许放行回环网段 CIDR")
             return str(net)
         if (
-            net.is_link_local
+            (
+                isinstance(net, ipaddress.IPv4Network)
+                and (net.overlaps(_IPV4_THIS_NETWORK) or _CLOUD_METADATA_IPV4 in net)
+            )
+            or net.is_link_local
             or net.is_multicast
             or net.is_unspecified
             or net.is_reserved
         ):
-            raise ValueError("禁止放行链路本地、多播、未指定或保留网段 CIDR")
+            raise ValueError(
+                "禁止放行链路本地、云元数据、0.0.0.0/8、多播、未指定或保留网段 CIDR"
+            )
         return str(net)
     if ":" in value or "\\" in value:
         raise ValueError("域名条目不能包含端口或路径")
@@ -225,6 +239,30 @@ async def get_inference_plugin_allowlists(
     return private_hosts, loopback_hosts
 
 
+async def build_inference_egress_policy(
+    db: AsyncSession,
+    *,
+    expected_revision: str | None = None,
+    scoped_targets: Sequence = (),
+    project_targets: Sequence | None = None,
+    deployment_deny_hosts: Sequence[str] = (),
+):
+    from yoao_inference.host_guard import EgressPolicyContext
+
+    private_hosts, loopback_hosts = await get_inference_plugin_allowlists(db)
+    snapshot = await SystemSettingsService.snapshot(db, actor_id=None)
+    return EgressPolicyContext(
+        security_profile=settings.plugin_security_profile,
+        policy_revision=snapshot.version,
+        expected_policy_revision=expected_revision,
+        deployment_deny_hosts=tuple(deployment_deny_hosts),
+        private_host_allowlist=tuple(private_hosts),
+        loopback_host_allowlist=tuple(loopback_hosts),
+        scoped_targets=tuple(scoped_targets),
+        project_targets=tuple(project_targets) if project_targets is not None else None,
+    )
+
+
 async def get_format_adapter_allowlists(
     db: AsyncSession,
 ) -> tuple[list[str], list[str]]:
@@ -254,11 +292,26 @@ async def get_personal_notification_egress_allowlist(db: AsyncSession) -> list[s
 
 
 def read_plugin_runtime_readiness() -> dict[str, object]:
+    from app.config import resolve_optional_secret
+    from yoao_inference.plugin_credential_crypto import (
+        resolve_runtime_inference_plugin_key,
+    )
+
     def _has_key(loader) -> bool:
         try:
             return bool(loader())
         except Exception:
             return False
+
+    def _inference_key() -> str:
+        return (
+            resolve_optional_secret(
+                settings.inference_plugin_encryption_key,
+                settings.inference_plugin_encryption_key_file,
+                "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            )
+            or resolve_runtime_inference_plugin_key()
+        )
 
     return {
         "format_adapter_encryption_key_configured": _has_key(
@@ -266,6 +319,13 @@ def read_plugin_runtime_readiness() -> dict[str, object]:
         ),
         "notification_channel_encryption_key_configured": _has_key(
             channel_encryption_key
+        ),
+        "inference_plugin_encryption_key_configured": _has_key(_inference_key),
+        "plugin_security_profile": str(settings.plugin_security_profile),
+        "plugin_security_profile_source": "deployment",
+        "allow_project_admin_direct_inference": bool(
+            settings.allow_project_admin_direct_inference
+            and settings.plugin_security_profile == "lan"
         ),
         "training_enabled": bool(settings.training_enabled),
         "training_heartbeat_timeout_seconds": int(

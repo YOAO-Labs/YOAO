@@ -9,6 +9,8 @@ import re
 import socket
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -20,8 +22,15 @@ INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST_ENV = (
 
 _DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _IPV4_THIS_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
+_CLOUD_METADATA_IPV4 = ipaddress.IPv4Address("100.100.100.200")
 _MAX_ALLOWLIST_ENTRIES = 256
 _MAX_ALLOWLIST_ENTRY_LENGTH = 253
+
+EgressPurpose = Literal["inference", "observation", "tracking", "control", "weights"]
+SecurityProfile = Literal["strict", "lan"]
+VALID_EGRESS_PURPOSES: frozenset[str] = frozenset(
+    {"inference", "observation", "tracking", "control", "weights"}
+)
 
 DnsResolver = Callable[[str], list[str]]
 
@@ -188,7 +197,9 @@ def _hard_blocked(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> boo
     unwrapped = _unwrap_ip(address)
     if unwrapped.is_loopback:
         return False
-    if isinstance(unwrapped, ipaddress.IPv4Address) and unwrapped in _IPV4_THIS_NETWORK:
+    if isinstance(unwrapped, ipaddress.IPv4Address) and (
+        unwrapped in _IPV4_THIS_NETWORK or unwrapped == _CLOUD_METADATA_IPV4
+    ):
         return True
     return (
         unwrapped.is_link_local
@@ -248,6 +259,248 @@ def validate_inference_plugin_url(url: str) -> str:
             "inference plugin endpoint must be an HTTP(S) base URL without credentials, query, or fragment"
         )
     return url.rstrip("/")
+
+
+@dataclass(frozen=True)
+class ScopedEgressTarget:
+    scheme: Literal["http", "https"]
+    host: str
+    port: int
+    base_path: str = ""
+    purposes: tuple[str, ...] = (
+        "inference",
+        "observation",
+        "tracking",
+        "control",
+        "weights",
+    )
+    allow_loopback: bool = False
+    project_id: str | None = None
+    policy_revision: str = ""
+
+    def matches(
+        self, *, scheme: str, host: str, port: int, path: str, purpose: str
+    ) -> bool:
+        if purpose not in self.purposes:
+            return False
+        if scheme != self.scheme or port != self.port:
+            return False
+        normalized_host = host.lower().rstrip(".")
+        try:
+            normalized_host = str(_unwrap_ip(ipaddress.ip_address(normalized_host)))
+        except ValueError:
+            pass
+        if normalized_host != self.host:
+            return False
+        if not self.base_path:
+            return True
+        clean_path = path or "/"
+        return clean_path == self.base_path or clean_path.startswith(
+            f"{self.base_path}/"
+        )
+
+
+@dataclass(frozen=True)
+class EgressPolicyContext:
+    security_profile: SecurityProfile = "strict"
+    policy_revision: str = ""
+    expected_policy_revision: str | None = None
+    deployment_deny_hosts: tuple[str, ...] = ()
+    private_host_allowlist: tuple[str, ...] = ()
+    loopback_host_allowlist: tuple[str, ...] = ()
+    scoped_targets: tuple[ScopedEgressTarget, ...] = ()
+    project_targets: tuple[ScopedEgressTarget, ...] | None = None
+
+
+def parse_scoped_egress_target(
+    url: str,
+    *,
+    purposes: Sequence[str] = (
+        "inference",
+        "observation",
+        "tracking",
+        "control",
+        "weights",
+    ),
+    allow_http: bool = False,
+    allow_loopback: bool = False,
+    project_id: str | None = None,
+    policy_revision: str = "",
+) -> ScopedEgressTarget:
+    normalized_url = validate_inference_plugin_url(url)
+    parsed = urlsplit(normalized_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise InferenceHostDenied("scoped target must use http or https")
+    if scheme == "http" and not allow_http:
+        raise InferenceHostDenied(
+            "plaintext HTTP target requires explicit risk confirmation"
+        )
+    if project_id is not None and (scheme != "https" or allow_loopback):
+        raise InferenceHostDenied(
+            "project-scoped targets require HTTPS and forbid loopback"
+        )
+    raw_host = (parsed.hostname or "").lower().rstrip(".")
+    if not raw_host or "/" in raw_host or "*" in raw_host:
+        raise InferenceHostDenied(
+            "scoped target must name a single host or IP, not a CIDR or wildcard"
+        )
+    try:
+        addr = _unwrap_ip(ipaddress.ip_address(raw_host))
+        if _hard_blocked(addr):
+            raise InferenceHostDenied(
+                "scoped target cannot authorize a hard-blocked address"
+            )
+        if addr.is_loopback and not allow_loopback:
+            raise InferenceHostDenied(
+                "loopback target requires explicit loopback authorization"
+            )
+        host = str(addr)
+    except ValueError:
+        if _is_loopback_hostname(raw_host) and not allow_loopback:
+            raise InferenceHostDenied(
+                "loopback hostname requires explicit loopback authorization"
+            )
+        host = raw_host
+    port = (
+        parsed.port if parsed.port is not None else (443 if scheme == "https" else 80)
+    )
+    raw_path = (parsed.path or "").rstrip("/")
+    if ".." in raw_path.split("/"):
+        raise InferenceHostDenied("scoped target base path cannot contain '..'")
+    clean_purposes = tuple(dict.fromkeys(purposes))
+    if not clean_purposes or any(
+        p not in VALID_EGRESS_PURPOSES for p in clean_purposes
+    ):
+        raise InferenceHostDenied("scoped target specifies an unsupported purpose")
+    return ScopedEgressTarget(
+        scheme="https" if scheme == "https" else "http",
+        host=host,
+        port=port,
+        base_path=raw_path,
+        purposes=clean_purposes,
+        allow_loopback=allow_loopback,
+        project_id=project_id,
+        policy_revision=policy_revision,
+    )
+
+
+def authorize_inference_egress(
+    url: str,
+    *,
+    purpose: str = "inference",
+    policy: EgressPolicyContext,
+    resolver: DnsResolver | None = None,
+) -> tuple[str, list[str]]:
+    if purpose not in VALID_EGRESS_PURPOSES:
+        raise InferenceHostDenied(f"unsupported egress purpose: {purpose}")
+    if policy.expected_policy_revision is not None:
+        if (
+            not policy.policy_revision
+            or policy.policy_revision != policy.expected_policy_revision
+        ):
+            raise InferenceHostDenied("egress policy revision is stale or unconfirmed")
+
+    normalized_url = validate_inference_plugin_url(url)
+    parsed = urlsplit(normalized_url)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    port = (
+        parsed.port if parsed.port is not None else (443 if scheme == "https" else 80)
+    )
+    path = parsed.path or "/"
+
+    deny_entries = normalize_inference_allowlist(policy.deployment_deny_hosts)
+    if _host_matches_entries(host, deny_entries):
+        raise InferenceHostDenied("target host is denied by deployment policy")
+
+    if policy.project_targets is not None:
+        if scheme != "https":
+            raise InferenceHostDenied("project-scoped direct inference requires HTTPS")
+        if _is_loopback_hostname(host):
+            raise InferenceHostDenied(
+                "project-scoped direct inference forbids loopback targets"
+            )
+        if not any(
+            target.matches(
+                scheme=scheme, host=host, port=port, path=path, purpose=purpose
+            )
+            for target in policy.project_targets
+        ):
+            raise InferenceHostDenied(
+                "target is outside the project's pre-authorized exact HTTPS scope"
+            )
+
+    matched_scoped = [
+        target
+        for target in policy.scoped_targets
+        if target.matches(
+            scheme=scheme, host=host, port=port, path=path, purpose=purpose
+        )
+    ]
+
+    normalized_private = normalize_inference_allowlist(policy.private_host_allowlist)
+    normalized_loopback = normalize_inference_allowlist(policy.loopback_host_allowlist)
+    scoped_allows_loopback = any(t.allow_loopback for t in matched_scoped)
+    scoped_allows_private = len(matched_scoped) > 0
+
+    private_host_allowed = scoped_allows_private or _host_matches_entries(
+        host, normalized_private
+    )
+    loopback_host_allowed = scoped_allows_loopback or _host_matches_entries(
+        host, normalized_loopback
+    )
+
+    if _is_loopback_hostname(host) and not loopback_host_allowed:
+        raise InferenceHostDenied(
+            "inference loopback host requires explicit loopback authorization"
+        )
+
+    try:
+        raw_ips = [str(_unwrap_ip(ipaddress.ip_address(host)))]
+    except ValueError:
+        raw_ips = (resolver or _default_dns_resolve)(host)
+
+    pinned: list[str] = []
+    for raw_ip in raw_ips:
+        try:
+            addr = _unwrap_ip(ipaddress.ip_address(raw_ip))
+        except ValueError as exc:
+            raise InferenceHostDenied(
+                "inference endpoint DNS returned an invalid address"
+            ) from exc
+        if _hard_blocked(addr):
+            raise InferenceHostDenied(
+                "inference target resolves to a forbidden address (link-local/metadata/multicast/reserved)"
+            )
+        if _address_matches_entries(addr, deny_entries):
+            raise InferenceHostDenied(
+                "inference target resolves to a deployment-denied address"
+            )
+        if addr.is_loopback:
+            if policy.project_targets is not None:
+                raise InferenceHostDenied(
+                    "project-scoped direct inference forbids loopback addresses"
+                )
+            if not (
+                loopback_host_allowed
+                or _address_matches_entries(addr, normalized_loopback)
+            ):
+                raise InferenceHostDenied(
+                    "inference target resolves to a loopback address not explicitly authorized"
+                )
+        elif addr.is_private or not addr.is_global:
+            if not (
+                private_host_allowed
+                or _address_matches_entries(addr, normalized_private)
+            ):
+                raise InferenceHostDenied(
+                    "inference target resolves to a private network not explicitly authorized"
+                )
+        pinned.append(str(addr))
+    if not pinned:
+        raise InferenceHostDenied("inference target resolved to no usable addresses")
+    return host, pinned
 
 
 def resolve_pinned_inference_ips(
@@ -419,13 +672,31 @@ def build_pinned_http_transport(
     loopback_host_allowlist: Sequence[str] = (),
     resolver: DnsResolver | None = None,
     enforce_private_and_loopback: bool = True,
+    policy: EgressPolicyContext | None = None,
+    purpose: str = "inference",
 ) -> httpx.AsyncBaseTransport:
     """Build an httpx AsyncBaseTransport backed by the IP-pinning network backend."""
     import httpcore
 
+    effective_private = (
+        policy.private_host_allowlist if policy is not None else private_host_allowlist
+    )
+    effective_loopback = (
+        policy.loopback_host_allowlist
+        if policy is not None
+        else loopback_host_allowlist
+    )
+    if policy is not None and policy.scoped_targets:
+        scoped_hosts = tuple(t.host for t in policy.scoped_targets)
+        effective_private = (*effective_private, *scoped_hosts)
+        scoped_loopback = tuple(
+            t.host for t in policy.scoped_targets if t.allow_loopback
+        )
+        effective_loopback = (*effective_loopback, *scoped_loopback)
+
     backend = build_pinned_network_backend(
-        private_host_allowlist=private_host_allowlist,
-        loopback_host_allowlist=loopback_host_allowlist,
+        private_host_allowlist=effective_private,
+        loopback_host_allowlist=effective_loopback,
         resolver=resolver,
         enforce_private_and_loopback=enforce_private_and_loopback,
     )
@@ -450,6 +721,16 @@ def build_pinned_http_transport(
 
     class _PinnedInferenceTransport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if policy is not None:
+                authorize_inference_egress(
+                    str(request.url),
+                    purpose=purpose,
+                    policy=policy,
+                    resolver=resolver,
+                )
+            extensions = dict(request.extensions)
+            if request.url.scheme == "https" and "sni_hostname" not in extensions:
+                extensions["sni_hostname"] = request.url.raw_host
             req = httpcore.Request(
                 method=request.method.encode("ascii"),
                 url=httpcore.URL(
@@ -460,7 +741,7 @@ def build_pinned_http_transport(
                 ),
                 headers=request.headers.raw,
                 content=request.stream,
-                extensions=request.extensions,
+                extensions=extensions,
             )
             with _map_httpcore_exceptions():
                 resp = await pool.handle_async_request(req)

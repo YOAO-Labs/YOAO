@@ -407,6 +407,37 @@ export function PluginSecuritySettingsSection({
                 <div className="text-xs font-medium text-foreground">基础设施就绪状态（只读）</div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
+                    variant={data.readiness.plugin_security_profile === "lan" ? "info" : "outline"}
+                    dot
+                  >
+                    安全档位{" "}
+                    {data.readiness.plugin_security_profile === "lan"
+                      ? "局域网 (lan)"
+                      : "严格 (strict)"}
+                  </Badge>
+                  <Badge
+                    variant={
+                      data.readiness.allow_project_admin_direct_inference ? "info" : "outline"
+                    }
+                    dot
+                  >
+                    项目自助直连{" "}
+                    {data.readiness.allow_project_admin_direct_inference ? "已开启" : "已关闭"}
+                  </Badge>
+                  <Badge
+                    variant={
+                      data.readiness.inference_plugin_encryption_key_configured
+                        ? "success"
+                        : "warning"
+                    }
+                    dot
+                  >
+                    推理插件密钥{" "}
+                    {data.readiness.inference_plugin_encryption_key_configured
+                      ? "已配置"
+                      : "未配置"}
+                  </Badge>
+                  <Badge
                     variant={
                       data.readiness.format_adapter_encryption_key_configured
                         ? "success"
@@ -471,7 +502,7 @@ export function PluginSecuritySettingsSection({
                   ))}
                 </SegmentedControl>
                 <span className="text-xs text-muted-foreground">
-                  链路本地（169.254.0.0/16）、多播与保留网段始终硬阻断
+                  链路本地（169.254.0.0/16、fe80::/10）、云元数据（100.100.100.200）、0.0.0.0/8、多播与保留网段始终硬阻断
                 </span>
               </div>
 

@@ -32,6 +32,10 @@ export interface PluginAllowlistItem {
 export interface PluginRuntimeReadiness {
   format_adapter_encryption_key_configured: boolean;
   notification_channel_encryption_key_configured: boolean;
+  inference_plugin_encryption_key_configured?: boolean;
+  plugin_security_profile?: "strict" | "lan";
+  plugin_security_profile_source?: "deployment";
+  allow_project_admin_direct_inference?: boolean;
   training_enabled: boolean;
   training_heartbeat_timeout_seconds: number;
   notification_channel_verify_rate_limit_per_minute: number;

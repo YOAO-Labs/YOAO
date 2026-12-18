@@ -718,6 +718,10 @@ class PluginAllowlistItemOut(BaseModel):
 class PluginRuntimeReadinessOut(BaseModel):
     format_adapter_encryption_key_configured: bool
     notification_channel_encryption_key_configured: bool
+    inference_plugin_encryption_key_configured: bool = False
+    plugin_security_profile: Literal["strict", "lan"] = "strict"
+    plugin_security_profile_source: Literal["deployment"] = "deployment"
+    allow_project_admin_direct_inference: bool = False
     training_enabled: bool
     training_heartbeat_timeout_seconds: int
     notification_channel_verify_rate_limit_per_minute: int
