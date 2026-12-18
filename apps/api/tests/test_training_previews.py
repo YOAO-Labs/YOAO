@@ -514,7 +514,7 @@ async def test_internal_preview_http_responses_preserve_idle_lost_stop_and_recei
         json=assignment_fence,
     )
     assert heartbeat.status_code == 200
-    assert heartbeat.json() == {"stop": False, "reason": None}
+    assert heartbeat.json() == {"stop": False, "reason": None, "lease_ttl_seconds": 30}
 
     artifact_digests = {"preview-0.png": "a" * 64, "report.json": "b" * 64}
     uploads = await httpx_client.post(
@@ -566,6 +566,7 @@ async def test_internal_preview_http_responses_preserve_idle_lost_stop_and_recei
     assert stopped.json() == {
         "stop": True,
         "reason": "已请求取消原生预览，等待确认进程退出",
+        "lease_ttl_seconds": 30,
     }
 
     finish_path = f"/api/v1/internal/training/previews/{row.id}/finish"

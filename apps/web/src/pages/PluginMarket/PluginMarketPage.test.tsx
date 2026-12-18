@@ -1444,6 +1444,7 @@ describe("PluginMarketPage", () => {
       expect(resolveSpy).toHaveBeenCalledWith({
         image_ref: "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1",
         deployment: "gpu-node-17",
+        target_device: "cuda",
       }),
     );
     expect(await screen.findByText("摘要已锁定")).toBeInTheDocument();

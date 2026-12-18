@@ -20,6 +20,11 @@ watched_tags = ["*"]
 "POST /api/v1/admin/training/nodes/provision" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/training/nodes/ssh-fingerprint" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/training/nodes/{node_id}/revoke" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/training/nodes/{node_id}/data-channel" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/training/nodes/{node_id}/data-channel/authorize" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/training/nodes/{node_id}/data-channel/disconnect" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/training/nodes/{node_id}/data-channel/forwarder-state" = { status = "uncovered", reason = "not-implemented" }
+"PUT /api/v1/admin/training/nodes/{node_id}/data-channel/storage-host" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/ml-integrations/plugins/direct" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
@@ -289,6 +294,7 @@ watched_tags = ["*"]
 "GET /api/v1/projects/{project_id}/training-datasets/{version_id}/insights/samples/{task_id}" = { status = "covered" }
 "GET /api/v1/projects/{project_id}/training-datasets/{version_id}/insights/samples/{task_id}/media" = { status = "covered" }
 
+"POST /api/v1/internal/training/attempts/{attempt_id}/checkpoints" = { status = "excluded", reason = "executor-only" }
 "POST /api/v1/internal/training/attempts/{attempt_id}/finish" = { status = "excluded", reason = "executor-only" }
 "POST /api/v1/internal/training/attempts/{attempt_id}/heartbeat" = { status = "excluded", reason = "executor-only" }
 "POST /api/v1/internal/training/attempts/{attempt_id}/observations" = { status = "excluded", reason = "executor-only" }
@@ -303,6 +309,8 @@ watched_tags = ["*"]
 "POST /api/v1/internal/training/trials/{trial_id}/heartbeat" = { status = "excluded", reason = "executor-only" }
 "POST /api/v1/internal/training/trials/{trial_id}/finish" = { status = "excluded", reason = "executor-only" }
 "POST /api/v1/internal/training/trials/{trial_id}/recover" = { status = "excluded", reason = "executor-only" }
+"GET /api/v1/internal/training/channel/inputs/{grant_token}" = { status = "uncovered", reason = "not-implemented" }
+"PUT /api/v1/internal/training/channel/uploads/{grant_token}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/projects/{project_id}/training-previews/capabilities" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/training-previews" = { status = "covered" }
 "GET /api/v1/projects/{project_id}/training-previews/{preview_id}" = { status = "covered" }
@@ -855,6 +863,7 @@ watched_tags = ["*"]
 "POST /api/v1/admin/plugin-deployments/runners/claim" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/runners/jobs/{job_id}/progress" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/resolve-image" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/resolve-target" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/onboard" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-bundles/manual-plan" = { status = "uncovered", reason = "not-implemented" }

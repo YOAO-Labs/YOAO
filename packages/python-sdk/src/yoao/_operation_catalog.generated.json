@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 864,
+  "operation_count": 873,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -5291,6 +5291,56 @@
                 "items": {
                   "$ref": "#/components/schemas/TrainingNodeOut"
                 }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/training/nodes/{node_id}/data-channel",
+      "method": "GET",
+      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel",
+      "operation_id": "get_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_get",
+      "summary": "Get Training Node Data Channel",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Get Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Get",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
               }
             }
           }
@@ -12459,6 +12509,57 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/internal/training/channel/inputs/{grant_token}",
+      "method": "GET",
+      "path": "/api/v1/internal/training/channel/inputs/{grant_token}",
+      "operation_id": "channel_read_input_api_v1_internal_training_channel_inputs__grant_token__get",
+      "summary": "Channel Read Input",
+      "description": null,
+      "tags": [
+        "training-executor"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "grant_token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Grant Token",
+            "type": "string"
+          }
+        },
+        {
+          "name": "x-training-executor-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Training-Executor-Token",
+            "type": "string",
+            "default": ""
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/invitations",
@@ -37075,6 +37176,54 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/resolve-target",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/resolve-target",
+      "operation_id": "resolve_plugin_target_api_v1_admin_plugin_deployments_resolve_target_post",
+      "summary": "Resolve Plugin Target",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolvePluginTargetOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ResolvePluginTargetIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/plugin-deployments/runners/claim",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/runners/claim",
@@ -38083,6 +38232,194 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/training/nodes/{node_id}/data-channel/authorize",
+      "method": "POST",
+      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/authorize",
+      "operation_id": "authorize_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_authorize_post",
+      "summary": "Authorize Training Node Data Channel",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Authorize Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Authorize Post",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TrainingNodeDataChannelAuthorizeIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/training/nodes/{node_id}/data-channel/disconnect",
+      "method": "POST",
+      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/disconnect",
+      "operation_id": "disconnect_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_disconnect_post",
+      "summary": "Disconnect Training Node Data Channel",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Disconnect Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Disconnect Post",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "title": "Body",
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TrainingNodeDataChannelDisconnectIn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/training/nodes/{node_id}/data-channel/forwarder-state",
+      "method": "POST",
+      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/forwarder-state",
+      "operation_id": "update_training_node_data_channel_forwarder_state_api_v1_admin_training_nodes__node_id__data_channel_forwarder_state_post",
+      "summary": "Update Training Node Data Channel Forwarder State",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Update Training Node Data Channel Forwarder State Api V1 Admin Training Nodes  Node Id  Data Channel Forwarder State Post",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TrainingNodeDataChannelForwarderStateIn"
             }
           }
         }
@@ -42420,6 +42757,75 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/GroupCreate"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/internal/training/attempts/{attempt_id}/checkpoints",
+      "method": "POST",
+      "path": "/api/v1/internal/training/attempts/{attempt_id}/checkpoints",
+      "operation_id": "checkpoints_api_v1_internal_training_attempts__attempt_id__checkpoints_post",
+      "summary": "Checkpoints",
+      "description": null,
+      "tags": [
+        "training-executor"
+      ],
+      "status": "excluded",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "attempt_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Attempt Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "x-training-executor-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Training-Executor-Token",
+            "type": "string",
+            "default": ""
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorUploadResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "executor-only",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExecutorUpload"
             }
           }
         }
@@ -58324,6 +58730,66 @@
       }
     },
     {
+      "name": "PUT /api/v1/admin/training/nodes/{node_id}/data-channel/storage-host",
+      "method": "PUT",
+      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/storage-host",
+      "operation_id": "set_training_node_storage_host_api_v1_admin_training_nodes__node_id__data_channel_storage_host_put",
+      "summary": "Set Training Node Storage Host",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Set Training Node Storage Host Api V1 Admin Training Nodes  Node Id  Data Channel Storage Host Put",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TrainingNodeDataChannelStorageHostIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "PUT /api/v1/dataset-sources/{source_id}/external-protection",
       "method": "PUT",
       "path": "/api/v1/dataset-sources/{source_id}/external-protection",
@@ -58588,6 +59054,57 @@
           }
         }
       }
+    },
+    {
+      "name": "PUT /api/v1/internal/training/channel/uploads/{grant_token}",
+      "method": "PUT",
+      "path": "/api/v1/internal/training/channel/uploads/{grant_token}",
+      "operation_id": "channel_upload_chunk_api_v1_internal_training_channel_uploads__grant_token__put",
+      "summary": "Channel Upload Chunk",
+      "description": null,
+      "tags": [
+        "training-executor"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "grant_token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Grant Token",
+            "type": "string"
+          }
+        },
+        {
+          "name": "x-training-executor-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Training-Executor-Token",
+            "type": "string",
+            "default": ""
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "PUT /api/v1/notification-channels/{channel_id}/binding",

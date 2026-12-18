@@ -11540,6 +11540,219 @@
         "title": "CatalogProject",
         "type": "object"
       },
+      "CatalogTargetArtifactOut": {
+        "properties": {
+          "arch": {
+            "title": "Arch",
+            "type": "string"
+          },
+          "artifact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact"
+          },
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "entrypoint": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entrypoint"
+          },
+          "execution_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "lockfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lockfile"
+          },
+          "lockfile_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lockfile Sha256"
+          },
+          "os": {
+            "default": "linux",
+            "title": "Os",
+            "type": "string"
+          },
+          "package_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Sha256"
+          },
+          "package_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Url"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
+          },
+          "weights": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogWeightAssetOut"
+            },
+            "title": "Weights",
+            "type": "array"
+          }
+        },
+        "required": [
+          "arch",
+          "device"
+        ],
+        "title": "CatalogTargetArtifactOut",
+        "type": "object"
+      },
+      "CatalogWeightAssetOut": {
+        "properties": {
+          "acquisition_instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquisition Instructions"
+          },
+          "auth_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Scope"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "license": {
+            "default": "Apache-2.0",
+            "title": "License",
+            "type": "string"
+          },
+          "license_terms": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Terms"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "redistributable": {
+            "default": true,
+            "title": "Redistributable",
+            "type": "boolean"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ],
+        "title": "CatalogWeightAssetOut",
+        "type": "object"
+      },
       "CeleryHealthSummary": {
         "properties": {
           "active_count": {
@@ -33620,6 +33833,25 @@
             "title": "Target Arch",
             "type": "string"
           },
+          "target_os": {
+            "default": "linux",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Target Os",
+            "type": "string"
+          },
+          "target_python_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Python Version"
+          },
           "uv_entrypoint": {
             "anyOf": [
               {
@@ -33914,6 +34146,18 @@
             ],
             "title": "Acquisition Instructions"
           },
+          "auth_scope": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Scope"
+          },
           "license": {
             "default": "Apache-2.0",
             "maxLength": 128,
@@ -33987,6 +34231,17 @@
               }
             ],
             "title": "Acquisition Instructions"
+          },
+          "auth_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Scope"
           },
           "license": {
             "title": "License",
@@ -43888,6 +44143,28 @@
             "title": "Free Ports",
             "type": "array"
           },
+          "host_arch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Arch"
+          },
+          "host_os": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Os"
+          },
           "hostname": {
             "anyOf": [
               {
@@ -43920,6 +44197,17 @@
             },
             "title": "Owned Installations",
             "type": "array"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
           },
           "reason": {
             "anyOf": [
@@ -44450,6 +44738,30 @@
               }
             ],
             "title": "Running Version"
+          },
+          "supported_targets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Supported Targets",
+            "type": "array"
+          },
+          "target_supported": {
+            "default": true,
+            "title": "Target Supported",
+            "type": "boolean"
+          },
+          "target_unsupported_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Unsupported Reason"
           },
           "tracked_image_ref": {
             "anyOf": [
@@ -45321,6 +45633,28 @@
             "title": "Expected Host Key Fingerprint",
             "type": "string"
           },
+          "host_arch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Arch"
+          },
+          "host_os": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Os"
+          },
           "host_port": {
             "title": "Host Port",
             "type": "integer"
@@ -45339,6 +45673,17 @@
               }
             ],
             "title": "Last Verified At"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
           },
           "runtime_mode": {
             "default": "container",
@@ -55342,6 +55687,20 @@
             "title": "Display Name",
             "type": "string"
           },
+          "entrypoint": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entrypoint"
+          },
           "extension_point": {
             "enum": [
               "theme",
@@ -55406,6 +55765,17 @@
             "title": "License",
             "type": "string"
           },
+          "lockfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lockfile"
+          },
           "lockfile_sha256": {
             "anyOf": [
               {
@@ -55434,6 +55804,17 @@
           "publisher": {
             "title": "Publisher",
             "type": "string"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
           },
           "raw_manifest_json": {
             "anyOf": [
@@ -55500,6 +55881,13 @@
             "title": "Summary",
             "type": "string"
           },
+          "target_artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogTargetArtifactOut"
+            },
+            "title": "Target Artifacts",
+            "type": "array"
+          },
           "theme_tokens": {
             "anyOf": [
               {
@@ -55520,6 +55908,13 @@
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "weights": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogWeightAssetOut"
+            },
+            "title": "Weights",
+            "type": "array"
           }
         },
         "required": [
@@ -55955,6 +56350,45 @@
             "minLength": 1,
             "title": "Image Ref",
             "type": "string"
+          },
+          "target_arch": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Arch"
+          },
+          "target_device": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Device"
+          },
+          "target_os": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Os"
           }
         },
         "required": [
@@ -56073,6 +56507,14 @@
             "title": "Source",
             "type": "string"
           },
+          "supported_targets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Supported Targets",
+            "type": "array"
+          },
           "tag": {
             "anyOf": [
               {
@@ -56083,6 +56525,39 @@
               }
             ],
             "title": "Tag"
+          },
+          "target_arch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Arch"
+          },
+          "target_os": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Os"
+          },
+          "verified_architecture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Architecture"
           },
           "version": {
             "anyOf": [
@@ -56103,6 +56578,264 @@
           "repository"
         ],
         "title": "ResolvePluginImageOut",
+        "type": "object"
+      },
+      "ResolvePluginTargetIn": {
+        "additionalProperties": false,
+        "properties": {
+          "deployment": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
+          "device": {
+            "default": "cpu",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Device",
+            "type": "string"
+          },
+          "execution_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "image_ref": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Ref"
+          },
+          "plugin_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
+          },
+          "target_arch": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Arch"
+          },
+          "target_os": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Os"
+          }
+        },
+        "required": [
+          "plugin_id"
+        ],
+        "title": "ResolvePluginTargetIn",
+        "type": "object"
+      },
+      "ResolvePluginTargetOut": {
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "entrypoint": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entrypoint"
+          },
+          "execution_mode": {
+            "enum": [
+              "container",
+              "uv_venv"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "license": {
+            "default": "Apache-2.0",
+            "title": "License",
+            "type": "string"
+          },
+          "lockfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lockfile"
+          },
+          "lockfile_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lockfile Sha256"
+          },
+          "package_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Sha256"
+          },
+          "package_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Url"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
+          },
+          "repo_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Path"
+          },
+          "resolved_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Image"
+          },
+          "supported_targets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Supported Targets",
+            "type": "array"
+          },
+          "target": {
+            "additionalProperties": true,
+            "title": "Target",
+            "type": "object"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "weights": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Weights",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "target",
+          "execution_mode"
+        ],
+        "title": "ResolvePluginTargetOut",
         "type": "object"
       },
       "RetryResponse": {
@@ -57695,6 +58428,30 @@
             ],
             "title": "Execution Modes"
           },
+          "host_arch": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Arch"
+          },
+          "host_os": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Os"
+          },
           "hostname": {
             "anyOf": [
               {
@@ -57722,6 +58479,18 @@
             "maxItems": 512,
             "title": "Owned Installations",
             "type": "array"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
           },
           "recover": {
             "default": false,
@@ -57992,6 +58761,30 @@
             "title": "Expected Host Key Fingerprint",
             "type": "string"
           },
+          "host_arch": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Arch"
+          },
+          "host_os": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Os"
+          },
           "host_port": {
             "maximum": 65535.0,
             "minimum": 1.0,
@@ -58014,6 +58807,18 @@
               }
             ],
             "title": "Last Verified At"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
           },
           "runtime_mode": {
             "default": "container",
@@ -75428,6 +76233,170 @@
         "title": "TrainingLeaseForceReleaseResponse",
         "type": "object"
       },
+      "TrainingNodeDataChannelAuthorizeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_host_key_fingerprint": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Host Key Fingerprint"
+          },
+          "forwarder_pid": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forwarder Pid"
+          },
+          "remote_bind_port": {
+            "maximum": 65535.0,
+            "minimum": 1024.0,
+            "title": "Remote Bind Port",
+            "type": "integer"
+          },
+          "ssh_host": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Host"
+          },
+          "ssh_port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Port"
+          },
+          "ssh_username": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Username"
+          },
+          "ttl_seconds": {
+            "default": 3600,
+            "maximum": 86400.0,
+            "minimum": 60.0,
+            "title": "Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "remote_bind_port"
+        ],
+        "title": "TrainingNodeDataChannelAuthorizeIn",
+        "type": "object"
+      },
+      "TrainingNodeDataChannelDisconnectIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "default": "operator_disconnected",
+            "maxLength": 255,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "TrainingNodeDataChannelDisconnectIn",
+        "type": "object"
+      },
+      "TrainingNodeDataChannelForwarderStateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_epoch": {
+            "minimum": 1.0,
+            "title": "Channel Epoch",
+            "type": "integer"
+          },
+          "forwarder_pid": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forwarder Pid"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "connected",
+              "disconnected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel_epoch",
+          "state"
+        ],
+        "title": "TrainingNodeDataChannelForwarderStateIn",
+        "type": "object"
+      },
+      "TrainingNodeDataChannelStorageHostIn": {
+        "additionalProperties": false,
+        "properties": {
+          "target_storage_host": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Storage Host"
+          }
+        },
+        "title": "TrainingNodeDataChannelStorageHostIn",
+        "type": "object"
+      },
       "TrainingNodeGpuIn": {
         "additionalProperties": false,
         "properties": {
@@ -89529,6 +90498,52 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/resolve-target": {
+      "post": {
+        "operationId": "resolve_plugin_target_api_v1_admin_plugin_deployments_resolve_target_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolvePluginTargetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvePluginTargetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resolve Plugin Target",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
     "/api/v1/admin/plugin-deployments/runners/claim": {
       "post": {
         "operationId": "claim_plugin_deploy_job_api_v1_admin_plugin_deployments_runners_claim_post",
@@ -91070,6 +92085,298 @@
           }
         ],
         "summary": "Probe Training Node Ssh Fingerprint",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes/{node_id}/data-channel": {
+      "get": {
+        "operationId": "get_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Training Node Data Channel",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes/{node_id}/data-channel/authorize": {
+      "post": {
+        "operationId": "authorize_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_authorize_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingNodeDataChannelAuthorizeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Authorize Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Authorize Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Authorize Training Node Data Channel",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes/{node_id}/data-channel/disconnect": {
+      "post": {
+        "operationId": "disconnect_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_disconnect_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TrainingNodeDataChannelDisconnectIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Disconnect Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Disconnect Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Disconnect Training Node Data Channel",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes/{node_id}/data-channel/forwarder-state": {
+      "post": {
+        "operationId": "update_training_node_data_channel_forwarder_state_api_v1_admin_training_nodes__node_id__data_channel_forwarder_state_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingNodeDataChannelForwarderStateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Training Node Data Channel Forwarder State Api V1 Admin Training Nodes  Node Id  Data Channel Forwarder State Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Training Node Data Channel Forwarder State",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes/{node_id}/data-channel/storage-host": {
+      "put": {
+        "operationId": "set_training_node_storage_host_api_v1_admin_training_nodes__node_id__data_channel_storage_host_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingNodeDataChannelStorageHostIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Training Node Storage Host Api V1 Admin Training Nodes  Node Id  Data Channel Storage Host Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Training Node Storage Host",
         "tags": [
           "admin-training"
         ]
@@ -103737,6 +105044,69 @@
         ]
       }
     },
+    "/api/v1/internal/training/attempts/{attempt_id}/checkpoints": {
+      "post": {
+        "operationId": "checkpoints_api_v1_internal_training_attempts__attempt_id__checkpoints_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attempt Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorUploadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Checkpoints",
+        "tags": [
+          "training-executor"
+        ]
+      }
+    },
     "/api/v1/internal/training/attempts/{attempt_id}/finish": {
       "post": {
         "operationId": "finish_api_v1_internal_training_attempts__attempt_id__finish_post",
@@ -104047,6 +105417,139 @@
           }
         },
         "summary": "Uploads",
+        "tags": [
+          "training-executor"
+        ]
+      }
+    },
+    "/api/v1/internal/training/channel/inputs/{grant_token}": {
+      "get": {
+        "operationId": "channel_read_input_api_v1_internal_training_channel_inputs__grant_token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_token",
+            "required": true,
+            "schema": {
+              "title": "Grant Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channel Read Input",
+        "tags": [
+          "training-executor"
+        ]
+      }
+    },
+    "/api/v1/internal/training/channel/uploads/{grant_token}": {
+      "head": {
+        "operationId": "channel_query_upload_offset_api_v1_internal_training_channel_uploads__grant_token__head",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_token",
+            "required": true,
+            "schema": {
+              "title": "Grant Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channel Query Upload Offset",
+        "tags": [
+          "training-executor"
+        ]
+      },
+      "put": {
+        "operationId": "channel_upload_chunk_api_v1_internal_training_channel_uploads__grant_token__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_token",
+            "required": true,
+            "schema": {
+              "title": "Grant Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channel Upload Chunk",
         "tags": [
           "training-executor"
         ]
