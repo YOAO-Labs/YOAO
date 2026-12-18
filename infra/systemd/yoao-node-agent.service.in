@@ -1,0 +1,18 @@
+[Unit]
+Description=YOAO Host Execution Node Agent (Deploy Runner + Training Slots + Singleton CPU Preview)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_ROOT@
+EnvironmentFile=@NODE_ENV_FILE@
+Environment=TRAINING_ENABLE_EMBEDDED_PREVIEW=0
+ExecStart=@REPO_ROOT@/apps/api/.venv/bin/python @REPO_ROOT@/scripts/ops/yoao-node-agent.py status
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

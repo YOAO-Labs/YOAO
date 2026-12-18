@@ -152,7 +152,6 @@ STACK_INVENTORIES: dict[DeployStack, StackInventorySpec] = {
         optional_overlays=(
             "infra/compose/docker-compose.compact.yml",
             "infra/compose/docker-compose.inference.yml",
-            "infra/compose/docker-compose.training.yml",
         ),
     ),
     "prod": StackInventorySpec(
@@ -171,7 +170,6 @@ STACK_INVENTORIES: dict[DeployStack, StackInventorySpec] = {
         optional_overlays=(
             "infra/compose/docker-compose.compact.yml",
             "infra/compose/docker-compose.inference.yml",
-            "infra/compose/docker-compose.training.yml",
         ),
     ),
     "lan-prod": StackInventorySpec(
@@ -189,7 +187,6 @@ STACK_INVENTORIES: dict[DeployStack, StackInventorySpec] = {
         optional_overlays=(
             "infra/compose/docker-compose.compact.yml",
             "infra/compose/docker-compose.inference.yml",
-            "infra/compose/docker-compose.training.yml",
         ),
     ),
     "bare-metal": StackInventorySpec(

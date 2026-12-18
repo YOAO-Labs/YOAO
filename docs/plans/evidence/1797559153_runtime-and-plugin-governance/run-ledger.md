@@ -102,3 +102,12 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - Added [training_lease_tokens.py](../../../../apps/api/app/services/training_lease_tokens.py) separating executor auth from versioned server-side HMAC lease tokens (`TRAINING_LEASE_SIGNING_KEY`, `TRAINING_PREVIEW_LEASE_SIGNING_KEY`), wired into `training_runs.py`, `training_previews.py`, `config.py`, `.env.example`, and `yoao_credentials.py`.
 - Verification:
   - `uv run pytest tests/test_node_agent_auth_and_leases.py ../../scripts/tests/test_yoao_init.py -v`: 8 passed.
+
+## G14 — Unified host `yoao-node-agent` replacing Docker-out-of-Docker training bridge container
+
+- Implementation:
+  - Added host execution agent [yoao_node_agent.py](../../../../scripts/ops/yoao_node_agent.py), CLI [yoao-node-agent.py](../../../../scripts/ops/yoao-node-agent.py), and systemd template [yoao-node-agent.service.in](../../../../infra/systemd/yoao-node-agent.service.in) unifying deploy runner, per-slot training supervisors, and singleton `augmentation-preview/cpu-0` with zero bridge containers and zero injected Docker sockets.
+  - Updated [worker.py](../../../../apps/training-executor/training_executor/worker.py) so `_probe_nvidia_gpu` selects uniquely by physical UUID on multi-GPU hosts and `PreviewSupervisor` respects `TRAINING_ENABLE_EMBEDDED_PREVIEW=0`.
+  - Retired `infra/compose/docker-compose.training.yml` and removed `TRAINING_IMAGE*` required bridge declarations from `learning.py`, `runtime_manifest.py`, and `.env.example`.
+- Verification:
+  - `uv run pytest ../../scripts/tests/test_yoao_node_agent.py tests/test_assembly_compose_overlays.py tests/test_runtime_topology_manifest.py -v`: 6 passed (verified multi-GPU live `nvidia-smi` discovery on 2x RTX 3090, hardened container launch args without docker.sock, remote daemon & `chmod 666` rejection, local artifact digest & OS isolation enforcement, recovery evidence preservation, and legacy state migration).

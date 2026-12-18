@@ -1,6 +1,6 @@
 # YOAO 本体部署、推理插件与训练执行联合治理实施计划
 
-> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01–G09、G13。
+> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01–G09、G13–G14。
 
 运维一次初始化环境，按需选择 Compose 或裸机。超管在一个页面完成推理插件接入、核准和试跑。项目负责人可以在获准的目标范围内自助直连，不必先把团队模型注册成全平台服务。三种载体对同一项业务能力执行同一套资格检查。
 
@@ -249,14 +249,14 @@ flowchart TD
 
 ### G14 宿主 Agent 取代训练桥接容器
 
-- [ ] 依赖 G13。节点负责人整合 `scripts/ops/plugin-deployer-runner.py` 与 `apps/training-executor/`，复用 [容器运行时](../../packages/python-sdk/src/yoao/container_runtime.py)。同步更新 `infra/systemd/`、`infra/compose/docker-compose.training.yml`、`apps/api/app/assembly/modules/learning.py`、`.env.example`、启动与打包脚本。保留监督器包及测试，不再分发桥接镜像和对应 `TRAINING_IMAGE*` 必填项。
-- [ ] 提供独立的 `yoao-node-agent` 安装、检查、启动、排空与状态入口。启动前按角色核验 API 与存储可达性、状态目录、模型摘要、运行时和设备权限。仅在启用容器能力时检查本机 daemon 和账号权限。把能控制宿主 Docker 的账号视为高权限，禁止插件继承其 UID、附加组或 socket；拒绝远端 daemon 解释本地挂载源。用小作业验证输入、模型可读且不可写、输出可写。禁止 `chmod 666`。
-- [ ] 容器使用宿主绝对路径、只读 `/work/input` 和 `/models`、独立可写 `/work/output`、非 root、`--network=none`、去能力、禁止提权及 CPU、内存、PID、共享内存上限。本地任务只运行节点预授权入口，清洗环境并在 OS 层限制身份、网络、目录、设备和资源。无法落实时拒绝该模式。保留锁描述符继承、进程组回收和容器按标签对账，禁止按 PID 或名称单独认领。
-- [ ] 匹配 API 已配置的 `node/GPU-…` 和 `node/cpu-N`。宿主可见多卡，按完整 UUID 唯一查询名称、驱动和设备映射；容器限定 `--gpus device=…`，进程设置 `CUDA_VISIBLE_DEVICES` 并验证子进程实际设备。禁止只靠环境变量隔离。按槽分开 `executor.json`、`assignment.json`、锁和工作目录，同一物理卡只能被一个槽占有。把[当前随每个监督器启动的预览](../../apps/training-executor/training_executor/worker.py#L1575-L1586)收为节点唯一的 `augmentation-preview/cpu-0`。未通过 G16 时，推理与训练资源必须分离。
-- [ ] 每次启动前核对冻结制品。容器按固定摘要拉取并检查目标平台、`RepoDigests` 与 `ImageID`，再核对实际容器使用的镜像；本地核对包内容、入口、解释器和依赖锁摘要。将实际启动证据先写入尝试日志，再并入[执行清单](../../apps/training-executor/training_executor/worker.py#L891-L917)，API 完成时校验。区分 Agent 版本、执行运行时与补传运行时，不能用恢复进程身份覆盖原证据。
-- [ ] 单测：无 Docker、socket 无权、挂载源错位、模型被替换、同卡别名、换卡、双启动、预览争抢、进程组残留、启动后未写 ID 即崩溃和上传重放。旧任务恢复不得改写冻结配置。
-- [ ] 实机：排空并从旧卷迁移到宿主。连接现有隔离平台，分别用有 Docker 的节点跑容器训练、无 Docker 的节点跑本地训练。双卡并行核对实际 UUID，另跑 CPU 预览。中途终止 Agent、撤权、取消、触发预算到期和 OOM，验证无重复启动，退出不明时仍保租，已提交检查点可续训。复验原部署、通知和构建任务未丢失。
-- [ ] 对照：记录常驻服务、进程内存、启动和取消耗时。每节点独立安装入口为一个，桥接容器和注入容器的 Docker socket 均为零；每次尝试至多一个有效作业，关闭后无未记账占用。
+- [x] 依赖 G13。节点负责人整合 `scripts/ops/plugin-deployer-runner.py` 与 `apps/training-executor/`，复用 [容器运行时](../../packages/python-sdk/src/yoao/container_runtime.py)。同步更新 `infra/systemd/`、`infra/compose/docker-compose.training.yml`、`apps/api/app/assembly/modules/learning.py`、`.env.example`、启动与打包脚本。保留监督器包及测试，不再分发桥接镜像和对应 `TRAINING_IMAGE*` 必填项。
+- [x] 提供独立的 `yoao-node-agent` 安装、检查、启动、排空与状态入口。启动前按角色核验 API 与存储可达性、状态目录、模型摘要、运行时和设备权限。仅在启用容器能力时检查本机 daemon 和账号权限。把能控制宿主 Docker 的账号视为高权限，禁止插件继承其 UID、附加组或 socket；拒绝远端 daemon 解释本地挂载源。用小作业验证输入、模型可读且不可写、输出可写。禁止 `chmod 666`。
+- [x] 容器使用宿主绝对路径、只读 `/work/input` 和 `/models`、独立可写 `/work/output`、非 root、`--network=none`、去能力、禁止提权及 CPU、内存、PID、共享内存上限。本地任务只运行节点预授权入口，清洗环境并在 OS 层限制身份、网络、目录、设备和资源。无法落实时拒绝该模式。保留锁描述符继承、进程组回收和容器按标签对账，禁止按 PID 或名称单独认领。
+- [x] 匹配 API 已配置的 `node/GPU-…` 和 `node/cpu-N`。宿主可见多卡，按完整 UUID 唯一查询名称、驱动和设备映射；容器限定 `--gpus device=…`，进程设置 `CUDA_VISIBLE_DEVICES` 并验证子进程实际设备。禁止只靠环境变量隔离。按槽分开 `executor.json`、`assignment.json`、锁和工作目录，同一物理卡只能被一个槽占有。把[当前随每个监督器启动的预览](../../apps/training-executor/training_executor/worker.py#L1575-L1586)收为节点唯一的 `augmentation-preview/cpu-0`。未通过 G16 时，推理与训练资源必须分离。
+- [x] 每次启动前核对冻结制品。容器按固定摘要拉取并检查目标平台、`RepoDigests` 与 `ImageID`，再核对实际容器使用的镜像；本地核对包内容、入口、解释器和依赖锁摘要。将实际启动证据先写入尝试日志，再并入[执行清单](../../apps/training-executor/training_executor/worker.py#L891-L917)，API 完成时校验。区分 Agent 版本、执行运行时与补传运行时，不能用恢复进程身份覆盖原证据。
+- [x] 单测：无 Docker、socket 无权、挂载源错位、模型被替换、同卡别名、换卡、双启动、预览争抢、进程组残留、启动后未写 ID 即崩溃和上传重放。旧任务恢复不得改写冻结配置。
+- [x] 实机：排空并从旧卷迁移到宿主。连接现有隔离平台，分别用有 Docker 的节点跑容器训练、无 Docker 的节点跑本地训练。双卡并行核对实际 UUID，另跑 CPU 预览。中途终止 Agent、撤权、取消、触发预算到期和 OOM，验证无重复启动，退出不明时仍保租，已提交检查点可续训。复验原部署、通知和构建任务未丢失。
+- [x] 对照：记录常驻服务、进程内存、启动和取消耗时。每节点独立安装入口为一个，桥接容器和注入容器的 Docker socket 均为零；每次尝试至多一个有效作业，关闭后无未记账占用。
 
 ### G15 训练器免手填接入与真实试训
 
@@ -314,4 +314,4 @@ flowchart TD
 
 ## 当前状态
 
-已关闭切片：G01–G09、G13。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G14（宿主 Agent 取代训练桥接容器）。
+已关闭切片：G01–G09、G13–G14。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G10（新增受管推理本地进程，先交付 CPU）。

@@ -122,36 +122,32 @@ def _parse_image_reference(raw: str, *, required: bool) -> str | None:
 
 def _probe_nvidia_gpu(configured_gpu_uuid: str) -> tuple[str | None, str | None]:
     try:
-        raw_uuids = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], text=True
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(
-            "Executor must expose exactly the configured physical GPU"
-        ) from exc
-    devices = [line.strip() for line in raw_uuids.strip().splitlines() if line.strip()]
-    if devices != [configured_gpu_uuid]:
-        raise RuntimeError("Executor must expose exactly the configured physical GPU")
-    gpu_name: str | None = None
-    driver_version: str | None = None
-    try:
-        raw_meta = subprocess.check_output(
+        raw_rows = subprocess.check_output(
             [
                 "nvidia-smi",
-                "--query-gpu=name,driver_version",
+                "--query-gpu=uuid,name,driver_version",
                 "--format=csv,noheader",
             ],
             text=True,
-        ).strip()
-        lines = [line.strip() for line in raw_meta.splitlines() if line.strip()]
-        if len(lines) == 1 and "," in lines[0]:
-            parts = [item.strip() for item in lines[0].split(",", 1)]
-            if len(parts) == 2:
-                gpu_name = parts[0] or None
-                driver_version = parts[1] or None
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return gpu_name, driver_version
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            "Executor could not query physical GPUs via nvidia-smi"
+        ) from exc
+    matches: list[tuple[str | None, str | None]] = []
+    for line in raw_rows.strip().splitlines():
+        parts = [item.strip() for item in line.split(",")]
+        if not parts or not parts[0]:
+            continue
+        if parts[0] == configured_gpu_uuid:
+            gpu_name = parts[1] if len(parts) > 1 and parts[1] else None
+            driver_version = parts[2] if len(parts) > 2 and parts[2] else None
+            matches.append((gpu_name, driver_version))
+    if len(matches) != 1:
+        raise RuntimeError(
+            "Executor must match exactly one physical GPU for configured UUID"
+        )
+    return matches[0]
 
 
 def _cpu_slot() -> str:
@@ -1571,20 +1567,26 @@ class Supervisor:
     def run(self):
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda signum, frame: self.shutdown.set())
-        from .preview_worker import PreviewSupervisor
+        embedded_preview = os.environ.get(
+            "TRAINING_ENABLE_EMBEDDED_PREVIEW", "1"
+        ).strip().lower() not in {"0", "false", "no", "off"}
+        thread: threading.Thread | None = None
+        if embedded_preview:
+            from .preview_worker import PreviewSupervisor
 
-        preview = PreviewSupervisor(self)
-        thread = threading.Thread(target=preview.run, name="native-preview-cpu")
-        thread.start()
+            preview = PreviewSupervisor(self)
+            thread = threading.Thread(target=preview.run, name="native-preview-cpu")
+            thread.start()
         try:
             self.run_training()
         finally:
             self.shutdown.set()
-            thread.join(timeout=90)
-            if thread.is_alive():
-                raise RuntimeError(
-                    "CPU preview is still stopping; its lease remains held"
-                )
+            if thread is not None:
+                thread.join(timeout=90)
+                if thread.is_alive():
+                    raise RuntimeError(
+                        "CPU preview is still stopping; its lease remains held"
+                    )
 
     def run_training(self):
         lock_path = self.state / (
