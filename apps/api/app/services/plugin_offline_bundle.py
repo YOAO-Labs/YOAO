@@ -819,6 +819,51 @@ def load_catalog_plugin_metadata(
     return None
 
 
+def candidate_uv_package_relpaths(
+    plugin_id: str,
+    *,
+    explicit_uv_package_dir: str | None = None,
+    catalog_repo_path: str | None = None,
+) -> list[str]:
+    """Return prioritized relative directory candidates for locating an official uv package."""
+    safe_id = _validate_plugin_id(plugin_id)
+    candidates: list[str] = []
+
+    def _add(raw_val: str | None) -> None:
+        if not raw_val or not raw_val.strip():
+            return
+        cleaned = raw_val.strip()
+        if cleaned.startswith("/") or cleaned.startswith("~"):
+            return
+        try:
+            rel = validate_bundle_relpath(cleaned)
+        except OfflineBundleError:
+            return
+        if rel not in candidates:
+            candidates.append(rel)
+
+    _add(explicit_uv_package_dir)
+    _add(catalog_repo_path)
+    _add(safe_id)
+    _add(f"plugins/{safe_id}")
+    _add(f"plugins/inference/{safe_id}")
+
+    slug = safe_id
+    for prefix in ("yoao.inference.", "yoao.infer.", "yoao."):
+        if slug.startswith(prefix) and len(slug) > len(prefix):
+            slug = slug[len(prefix) :]
+            break
+    else:
+        if "." in slug:
+            slug = slug.rsplit(".", 1)[-1]
+    if slug and slug != safe_id:
+        _add(slug)
+        _add(f"plugins/{slug}")
+        _add(f"plugins/inference/{slug}")
+
+    return candidates
+
+
 def resolve_uv_package_metadata(
     package_dir: Path,
     *,
@@ -1373,32 +1418,53 @@ async def resolve_plugin_delivery_target(
             if not merged_weights and resolved_doc.get("weights"):
                 merged_weights = list(resolved_doc["weights"])
 
+    catalog_repo_path = (
+        str(catalog_meta["repo_path"]).strip()
+        if catalog_meta is not None and catalog_meta.get("repo_path")
+        else None
+    )
+    uv_candidates = candidate_uv_package_relpaths(
+        safe_id,
+        explicit_uv_package_dir=uv_package_dir,
+        catalog_repo_path=catalog_repo_path,
+    )
+
     if execution_mode == "uv_venv" or (
         uv_package_dir and allowed_build_roots and resolved_entrypoint is None
     ):
         matched_pkg_path: Path | None = None
-        if uv_package_dir:
-            raw_pkg = Path(uv_package_dir.strip())
-            if raw_pkg.is_absolute():
-                matched_pkg_path = raw_pkg
-            else:
-                rel_pkg = validate_bundle_relpath(uv_package_dir)
-                resolved_uv_dir_label = rel_pkg
-                for root in allowed_build_roots:
-                    cand = Path(root) / rel_pkg
-                    if cand.is_dir():
-                        matched_pkg_path = cand
-                        break
+        if uv_package_dir and Path(uv_package_dir.strip()).is_absolute():
+            matched_pkg_path = Path(uv_package_dir.strip())
+        elif uv_package_dir and uv_package_dir.strip():
+            rel_pkg = validate_bundle_relpath(uv_package_dir)
+            resolved_uv_dir_label = rel_pkg
+            for root in allowed_build_roots:
+                cand = Path(root) / rel_pkg
+                if cand.is_dir():
+                    matched_pkg_path = cand
+                    break
         else:
             for root in allowed_build_roots:
-                for rel_cand in (safe_id, f"plugins/{safe_id}"):
+                for rel_cand in uv_candidates:
                     cand = Path(root) / rel_cand
-                    if cand.is_dir():
+                    if (cand / "yoao-plugin.json").is_file() or (
+                        cand / "plugin-manifest.json"
+                    ).is_file():
                         matched_pkg_path = cand
                         resolved_uv_dir_label = rel_cand
                         break
                 if matched_pkg_path is not None:
                     break
+            if matched_pkg_path is None:
+                for root in allowed_build_roots:
+                    for rel_cand in uv_candidates:
+                        cand = Path(root) / rel_cand
+                        if cand.is_dir():
+                            matched_pkg_path = cand
+                            resolved_uv_dir_label = rel_cand
+                            break
+                    if matched_pkg_path is not None:
+                        break
 
         if matched_pkg_path is not None and allowed_build_roots:
             uv_meta = resolve_uv_package_metadata(
@@ -1423,7 +1489,13 @@ async def resolve_plugin_delivery_target(
                 resolved_uv_dir_label is None
                 or Path(resolved_uv_dir_label).is_absolute()
             ):
-                resolved_uv_dir_label = f"plugins/{safe_id}"
+                resolved_uv_dir_label = (
+                    catalog_repo_path or uv_candidates[0]
+                    if uv_candidates
+                    else f"plugins/{safe_id}"
+                )
+        elif resolved_uv_dir_label is None:
+            resolved_uv_dir_label = catalog_repo_path or f"plugins/{safe_id}"
 
         if execution_mode == "uv_venv" and resolved_entrypoint is None:
             raise OfflineBundleError(
@@ -1460,6 +1532,13 @@ async def resolve_plugin_delivery_target(
         plugin_license=plugin_license,
         weights=merged_weights,
     )
+    plan["explicit_uv_package_dir"] = (
+        uv_package_dir.strip()
+        if isinstance(uv_package_dir, str) and uv_package_dir.strip()
+        else None
+    )
+    plan["catalog_repo_path"] = catalog_repo_path
+    plan["uv_package_candidates"] = uv_candidates
     if matched_abs := (
         str(matched_pkg_path)
         if "matched_pkg_path" in locals() and matched_pkg_path is not None
@@ -1672,8 +1751,13 @@ def render_start_offline_script(plan: Mapping[str, Any]) -> str:
             )
         else:
             lines.append(
-                'uv pip install --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
-                f'--python "$BUNDLE_DIR/.venv/bin/python" -r "$BUNDLE_DIR/{lock_rel}"'
+                'if [ -f "wheels/requirements.offline.txt" ]; then\n'
+                '  uv pip install --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
+                '--python "$BUNDLE_DIR/.venv/bin/python" -r "$BUNDLE_DIR/wheels/requirements.offline.txt"\n'
+                "else\n"
+                '  uv pip install --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
+                f'--python "$BUNDLE_DIR/.venv/bin/python" -r "$BUNDLE_DIR/{lock_rel}"\n'
+                "fi"
             )
 
         if device == "cpu":
@@ -1858,10 +1942,37 @@ def write_offline_bundle_tar_gz_to_path(
         os.chmod(tmp_tar_path, 0o600)
         staged_specs: dict[str, BundleDiskFileSpec] = {}
 
+        forbidden_restricted_paths: set[str] = set()
+        for r_item in restricted_list:
+            r_rel = validate_bundle_relpath(str(r_item["path"]))
+            forbidden_restricted_paths.update(
+                {
+                    r_rel,
+                    f"data/{r_rel}",
+                    f"package/{r_rel}",
+                    f"package/data/{r_rel}",
+                }
+            )
+        forbidden_duplicate_weight_paths: set[str] = set()
+        for d_item in plan.get("redistributable_weights") or []:
+            d_rel = validate_bundle_relpath(str(d_item["path"]))
+            forbidden_duplicate_weight_paths.update(
+                {
+                    f"package/{d_rel}",
+                    f"package/data/{d_rel}",
+                }
+            )
+
         for spec in artifact_files:
             rel = validate_bundle_relpath(spec.bundle_path)
             if rel in {"bundle-manifest.json", "SHA256SUMS"}:
                 raise OfflineBundleError(f"禁止覆盖保留清单文件：{rel}")
+            if rel in forbidden_restricted_paths:
+                raise OfflineBundleError(f"受限许可权重严禁随离线包打包分发：{rel}")
+            if rel in forbidden_duplicate_weight_paths:
+                raise OfflineBundleError(
+                    f"权重文件必须统一打包在 data/ 目录，禁止重复打入 package/：{rel}"
+                )
             if rel in staged_specs:
                 raise OfflineBundleError(f"离线包成员路径重复：{rel}")
             staged_specs[rel] = BundleDiskFileSpec(
@@ -2308,17 +2419,40 @@ def verify_offline_bundle_tar_gz_path(
                 "uv_venv 离线包缺件：必须包含 package 清单、依赖锁与 wheels/ 离线依赖"
             )
 
+    for r_weight in restricted_weights:
+        if not isinstance(r_weight, Mapping) or not r_weight.get("path"):
+            continue
+        r_rel = validate_bundle_relpath(str(r_weight["path"]))
+        for bad_candidate in (
+            r_rel,
+            f"data/{r_rel}",
+            f"package/{r_rel}",
+            f"package/data/{r_rel}",
+        ):
+            if bad_candidate in listed_paths:
+                raise OfflineBundleError(
+                    f"受限许可权重严禁包含在离线包内：{bad_candidate}"
+                )
+
     for declared_weight in manifest.get("redistributable_weights") or []:
         if not isinstance(declared_weight, Mapping):
             continue
+        raw_w_rel = declared_weight.get("path")
         target_rel = validate_bundle_relpath(
-            str(
-                declared_weight.get("target_path")
-                or f"data/{declared_weight.get('path') or ''}"
-            )
+            str(declared_weight.get("target_path") or f"data/{raw_w_rel or ''}")
         )
         if target_rel not in listed_paths:
             raise OfflineBundleError(f"离线包缺少声明的可分发权重文件：{target_rel}")
+        if isinstance(raw_w_rel, str) and raw_w_rel.strip():
+            clean_w_rel = validate_bundle_relpath(raw_w_rel)
+            for dup_candidate in (
+                f"package/{clean_w_rel}",
+                f"package/data/{clean_w_rel}",
+            ):
+                if dup_candidate in listed_paths:
+                    raise OfflineBundleError(
+                        f"离线包权重文件重复打包在 package/ 下：{dup_candidate}"
+                    )
 
     return manifest
 
