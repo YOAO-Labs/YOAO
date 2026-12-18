@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
+import json
 from typing import Any, Literal
 import uuid
 
@@ -241,17 +243,38 @@ class ManageInferenceContainerPayload(BaseModel):
     tail: StrictInt | None = Field(default=None, ge=1, le=500)
 
 
-class UpdateInferencePluginPayload(BaseModel):
+class PluginUpdateActiveJobOut(BaseModel):
+    id: str
+    status: Literal["queued", "running", "succeeded", "failed", "interrupted"]
+    phase: str
+    trigger: Literal["manual", "scheduled"] = "manual"
+    created_at: str
+
+
+class PluginUpdateLastResultOut(BaseModel):
+    job_id: str
+    status: Literal[
+        "succeeded",
+        "no_change",
+        "deferred_busy",
+        "rolled_back",
+        "rollback_failed_halted",
+        "failed",
+    ]
+    message: str
+    at: str
+    trigger: Literal["manual", "scheduled"] = "manual"
+    previous_installation_id: str
+    candidate_installation_id: str | None = None
+
+
+class PluginUpdateSshReauthIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    installation_id: uuid.UUID
-    expected_revision: StrictInt = Field(ge=1)
-    candidate_image: StrictStr | None = Field(default=None, max_length=512)
-    candidate_version: StrictStr | None = Field(default=None, max_length=64)
-    cutover_strategy: Literal["blue_green", "drain_and_replace"] = "blue_green"
-    confirm_permission_expansion: StrictBool = False
-    allow_incompatible: StrictBool = False
-    defer_when_busy: StrictBool = False
+    auth_method: Literal["password", "private_key"]
+    ssh_password: StrictStr | None = Field(default=None, max_length=512)
+    ssh_private_key: StrictStr | None = Field(default=None, max_length=16384)
+    ssh_passphrase: StrictStr | None = Field(default=None, max_length=512)
 
 
 class PluginInstallationUpdateStatusOut(BaseModel):
@@ -292,6 +315,14 @@ class PluginInstallationUpdateStatusOut(BaseModel):
     last_checked_at: str | None = None
     last_successful_check_at: str | None = None
     last_check_error: str | None = None
+    is_ssh_managed: bool = False
+    recommended_strategy: Literal["blue_green", "drain_and_replace"] = "blue_green"
+    interruption_expected: bool = False
+    candidate_artifact: str | None = None
+    blocked_reasons: list[str] = Field(default_factory=list)
+    traffic_halted: bool = False
+    active_job: PluginUpdateActiveJobOut | None = None
+    last_result: PluginUpdateLastResultOut | None = None
 
 
 class PluginUpdatesStatusListOut(BaseModel):
@@ -323,10 +354,14 @@ class PluginUpdateApplyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     candidate_image: StrictStr | None = Field(default=None, max_length=512)
-    cutover_strategy: Literal["blue_green", "drain_and_replace"] = "blue_green"
+    candidate_package_path: StrictStr | None = Field(default=None, max_length=512)
+    cutover_strategy: Literal["blue_green", "drain_and_replace"] | None = None
+    confirm_interruption: StrictBool = False
     confirm_permission_expansion: StrictBool = False
     allow_incompatible: StrictBool = False
-    defer_when_busy: StrictBool = False
+    confirm_strict_approval: StrictBool = False
+    defer_when_busy: StrictBool = True
+    ssh_reauth: PluginUpdateSshReauthIn | None = None
 
 
 class DeployInferenceSshPayload(BaseModel):
@@ -393,7 +428,14 @@ class RunnerEphemeralConsumeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     deployment: StrictStr = Field(min_length=1, max_length=64)
-    action: Literal["deploy_inference_ssh", "manage_inference_ssh"] | None = None
+    action: (
+        Literal[
+            "deploy_inference_ssh",
+            "manage_inference_ssh",
+            "update_inference_plugin",
+        ]
+        | None
+    ) = None
     installation_id: uuid.UUID | None = None
 
 
@@ -409,7 +451,6 @@ SubmitDeployAction = Literal[
     "deploy_inference_uv",
     "deploy_inference_ssh",
     "manage_inference_ssh",
-    "update_inference_plugin",
     "start_inference_container",
     "stop_inference_container",
     "retire_inference_container",
@@ -475,7 +516,6 @@ class PluginDeployJobSubmission(BaseModel):
     deploy_uv: DeployInferenceUvPayload | None = None
     deploy_ssh: DeployInferenceSshPayload | None = None
     manage_ssh: ManageInferenceSshPayload | None = None
-    update_inference: UpdateInferencePluginPayload | None = None
     manage_inference: ManageInferenceContainerPayload | None = None
     build_image: BuildPluginImagePayload | None = None
     deploy_notification_channel: DeployNotificationChannelContainerPayload | None = None
@@ -488,7 +528,6 @@ class PluginDeployJobSubmission(BaseModel):
             "deploy_uv": self.deploy_uv is not None,
             "deploy_ssh": self.deploy_ssh is not None,
             "manage_ssh": self.manage_ssh is not None,
-            "update_inference": self.update_inference is not None,
             "manage_inference": self.manage_inference is not None,
             "build_image": self.build_image is not None,
             "deploy_notification_channel": self.deploy_notification_channel is not None,
@@ -499,7 +538,6 @@ class PluginDeployJobSubmission(BaseModel):
             "deploy_inference_uv": "deploy_uv",
             "deploy_inference_ssh": "deploy_ssh",
             "manage_inference_ssh": "manage_ssh",
-            "update_inference_plugin": "update_inference",
             "start_inference_container": "manage_inference",
             "stop_inference_container": "manage_inference",
             "retire_inference_container": "manage_inference",
@@ -530,9 +568,6 @@ class PluginDeployJobSubmission(BaseModel):
         if self.action == "manage_inference_ssh":
             assert self.manage_ssh is not None
             return self.manage_ssh.model_dump(mode="json")
-        if self.action == "update_inference_plugin":
-            assert self.update_inference is not None
-            return self.update_inference.model_dump(mode="json")
         if self.action == "build_plugin_image":
             assert self.build_image is not None
             return self.build_image.model_dump(mode="json")
@@ -1092,7 +1127,47 @@ async def report_plugin_deploy_job_progress(
         raise HTTPException(
             status_code=503, detail="插件部署队列异常，无法写入任务进度。"
         ) from None
+    _sync_update_state_on_job_progress(store, updated)
     return PluginDeployJobOut.model_validate(updated)
+
+
+def _sync_update_state_on_job_progress(
+    store: PluginDeployJobStore, job: Mapping[str, Any]
+) -> None:
+    if job.get("action") != "update_inference_plugin":
+        return
+    status = str(job.get("status") or "")
+    if status not in {"succeeded", "failed", "interrupted"}:
+        return
+    payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
+    inst_id = str(payload.get("installation_id") or "").strip()
+    if not inst_id:
+        return
+    from app.services.plugin_update_service import (
+        PluginUpdateStateStore,
+        derive_last_result_from_job,
+    )
+
+    state_store = PluginUpdateStateStore(store.directory)
+    derived = derive_last_result_from_job(job, None)
+    if derived is None:
+        return
+    res = job.get("result") if isinstance(job.get("result"), Mapping) else {}
+    outcome_status = derived["status"]
+    halted = outcome_status == "rollback_failed_halted" or bool(
+        res.get("traffic_halted")
+    )
+    cand_id = derived.get("candidate_installation_id")
+    state_store.record_cutover_outcome(
+        inst_id,
+        job_id=str(job["id"]),
+        status=outcome_status,
+        message=str(derived["message"]),
+        trigger="scheduled" if payload.get("trigger") == "scheduled" else "manual",
+        candidate_installation_id=cand_id,
+        traffic_halted=halted,
+        carry_to_candidate=(outcome_status == "succeeded" and bool(cand_id)),
+    )
 
 
 @router.get("/runners/pending-inspection", include_in_schema=False)
@@ -1164,7 +1239,482 @@ async def reconcile_runner_interrupted_job(
         ) from None
     except DeployerValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    _sync_update_state_on_job_progress(store, updated)
     return PluginDeployJobOut.model_validate(updated)
+
+
+class RunnerInstallationInFlightOut(BaseModel):
+    installation_id: str
+    registry_id: str
+    status: str
+    revision: int
+    idle: bool
+    in_flight_jobs: int
+    quiescence_reason: str | None = None
+
+
+class RunnerCandidateSmokeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    previous_installation_id: uuid.UUID | None = None
+
+
+class RunnerCandidateSmokeOut(BaseModel):
+    ok: bool
+    installation_id: str
+    registry_id: str
+    liveness_ok: bool
+    fixed_sample_ok: bool
+    shape_count: int = 0
+    model_version: str | None = None
+
+
+class RunnerCutoverIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    previous_installation_id: uuid.UUID
+    candidate_installation_id: uuid.UUID
+    retire_previous_when_quiescent: StrictBool = True
+
+
+class RunnerCutoverOut(BaseModel):
+    previous_installation_id: str
+    candidate_installation_id: str
+    migrated_project_ids: list[str] = Field(default_factory=list)
+    replaced_primary_bindings: int = 0
+    previous_status: str
+    previous_revision: int
+    previous_retired: bool
+
+
+async def _inspect_installation_in_flight(
+    db: AsyncSession, installation_id: uuid.UUID
+) -> RunnerInstallationInFlightOut:
+    from sqlalchemy import text
+    from app.services import learning_registry_usage
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.ml_routing.authority import RoutingAuthority
+
+    topology = InferenceTopologyData(db)
+    inst = await topology.get_plugin_installation(installation_id)
+    if inst is None:
+        raise HTTPException(
+            status_code=404, detail={"error_code": "plugin_installation_not_found"}
+        )
+    running_batch = 0
+    try:
+        cnt = await db.scalar(
+            text(
+                "SELECT yoao_jobs_v1.count_running_registry_predictions(CAST(:rid AS uuid))"
+            ),
+            {"rid": inst.registry_id},
+        )
+        running_batch = int(cnt or 0)
+    except Exception:
+        await db.rollback()
+        running_batch = 0
+
+    frozen_exec = 0
+    try:
+        usage = await learning_registry_usage.registry_usage(db, inst.registry_id)
+        frozen_exec = int(usage.frozen_executions or 0)
+    except Exception:
+        await db.rollback()
+        frozen_exec = 0
+
+    quiescence_reason: str | None = None
+    routing_busy = 0
+    try:
+        q = await RoutingAuthority().quiescence(inst.registry_id)
+        if q.status == "rejected":
+            quiescence_reason = str(q.reason or "member_not_quiescent")
+            if quiescence_reason == "member_not_quiescent":
+                routing_busy = 1
+    except Exception:
+        pass
+
+    in_flight = running_batch + frozen_exec + routing_busy
+    return RunnerInstallationInFlightOut(
+        installation_id=str(installation_id),
+        registry_id=str(inst.registry_id),
+        status=inst.installation.status,
+        revision=inst.installation.revision,
+        idle=(in_flight == 0),
+        in_flight_jobs=in_flight,
+        quiescence_reason=quiescence_reason,
+    )
+
+
+@router.get(
+    "/runners/installations/{installation_id}/in-flight",
+    include_in_schema=False,
+    response_model=RunnerInstallationInFlightOut,
+)
+async def check_runner_installation_in_flight(
+    installation_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> RunnerInstallationInFlightOut:
+    return await _inspect_installation_in_flight(db, installation_id)
+
+
+_FIXED_SAMPLE_PNG_DATA_URI = (
+    "data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGP8z8AARwzEcAQAzL4B+d7m4eAAAAAASUVORK5CYII="
+)
+
+
+@router.post(
+    "/runners/installations/{installation_id}/fixed-sample-smoke",
+    include_in_schema=False,
+    response_model=RunnerCandidateSmokeOut,
+)
+async def run_runner_installation_fixed_sample_smoke(
+    installation_id: uuid.UUID,
+    _data: RunnerCandidateSmokeIn,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> RunnerCandidateSmokeOut:
+    import base64
+    from app.services.inference_backend_control import (
+        backend_control_service,
+        capture_backend_endpoint_subject,
+    )
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.prediction_shapes import to_internal_shape
+
+    topology = InferenceTopologyData(db)
+    inst = await topology.get_plugin_installation(installation_id)
+    if inst is None:
+        raise HTTPException(
+            status_code=404, detail={"error_code": "plugin_installation_not_found"}
+        )
+    if inst.installation.status != "active":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_candidate_not_active",
+                "message": "候选实例尚未完成激活，无法执行探活与固定样本真实推理。",
+            },
+        )
+    ctrl = backend_control_service(db)
+    healthy = await ctrl.check_health(inst.registry_id)
+    await db.commit()
+    if not healthy:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_liveness_failed",
+                "message": "候选实例独立平台探活未通过。",
+            },
+        )
+
+    declared_models = list(inst.installation.manifest.models or [])
+    primary_model = declared_models[0] if declared_models else None
+    predict_ctx: dict[str, Any] = {}
+    if primary_model is not None:
+        predict_ctx["model_id"] = primary_model.id
+        if primary_model.task:
+            predict_ctx["task"] = primary_model.task
+
+    sample_url = _FIXED_SAMPLE_PNG_DATA_URI
+    uploaded_key: str | None = None
+    uploaded_bucket: str | None = None
+    try:
+        from app.services.storage import storage_service
+
+        png_bytes = base64.b64decode(_FIXED_SAMPLE_PNG_DATA_URI.split(",", 1)[1])
+        uploaded_bucket = storage_service.bucket
+        uploaded_key = f"_plugin_update_smoke/{installation_id}/{uuid.uuid4().hex}.png"
+        await asyncio.to_thread(
+            storage_service.client.put_object,
+            Bucket=uploaded_bucket,
+            Key=uploaded_key,
+            Body=png_bytes,
+            ContentType="image/png",
+        )
+        sample_url = storage_service.generate_download_url(
+            uploaded_key, bucket=uploaded_bucket, audience="ml"
+        )
+    except Exception:
+        uploaded_key = None
+        sample_url = _FIXED_SAMPLE_PNG_DATA_URI
+
+    try:
+        subject = await capture_backend_endpoint_subject(
+            db,
+            inst.registry_id,
+            request_id=uuid.uuid4(),
+            purpose="control",
+        )
+        endpoint = subject.reveal_endpoint()
+        import httpx
+
+        headers: dict[str, str] = {}
+        if endpoint.auth_method == "token" and endpoint.auth_token:
+            headers["Authorization"] = f"Bearer {endpoint.auth_token}"
+        smoke_task_id = f"fixed-sample-{installation_id}"
+        predict_body: dict[str, Any] = {
+            "tasks": [{"id": smoke_task_id, "file_path": sample_url}],
+        }
+        if predict_ctx:
+            predict_body["context"] = predict_ctx
+        async with httpx.AsyncClient(
+            timeout=30.0, follow_redirects=False, trust_env=False
+        ) as http_client:
+            resp = await http_client.post(
+                f"{endpoint.url.rstrip('/')}/predict",
+                headers=headers,
+                json=predict_body,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_fixed_sample_failed",
+                "message": f"候选实例固定样本真实推理请求失败：{exc}",
+            },
+        ) from None
+    finally:
+        if uploaded_key and uploaded_bucket:
+            try:
+                from app.services.storage import storage_service
+
+                await asyncio.to_thread(
+                    storage_service.client.delete_object,
+                    Bucket=uploaded_bucket,
+                    Key=uploaded_key,
+                )
+            except Exception:
+                pass
+
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_fixed_sample_failed",
+                "message": f"候选实例固定样本推理返回 HTTP {resp.status_code}：{resp.text[:240]}",
+            },
+        )
+    try:
+        parsed = resp.json()
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_fixed_sample_invalid_json",
+                "message": "候选实例固定样本推理返回非 JSON 载荷。",
+            },
+        ) from None
+    if not isinstance(parsed, Mapping) or not isinstance(parsed.get("results"), list):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_fixed_sample_malformed",
+                "message": "候选实例固定样本推理响应缺少 results 数组。",
+            },
+        )
+    results_list = parsed["results"]
+    if len(results_list) != 1 or not isinstance(results_list[0], Mapping):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_fixed_sample_malformed",
+                "message": "候选实例固定样本推理返回的样本结果条数不匹配。",
+            },
+        )
+    first_item = results_list[0]
+    raw_shapes = first_item.get("result")
+    if not isinstance(raw_shapes, list):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_fixed_sample_malformed",
+                "message": "候选实例固定样本推理结果 result 必须为标注列表。",
+            },
+        )
+    for shape in raw_shapes:
+        if not isinstance(shape, dict):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_candidate_fixed_sample_malformed",
+                    "message": "候选实例固定样本推理包含非法 shape 对象。",
+                },
+            )
+        normalized = to_internal_shape(dict(shape))
+        if not normalized:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_candidate_fixed_sample_malformed",
+                    "message": "候选实例固定样本推理返回的几何标注无法通过协议校验。",
+                },
+            )
+    score = first_item.get("score")
+    if score is not None and (
+        isinstance(score, bool)
+        or not isinstance(score, (int, float))
+        or not (0.0 <= float(score) <= 1.0)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_fixed_sample_malformed",
+                "message": "候选实例固定样本推理返回的置信度 score 超出 [0, 1] 范围。",
+            },
+        )
+    return RunnerCandidateSmokeOut(
+        ok=True,
+        installation_id=str(installation_id),
+        registry_id=str(inst.registry_id),
+        liveness_ok=True,
+        fixed_sample_ok=True,
+        shape_count=len(raw_shapes),
+        model_version=(
+            str(first_item["model_version"])
+            if isinstance(first_item.get("model_version"), str)
+            else None
+        ),
+    )
+
+
+@router.post(
+    "/runners/installations/cutover",
+    include_in_schema=False,
+    response_model=RunnerCutoverOut,
+)
+async def cutover_runner_plugin_installation(
+    data: RunnerCutoverIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> RunnerCutoverOut:
+    from sqlalchemy import text
+    from app.api.v1.admin_plugin_installations import (
+        _cleanup_singleton_pool_for_retired_plugin,
+        _enable_singleton_pool_for_active_plugin,
+    )
+    from app.services import learning_registry_usage
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    if data.previous_installation_id == data.candidate_installation_id:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_cutover_same_identity",
+                "message": "候选实例必须使用全新安装身份，禁止复用原 installation_id。",
+            },
+        )
+    topology = InferenceTopologyData(db)
+    prev = await topology.get_plugin_installation(data.previous_installation_id)
+    cand = await topology.get_plugin_installation(data.candidate_installation_id)
+    if prev is None or cand is None:
+        raise HTTPException(
+            status_code=404, detail={"error_code": "plugin_installation_not_found"}
+        )
+    if cand.installation.status != "active":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_candidate_not_active",
+                "message": "候选实例未处于 active 状态，禁止切换流量与项目绑定。",
+            },
+        )
+
+    await _enable_singleton_pool_for_active_plugin(db, topology, cand.registry_id)
+    old_pool = await topology.pool_for_registry(prev.registry_id)
+    new_pool = await topology.pool_for_registry(cand.registry_id)
+    migrated_project_ids: list[str] = []
+    replaced_primary = 0
+    if old_pool is not None and new_pool is not None and old_pool.id != new_pool.id:
+        mig_raw = await db.scalar(
+            text(
+                "SELECT yoao_inference_topology_v1.migrate_plugin_project_pool_bindings("
+                "CAST(:old_pool AS uuid), CAST(:new_pool AS uuid))"
+            ),
+            {"old_pool": old_pool.id, "new_pool": new_pool.id},
+        )
+        mig_obj = (
+            json.loads(mig_raw)
+            if isinstance(mig_raw, str)
+            else (dict(mig_raw) if isinstance(mig_raw, Mapping) else {})
+        )
+        migrated_project_ids = [
+            str(pid) for pid in (mig_obj.get("migrated_project_ids") or [])
+        ]
+        rep_cnt = await db.scalar(
+            text(
+                "SELECT yoao_workspace_v1.replace_primary_backend_bindings("
+                "CAST(:old_pool AS uuid), CAST(:new_pool AS uuid))"
+            ),
+            {"old_pool": old_pool.id, "new_pool": new_pool.id},
+        )
+        replaced_primary = int(rep_cnt or 0)
+        await topology.drain_member(old_pool.id, prev.registry_id)
+        if old_pool.enabled:
+            await topology.patch_pool(old_pool.id, {"enabled": False})
+
+    cur_prev = await topology.get_plugin_installation(data.previous_installation_id)
+    assert cur_prev is not None
+    if cur_prev.installation.status == "active":
+        cur_prev = await topology.command_plugin_installation(
+            data.previous_installation_id, cur_prev.installation.revision, "disable"
+        )
+
+    previous_retired = False
+    if (
+        data.retire_previous_when_quiescent
+        and cur_prev.installation.status == "disabled"
+    ):
+        evidence = await topology.get_plugin_installation_evidence(
+            data.previous_installation_id
+        )
+        proof = evidence.get("proof") if isinstance(evidence, Mapping) else None
+        if (
+            isinstance(proof, Mapping)
+            and proof.get("revision") == cur_prev.installation.revision
+        ):
+            usage = await learning_registry_usage.registry_usage(db, prev.registry_id)
+            if not usage.active_releases and not usage.frozen_executions:
+                cur_prev = await topology.command_plugin_installation(
+                    data.previous_installation_id,
+                    cur_prev.installation.revision,
+                    "retire",
+                )
+                await _cleanup_singleton_pool_for_retired_plugin(
+                    topology, prev.registry_id
+                )
+                previous_retired = True
+
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="ml_plugin_installation.update_cutover",
+        target_type="ml_backend",
+        target_id=str(cand.registry_id),
+        request=request,
+        status_code=200,
+        detail={
+            "previous_installation_id": str(data.previous_installation_id),
+            "candidate_installation_id": str(data.candidate_installation_id),
+            "migrated_project_ids": migrated_project_ids,
+            "replaced_primary_bindings": replaced_primary,
+            "previous_retired": previous_retired,
+        },
+    )
+    await db.commit()
+    return RunnerCutoverOut(
+        previous_installation_id=str(data.previous_installation_id),
+        candidate_installation_id=str(data.candidate_installation_id),
+        migrated_project_ids=migrated_project_ids,
+        replaced_primary_bindings=replaced_primary,
+        previous_status=cur_prev.installation.status,
+        previous_revision=cur_prev.installation.revision,
+        previous_retired=previous_retired,
+    )
 
 
 @router.get(
@@ -1202,6 +1752,49 @@ async def check_runner_installation_retirement_eligibility(
     }
 
 
+def _extract_port_from_url(raw_url: str | None) -> int | None:
+    if not raw_url:
+        return None
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(raw_url)
+        return int(parsed.port) if parsed.port else None
+    except Exception:
+        return None
+
+
+def _select_update_strategy_and_port(
+    *,
+    inst_resp: Any,
+    owner_node: Mapping[str, Any] | None,
+    ssh_target: Mapping[str, Any] | None,
+    active_ports_on_node: set[int],
+) -> tuple[Literal["blue_green", "drain_and_replace"], int | None]:
+    inst = inst_resp.installation
+    device = str(inst.manifest.resource.device or "cpu").lower()
+    if (
+        device == "cuda"
+        or inst.resource.physical_gpu_uuid
+        or inst.resource.gpu_resource_id
+    ):
+        return "drain_and_replace", None
+    if ssh_target is not None:
+        base_port = int(ssh_target.get("host_port") or 18100)
+        alt_port = base_port + 1 if base_port < 65535 else base_port - 1
+        return "blue_green", alt_port
+    if owner_node is None:
+        return "blue_green", None
+    allowed = sorted({int(p) for p in (owner_node.get("allowed_ports") or [])})
+    occupied = {
+        int(p) for p in (owner_node.get("occupied_ports") or [])
+    } | active_ports_on_node
+    free = [p for p in allowed if p not in occupied]
+    if free:
+        return "blue_green", free[0]
+    return "drain_and_replace", None
+
+
 async def _build_installation_update_evaluations(
     db: AsyncSession,
     *,
@@ -1219,7 +1812,10 @@ async def _build_installation_update_evaluations(
     )
     from app.services.plugin_update_service import (
         PluginUpdateStateStore,
+        derive_last_result_from_job,
         evaluate_installation_update_status,
+        find_installation_update_jobs,
+        format_active_update_job_summary,
     )
 
     store = get_plugin_deploy_store()
@@ -1232,12 +1828,11 @@ async def _build_installation_update_evaluations(
     cached_images = [
         item for n in online_nodes for item in (n.get("catalog_images") or [])
     ]
-    ssh_managed_ids = {
-        str(item["installation_id"])
-        for n in online_nodes
-        for item in (n.get("ssh_targets") or [])
-        if isinstance(item, dict) and item.get("installation_id")
-    }
+    ssh_targets_by_id: dict[str, dict[str, Any]] = {}
+    for n in online_nodes:
+        for item in n.get("ssh_targets") or []:
+            if isinstance(item, dict) and item.get("installation_id"):
+                ssh_targets_by_id[str(item["installation_id"])] = dict(item)
 
     catalog_offline = False
     catalog_error: str | None = None
@@ -1258,12 +1853,31 @@ async def _build_installation_update_evaluations(
             catalog_by_plugin[pid.lower()] = entry
 
     topology = InferenceTopologyData(db)
-    installations = await topology.list_plugin_installations()
+    all_installations = await topology.list_plugin_installations()
+    active_ports: set[int] = set()
+    for candidate_item in all_installations:
+        if candidate_item.installation.status == "retired":
+            continue
+        reg_facts_fn = getattr(topology, "registry_facts", None)
+        if callable(reg_facts_fn):
+            try:
+                rf = await reg_facts_fn(candidate_item.registry_id)
+                if rf is not None:
+                    port = _extract_port_from_url(getattr(rf, "url", None))
+                    if port is not None:
+                        active_ports.add(port)
+            except Exception:
+                pass
+
     if installation_id is not None:
         installations = [
             item
-            for item in installations
+            for item in all_installations
             if item.installation.installation_id == installation_id
+        ]
+    else:
+        installations = [
+            item for item in all_installations if item.installation.status != "retired"
         ]
 
     now_iso = (
@@ -1283,8 +1897,11 @@ async def _build_installation_update_evaluations(
 
         upstream_version = saved.get("upstream_version")
         upstream_artifact = saved.get("upstream_artifact")
+        upstream_lockfile_sha256 = saved.get("upstream_lockfile_sha256")
         upstream_content_hash = saved.get("upstream_content_hash")
+        upstream_permissions = list(saved.get("upstream_permissions") or [])
         upstream_models = list(saved.get("upstream_models") or [])
+        upstream_source_tier = saved.get("upstream_source_tier")
         offline = catalog_offline
         last_checked_at = saved.get("last_checked_at")
         last_successful_check_at = saved.get("last_successful_check_at")
@@ -1295,6 +1912,14 @@ async def _build_installation_update_evaluations(
             upstream_content_hash = cat_match.content_hash
             if getattr(cat_match, "artifact", None):
                 upstream_artifact = cat_match.artifact
+            if getattr(cat_match, "lockfile_sha256", None):
+                upstream_lockfile_sha256 = cat_match.lockfile_sha256
+            if getattr(cat_match, "capabilities", None):
+                upstream_permissions = list(cat_match.capabilities)
+            if getattr(cat_match, "models", None):
+                upstream_models = list(cat_match.models)
+            if getattr(cat_match, "source_tier", None):
+                upstream_source_tier = str(cat_match.source_tier)
 
         if refresh_upstream:
             last_checked_at = now_iso
@@ -1311,6 +1936,8 @@ async def _build_installation_update_evaluations(
                         upstream_version = str(resolved["version"])
                     if resolved.get("models"):
                         upstream_models = [str(m) for m in resolved["models"]]
+                    if resolved.get("permissions"):
+                        upstream_permissions = [str(p) for p in resolved["permissions"]]
                     check_succeeded = True
                     offline = False
                     last_check_error = None
@@ -1323,7 +1950,7 @@ async def _build_installation_update_evaluations(
             if check_succeeded:
                 last_successful_check_at = now_iso
                 last_check_error = None
-            state_store.write(
+            saved = state_store.write(
                 inst_id_str,
                 {
                     **saved,
@@ -1334,8 +1961,11 @@ async def _build_installation_update_evaluations(
                     "last_check_error": last_check_error,
                     "upstream_version": upstream_version,
                     "upstream_artifact": upstream_artifact,
+                    "upstream_lockfile_sha256": upstream_lockfile_sha256,
                     "upstream_content_hash": upstream_content_hash,
+                    "upstream_permissions": upstream_permissions,
                     "upstream_models": upstream_models,
+                    "upstream_source_tier": upstream_source_tier,
                 },
             )
 
@@ -1343,6 +1973,11 @@ async def _build_installation_update_evaluations(
         running_version = inst.manifest.version
         running_artifact = inst.manifest.artifact
         if isinstance(evidence, dict):
+            launch_ev = evidence.get("launch")
+            if isinstance(launch_ev, dict) and isinstance(
+                launch_ev.get("artifact"), str
+            ):
+                running_artifact = launch_ev["artifact"].strip() or running_artifact
             obs = evidence.get("observation")
             if isinstance(obs, dict):
                 if isinstance(obs.get("version"), str) and obs["version"].strip():
@@ -1350,9 +1985,39 @@ async def _build_installation_update_evaluations(
                 if isinstance(obs.get("artifact"), str) and obs["artifact"].strip():
                     running_artifact = obs["artifact"].strip()
 
-        is_ssh_managed = inst_id_str in ssh_managed_ids or bool(
-            saved.get("is_ssh_managed")
+        ssh_target = ssh_targets_by_id.get(inst_id_str)
+        is_ssh_managed = ssh_target is not None or bool(saved.get("is_ssh_managed"))
+        owner_node = store.node_for_installation(inst_id_str)
+        if owner_node is None and ssh_target is not None:
+            owner_match = store.ssh_target_for_installation(inst_id_str)
+            if owner_match is not None:
+                owner_node = owner_match[0]
+
+        rec_strategy, _cand_port = _select_update_strategy_and_port(
+            inst_resp=item,
+            owner_node=owner_node,
+            ssh_target=ssh_target,
+            active_ports_on_node=active_ports,
         )
+        active_job_raw, latest_terminal_job = find_installation_update_jobs(
+            store, inst_id_str
+        )
+        active_job_out = format_active_update_job_summary(active_job_raw)
+        last_result_out = derive_last_result_from_job(
+            latest_terminal_job, saved.get("last_result")
+        )
+        traffic_halted = bool(saved.get("traffic_halted")) or (
+            isinstance(last_result_out, Mapping)
+            and last_result_out.get("status") == "rollback_failed_halted"
+        )
+        extra_blocked: list[str] = []
+        if inst.execution_mode != "direct" and owner_node is None:
+            extra_blocked.append("纳管该实例的部署节点当前离线")
+        if active_job_out is not None:
+            extra_blocked.append(
+                f"该实例已有正在执行或待核查的更新任务（{active_job_out['id'][:8]}）"
+            )
+
         evaluated = evaluate_installation_update_status(
             installation_id=inst_id_str,
             plugin_id=plugin_id,
@@ -1365,10 +2030,14 @@ async def _build_installation_update_evaluations(
             running_artifact=running_artifact,
             upstream_version=upstream_version,
             upstream_artifact=upstream_artifact,
+            upstream_lockfile_sha256=upstream_lockfile_sha256,
             tracked_image_ref=tracked_ref,
             installed_content_hash=saved.get("installed_content_hash"),
             upstream_content_hash=upstream_content_hash,
+            installed_permissions=list(inst.manifest.capabilities or []),
+            upstream_permissions=upstream_permissions,
             installed_source_tier=inst.source_tier,
+            upstream_source_tier=upstream_source_tier,
             installed_models=[m.id for m in inst.manifest.models],
             upstream_models=upstream_models,
             security_profile=security_profile,
@@ -1378,6 +2047,11 @@ async def _build_installation_update_evaluations(
             last_checked_at=last_checked_at,
             last_successful_check_at=last_successful_check_at,
             last_check_error=last_check_error,
+            recommended_strategy=rec_strategy,
+            traffic_halted=traffic_halted,
+            active_job=active_job_out,
+            last_result=last_result_out,
+            additional_blocked_reasons=extra_blocked,
         )
         results.append(
             PluginInstallationUpdateStatusOut.model_validate(evaluated.to_dict())
@@ -1398,17 +2072,83 @@ async def list_plugin_update_statuses(
     return PluginUpdatesStatusListOut(items=items, checked_at=latest_check)
 
 
+async def run_shared_plugin_update_check_and_auto_apply(
+    db: AsyncSession,
+    *,
+    installation_id: uuid.UUID | None = None,
+    sync_catalog: bool = True,
+    auto_apply_idle: bool = False,
+    trigger: Literal["manual", "scheduled"] = "manual",
+) -> tuple[list[PluginInstallationUpdateStatusOut], list[dict[str, Any]]]:
+    items = await _build_installation_update_evaluations(
+        db,
+        installation_id=installation_id,
+        refresh_upstream=True,
+        sync_catalog=sync_catalog,
+    )
+    dispatched: list[dict[str, Any]] = []
+    if not auto_apply_idle:
+        return items, dispatched
+
+    system_actor = IdentityActorFacts(
+        id=uuid.UUID("00000000-0000-0000-0000-000000000000"),
+        name="PluginUpdateScheduler",
+        email="system@yoao.local",
+        role=UserRole.SUPER_ADMIN,
+        is_active=True,
+    )
+    for ev in items:
+        if not ev.can_auto_execute or ev.active_job is not None:
+            continue
+        inst_uuid = uuid.UUID(ev.installation_id)
+        try:
+            inflight = await _inspect_installation_in_flight(db, inst_uuid)
+        except HTTPException:
+            continue
+        if not inflight.idle:
+            continue
+        try:
+            job_out = await enqueue_plugin_installation_update_job(
+                db,
+                installation_id=inst_uuid,
+                apply_in=PluginUpdateApplyIn(
+                    cutover_strategy="blue_green",
+                    confirm_interruption=False,
+                    confirm_permission_expansion=False,
+                    allow_incompatible=False,
+                    confirm_strict_approval=False,
+                    defer_when_busy=True,
+                    ssh_reauth=None,
+                ),
+                actor=system_actor,
+                request=None,
+                trigger=trigger,
+            )
+            dispatched.append(job_out.model_dump(mode="json"))
+        except HTTPException:
+            continue
+    if dispatched:
+        items = await _build_installation_update_evaluations(
+            db,
+            installation_id=installation_id,
+            refresh_upstream=False,
+            sync_catalog=False,
+        )
+    return items, dispatched
+
+
 @router.post("/updates/check", response_model=PluginUpdatesStatusListOut)
 async def check_plugin_upstream_updates(
     data: PluginUpdatesCheckIn,
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> PluginUpdatesStatusListOut:
-    items = await _build_installation_update_evaluations(
+    items, _ = await run_shared_plugin_update_check_and_auto_apply(
         db,
         installation_id=data.installation_id,
-        refresh_upstream=True,
         sync_catalog=data.sync_catalog,
+        auto_apply_idle=False,
+        trigger="manual",
     )
     latest_check = max(
         (i.last_checked_at for i in items if i.last_checked_at),
@@ -1453,6 +2193,380 @@ async def update_plugin_installation_update_policy(
     return items[0]
 
 
+async def enqueue_plugin_installation_update_job(
+    db: AsyncSession,
+    *,
+    installation_id: uuid.UUID,
+    apply_in: PluginUpdateApplyIn,
+    actor: IdentityActorFacts,
+    request: Request | None,
+    trigger: Literal["manual", "scheduled"] = "manual",
+) -> PluginDeployJobOut:
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.plugin_egress_settings import (
+        get_effective_inference_security_profile,
+    )
+    from app.services.plugin_update_service import (
+        PluginUpdateStateStore,
+        find_installation_update_jobs,
+    )
+
+    store = get_plugin_deploy_store()
+    inst_id_str = str(installation_id)
+
+    active_existing, _ = find_installation_update_jobs(store, inst_id_str)
+    if active_existing is not None:
+        if active_existing.get("requires_inspection"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_deploy_conflict",
+                    "message": "该实例存在中断待核查的更新作业，请先核查原作业状态。",
+                    "job_id": active_existing["id"],
+                },
+            )
+        return PluginDeployJobOut.model_validate(active_existing)
+
+    items = await _build_installation_update_evaluations(
+        db, installation_id=installation_id, refresh_upstream=False
+    )
+    if not items:
+        raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
+    ev = items[0]
+
+    if not ev.can_platform_update:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_external_manual_only",
+                "message": "外部自行维护的服务仅提示版本变化，不支持平台直接替换远端进程。",
+            },
+        )
+    if trigger == "scheduled" and (
+        ev.requires_reauth
+        or ev.requires_reconfirmation
+        or not ev.compatible
+        or ev.requires_approval
+        or ev.policy != "auto_compatible_idle"
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_scheduled_gate_blocked",
+                "message": "定时自动升级禁止绕过权限扩权、主版本不兼容、严格档审批或 SSH 重新授权。",
+            },
+        )
+
+    has_reauth = apply_in.ssh_reauth is not None
+    if ev.is_ssh_managed and not has_reauth:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_ssh_reauth_required",
+                "message": "缺少远端 SSH 授权，请重新提供一次性 SSH 凭据后再执行更新。",
+            },
+        )
+    if not ev.compatible and not apply_in.allow_incompatible:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_incompatible",
+                "message": ev.incompatibility_reason
+                or "候选版本存在不兼容变更，需显式确认后方可升级。",
+            },
+        )
+    if ev.requires_reconfirmation and not apply_in.confirm_permission_expansion:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_permission_reconfirm_required",
+                "message": "候选版本扩大了权限或来源范围，请确认后再升级："
+                + "；".join(ev.reconfirmation_reasons),
+            },
+        )
+    security_profile = get_effective_inference_security_profile()
+    if security_profile == "strict" and not apply_in.confirm_strict_approval:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_strict_approval_required",
+                "message": "严格安全档要求显式确认审批后方可升级推理实例。",
+            },
+        )
+
+    owner_node = store.node_for_installation(inst_id_str)
+    ssh_target: dict[str, Any] | None = None
+    ssh_match = store.ssh_target_for_installation(inst_id_str)
+    if ssh_match is not None:
+        if owner_node is None:
+            owner_node = ssh_match[0]
+        ssh_target = dict(ssh_match[1])
+    if owner_node is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_deployer_owner_offline",
+                "message": "纳管该实例的部署节点当前未在线，无法提交更新任务。",
+            },
+        )
+
+    topology = InferenceTopologyData(db)
+    inst_resp = await topology.get_plugin_installation(installation_id)
+    if inst_resp is None:
+        raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
+    all_inst = await topology.list_plugin_installations()
+    active_ports: set[int] = set()
+    reg_facts_fn = getattr(topology, "registry_facts", None)
+    if callable(reg_facts_fn):
+        for cand_item in all_inst:
+            if cand_item.installation.status == "retired":
+                continue
+            try:
+                rf = await reg_facts_fn(cand_item.registry_id)
+                if rf is not None:
+                    p = _extract_port_from_url(getattr(rf, "url", None))
+                    if p is not None:
+                        active_ports.add(p)
+            except Exception:
+                pass
+
+    rec_strategy, cand_port = _select_update_strategy_and_port(
+        inst_resp=inst_resp,
+        owner_node=owner_node,
+        ssh_target=ssh_target,
+        active_ports_on_node=active_ports,
+    )
+    chosen_strategy: Literal["blue_green", "drain_and_replace"] = (
+        apply_in.cutover_strategy
+        if apply_in.cutover_strategy is not None
+        else rec_strategy
+    )
+    if (
+        chosen_strategy == "blue_green"
+        and rec_strategy == "drain_and_replace"
+        and (
+            str(inst_resp.installation.manifest.resource.device or "cpu").lower()
+            == "cuda"
+            or cand_port is None
+        )
+    ):
+        chosen_strategy = "drain_and_replace"
+    if chosen_strategy == "drain_and_replace":
+        cand_port = None
+        if not apply_in.confirm_interruption:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_update_interruption_unconfirmed",
+                    "message": "单卡或同端口替换模式将按 disable -> quiesce -> 核实退出 顺序停服切换，请先确认短暂服务中断。",
+                },
+            )
+
+    state_store = PluginUpdateStateStore(store.directory)
+    saved_state = state_store.read(inst_id_str)
+
+    candidate_image = apply_in.candidate_image or ev.candidate_artifact
+    if candidate_image and "@sha256:" not in candidate_image:
+        try:
+            resolved_img = await resolve_oci_image_reference(
+                candidate_image,
+                allowed_image_hosts=list(owner_node.get("allowed_image_hosts") or []),
+                cached_images=list(owner_node.get("catalog_images") or []),
+            )
+            candidate_image = str(resolved_img["resolved_image"])
+        except ImageResolveError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_image_resolve_failed",
+                    "message": str(exc),
+                },
+            ) from None
+
+    candidate_pkg = apply_in.candidate_package_path or saved_state.get(
+        "tracked_package_path"
+    )
+    if inst_resp.installation.execution_mode == "container" and not candidate_image:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_no_candidate",
+                "message": "未找到已固定摘要的候选容器镜像（@sha256:...），请先检查更新或指定候选镜像。",
+            },
+        )
+
+    ephemeral_ssh_cred_id: str | None = None
+    payload: dict[str, Any] = {
+        "installation_id": inst_id_str,
+        "expected_revision": inst_resp.installation.revision,
+        "candidate_image": candidate_image,
+        "candidate_package_path": candidate_pkg,
+        "candidate_version": ev.upstream_available_version,
+        "cutover_strategy": chosen_strategy,
+        "candidate_host_port": cand_port,
+        "confirm_interruption": bool(apply_in.confirm_interruption),
+        "confirm_permission_expansion": bool(apply_in.confirm_permission_expansion),
+        "allow_incompatible": bool(apply_in.allow_incompatible),
+        "confirm_strict_approval": bool(apply_in.confirm_strict_approval),
+        "defer_when_busy": bool(apply_in.defer_when_busy),
+        "trigger": trigger,
+        "is_ssh_managed": ev.is_ssh_managed,
+        "auto_approve_official_assets": (
+            security_profile == "lan"
+            and inst_resp.installation.source_tier == "official"
+        ),
+        "catalog_verified_official": inst_resp.installation.source_tier == "official",
+    }
+    if ev.is_ssh_managed:
+        assert apply_in.ssh_reauth is not None
+        from app.services.ssh_ephemeral_credentials import (
+            EphemeralSshCredential,
+            ssh_ephemeral_vault,
+        )
+
+        reauth = apply_in.ssh_reauth
+        if reauth.auth_method == "password" and not reauth.ssh_password:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_deploy_validation_failed",
+                    "message": "SSH 密码重新授权必须提供临时密码。",
+                },
+            )
+        if reauth.auth_method == "private_key" and not (
+            reauth.ssh_private_key and reauth.ssh_private_key.strip()
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_deploy_validation_failed",
+                    "message": "SSH 密钥重新授权必须提供私钥。",
+                },
+            )
+        ephemeral_ssh_cred_id = ssh_ephemeral_vault.put(
+            EphemeralSshCredential(
+                auth_method=reauth.auth_method,
+                password=(
+                    reauth.ssh_password if reauth.auth_method == "password" else None
+                ),
+                private_key=(
+                    reauth.ssh_private_key
+                    if reauth.auth_method == "private_key"
+                    else None
+                ),
+                passphrase=(
+                    reauth.ssh_passphrase
+                    if reauth.auth_method == "private_key"
+                    else None
+                ),
+            ),
+            deployment=owner_node["deployment"],
+            action="update_inference_plugin",
+            installation_id=inst_id_str,
+        )
+        payload["ephemeral_credential_id"] = ephemeral_ssh_cred_id
+        payload["auth_method"] = reauth.auth_method
+        if ssh_target is not None:
+            payload["ssh_host"] = ssh_target.get("ssh_host")
+            payload["ssh_port"] = ssh_target.get("ssh_port")
+            payload["ssh_username"] = ssh_target.get("ssh_username")
+            payload["expected_host_key_fingerprint"] = ssh_target.get(
+                "expected_host_key_fingerprint"
+            )
+            payload["runtime_mode"] = ssh_target.get("runtime_mode")
+
+    try:
+        job = store.reserve(
+            action="update_inference_plugin",
+            payload=payload,
+            requested_by_id=str(actor.id),
+            requested_by_role=actor.role,
+            expected_deployment=owner_node["deployment"],
+            expected_runner_id=owner_node["runner_id"],
+        )
+    except DeployerTargetChanged:
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_deployer_target_changed",
+                "message": "目标部署节点标识已变更或已离线，请刷新状态后重试。",
+            },
+        ) from None
+    except DeployerValidationError as exc:
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_deploy_validation_failed",
+                "message": str(exc),
+            },
+        ) from None
+    except DeployerConflict as exc:
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+        active_now, _ = find_installation_update_jobs(store, inst_id_str)
+        if active_now is not None and not active_now.get("requires_inspection"):
+            return PluginDeployJobOut.model_validate(active_now)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_deploy_conflict",
+                "message": "该节点已有插件部署或更新任务正在执行，或存在待核查的中断任务。",
+                "job_id": exc.job_id,
+            },
+        ) from None
+    except (DeployerUnavailable, OSError, ValueError):
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_deployer_unavailable",
+                "message": "宿主机插件部署器不可用，请先部署并启动宿主机 Runner。",
+            },
+        ) from None
+
+    try:
+        await AuditService.log(
+            db,
+            actor=actor,
+            action=AuditAction.PLUGIN_DEPLOY_REQUESTED,
+            target_type="plugin_deploy_job",
+            target_id=job["id"],
+            request=request,
+            status_code=202,
+            detail={
+                "action": "update_inference_plugin",
+                "deployment": job["deployment"],
+                "trigger": trigger,
+                "target": inst_id_str,
+                "strategy": chosen_strategy,
+            },
+        )
+        await db.commit()
+    except BaseException:
+        if ephemeral_ssh_cred_id is not None:
+            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+        store.abort_reservation(job["id"])
+        raise
+
+    published = store.publish(job["id"])
+    return PluginDeployJobOut.model_validate(published)
+
+
 @router.post(
     "/updates/{installation_id}/apply",
     status_code=202,
@@ -1465,94 +2579,14 @@ async def apply_plugin_installation_update(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> PluginDeployJobOut:
-    from app.services.inference_topology_data import InferenceTopologyData
-
-    items = await _build_installation_update_evaluations(
-        db, installation_id=installation_id, refresh_upstream=False
+    return await enqueue_plugin_installation_update_job(
+        db,
+        installation_id=installation_id,
+        apply_in=data,
+        actor=admin,
+        request=request,
+        trigger="manual",
     )
-    if not items:
-        raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
-    ev = items[0]
-    if not ev.can_platform_update:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_update_external_manual_only",
-                "message": "外部自行维护的服务仅提示版本变化，不支持平台直接替换远端进程。",
-            },
-        )
-    if ev.requires_reauth:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_update_ssh_reauth_required",
-                "message": "缺少远端 SSH 授权，请重新认证后再执行更新。",
-            },
-        )
-    if not ev.compatible and not data.allow_incompatible:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_update_incompatible",
-                "message": ev.incompatibility_reason
-                or "候选版本存在不兼容变更，需显式确认后方可升级。",
-            },
-        )
-    if ev.requires_reconfirmation and not data.confirm_permission_expansion:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_update_permission_reconfirm_required",
-                "message": "候选版本扩大了权限或来源范围，请确认后再升级："
-                + "；".join(ev.reconfirmation_reasons),
-            },
-        )
-
-    store = get_plugin_deploy_store()
-    owner_node = store.node_for_installation(str(installation_id))
-    if owner_node is None:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error_code": "plugin_deployer_owner_offline",
-                "message": "纳管该实例的部署节点当前未在线，无法提交更新任务。",
-            },
-        )
-    topology = InferenceTopologyData(db)
-    inst_resp = await topology.get_plugin_installation(installation_id)
-    if inst_resp is None:
-        raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
-
-    candidate_image = data.candidate_image or (
-        ev.tracked_image_ref
-        if ev.tracked_image_ref and "@sha256:" in ev.tracked_image_ref
-        else None
-    )
-    if (
-        not candidate_image
-        and ev.upstream_digest
-        and inst_resp.installation.manifest.artifact
-        and "@sha256:" in inst_resp.installation.manifest.artifact
-    ):
-        repo_part = inst_resp.installation.manifest.artifact.split("@sha256:", 1)[0]
-        candidate_image = f"{repo_part}@{ev.upstream_digest}"
-
-    submission = PluginDeployJobSubmission(
-        action="update_inference_plugin",
-        expected_deployment=owner_node["deployment"],
-        expected_runner_id=owner_node["runner_id"],
-        update_inference=UpdateInferencePluginPayload(
-            installation_id=installation_id,
-            expected_revision=inst_resp.installation.revision,
-            candidate_image=candidate_image,
-            candidate_version=ev.upstream_available_version,
-            cutover_strategy=data.cutover_strategy,
-            confirm_permission_expansion=data.confirm_permission_expansion,
-            allow_incompatible=data.allow_incompatible,
-            defer_when_busy=data.defer_when_busy,
-        ),
-    )
-    return await submit_plugin_deploy_job(submission, request, db=db, admin=admin)
 
 
 @router.post("/ssh/fingerprint", response_model=SshFingerprintProbeOut)

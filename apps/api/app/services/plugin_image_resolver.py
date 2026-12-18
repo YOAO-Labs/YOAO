@@ -258,6 +258,21 @@ def extract_plugin_metadata_from_labels(
                 if isinstance(model_label, str) and model_label.strip():
                     models.append(model_label.strip())
 
+    raw_caps = (
+        manifest.get("capabilities")
+        if isinstance(manifest.get("capabilities"), list)
+        else (
+            extension.get("capabilities")
+            if isinstance(extension.get("capabilities"), list)
+            else []
+        )
+    )
+    permissions = [
+        str(item).strip()
+        for item in raw_caps[:32]
+        if isinstance(item, str) and item.strip()
+    ]
+
     asset_sha = (
         extension.get("asset_manifest_sha256")
         or assets.get("manifest_sha256")
@@ -279,6 +294,7 @@ def extract_plugin_metadata_from_labels(
         "memory_mb": memory_mb,
         "gpu_memory_mb": gpu_memory_mb,
         "models": models,
+        "permissions": permissions,
         "has_prepare_assets": bool(labels.get("io.yoao.plugin.prepare-assets-command")),
         "has_qualification": bool(labels.get("io.yoao.plugin.qualification-command")),
         "asset_manifest_sha256": str(asset_sha).strip()

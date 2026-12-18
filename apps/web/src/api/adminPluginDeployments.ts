@@ -241,15 +241,39 @@ export type PluginUpdatePolicy =
   | "pinned"
   | "external_manual";
 
-export interface UpdateInferencePluginPayload {
-  installation_id: string;
-  expected_revision: number;
-  candidate_image?: string | null;
-  candidate_version?: string | null;
-  cutover_strategy?: "blue_green" | "drain_and_replace";
-  confirm_permission_expansion?: boolean;
-  allow_incompatible?: boolean;
-  defer_when_busy?: boolean;
+export type PluginUpdateCutoverStrategy = "blue_green" | "drain_and_replace";
+
+export interface PluginUpdateActiveJobOut {
+  id: string;
+  status: PluginDeployJobOut["status"];
+  phase: string;
+  trigger: "manual" | "scheduled";
+  created_at: string;
+}
+
+export type PluginUpdateResultStatus =
+  | "succeeded"
+  | "no_change"
+  | "deferred_busy"
+  | "rolled_back"
+  | "rollback_failed_halted"
+  | "failed";
+
+export interface PluginUpdateLastResultOut {
+  job_id: string;
+  status: PluginUpdateResultStatus;
+  message: string;
+  at: string;
+  trigger: "manual" | "scheduled";
+  previous_installation_id: string;
+  candidate_installation_id: string | null;
+}
+
+export interface PluginUpdateSshReauthIn {
+  auth_method: "password" | "private_key";
+  ssh_password?: string;
+  ssh_private_key?: string;
+  ssh_passphrase?: string;
 }
 
 export interface PluginInstallationUpdateStatusOut {
@@ -283,6 +307,14 @@ export interface PluginInstallationUpdateStatusOut {
   last_checked_at?: string | null;
   last_successful_check_at?: string | null;
   last_check_error?: string | null;
+  is_ssh_managed: boolean;
+  recommended_strategy: PluginUpdateCutoverStrategy;
+  interruption_expected: boolean;
+  candidate_artifact: string | null;
+  blocked_reasons: string[];
+  traffic_halted: boolean;
+  active_job: PluginUpdateActiveJobOut | null;
+  last_result: PluginUpdateLastResultOut | null;
 }
 
 export interface PluginUpdatesStatusListOut {
@@ -302,10 +334,14 @@ export interface PluginUpdatePolicyIn {
 
 export interface PluginUpdateApplyIn {
   candidate_image?: string | null;
-  cutover_strategy?: "blue_green" | "drain_and_replace";
+  candidate_package_path?: string | null;
+  cutover_strategy?: PluginUpdateCutoverStrategy | null;
+  confirm_interruption?: boolean;
   confirm_permission_expansion?: boolean;
   allow_incompatible?: boolean;
+  confirm_strict_approval?: boolean;
   defer_when_busy?: boolean;
+  ssh_reauth?: PluginUpdateSshReauthIn | null;
 }
 
 export interface ManageInferenceContainerPayload {
@@ -359,7 +395,6 @@ export interface PluginDeployJobSubmission {
   deploy_uv?: DeployInferenceUvPayload;
   deploy_ssh?: DeployInferenceSshPayload;
   manage_ssh?: ManageInferenceSshPayload;
-  update_inference?: UpdateInferencePluginPayload;
   manage_inference?: ManageInferenceContainerPayload;
   build_image?: BuildPluginImagePayload;
   deploy_notification_channel?: DeployNotificationChannelContainerPayload;

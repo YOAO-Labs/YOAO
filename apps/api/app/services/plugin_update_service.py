@@ -1,15 +1,14 @@
-"""Upstream update tracking, policy evaluation, and rollback-safe cutover for plugins."""
+"""Upstream update tracking, policy evaluation, and shared production update orchestration."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
 import tempfile
-import threading
 from typing import Any, Literal
 
 PluginUpdatePolicy = Literal[
@@ -29,6 +28,17 @@ ChangeClassification = Literal[
 ]
 
 CutoverStrategy = Literal["blue_green", "drain_and_replace"]
+
+UpdateTrigger = Literal["manual", "scheduled"]
+
+UpdateLastResultStatus = Literal[
+    "succeeded",
+    "no_change",
+    "deferred_busy",
+    "rolled_back",
+    "rollback_failed_halted",
+    "failed",
+]
 
 VALID_UPDATE_POLICIES: frozenset[str] = frozenset(
     {
@@ -104,6 +114,14 @@ class UpdateCandidateEvaluation:
     last_checked_at: str | None
     last_successful_check_at: str | None
     last_check_error: str | None
+    is_ssh_managed: bool = False
+    recommended_strategy: CutoverStrategy = "blue_green"
+    interruption_expected: bool = False
+    candidate_artifact: str | None = None
+    blocked_reasons: tuple[str, ...] = ()
+    traffic_halted: bool = False
+    active_job: dict[str, Any] | None = None
+    last_result: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -132,6 +150,14 @@ class UpdateCandidateEvaluation:
             "last_checked_at": self.last_checked_at,
             "last_successful_check_at": self.last_successful_check_at,
             "last_check_error": self.last_check_error,
+            "is_ssh_managed": self.is_ssh_managed,
+            "recommended_strategy": self.recommended_strategy,
+            "interruption_expected": self.interruption_expected,
+            "candidate_artifact": self.candidate_artifact,
+            "blocked_reasons": list(self.blocked_reasons),
+            "traffic_halted": self.traffic_halted,
+            "active_job": self.active_job,
+            "last_result": self.last_result,
         }
 
 
@@ -165,6 +191,12 @@ def evaluate_installation_update_status(
     last_checked_at: str | None = None,
     last_successful_check_at: str | None = None,
     last_check_error: str | None = None,
+    recommended_strategy: CutoverStrategy = "blue_green",
+    candidate_artifact: str | None = None,
+    traffic_halted: bool = False,
+    active_job: Mapping[str, Any] | None = None,
+    last_result: Mapping[str, Any] | None = None,
+    additional_blocked_reasons: Sequence[str] = (),
 ) -> UpdateCandidateEvaluation:
     installed_digest = _extract_digest(installed_artifact) or installed_lockfile_sha256
     running_digest = _extract_digest(running_artifact) or installed_digest
@@ -248,6 +280,53 @@ def evaluate_installation_update_status(
     requires_approval = (
         security_profile == "strict" or bool(reconfirm_reasons) or not compatible
     )
+
+    resolved_candidate = candidate_artifact
+    if resolved_candidate is None:
+        if upstream_artifact and "@sha256:" in upstream_artifact:
+            resolved_candidate = upstream_artifact
+        elif (
+            upstream_digest
+            and installed_artifact
+            and "@sha256:" in installed_artifact
+            and upstream_digest.startswith("sha256:")
+        ):
+            repo_part = installed_artifact.split("@sha256:", 1)[0]
+            resolved_candidate = f"{repo_part}@{upstream_digest}"
+
+    interruption_expected = recommended_strategy == "drain_and_replace"
+
+    blocked: list[str] = []
+    if not can_platform_update:
+        blocked.append("外部自行维护服务仅提示版本变化，平台不会代为升级")
+    elif effective_policy == "pinned":
+        blocked.append("当前策略为固定版本（pinned），不跟随上游变更")
+    elif effective_policy == "notify_only":
+        blocked.append("当前策略为仅提示（notify_only），需管理员手动执行升级")
+    elif effective_policy == "follow_dev":
+        blocked.append("跟随开发分支（follow_dev）仅跟踪上游引用，不会自动替换运行实例")
+    if traffic_halted:
+        blocked.append(
+            "上次更新回滚复测失败已停流（rollback_failed_halted），需人工核查恢复"
+        )
+    if offline:
+        blocked.append("上游目录或镜像源当前离线，无法校验候选制品")
+    if not compatible and incompatibility_reason:
+        blocked.append(incompatibility_reason)
+    for r in reconfirm_reasons:
+        blocked.append(f"候选版本扩大权限或来源范围，需人工确认（{r}）")
+    if security_profile == "strict":
+        blocked.append("严格安全档（strict）要求每次升级经人工审批确认")
+    if requires_reauth:
+        blocked.append("SSH 远端受管实例不留存一次性凭据，需重新授权后执行升级")
+    if interruption_expected and effective_policy == "auto_compatible_idle":
+        blocked.append(
+            "当前节点无空闲双实例切换资源（单卡或端口不足），替换将产生短暂中断，需人工确认"
+        )
+    for extra in additional_blocked_reasons:
+        if extra and extra not in blocked:
+            blocked.append(extra)
+
     can_auto_execute = bool(
         update_available
         and effective_policy == "auto_compatible_idle"
@@ -256,6 +335,10 @@ def evaluate_installation_update_status(
         and not requires_reauth
         and not requires_approval
         and not offline
+        and not traffic_halted
+        and not interruption_expected
+        and not additional_blocked_reasons
+        and (resolved_candidate is not None or execution_mode == "uv_venv")
     )
 
     return UpdateCandidateEvaluation(
@@ -284,6 +367,14 @@ def evaluate_installation_update_status(
         last_checked_at=last_checked_at,
         last_successful_check_at=last_successful_check_at,
         last_check_error=last_check_error,
+        is_ssh_managed=is_ssh_managed,
+        recommended_strategy=recommended_strategy,
+        interruption_expected=interruption_expected,
+        candidate_artifact=resolved_candidate,
+        blocked_reasons=tuple(blocked),
+        traffic_halted=traffic_halted,
+        active_job=dict(active_job) if isinstance(active_job, Mapping) else None,
+        last_result=dict(last_result) if isinstance(last_result, Mapping) else None,
     )
 
 
@@ -297,36 +388,48 @@ class PluginUpdateStateStore:
             raise ValueError("invalid installation_id")
         return self.directory / f"{safe}.json"
 
+    def _default_state(self, installation_id: str) -> dict[str, Any]:
+        return {
+            "installation_id": installation_id,
+            "policy": "notify_only",
+            "tracked_image_ref": None,
+            "tracked_package_path": None,
+            "last_checked_at": None,
+            "last_successful_check_at": None,
+            "last_check_error": None,
+            "upstream_version": None,
+            "upstream_artifact": None,
+            "upstream_lockfile_sha256": None,
+            "upstream_content_hash": None,
+            "upstream_permissions": [],
+            "upstream_models": [],
+            "upstream_source_tier": None,
+            "traffic_halted": False,
+            "last_result": None,
+            "superseded_by_installation_id": None,
+            "supersedes_installation_id": None,
+        }
+
     def read(self, installation_id: str) -> dict[str, Any]:
         path = self._path(installation_id)
+        base = self._default_state(installation_id)
         if not path.is_file():
-            return {
-                "installation_id": installation_id,
-                "policy": "notify_only",
-                "tracked_image_ref": None,
-                "last_checked_at": None,
-                "last_successful_check_at": None,
-                "last_check_error": None,
-                "upstream_version": None,
-                "upstream_artifact": None,
-                "upstream_content_hash": None,
-                "upstream_permissions": [],
-                "upstream_models": [],
-            }
+            return base
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"installation_id": installation_id, "policy": "notify_only"}
-        return (
-            data
-            if isinstance(data, dict)
-            else {"installation_id": installation_id, "policy": "notify_only"}
-        )
+            return base
+        if not isinstance(data, dict):
+            return base
+        merged = {**base, **data, "installation_id": installation_id}
+        if merged.get("policy") not in VALID_UPDATE_POLICIES:
+            merged["policy"] = "notify_only"
+        return merged
 
     def write(self, installation_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
         self.directory.mkdir(parents=True, exist_ok=True)
         target = self._path(installation_id)
-        payload = dict(data)
+        payload = {**self._default_state(installation_id), **dict(data)}
         payload["installation_id"] = installation_id
         fd, tmp = tempfile.mkstemp(dir=self.directory, prefix=".update-state-")
         try:
@@ -346,6 +449,7 @@ class PluginUpdateStateStore:
         *,
         policy: PluginUpdatePolicy,
         tracked_image_ref: str | None = None,
+        tracked_package_path: str | None = None,
     ) -> dict[str, Any]:
         if policy not in VALID_UPDATE_POLICIES:
             raise PluginUpdateRejectedError(f"不支持的更新策略：{policy!r}")
@@ -354,176 +458,192 @@ class PluginUpdateStateStore:
         if tracked_image_ref is not None:
             cleaned = tracked_image_ref.strip()
             state["tracked_image_ref"] = cleaned or None
+        if tracked_package_path is not None:
+            cleaned_pkg = tracked_package_path.strip()
+            state["tracked_package_path"] = cleaned_pkg or None
         state["updated_at"] = _utc_now_iso()
         return self.write(installation_id, state)
 
+    def record_cutover_outcome(
+        self,
+        installation_id: str,
+        *,
+        job_id: str,
+        status: UpdateLastResultStatus,
+        message: str,
+        trigger: UpdateTrigger = "manual",
+        candidate_installation_id: str | None = None,
+        traffic_halted: bool = False,
+        carry_to_candidate: bool = False,
+        new_installed_content_hash: str | None = None,
+    ) -> dict[str, Any]:
+        now_iso = _utc_now_iso()
+        state = self.read(installation_id)
+        result_record = {
+            "job_id": job_id,
+            "status": status,
+            "message": message,
+            "at": now_iso,
+            "trigger": trigger,
+            "previous_installation_id": installation_id,
+            "candidate_installation_id": candidate_installation_id,
+        }
+        state["last_result"] = result_record
+        state["traffic_halted"] = bool(traffic_halted)
+        state["updated_at"] = now_iso
+        if status == "succeeded" and candidate_installation_id:
+            state["superseded_by_installation_id"] = candidate_installation_id
+        saved = self.write(installation_id, state)
 
-@dataclass(frozen=True)
-class CutoverExecutionResult:
-    status: Literal[
+        if carry_to_candidate and candidate_installation_id and status == "succeeded":
+            cand_state = self.read(candidate_installation_id)
+            cand_state.update(
+                {
+                    "policy": state.get("policy") or "notify_only",
+                    "tracked_image_ref": state.get("tracked_image_ref"),
+                    "tracked_package_path": state.get("tracked_package_path"),
+                    "last_checked_at": state.get("last_checked_at"),
+                    "last_successful_check_at": state.get("last_successful_check_at"),
+                    "last_check_error": None,
+                    "upstream_version": state.get("upstream_version"),
+                    "upstream_artifact": state.get("upstream_artifact"),
+                    "upstream_lockfile_sha256": state.get("upstream_lockfile_sha256"),
+                    "upstream_content_hash": state.get("upstream_content_hash"),
+                    "installed_content_hash": (
+                        new_installed_content_hash
+                        or state.get("upstream_content_hash")
+                        or state.get("installed_content_hash")
+                    ),
+                    "upstream_permissions": list(
+                        state.get("upstream_permissions") or []
+                    ),
+                    "upstream_models": list(state.get("upstream_models") or []),
+                    "upstream_source_tier": state.get("upstream_source_tier"),
+                    "traffic_halted": False,
+                    "last_result": result_record,
+                    "supersedes_installation_id": installation_id,
+                    "updated_at": now_iso,
+                }
+            )
+            self.write(candidate_installation_id, cand_state)
+        return saved
+
+
+def find_installation_update_jobs(
+    store: Any, installation_id: str
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return (active_or_pending_inspection_job, latest_terminal_job) for an installation."""
+    target = str(installation_id).strip()
+    active_job: dict[str, Any] | None = None
+    latest_terminal: dict[str, Any] | None = None
+    for job in store.jobs():
+        if job.get("action") != "update_inference_plugin":
+            continue
+        payload = job.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        job_inst = str(payload.get("installation_id") or "").strip()
+        job_res = job.get("result") if isinstance(job.get("result"), Mapping) else {}
+        cand_inst = str(job_res.get("candidate_installation_id") or "").strip()
+        if target not in {job_inst, cand_inst}:
+            continue
+        status = str(job.get("status") or "")
+        if status in {"queued", "running"} or bool(job.get("requires_inspection")):
+            if target == job_inst:
+                active_job = job
+        else:
+            latest_terminal = job
+            break
+    return active_job, latest_terminal
+
+
+def format_active_update_job_summary(
+    job: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    if job is None:
+        return None
+    payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
+    trigger: UpdateTrigger = (
+        "scheduled" if payload.get("trigger") == "scheduled" else "manual"
+    )
+    status = str(job.get("status") or "queued")
+    if status not in {"queued", "running", "succeeded", "failed", "interrupted"}:
+        status = "running"
+    phase = str(job.get("phase") or status)
+    if job.get("requires_inspection") and status in {"failed", "interrupted"}:
+        phase = "requires_inspection"
+    return {
+        "id": str(job["id"]),
+        "status": status,
+        "phase": phase,
+        "trigger": trigger,
+        "created_at": str(job.get("created_at") or _utc_now_iso()),
+    }
+
+
+def derive_last_result_from_job(
+    job: Mapping[str, Any] | None,
+    saved_last_result: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    if job is None:
+        return (
+            dict(saved_last_result) if isinstance(saved_last_result, Mapping) else None
+        )
+    job_id = str(job.get("id") or "")
+    if (
+        isinstance(saved_last_result, Mapping)
+        and str(saved_last_result.get("job_id") or "") == job_id
+    ):
+        return dict(saved_last_result)
+    payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
+    res = job.get("result") if isinstance(job.get("result"), Mapping) else {}
+    trigger: UpdateTrigger = (
+        "scheduled" if payload.get("trigger") == "scheduled" else "manual"
+    )
+    prev_id = str(
+        res.get("previous_installation_id") or payload.get("installation_id") or ""
+    )
+    cand_id = (
+        str(res["candidate_installation_id"])
+        if res.get("candidate_installation_id")
+        else None
+    )
+    raw_outcome = str(res.get("outcome") or res.get("status") or "")
+    if raw_outcome in {
         "succeeded",
+        "no_change",
         "deferred_busy",
         "rolled_back",
         "rollback_failed_halted",
-    ]
-    strategy: CutoverStrategy
-    previous_installation_id: str
-    candidate_installation_id: str | None
-    active_installation_id: str | None
-    downtime_expected: bool
-    traffic_halted: bool
-    alert_required: bool
-    message: str
-    details: dict[str, Any]
-
-
-class PluginUpdateCoordinator:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._active_updates: set[str] = set()
-
-    def _acquire(self, installation_id: str) -> None:
-        with self._lock:
-            if installation_id in self._active_updates:
-                raise PluginUpdateConflictError(
-                    f"实例 {installation_id} 已有正在进行的更新操作，拒绝并发更新"
-                )
-            self._active_updates.add(installation_id)
-
-    def _release(self, installation_id: str) -> None:
-        with self._lock:
-            self._active_updates.discard(installation_id)
-
-    async def execute_update(
-        self,
-        *,
-        installation_id: str,
-        candidate_installation_id: str,
-        candidate_artifact: str,
-        strategy: CutoverStrategy,
-        in_flight_jobs: int,
-        defer_when_busy: bool,
-        allow_incompatible: bool,
-        confirm_permission_expansion: bool,
-        evaluation: UpdateCandidateEvaluation,
-        drain_old: Callable[[str], Awaitable[None]],
-        launch_candidate: Callable[[str, str], Awaitable[dict[str, Any]]],
-        smoke_test_candidate: Callable[[str], Awaitable[bool]],
-        switch_routing: Callable[[str, str], Awaitable[None]],
-        restore_previous: Callable[[str], Awaitable[None]],
-        verify_previous: Callable[[str], Awaitable[bool]],
-        halt_traffic: Callable[[str], Awaitable[None]],
-        cleanup_candidate: Callable[[str], Awaitable[None]],
-    ) -> CutoverExecutionResult:
-        if not evaluation.can_platform_update:
-            raise PluginUpdateRejectedError(
-                "外部自行维护服务不支持平台自动替换，请手动升级目标进程"
-            )
-        if evaluation.requires_reauth:
-            raise PluginUpdateRejectedError(
-                "缺少远端主机授权，请重新进行 SSH 认证后再更新"
-            )
-        if not evaluation.compatible and not allow_incompatible:
-            raise PluginUpdateRejectedError(
-                evaluation.incompatibility_reason
-                or "候选版本不兼容，需明确确认后方可升级"
-            )
-        if evaluation.requires_reconfirmation and not confirm_permission_expansion:
-            raise PluginUpdateRejectedError(
-                "候选版本扩大了权限或来源范围，请先确认权限变更："
-                + "；".join(evaluation.reconfirmation_reasons)
-            )
-        if in_flight_jobs > 0 and defer_when_busy:
-            return CutoverExecutionResult(
-                status="deferred_busy",
-                strategy=strategy,
-                previous_installation_id=installation_id,
-                candidate_installation_id=None,
-                active_installation_id=installation_id,
-                downtime_expected=strategy == "drain_and_replace",
-                traffic_halted=False,
-                alert_required=False,
-                message=f"当前存在 {in_flight_jobs} 个在途任务，已顺延至空闲窗口执行更新。",
-                details={"in_flight_jobs": in_flight_jobs},
-            )
-
-        self._acquire(installation_id)
-        downtime_expected = strategy == "drain_and_replace"
-        try:
-            if downtime_expected:
-                await drain_old(installation_id)
-
-            try:
-                launch_meta = await launch_candidate(
-                    candidate_installation_id, candidate_artifact
-                )
-                smoke_ok = await smoke_test_candidate(candidate_installation_id)
-                if not smoke_ok:
-                    raise PluginUpdateError("候选版本未通过探活与固定样本试跑")
-                await switch_routing(installation_id, candidate_installation_id)
-            except Exception as exc:
-                await cleanup_candidate(candidate_installation_id)
-                try:
-                    await restore_previous(installation_id)
-                    recovered = await verify_previous(installation_id)
-                except Exception as rollback_exc:
-                    await halt_traffic(installation_id)
-                    return CutoverExecutionResult(
-                        status="rollback_failed_halted",
-                        strategy=strategy,
-                        previous_installation_id=installation_id,
-                        candidate_installation_id=candidate_installation_id,
-                        active_installation_id=None,
-                        downtime_expected=downtime_expected,
-                        traffic_halted=True,
-                        alert_required=True,
-                        message=f"更新失败（{exc}）且回滚恢复异常（{rollback_exc}），已停流告警。",
-                        details={
-                            "update_error": str(exc),
-                            "rollback_error": str(rollback_exc),
-                        },
-                    )
-                if not recovered:
-                    await halt_traffic(installation_id)
-                    return CutoverExecutionResult(
-                        status="rollback_failed_halted",
-                        strategy=strategy,
-                        previous_installation_id=installation_id,
-                        candidate_installation_id=candidate_installation_id,
-                        active_installation_id=None,
-                        downtime_expected=downtime_expected,
-                        traffic_halted=True,
-                        alert_required=True,
-                        message=f"更新失败（{exc}）且旧版本复测未通过，已停止业务流量并告警。",
-                        details={"update_error": str(exc), "rollback_verified": False},
-                    )
-                return CutoverExecutionResult(
-                    status="rolled_back",
-                    strategy=strategy,
-                    previous_installation_id=installation_id,
-                    candidate_installation_id=candidate_installation_id,
-                    active_installation_id=installation_id,
-                    downtime_expected=downtime_expected,
-                    traffic_halted=False,
-                    alert_required=False,
-                    message=f"候选版本校验失败（{exc}），已自动回滚至原版本并通过复测。",
-                    details={"update_error": str(exc), "rollback_verified": True},
-                )
-
-            return CutoverExecutionResult(
-                status="succeeded",
-                strategy=strategy,
-                previous_installation_id=installation_id,
-                candidate_installation_id=candidate_installation_id,
-                active_installation_id=candidate_installation_id,
-                downtime_expected=downtime_expected,
-                traffic_halted=False,
-                alert_required=False,
-                message="候选版本已通过探活与固定样本试跑，并完成流量切换。",
-                details={"launch": launch_meta},
-            )
-        finally:
-            self._release(installation_id)
-
-
-plugin_update_coordinator = PluginUpdateCoordinator()
+    }:
+        mapped_status: UpdateLastResultStatus = raw_outcome  # type: ignore[assignment]
+    elif raw_outcome == "updated":
+        mapped_status = "succeeded"
+    elif job.get("status") == "succeeded":
+        mapped_status = "succeeded"
+    else:
+        err_text = str(job.get("error") or "")
+        if "rollback_failed_halted" in err_text or res.get("traffic_halted") is True:
+            mapped_status = "rollback_failed_halted"
+        elif "自动回滚至原版本" in err_text or res.get("rolled_back") is True:
+            mapped_status = "rolled_back"
+        else:
+            mapped_status = "failed"
+    msg = str(
+        res.get("message")
+        or job.get("error")
+        or (
+            job["events"][-1]["message"]
+            if isinstance(job.get("events"), list) and job["events"]
+            else "更新作业已结束"
+        )
+    )
+    return {
+        "job_id": job_id,
+        "status": mapped_status,
+        "message": msg,
+        "at": str(job.get("updated_at") or job.get("created_at") or _utc_now_iso()),
+        "trigger": trigger,
+        "previous_installation_id": prev_id,
+        "candidate_installation_id": cand_id,
+    }

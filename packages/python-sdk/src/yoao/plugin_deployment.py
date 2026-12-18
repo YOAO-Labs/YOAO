@@ -1401,6 +1401,12 @@ class LocalPluginDeployment:
         self.docker.stop_and_remove(
             container, proof.launch.container_id, receipt["quiescence"]["started_at"]
         )
+        if self.docker.exists(container):
+            receipt["requires_inspection"] = True
+            self.store.save(receipt)
+            raise SDKError(
+                "Owned container still exists after stop_and_remove; inspect host state"
+            )
         return proof
 
     def disable(self) -> PluginInstallationResponse:

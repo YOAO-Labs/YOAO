@@ -434,11 +434,23 @@ def build_request_summary(
             "installation_id",
             "expected_revision",
             "candidate_image",
+            "candidate_package_path",
             "candidate_version",
             "cutover_strategy",
+            "candidate_host_port",
+            "confirm_interruption",
             "confirm_permission_expansion",
             "allow_incompatible",
+            "confirm_strict_approval",
             "defer_when_busy",
+            "trigger",
+            "is_ssh_managed",
+            "ssh_host",
+            "ssh_port",
+            "ssh_username",
+            "expected_host_key_fingerprint",
+            "auth_method",
+            "runtime_mode",
         )
     elif action == "onboard_trainer_container":
         keys = ("execution_mode", "image", "package_path", "source_tier", "auto_enable")
@@ -1580,12 +1592,29 @@ class PluginDeployJobStore:
                 if payload.get("operation") not in _ALLOWED_SSH_MANAGE_OPERATIONS:
                     raise DeployerValidationError("不支持的远程实例管理操作")
         elif action == "update_inference_plugin":
+            if any(
+                payload.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS
+            ):
+                raise DeployerValidationError(
+                    "临时 SSH 密码或私钥禁止写入持久化任务队列"
+                )
             inst_id = str(payload.get("installation_id") or "").strip()
             owned = {str(x) for x in hb.get("owned_installations") or []}
-            if not inst_id or inst_id not in owned:
+            ssh_owned = {
+                str(item.get("installation_id"))
+                for item in (hb.get("ssh_targets") or [])
+                if isinstance(item, Mapping) and item.get("installation_id")
+            }
+            if not inst_id or inst_id not in (owned | ssh_owned):
                 raise DeployerValidationError(
                     f"目标推理实例不由部署节点 {hb['deployment']} 纳管"
                 )
+            if inst_id in ssh_owned or bool(payload.get("is_ssh_managed")):
+                cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
+                if not cred_id:
+                    raise DeployerValidationError(
+                        "SSH 远端实例升级缺少一次性重新授权凭据"
+                    )
             candidate_image = str(payload.get("candidate_image") or "").strip()
             if candidate_image:
                 try:
@@ -1594,9 +1623,34 @@ class PluginDeployJobStore:
                     )
                 except ValueError as exc:
                     raise DeployerValidationError(str(exc)) from None
+            candidate_pkg = str(payload.get("candidate_package_path") or "").strip()
+            if candidate_pkg:
+                if inst_id in ssh_owned or bool(payload.get("is_ssh_managed")):
+                    if _normalize_absolute_posix(candidate_pkg) is None:
+                        raise DeployerValidationError(
+                            "远程 uv 升级插件包路径必须为合法绝对路径且不能包含 .."
+                        )
+                else:
+                    _validate_build_source_path(
+                        candidate_pkg, list(hb.get("allowed_build_roots") or [])
+                    )
             strategy = str(payload.get("cutover_strategy") or "blue_green")
             if strategy not in {"blue_green", "drain_and_replace"}:
                 raise DeployerValidationError("不支持的升级切换策略")
+            cand_port = payload.get("candidate_host_port")
+            if cand_port is not None:
+                if (
+                    isinstance(cand_port, bool)
+                    or not isinstance(cand_port, int)
+                    or not (1 <= cand_port <= 65535)
+                ):
+                    raise DeployerValidationError("候选实例宿主端口必须为合法端口整数")
+                if not (inst_id in ssh_owned or bool(payload.get("is_ssh_managed"))):
+                    allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
+                    if cand_port not in allowed_ports:
+                        raise DeployerValidationError(
+                            f"候选宿主端口 {cand_port} 不在部署节点 {hb['deployment']} 允许的端口白名单内"
+                        )
         elif action in {
             "start_inference_container",
             "stop_inference_container",

@@ -190,6 +190,8 @@ class RemoteCatalogPluginItemOut(BaseModel):
     install_markdown_en: str | None = None
     raw_manifest_json: str | None = None
     artifact: str | None = None
+    lockfile_sha256: str | None = None
+    models: list[str] = Field(default_factory=list)
     files: list[DetectedPluginFileOut] = Field(default_factory=list)
     theme_tokens: dict[str, dict[str, str]] | None = None
     match_plugin_ids: list[str] = Field(default_factory=list)
@@ -684,6 +686,8 @@ async def _sync_single_plugin(
         declared_icon: str | None = None
         raw_manifest_json: str | None = None
         artifact: str | None = None
+        lockfile_sha256: str | None = None
+        catalog_models: list[str] = []
 
         docs_bytes, license_bytes = await _fetch_docs_and_license(
             raw_base=raw_base, rel_files=rel_files, bytes_fetcher=bytes_fetcher
@@ -735,6 +739,19 @@ async def _sync_single_plugin(
             )
             artifact = manifest.artifact
             declared_icon = manifest.icon
+            raw_ext_models = manifest.extension.get("models")
+            if isinstance(raw_ext_models, list):
+                for entry in raw_ext_models[:32]:
+                    if isinstance(entry, str) and entry.strip():
+                        catalog_models.append(entry.strip())
+                    elif isinstance(entry, dict):
+                        mid = (
+                            entry.get("id")
+                            or entry.get("model_id")
+                            or entry.get("name")
+                        )
+                        if isinstance(mid, str) and mid.strip():
+                            catalog_models.append(mid.strip())
 
             match_ids = [manifest.plugin_id]
             if spec.extension_point == "format_adapter":
@@ -846,6 +863,16 @@ async def _sync_single_plugin(
                 )
             )
 
+            for lock_name in ("uv.lock", "requirements.lock"):
+                if lock_name in rel_files:
+                    l_code, lock_bytes = await _safe_fetch_bytes(
+                        bytes_fetcher, f"{raw_base}/{lock_name}", MAX_README_BYTES
+                    )
+                    if l_code == 200 and lock_bytes:
+                        lockfile_sha256 = hashlib.sha256(lock_bytes).hexdigest()
+                        hashed_files[lock_name] = lock_bytes
+                    break
+
         for doc_spec in PLUGIN_DOC_SPECS:
             doc_bytes = docs_bytes.get(doc_spec.filename)
             if doc_bytes is not None:
@@ -902,6 +929,8 @@ async def _sync_single_plugin(
                 install_markdown_en=docs.install_en,
                 raw_manifest_json=raw_manifest_json,
                 artifact=artifact,
+                lockfile_sha256=lockfile_sha256,
+                models=catalog_models,
                 files=files,
                 theme_tokens=theme_tokens,
                 match_plugin_ids=match_plugin_ids,
