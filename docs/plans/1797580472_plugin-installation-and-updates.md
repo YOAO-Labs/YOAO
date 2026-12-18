@@ -1,6 +1,6 @@
 # YOAO 插件安装与更新计划草案
 
-> Status: 实施中（P1、P2a、P2b、P3a、P3b、P4 的本地实现、单测、OpenAPI/SDK 同步与临时 PG16 迁移联验已完成；独立实机与浏览器录屏验收待在隔离环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
+> Status: 实施中（P1、P2a、P2b、P3a、P3b、P4、P5a 的本地实现、单测、OpenAPI/SDK 同步与临时 PG16 联验已完成；独立实机与浏览器录屏验收待在隔离环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
 
 **已有服务只填 `IP:端口` 就能试跑。本机选插件点安装。远端有 SSH 就直接装，没有 SSH 就把命令或离线包带过去。** 上游发布新版本后，管理员能看到变化、更新实例，失败时能恢复原版本。
 
@@ -97,10 +97,10 @@ flowchart LR
 
 ### P5a 选择机器，自动配置训练节点
 
-- [ ] 依赖 P3a、P3b、P4。复用 [训练监督器](../../apps/training-executor/training_executor/worker.py)、`plugin_runner.py`、`yoao-training-executor@.service.in`、`training_runs.py` 和 `training_previews.py`。本机或 SSH 首次安装训练器时配置监督器，手动部署提供一次性节点安装命令。后续训练器复用该节点。
-- [ ] 训练节点须能主动访问平台领取作业。安装时自动发现设备、配置每槽独立状态目录和节点唯一的 CPU 预览，按节点、用途与槽授权。训练和预览的租约签发密钥留在平台。远端推理不因训练需要而被要求安装监督器。不恢复 Docker 桥接容器。
-- [ ] 测试重复安装、撤权、跨槽领取、执行器重启、失联和迟到回执。实机从本机、SSH 和手动安装的节点分别领取已有合格训练器的作业，断开 SSH 后完成训练。核对取消与恢复不丢作业、不重复执行。
-- [ ] 对照服务清单、进程树和租约。重复安装增加同槽监督器、在同一节点增加第二个预览进程或凭心跳超时释放仍在运行的作业即失败。
+- [x] 依赖 P3a、P3b、P4。新增 `apps/api/app/services/training_node_registry.py`、`/admin/training/nodes/{,provision,{id}/revoke}`、`provision_remote_training_node`（SSH SFTP `0600` 写入）与 `TrainingNodeSetupPanel.tsx`（挂载于 `TrainerContainerOnboardModal.tsx`），复用 `training_runs.py`、`training_previews.py` 和 `yoao-training-executor@.service.in`。本机/SSH 首次安装自动配置监督器，手动部署生成一次性节点安装命令；重复配置自动复用节点与槽位，不新增同槽监督器或第二个预览进程。
+- [x] 按节点、用途（`training` / `preview`）与槽位签发受限令牌（仅落盘 SHA-256 哈希），并在 `training_runs.py` 与 `training_previews.py` 强制校验用途与 `resource_id` 防止跨槽领取；每槽独立状态目录且节点唯一 CPU 预览；租约签发密钥留在平台，绝不恢复 Docker 桥接容器，也不要求远端推理安装监督器。
+- [x] 单测与临时 PG16 联验覆盖重复安装幂等、槽位与节点撤权、跨槽/跨用途领取 403、SSH SFTP `0600` 幂等配置、执行器失联与迟到回执围栏保护（`test_ism_training_execution_fence.py`）及前端节点配置交互。
+- [ ] 实机从本机、SSH 和手动安装的节点分别领取已有合格训练器的作业，断开 SSH 后完成训练；核对取消与恢复不丢作业、不重复执行，并对照服务清单、进程树和租约。
 
 ### P5b 选训练器后自动试训，成功才启用
 

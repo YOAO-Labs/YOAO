@@ -73153,6 +73153,278 @@
         "title": "TrainingLeaseForceReleaseResponse",
         "type": "object"
       },
+      "TrainingNodeGpuIn": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "physical_gpu_uuid": {
+            "maxLength": 128,
+            "minLength": 5,
+            "title": "Physical Gpu Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "physical_gpu_uuid"
+        ],
+        "title": "TrainingNodeGpuIn",
+        "type": "object"
+      },
+      "TrainingNodeOut": {
+        "properties": {
+          "api_base_url": {
+            "title": "Api Base Url",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "install_mode": {
+            "enum": [
+              "local",
+              "ssh",
+              "manual"
+            ],
+            "title": "Install Mode",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "preview_slot_id": {
+            "title": "Preview Slot Id",
+            "type": "string"
+          },
+          "revoked": {
+            "default": false,
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/TrainingNodeSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "host",
+          "install_mode",
+          "api_base_url",
+          "preview_slot_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TrainingNodeOut",
+        "type": "object"
+      },
+      "TrainingNodeProvisionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "api_base_url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Api Base Url",
+            "type": "string"
+          },
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/TrainingNodeGpuIn"
+            },
+            "maxItems": 64,
+            "title": "Gpus",
+            "type": "array"
+          },
+          "host": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "install_mode": {
+            "default": "local",
+            "enum": [
+              "local",
+              "ssh",
+              "manual"
+            ],
+            "title": "Install Mode",
+            "type": "string"
+          },
+          "node_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Node Id",
+            "type": "string"
+          },
+          "state_root": {
+            "default": "/var/lib/yoao-training-executor",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "State Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "host",
+          "api_base_url"
+        ],
+        "title": "TrainingNodeProvisionIn",
+        "type": "object"
+      },
+      "TrainingNodeProvisionOut": {
+        "properties": {
+          "contains_lease_signing_key": {
+            "default": false,
+            "title": "Contains Lease Signing Key",
+            "type": "boolean"
+          },
+          "manual_setup_command": {
+            "title": "Manual Setup Command",
+            "type": "string"
+          },
+          "newly_issued_slots": {
+            "title": "Newly Issued Slots",
+            "type": "integer"
+          },
+          "node": {
+            "$ref": "#/components/schemas/TrainingNodeOut"
+          },
+          "reused_existing": {
+            "title": "Reused Existing",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "reused_existing",
+          "newly_issued_slots",
+          "manual_setup_command"
+        ],
+        "title": "TrainingNodeProvisionOut",
+        "type": "object"
+      },
+      "TrainingNodeRevokeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "slot_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Id"
+          }
+        },
+        "title": "TrainingNodeRevokeIn",
+        "type": "object"
+      },
+      "TrainingNodeSlotOut": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "device_kind": {
+            "enum": [
+              "cuda",
+              "cpu"
+            ],
+            "title": "Device Kind",
+            "type": "string"
+          },
+          "physical_gpu_uuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Physical Gpu Uuid"
+          },
+          "purpose": {
+            "enum": [
+              "training",
+              "preview"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "revoked": {
+            "default": false,
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "slot_id": {
+            "title": "Slot Id",
+            "type": "string"
+          },
+          "state_dir": {
+            "title": "State Dir",
+            "type": "string"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot_id",
+          "purpose",
+          "resource_id",
+          "device_kind",
+          "state_dir",
+          "token_id",
+          "created_at"
+        ],
+        "title": "TrainingNodeSlotOut",
+        "type": "object"
+      },
       "TrainingOrigin": {
         "additionalProperties": false,
         "properties": {
@@ -87246,6 +87518,146 @@
           }
         ],
         "summary": "Force Release Training Lease",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes": {
+      "get": {
+        "operationId": "list_training_nodes_api_v1_admin_training_nodes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrainingNodeOut"
+                  },
+                  "title": "Response List Training Nodes Api V1 Admin Training Nodes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Training Nodes",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes/provision": {
+      "post": {
+        "operationId": "provision_training_node_api_v1_admin_training_nodes_provision_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingNodeProvisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingNodeProvisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Provision Training Node",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/nodes/{node_id}/revoke": {
+      "post": {
+        "operationId": "revoke_training_node_api_v1_admin_training_nodes__node_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TrainingNodeRevokeIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingNodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Training Node",
         "tags": [
           "admin-training"
         ]

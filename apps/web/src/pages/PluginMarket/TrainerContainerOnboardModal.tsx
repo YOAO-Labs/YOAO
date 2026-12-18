@@ -23,6 +23,7 @@ import {
 } from "./PluginDeployJobViews";
 import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 import { OCI_DIGEST_RE } from "./pluginRegisterFormHelpers";
+import { TrainingNodeSetupPanel } from "./TrainingNodeSetupPanel";
 
 export interface TrainerContainerOnboardModalProps {
   open: boolean;
@@ -203,6 +204,7 @@ export function TrainerContainerOnboardModal({
           />
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+            <TrainingNodeSetupPanel selectedDeployerNode={selectedNode} />
             {trainerCatalogImages.length > 0 && (
               <div className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-foreground">

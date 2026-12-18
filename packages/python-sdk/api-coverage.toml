@@ -11,6 +11,9 @@ watched_tags = ["*"]
 "POST /api/v1/admin/trainer-plugins/{plugin_id}/retire" = { status = "covered" }
 "POST /api/v1/admin/training/leases/force-release" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/training/preview-leases/force-release" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/training/nodes" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/training/nodes/provision" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/training/nodes/{node_id}/revoke" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/ml-integrations/plugins/direct" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }

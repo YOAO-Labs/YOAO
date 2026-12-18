@@ -7,6 +7,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -79,13 +80,57 @@ router = APIRouter(
 
 
 async def executor_auth(x_training_executor_token: str = Header(default="")):
+    from app.services.training_node_registry import (
+        ScopedExecutorIdentity,
+        TrainingNodeRegistry,
+    )
+
+    if not settings.training_enabled:
+        raise HTTPException(status_code=403, detail="执行器认证失败")
+    scoped = TrainingNodeRegistry().verify_scoped_token(
+        x_training_executor_token, expected_purpose="training"
+    )
+    if scoped is not None:
+        return scoped
     expected = settings.training_executor_token
-    if (
-        not settings.training_enabled
-        or len(expected) < 32
-        or not secrets.compare_digest(expected, x_training_executor_token)
+    if len(expected) < 32 or not secrets.compare_digest(
+        expected, x_training_executor_token
     ):
         raise HTTPException(status_code=403, detail="执行器认证失败")
+    return ScopedExecutorIdentity(
+        node_id=None,
+        slot_id=None,
+        purpose="training",
+        resource_id=None,
+        scoped=False,
+    )
+
+
+async def preview_executor_auth(x_training_executor_token: str = Header(default="")):
+    from app.services.training_node_registry import (
+        ScopedExecutorIdentity,
+        TrainingNodeRegistry,
+    )
+
+    if not settings.training_enabled:
+        raise HTTPException(status_code=403, detail="预览执行器认证失败")
+    scoped = TrainingNodeRegistry().verify_scoped_token(
+        x_training_executor_token, expected_purpose="preview"
+    )
+    if scoped is not None:
+        return scoped
+    expected = settings.training_executor_token
+    if len(expected) < 32 or not secrets.compare_digest(
+        expected, x_training_executor_token
+    ):
+        raise HTTPException(status_code=403, detail="预览执行器认证失败")
+    return ScopedExecutorIdentity(
+        node_id=None,
+        slot_id=None,
+        purpose="preview",
+        resource_id=None,
+        scoped=False,
+    )
 
 
 executor_router = APIRouter(
@@ -561,7 +606,12 @@ async def claim(
     body: ExecutorClaim,
     db: AsyncSession = Depends(get_db),
     training_authority: TrainingAuthorityPort = Depends(get_training_authority),
+    identity=Depends(executor_auth),
 ) -> dict:
+    if not identity.allows_resource(body.resource_id):
+        raise HTTPException(
+            status_code=403, detail="执行器令牌仅限绑定槽位使用，禁止跨槽领取"
+        )
     result = await service.claim(db, body, training_authority=training_authority)
     await db.commit()
     return {"assignment": result}
@@ -625,6 +675,126 @@ admin_router = APIRouter(
     prefix="/admin/training",
     dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN))],
 )
+
+
+class TrainingNodeGpuIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    physical_gpu_uuid: StrictStr = Field(min_length=5, max_length=128)
+    name: StrictStr | None = Field(default=None, max_length=255)
+
+
+class TrainingNodeProvisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: StrictStr = Field(min_length=1, max_length=64)
+    host: StrictStr = Field(min_length=1, max_length=254)
+    install_mode: Literal["local", "ssh", "manual"] = "local"
+    api_base_url: StrictStr = Field(min_length=1, max_length=512)
+    gpus: list[TrainingNodeGpuIn] = Field(default_factory=list, max_length=64)
+    state_root: StrictStr = Field(
+        default="/var/lib/yoao-training-executor", min_length=1, max_length=255
+    )
+
+
+class TrainingNodeSlotOut(BaseModel):
+    slot_id: str
+    purpose: Literal["training", "preview"]
+    resource_id: str
+    device_kind: Literal["cuda", "cpu"]
+    physical_gpu_uuid: str | None = None
+    state_dir: str
+    token_id: str
+    revoked: bool = False
+    created_at: str
+    revoked_at: str | None = None
+
+
+class TrainingNodeOut(BaseModel):
+    node_id: str
+    host: str
+    install_mode: Literal["local", "ssh", "manual"]
+    api_base_url: str
+    preview_slot_id: str
+    revoked: bool = False
+    created_at: str
+    updated_at: str
+    slots: list[TrainingNodeSlotOut] = Field(default_factory=list)
+
+
+class TrainingNodeProvisionOut(BaseModel):
+    node: TrainingNodeOut
+    reused_existing: bool
+    newly_issued_slots: int
+    manual_setup_command: str
+    contains_lease_signing_key: bool = False
+
+
+class TrainingNodeRevokeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slot_id: StrictStr | None = Field(default=None, max_length=64)
+
+
+@admin_router.get("/nodes", response_model=list[TrainingNodeOut])
+async def list_training_nodes() -> list[TrainingNodeOut]:
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    return [
+        TrainingNodeOut.model_validate(item)
+        for item in TrainingNodeRegistry().list_nodes()
+    ]
+
+
+@admin_router.post("/nodes/provision", response_model=TrainingNodeProvisionOut)
+async def provision_training_node(
+    body: TrainingNodeProvisionIn,
+) -> TrainingNodeProvisionOut:
+    from app.services.training_node_registry import (
+        TrainingNodeError,
+        TrainingNodeRegistry,
+    )
+
+    try:
+        res = TrainingNodeRegistry().provision_node(
+            node_id=body.node_id,
+            host=body.host,
+            install_mode=body.install_mode,
+            api_base_url=body.api_base_url,
+            gpus=[g.model_dump(mode="json") for g in body.gpus],
+            state_root=body.state_root,
+        )
+    except TrainingNodeError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "training_node_provision_invalid",
+                "message": str(exc),
+            },
+        ) from None
+    return TrainingNodeProvisionOut.model_validate(res)
+
+
+@admin_router.post("/nodes/{node_id}/revoke", response_model=TrainingNodeOut)
+async def revoke_training_node(
+    node_id: str,
+    body: TrainingNodeRevokeIn | None = None,
+) -> TrainingNodeOut:
+    from app.services.training_node_registry import (
+        TrainingNodeError,
+        TrainingNodeRegistry,
+    )
+
+    try:
+        res = TrainingNodeRegistry().revoke_node(
+            node_id, slot_id=body.slot_id if body else None
+        )
+    except TrainingNodeError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"error_code": "training_node_not_found", "message": str(exc)},
+        ) from None
+    return TrainingNodeOut.model_validate(res)
 
 
 @admin_router.post(

@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 840,
+  "operation_count": 843,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -4852,6 +4852,38 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/admin/training/nodes",
+      "method": "GET",
+      "path": "/api/v1/admin/training/nodes",
+      "operation_id": "list_training_nodes_api_v1_admin_training_nodes_get",
+      "summary": "List Training Nodes",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response List Training Nodes Api V1 Admin Training Nodes Get",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrainingNodeOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/annotations/{annotation_id}/comment-attachments/download",
@@ -37116,6 +37148,120 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/TrainingLeaseForceReleaseRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/training/nodes/provision",
+      "method": "POST",
+      "path": "/api/v1/admin/training/nodes/provision",
+      "operation_id": "provision_training_node_api_v1_admin_training_nodes_provision_post",
+      "summary": "Provision Training Node",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingNodeProvisionOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TrainingNodeProvisionIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/training/nodes/{node_id}/revoke",
+      "method": "POST",
+      "path": "/api/v1/admin/training/nodes/{node_id}/revoke",
+      "operation_id": "revoke_training_node_api_v1_admin_training_nodes__node_id__revoke_post",
+      "summary": "Revoke Training Node",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "title": "Body",
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TrainingNodeRevokeIn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         }

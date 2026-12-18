@@ -639,3 +639,82 @@ def manage_remote_instance(
             _exec_fixed(client, f"rm -rf {state_rel}", timeout=20)
         return {"operation": operation, "ok": True}
     raise SshDeployError(f"远端 uv 实例暂不支持的操作：{operation}")
+
+
+def provision_remote_training_node(
+    client: paramiko.SSHClient,
+    *,
+    node_id: str,
+    api_base_url: str,
+    issued_slots: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if not _SAFE_ID_RE.fullmatch(node_id):
+        raise SshDeployError("无效的训练节点标识")
+    env_dir_rel = f"$HOME/.config/yoao-training-slots/{node_id}"
+    rc, env_out, err = _exec_fixed(
+        client, f"mkdir -p -m 0700 {env_dir_rel} && realpath {env_dir_rel}", timeout=15
+    )
+    if rc != 0 or not env_out.strip():
+        raise SshDeployError(f"创建远端训练节点配置目录失败：{err.strip() or rc}")
+    abs_env_dir = env_out.strip().splitlines()[-1]
+
+    configured_units: list[str] = []
+    skipped_existing: list[str] = []
+    sftp = client.open_sftp()
+    try:
+        for slot in issued_slots:
+            slot_id = str(slot["slot_id"])
+            purpose = str(slot["purpose"])
+            resource_id = str(slot["resource_id"])
+            state_dir = str(slot["state_dir"])
+            token = str(slot["token"])
+            gpu_uuid = slot.get("physical_gpu_uuid")
+            if not _SAFE_ID_RE.fullmatch(slot_id):
+                raise SshDeployError(f"无效的训练槽位标识：{slot_id!r}")
+            unit_name = f"yoao-training-executor@{node_id}-{slot_id}.service"
+            env_path = f"{abs_env_dir}/{slot_id}.env"
+            chk_rc, _, _ = _exec_fixed(
+                client,
+                f"systemctl --user is-active --quiet {shlex.quote(unit_name)}",
+                timeout=10,
+            )
+            if chk_rc == 0:
+                skipped_existing.append(unit_name)
+                continue
+            _exec_fixed(
+                client, f"mkdir -p -m 0700 {shlex.quote(state_dir)}", timeout=15
+            )
+            env_lines = [
+                f"TRAINING_API_BASE_URL={api_base_url}",
+                f"TRAINING_EXECUTOR_NODE_ID={node_id}",
+                f"TRAINING_EXECUTOR_SLOT_ID={slot_id}",
+                f"TRAINING_EXECUTOR_RESOURCE_ID={resource_id}",
+                f"TRAINING_EXECUTOR_ROLE={purpose}",
+                "TRAINING_ENABLE_EMBEDDED_PREVIEW=0",
+                f"TRAINING_STATE_DIR={state_dir}",
+                f"TRAINING_EXECUTOR_TOKEN={token}",
+            ]
+            if gpu_uuid:
+                env_lines.append(f"TRAINING_GPU_UUID={gpu_uuid}")
+            with sftp.open(env_path, "wb") as handle:
+                handle.write(("\n".join(env_lines) + "\n").encode("utf-8"))
+            sftp.chmod(env_path, 0o600)
+            enable_rc, _, enable_err = _exec_fixed(
+                client,
+                f"systemctl --user enable --now {shlex.quote(unit_name)}",
+                timeout=30,
+            )
+            if enable_rc != 0:
+                raise SshDeployError(
+                    f"启动远端训练监督器 {unit_name} 失败：{enable_err.strip() or enable_rc}"
+                )
+            configured_units.append(unit_name)
+    finally:
+        sftp.close()
+
+    return {
+        "node_id": node_id,
+        "configured_units": configured_units,
+        "skipped_existing": skipped_existing,
+        "uses_docker_bridge": False,
+    }

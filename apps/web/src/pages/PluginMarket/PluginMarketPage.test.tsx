@@ -15,6 +15,7 @@ import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
+import { adminTrainingNodesApi } from "@/api/adminTrainingNodes";
 import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
 import { projectsApi } from "@/api/projects";
 import { useAuthStore } from "@/stores/authStore";
@@ -76,6 +77,7 @@ describe("PluginMarketPage", () => {
       warnings: [],
     });
     vi.spyOn(notificationChannelsApi, "listUserChannels").mockResolvedValue([]);
+    vi.spyOn(adminTrainingNodesApi, "listNodes").mockResolvedValue([]);
     vi.spyOn(notificationsApi, "updatePreference").mockResolvedValue({ ok: true });
     vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
       version: "v1",
