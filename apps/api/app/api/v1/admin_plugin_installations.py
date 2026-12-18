@@ -1427,3 +1427,200 @@ async def cancel_prepared(
     await _audit(db, admin, request, "cancelled_prepared", result)
     await db.commit()
     return result
+
+
+class PluginRemovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: UUID
+    expected_revision: int = Field(ge=1)
+
+
+class PluginRemovalOperationResponse(BaseModel):
+    operation_id: str
+    installation_id: str
+    expected_revision: int
+    current_revision: int
+    status: str
+    phase: str
+    execution_mode: str
+    safe_to_stop: bool
+    stop_dispatched_to_runner: str | None = None
+    stop_confirmed: bool
+    retired: bool
+    singleton_pool_cleaned: bool
+    blockers: list[dict[str, Any]]
+    steps: list[dict[str, Any]]
+    updated_at: str
+    created_at: str
+
+
+@router.post(
+    "/installations/{installation_id}/remove",
+    response_model=PluginRemovalOperationResponse,
+)
+async def remove_installation(
+    installation_id: UUID,
+    data: PluginRemovalRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    from dataclasses import asdict
+    from app.services import learning_registry_usage
+    from app.services.plugin_removal_orchestrator import (
+        QuiesceStepResult,
+        RemovalCallbacks,
+        RemovalIntentConflictError,
+        RemovalSnapshot,
+        execute_safe_plugin_removal,
+    )
+
+    topology = InferenceTopologyData(db)
+
+    async def _load_snapshot(inst_id: UUID) -> RemovalSnapshot:
+        inst = await _installation(db, inst_id)
+        usage = await learning_registry_usage.registry_usage(db, inst.registry_id)
+        lifecycle = await topology.get_plugin_installation_evidence(inst_id) or {}
+        launch = lifecycle.get("launch") if isinstance(lifecycle, dict) else None
+        activation = (
+            lifecycle.get("activation") if isinstance(lifecycle, dict) else None
+        )
+        tracker_ok = True
+        if inst.installation.status in ("prepared", "disabled"):
+            try:
+                await topology.check_plugin_tracker_retirement(
+                    inst_id, inst.installation.revision
+                )
+            except ValueError:
+                tracker_ok = False
+        return RemovalSnapshot(
+            installation_id=inst_id,
+            registry_id=inst.registry_id,
+            status=inst.installation.status,
+            revision=inst.installation.revision,
+            execution_mode=inst.installation.execution_mode or "container",
+            active_releases=usage.active_releases,
+            frozen_executions=usage.frozen_executions,
+            tracker_scopes_retired=tracker_ok,
+            terminal_drain_supported=bool(
+                isinstance(activation, dict)
+                and activation.get("terminal_drain_supported")
+            ),
+            launch_identity=launch if isinstance(launch, dict) else None,
+            owning_runner_id=(
+                str(launch.get("runner_id"))
+                if isinstance(launch, dict) and launch.get("runner_id")
+                else None
+            ),
+        )
+
+    async def _cancel_prepared(inst_id: UUID, rev: int) -> int:
+        res = await topology.command_plugin_installation(
+            inst_id, rev, "cancel_prepared"
+        )
+        await _audit(db, admin, request, "cancelled_prepared", res)
+        await db.commit()
+        return res.installation.revision
+
+    async def _disable(inst_id: UUID, rev: int) -> int:
+        res = await topology.command_plugin_installation(inst_id, rev, "disable")
+        await _audit(db, admin, request, "disabled", res)
+        await db.commit()
+        return res.installation.revision
+
+    async def _quiesce(inst_id: UUID, rev: int) -> QuiesceStepResult:
+        try:
+            res = await quiesce(
+                inst_id,
+                PluginInstallationCommand(expected_revision=rev),
+                request,
+                db=db,
+                admin=admin,
+            )
+            return QuiesceStepResult(
+                ok=True,
+                new_revision=res.installation.revision,
+                safe_to_stop=bool(res.safe_to_stop),
+                matched_launch_identity=(
+                    res.launch.model_dump(mode="json")
+                    if res.launch is not None
+                    else None
+                ),
+            )
+        except HTTPException as exc:
+            return QuiesceStepResult(
+                ok=False,
+                new_revision=rev,
+                safe_to_stop=False,
+                uncertain=exc.status_code >= 500,
+                reason=str(exc.detail),
+            )
+
+    async def _retire(inst_id: UUID, rev: int) -> int:
+        res = await topology.command_plugin_installation(inst_id, rev, "retire")
+        await _audit(db, admin, request, "retired", res)
+        await db.commit()
+        return res.installation.revision
+
+    async def _cleanup(registry_id: UUID) -> bool:
+        await _cleanup_singleton_pool_for_retired_plugin(topology, registry_id)
+        await db.commit()
+        return True
+
+    try:
+        record = await execute_safe_plugin_removal(
+            operation_id=data.operation_id,
+            installation_id=installation_id,
+            expected_revision=data.expected_revision,
+            actor_id=admin.id,
+            callbacks=RemovalCallbacks(
+                load_snapshot=_load_snapshot,
+                cancel_prepared=_cancel_prepared,
+                disable=_disable,
+                quiesce=_quiesce,
+                stop_managed_instance=None,
+                retire=_retire,
+                cleanup_singleton_pool=_cleanup,
+            ),
+        )
+    except RemovalIntentConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_removal_operation_conflict",
+                "message": str(exc),
+            },
+        ) from None
+    payload = asdict(record)
+    payload.pop("actor_id", None)
+    payload.pop("intent_sha256", None)
+    payload.pop("stop_calls", None)
+    payload.pop("retire_calls", None)
+    return PluginRemovalOperationResponse(**payload)
+
+
+@router.get(
+    "/installations/{installation_id}/remove/{operation_id}",
+    response_model=PluginRemovalOperationResponse,
+)
+async def get_removal_status(
+    installation_id: UUID,
+    operation_id: UUID,
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    from dataclasses import asdict
+    from app.services.plugin_removal_orchestrator import RemovalOperationStore
+
+    record = RemovalOperationStore().get(operation_id)
+    if record is None or record.installation_id != str(installation_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"error_code": "plugin_removal_operation_not_found"},
+        )
+    payload = asdict(record)
+    payload.pop("actor_id", None)
+    payload.pop("intent_sha256", None)
+    payload.pop("stop_calls", None)
+    payload.pop("retire_calls", None)
+    return PluginRemovalOperationResponse(**payload)

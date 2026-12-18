@@ -168,3 +168,31 @@ class PluginInstallations:
             timeout=300,
         )
         return PluginQuiesceResponse.model_validate(response.json())
+
+    def remove(
+        self,
+        installation_id: str | UUID,
+        *,
+        operation_id: str | UUID,
+        expected_revision: int,
+    ) -> dict[str, object]:
+        response = self._http.request(
+            "POST",
+            f"/admin/ml-integrations/plugins/installations/{installation_id}/remove",
+            json={
+                "operation_id": str(operation_id),
+                "expected_revision": expected_revision,
+            },
+            timeout=300,
+        )
+        return dict(response.json())
+
+    def get_removal_status(
+        self, installation_id: str | UUID, operation_id: str | UUID
+    ) -> dict[str, object]:
+        response = self._http.request(
+            "GET",
+            f"/admin/ml-integrations/plugins/installations/{installation_id}/remove/{operation_id}",
+            timeout=30,
+        )
+        return dict(response.json())

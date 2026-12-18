@@ -48,3 +48,13 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_openapi_contract.py -q`: 15 passed.
   - `pnpm --filter web exec vitest run src/pages/PluginMarket/PluginMarketPage.test.tsx`: 31 passed.
   - `pnpm --filter web typecheck` & `pnpm --filter web lint:css-tokens`: passed.
+
+## G05 — One-shot idempotent evidence-backed plugin removal
+
+- Implementation:
+  - Added durable, idempotent removal orchestrator [plugin_removal_orchestrator.py](../../../../apps/api/app/services/plugin_removal_orchestrator.py) using `operation_id` + intent SHA-256 + `expected_revision` and statuses `accepted | running | blocked | requires_inspection | completed` (zero `force` bypass, 5s threshold strictly for background progress display).
+  - Enforces preflight reference checks (active releases, frozen executions, tracker scope physical retirement, revision match), legal `prepared` cancellation, explicit `disable` handling, drain proof (`requires_inspection` on timeout/offline retaining isolated record & recovery credentials), and `safe_to_stop` + matching launch identity + owning Runner verification for managed instances before `retire` and empty singleton pool cleanup.
+  - Added `POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove` and `GET .../remove/{operation_id}`, plus Python SDK methods (`plugins.py`, `api-coverage.toml`, `_operation_catalog.generated.json`) and Web client bindings.
+- Verification:
+  - `uv run pytest tests/test_plugin_removal_orchestrator.py -v`: 5 passed (including blockers, disable rejection, drain timeout -> resume with 0 duplicate retirements, managed launch-identity mismatch guard, and idempotent replay).
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_openapi_contract.py -q`: 15 passed.

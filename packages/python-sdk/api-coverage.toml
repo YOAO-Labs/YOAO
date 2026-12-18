@@ -21,6 +21,8 @@ watched_tags = ["*"]
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/disable" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/quiesce" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire" = { status = "covered" }
+"POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove" = { status = "covered" }
+"GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove/{operation_id}" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/cancel-prepared" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets" = { status = "covered" }
 "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets" = { status = "covered" }
