@@ -34,6 +34,7 @@ OPTIONAL_STANDALONE_SERVICES: tuple[str, ...] = (
     "media",
     "mask-store",
     "storage-gateway",
+    "plugin-deployer",
 )
 
 _SENSITIVE_PRIVILEGE_KEYS: frozenset[str] = frozenset(
@@ -59,6 +60,8 @@ _SENSITIVE_PRIVILEGE_KEYS: frozenset[str] = frozenset(
         "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
         "GPU_ARBITER_COLLECTOR_DATABASE_URL",
         "GPU_ARBITER_COLLECTOR_DATABASE_URL_FILE",
+        "PLUGIN_DEPLOYER_RUNNER_TOKEN",
+        "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
     }
 )
 
@@ -74,6 +77,8 @@ _SERVICE_ALLOWED_PRIVILEGE_KEYS: dict[str, frozenset[str]] = {
             "INFERENCE_PLUGIN_ENCRYPTION_KEY",
             "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
             "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN",
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
         }
     ),
     "celery-beat": frozenset(),
@@ -154,6 +159,12 @@ _SERVICE_ALLOWED_PRIVILEGE_KEYS: dict[str, frozenset[str]] = {
     "media-probe": frozenset(),
     "media": frozenset(),
     "mask-store": frozenset(),
+    "plugin-deployer": frozenset(
+        {
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN",
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
+        }
+    ),
 }
 
 _REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -373,6 +384,24 @@ def build_host_service_plan(
         ),
     }
     for svc in standalone_services:
+        if svc == "plugin-deployer":
+            plan.append(
+                HostServiceCommand(
+                    name="plugin-deployer",
+                    argv=(
+                        py,
+                        str(
+                            repo_root / "scripts" / "ops" / "plugin-deployer-runner.py"
+                        ),
+                        "--transport",
+                        "http",
+                        "--api-url",
+                        f"http://{api_host}:{api_port}",
+                    ),
+                    cwd=str(repo_root),
+                )
+            )
+            continue
         module_name, cwd, port = standalone_modules[svc]
         plan.append(
             HostServiceCommand(

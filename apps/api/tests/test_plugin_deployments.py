@@ -1896,3 +1896,402 @@ def test_runner_deploy_and_manage_notification_channel_container(tmp_path, monke
     assert retire_res["status"] == "retired"
     assert not secrets_dir.exists()
     assert list(runner.discover_owned_notification_channels().keys()) == []
+
+
+@pytest.mark.asyncio
+async def test_scoped_deployer_token_grants_runner_routes_and_rejects_general_routes(
+    tmp_path, monkeypatch
+):
+    from fastapi import FastAPI
+    import httpx
+    from app.api.v1.admin_plugin_deployments import router as deploy_router
+    from app.api.v1.system_settings import router as settings_router
+    from app.config import settings
+    from app.deps import get_db
+
+    queue_dir = tmp_path / "queue"
+    monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(queue_dir))
+    monkeypatch.setattr(
+        settings, "plugin_deployer_runner_token", "scoped-deployer-secret-token"
+    )
+
+    app = FastAPI()
+    app.include_router(deploy_router, prefix="/api/v1")
+    app.include_router(settings_router, prefix="/api/v1/settings")
+
+    async def fake_db():
+        yield SimpleNamespace()
+
+    app.dependency_overrides[get_db] = fake_db
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        hb_resp = await client.post(
+            "/api/v1/admin/plugin-deployments/runners/heartbeat",
+            headers={"Authorization": "Bearer scoped-deployer-secret-token"},
+            json={
+                "deployment": "local",
+                "runner_id": "runner-scoped-1",
+                "endpoint_host": "127.0.0.1",
+                "allowed_image_hosts": ["ghcr.io"],
+                "docker_network": "yoao-plugins",
+                "allowed_ports": [18100, 18101],
+            },
+        )
+        assert hb_resp.status_code == 200
+        assert hb_resp.json()["deployment"] == "local"
+
+        claim_resp = await client.post(
+            "/api/v1/admin/plugin-deployments/runners/claim",
+            headers={"Authorization": "Bearer scoped-deployer-secret-token"},
+            json={"deployment": "local", "runner_id": "runner-scoped-1"},
+        )
+        assert claim_resp.status_code == 200
+        assert claim_resp.json()["job"] is None
+
+        status_resp = await client.get(
+            "/api/v1/admin/plugin-deployments/status",
+            headers={"Authorization": "Bearer scoped-deployer-secret-token"},
+        )
+        assert status_resp.status_code == 401
+
+        settings_resp = await client.get(
+            "/api/v1/settings/plugins",
+            headers={"Authorization": "Bearer scoped-deployer-secret-token"},
+        )
+        assert settings_resp.status_code == 401
+
+
+def test_p2a_cuda_without_gpu_refused_port_conflict_and_failure_cleanup(
+    tmp_path, monkeypatch
+):
+    import yoao.plugin_deployment as pd
+
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "queue")
+    state_root = tmp_path / "state"
+    state_root.mkdir(mode=0o700)
+
+    sibling_dir = state_root / "inst-existing"
+    sibling_dir.mkdir(mode=0o700)
+    (sibling_dir / "receipt.json").write_text(
+        json.dumps({"installation_id": str(uuid4())}), encoding="utf-8"
+    )
+    shared_weights = tmp_path / "shared-weights.onnx"
+    shared_weights.write_bytes(b"weights-data")
+
+    image = f"ghcr.io/yoao-labs/rapidocr-cuda@sha256:{'a' * 64}"
+    cuda_manifest = {
+        "plugin_id": "rapidocr",
+        "version": "1.0.0",
+        "artifact": image,
+        "entrypoint": ["python", "-m", "server", "--port", "8000"],
+        "resource": {"device": "cuda", "memory_mb": 2048, "gpu_memory_mb": 2048},
+        "models": [],
+        "pools": ["ocr"],
+        "allowed_asset_sources": [],
+        "asset_manifest_sha256": "b" * 64,
+    }
+    cpu_manifest = {
+        **cuda_manifest,
+        "resource": {"device": "cpu", "memory_mb": 1024, "gpu_memory_mb": None},
+    }
+
+    fake_runtime = SimpleNamespace(
+        inspect_image=lambda _img: SimpleNamespace(image_id=f"sha256:{'c' * 64}")
+    )
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="local",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100, 18101],
+        endpoint_host="127.0.0.1",
+        available_gpus=[],
+        runtime=fake_runtime,
+    )
+    monkeypatch.setattr(runner, "_current_occupied_ports", lambda: [18101])
+    monkeypatch.setattr(
+        pd,
+        "inspect_image",
+        lambda _img, runtime=None: {
+            "image_id": f"sha256:{'c' * 64}",
+            "manifest": cuda_manifest,
+            "prepare_assets_command": ["python", "/app/prepare_assets.py"],
+            "qualification_command": None,
+        },
+    )
+
+    class _NoopReporter:
+        def event(self, *_args, **_kwargs):
+            return None
+
+        def log(self, *_args, **_kwargs):
+            return None
+
+        def flush(self):
+            return None
+
+    reporter = _NoopReporter()
+
+    with pytest.raises(runner_mod.DeployerRunnerError, match="CUDA GPU") as cuda_exc:
+        runner._deploy_inference_container(
+            {
+                "id": str(uuid4()),
+                "action": "deploy_inference_container",
+                "payload": {
+                    "name": "ocr-gpu",
+                    "image": image,
+                    "host_port": 18100,
+                    "cpus": 2,
+                    "source_tier": "official",
+                },
+            },
+            reporter,
+        )
+    assert cuda_exc.value.rolled_back is True
+
+    with pytest.raises(runner_mod.DeployerRunnerError, match="已被.*占用") as port_exc:
+        runner._deploy_inference_container(
+            {
+                "id": str(uuid4()),
+                "action": "deploy_inference_container",
+                "payload": {
+                    "name": "ocr-busy",
+                    "image": image,
+                    "host_port": 18101,
+                    "cpus": 2,
+                    "source_tier": "official",
+                },
+            },
+            reporter,
+        )
+    assert port_exc.value.rolled_back is True
+
+    prepared_id = uuid4()
+    cancelled_ids: list[str] = []
+
+    class _FailingDeployment:
+        def prepare(self, _cfg):
+            return SimpleNamespace(
+                installation=SimpleNamespace(
+                    installation_id=prepared_id, status="prepared", revision=1
+                )
+            )
+
+        def prepare_assets(self):
+            raise RuntimeError("download interrupted")
+
+    monkeypatch.setattr(
+        pd,
+        "inspect_image",
+        lambda _img, runtime=None: {
+            "image_id": f"sha256:{'c' * 64}",
+            "manifest": cpu_manifest,
+            "prepare_assets_command": ["python", "/app/prepare_assets.py"],
+            "qualification_command": None,
+        },
+    )
+    monkeypatch.setattr(
+        pd,
+        "resolve_local_plugin_config",
+        lambda _spec, runtime=None: SimpleNamespace(
+            config=SimpleNamespace(
+                manifest=SimpleNamespace(
+                    plugin_id="rapidocr",
+                    version="1.0.0",
+                    resource=SimpleNamespace(device="cpu"),
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(runner, "_make_deployment", lambda _d: _FailingDeployment())
+    monkeypatch.setattr(
+        runner,
+        "_cancel_prepared_installation",
+        lambda inst_id, _rep: (cancelled_ids.append(inst_id), True)[1],
+    )
+
+    with pytest.raises(
+        runner_mod.DeployerRunnerError, match="download interrupted"
+    ) as fail_exc:
+        runner._deploy_inference_container(
+            {
+                "id": str(uuid4()),
+                "action": "deploy_inference_container",
+                "payload": {
+                    "name": "ocr-cpu",
+                    "image": image,
+                    "host_port": 18100,
+                    "cpus": 2,
+                    "prepare_assets": True,
+                    "source_tier": "official",
+                },
+            },
+            reporter,
+        )
+    assert fail_exc.value.rolled_back is True
+    assert cancelled_ids == [str(prepared_id)]
+    assert [p.name for p in state_root.iterdir()] == ["inst-existing"]
+    assert shared_weights.is_file()
+
+
+def test_p2a_lan_official_auto_approves_assets_and_rejects_tampered_weights(
+    tmp_path,
+):
+    import hashlib
+
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "queue")
+    state_root = tmp_path / "state"
+    state_dir = state_root / "inst-1"
+    data_dir = state_dir / "data"
+    model_file = data_dir / "models" / "v5" / "det.onnx"
+    model_file.parent.mkdir(parents=True)
+    model_bytes = b"verified-onnx-weights"
+    model_file.write_bytes(model_bytes)
+    file_sha = hashlib.sha256(model_bytes).hexdigest()
+
+    assets_bytes = (
+        json.dumps(
+            {"files": [{"path": "v5/det.onnx", "sha256": file_sha}]},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        + "\n"
+    ).encode("utf-8")
+    (data_dir / "assets.json").write_bytes(assets_bytes)
+    manifest_sha = hashlib.sha256(assets_bytes).hexdigest()
+
+    approved_calls: list[tuple] = []
+
+    class _FakeDeployment:
+        def approve_assets(self, descriptor, approved, expected_revision):
+            approved_calls.append((descriptor, approved, expected_revision))
+
+    class _NoopReporter:
+        def log(self, *_args, **_kwargs):
+            return None
+
+    inst = SimpleNamespace(
+        installation_id=uuid4(),
+        status="active",
+        revision=2,
+        manifest=SimpleNamespace(
+            plugin_id="rapidocr",
+            version="1.0.0",
+            artifact=f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}",
+            asset_manifest_sha256=manifest_sha,
+            models=[SimpleNamespace(id="rapidocr-v5")],
+        ),
+    )
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="local",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100],
+        endpoint_host="127.0.0.1",
+        available_gpus=[],
+    )
+
+    ok = runner._auto_approve_official_assets(
+        _FakeDeployment(), state_dir, inst, _NoopReporter()
+    )
+    assert ok is True
+    assert len(approved_calls) == 1
+    descriptor, approved, expected_rev = approved_calls[0]
+    assert descriptor.asset_manifest_sha256 == manifest_sha
+    assert len(approved) == 1 and approved[0].model_id == "rapidocr-v5"
+    assert expected_rev == 0
+
+    model_file.write_bytes(b"tampered-bytes")
+    with pytest.raises(runner_mod.DeployerRunnerError, match="摘要不匹配"):
+        runner._auto_approve_official_assets(
+            _FakeDeployment(), state_dir, inst, _NoopReporter()
+        )
+
+
+def test_p2a_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspection(
+    tmp_path, monkeypatch
+):
+    import subprocess
+
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "queue")
+    state_root = tmp_path / "state"
+    inst_id = str(uuid4())
+    inst_dir = state_root / "inst-abc"
+    inst_dir.mkdir(parents=True, mode=0o700)
+    (inst_dir / "receipt.json").write_text(
+        json.dumps({"installation_id": inst_id, "token": "super-secret-plugin-token"}),
+        encoding="utf-8",
+    )
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="local",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100],
+        endpoint_host="127.0.0.1",
+        available_gpus=[],
+        api_token="runner-api-secret-token",
+    )
+    runner.write_heartbeat()
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=0,
+            stdout="started ok\nAuthorization: Bearer super-secret-plugin-token\nkey=runner-api-secret-token\n",
+            stderr="",
+        ),
+    )
+
+    log_job = store.reserve(
+        action="logs_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 1, "tail": 50},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(log_job["id"])
+    done_logs = runner.poll_once()
+    assert done_logs is not None
+    assert done_logs["status"] == "succeeded"
+    joined = "\n".join(done_logs["result"]["lines"])
+    assert "super-secret-plugin-token" not in joined
+    assert "runner-api-secret-token" not in joined
+    assert "[REDACTED]" in joined
+
+    class _StuckUninstallDeployment:
+        def uninstall(self):
+            raise RuntimeError("Owned container still exists after stop_and_remove")
+
+    monkeypatch.setattr(
+        runner, "_make_deployment", lambda _d: _StuckUninstallDeployment()
+    )
+    retire_job = store.reserve(
+        action="retire_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 1},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(retire_job["id"])
+    failed_retire = runner.poll_once()
+    assert failed_retire is not None
+    assert failed_retire["status"] == "failed"
+    assert failed_retire["requires_inspection"] is True
+    assert store.status()["requires_inspection"] is True

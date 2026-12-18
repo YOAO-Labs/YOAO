@@ -562,6 +562,35 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertTrue(val.is_absolute(), f"{key} was relative: {val}")
             self.assertTrue(val.is_file(), f"{key} missing at {val}")
 
+    def test_plugin_deployer_runner_token_created_and_isolated_to_api_and_deployer(
+        self,
+    ) -> None:
+        from yoao_host import build_host_service_plan, build_service_env
+
+        res = initialize_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            mode="bare-metal",
+            capabilities=("core",),
+        )
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertIn("plugin_deployer_runner_token", res["created"])
+        env_map = parse_env_file(self.env_file)
+        token_file = Path(env_map["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
+        self.assertTrue(token_file.is_file())
+        self.assertEqual(stat.S_IMODE(token_file.stat().st_mode), 0o600)
+
+        api_env = build_service_env("api", env_map)
+        deployer_env = build_service_env("plugin-deployer", env_map)
+        worker_env = build_service_env("celery-worker", env_map)
+        self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", api_env)
+        self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", deployer_env)
+        self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", worker_env)
+
+        plan = build_host_service_plan(standalone_services=("plugin-deployer",))
+        deployer_cmd = next(item for item in plan if item.name == "plugin-deployer")
+        self.assertIn("plugin-deployer-runner.py", " ".join(deployer_cmd.argv))
+
 
 if __name__ == "__main__":
     unittest.main()

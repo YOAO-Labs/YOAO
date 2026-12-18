@@ -1983,6 +1983,7 @@ export function PluginMarketPage({
       | "start_inference_container"
       | "stop_inference_container"
       | "retire_inference_container"
+      | "logs_inference_container"
       | "start_notification_channel_container"
       | "stop_notification_channel_container"
       | "retire_notification_channel_container",
@@ -2006,12 +2007,14 @@ export function PluginMarketPage({
         : action === "stop_inference_container"
           ? "停止推理容器"
           : action === "retire_inference_container"
-            ? "退役推理容器"
-            : action === "start_notification_channel_container"
-              ? "启动通知渠道容器"
-              : action === "stop_notification_channel_container"
-                ? "停止通知渠道容器"
-                : "退役通知渠道容器";
+            ? "卸载推理容器"
+            : action === "logs_inference_container"
+              ? "查看容器日志"
+              : action === "start_notification_channel_container"
+                ? "启动通知渠道容器"
+                : action === "stop_notification_channel_container"
+                  ? "停止通知渠道容器"
+                  : "退役通知渠道容器";
     try {
       const created = await adminPluginDeploymentsApi.submitJob({
         action,
@@ -2028,6 +2031,7 @@ export function PluginMarketPage({
               manage_inference: {
                 installation_id: entry.primaryId,
                 expected_revision: entry.revision,
+                ...(action === "logs_inference_container" ? { tail: 120 } : {}),
               },
             }),
       });
@@ -2137,7 +2141,8 @@ export function PluginMarketPage({
       action === "deploy_inference_container" ||
       action === "start_inference_container" ||
       action === "stop_inference_container" ||
-      action === "retire_inference_container";
+      action === "retire_inference_container" ||
+      action === "logs_inference_container";
     const isNotifAction = (action: PluginDeployJobOut["action"]) =>
       action === "deploy_notification_channel_container" ||
       action === "start_notification_channel_container" ||
@@ -3725,6 +3730,7 @@ function GovernanceTableRow({
       | "start_inference_container"
       | "stop_inference_container"
       | "retire_inference_container"
+      | "logs_inference_container"
       | "start_notification_channel_container"
       | "stop_notification_channel_container"
       | "retire_notification_channel_container",
@@ -3906,6 +3912,11 @@ function GovernanceTableRow({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={onOpenDetail}>查看清单与只读探活</DropdownMenuItem>
+                {isInferenceContainer && runnerOwnsContainer && (
+                  <DropdownMenuItem onClick={() => onContainerAction("logs_inference_container")}>
+                    查看容器日志
+                  </DropdownMenuItem>
+                )}
                 {entry.extensionPoint === "inference" &&
                   entry.runtimeKind === "direct" &&
                   entry.rawStatus === "disabled" && (
@@ -3919,12 +3930,12 @@ function GovernanceTableRow({
                   >
                     取消预留占位
                   </DropdownMenuItem>
-                ) : !isActive && isInferenceContainer && runnerOwnsContainer ? (
+                ) : isInferenceContainer && runnerOwnsContainer ? (
                   <DropdownMenuItem
                     className="text-status-danger"
                     onClick={() => onContainerAction("retire_inference_container")}
                   >
-                    退役并清理容器
+                    卸载并清理容器
                   </DropdownMenuItem>
                 ) : !isActive &&
                   entry.extensionPoint === "notification_channel" &&

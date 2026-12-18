@@ -1,4 +1,4 @@
-import { Hammer, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Hammer, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import {
@@ -39,6 +39,31 @@ interface InferenceDeployDraft {
 
 function draftStorageKey(catalogId?: string): string {
   return `yoao:plugin-deploy-draft:v1:${catalogId || "default"}`;
+}
+
+function activeJobStorageKey(catalogId?: string): string {
+  return `yoao:plugin-deploy-active-job:v1:${catalogId || "default"}`;
+}
+
+function readActiveJobId(catalogId?: string): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(activeJobStorageKey(catalogId));
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveJobId(catalogId: string | undefined, jobId: string | null): void {
+  try {
+    if (jobId) {
+      window.sessionStorage.setItem(activeJobStorageKey(catalogId), jobId);
+    } else {
+      window.sessionStorage.removeItem(activeJobStorageKey(catalogId));
+    }
+  } catch {
+    return;
+  }
 }
 
 function readDeployDraft(catalogId?: string): InferenceDeployDraft | null {
@@ -126,6 +151,7 @@ export function InferenceContainerDeployModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
 
@@ -133,13 +159,13 @@ export function InferenceContainerDeployModal({
     if (!open) return;
     setErrorMsg(null);
     setSubmitting(false);
-    setActiveJobId(null);
     setResolvedMeta(null);
     setRewriteNotice(null);
 
-    const savedDraft = prefill?.isRetry ? null : readDeployDraft(prefill?.catalogId);
-
     if (prefill?.isRetry) {
+      setActiveJobId(null);
+      saveActiveJobId(prefill.catalogId, null);
+      setShowAdvanced(true);
       setName(prefill.name ?? "");
       setImage(prefill.image ?? "");
       setSourceTier(prefill.sourceTier ?? "third_party");
@@ -153,8 +179,13 @@ export function InferenceContainerDeployModal({
       return;
     }
 
-    setName(savedDraft?.name || prefill?.name || "");
-    setImage(prefill?.image || savedDraft?.image || "");
+    const resumedJobId = readActiveJobId(prefill?.catalogId);
+    setActiveJobId(resumedJobId);
+    const savedDraft = readDeployDraft(prefill?.catalogId);
+
+    const initialImage = prefill?.image || savedDraft?.image || "";
+    setName(savedDraft?.name || prefill?.name || prefill?.catalogId || "");
+    setImage(initialImage);
     setSourceTier(savedDraft?.sourceTier ?? prefill?.sourceTier ?? "third_party");
     setCpus(savedDraft?.cpus || "2");
     setHostPort(savedDraft?.hostPort || "");
@@ -162,6 +193,7 @@ export function InferenceContainerDeployModal({
     setGpuChoice(initialGpu);
     setPrepareAssets(savedDraft?.prepareAssets ?? true);
     setRunQualify(savedDraft?.runQualify ?? initialGpu !== "cpu");
+    setShowAdvanced(!initialImage);
     if (prefill?.deployment) {
       setSelectedDeployment(prefill.deployment);
     } else if (savedDraft?.deployment) {
@@ -194,6 +226,66 @@ export function InferenceContainerDeployModal({
     return selectedNode.allowed_ports.filter((port) => !occupiedPortSet.has(port));
   }, [selectedNode, occupiedPortSet]);
 
+  const catalogImageOptions = useMemo(() => {
+    const raw = selectedNode?.catalog_images ?? [];
+    const inferenceImages = raw.filter(
+      (item) => !(item.plugin_id ?? "").includes("trainer") && !item.repository.includes("trainer"),
+    );
+    const targetKey = (prefill?.catalogId ?? "").trim().toLowerCase();
+    return [...inferenceImages].sort((a, b) => {
+      const aMatch =
+        targetKey &&
+        ((a.plugin_id ?? "").toLowerCase().includes(targetKey) ||
+          a.repository.toLowerCase().includes(targetKey))
+          ? 0
+          : 1;
+      const bMatch =
+        targetKey &&
+        ((b.plugin_id ?? "").toLowerCase().includes(targetKey) ||
+          b.repository.toLowerCase().includes(targetKey))
+          ? 0
+          : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      return (a.repo_tag ?? a.image).localeCompare(b.repo_tag ?? b.image);
+    });
+  }, [selectedNode, prefill?.catalogId]);
+
+  const matchedCatalogImage = useMemo(
+    () => catalogImageOptions.find((item) => item.image === image.trim()) ?? null,
+    [catalogImageOptions, image],
+  );
+
+  const requiredDevice = useMemo(() => {
+    const raw = resolvedMeta?.device ?? matchedCatalogImage?.device ?? null;
+    if (raw) return raw.toLowerCase();
+    const loweredImage = image.trim().toLowerCase();
+    if (loweredImage.includes("cuda") || loweredImage.includes("-gpu")) return "cuda";
+    return null;
+  }, [resolvedMeta?.device, matchedCatalogImage?.device, image]);
+
+  const cudaGpuMissingReason = useMemo(() => {
+    if (requiredDevice !== "cuda" || !selectedNode) return null;
+    if (selectedNode.available_gpus.length === 0) {
+      return `节点 ${selectedNode.deployment} 未检测到可用 NVIDIA GPU，该 CUDA 镜像不会静默改为 CPU。请切换到配备 GPU 的节点或改选 CPU 镜像。`;
+    }
+    return null;
+  }, [requiredDevice, selectedNode]);
+
+  useEffect(() => {
+    if (!open || !selectedNode || prefill?.isRetry) return;
+    if (!image.trim() && !prefill?.image && catalogImageOptions.length > 0) {
+      const first = catalogImageOptions[0];
+      setImage(first.image);
+      setShowAdvanced(false);
+    }
+    if (!name.trim() && !prefill?.name && (prefill?.catalogId || prefill?.displayName)) {
+      const base = (prefill.catalogId || prefill.displayName || "plugin")
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-");
+      setName(`${base}-${selectedNode.deployment}`);
+    }
+  }, [open, selectedNode, image, name, catalogImageOptions, prefill]);
+
   useEffect(() => {
     if (!open || !selectedNode) return;
     const ports = selectedNode.allowed_ports;
@@ -206,14 +298,32 @@ export function InferenceContainerDeployModal({
         setHostPort(String(nextPort));
       }
     }
+    if (requiredDevice === "cuda") {
+      if (
+        selectedNode.available_gpus.length > 0 &&
+        !selectedNode.available_gpus.some((slot) => slot.gpu_resource_id === gpuChoice)
+      ) {
+        setGpuChoice(selectedNode.available_gpus[0].gpu_resource_id);
+        setRunQualify(true);
+      } else if (selectedNode.available_gpus.length === 0 && gpuChoice !== "") {
+        setGpuChoice("");
+        setRunQualify(false);
+      }
+      return;
+    }
     if (
       gpuChoice !== "cpu" &&
       !selectedNode.available_gpus.some((slot) => slot.gpu_resource_id === gpuChoice)
     ) {
-      setGpuChoice("cpu");
-      setRunQualify(false);
+      if (selectedNode.available_gpus.length > 0) {
+        setGpuChoice(selectedNode.available_gpus[0].gpu_resource_id);
+        setRunQualify(true);
+      } else {
+        setGpuChoice("cpu");
+        setRunQualify(false);
+      }
     }
-  }, [open, selectedNode, hostPort, gpuChoice, freePorts, occupiedPortSet]);
+  }, [open, selectedNode, hostPort, gpuChoice, freePorts, occupiedPortSet, requiredDevice]);
 
   useEffect(() => {
     if (!open || !selectedNode || !image.trim()) return;
@@ -255,32 +365,8 @@ export function InferenceContainerDeployModal({
     sourceTier,
   ]);
 
-  const catalogImageOptions = useMemo(() => {
-    const raw = selectedNode?.catalog_images ?? [];
-    const inferenceImages = raw.filter(
-      (item) => !(item.plugin_id ?? "").includes("trainer") && !item.repository.includes("trainer"),
-    );
-    const targetKey = (prefill?.catalogId ?? "").trim().toLowerCase();
-    return [...inferenceImages].sort((a, b) => {
-      const aMatch =
-        targetKey &&
-        ((a.plugin_id ?? "").toLowerCase().includes(targetKey) ||
-          a.repository.toLowerCase().includes(targetKey))
-          ? 0
-          : 1;
-      const bMatch =
-        targetKey &&
-        ((b.plugin_id ?? "").toLowerCase().includes(targetKey) ||
-          b.repository.toLowerCase().includes(targetKey))
-          ? 0
-          : 1;
-      if (aMatch !== bMatch) return aMatch - bMatch;
-      return (a.repo_tag ?? a.image).localeCompare(b.repo_tag ?? b.image);
-    });
-  }, [selectedNode, prefill?.catalogId]);
-
   const selectedGpuSlot = useMemo(() => {
-    if (gpuChoice === "cpu") return null;
+    if (!gpuChoice || gpuChoice === "cpu") return null;
     return selectedNode?.available_gpus.find((slot) => slot.gpu_resource_id === gpuChoice) ?? null;
   }, [selectedNode, gpuChoice]);
 
@@ -370,6 +456,14 @@ export function InferenceContainerDeployModal({
       setErrorMsg("请填写推理插件实例名称。");
       return;
     }
+    if (cudaGpuMissingReason) {
+      setErrorMsg(cudaGpuMissingReason);
+      return;
+    }
+    if (requiredDevice === "cuda" && !selectedGpuSlot) {
+      setErrorMsg("该镜像需要 CUDA GPU，请选择可用 GPU 槽位（不会静默改为 CPU）。");
+      return;
+    }
     let finalImage = image.trim();
     if (!finalImage) {
       setErrorMsg("请填写或选择容器镜像。");
@@ -415,6 +509,7 @@ export function InferenceContainerDeployModal({
         },
       });
       setActiveJobId(created.id);
+      saveActiveJobId(prefill?.catalogId, created.id);
       onRefreshStatus();
     } catch (err) {
       setErrorMsg(
@@ -442,8 +537,19 @@ export function InferenceContainerDeployModal({
     }
     setSelectedDeployment(job.deployment);
     setActiveJobId(null);
+    saveActiveJobId(prefill?.catalogId, null);
+    setShowAdvanced(true);
     setErrorMsg(null);
     onRefreshStatus();
+  };
+
+  const handleCloseModal = () => {
+    onClose();
+  };
+
+  const handleJobCompletedAndClear = (job: PluginDeployJobOut) => {
+    saveActiveJobId(prefill?.catalogId, null);
+    onJobCompleted(job);
   };
 
   const nameId = `${idPrefix}-name`;
@@ -458,7 +564,7 @@ export function InferenceContainerDeployModal({
       : "部署推理容器";
 
   return (
-    <Modal open={open} onClose={onClose} title={modalTitle} width={760}>
+    <Modal open={open} onClose={handleCloseModal} title={modalTitle} width={760}>
       <div className="flex flex-col gap-4">
         <DeployerStatusBanner
           deployerStatus={deployerStatus}
@@ -474,192 +580,43 @@ export function InferenceContainerDeployModal({
           <DeployJobProgressPanel
             open={open}
             jobId={activeJobId}
-            onClose={onClose}
-            onJobCompleted={onJobCompleted}
+            onClose={() => {
+              saveActiveJobId(prefill?.catalogId, null);
+              handleCloseModal();
+            }}
+            onJobCompleted={handleJobCompletedAndClear}
             onOpenInstallationDetail={onOpenInstallationDetail}
             onRetryJob={handleRetryFailedJob}
           />
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor={nameId} className="text-xs font-medium text-foreground">
-                实例名称
-              </label>
-              <Input
-                id={nameId}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="例如：rapidocr-172-26-1-17"
-                required
-              />
-            </div>
-
-            {catalogImageOptions.length > 0 && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-foreground">
-                    快速选择节点已有镜像（自动锁定摘要）
-                  </span>
-                  {onOpenBuildImage && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => onOpenBuildImage(prefill?.catalogId, prefill?.displayName)}
-                    >
-                      <Hammer size={12} />
-                      现场构建新镜像
-                    </Button>
-                  )}
-                </div>
-                <Select
-                  label="快速选择节点已有镜像"
-                  className="w-full"
-                  placeholder="从节点私有仓库或本地缓存选择插件镜像…"
-                  value={catalogImageOptions.some((o) => o.image === image) ? image : null}
-                  onValueChange={handleSelectCatalogImage}
-                  items={catalogImageOptions.map((item) => ({
-                    value: item.image,
-                    label: formatCatalogImageOption(item),
-                  }))}
-                />
-              </div>
-            )}
-
-            <div className="flex flex-col gap-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor={imageId} className="text-xs font-medium text-foreground">
-                  容器镜像（支持 <span className="font-mono">repo:tag</span> 一键解析为{" "}
-                  <span className="font-mono">@sha256</span>）
-                </label>
-                {catalogImageOptions.length === 0 && onOpenBuildImage && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => onOpenBuildImage(prefill?.catalogId, prefill?.displayName)}
-                  >
-                    <Hammer size={12} />
-                    现场构建新镜像
-                  </Button>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Input
-                  id={imageId}
-                  value={image}
-                  onChange={(e) => {
-                    setImage(e.target.value);
-                    setResolvedMeta(null);
-                    setRewriteNotice(null);
-                  }}
-                  placeholder="例如：172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1 或 @sha256:..."
-                  aria-describedby={imageHintId}
-                  className="min-w-0 flex-1 font-mono"
-                  required
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  disabled={resolvingImage || !image.trim()}
-                  onClick={() => void handleResolveImage()}
-                >
-                  {resolvingImage ? <Spinner className="size-3.5" /> : <Search size={13} />}
-                  {resolvingImage ? "解析中…" : "解析 @sha256"}
-                </Button>
-              </div>
-              <span id={imageHintId} className="text-xs text-muted-foreground">
-                输入标签后点击「解析 @sha256」或直接提交将自动向仓库锁定 64 位不可变摘要。允许仓库：
-                {selectedNode?.allowed_image_hosts.length ? (
-                  <span className="font-mono">{selectedNode.allowed_image_hosts.join(", ")}</span>
-                ) : (
-                  <span>未检测到在线部署节点</span>
-                )}
-              </span>
-              {rewriteNotice && <span className="text-xs text-status-info">{rewriteNotice}</span>}
-            </div>
-
-            {resolvedMeta && (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
-                <Badge variant="success" dot>
-                  摘要已锁定
-                </Badge>
-                {resolvedMeta.plugin_id && (
-                  <span className="font-mono font-medium text-foreground">
-                    {resolvedMeta.plugin_id}
-                    {resolvedMeta.version ? ` v${resolvedMeta.version}` : ""}
-                  </span>
-                )}
-                {resolvedMeta.device && (
-                  <Badge variant="outline">{resolvedMeta.device.toUpperCase()}</Badge>
-                )}
-                {resolvedMeta.gpu_memory_mb ? (
-                  <span className="font-sans tabular-nums text-muted-foreground">
-                    显存预算 {resolvedMeta.gpu_memory_mb} MB
-                  </span>
-                ) : null}
-                {resolvedMeta.models.length > 0 && (
-                  <span className="text-muted-foreground">
-                    模型：<span className="font-mono">{resolvedMeta.models.join(", ")}</span>
-                  </span>
-                )}
-                {resolvedMeta.has_prepare_assets && <Badge variant="outline">含资产准备</Badge>}
-                {resolvedMeta.has_qualification && (
-                  <Badge variant="outline">含 CUDA 资格校验</Badge>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-foreground">
-                  目标机发布端口（空闲 {freePorts.length}）
-                </span>
-                <Select
-                  label="目标机发布端口"
-                  className="w-full"
-                  placeholder="选择可用端口"
-                  value={hostPort || null}
-                  onValueChange={(next) => setHostPort(next)}
-                  disabled={!selectedNode?.allowed_ports.length}
-                  items={(selectedNode?.allowed_ports ?? []).map((port) => {
-                    const busy = occupiedPortSet.has(port);
-                    return {
-                      value: String(port),
-                      label: busy ? `${port}（已占用）` : String(port),
-                      disabled: busy,
-                    };
-                  })}
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor={cpusId} className="text-xs font-medium text-foreground">
-                  CPU 配额
+                <label htmlFor={nameId} className="text-xs font-medium text-foreground">
+                  实例名称
                 </label>
                 <Input
-                  id={cpusId}
-                  type="number"
-                  min={0.5}
-                  max={256}
-                  step={0.5}
-                  value={cpus}
-                  onChange={(e) => setCpus(e.target.value)}
-                  className="tabular-nums"
+                  id={nameId}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="例如：rapidocr-local"
                   required
                 />
               </div>
 
               <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-foreground">加速设备槽位</span>
+                <span className="text-xs font-medium text-foreground">运行设备</span>
                 <Select
-                  label="加速设备槽位"
+                  label="运行设备"
                   className="w-full"
-                  value={gpuChoice}
+                  placeholder={requiredDevice === "cuda" ? "无可用 GPU" : "选择运行设备"}
+                  value={gpuChoice || null}
                   onValueChange={handleGpuChoiceChange}
+                  disabled={Boolean(cudaGpuMissingReason)}
                   items={[
-                    { value: "cpu", label: "仅 CPU（不绑定 GPU）" },
+                    ...(requiredDevice === "cuda"
+                      ? []
+                      : [{ value: "cpu", label: "仅 CPU（不绑定 GPU）" }]),
                     ...(selectedNode?.available_gpus ?? []).map((slot) => ({
                       value: slot.gpu_resource_id,
                       label: slot.name
@@ -671,39 +628,239 @@ export function InferenceContainerDeployModal({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-foreground">
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <Checkbox
-                  checked={prepareAssets}
-                  onCheckedChange={(v) => setPrepareAssets(Boolean(v))}
-                />
-                <span>镜像声明了权重准备命令时自动执行资产准备</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <Checkbox
-                  checked={runQualify}
-                  disabled={!selectedGpuSlot}
-                  onCheckedChange={(v) => setRunQualify(Boolean(v))}
-                />
-                <span className={!selectedGpuSlot ? "text-muted-foreground" : undefined}>
-                  部署时自动运行 GPU 生命周期资格测试（选择 GPU 时默认开启）
+            {cudaGpuMissingReason && (
+              <div
+                role="alert"
+                className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                {cudaGpuMissingReason}
+              </div>
+            )}
+
+            {rewriteNotice && <span className="text-xs text-status-info">{rewriteNotice}</span>}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-3">
+                <span>
+                  自动端口：<span className="font-mono text-foreground">{hostPort || "-"}</span>
                 </span>
-              </label>
+                <span>
+                  CPU：<span className="font-sans tabular-nums text-foreground">{cpus}</span>
+                </span>
+                <span>
+                  来源：
+                  <span className="text-foreground">
+                    {sourceTier === "official" ? "官方认证" : "第三方 / 自建"}
+                  </span>
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced((prev) => !prev)}
+                className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+              >
+                {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                <span>端口、镜像与高级设置</span>
+              </button>
             </div>
 
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-foreground">来源层级</span>
-              <Select
-                label="来源层级"
-                className="w-full"
-                value={sourceTier}
-                onValueChange={(next) => setSourceTier(next as ExternalPluginSourceTier)}
-                items={[
-                  { value: "official", label: "官方认证" },
-                  { value: "third_party", label: "第三方 / 自建" },
-                ]}
-              />
-            </div>
+            {showAdvanced && (
+              <div className="flex flex-col gap-3">
+                {catalogImageOptions.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-foreground">
+                        节点已有镜像（自动锁定摘要）
+                      </span>
+                      {onOpenBuildImage && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => onOpenBuildImage(prefill?.catalogId, prefill?.displayName)}
+                        >
+                          <Hammer size={12} />
+                          现场构建新镜像
+                        </Button>
+                      )}
+                    </div>
+                    <Select
+                      label="快速选择节点已有镜像"
+                      className="w-full"
+                      placeholder="从节点私有仓库或本地缓存选择插件镜像…"
+                      value={catalogImageOptions.some((o) => o.image === image) ? image : null}
+                      onValueChange={handleSelectCatalogImage}
+                      items={catalogImageOptions.map((item) => ({
+                        value: item.image,
+                        label: formatCatalogImageOption(item),
+                      }))}
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor={imageId} className="text-xs font-medium text-foreground">
+                      容器镜像（支持 <span className="font-mono">repo:tag</span> 一键解析为{" "}
+                      <span className="font-mono">@sha256</span>）
+                    </label>
+                    {catalogImageOptions.length === 0 && onOpenBuildImage && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => onOpenBuildImage(prefill?.catalogId, prefill?.displayName)}
+                      >
+                        <Hammer size={12} />
+                        现场构建新镜像
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id={imageId}
+                      value={image}
+                      onChange={(e) => {
+                        setImage(e.target.value);
+                        setResolvedMeta(null);
+                        setRewriteNotice(null);
+                      }}
+                      placeholder="例如：ghcr.io/yoao-labs/rapidocr:cuda-v1 或 @sha256:..."
+                      aria-describedby={imageHintId}
+                      className="min-w-0 flex-1 font-mono"
+                      required
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      disabled={resolvingImage || !image.trim()}
+                      onClick={() => void handleResolveImage()}
+                    >
+                      {resolvingImage ? <Spinner className="size-3.5" /> : <Search size={13} />}
+                      {resolvingImage ? "解析中…" : "解析 @sha256"}
+                    </Button>
+                  </div>
+                  <span id={imageHintId} className="text-xs text-muted-foreground">
+                    输入标签后点击「解析 @sha256」或直接提交将自动锁定不可变摘要。允许仓库：
+                    {selectedNode?.allowed_image_hosts.length ? (
+                      <span className="font-mono">
+                        {selectedNode.allowed_image_hosts.join(", ")}
+                      </span>
+                    ) : (
+                      <span>未检测到在线部署节点</span>
+                    )}
+                  </span>
+                </div>
+
+                {resolvedMeta && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs">
+                    <Badge variant="success" dot>
+                      摘要已锁定
+                    </Badge>
+                    {resolvedMeta.plugin_id && (
+                      <span className="font-mono font-medium text-foreground">
+                        {resolvedMeta.plugin_id}
+                        {resolvedMeta.version ? ` v${resolvedMeta.version}` : ""}
+                      </span>
+                    )}
+                    {resolvedMeta.device && (
+                      <Badge variant="outline">{resolvedMeta.device.toUpperCase()}</Badge>
+                    )}
+                    {resolvedMeta.gpu_memory_mb ? (
+                      <span className="font-sans tabular-nums text-muted-foreground">
+                        显存预算 {resolvedMeta.gpu_memory_mb} MB
+                      </span>
+                    ) : null}
+                    {resolvedMeta.models.length > 0 && (
+                      <span className="text-muted-foreground">
+                        模型：<span className="font-mono">{resolvedMeta.models.join(", ")}</span>
+                      </span>
+                    )}
+                    {resolvedMeta.has_prepare_assets && <Badge variant="outline">含资产准备</Badge>}
+                    {resolvedMeta.has_qualification && (
+                      <Badge variant="outline">含 CUDA 资格校验</Badge>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-foreground">
+                      目标机发布端口（空闲 {freePorts.length}）
+                    </span>
+                    <Select
+                      label="目标机发布端口"
+                      className="w-full"
+                      placeholder="选择可用端口"
+                      value={hostPort || null}
+                      onValueChange={(next) => setHostPort(next)}
+                      disabled={!selectedNode?.allowed_ports.length}
+                      items={(selectedNode?.allowed_ports ?? []).map((port) => {
+                        const busy = occupiedPortSet.has(port);
+                        return {
+                          value: String(port),
+                          label: busy ? `${port}（已占用）` : String(port),
+                          disabled: busy,
+                        };
+                      })}
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={cpusId} className="text-xs font-medium text-foreground">
+                      CPU 配额
+                    </label>
+                    <Input
+                      id={cpusId}
+                      type="number"
+                      min={0.5}
+                      max={256}
+                      step={0.5}
+                      value={cpus}
+                      onChange={(e) => setCpus(e.target.value)}
+                      className="tabular-nums"
+                      required
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-foreground">来源层级</span>
+                    <Select
+                      label="来源层级"
+                      className="w-full"
+                      value={sourceTier}
+                      onValueChange={(next) => setSourceTier(next as ExternalPluginSourceTier)}
+                      items={[
+                        { value: "official", label: "官方认证" },
+                        { value: "third_party", label: "第三方 / 自建" },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-foreground">
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <Checkbox
+                      checked={prepareAssets}
+                      onCheckedChange={(v) => setPrepareAssets(Boolean(v))}
+                    />
+                    <span>镜像声明了权重准备命令时自动执行资产准备</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <Checkbox
+                      checked={runQualify}
+                      disabled={!selectedGpuSlot}
+                      onCheckedChange={(v) => setRunQualify(Boolean(v))}
+                    />
+                    <span className={!selectedGpuSlot ? "text-muted-foreground" : undefined}>
+                      部署时自动运行 GPU 生命周期资格测试（选择 GPU 时默认开启）
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
 
             {errorMsg && (
               <div
@@ -715,16 +872,21 @@ export function InferenceContainerDeployModal({
             )}
 
             <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
-              <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+              <Button type="button" size="sm" variant="ghost" onClick={handleCloseModal}>
                 取消
               </Button>
               <Button
                 type="submit"
                 size="sm"
                 variant="primary"
-                disabled={submitting || resolvingImage || !selectedNode?.available}
+                disabled={
+                  submitting ||
+                  resolvingImage ||
+                  !selectedNode?.available ||
+                  Boolean(cudaGpuMissingReason)
+                }
               >
-                {submitting ? "提交中…" : "提交推理容器部署"}
+                {submitting ? "安装中…" : "一键安装容器"}
               </Button>
             </div>
           </form>

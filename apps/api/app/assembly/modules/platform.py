@@ -127,6 +127,11 @@ MANIFEST = BuiltinModuleManifest(
             ),
         ),
         ComposeOverlaySpec(
+            file="infra/compose/docker-compose.plugin-deployer.yml",
+            tier="optional_split",
+            services=("plugin-deployer",),
+        ),
+        ComposeOverlaySpec(
             file="infra/compose/docker-compose.hostvols.yml",
             tier="dev_override",
         ),

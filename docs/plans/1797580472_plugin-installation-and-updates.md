@@ -1,6 +1,6 @@
 # YOAO 插件安装与更新计划草案
 
-> Status: 实施中（P1 本地实现、单测、OpenAPI/SDK 同步与临时 PG16 迁移/接口联验已完成；两机实机预标注与浏览器录屏验收待在独立实机环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
+> Status: 实施中（P1 与 P2a 的本地实现、单测、OpenAPI/SDK 同步已完成；实机与浏览器录屏验收待在独立实机环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
 
 **已有服务只填 `IP:端口` 就能试跑。本机选插件点安装。远端有 SSH 就直接装，没有 SSH 就把命令或离线包带过去。** 上游发布新版本后，管理员能看到变化、更新实例，失败时能恢复原版本。
 
@@ -58,9 +58,9 @@ flowchart LR
 
 ### P2a 本机一键安装和卸载容器
 
-- [ ] 依赖 P1。复用 [部署弹窗](../../apps/web/src/pages/PluginMarket/InferenceContainerDeployModal.tsx)、`admin_plugin_deployments.py`、`plugin_deploy_operations.py`、[宿主 Runner](../../scripts/ops/plugin-deployer-runner.py) 和 [部署 SDK](../../packages/python-sdk/src/yoao/plugin_deployment.py)。在本体安装入口一次配置获授权的本机执行组件。API 和普通 Worker 不挂 Docker Socket，不把通用超管 Key 交给节点。
-- [ ] 选定官方插件后自动选空闲端口和可用设备，解析标签、准备所选权重、生成并注入凭据、启动、核对实际制品与能力，再提供试跑。无合适 GPU 时说明原因，不静默改成 CPU。卸载一次提交，后台停止新请求、检查依赖、排空并核对实例身份后再停止。结果不明时显示待核实，不误删其他容器或共享权重。
-- [ ] 测试端口冲突、权重不匹配、下载中断、启动失败、重试和仍有任务时卸载。失败后只清理这次操作创建的资源。
+- [x] 依赖 P1。复用 [部署弹窗](../../apps/web/src/pages/PluginMarket/InferenceContainerDeployModal.tsx)、`admin_plugin_deployments.py`、`plugin_deploy_operations.py`、[宿主 Runner](../../scripts/ops/plugin-deployer-runner.py) 和 [部署 SDK](../../packages/python-sdk/src/yoao/plugin_deployment.py)。在 `yoao_credentials.py` / `yoao_host.py` / Compose overlay / systemd 模板一次配置获授权的本机执行组件（`PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE` 仅限 API 与 `plugin-deployer`，API 与普通 Worker 不挂 Docker Socket，不再把通用超管 Key 交给节点）。
+- [x] 选定官方插件后自动选空闲端口和可用设备，解析标签、准备所选权重、生成并注入凭据、启动并核对实际制品与能力；LAN 官方插件自动校验并记录权重批准，完成后直接提供查看实例与试跑；无合适 GPU 时明确说明原因且不静默改成 CPU。卸载一次提交，后台停止新请求、检查依赖、排空并核对实例身份后再停止移除，容器未退出或结果不明时标记 `requires_inspection=true`（待核实）且不误删其他容器或共享权重；新增脱敏容器日志查看动作 `logs_inference_container`。
+- [x] 测试受限部署器令牌权限边界、CUDA 无卡拒绝、端口冲突、权重不匹配、下载/启动失败仅清理当前尝试资源、卸载残留进入待核实、容器日志脱敏、初始化凭据隔离及前端弹窗一键安装/刷新恢复。
 - [ ] 实机分别在全新 Compose 和宿主部署安装同一官方插件，完成试跑、重启、查看日志和卸载。用户不需另外启动 Runner、配置密钥环或批准摘要。
 - [ ] 对照安装日志、镜像与权重下载字节。热缓存命中相同内容时重复传输完整制品、一次点击启动多个实例或需要额外手工部署步骤即失败。
 

@@ -56,7 +56,7 @@ from app.config import settings
 from app.services.system_settings_service import SystemSettingsService
 from app.db.enums import UserRole
 from app.db.models.project import Project
-from app.deps import get_db, require_roles, require_scopes
+from app.deps import get_db, require_plugin_deployer_auth, require_roles, require_scopes
 from app.schemas.ml_backend import (
     ComputeInfo,
     GPUBackendConfigStatus,
@@ -1637,7 +1637,7 @@ async def delete_registry(
 async def check_registry_health(
     registry_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> MLBackendHealthResponse:
     """对全局 backend 探活 + 落能力快照 (与项目作用域 health 同逻辑, 无项目启用前置)。"""
     svc = MLBackendService(db)

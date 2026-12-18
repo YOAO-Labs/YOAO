@@ -5,6 +5,7 @@ export type PluginDeployAction =
   | "start_inference_container"
   | "stop_inference_container"
   | "retire_inference_container"
+  | "logs_inference_container"
   | "onboard_trainer_container"
   | "build_plugin_image"
   | "deploy_notification_channel_container"
@@ -146,6 +147,7 @@ export interface DeployInferenceContainerPayload {
 export interface ManageInferenceContainerPayload {
   installation_id: string;
   expected_revision: number;
+  tail?: number | null;
 }
 
 export interface OnboardTrainerContainerPayload {

@@ -280,6 +280,8 @@ services:
       IDENTITY_RECOVERY_MAIL_KEY_FILE: ${IDENTITY_RECOVERY_MAIL_KEY_FILE:+/run/secrets/identity_recovery_mail_key}
       GPU_LIFECYCLE_SIGNING_KEYS_FILE: /run/secrets/gpu_lifecycle_signing_keys
       GPU_LIFECYCLE_ACTIVE_SIGNING_KID: ${GPU_LIFECYCLE_ACTIVE_SIGNING_KID:-}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
       ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://yolo-backend:8003","onnxtools":"http://onnxtools-backend:8004","rapidocr":"http://rapidocr-backend:8005"}}'
       ML_MANAGED_AUTH_DIR: /run/aap-inference-auth
       ML_BACKEND_OPERATIONS_DIR: /run/aap-backend-manager
@@ -339,6 +341,12 @@ services:
       - type: bind
         source: ${JOBS_PUBLICATION_DATABASE_URL_FILE:-/dev/null}
         target: /run/secrets/jobs_publication_database_url
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
+        target: /run/secrets/plugin_deployer_runner_token
         read_only: true
         bind:
           create_host_path: false

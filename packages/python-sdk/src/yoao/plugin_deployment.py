@@ -1471,6 +1471,10 @@ class LocalPluginDeployment:
                     saved["launch"]["container_id"],
                     saved.get("started_at", receipt.get("started_at")),
                 )
+                if self.docker.exists(container):
+                    raise SDKError(
+                        "Owned container still exists after stop_and_remove; inspect host state"
+                    )
             elif self.docker.exists(container):
                 raise SDKError("No matching quiescence proof for the local container")
             token_file = self.store.directory / "data" / "token"

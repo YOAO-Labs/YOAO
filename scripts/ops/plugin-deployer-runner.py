@@ -47,8 +47,30 @@ _OCI_DIGEST_RE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 _GPU_UUID_RE = re.compile(
     r"^GPU-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
 )
+_LOG_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(postgresql(?:\+\w+)?://[^:\s]+:)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (re.compile(r"(redis://:?)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (
+        re.compile(
+            r"((?:AUTH_TOKEN|API_KEY|SECRET_KEY|PASSWORD)\s*=\s*)[^\s\"']+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+)
 TERMINAL_STATUSES: frozenset[str] = frozenset({"succeeded", "failed", "interrupted"})
 TRAINER_MANIFEST_LABELS = ("io.yoao.plugin.manifest", "io.yoao.extension.manifest")
+
+
+def _redact_container_log_line(line: str, secret_tokens: Sequence[str] = ()) -> str:
+    cleaned = line
+    for token in secret_tokens:
+        if token and len(token) >= 6:
+            cleaned = cleaned.replace(token, "[REDACTED]")
+    for pattern, repl in _LOG_REDACT_PATTERNS:
+        cleaned = pattern.sub(repl, cleaned)
+    return cleaned
 
 
 def _utc_now_iso() -> str:
@@ -1474,6 +1496,20 @@ class PluginDeployerRunner:
             resolve_local_plugin_config,
         )
 
+        inspected_meta = inspect_plugin_image(image, runtime=runtime)
+        inspected_manifest = inspected_meta.get("manifest")
+        inspected_device = (
+            inspected_manifest.get("resource", {}).get("device")
+            if isinstance(inspected_manifest, Mapping)
+            and isinstance(inspected_manifest.get("resource"), Mapping)
+            else None
+        )
+        if inspected_device == "cuda" and not (gpu_resource_id and physical_gpu_uuid):
+            raise DeployerRunnerError(
+                "该插件镜像需要 CUDA GPU，当前未分配可用 GPU 槽位（不会静默回退到 CPU）。请先确认节点已发现可用 NVIDIA GPU 并选择对应槽位。",
+                rolled_back=True,
+            )
+
         spec = LocalPluginDeploymentInput(
             name=name,
             url=f"http://{self.endpoint_host}:{host_port}",
@@ -1487,7 +1523,6 @@ class PluginDeployerRunner:
             image_hosts=_strip_port_from_hosts(self.allowed_image_hosts),
         )
         resolved = resolve_local_plugin_config(spec, runtime=runtime)
-        inspected_meta = inspect_plugin_image(image, runtime=runtime)
         reporter.log(
             f"解析插件清单成功：plugin_id={resolved.config.manifest.plugin_id} "
             f"version={resolved.config.manifest.version} device={resolved.config.manifest.resource.device}",
@@ -1603,15 +1638,144 @@ class PluginDeployerRunner:
             stream="stdout",
             phase="activating",
         )
+        auto_approved_assets = False
+        if inst.manifest.asset_manifest_sha256 and payload.get(
+            "auto_approve_official_assets"
+        ):
+            auto_approved_assets = self._auto_approve_official_assets(
+                deployment, state_dir, inst, reporter
+            )
         return {
             "installation_id": str(inst.installation_id),
             "plugin_id": inst.manifest.plugin_id,
+            "version": getattr(inst.manifest, "version", None),
+            "models": [
+                model.id for model in (getattr(inst.manifest, "models", None) or [])
+            ],
+            "endpoint_url": f"http://{self.endpoint_host}:{host_port}",
             "status": inst.status,
             "revision": inst.revision,
             "deployment": self.deployment,
             "endpoint_host": self.endpoint_host,
-            "needs_asset_approval": bool(inst.manifest.asset_manifest_sha256),
+            "needs_asset_approval": bool(
+                inst.manifest.asset_manifest_sha256 and not auto_approved_assets
+            ),
+            "auto_approved_assets": auto_approved_assets,
         }
+
+    def _auto_approve_official_assets(
+        self,
+        deployment: Any,
+        state_dir: Path,
+        inst: Any,
+        reporter: _JobProgressReporter,
+    ) -> bool:
+        from yoao_inference_contract.plugin_assets import (
+            PluginAsset,
+            PluginAssetDescriptor,
+            PluginAssetSelection,
+            PluginSelectionKey,
+        )
+
+        expected_sha = inst.manifest.asset_manifest_sha256
+        if not expected_sha or not callable(
+            getattr(deployment, "approve_assets", None)
+        ):
+            return False
+        data_dir = state_dir / "data"
+        descriptor: PluginAssetDescriptor | None = None
+        for candidate_name in (
+            "asset-descriptor.json",
+            "assets-descriptor.json",
+            "assets.json",
+        ):
+            candidate = data_dir / candidate_name
+            if not candidate.is_file():
+                continue
+            raw_bytes = candidate.read_bytes()
+            raw_data = json.loads(raw_bytes.decode("utf-8"))
+            if isinstance(raw_data, Mapping) and raw_data.get("schema_version") == 1:
+                parsed = PluginAssetDescriptor.model_validate(raw_data)
+                if parsed.asset_manifest_sha256 != expected_sha:
+                    raise DeployerRunnerError(
+                        "官方插件权重描述符摘要与镜像清单声明不一致，已阻止自动批准"
+                    )
+                descriptor = parsed
+                break
+            if (
+                candidate_name == "assets.json"
+                and isinstance(raw_data, Mapping)
+                and isinstance(raw_data.get("files"), list)
+            ):
+                actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+                if actual_sha != expected_sha:
+                    raise DeployerRunnerError(
+                        f"官方插件权重清单校验失败：期望 {expected_sha[:12]}，实际 {actual_sha[:12]}"
+                    )
+                measured_assets: list[PluginAsset] = []
+                for entry in raw_data["files"]:
+                    if not isinstance(entry, Mapping):
+                        continue
+                    rel_raw = str(entry.get("path") or "").strip()
+                    file_sha = str(entry.get("sha256") or "").strip().lower()
+                    if not rel_raw or not file_sha:
+                        continue
+                    rel_path = rel_raw
+                    disk_path = data_dir / rel_path
+                    if not disk_path.is_file():
+                        prefixed = f"models/{rel_raw}"
+                        if (data_dir / prefixed).is_file():
+                            rel_path = prefixed
+                            disk_path = data_dir / prefixed
+                    if not disk_path.is_file():
+                        raise DeployerRunnerError(f"官方插件权重文件缺失：{rel_raw}")
+                    actual_file_sha = hashlib.sha256(disk_path.read_bytes()).hexdigest()
+                    if actual_file_sha != file_sha:
+                        raise DeployerRunnerError(
+                            f"官方插件权重文件摘要不匹配：{rel_path}"
+                        )
+                    measured_assets.append(
+                        PluginAsset(
+                            path=rel_path,
+                            sha256=file_sha,
+                            size_bytes=disk_path.stat().st_size,
+                        )
+                    )
+                selections = [
+                    PluginAssetSelection(
+                        model_id=model.id,
+                        variants={},
+                        asset_free=not measured_assets,
+                        assets=measured_assets,
+                    )
+                    for model in inst.manifest.models
+                ]
+                descriptor = PluginAssetDescriptor(
+                    schema_version=1,
+                    plugin_id=inst.manifest.plugin_id,
+                    plugin_version=inst.manifest.version,
+                    artifact=inst.manifest.artifact,
+                    asset_manifest_sha256=expected_sha,
+                    selections=selections,
+                )
+                break
+        if descriptor is None:
+            return False
+        approved_keys = [
+            PluginSelectionKey(model_id=sel.model_id, variants=dict(sel.variants))
+            for sel in descriptor.selections
+        ]
+        deployment.approve_assets(
+            descriptor=descriptor,
+            approved=approved_keys,
+            expected_revision=0,
+        )
+        reporter.log(
+            f"LAN 模式已自动核验并批准官方插件权重清单（{len(approved_keys)} 项模型组合，sha256={expected_sha[:12]}...）。",
+            stream="stdout",
+            phase="activating",
+        )
+        return True
 
     def _require_owned_deployment(self, installation_id: str) -> Any:
         normalized = str(uuid.UUID(str(installation_id)))
@@ -1678,6 +1842,74 @@ class PluginDeployerRunner:
             "installation_id": str(inst.installation_id),
             "status": inst.status,
             "revision": inst.revision,
+        }
+
+    def _logs_inference_container(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        inst_id = str(job["payload"]["installation_id"])
+        raw_tail = job["payload"].get("tail")
+        tail = (
+            int(raw_tail) if isinstance(raw_tail, int) and 1 <= raw_tail <= 500 else 120
+        )
+        normalized = str(uuid.UUID(inst_id))
+        owned = self.discover_owned_installations()
+        state_dir = owned.get(normalized)
+        if state_dir is None:
+            raise DeployerRunnerError(
+                f"当前部署节点 {self.deployment} 未纳管推理实例 {normalized} 的私有收据"
+            )
+        secret_tokens: list[str] = []
+        receipt_path = state_dir / "receipt.json"
+        if receipt_path.is_file():
+            try:
+                receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+                tok = receipt_data.get("token")
+                if isinstance(tok, str) and tok.strip():
+                    secret_tokens.append(tok.strip())
+            except (OSError, ValueError):
+                pass
+        if self.api_token:
+            secret_tokens.append(self.api_token)
+        container_name = f"yoao-plugin-{normalized}"
+        reporter.event(
+            "validating", f"正在读取受管容器 {container_name} 最近 {tail} 行日志"
+        )
+        proc = subprocess.run(
+            [
+                "docker",
+                "--context",
+                "default",
+                "logs",
+                "--tail",
+                str(tail),
+                container_name,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err_text = _redact_container_log_line(
+                (proc.stderr or proc.stdout or "").strip(), secret_tokens
+            )
+            raise DeployerRunnerError(
+                f"读取容器日志失败：{err_text or f'docker logs exit {proc.returncode}'}"
+            )
+        raw_lines = (proc.stdout + "\n" + proc.stderr).splitlines()
+        sanitized_lines = [
+            _redact_container_log_line(line, secret_tokens)
+            for line in raw_lines[-tail:]
+            if line.strip()
+        ]
+        for line in sanitized_lines:
+            reporter.log(line, stream="stdout", phase="validating")
+        return {
+            "installation_id": normalized,
+            "container_name": container_name,
+            "tail": tail,
+            "lines": sanitized_lines,
         }
 
     def _onboard_trainer_container(
@@ -2579,6 +2811,8 @@ class PluginDeployerRunner:
                 result = self._stop_inference_container(job, reporter)
             elif action == "retire_inference_container":
                 result = self._retire_inference_container(job, reporter)
+            elif action == "logs_inference_container":
+                result = self._logs_inference_container(job, reporter)
             elif action == "onboard_trainer_container":
                 result = self._onboard_trainer_container(job, reporter)
             elif action == "build_plugin_image":
@@ -2612,7 +2846,7 @@ class PluginDeployerRunner:
             return job
         except Exception as exc:
             rolled_back = isinstance(exc, DeployerRunnerError) and exc.rolled_back
-            if action == "build_plugin_image":
+            if action in {"build_plugin_image", "logs_inference_container"}:
                 uncertain = False
             elif rolled_back:
                 uncertain = False
@@ -2694,14 +2928,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--deployment-name",
-        required=True,
-        help="Stable node deployment ID (e.g. gpu-node-17)",
+        default=os.environ.get("PLUGIN_DEPLOYER_DEPLOYMENT_NAME", "local"),
+        help="Stable node deployment ID (e.g. local, gpu-node-17)",
     )
     parser.add_argument(
-        "--api-url", required=True, help="YOAO API origin, e.g. http://172.26.1.23:8000"
+        "--api-url",
+        default=os.environ.get("PLUGIN_DEPLOYER_API_URL", "http://127.0.0.1:8000"),
+        help="YOAO API origin, e.g. http://127.0.0.1:8000",
     )
     parser.add_argument(
-        "--token-file", required=True, help="0600 file containing super_admin API key"
+        "--token-file",
+        default=os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"),
+        help="0600 file containing scoped plugin deployer token",
     )
     parser.add_argument(
         "--transport",
@@ -2716,27 +2954,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--state-root",
-        default=str(Path.home() / ".local/state/yoao-plugin-deployer/state"),
+        default=os.environ.get(
+            "PLUGIN_DEPLOYER_STATE_ROOT",
+            str(Path.home() / ".local/state/yoao-plugin-deployer/state"),
+        ),
         help="0700 private host directory storing owned plugin receipts",
     )
     parser.add_argument(
         "--allowed-image-hosts",
-        required=True,
+        default=os.environ.get(
+            "PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS", "ghcr.io,docker.io"
+        ),
         help="Comma-separated allowed OCI registry hosts (e.g. ghcr.io,172.26.1.23:5050)",
     )
     parser.add_argument(
         "--docker-network",
-        required=True,
+        default=os.environ.get("PLUGIN_DEPLOYER_DOCKER_NETWORK", "yoao-plugins"),
         help="Explicit non-host Docker network for inference plugin containers",
     )
     parser.add_argument(
         "--allowed-ports",
-        required=True,
+        default=os.environ.get("PLUGIN_DEPLOYER_ALLOWED_PORTS", "18100-18120"),
         help="Comma-separated allowed host ports or ranges (e.g. 18100-18120)",
     )
     parser.add_argument(
         "--endpoint-host",
-        default="127.0.0.1",
+        default=os.environ.get("PLUGIN_DEPLOYER_ENDPOINT_HOST", "127.0.0.1"),
         help="Reachable host IP/DNS recorded in plugin endpoint URLs (e.g. 172.26.1.17)",
     )
     parser.add_argument(
@@ -2806,10 +3049,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.gpu_node_name:
         gpu_slots = detect_nvidia_gpus(args.gpu_node_name)
     else:
-        gpu_slots = []
+        gpu_slots = detect_nvidia_gpus(args.deployment_name)
 
-    keyring = _load_json_file(args.gpu_verify_keyring_file) or {}
-    token = _read_private_token(args.token_file)
+    keyring_path = args.gpu_verify_keyring_file or os.environ.get(
+        "GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"
+    )
+    if not keyring_path and args.token_file:
+        sibling = Path(args.token_file).parent / "gpu_lifecycle_verify_public_keys.json"
+        if sibling.is_file():
+            keyring_path = str(sibling)
+    keyring = _load_json_file(keyring_path) or {}
+    if args.token_file:
+        token = _read_private_token(args.token_file)
+    else:
+        token = os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
+        if not token:
+            raise ValueError(
+                "Must configure --token-file, PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE, or PLUGIN_DEPLOYER_RUNNER_TOKEN"
+            )
     client = _build_api_client(args.api_url, token)
 
     use_http = args.transport == "http" or (

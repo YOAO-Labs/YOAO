@@ -95,6 +95,17 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         description="API media signing and embedded JWT secret; never shared with domain or worker services.",
     ),
     CredentialSpec(
+        spec_id="plugin_deployer_runner_token",
+        capability="core",
+        kind="token",
+        primary_var="PLUGIN_DEPLOYER_RUNNER_TOKEN",
+        file_var="PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
+        paired_file_vars=(),
+        filename="plugin_deployer_runner_token",
+        consumers=("api", "plugin-deployer"),
+        description="Scoped bearer token for the authorized local plugin deployer runner; never shared with general workers or granted general super_admin access.",
+    ),
+    CredentialSpec(
         spec_id="format_adapter_key",
         capability="format",
         kind="fernet",

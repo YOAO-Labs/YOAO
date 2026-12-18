@@ -749,7 +749,7 @@ describe("PluginMarketPage", () => {
     fireEvent.change(screen.getByLabelText(/容器镜像/), {
       target: { value: digestImage },
     });
-    fireEvent.click(screen.getByRole("button", { name: "提交推理容器部署" }));
+    fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
 
     await waitFor(() => {
       expect(submitSpy).toHaveBeenCalledWith(
@@ -1078,7 +1078,7 @@ describe("PluginMarketPage", () => {
     fireEvent.change(screen.getByLabelText(/容器镜像/), {
       target: { value: remoteDigest },
     });
-    fireEvent.click(screen.getByRole("button", { name: "提交推理容器部署" }));
+    fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
 
     await waitFor(() => {
       expect(submitSpy).toHaveBeenCalledWith(
@@ -1425,11 +1425,12 @@ describe("PluginMarketPage", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: /立即使用此镜像部署/ }));
+    expect(
+      await screen.findByText(/已自动将本机镜像地址切换为当前节点可达的私有仓库地址/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
     const rewrittenForRemote = `172.26.1.23:5050/aap/rapidocr@sha256:${"e".repeat(64)}`;
     expect(await screen.findByDisplayValue(rewrittenForRemote)).toBeInTheDocument();
-    expect(
-      screen.getByText(/已自动将本机镜像地址切换为当前节点可达的私有仓库地址/),
-    ).toBeInTheDocument();
   });
 
   it("scopes container deployment/build records per plugin and supports deleting and pruning terminal records", async () => {

@@ -591,6 +591,8 @@ class Settings(BaseSettings):
         if len(_PARENTS) > 3
         else Path("/run/aap-plugin-deployer")
     )
+    plugin_deployer_runner_token: str = Field(default="", repr=False)
+    plugin_deployer_runner_token_file: str = ""
     plugin_official_catalog_repo: str = "YOAO-Labs/YOAO-Plugins"
     plugin_official_catalog_ref: str = "main"
     plugin_catalog_github_token: str | None = Field(default=None, repr=False)
@@ -787,6 +789,11 @@ class Settings(BaseSettings):
             self.training_executor_token,
             self.training_executor_token_file,
             "TRAINING_EXECUTOR_TOKEN",
+        )
+        self.plugin_deployer_runner_token = resolve_optional_secret(
+            self.plugin_deployer_runner_token,
+            self.plugin_deployer_runner_token_file,
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN",
         )
         return self
 

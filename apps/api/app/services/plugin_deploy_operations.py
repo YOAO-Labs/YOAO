@@ -23,6 +23,7 @@ DeployAction = Literal[
     "start_inference_container",
     "stop_inference_container",
     "retire_inference_container",
+    "logs_inference_container",
     "onboard_trainer_container",
     "build_plugin_image",
     "deploy_notification_channel_container",
@@ -54,6 +55,7 @@ DEPLOY_ACTIONS: frozenset[str] = frozenset(
         "start_inference_container",
         "stop_inference_container",
         "retire_inference_container",
+        "logs_inference_container",
         "onboard_trainer_container",
         "build_plugin_image",
         "deploy_notification_channel_container",
@@ -339,6 +341,8 @@ def build_request_summary(
         "retire_notification_channel_container",
     }:
         keys = ("channel_id", "expected_revision")
+    elif action == "logs_inference_container":
+        keys = ("installation_id", "expected_revision", "tail")
     else:
         keys = ("installation_id", "expected_revision")
     return {k: payload[k] for k in keys if k in payload}
@@ -1185,6 +1189,7 @@ class PluginDeployJobStore:
             "start_inference_container",
             "stop_inference_container",
             "retire_inference_container",
+            "logs_inference_container",
         }:
             inst_id = str(payload.get("installation_id") or "")
             owned = {str(x) for x in hb.get("owned_installations") or []}
@@ -1192,6 +1197,14 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     f"目标推理容器收据不由部署节点 {hb['deployment']} 纳管"
                 )
+            if action == "logs_inference_container" and payload.get("tail") is not None:
+                raw_tail = payload.get("tail")
+                if (
+                    isinstance(raw_tail, bool)
+                    or not isinstance(raw_tail, int)
+                    or not (1 <= raw_tail <= 500)
+                ):
+                    raise DeployerValidationError("日志行数须为 1..500 之间的整数")
         elif action == "onboard_trainer_container":
             image = str(payload.get("image") or "")
             try:

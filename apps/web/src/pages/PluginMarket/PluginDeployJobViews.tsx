@@ -782,6 +782,22 @@ export function DeployJobProgressPanel({
     activeJob?.result && typeof activeJob.result.installation_id === "string"
       ? activeJob.result.installation_id
       : null;
+  const resultPluginId =
+    activeJob?.result && typeof activeJob.result.plugin_id === "string"
+      ? activeJob.result.plugin_id
+      : null;
+  const resultVersion =
+    activeJob?.result && typeof activeJob.result.version === "string"
+      ? activeJob.result.version
+      : null;
+  const resultEndpointUrl =
+    activeJob?.result && typeof activeJob.result.endpoint_url === "string"
+      ? activeJob.result.endpoint_url
+      : null;
+  const resultModels =
+    activeJob?.result && Array.isArray(activeJob.result.models)
+      ? activeJob.result.models.filter((item): item is string => typeof item === "string")
+      : [];
   const resultBuiltImage =
     activeJob?.action === "build_plugin_image" &&
     activeJob?.status === "succeeded" &&
@@ -818,14 +834,16 @@ export function DeployJobProgressPanel({
           </span>
           <Badge
             variant={
-              activeJob?.status === "succeeded"
-                ? "success"
-                : activeJob?.status === "failed" || activeJob?.status === "interrupted"
-                  ? "danger"
-                  : "accent"
+              activeJob?.requires_inspection
+                ? "warning"
+                : activeJob?.status === "succeeded"
+                  ? "success"
+                  : activeJob?.status === "failed" || activeJob?.status === "interrupted"
+                    ? "danger"
+                    : "accent"
             }
           >
-            {activeJob?.status ?? "queued"}
+            {activeJob?.requires_inspection ? "待核实" : (activeJob?.status ?? "queued")}
           </Badge>
         </div>
         <div className="flex items-center gap-1">
@@ -835,6 +853,15 @@ export function DeployJobProgressPanel({
       </div>
 
       <DeploymentProcessDeck job={activeJob} />
+
+      {activeJob?.requires_inspection && (
+        <div
+          role="alert"
+          className="rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution"
+        >
+          容器停止或清理结果待核实：节点已暂停后续操作以防止误删，请先检查目标机容器状态并在顶部确认解锁。
+        </div>
+      )}
 
       {activeJob?.error && (
         <div
@@ -924,6 +951,33 @@ export function DeployJobProgressPanel({
         </div>
       </div>
 
+      {activeJob?.status === "succeeded" &&
+        activeJob.action === "deploy_inference_container" &&
+        resultInstallationId && (
+          <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="success" dot>
+                安装完成
+              </Badge>
+              {resultPluginId && (
+                <span className="font-mono font-medium text-foreground">
+                  {resultPluginId}
+                  {resultVersion ? ` ${resultVersion}` : ""}
+                </span>
+              )}
+              {resultEndpointUrl && (
+                <span className="font-mono text-muted-foreground">{resultEndpointUrl}</span>
+              )}
+            </div>
+            {resultModels.length > 0 && (
+              <div className="text-muted-foreground">
+                可用模型：
+                <span className="font-mono text-foreground">{resultModels.join(", ")}</span>
+              </div>
+            )}
+          </div>
+        )}
+
       {resultBuiltImage && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-status-positive-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
           <div className="min-w-0 flex-1">
@@ -976,7 +1030,7 @@ export function DeployJobProgressPanel({
         )}
         {activeJob?.status === "succeeded" &&
           resultInstallationId &&
-          resultNeedsAssets &&
+          activeJob.action === "deploy_inference_container" &&
           onOpenInstallationDetail && (
             <Button
               type="button"
@@ -987,7 +1041,7 @@ export function DeployJobProgressPanel({
                 onOpenInstallationDetail(resultInstallationId);
               }}
             >
-              前往审批权重资产
+              {resultNeedsAssets ? "前往审批权重资产" : "查看实例并试跑"}
             </Button>
           )}
         <Button type="button" size="sm" variant="default" onClick={onClose}>

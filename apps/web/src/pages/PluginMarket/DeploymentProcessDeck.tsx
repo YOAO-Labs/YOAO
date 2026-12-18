@@ -291,6 +291,16 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: Trash2,
       },
     ];
+  } else if (action === "logs_inference_container") {
+    stages = [
+      {
+        id: "validating",
+        label: "读取受管容器脱敏日志",
+        estimateMs: 2500,
+        accent: STAGE_ACCENTS.sky,
+        icon: ShieldCheck,
+      },
+    ];
   } else {
     stages = [
       {

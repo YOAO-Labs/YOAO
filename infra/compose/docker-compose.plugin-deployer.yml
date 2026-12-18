@@ -1,0 +1,45 @@
+services:
+  plugin-deployer:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    restart: unless-stopped
+    command:
+      - python
+      - /workspace/scripts/ops/plugin-deployer-runner.py
+      - --transport
+      - http
+      - --api-url
+      - ${PLUGIN_DEPLOYER_API_URL:-http://api:8000}
+    environment:
+      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: /run/secrets/plugin_deployer_runner_token
+      PLUGIN_DEPLOYER_DEPLOYMENT_NAME: ${PLUGIN_DEPLOYER_DEPLOYMENT_NAME:-local}
+      PLUGIN_DEPLOYER_DOCKER_NETWORK: ${PLUGIN_DEPLOYER_DOCKER_NETWORK:-yoao-plugins}
+      PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS: ${PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS:-ghcr.io,docker.io}
+      PLUGIN_DEPLOYER_ALLOWED_PORTS: ${PLUGIN_DEPLOYER_ALLOWED_PORTS:-18100-18120}
+      PLUGIN_DEPLOYER_ENDPOINT_HOST: ${PLUGIN_DEPLOYER_ENDPOINT_HOST:-host.docker.internal}
+      PLUGIN_DEPLOYER_STATE_ROOT: /var/lib/yoao-plugin-deployer/state
+      GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE: ${GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE:+/run/secrets/gpu_lifecycle_verify_public_keys.json}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./scripts/ops:/workspace/scripts/ops:ro
+      - ./data/plugin-deployer-state:/var/lib/yoao-plugin-deployer/state
+      - type: bind
+        source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
+        target: /run/secrets/plugin_deployer_runner_token
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE:-/dev/null}
+        target: /run/secrets/gpu_lifecycle_verify_public_keys.json
+        read_only: true
+        bind:
+          create_host_path: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api:
+        condition: service_healthy

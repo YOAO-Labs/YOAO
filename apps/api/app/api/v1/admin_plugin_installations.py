@@ -34,7 +34,7 @@ from yoao_inference_contract.plugin_assets import (
     PluginAssetApprovalUpdate,
 )
 from app.db.enums import UserRole
-from app.deps import get_db, require_roles
+from app.deps import get_db, require_plugin_deployer_auth, require_roles
 from app.schemas.ml_backend import _validate_ml_backend_url
 from app.services.audit import AuditService
 from app.services.identity_contracts import IdentityActorFacts
@@ -383,7 +383,7 @@ async def prepare(
     data: PreparePluginInstallation,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     data = data.model_copy(update={"url": data.url.rstrip("/")})
     try:
@@ -426,7 +426,7 @@ async def list_installations(
 async def get_installation(
     installation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     return await _installation(db, installation_id)
 
@@ -464,7 +464,7 @@ async def probe_installation(
 async def get_asset_approval(
     installation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     result = await InferenceTopologyData(db).get_plugin_asset_approval(installation_id)
     if result is None:
@@ -482,7 +482,7 @@ async def set_asset_approval(
     data: PluginAssetApprovalUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
     installation = await _installation(db, installation_id)
@@ -628,7 +628,7 @@ async def activate(
     data: PluginActivateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
     existing = await _installation(db, installation_id)
@@ -856,7 +856,7 @@ async def disable(
     data: PluginInstallationCommand,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     await _installation(db, installation_id)
     try:
@@ -878,7 +878,7 @@ async def quiesce(
     data: PluginInstallationCommand,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
     installation = await _installation(db, installation_id)
@@ -1225,7 +1225,7 @@ async def retire(
     data: PluginInstallationCommand,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     from app.services import learning_registry_usage
 
@@ -1266,7 +1266,7 @@ async def cancel_prepared(
     data: PluginInstallationCommand,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     from app.services import learning_registry_usage
 

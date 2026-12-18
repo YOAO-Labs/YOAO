@@ -365,6 +365,8 @@ services:
       IDENTITY_EMBEDDED_SIGNING_SECRET_FILE: ${IDENTITY_EMBEDDED_SIGNING_SECRET_FILE:+/run/secrets/identity_embedded_signing_secret}
       IDENTITY_RECOVERY_MAIL_KEY: ${IDENTITY_RECOVERY_MAIL_KEY:-}
       IDENTITY_RECOVERY_MAIL_KEY_FILE: ${IDENTITY_RECOVERY_MAIL_KEY_FILE:+/run/secrets/identity_recovery_mail_key}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -396,6 +398,12 @@ services:
       - type: bind
         source: ${NOTIFICATION_SUBSCRIBE_REDIS_URL_FILE:-/dev/null}
         target: /run/secrets/notification_subscribe_redis_url
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
+        target: /run/secrets/plugin_deployer_runner_token
         read_only: true
         bind:
           create_host_path: false

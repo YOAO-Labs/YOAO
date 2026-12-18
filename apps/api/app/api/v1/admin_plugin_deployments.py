@@ -19,7 +19,7 @@ from pydantic import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.enums import UserRole
-from app.deps import get_db, require_roles
+from app.deps import get_db, require_plugin_deployer_auth, require_roles
 from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.plugin_deploy_operations import (
@@ -199,6 +199,7 @@ class ManageInferenceContainerPayload(BaseModel):
 
     installation_id: uuid.UUID
     expected_revision: StrictInt = Field(ge=1)
+    tail: StrictInt | None = Field(default=None, ge=1, le=500)
 
 
 class OnboardTrainerContainerPayload(BaseModel):
@@ -280,6 +281,7 @@ class PluginDeployJobSubmission(BaseModel):
             "start_inference_container": "manage_inference",
             "stop_inference_container": "manage_inference",
             "retire_inference_container": "manage_inference",
+            "logs_inference_container": "manage_inference",
             "onboard_trainer_container": "onboard_trainer",
             "build_plugin_image": "build_image",
             "deploy_notification_channel_container": "deploy_notification_channel",
@@ -631,7 +633,7 @@ async def onboard_plugin_deployer_node(
 @router.post("/runners/heartbeat", response_model=RunnerHeartbeatOut)
 async def report_plugin_deployer_heartbeat(
     data: RunnerHeartbeatIn,
-    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerHeartbeatOut:
     store = get_plugin_deploy_store()
     try:
@@ -689,7 +691,7 @@ async def report_plugin_deployer_heartbeat(
 @router.post("/runners/claim", response_model=RunnerClaimOut)
 async def claim_plugin_deploy_job(
     data: RunnerClaimIn,
-    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerClaimOut:
     store = get_plugin_deploy_store()
     try:
@@ -720,7 +722,7 @@ async def claim_plugin_deploy_job(
 async def report_plugin_deploy_job_progress(
     job_id: uuid.UUID,
     data: RunnerProgressIn,
-    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> PluginDeployJobOut:
     store = get_plugin_deploy_store()
     try:
@@ -763,6 +765,15 @@ async def submit_plugin_deploy_job(
 ) -> PluginDeployJobOut:
     store = get_plugin_deploy_store()
     payload = data.extract_payload()
+    if data.action == "deploy_inference_container":
+        from app.services.plugin_egress_settings import (
+            get_effective_inference_security_profile,
+        )
+
+        payload["auto_approve_official_assets"] = (
+            get_effective_inference_security_profile() == "lan"
+            and payload.get("source_tier") == "official"
+        )
     if data.action == "deploy_notification_channel_container":
         from app.services.notification_channel_delivery import channel_encryption_key
 

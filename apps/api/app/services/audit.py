@@ -274,11 +274,12 @@ async def _resolve_actor_fields(
             else:
                 actor_id = state.identity[0] if state.identity else state.dict.get("id")
                 return actor_id, state.dict.get("email"), state.dict.get("role")
-    return (
-        getattr(actor, "id", None),
-        getattr(actor, "email", None),
-        getattr(actor, "role", None),
-    )
+    actor_id = getattr(actor, "id", None)
+    actor_email = getattr(actor, "email", None)
+    actor_role = getattr(actor, "role", None)
+    if actor_role == "plugin_deployer":
+        actor_id = None
+    return actor_id, actor_email, actor_role
 
 
 class AuditService:
