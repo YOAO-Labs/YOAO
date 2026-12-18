@@ -434,6 +434,70 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         check_payload = json.loads(check_proc.stdout)
         self.assertTrue(check_payload["ok"])
 
+    def test_training_lease_signing_keys_support_two_phase_versioned_rotation(
+        self,
+    ) -> None:
+        from app.services.training_lease_tokens import (
+            issue_versioned_lease_token,
+            verify_versioned_lease_token,
+        )
+
+        init_res = initialize_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            capabilities=("core", "training"),
+        )
+        self.assertTrue(init_res["ok"])
+        env_map = parse_env_file(self.env_file)
+        lease_path = Path(env_map["TRAINING_LEASE_SIGNING_KEY_FILE"])
+        v1_keyring = lease_path.read_text(encoding="utf-8").strip()
+        self.assertTrue(v1_keyring.startswith("v1:"))
+
+        in_flight_token = issue_versioned_lease_token(
+            domain="training",
+            resource_id="node-1/GPU-0",
+            subject_id="att-1",
+            claim_id="claim-1",
+            fence_token=1,
+            keyring_raw=v1_keyring,
+        )
+
+        staged = rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="training_lease_signing_key",
+            phase="stage",
+        )
+        self.assertEqual(staged["phase"], "stage")
+        self.assertEqual(staged["active_version"], "v2")
+        self.assertEqual(staged["retained_versions"], ["v2", "v1"])
+        staged_keyring = lease_path.read_text(encoding="utf-8").strip()
+        self.assertEqual(
+            verify_versioned_lease_token(
+                in_flight_token,
+                domain="training",
+                resource_id="node-1/GPU-0",
+                subject_id="att-1",
+                claim_id="claim-1",
+                fence_token=1,
+                keyring_raw=staged_keyring,
+            ),
+            "v1",
+        )
+
+        finalized = rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="training_lease_signing_key",
+            phase="finalize",
+        )
+        self.assertEqual(finalized["phase"], "finalize")
+        self.assertEqual(finalized["active_version"], "v2")
+        self.assertEqual(finalized["retired_versions"], ["v1"])
+        final_keyring = lease_path.read_text(encoding="utf-8").strip()
+        self.assertTrue(final_keyring.startswith("v2:"))
+        self.assertNotIn("v1:", final_keyring)
+
 
 if __name__ == "__main__":
     unittest.main()

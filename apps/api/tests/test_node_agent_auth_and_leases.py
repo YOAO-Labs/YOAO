@@ -1,19 +1,29 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID
 
 import pytest
+from fastapi import HTTPException
 
 from app.config import Settings, settings
+from app.schemas.training_run import ExecutorFence, ExecutorHeartbeat
+from app.services import training_previews, training_runs
+from app.services.training_datasets import bind_training_authority
 from app.services.training_lease_tokens import (
     LeaseTokenError,
     candidate_versioned_lease_tokens,
     issue_versioned_lease_token,
     verify_versioned_lease_token,
 )
-from app.services import training_previews, training_runs
+from tests.test_training_previews import claim_body as preview_claim_body
+from tests.test_training_previews import preview as seed_preview
+from tests.test_training_runs import (
+    create_run,
+    executor_claim,
+    ready_dataset,
+    training_config as training_config,
+)
 
 
 def test_training_executor_token_file_resolved_and_mutually_exclusive(
@@ -34,73 +44,125 @@ def test_training_executor_token_file_resolved_and_mutually_exclusive(
         )
 
 
-def test_training_and_preview_claim_replay_and_rotation_preserve_resource_and_fence(
+async def test_training_claim_replay_and_key_rotation_against_real_db(
+    db_session,
+    httpx_client,
+    super_admin,
+    training_config,
     monkeypatch,
 ) -> None:
     key_v1 = "v1:" + "a" * 40
     key_v2 = "v2:" + "b" * 40
-    rotated = f"{key_v2},{key_v1}"
-    prev_v1 = "p1:" + "c" * 40
-    prev_v2 = "p2:" + "d" * 40
-    prev_rotated = f"{prev_v2},{prev_v1}"
-
     monkeypatch.setattr(settings, "training_lease_signing_key", key_v1)
     monkeypatch.setattr(settings, "training_lease_signing_key_file", "")
+
+    user, token = super_admin
+    project, dataset = await ready_dataset(db_session, user)
+    await create_run(httpx_client, token, project, dataset)
+
+    authority = bind_training_authority(db_session)
+    req = executor_claim()
+    first = await training_runs.claim(db_session, req, training_authority=authority)
+    assert first is not None
+    assert first["lease_token"].startswith("v1.")
+
+    attempt_row = await training_runs.data.get_attempt(
+        db_session, UUID(str(first["attempt_id"]))
+    )
+    lease_row = await training_runs.data.get_lease(db_session, req.resource_id)
+    assert attempt_row is not None
+    assert lease_row is not None
+    assert attempt_row.lease_fence_epoch == 1
+    assert lease_row.fence_epoch == 1
+
+    replayed = await training_runs.claim(db_session, req, training_authority=authority)
+    assert replayed is not None
+    assert replayed["lease_token"] == first["lease_token"]
+
+    monkeypatch.setattr(settings, "training_lease_signing_key", f"{key_v2},{key_v1}")
+    replayed_during_rotation = await training_runs.claim(
+        db_session, req, training_authority=authority
+    )
+    assert replayed_during_rotation is not None
+    assert replayed_during_rotation["lease_token"] == first["lease_token"]
+
+    hb = await training_runs.heartbeat(
+        db_session,
+        UUID(str(first["attempt_id"])),
+        ExecutorHeartbeat(
+            executor_id=req.executor_id,
+            boot_id=req.boot_id,
+            lease_token=first["lease_token"],
+        ),
+        training_authority=authority,
+    )
+    assert hb["stop"] is False
+
+    monkeypatch.setattr(settings, "training_lease_signing_key", key_v2)
+    with pytest.raises(HTTPException) as exc_info:
+        await training_runs.claim(db_session, req, training_authority=authority)
+    assert exc_info.value.status_code == 409
+
+
+async def test_preview_claim_replay_and_key_rotation_against_real_db(
+    db_session,
+    httpx_client,
+    super_admin,
+    training_config,
+    monkeypatch,
+) -> None:
+    prev_v1 = "p1:" + "c" * 40
+    prev_v2 = "p2:" + "d" * 40
     monkeypatch.setattr(settings, "training_preview_lease_signing_key", prev_v1)
     monkeypatch.setattr(settings, "training_preview_lease_signing_key_file", "")
-    monkeypatch.setattr(settings, "training_executor_token", "e" * 40)
 
-    attempt_id = uuid4()
-    claim_id = uuid4()
-    attempt = SimpleNamespace(
-        id=attempt_id, resource_id="node-1/GPU-0", lease_fence_epoch=4
-    )
-    issued = training_runs.claim_token(
-        attempt, claim_id, resource_id="node-1/GPU-0", fence_epoch=4
-    )
-    assert issued.startswith("v1.")
-    assert issued == training_runs.claim_token(attempt, claim_id)
+    row, _, _, _ = await seed_preview(db_session, httpx_client, super_admin)
+    authority = bind_training_authority(db_session)
+    req = preview_claim_body()
 
-    monkeypatch.setattr(settings, "training_lease_signing_key", rotated)
-    replay_candidates = training_runs.candidate_claim_tokens(
-        attempt, claim_id, resource_id="node-1/GPU-0", fence_epoch=4
-    )
-    assert issued in replay_candidates
-    assert replay_candidates[0].startswith("v2.")
+    first = await training_previews.claim(db_session, req, training_authority=authority)
+    assert first is not None
+    assert str(first["preview_id"]) == str(row.id)
+    assert first["lease_token"].startswith("p1.")
 
-    wrong_slot = training_runs.candidate_claim_tokens(
-        attempt, claim_id, resource_id="node-1/GPU-1", fence_epoch=4
-    )
-    assert issued not in wrong_slot
-    stale_fence = training_runs.candidate_claim_tokens(
-        attempt, claim_id, resource_id="node-1/GPU-0", fence_epoch=5
-    )
-    assert issued not in stale_fence
+    preview_row = await training_previews.data.executor_preview(db_session, row.id)
+    lease_row = await training_previews.data.get_lease(db_session, req.resource_id)
+    assert preview_row is not None
+    assert lease_row is not None
+    assert preview_row.lease_fence_epoch == 1
+    assert lease_row.fence_epoch == 1
 
-    preview_id = uuid4()
-    preview = SimpleNamespace(
-        id=preview_id,
-        resource_id="augmentation-preview/cpu-0",
-        lease_fence_epoch=2,
+    replayed = await training_previews.claim(
+        db_session, req, training_authority=authority
     )
-    p_issued = training_previews.token_for(
-        preview,
-        claim_id,
-        resource_id_override="augmentation-preview/cpu-0",
-        fence_epoch=2,
-    )
-    assert p_issued.startswith("p1.")
-    assert p_issued == training_previews.token_for(preview, claim_id)
+    assert replayed is not None
+    assert replayed["lease_token"] == first["lease_token"]
 
-    monkeypatch.setattr(settings, "training_preview_lease_signing_key", prev_rotated)
-    p_candidates = training_previews.candidate_preview_tokens(
-        preview,
-        claim_id,
-        resource_id_override="augmentation-preview/cpu-0",
-        fence_epoch=2,
+    monkeypatch.setattr(
+        settings, "training_preview_lease_signing_key", f"{prev_v2},{prev_v1}"
     )
-    assert p_issued in p_candidates
-    assert issued not in p_candidates
+    replayed_during_rotation = await training_previews.claim(
+        db_session, req, training_authority=authority
+    )
+    assert replayed_during_rotation is not None
+    assert replayed_during_rotation["lease_token"] == first["lease_token"]
+
+    hb = await training_previews.heartbeat(
+        db_session,
+        row.id,
+        ExecutorFence(
+            executor_id=req.executor_id,
+            boot_id=req.boot_id,
+            lease_token=first["lease_token"],
+        ),
+        training_authority=authority,
+    )
+    assert hb["stop"] is False
+
+    monkeypatch.setattr(settings, "training_preview_lease_signing_key", prev_v2)
+    with pytest.raises(HTTPException) as exc_info:
+        await training_previews.claim(db_session, req, training_authority=authority)
+    assert exc_info.value.status_code == 409
 
 
 def test_versioned_lease_tokens_reject_cross_domain_and_retired_versions() -> None:

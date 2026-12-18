@@ -61,6 +61,7 @@ class AttemptFacts:
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
+    lease_fence_epoch: int | None = None
 
 
 @dataclass(slots=True)
@@ -71,6 +72,7 @@ class GpuLeaseFacts:
     boot_id: UUID | None
     runtime: dict
     last_seen_at: datetime | None
+    fence_epoch: int = 0
 
 
 run_summary_row = table(

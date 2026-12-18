@@ -14,7 +14,9 @@ from typing import Literal, Mapping
 
 Mode = Literal["compose", "bare-metal"]
 SecurityProfile = Literal["strict", "lan"]
-SecretKind = Literal["fernet", "token", "ed25519_keyring", "jwt_secret"]
+SecretKind = Literal[
+    "fernet", "token", "versioned_hmac", "ed25519_keyring", "jwt_secret"
+]
 
 _DEFAULT_INSECURE_SECRET_KEYS = frozenset(
     {
@@ -381,24 +383,24 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
     CredentialSpec(
         spec_id="training_lease_signing_key",
         capability="training",
-        kind="token",
+        kind="versioned_hmac",
         primary_var="TRAINING_LEASE_SIGNING_KEY",
         file_var="TRAINING_LEASE_SIGNING_KEY_FILE",
         paired_file_vars=(),
         filename="training_lease_signing_key",
         consumers=("api", "celery-worker"),
-        description="Server-only HMAC key for training lease claim tokens (never given to nodes).",
+        description="Server-only versioned HMAC keyring for training lease claim tokens (never given to nodes).",
     ),
     CredentialSpec(
         spec_id="training_preview_lease_signing_key",
         capability="training",
-        kind="token",
+        kind="versioned_hmac",
         primary_var="TRAINING_PREVIEW_LEASE_SIGNING_KEY",
         file_var="TRAINING_PREVIEW_LEASE_SIGNING_KEY_FILE",
         paired_file_vars=(),
         filename="training_preview_lease_signing_key",
         consumers=("api", "celery-worker"),
-        description="Server-only HMAC key for CPU augmentation preview lease tokens (never given to nodes).",
+        description="Server-only versioned HMAC keyring for CPU augmentation preview lease tokens (never given to nodes).",
     ),
 )
 
@@ -695,6 +697,34 @@ def is_valid_fernet_keyring(raw: str) -> bool:
     return True
 
 
+def _parse_versioned_hmac_keyring(raw: str) -> list[tuple[str, str]]:
+    parts = [item.strip() for item in raw.split(",") if item.strip()]
+    if not parts:
+        raise ValueError("keyring must contain at least one entry")
+    entries: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for idx, part in enumerate(parts):
+        if ":" in part:
+            version, secret = part.split(":", 1)
+            version = version.strip()
+            secret = secret.strip()
+        else:
+            version, secret = f"v{idx + 1}", part
+        if not version or len(secret) < 16 or version in seen:
+            raise ValueError(f"invalid versioned HMAC key entry at position {idx + 1}")
+        seen.add(version)
+        entries.append((version, secret))
+    return entries
+
+
+def _next_hmac_version(entries: list[tuple[str, str]]) -> str:
+    highest = 0
+    for version, _ in entries:
+        if version.startswith("v") and version[1:].isdigit():
+            highest = max(highest, int(version[1:]))
+    return f"v{highest + 1}"
+
+
 def resolve_capabilities(selected: tuple[str, ...] | list[str]) -> tuple[str, ...]:
     normalized = [item.strip().lower() for item in selected if item.strip()]
     if not normalized or "all" in normalized:
@@ -806,6 +836,13 @@ def check_credentials(
                 )
             elif spec.kind == "token" and len(value) < 32:
                 errors.append(f"{spec.spec_id} token must be at least 32 characters.")
+            elif spec.kind == "versioned_hmac":
+                try:
+                    _parse_versioned_hmac_keyring(value)
+                except ValueError as exc:
+                    errors.append(
+                        f"{spec.spec_id} invalid versioned HMAC keyring: {exc}"
+                    )
             elif spec.kind == "jwt_secret" and len(value) < 32:
                 errors.append("SECRET_KEY must be at least 32 characters.")
             elif spec.kind == "ed25519_keyring":
@@ -826,7 +863,7 @@ def check_credentials(
                 errors.append(
                     f"JWT isolation violation: {spec.spec_id} reuses SECRET_KEY. Generate an independent credential."
                 )
-            if spec.kind in {"fernet", "token"}:
+            if spec.kind in {"fernet", "token", "versioned_hmac"}:
                 resolved_values[spec.spec_id] = value
 
             for paired_var in spec.paired_file_vars:
@@ -1036,6 +1073,20 @@ def initialize_credentials(
             if not dry_run:
                 _atomic_write_bytes(
                     target_path, (new_token + "\n").encode("ascii"), mode=0o600
+                )
+            if spec.file_var:
+                updates[spec.file_var] = str(target_path)
+                if spec.primary_var != spec.file_var:
+                    updates[spec.primary_var] = ""
+                for paired_var in spec.paired_file_vars:
+                    updates[paired_var] = str(target_path)
+                    paired_assignments[paired_var] = str(target_path)
+            created.append(spec.spec_id)
+        elif spec.kind == "versioned_hmac":
+            new_entry = f"v1:{generate_token(36)}"
+            if not dry_run:
+                _atomic_write_bytes(
+                    target_path, (new_entry + "\n").encode("ascii"), mode=0o600
                 )
             if spec.file_var:
                 updates[spec.file_var] = str(target_path)
@@ -1303,6 +1354,55 @@ def rotate_credential(
                 "retired_kids": sorted(k for k in keyring if k != active_kid),
                 "backup_dir": str(backup_root),
             }
+
+    if spec.kind == "versioned_hmac":
+        entries = _parse_versioned_hmac_keyring(value)
+        if phase == "stage":
+            next_version = _next_hmac_version(entries)
+            updated_entries = [(next_version, generate_token(36)), *entries]
+            serialized = ",".join(f"{ver}:{sec}" for ver, sec in updated_entries)
+            if source == "file" and spec.file_var:
+                target_path = Path(env_map[spec.file_var])
+                _atomic_write_bytes(
+                    target_path, (serialized + "\n").encode("ascii"), mode=0o600
+                )
+            else:
+                write_env_file_atomic(env_file, {spec.primary_var: serialized})
+            return {
+                "spec_id": spec_id,
+                "phase": "stage",
+                "active_version": next_version,
+                "active_key_count": len(updated_entries),
+                "retained_versions": [ver for ver, _ in updated_entries],
+                "backup_dir": str(backup_root),
+                "next_step": "Reload API/workers so new claims sign with the new version while in-flight leases verify prior versions, then run rotate --phase finalize.",
+            }
+        if phase == "finalize":
+            if len(entries) < 2:
+                raise CredentialInitError(
+                    f"{spec_id} has only {len(entries)} version; stage a rotation before finalizing."
+                )
+            active_version, active_secret = entries[0]
+            retired_versions = [ver for ver, _ in entries[1:]]
+            serialized = f"{active_version}:{active_secret}"
+            if source == "file" and spec.file_var:
+                target_path = Path(env_map[spec.file_var])
+                _atomic_write_bytes(
+                    target_path, (serialized + "\n").encode("ascii"), mode=0o600
+                )
+            else:
+                write_env_file_atomic(env_file, {spec.primary_var: serialized})
+            return {
+                "spec_id": spec_id,
+                "phase": "finalize",
+                "active_version": active_version,
+                "active_key_count": 1,
+                "retired_versions": retired_versions,
+                "backup_dir": str(backup_root),
+            }
+        raise CredentialInitError(
+            f"Unsupported phase {phase!r} for versioned HMAC key rotation"
+        )
 
     if spec.kind == "token":
         new_token = generate_token(36)
