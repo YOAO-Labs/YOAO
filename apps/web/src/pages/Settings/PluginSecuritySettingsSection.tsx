@@ -407,7 +407,9 @@ export function PluginSecuritySettingsSection({
                 <div className="text-xs font-medium text-foreground">基础设施就绪状态（只读）</div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
-                    variant={data.readiness.plugin_security_profile === "lan" ? "info" : "outline"}
+                    variant={
+                      data.readiness.plugin_security_profile === "lan" ? "accent" : "outline"
+                    }
                     dot
                   >
                     安全档位{" "}
@@ -417,7 +419,7 @@ export function PluginSecuritySettingsSection({
                   </Badge>
                   <Badge
                     variant={
-                      data.readiness.allow_project_admin_direct_inference ? "info" : "outline"
+                      data.readiness.allow_project_admin_direct_inference ? "accent" : "outline"
                     }
                     dot
                   >

@@ -3357,6 +3357,7 @@ export function PluginMarketPage({
             asset_manifest_sha256: created.assetManifestSha256,
             approved_managed_model_compatibility: created.approvedManagedModelCompatibility,
             approved_managed_evaluation: created.approvedManagedEvaluation,
+            ...(created.observationToken ? { observation_token: created.observationToken } : {}),
           });
           await queryClient.invalidateQueries({
             queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,

@@ -12,6 +12,7 @@ watched_tags = ["*"]
 "POST /api/v1/admin/training/leases/force-release" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/training/preview-leases/force-release" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/ml-integrations/plugins/direct" = { status = "covered" }
+"POST /api/v1/admin/ml-integrations/plugins/direct/precheck" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}" = { status = "covered" }

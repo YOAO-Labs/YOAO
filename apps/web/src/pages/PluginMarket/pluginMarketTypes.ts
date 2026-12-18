@@ -612,6 +612,7 @@ export type PlatformPluginRegistrationPayload =
       assetManifestSha256?: string;
       approvedManagedModelCompatibility: ManagedModelCompatibility[];
       approvedManagedEvaluation: boolean;
+      observationToken?: string;
     }
   | {
       extensionPoint: "trainer";

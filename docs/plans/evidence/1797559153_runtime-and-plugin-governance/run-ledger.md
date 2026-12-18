@@ -35,3 +35,16 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - `uv run pytest tests/test_inference_egress_governance.py -v`: 19 passed (including live local 302 redirect test confirming 0 dials to `169.254.169.254`).
   - `pnpm --filter web lint:css-tokens`: passed.
   - `vitest`: 459 test files / 3413 tests passed.
+
+## G04 — Unified superadmin direct/container onboarding, precheck token, and drift classification
+
+- Implementation:
+  - Added signed short-lived observation token & capability-change classifier [plugin_precheck_token.py](../../../../apps/api/app/services/plugin_precheck_token.py) binding actor, project, normalized URL, token SHA-256 (never secret), policy revision, plugin identity, boot_id, and capability digest.
+  - Added read-only pre-registration authenticated precheck endpoint `POST /api/v1/admin/ml-integrations/plugins/direct/precheck` and drift-checked `observation_token` verification on `POST /api/v1/admin/ml-integrations/plugins/direct` (plus requiring matching compatibility before approving managed evaluation).
+  - Updated `packages/python-sdk` (`plugins.py`, `api-coverage.toml`, `_operation_catalog.generated.json`) and OpenAPI/Web codegen.
+  - Added one-click high-entropy token generator and authenticated precheck auto-prefill (compatibility triples, asset manifest SHA-256, models, pools, device) in `DirectInferenceConnectModal.tsx`.
+- Verification:
+  - `uv run pytest tests/test_plugin_precheck_and_drift.py -v`: 2 passed.
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_openapi_contract.py -q`: 15 passed.
+  - `pnpm --filter web exec vitest run src/pages/PluginMarket/PluginMarketPage.test.tsx`: 31 passed.
+  - `pnpm --filter web typecheck` & `pnpm --filter web lint:css-tokens`: passed.

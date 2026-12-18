@@ -18765,6 +18765,131 @@
         "title": "DetectionTruth",
         "type": "object"
       },
+      "DirectPluginPrecheckRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_token": {
+            "minLength": 32,
+            "title": "Auth Token",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "auth_token"
+        ],
+        "title": "DirectPluginPrecheckRequest",
+        "type": "object"
+      },
+      "DirectPluginPrecheckResponse": {
+        "properties": {
+          "asset_manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Manifest Sha256"
+          },
+          "boot_id": {
+            "title": "Boot Id",
+            "type": "string"
+          },
+          "capability_digest": {
+            "title": "Capability Digest",
+            "type": "string"
+          },
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "integer"
+          },
+          "logical_device": {
+            "title": "Logical Device",
+            "type": "string"
+          },
+          "managed_evaluation_supported": {
+            "title": "Managed Evaluation Supported",
+            "type": "boolean"
+          },
+          "managed_model_compatibility": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Managed Model Compatibility",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "normalized_url": {
+            "title": "Normalized Url",
+            "type": "string"
+          },
+          "observation_token": {
+            "title": "Observation Token",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "pools": {
+            "additionalProperties": true,
+            "title": "Pools",
+            "type": "object"
+          },
+          "terminal_drain_supported": {
+            "title": "Terminal Drain Supported",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observation_token",
+          "expires_at",
+          "policy_revision",
+          "normalized_url",
+          "plugin_id",
+          "version",
+          "boot_id",
+          "device",
+          "logical_device",
+          "models",
+          "pools",
+          "managed_model_compatibility",
+          "managed_evaluation_supported",
+          "terminal_drain_supported",
+          "capability_digest"
+        ],
+        "title": "DirectPluginPrecheckResponse",
+        "type": "object"
+      },
       "DirectPluginProbeResponse": {
         "additionalProperties": false,
         "description": "Read-only probe snapshot for an installed inference plugin.",
@@ -51477,6 +51602,17 @@
             "title": "Name",
             "type": "string"
           },
+          "observation_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Token"
+          },
           "publisher": {
             "anyOf": [
               {
@@ -81497,6 +81633,52 @@
           }
         ],
         "summary": "Register Direct",
+        "tags": [
+          "admin-plugin-installations"
+        ]
+      }
+    },
+    "/api/v1/admin/ml-integrations/plugins/direct/precheck": {
+      "post": {
+        "operationId": "precheck_direct_api_v1_admin_ml_integrations_plugins_direct_precheck_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectPluginPrecheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectPluginPrecheckResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Precheck Direct",
         "tags": [
           "admin-plugin-installations"
         ]

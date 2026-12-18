@@ -2,7 +2,9 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { Link } from "react-router-dom";
 
 import {
+  adminInferencePluginsApi,
   formatInferencePluginError,
+  type DirectPluginPrecheckResponse,
   type ManagedModelCompatibility,
 } from "@/api/adminInferencePlugins";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
@@ -38,6 +40,16 @@ interface CompatibilityDraftRow {
   framework: string;
   format: string;
   runtime_device: "cpu" | "cuda";
+}
+
+function generateHighEntropyToken(): string {
+  const bytes = new Uint8Array(36);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
 export interface DirectInferenceConnectModalProps {
@@ -76,6 +88,11 @@ export function DirectInferenceConnectModal({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [generatedTokenNotice, setGeneratedTokenNotice] = useState(false);
+  const [prechecking, setPrechecking] = useState(false);
+  const [precheckError, setPrecheckError] = useState<string | null>(null);
+  const [precheckResult, setPrecheckResult] = useState<DirectPluginPrecheckResponse | null>(null);
+  const [precheckedSignature, setPrecheckedSignature] = useState<string | null>(null);
 
   const nameRef = useRef<HTMLInputElement | null>(null);
   const urlRef = useRef<HTMLInputElement | null>(null);
@@ -85,6 +102,11 @@ export function DirectInferenceConnectModal({
     if (!open) return;
     setSubmitError(null);
     setAdvancedOpen(false);
+    setGeneratedTokenNotice(false);
+    setPrechecking(false);
+    setPrecheckError(null);
+    setPrecheckResult(null);
+    setPrecheckedSignature(null);
     if (showInitialValidationDemo) {
       setRegistryName("远程高空巡检检测插件");
       setDisplayName("远程高空巡检检测插件");
@@ -148,6 +170,71 @@ export function DirectInferenceConnectModal({
 
   const removeCompatRow = (rowKey: number) => {
     setCompatRows((prev) => prev.filter((row) => row.rowKey !== rowKey));
+  };
+
+  const handleGenerateToken = () => {
+    const nextToken = generateHighEntropyToken();
+    setAuthToken(nextToken);
+    setGeneratedTokenNotice(true);
+    setPrecheckResult(null);
+    setPrecheckedSignature(null);
+    setErrors((prev) => {
+      if (!prev.authToken) return prev;
+      const next = { ...prev };
+      delete next.authToken;
+      return next;
+    });
+  };
+
+  const handlePrecheck = async () => {
+    const trimmedUrl = endpointUrl.trim();
+    const trimmedToken = authToken.trim();
+    const nextErrors: Record<string, string> = {};
+    const urlError = validateEndpointBaseUrl(trimmedUrl);
+    if (urlError) nextErrors.endpointUrl = urlError;
+    if (trimmedToken.length < 32) {
+      nextErrors.authToken = "访问令牌至少需要 32 个字符，请先填写或生成高熵令牌。";
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors((prev) => ({ ...prev, ...nextErrors }));
+      return;
+    }
+    setPrechecking(true);
+    setPrecheckError(null);
+    try {
+      const result = await adminInferencePluginsApi.precheckDirect({
+        url: trimmedUrl,
+        auth_token: trimmedToken,
+      });
+      setPrecheckResult(result);
+      setPrecheckedSignature(`${result.normalized_url}::${trimmedToken}`);
+      if (!registryName.trim()) {
+        setRegistryName(result.plugin_id);
+      }
+      if (result.asset_manifest_sha256) {
+        setAssetManifestSha256(result.asset_manifest_sha256);
+      }
+      if (result.managed_model_compatibility.length > 0) {
+        setCompatRows(
+          result.managed_model_compatibility.map((entry, idx) => ({
+            rowKey: idx + 1,
+            framework: entry.framework,
+            format: entry.format ?? "",
+            runtime_device: entry.runtime_device === "cuda" ? "cuda" : "cpu",
+          })),
+        );
+        setNextRowKey(result.managed_model_compatibility.length + 1);
+      }
+      if (result.managed_model_compatibility.length > 0 || result.asset_manifest_sha256) {
+        setAdvancedOpen(true);
+      }
+    } catch (err) {
+      setPrecheckResult(null);
+      setPrecheckedSignature(null);
+      setPrecheckError(scrubSecret(formatInferencePluginError(err), trimmedToken));
+    } finally {
+      setPrechecking(false);
+    }
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -221,6 +308,12 @@ export function DirectInferenceConnectModal({
       return;
     }
 
+    const normalizedTrimmedUrl = trimmedUrl.replace(/\/+$/, "");
+    const activeObservationToken =
+      precheckResult && precheckedSignature === `${normalizedTrimmedUrl}::${trimmedToken}`
+        ? precheckResult.observation_token
+        : undefined;
+
     const payload: DirectInferenceRegistrationPayload = {
       extensionPoint: "inference",
       name: trimmedName,
@@ -235,6 +328,7 @@ export function DirectInferenceConnectModal({
       assetManifestSha256: trimmedAssetSha || undefined,
       approvedManagedModelCompatibility: approvedCompatibility,
       approvedManagedEvaluation,
+      observationToken: activeObservationToken,
     };
 
     setErrors({});
@@ -348,9 +442,26 @@ export function DirectInferenceConnectModal({
         </div>
 
         <div>
-          <label htmlFor={tokenId} className={REGISTER_LABEL_CLASS}>
-            共享访问令牌 (Bearer Token)
-          </label>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor={tokenId} className={cn(REGISTER_LABEL_CLASS, "mb-0")}>
+              共享访问令牌 (Bearer Token)
+            </label>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={handleGenerateToken}>
+                生成高熵令牌
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                disabled={prechecking}
+                onClick={() => void handlePrecheck()}
+              >
+                {prechecking ? <Spinner className="size-3.5" /> : null}
+                鉴权预检并预填
+              </Button>
+            </div>
+          </div>
           <Input
             id={tokenId}
             ref={tokenRef}
@@ -362,9 +473,17 @@ export function DirectInferenceConnectModal({
             aria-describedby={
               errors.authToken ? `${tokenId}-hint ${tokenId}-err` : `${tokenId}-hint`
             }
-            onChange={(e) => setAuthToken(e.target.value)}
+            onChange={(e) => {
+              setAuthToken(e.target.value);
+              setGeneratedTokenNotice(false);
+            }}
             className="font-mono"
           />
+          {generatedTokenNotice && (
+            <p className="mt-1 text-xs text-status-caution">
+              已生成高熵随机令牌。请先将该令牌配置到远端推理插件服务端，再执行鉴权预检或提交接入。
+            </p>
+          )}
           <p id={`${tokenId}-hint`} className={REGISTER_HINT_CLASS}>
             由推理插件 Owner 使用独立 Fernet 密钥加密存管；退役时不可逆抹除密文。
           </p>
@@ -372,6 +491,23 @@ export function DirectInferenceConnectModal({
             <p id={`${tokenId}-err`} className={REGISTER_FIELD_ERROR_CLASS}>
               {errors.authToken}
             </p>
+          )}
+          {precheckError && <p className={REGISTER_FIELD_ERROR_CLASS}>{precheckError}</p>}
+          {precheckResult && (
+            <div className="mt-2 border-t border-border pt-2 text-xs text-muted-foreground">
+              <div className="font-medium text-foreground">
+                预检已通过：{precheckResult.plugin_id} ({precheckResult.version}) ·{" "}
+                {precheckResult.logical_device}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                <span>模型数：{precheckResult.models.length}</span>
+                <span>池数：{Object.keys(precheckResult.pools).length}</span>
+                <span>兼容回流声明：{precheckResult.managed_model_compatibility.length} 项</span>
+                <span>
+                  评估能力：{precheckResult.managed_evaluation_supported ? "已声明" : "未声明"}
+                </span>
+              </div>
+            </div>
           )}
         </div>
 

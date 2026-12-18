@@ -37,6 +37,25 @@ export type {
   RegisterDirectPluginRequest,
 };
 
+export interface DirectPluginPrecheckResponse {
+  observation_token: string;
+  expires_at: number;
+  policy_revision: string;
+  normalized_url: string;
+  plugin_id: string;
+  version: string;
+  boot_id: string;
+  device: string;
+  logical_device: string;
+  models: Array<Record<string, unknown>>;
+  pools: Record<string, unknown>;
+  managed_model_compatibility: ManagedModelCompatibility[];
+  managed_evaluation_supported: boolean;
+  asset_manifest_sha256: string | null;
+  terminal_drain_supported: boolean;
+  capability_digest: string;
+}
+
 export const INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY = [
   "admin",
   "ml-integrations",
@@ -48,6 +67,11 @@ export const adminInferencePluginsApi = {
     apiClient.get<PluginInstallationResponse[]>("/admin/ml-integrations/plugins/installations"),
   get: (id: string) =>
     apiClient.get<PluginInstallationResponse>(`/admin/ml-integrations/plugins/installations/${id}`),
+  precheckDirect: (payload: { url: string; auth_token: string }) =>
+    apiClient.silentPost<DirectPluginPrecheckResponse>(
+      "/admin/ml-integrations/plugins/direct/precheck",
+      payload,
+    ),
   registerDirect: (payload: RegisterDirectPluginRequest) =>
     apiClient.silentPost<PluginInstallationResponse>(
       "/admin/ml-integrations/plugins/direct",

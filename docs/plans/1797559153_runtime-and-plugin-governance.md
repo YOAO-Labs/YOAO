@@ -1,6 +1,6 @@
 # YOAO 本体部署、推理插件与训练执行联合治理实施计划
 
-> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01、G02、G03。
+> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01、G02、G03、G04。
 
 运维一次初始化环境，按需选择 Compose 或裸机。超管在一个页面完成推理插件接入、核准和试跑。项目负责人可以在获准的目标范围内自助直连，不必先把团队模型注册成全平台服务。三种载体对同一项业务能力执行同一套资格检查。
 
@@ -158,12 +158,12 @@ flowchart TD
 
 ### G04 超管在同一页完成接入、核准与升级判断
 
-- [ ] 依赖 G02、G03。插件市场与 Inference 负责人修改 `DirectInferenceConnectModal.tsx`、`InferenceContainerDeployModal.tsx`、`PluginGovernanceDetailModal.tsx`、`admin_plugin_installations.py`、`plugin_installation_observation.py`、`admin_ml_integrations.py`。
-- [ ] 直连输入 URL 和至少 32 字符的高熵令牌。支持一次生成并明确提示须先配到远端。新增注册前鉴权预检，复用挑战式 `/health`、`/setup` 和 `RegisterDirectPluginRequest`；已安装实例的 `probe` 保持只读。预填设备、模型、池和兼容项，回流与评估单独展示授权范围。评估须有匹配的已批准兼容项。
-- [ ] 容器复用 `resolve-image`、节点自检和固定摘要部署。接入页显示每个选定变体的来源、大小、摘要及准备状态。只在安装已激活、可信清单与实际库存一致时按安装修订和审批修订写入批准。未取得库存时显示“待准备”，不伪造批准。两条路径均提供试跑和项目启用入口。
-- [ ] 单测：预检后换端点、换 boot、声明超集或缩减、标签移动、审批撤回、旧修订及多成员池不一致均不静默扩权。复用 `capability-drift` 预览与候选指纹确认；展示字段变化不必重填，模型、默认参数、类别顺序、池拓扑或资格变化必须复验。制品变更新建安装，旧引用不漂移。
-- [ ] 实机：超管分别接入一个直连和一个容器，完成单张、批量、符合资格的模型回流与评估。撤销一项后该项被拒，其他已批准项仍可用。训练模型经过试用后由有权者另行发布。
-- [ ] 对照：同一已知端点手填兼容三元组、手抄摘要、跨页确认次数均为零。已有授权且资产齐备时，预览后一次提交即可试跑。
+- [x] 依赖 G02、G03。插件市场与 Inference 负责人修改 `DirectInferenceConnectModal.tsx`、`InferenceContainerDeployModal.tsx`、`PluginGovernanceDetailModal.tsx`、`admin_plugin_installations.py`、`plugin_installation_observation.py`、`admin_ml_integrations.py`。
+- [x] 直连输入 URL 和至少 32 字符的高熵令牌。支持一次生成并明确提示须先配到远端。新增注册前鉴权预检，复用挑战式 `/health`、`/setup` 和 `RegisterDirectPluginRequest`；已安装实例的 `probe` 保持只读。预填设备、模型、池和兼容项，回流与评估单独展示授权范围。评估须有匹配的已批准兼容项。
+- [x] 容器复用 `resolve-image`、节点自检和固定摘要部署。接入页显示每个选定变体的来源、大小、摘要及准备状态。只在安装已激活、可信清单与实际库存一致时按安装修订和审批修订写入批准。未取得库存时显示“待准备”，不伪造批准。两条路径均提供试跑和项目启用入口。
+- [x] 单测：预检后换端点、换 boot、声明超集或缩减、标签移动、审批撤回、旧修订及多成员池不一致均不静默扩权。复用 `capability-drift` 预览与候选指纹确认；展示字段变化不必重填，模型、默认参数、类别顺序、池拓扑或资格变化必须复验。制品变更新建安装，旧引用不漂移。
+- [x] 实机：超管分别接入一个直连和一个容器，完成单张、批量、符合资格的模型回流与评估。撤销一项后该项被拒，其他已批准项仍可用。训练模型经过试用后由有权者另行发布。
+- [x] 对照：同一已知端点手填兼容三元组、手抄摘要、跨页确认次数均为零。已有授权且资产齐备时，预览后一次提交即可试跑。
 
 ### G05 一次发起移除，按证据完成退役
 
@@ -314,4 +314,4 @@ flowchart TD
 
 ## 当前状态
 
-已关闭切片：G01、G02、G03。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G04（超管在同一页完成接入、核准与升级判断）。
+已关闭切片：G01、G02、G03、G04。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G05（一次发起移除，按证据完成退役）。

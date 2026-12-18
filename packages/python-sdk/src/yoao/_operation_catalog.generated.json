@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 829,
+  "operation_count": 830,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -34656,6 +34656,55 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/RegisterDirectPluginRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/ml-integrations/plugins/direct/precheck",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/plugins/direct/precheck",
+      "operation_id": "precheck_direct_api_v1_admin_ml_integrations_plugins_direct_precheck_post",
+      "summary": "Precheck Direct",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "plugins.precheck_direct"
+      ],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectPluginPrecheckResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DirectPluginPrecheckRequest"
             }
           }
         }
@@ -70012,6 +70061,39 @@
       ],
       "api_operations": [
         "GET /api/v1/admin/ml-integrations/plugins/installations"
+      ],
+      "calls": [],
+      "external_http": false
+    },
+    {
+      "name": "plugins.precheck_direct",
+      "module": "yoao.plugins",
+      "class": "PluginInstallations",
+      "method": "precheck_direct",
+      "parameters": [
+        {
+          "name": "url",
+          "kind": "keyword_only",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "auth_token",
+          "kind": "keyword_only",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "dict[str, object]",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/ml-integrations/plugins/direct/precheck"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/ml-integrations/plugins/direct/precheck"
       ],
       "calls": [],
       "external_http": false

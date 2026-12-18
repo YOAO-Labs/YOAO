@@ -960,6 +960,7 @@ class RegisterDirectPluginRequest(BaseModel):
         default_factory=list
     )
     approved_managed_evaluation: StrictBool = False
+    observation_token: StrictStr | None = None
 
     @field_validator("name")
     @classmethod
