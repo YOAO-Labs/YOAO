@@ -72,15 +72,6 @@ class PluginInstallations:
         )
         return PluginAssetApprovalState.model_validate(response.json())
 
-    def precheck_direct(self, *, url: str, auth_token: str) -> dict[str, object]:
-        response = self._http.request(
-            "POST",
-            "/admin/ml-integrations/plugins/direct/precheck",
-            json={"url": url, "auth_token": auth_token},
-            timeout=60,
-        )
-        return dict(response.json())
-
     def register_direct(
         self, request: RegisterDirectPluginRequest
     ) -> PluginInstallationResponse:

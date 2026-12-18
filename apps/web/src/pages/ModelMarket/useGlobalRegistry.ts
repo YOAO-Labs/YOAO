@@ -19,20 +19,19 @@ export function invalidateRegistryQueries(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ["admin", "ml-integrations", "inference-readiness"] });
 }
 
-export function useCreateRegistry() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: MLBackendRegistryCreatePayload) =>
-      adminMlIntegrationsApi.createRegistry(payload),
-    onSuccess: () => invalidateRegistryQueries(qc),
-  });
-}
-
 export function useUpdateRegistry() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: MLBackendRegistryUpdatePayload }) =>
       adminMlIntegrationsApi.updateRegistry(id, payload),
+    onSuccess: () => invalidateRegistryQueries(qc),
+  });
+}
+
+export function useDisconnectRegistry() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => adminMlIntegrationsApi.disconnectRegistry(id),
     onSuccess: () => invalidateRegistryQueries(qc),
   });
 }

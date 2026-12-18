@@ -34,6 +34,8 @@ export interface PluginRuntimeReadiness {
   notification_channel_encryption_key_configured: boolean;
   inference_plugin_encryption_key_configured?: boolean;
   plugin_security_profile?: "strict" | "lan";
+  plugin_lan_policy_enabled?: boolean;
+  effective_inference_security_profile?: "strict" | "lan";
   plugin_security_profile_source?: "deployment";
   training_enabled: boolean;
   training_heartbeat_timeout_seconds: number;

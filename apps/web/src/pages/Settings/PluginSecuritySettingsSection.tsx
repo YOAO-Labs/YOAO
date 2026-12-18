@@ -408,14 +408,20 @@ export function PluginSecuritySettingsSection({
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
                     variant={
-                      data.readiness.plugin_security_profile === "lan" ? "accent" : "outline"
+                      data.readiness.effective_inference_security_profile === "lan"
+                        ? "success"
+                        : data.readiness.plugin_security_profile === "lan"
+                          ? "warning"
+                          : "outline"
                     }
                     dot
                   >
-                    部署档位标识{" "}
-                    {data.readiness.plugin_security_profile === "lan"
-                      ? "局域网 (lan)"
-                      : "严格 (strict)"}
+                    推理出网档位{" "}
+                    {data.readiness.effective_inference_security_profile === "lan"
+                      ? "局域网 (lan) · 已生效"
+                      : data.readiness.plugin_security_profile === "lan"
+                        ? "旧版 lan 标识 · 按严格模式执行"
+                        : "严格 (strict)"}
                   </Badge>
                   <Badge
                     variant={
@@ -469,6 +475,20 @@ export function PluginSecuritySettingsSection({
                     秒
                   </span>
                 </div>
+                {data.readiness.effective_inference_security_profile === "lan" ? (
+                  <p className="m-0 text-xs text-muted-foreground">
+                    局域网模式已生效：超管连接私网和本机 HTTP
+                    推理服务免配白名单，仍硬拒绝云元数据、链路本地地址与重定向绕过；格式适配器、通知、个人
+                    Webhook 与目录源不随之放宽。
+                  </p>
+                ) : data.readiness.plugin_security_profile === "lan" ? (
+                  <p className="m-0 text-xs text-status-caution">
+                    当前环境保留了旧版{" "}
+                    <span className="font-mono">PLUGIN_SECURITY_PROFILE=lan</span>{" "}
+                    展示标识，有效推理出网策略仍为严格模式。如需启用局域网推理直连放宽策略，请在部署环境中显式设置{" "}
+                    <span className="font-mono">PLUGIN_LAN_POLICY_ENABLED=true</span> 并重启服务。
+                  </p>
+                ) : null}
                 {(!data.readiness.format_adapter_encryption_key_configured ||
                   !data.readiness.notification_channel_encryption_key_configured) && (
                   <p className="m-0 text-xs text-status-caution">

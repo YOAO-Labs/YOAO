@@ -53,6 +53,14 @@ from .backend_transport import (
     ErrorFactory,
     backend_detail,
 )
+from .host_guard import (
+    InferenceAllowlistInvalid,
+    InferenceHostDenied,
+    build_pinned_http_transport,
+    effective_inference_security_profile,
+    env_host_allowlists,
+    parse_allowlist_env,
+)
 from .request_tracking import RequestContext
 
 _HEALTH_META_KEYS = (
@@ -350,6 +358,43 @@ class BackendControlManager:
             return result
         raise ValueError("unsupported backend-control operation")
 
+    def _request_only_transport(
+        self, *, enforce_policy: bool
+    ) -> httpx.AsyncBaseTransport:
+        effective_profile = effective_inference_security_profile(
+            getattr(self.options, "plugin_security_profile", None),
+            lan_policy_enabled=getattr(self.options, "plugin_lan_policy_enabled", None),
+        )
+        enforce_allowlist = enforce_policy and effective_profile == "strict"
+        if enforce_allowlist:
+            opt_private = getattr(
+                self.options, "inference_plugin_private_host_allowlist", None
+            )
+            opt_loopback = getattr(
+                self.options, "inference_plugin_loopback_host_allowlist", None
+            )
+            if opt_private is None or opt_loopback is None:
+                env_private, env_loopback = env_host_allowlists()
+            else:
+                env_private, env_loopback = (), ()
+            private_allowlist = (
+                parse_allowlist_env(opt_private)
+                if opt_private is not None
+                else env_private
+            )
+            loopback_allowlist = (
+                parse_allowlist_env(opt_loopback)
+                if opt_loopback is not None
+                else env_loopback
+            )
+        else:
+            private_allowlist, loopback_allowlist = (), ()
+        return build_pinned_http_transport(
+            private_host_allowlist=private_allowlist,
+            loopback_host_allowlist=loopback_allowlist,
+            enforce_private_and_loopback=enforce_allowlist,
+        )
+
     async def _execute_request_only(
         self, request: BackendRequestOnlyProbeRequest
     ) -> BackendControlReply:
@@ -359,7 +404,10 @@ class BackendControlManager:
             ]
         elif request.operation == "environment_observation":
             async with httpx.AsyncClient(
-                timeout=request.timeout_seconds, trust_env=False, follow_redirects=False
+                timeout=request.timeout_seconds,
+                trust_env=False,
+                follow_redirects=False,
+                transport=self._request_only_transport(enforce_policy=False),
             ) as client:
                 facts = list(
                     await asyncio.gather(
@@ -385,7 +433,10 @@ class BackendControlManager:
         started = time.monotonic()
         try:
             async with httpx.AsyncClient(
-                timeout=timeout_seconds, trust_env=False, follow_redirects=False
+                timeout=timeout_seconds,
+                trust_env=False,
+                follow_redirects=False,
+                transport=self._request_only_transport(enforce_policy=True),
             ) as client:
                 response = await client.get(
                     f"{base}/health", headers=_endpoint_headers(endpoint)
@@ -424,12 +475,24 @@ class BackendControlManager:
                 status_code=response.status_code,
                 health=_project_health(data, _MANUAL_HEALTH_KEYS),
             )
-        except (httpx.TimeoutException, httpx.RequestError, ValueError) as error:
+        except (
+            InferenceHostDenied,
+            InferenceAllowlistInvalid,
+            httpx.TimeoutException,
+            httpx.RequestError,
+            ValueError,
+        ) as error:
             return BackendRequestOnlyProbeFact(
                 url=base,
                 ok=False,
                 latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-                error=_safe_probe_error(error),
+                error=(
+                    f"目标地址受出网策略限制：{error}"
+                    if isinstance(
+                        error, (InferenceHostDenied, InferenceAllowlistInvalid)
+                    )
+                    else _safe_probe_error(error)
+                ),
             )
 
     async def _environment_probe(
@@ -511,6 +574,7 @@ class BackendControlManager:
                     timeout=self.options.ml_predict_timeout,
                     trust_env=False,
                     follow_redirects=False,
+                    transport=self._request_only_transport(enforce_policy=False),
                 ) as client:
                     response = await client.post(
                         f"{base}/reload", json=payload or None, headers=headers
@@ -531,6 +595,7 @@ class BackendControlManager:
                     timeout=self.options.ml_health_timeout,
                     trust_env=False,
                     follow_redirects=False,
+                    transport=self._request_only_transport(enforce_policy=False),
                 ) as client:
                     response = await client.post(f"{base}/unload", headers=headers)
                     auto_unloaded = response.status_code == 200

@@ -38,6 +38,7 @@ from .capabilities import resolve_model_task
 from .plugin_credential_crypto import resolve_endpoint_auth_token
 from .host_guard import (
     build_pinned_http_transport,
+    effective_inference_security_profile,
     env_host_allowlists,
     is_direct_plugin_extra_params,
     parse_allowlist_env,
@@ -277,7 +278,14 @@ class BackendTransport:
         )
 
     def _pinned_transport(self) -> httpx.AsyncBaseTransport:
-        enforce_direct = is_direct_plugin_extra_params(self._extra_params)
+        effective_profile = effective_inference_security_profile(
+            getattr(self.options, "plugin_security_profile", None),
+            lan_policy_enabled=getattr(self.options, "plugin_lan_policy_enabled", None),
+        )
+        enforce_direct = (
+            is_direct_plugin_extra_params(self._extra_params)
+            and effective_profile == "strict"
+        )
         if enforce_direct:
             opt_private = getattr(
                 self.options, "inference_plugin_private_host_allowlist", None

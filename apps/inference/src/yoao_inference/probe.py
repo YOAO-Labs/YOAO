@@ -6,6 +6,7 @@ from uuid import UUID
 
 from yoao_inference_contract.capabilities import CapabilityLimits
 from .capabilities import extract_capabilities
+from .host_guard import build_pinned_http_transport
 from .plugin_credential_crypto import resolve_endpoint_auth_token
 
 
@@ -30,7 +31,12 @@ async def fetch_backend_setup(locator: BackendSetupLocator, *, timeout: float) -
         if token:
             headers["Authorization"] = f"Bearer {token}"
     headers["Cache-Control"] = "no-cache"
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        trust_env=False,
+        follow_redirects=False,
+        transport=build_pinned_http_transport(enforce_private_and_loopback=False),
+    ) as client:
         response = await client.get(f"{locator.url.rstrip('/')}/setup", headers=headers)
         response.raise_for_status()
         return response.json()

@@ -16,6 +16,7 @@ import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
+import { projectsApi } from "@/api/projects";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
 
@@ -318,7 +319,7 @@ describe("PluginMarketPage", () => {
     expect(digest).toBe("0af0c23da388d26045cf8d2bba8aecccde6c247f96d365a2269984d201e9a32e");
   });
 
-  it("registers direct inference with advanced compatibility auth without double-activating", async () => {
+  it("connects an existing inference service by address through the unified modal", async () => {
     useAuthStore.setState({
       user: {
         id: "u-admin",
@@ -330,57 +331,36 @@ describe("PluginMarketPage", () => {
         permissions: [],
       } as never,
     });
-    const regSpy = vi.spyOn(adminInferencePluginsApi, "registerDirect").mockResolvedValue({
+    vi.spyOn(projectsApi, "list").mockResolvedValue([]);
+    const connectSpy = vi.spyOn(adminMlIntegrationsApi, "connectService").mockResolvedValue({
       registry_id: "reg-1",
-      installation: {
-        installation_id: "inst-1",
-        revision: 1,
-        status: "active",
-        execution_mode: "direct",
-        manifest: {
-          plugin_id: "acme.direct",
-          version: "1.0.0",
-          publisher: "Acme",
-          license: "MIT",
-          capabilities: ["inference", "detection", "managed_models", "managed_evaluation"],
-          models: [],
-          pools: {},
-          resource: { device: "cpu", memory_mb: 1024, gpu_memory_mb: 0 },
-        },
-        resource: {},
-      },
-    } as never);
+      pool_id: "pool-1",
+      installation_id: null,
+      registration_mode: "external_backend",
+      name: "remote-libreyolo",
+      normalized_url: "http://192.168.1.100:8080",
+      state: "connected",
+      version: "1.0.0",
+      device: "cpu",
+      models: [{ id: "yolo11s", display_name: "YOLO11s", task: "detect" }],
+      is_interactive: false,
+      project_id: null,
+      project_enabled: false,
+    });
     const activateSpy = vi.spyOn(adminInferencePluginsApi, "activateDirect");
 
     renderMarket("/plugins?tab=governance&register=inference");
 
-    fireEvent.change(await screen.findByLabelText("注册名称"), {
-      target: { value: "remote-libreyolo" },
+    fireEvent.change(await screen.findByLabelText("服务地址"), {
+      target: { value: "192.168.1.100:8080" },
     });
     expect(screen.queryByText("扩展点类型")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("服务基础地址"), {
-      target: { value: "https://infer.example.com" },
-    });
-    fireEvent.change(screen.getByLabelText(/共享访问令牌/), {
-      target: { value: "a".repeat(36) },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /更多元数据与高级授权/ }));
-    fireEvent.click(screen.getByRole("button", { name: /添加受控模型兼容项/ }));
-    fireEvent.change(screen.getByLabelText("框架 #1"), { target: { value: "libreyolo" } });
-    fireEvent.click(screen.getByLabelText(/批准受控评估/));
-
-    fireEvent.click(screen.getByRole("button", { name: "探活并注册激活" }));
+    fireEvent.click(screen.getByRole("button", { name: "连接并启用" }));
 
     await waitFor(() => {
-      expect(regSpy).toHaveBeenCalledWith(
+      expect(connectSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          name: "remote-libreyolo",
-          url: "https://infer.example.com",
-          approved_managed_model_compatibility: [
-            { framework: "libreyolo", format: null, runtime_device: "cpu" },
-          ],
-          approved_managed_evaluation: true,
+          address: "192.168.1.100:8080",
         }),
       );
     });

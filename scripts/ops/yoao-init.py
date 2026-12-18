@@ -46,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     init_p = sub.add_parser("init", help="Initialize missing credentials idempotently")
     add_common(init_p)
-    init_p.add_argument("--profile", choices=("strict", "lan"), default="strict")
+    init_p.add_argument("--profile", choices=("strict", "lan"), default="lan")
     init_p.add_argument("--existing-data", action="store_true")
     init_p.add_argument("--dry-run", action="store_true")
 

@@ -76,6 +76,8 @@ class _BackendOptions:
     ml_predict_timeout: int
     inference_plugin_private_host_allowlist: tuple[str, ...] = ()
     inference_plugin_loopback_host_allowlist: tuple[str, ...] = ()
+    plugin_security_profile: str = "strict"
+    plugin_lan_policy_enabled: bool = False
 
 
 class _SystemClock:
@@ -282,11 +284,19 @@ async def run() -> None:
     required_value = os.environ.get("INFERENCE_REQUIRED_CAPABILITIES", "")
     required = tuple(required_value.split(",")) if required_value else ()
     private_allowlist, loopback_allowlist = env_host_allowlists()
+    raw_security_profile = (
+        os.environ.get("PLUGIN_SECURITY_PROFILE", "strict").strip().lower()
+    )
+    if raw_security_profile not in {"strict", "lan"}:
+        raise ValueError(f"Invalid PLUGIN_SECURITY_PROFILE: {raw_security_profile!r}")
+    lan_policy_enabled = _boolean_setting("PLUGIN_LAN_POLICY_ENABLED", False)
     options = _BackendOptions(
         ml_health_timeout=int(os.environ.get("ML_HEALTH_TIMEOUT", "10")),
         ml_predict_timeout=int(os.environ.get("ML_PREDICT_TIMEOUT", "100")),
         inference_plugin_private_host_allowlist=private_allowlist,
         inference_plugin_loopback_host_allowlist=loopback_allowlist,
+        plugin_security_profile=raw_security_profile,
+        plugin_lan_policy_enabled=lan_policy_enabled,
     )
     limits = CapabilityLimits(
         video_tracker_window_size_frames=int(
@@ -311,7 +321,9 @@ async def run() -> None:
         if observation_dsn is not None and observation_token is not None:
             observation_data = BackendHealthObservationPostgresData(observation_dsn)
             stack.push_async_callback(observation_data.close)
-            observation_manager = BackendHealthObservationManager(observation_data)
+            observation_manager = BackendHealthObservationManager(
+                observation_data, options=options
+            )
         if registry_dsn is not None and registry_token is not None:
             registry_manager = RegistryEnvSyncManager(registry_dsn)
             stack.push_async_callback(registry_manager.close)

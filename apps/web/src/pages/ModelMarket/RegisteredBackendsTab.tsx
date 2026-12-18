@@ -29,7 +29,7 @@ import {
   type RegistryView,
 } from "./marketUrlState";
 import { collectDiagnostics, mergeTopologyAndSnapshot } from "./runtimeTopology";
-import { GlobalBackendFormModal } from "./GlobalBackendFormModal";
+import { ConnectInferenceServiceModal } from "@/pages/PluginMarket/ConnectInferenceServiceModal";
 import { ServicePoolsSection } from "./registry/ServicePoolsSection";
 import { GPUResourcesSection } from "./registry/GPUResourcesSection";
 import { ProjectBindingsSection } from "./registry/ProjectBindingsSection";
@@ -418,11 +418,7 @@ export function RegisteredBackendsTab(): ReactNode {
           poolsSection
         )}
 
-        <GlobalBackendFormModal
-          open={registerOpen}
-          backend={null}
-          onClose={() => setRegisterOpen(false)}
-        />
+        <ConnectInferenceServiceModal open={registerOpen} onClose={() => setRegisterOpen(false)} />
       </div>
     </TooltipProvider>
   );

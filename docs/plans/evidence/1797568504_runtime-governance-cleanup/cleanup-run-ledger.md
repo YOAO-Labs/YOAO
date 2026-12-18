@@ -40,7 +40,7 @@ Baseline range: `335309206..7fca778bc`
   - **Status: Unknown (未知)** — No shared/production PostgreSQL cluster, deployed hosts, or remote nodes were queried from this local worktree. Conservatively treated as potentially migrated/used where schema history applies (all forward migrations `bo0562`–`bo0564` preserved verbatim).
 
 - **Changes applied in C0**:
-  - Updated [1797559153_runtime-and-plugin-governance.md](../../1797559153_runtime-and-plugin-governance.md): unchecked unverified items, marked partial vs undelivered status per G01–G17, updated status & Outcome.
+  - Updated [1797559153_runtime-and-plugin-governance.md](../../archive/1797559153_runtime-and-plugin-governance.md): unchecked unverified items, marked partial vs undelivered status per G01–G17, updated status & Outcome.
   - Withdrew overstated `[Unreleased]` block from [CHANGELOG.md](../../../../CHANGELOG.md).
   - Appended C0 errata referencing `7fca778bc` to [run-ledger.md](../1797559153_runtime-and-plugin-governance/run-ledger.md).
 

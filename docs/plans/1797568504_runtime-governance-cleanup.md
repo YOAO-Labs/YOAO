@@ -55,7 +55,7 @@ flowchart LR
 
 ### C0 更正交付状态，查清哪些变更已被使用
 
-- [x] 无前置。修改[原计划](1797559153_runtime-and-plugin-governance.md)的状态、勾选和 Outcome，收回 [Unreleased](../../CHANGELOG.md#L39-L49) 中超出证据的表述。保留原提交索引，在[原验收台账](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)末尾追加勘误和旧文件的固定提交引用，不覆盖历史。
+- [x] 无前置。修改[原计划](archive/1797559153_runtime-and-plugin-governance.md)的状态、勾选和 Outcome，收回 [Unreleased](../../CHANGELOG.md#L39-L49) 中超出证据的表述。保留原提交索引，在[原验收台账](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)末尾追加勘误和旧文件的固定提交引用，不覆盖历史。
 - [x] 暂停按“17 项已完成”推广该分支。已部署环境禁止新增共卡、项目自助和未经核验的自动启用。保留现有任务恢复路径。不能把两次 `describe` 当成真实试训，也不能靠关闭新入口解除在途责任。
 - [x] 将 G01 至 G06、G08、G09、G13、G14 标为部分接入，G07、G10 至 G12、G15 至 G17 标为主流程未交付。逐条保留已证实的窄结论。例如 G14 已改多卡探测和预览开关，不等于已有常驻 Agent。原计划的联合验收仍未通过。
 - [x] 单项检查：对每个 G 记录入口、实际调用方、持久状态、可观察结果和失败用例。检查 Git 之外的入口，包括 `pyproject.toml` 包发现、已发 wheel、外部 Plugin-SDK 和 YOAO-Plugins、脚本、服务单元及运维文档。仓内无导入不证明未发布。
@@ -124,6 +124,8 @@ flowchart LR
 
 ## 4. 何时重新做被撤下的能力
 
+> 原[联合治理计划](archive/1797559153_runtime-and-plugin-governance.md)已归档。下表记录清理时的重开条件，不再规定产品优先级。安装与更新的范围和顺序见[新草案](1797580472_plugin-installation-and-updates.md)。
+
 下列条件只约束重新立项，不计入本轮清理。每次最多重开一个用户流程，先交实际入口、调用方和失败用例，再决定是否需要新模块。
 
 | 顺序 | 原项                        | 允许重新开放的证据                                                                                                                                                                                                                                                                                                            |
@@ -151,6 +153,6 @@ flowchart LR
 - Landed cleanup commits (on `deploy/deploy-opt` atop `7fca778bc`): C0 (`cbf7b8878`), C1 (`a19daa483`), C2 (`01b705d99`), C3 (`9feff6bae`), C4 (`2d78d746e`), C5 (`1bce653dc`), C6 (`6f9d1622c`), and C7 (current commit)
 - Handwritten source net change (`7fca778bc` -> C7): **`-7,112` lines** (`+563 / -7,675`, excluding tests/generated/docs/migrations)
 - Release milestone: Not yet determined
-- User / Developer documentation: Updated [1797559153_runtime-and-plugin-governance.md](1797559153_runtime-and-plugin-governance.md), [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md), [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md), and `.env.example`
+- User / Developer documentation: Updated [1797559153_runtime-and-plugin-governance.md](archive/1797559153_runtime-and-plugin-governance.md), [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md), [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md), and `.env.example`
 - CHANGELOG: Overstated `[Unreleased]` block withdrawn in C0
 - Remaining work: Live isolated PostgreSQL `scripts/validate_migrations.py` run (covering `bo0562`–`bo0565`), DB-backed API suites (`test_plugins_marketplace.py`, `test_plugin_deployments.py`, `test_training_runs.py`, `test_training_previews.py`, `test_ism_training_execution_fence.py`), `agent-browser` UI checks, and multi-round Compose compact memory/p95 benchmark in an isolated environment; any withdrawn capability (G05–G07, G10–G12, G15–G17) requires separate approval per Section 4.

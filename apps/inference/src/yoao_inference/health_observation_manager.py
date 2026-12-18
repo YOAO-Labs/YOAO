@@ -87,10 +87,22 @@ def _ignore_observation(_backend_id, _outcome, _seconds) -> None:
     return None
 
 
-def _default_client_factory(backend, timeout_seconds: float) -> BackendTransport:
+def _default_client_factory(
+    backend, timeout_seconds: float, *, base_options: Any = None
+) -> BackendTransport:
     options = SimpleNamespace(
         ml_health_timeout=timeout_seconds,
         ml_predict_timeout=timeout_seconds,
+        inference_plugin_private_host_allowlist=getattr(
+            base_options, "inference_plugin_private_host_allowlist", None
+        ),
+        inference_plugin_loopback_host_allowlist=getattr(
+            base_options, "inference_plugin_loopback_host_allowlist", None
+        ),
+        plugin_security_profile=getattr(base_options, "plugin_security_profile", None),
+        plugin_lan_policy_enabled=getattr(
+            base_options, "plugin_lan_policy_enabled", None
+        ),
     )
     return BackendTransport(
         backend,
@@ -164,9 +176,12 @@ class BackendHealthObservationManager:
         self,
         data: BackendHealthObservationData,
         client_factory: ClientFactory | None = None,
+        *,
+        options: Any = None,
     ) -> None:
         self.data = data
         self.client_factory = client_factory
+        self._options = options
 
     async def readiness(self) -> bool:
         try:
@@ -188,7 +203,9 @@ class BackendHealthObservationManager:
         try:
             backend = _backend_from_json(backend_json)
             client = (
-                _default_client_factory(backend, timeout_seconds)
+                _default_client_factory(
+                    backend, timeout_seconds, base_options=self._options
+                )
                 if self.client_factory is None
                 else self.client_factory(backend)
             )

@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError
 from yoao_inference.host_guard import (
     InferenceAllowlistInvalid,
     InferenceHostDenied,
+    normalize_inference_address,
     resolve_pinned_inference_ips,
-    validate_inference_plugin_url,
 )
 from yoao_inference_contract.gpu import GPUInstallationControlRequest
 from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
@@ -47,7 +46,10 @@ from app.services.inference_gpu import gpu_authority_client
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
 from app.services.ml_routing.contracts import MLBackendQuiescenceError
-from app.services.plugin_egress_settings import get_inference_plugin_allowlists
+from app.services.plugin_egress_settings import (
+    get_effective_inference_security_profile,
+    get_inference_plugin_allowlists,
+)
 from app.services.plugin_installation_observation import (
     PluginLocalGPUCollision,
     PluginObservationRejected,
@@ -55,16 +57,10 @@ from app.services.plugin_installation_observation import (
     observe_direct_plugin_endpoint,
     observe_direct_plugin_registration,
     observe_plugin_endpoint,
-    precheck_direct_plugin_endpoint,
     probe_plugin_installation,
     validate_manifest_capabilities,
     verify_launch_receipt,
 )
-from app.services.plugin_precheck_token import (
-    PrecheckTokenError,
-    verify_precheck_observation_token,
-)
-from app.services.system_settings_service import SystemSettingsService
 
 router = APIRouter(
     prefix="/admin/ml-integrations/plugins",
@@ -254,95 +250,6 @@ async def _cleanup_committed_direct_prepared(
         await db.rollback()
 
 
-class DirectPluginPrecheckRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    url: StrictStr = Field(min_length=1, max_length=512)
-    auth_token: StrictStr = Field(min_length=32, repr=False)
-
-
-class DirectPluginPrecheckResponse(BaseModel):
-    observation_token: str
-    expires_at: int
-    policy_revision: str
-    normalized_url: str
-    plugin_id: str
-    version: str
-    boot_id: str
-    device: str
-    logical_device: str
-    models: list[dict[str, Any]]
-    pools: dict[str, Any]
-    managed_model_compatibility: list[dict[str, Any]]
-    managed_evaluation_supported: bool
-    asset_manifest_sha256: str | None = None
-    terminal_drain_supported: bool
-    capability_digest: str
-
-
-@router.post("/direct/precheck", response_model=DirectPluginPrecheckResponse)
-async def precheck_direct(
-    data: DirectPluginPrecheckRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-):
-    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
-    snapshot = await SystemSettingsService.snapshot(db, admin.id)
-    try:
-        normalized_url = validate_inference_plugin_url(data.url)
-        resolve_pinned_inference_ips(
-            normalized_url,
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=True,
-        )
-    except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_installation_host_denied",
-                "message": str(exc),
-            },
-        ) from None
-    try:
-        result = await precheck_direct_plugin_endpoint(
-            normalized_url=normalized_url,
-            auth_token=data.auth_token,
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            actor_id=admin.id,
-            project_id=None,
-            policy_revision=snapshot.version,
-        )
-    except PluginLocalGPUCollision as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "plugin_direct_gpu_local_collision",
-                "message": str(exc),
-            },
-        ) from None
-    except PluginObservationRejected as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"error_code": "plugin_endpoint_mismatch", "message": str(exc)},
-        ) from None
-    except Exception as exc:
-        if is_host_denied_error(exc):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "plugin_installation_host_denied",
-                    "message": str(exc),
-                },
-            ) from None
-        raise HTTPException(
-            status_code=503,
-            detail={"error_code": "plugin_endpoint_unavailable", "message": str(exc)},
-        ) from None
-    return DirectPluginPrecheckResponse(**result)
-
-
 @router.post("/direct", response_model=PluginInstallationResponse)
 async def register_direct(
     data: RegisterDirectPluginRequest,
@@ -361,15 +268,15 @@ async def register_direct(
                 "message": "Approved managed evaluation requires at least one approved managed model compatibility entry.",
             },
         )
+    effective_profile = get_effective_inference_security_profile()
     private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
-    snapshot = await SystemSettingsService.snapshot(db, admin.id)
     try:
-        normalized_url = validate_inference_plugin_url(data.url)
+        normalized_url = normalize_inference_address(data.url)
         resolve_pinned_inference_ips(
             normalized_url,
             private_host_allowlist=private_allowlist,
             loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=True,
+            enforce_private_and_loopback=(effective_profile == "strict"),
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
         raise HTTPException(
@@ -399,35 +306,7 @@ async def register_direct(
                 )
             except ValueError:
                 raise _conflict() from None
-            evidence, observed_cap_digest = await observe_direct_plugin_registration(
-                db, reserved, data
-            )
-            if data.observation_token:
-                from yoao_inference.plugin_credential_crypto import plugin_token_sha256
-
-                manifest = evidence["manifest"]
-                try:
-                    verify_precheck_observation_token(
-                        data.observation_token,
-                        actor_id=admin.id,
-                        project_id=None,
-                        normalized_url=normalized_url,
-                        auth_token_sha256=plugin_token_sha256(data.auth_token),
-                        policy_revision=snapshot.version,
-                        plugin_id=manifest["plugin_id"],
-                        plugin_version=manifest["version"],
-                        boot_id=evidence["boot_id"],
-                        capability_digest=observed_cap_digest,
-                    )
-                except PrecheckTokenError as exc:
-                    raise HTTPException(
-                        status_code=409,
-                        detail={
-                            "error_code": "plugin_precheck_drift",
-                            "message": str(exc),
-                            "diff": exc.diff,
-                        },
-                    ) from None
+            evidence = await observe_direct_plugin_registration(db, reserved, data)
     except PluginLocalGPUCollision as exc:
         raise HTTPException(
             status_code=409,

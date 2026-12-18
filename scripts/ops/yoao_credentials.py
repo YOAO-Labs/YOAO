@@ -987,7 +987,7 @@ def initialize_credentials(
     env_file: Path,
     secrets_dir: Path,
     mode: Mode = "compose",
-    security_profile: SecurityProfile = "strict",
+    security_profile: SecurityProfile = "lan",
     capabilities: tuple[str, ...] = ("core", "format", "notifications", "connectors"),
     existing_data: bool = False,
     dry_run: bool = False,
@@ -1007,7 +1007,18 @@ def initialize_credentials(
     paired_assignments: dict[str, str] = {}
 
     if "PLUGIN_SECURITY_PROFILE" not in env_map:
-        updates["PLUGIN_SECURITY_PROFILE"] = security_profile
+        effective_init_profile: SecurityProfile = (
+            "strict" if existing_data else security_profile
+        )
+        updates["PLUGIN_SECURITY_PROFILE"] = effective_init_profile
+        if "PLUGIN_LAN_POLICY_ENABLED" not in env_map:
+            updates["PLUGIN_LAN_POLICY_ENABLED"] = (
+                "true"
+                if (effective_init_profile == "lan" and not existing_data)
+                else "false"
+            )
+    elif "PLUGIN_LAN_POLICY_ENABLED" not in env_map:
+        updates["PLUGIN_LAN_POLICY_ENABLED"] = "false"
 
     for spec in specs:
         value, source, spec_errors = _read_spec_state(spec, env_map)

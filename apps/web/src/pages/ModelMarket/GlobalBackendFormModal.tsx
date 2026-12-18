@@ -12,10 +12,9 @@ import {
   type MLBackendAuthMethod,
   type GPUConfigDiagnostic,
   type ProbeResponse,
-  type MLBackendRegistryCreatePayload,
   type MLBackendRegistryUpdatePayload,
 } from "@/api/adminMlIntegrations";
-import { useCreateRegistry, useUpdateRegistry } from "./useGlobalRegistry";
+import { useUpdateRegistry } from "./useGlobalRegistry";
 
 export interface GlobalRegistryEditTarget {
   id: string;
@@ -51,9 +50,7 @@ function resourceOptionLabel(resource: GPUArbiterResourceItem) {
 }
 
 export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
-  const isEdit = !!backend;
   const pushToast = useToastStore((s) => s.push);
-  const create = useCreateRegistry();
   const update = useUpdateRegistry();
 
   const [name, setName] = useState("");
@@ -163,7 +160,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
     }
   }, [open, backend]);
 
-  const submitting = create.isPending || update.isPending;
+  const submitting = update.isPending;
   const parsedBudget = Number(vramBudgetMb);
   const previousBudgetOnResource =
     backend?.gpu_resource_id === gpuResourceId ? (backend.vram_budget_mb ?? 0) : 0;
@@ -245,38 +242,21 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
     }
 
     try {
-      if (isEdit && backend) {
-        const payload: MLBackendRegistryUpdatePayload = {
-          name: trimmedName,
-          url: trimmedUrl,
-          auth_method: authMethod,
-        };
-        if (extraParams !== undefined) payload.extra_params = extraParams;
-        if (token) payload.auth_token = token;
-        if (
-          gpuResourceId !== (backend.gpu_resource_id ?? "") ||
-          budget !== backend.vram_budget_mb
-        ) {
-          payload.gpu_resource_id = gpuResourceId || null;
-          payload.vram_budget_mb = budget;
-        }
-        if (priority !== backend.eviction_priority) payload.eviction_priority = priority;
-        await update.mutateAsync({ id: backend.id, payload });
-        pushToast({ msg: "已更新全局模型服务", kind: "success" });
-      } else {
-        const payload: MLBackendRegistryCreatePayload = {
-          name: trimmedName,
-          url: trimmedUrl,
-          auth_method: authMethod,
-          gpu_resource_id: gpuResourceId || null,
-          vram_budget_mb: budget,
-          eviction_priority: priority,
-        };
-        if (extraParams !== undefined) payload.extra_params = extraParams;
-        if (token) payload.auth_token = token;
-        await create.mutateAsync(payload);
-        pushToast({ msg: "已注册全局模型服务", kind: "success" });
+      if (!backend) return;
+      const payload: MLBackendRegistryUpdatePayload = {
+        name: trimmedName,
+        url: trimmedUrl,
+        auth_method: authMethod,
+      };
+      if (extraParams !== undefined) payload.extra_params = extraParams;
+      if (token) payload.auth_token = token;
+      if (gpuResourceId !== (backend.gpu_resource_id ?? "") || budget !== backend.vram_budget_mb) {
+        payload.gpu_resource_id = gpuResourceId || null;
+        payload.vram_budget_mb = budget;
       }
+      if (priority !== backend.eviction_priority) payload.eviction_priority = priority;
+      await update.mutateAsync({ id: backend.id, payload });
+      pushToast({ msg: "已更新全局模型服务", kind: "success" });
       onClose();
     } catch (e) {
       const apiErr = e as {
@@ -307,11 +287,13 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
     }
   };
 
+  if (!backend) return null;
+
   return (
     <Modal
       open={open}
       onClose={submitting ? () => {} : onClose}
-      title={isEdit ? "编辑全局模型服务" : "注册全局模型服务"}
+      title="编辑全局模型服务"
       width={560}
     >
       <div className="flex flex-col gap-3.5">
@@ -350,8 +332,9 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             className={clsx(INPUT_CLASS, MONO_INPUT_CLASS)}
           />
           <div className={HELP_CLASS}>
-            平台 API 容器可访问的服务地址。Docker 同主机常用{" "}
-            <span className="font-mono">172.17.0.1</span>。
+            填写实际发起请求的平台进程可访问的服务地址；容器内访问宿主机可用宿主机 IP 或{" "}
+            <span className="font-mono">172.17.0.1</span>，裸机部署可直接使用{" "}
+            <span className="font-mono">127.0.0.1</span>。
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Button
@@ -604,12 +587,12 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             max={32}
             value={maxConcurrency}
             onChange={(e) => setMaxConcurrency(e.target.value)}
-            placeholder={isEdit ? "留空保持原值" : "默认 4"}
+            placeholder="留空保持原值"
             className={clsx(INPUT_CLASS, "w-[120px]")}
           />
           <div className={HELP_CLASS}>
-            始终限制单进程 / 事件循环的同时请求；路由强制模式下也限制跨进程的实例并发。
-            {isEdit ? "留空保持原值。" : "留空走默认（4）。"}
+            始终限制单进程 /
+            事件循环的同时请求；路由强制模式下也限制跨进程的实例并发。留空保持原值。
           </div>
         </div>
         <div>
@@ -634,7 +617,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
               )}
             />
           )}
-          {isEdit && <div className={HELP_CLASS}>编辑时留空不会清除服务已有的 extra_params。</div>}
+          <div className={HELP_CLASS}>编辑时留空不会清除服务已有的 extra_params。</div>
         </div>
         {error && (
           <div className="flex items-start gap-1.5 rounded-md border border-status-danger bg-status-danger-soft px-2.5 py-2 text-xs text-status-danger">
@@ -649,7 +632,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             取消
           </Button>
           <Button variant="primary" onClick={onSubmit} disabled={submitting}>
-            {submitting ? "提交中..." : isEdit ? "保存" : "注册"}
+            {submitting ? "提交中..." : "保存"}
           </Button>
         </div>
       </div>

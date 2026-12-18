@@ -18765,131 +18765,6 @@
         "title": "DetectionTruth",
         "type": "object"
       },
-      "DirectPluginPrecheckRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "auth_token": {
-            "minLength": 32,
-            "title": "Auth Token",
-            "type": "string"
-          },
-          "url": {
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "auth_token"
-        ],
-        "title": "DirectPluginPrecheckRequest",
-        "type": "object"
-      },
-      "DirectPluginPrecheckResponse": {
-        "properties": {
-          "asset_manifest_sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Asset Manifest Sha256"
-          },
-          "boot_id": {
-            "title": "Boot Id",
-            "type": "string"
-          },
-          "capability_digest": {
-            "title": "Capability Digest",
-            "type": "string"
-          },
-          "device": {
-            "title": "Device",
-            "type": "string"
-          },
-          "expires_at": {
-            "title": "Expires At",
-            "type": "integer"
-          },
-          "logical_device": {
-            "title": "Logical Device",
-            "type": "string"
-          },
-          "managed_evaluation_supported": {
-            "title": "Managed Evaluation Supported",
-            "type": "boolean"
-          },
-          "managed_model_compatibility": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Managed Model Compatibility",
-            "type": "array"
-          },
-          "models": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Models",
-            "type": "array"
-          },
-          "normalized_url": {
-            "title": "Normalized Url",
-            "type": "string"
-          },
-          "observation_token": {
-            "title": "Observation Token",
-            "type": "string"
-          },
-          "plugin_id": {
-            "title": "Plugin Id",
-            "type": "string"
-          },
-          "policy_revision": {
-            "title": "Policy Revision",
-            "type": "string"
-          },
-          "pools": {
-            "additionalProperties": true,
-            "title": "Pools",
-            "type": "object"
-          },
-          "terminal_drain_supported": {
-            "title": "Terminal Drain Supported",
-            "type": "boolean"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "observation_token",
-          "expires_at",
-          "policy_revision",
-          "normalized_url",
-          "plugin_id",
-          "version",
-          "boot_id",
-          "device",
-          "logical_device",
-          "models",
-          "pools",
-          "managed_model_compatibility",
-          "managed_evaluation_supported",
-          "terminal_drain_supported",
-          "capability_digest"
-        ],
-        "title": "DirectPluginPrecheckResponse",
-        "type": "object"
-      },
       "DirectPluginProbeResponse": {
         "additionalProperties": false,
         "description": "Read-only probe snapshot for an installed inference plugin.",
@@ -26071,6 +25946,554 @@
           "checks"
         ],
         "title": "InferenceBackendReadinessOut",
+        "type": "object"
+      },
+      "InferenceConnectInspectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          },
+          "auth_token": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "InferenceConnectInspectRequest",
+        "type": "object"
+      },
+      "InferenceConnectInspectResponse": {
+        "properties": {
+          "asset_manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Manifest Sha256"
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capabilities"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "effective_security_profile": {
+            "default": "strict",
+            "enum": [
+              "strict",
+              "lan"
+            ],
+            "title": "Effective Security Profile",
+            "type": "string"
+          },
+          "existing_backend_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Backend Id"
+          },
+          "existing_backend_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Backend Name"
+          },
+          "is_interactive": {
+            "default": false,
+            "title": "Is Interactive",
+            "type": "boolean"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "logical_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logical Device"
+          },
+          "managed_evaluation_supported": {
+            "default": false,
+            "title": "Managed Evaluation Supported",
+            "type": "boolean"
+          },
+          "managed_model_compatibility": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Managed Model Compatibility",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "missing_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Capabilities",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "normalized_url": {
+            "title": "Normalized Url",
+            "type": "string"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id"
+          },
+          "registration_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "external_backend",
+                  "direct_plugin"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Mode"
+          },
+          "requires_auth": {
+            "default": false,
+            "title": "Requires Auth",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "auth_required",
+              "auth_failed",
+              "unreachable",
+              "incompatible",
+              "gpu_collision"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "strict_auth_required": {
+            "default": false,
+            "title": "Strict Auth Required",
+            "type": "boolean"
+          },
+          "suggested_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Name"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "status",
+          "normalized_url",
+          "latency_ms"
+        ],
+        "title": "InferenceConnectInspectResponse",
+        "type": "object"
+      },
+      "InferenceConnectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          },
+          "approved_managed_evaluation": {
+            "default": false,
+            "title": "Approved Managed Evaluation",
+            "type": "boolean"
+          },
+          "approved_managed_model_compatibility": {
+            "items": {
+              "$ref": "#/components/schemas/ManagedModelCompatibility"
+            },
+            "title": "Approved Managed Model Compatibility",
+            "type": "array"
+          },
+          "asset_manifest_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Manifest Sha256"
+          },
+          "auth_token": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "eviction_priority": {
+            "default": 0,
+            "title": "Eviction Priority",
+            "type": "integer"
+          },
+          "gpu_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Resource Id"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 32.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "source_tier": {
+            "default": "third_party",
+            "enum": [
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          },
+          "vram_budget_mb": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vram Budget Mb"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "InferenceConnectRequest",
+        "type": "object"
+      },
+      "InferenceConnectResponse": {
+        "properties": {
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "installation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation Id"
+          },
+          "is_interactive": {
+            "default": false,
+            "title": "Is Interactive",
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "normalized_url": {
+            "title": "Normalized Url",
+            "type": "string"
+          },
+          "pool_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pool Id"
+          },
+          "project_enabled": {
+            "default": false,
+            "title": "Project Enabled",
+            "type": "boolean"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "registration_mode": {
+            "enum": [
+              "external_backend",
+              "direct_plugin"
+            ],
+            "title": "Registration Mode",
+            "type": "string"
+          },
+          "registry_id": {
+            "format": "uuid",
+            "title": "Registry Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "registry_id",
+          "registration_mode",
+          "name",
+          "normalized_url",
+          "state"
+        ],
+        "title": "InferenceConnectResponse",
         "type": "object"
       },
       "InferencePluginSummary": {
@@ -42297,6 +42720,15 @@
       },
       "PluginRuntimeReadinessOut": {
         "properties": {
+          "effective_inference_security_profile": {
+            "default": "strict",
+            "enum": [
+              "strict",
+              "lan"
+            ],
+            "title": "Effective Inference Security Profile",
+            "type": "string"
+          },
           "format_adapter_encryption_key_configured": {
             "title": "Format Adapter Encryption Key Configured",
             "type": "boolean"
@@ -42317,6 +42749,11 @@
           "notification_channel_verify_rate_limit_per_minute": {
             "title": "Notification Channel Verify Rate Limit Per Minute",
             "type": "integer"
+          },
+          "plugin_lan_policy_enabled": {
+            "default": false,
+            "title": "Plugin Lan Policy Enabled",
+            "type": "boolean"
           },
           "plugin_security_profile": {
             "default": "strict",
@@ -51597,17 +52034,6 @@
             "title": "Name",
             "type": "string"
           },
-          "observation_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Observation Token"
-          },
           "publisher": {
             "anyOf": [
               {
@@ -51898,6 +52324,59 @@
           "open_count"
         ],
         "title": "RegistrationDayPoint",
+        "type": "object"
+      },
+      "RegistryDisconnectResponse": {
+        "properties": {
+          "disconnected": {
+            "default": true,
+            "title": "Disconnected",
+            "type": "boolean"
+          },
+          "pool_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pool Enabled"
+          },
+          "pool_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pool Id"
+          },
+          "registry_id": {
+            "format": "uuid",
+            "title": "Registry Id",
+            "type": "string"
+          },
+          "traffic_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic State"
+          }
+        },
+        "required": [
+          "registry_id"
+        ],
+        "title": "RegistryDisconnectResponse",
         "type": "object"
       },
       "RemoteCatalogPluginItemOut": {
@@ -81313,6 +81792,100 @@
         ]
       }
     },
+    "/api/v1/admin/ml-integrations/connect": {
+      "post": {
+        "description": "统一地址直连接入：有完整插件凭据走直连插件，无控制凭据走外部推理后端并自动就绪。",
+        "operationId": "connect_inference_service_api_v1_admin_ml_integrations_connect_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceConnectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Connect Inference Service",
+        "tags": [
+          "admin-ml-integrations"
+        ]
+      }
+    },
+    "/api/v1/admin/ml-integrations/connect/inspect": {
+      "post": {
+        "description": "只填地址自动补全协议并探测 /health 与 /setup，识别名称、模型、设备与认证需求。",
+        "operationId": "inspect_inference_service_api_v1_admin_ml_integrations_connect_inspect_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceConnectInspectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceConnectInspectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect Inference Service",
+        "tags": [
+          "admin-ml-integrations"
+        ]
+      }
+    },
     "/api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger": {
       "post": {
         "description": "Clear stale Redis GPU Arbiter ledger keys for a configured GPU and re-trigger repair.",
@@ -81628,52 +82201,6 @@
           }
         ],
         "summary": "Register Direct",
-        "tags": [
-          "admin-plugin-installations"
-        ]
-      }
-    },
-    "/api/v1/admin/ml-integrations/plugins/direct/precheck": {
-      "post": {
-        "operationId": "precheck_direct_api_v1_admin_ml_integrations_plugins_direct_precheck_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DirectPluginPrecheckRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DirectPluginPrecheckResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Precheck Direct",
         "tags": [
           "admin-plugin-installations"
         ]
@@ -82503,6 +83030,55 @@
           }
         ],
         "summary": "Update Registry",
+        "tags": [
+          "admin-ml-integrations"
+        ]
+      }
+    },
+    "/api/v1/admin/ml-integrations/registry/{registry_id}/disconnect": {
+      "post": {
+        "description": "解除外部推理服务连接：仅停止平台新派发，保留在途任务、历史依赖与外部进程。",
+        "operationId": "disconnect_registry_api_v1_admin_ml_integrations_registry__registry_id__disconnect_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Registry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryDisconnectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Disconnect Registry",
         "tags": [
           "admin-ml-integrations"
         ]

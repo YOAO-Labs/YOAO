@@ -267,6 +267,15 @@ async def get_personal_notification_egress_allowlist(db: AsyncSession) -> list[s
     )
 
 
+def get_effective_inference_security_profile() -> str:
+    from yoao_inference.host_guard import effective_inference_security_profile
+
+    return effective_inference_security_profile(
+        settings.plugin_security_profile,
+        lan_policy_enabled=settings.plugin_lan_policy_enabled,
+    )
+
+
 def read_plugin_runtime_readiness() -> dict[str, object]:
     from app.config import resolve_optional_secret
     from yoao_inference.plugin_credential_crypto import (
@@ -298,6 +307,8 @@ def read_plugin_runtime_readiness() -> dict[str, object]:
         ),
         "inference_plugin_encryption_key_configured": _has_key(_inference_key),
         "plugin_security_profile": str(settings.plugin_security_profile),
+        "plugin_lan_policy_enabled": bool(settings.plugin_lan_policy_enabled),
+        "effective_inference_security_profile": get_effective_inference_security_profile(),
         "plugin_security_profile_source": "deployment",
         "training_enabled": bool(settings.training_enabled),
         "training_heartbeat_timeout_seconds": int(

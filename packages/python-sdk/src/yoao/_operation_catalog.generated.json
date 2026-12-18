@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 830,
+  "operation_count": 832,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -34461,6 +34461,104 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/ml-integrations/connect",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/connect",
+      "operation_id": "connect_inference_service_api_v1_admin_ml_integrations_connect_post",
+      "summary": "Connect Inference Service",
+      "description": "统一地址直连接入：有完整插件凭据走直连插件，无控制凭据走外部推理后端并自动就绪。",
+      "tags": [
+        "admin-ml-integrations"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "ml_registry.connect"
+      ],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "201": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceConnectResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/InferenceConnectRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/ml-integrations/connect/inspect",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/connect/inspect",
+      "operation_id": "inspect_inference_service_api_v1_admin_ml_integrations_connect_inspect_post",
+      "summary": "Inspect Inference Service",
+      "description": "只填地址自动补全协议并探测 /health 与 /setup，识别名称、模型、设备与认证需求。",
+      "tags": [
+        "admin-ml-integrations"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "ml_registry.inspect_connect"
+      ],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceConnectInspectResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/InferenceConnectInspectRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger",
       "method": "POST",
       "path": "/api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger",
@@ -34656,55 +34754,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/RegisterDirectPluginRequest"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/ml-integrations/plugins/direct/precheck",
-      "method": "POST",
-      "path": "/api/v1/admin/ml-integrations/plugins/direct/precheck",
-      "operation_id": "precheck_direct_api_v1_admin_ml_integrations_plugins_direct_precheck_post",
-      "summary": "Precheck Direct",
-      "description": null,
-      "tags": [
-        "admin-plugin-installations"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "plugins.precheck_direct"
-      ],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DirectPluginPrecheckResponse"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/DirectPluginPrecheckRequest"
             }
           }
         }
@@ -35226,6 +35275,56 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/MLBackendRegistryCreate"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/ml-integrations/registry/{registry_id}/disconnect",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/registry/{registry_id}/disconnect",
+      "operation_id": "disconnect_registry_api_v1_admin_ml_integrations_registry__registry_id__disconnect_post",
+      "summary": "Disconnect Registry",
+      "description": "解除外部推理服务连接：仅停止平台新派发，保留在途任务、历史依赖与外部进程。",
+      "tags": [
+        "admin-ml-integrations"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "ml_registry.disconnect"
+      ],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Registry Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistryDisconnectResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
             }
           }
         }
@@ -68812,6 +68911,61 @@
       ]
     },
     {
+      "name": "ml_registry.connect",
+      "module": "yoao.client",
+      "class": "MLRegistry",
+      "method": "connect",
+      "parameters": [
+        {
+          "name": "address",
+          "kind": "keyword_only",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "auth_token",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "name",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "project_id",
+          "kind": "keyword_only",
+          "annotation": "IdLike | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "fields",
+          "kind": "var_keyword",
+          "annotation": "Any",
+          "required": false,
+          "default": null,
+          "opaque": true
+        }
+      ],
+      "return_type": "dict[str, Any]",
+      "python_only": true,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/ml-integrations/connect"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/ml-integrations/connect"
+      ],
+      "calls": [],
+      "external_http": false
+    },
+    {
       "name": "ml_registry.create",
       "module": "yoao.client",
       "class": "MLRegistry",
@@ -68863,6 +69017,65 @@
       ],
       "api_operations": [
         "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}"
+      ],
+      "calls": [],
+      "external_http": false
+    },
+    {
+      "name": "ml_registry.disconnect",
+      "module": "yoao.client",
+      "class": "MLRegistry",
+      "method": "disconnect",
+      "parameters": [
+        {
+          "name": "registry_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "dict[str, Any]",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/ml-integrations/registry/{registry_id}/disconnect"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/ml-integrations/registry/{registry_id}/disconnect"
+      ],
+      "calls": [],
+      "external_http": false
+    },
+    {
+      "name": "ml_registry.inspect_connect",
+      "module": "yoao.client",
+      "class": "MLRegistry",
+      "method": "inspect_connect",
+      "parameters": [
+        {
+          "name": "address",
+          "kind": "keyword_only",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "auth_token",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "dict[str, Any]",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/ml-integrations/connect/inspect"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/ml-integrations/connect/inspect"
       ],
       "calls": [],
       "external_http": false
@@ -70061,39 +70274,6 @@
       ],
       "api_operations": [
         "GET /api/v1/admin/ml-integrations/plugins/installations"
-      ],
-      "calls": [],
-      "external_http": false
-    },
-    {
-      "name": "plugins.precheck_direct",
-      "module": "yoao.plugins",
-      "class": "PluginInstallations",
-      "method": "precheck_direct",
-      "parameters": [
-        {
-          "name": "url",
-          "kind": "keyword_only",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "auth_token",
-          "kind": "keyword_only",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "dict[str, object]",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/ml-integrations/plugins/direct/precheck"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/ml-integrations/plugins/direct/precheck"
       ],
       "calls": [],
       "external_http": false

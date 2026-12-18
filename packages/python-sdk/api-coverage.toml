@@ -12,7 +12,6 @@ watched_tags = ["*"]
 "POST /api/v1/admin/training/leases/force-release" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/training/preview-leases/force-release" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/ml-integrations/plugins/direct" = { status = "covered" }
-"POST /api/v1/admin/ml-integrations/plugins/direct/precheck" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}" = { status = "covered" }
@@ -134,10 +133,13 @@ watched_tags = ["*"]
 "PATCH /api/v1/tasks/{task_id}/point-cloud/camera-members/{member_id}" = { status = "covered" }
 "PATCH /api/v1/tasks/{task_id}/point-cloud/cameras/{camera_role}/calibration" = { status = "covered" }
 "PATCH /api/v1/tasks/{task_id}/video/tracks/{annotation_id}/mask-keyframes/{frame_index}" = { status = "covered" }
+"POST /api/v1/admin/ml-integrations/connect" = { status = "covered" }
+"POST /api/v1/admin/ml-integrations/connect/inspect" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/observe/smoke-test" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/probe" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/registry" = { status = "covered" }
+"POST /api/v1/admin/ml-integrations/registry/{registry_id}/disconnect" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/registry/{registry_id}/health" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/registry/{registry_id}/unload" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/service-pools" = { status = "covered" }

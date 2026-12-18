@@ -75,7 +75,7 @@ import {
   type PluginInferenceRuntimeContext,
   type PluginPowerSwitchState,
 } from "./PluginDetailView";
-import { DirectInferenceConnectModal } from "./DirectInferenceConnectModal";
+import { ConnectInferenceServiceModal } from "./ConnectInferenceServiceModal";
 import { FormatAdapterConnectModal } from "./FormatAdapterConnectModal";
 import { userPreferencesQueryKey } from "@/pages/Workbench/state/useUserPreferences";
 import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
@@ -3335,39 +3335,15 @@ export function PluginMarketPage({
         onEnableRecommended={(id) => void handleEnableRecommendedChannelEvents(id)}
       />
 
-      <DirectInferenceConnectModal
+      <ConnectInferenceServiceModal
         open={url.register === "inference"}
         prefill={registerPrefill?.extensionPoint === "inference" ? registerPrefill : null}
-        showInitialValidationDemo={showValidationDemoInRegister}
         onClose={() => {
           setRegisterPrefill(null);
           patchUrl({ register: "" });
         }}
-        onSubmit={async (created) => {
-          await adminInferencePluginsApi.registerDirect({
-            name: created.name,
-            url: created.endpointUrl,
-            auth_token: created.authToken,
-            source_tier: created.sourceTier,
-            display_name: created.displayName,
-            description: created.description,
-            homepage: created.homepage,
-            publisher: created.publisher,
-            license: created.license,
-            asset_manifest_sha256: created.assetManifestSha256,
-            approved_managed_model_compatibility: created.approvedManagedModelCompatibility,
-            approved_managed_evaluation: created.approvedManagedEvaluation,
-            ...(created.observationToken ? { observation_token: created.observationToken } : {}),
-          });
-          await queryClient.invalidateQueries({
-            queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
-          });
-          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-          setRegisterPrefill(null);
-          patchUrl({ register: "" });
-          const msg = `已接入${EXTENSION_POINT_LABELS.inference}插件「${created.displayName}」`;
-          setPoliteNotice(msg);
-          pushToast({ msg, kind: "success" });
+        onConnected={(connected) => {
+          setPoliteNotice(`已连接推理服务「${connected.name}」`);
         }}
       />
 

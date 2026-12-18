@@ -68,6 +68,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.secrets_dir.stat().st_mode), 0o700)
         env_map = parse_env_file(self.env_file)
         self.assertEqual(env_map["PLUGIN_SECURITY_PROFILE"], "strict")
+        self.assertEqual(env_map["PLUGIN_LAN_POLICY_ENABLED"], "false")
         self.assertEqual(
             env_map["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"],
             env_map["CONNECTOR_ENCRYPTION_KEY_FILE"],
@@ -124,6 +125,34 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertEqual(
                 Path(env_after[var]).read_text(encoding="utf-8").strip(), expected
             )
+
+    def test_fresh_init_defaults_to_lan_and_legacy_lan_upgrade_preserves_strict(
+        self,
+    ) -> None:
+        fresh = initialize_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            mode="compose",
+            capabilities=("core",),
+        )
+        self.assertTrue(fresh["ok"], fresh["errors"])
+        fresh_env = parse_env_file(self.env_file)
+        self.assertEqual(fresh_env["PLUGIN_SECURITY_PROFILE"], "lan")
+        self.assertEqual(fresh_env["PLUGIN_LAN_POLICY_ENABLED"], "true")
+
+        legacy_env_file = self.root / "legacy.env"
+        legacy_secrets = self.root / "legacy_secrets"
+        legacy_env_file.write_text("PLUGIN_SECURITY_PROFILE=lan\n", encoding="utf-8")
+        upgraded = initialize_credentials(
+            env_file=legacy_env_file,
+            secrets_dir=legacy_secrets,
+            mode="compose",
+            capabilities=("core",),
+        )
+        self.assertTrue(upgraded["ok"], upgraded["errors"])
+        upgraded_env = parse_env_file(legacy_env_file)
+        self.assertEqual(upgraded_env["PLUGIN_SECURITY_PROFILE"], "lan")
+        self.assertEqual(upgraded_env["PLUGIN_LAN_POLICY_ENABLED"], "false")
 
     def test_mutual_exclusion_and_existing_value_precedence(self) -> None:
         from cryptography.fernet import Fernet

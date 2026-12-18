@@ -720,6 +720,8 @@ class PluginRuntimeReadinessOut(BaseModel):
     notification_channel_encryption_key_configured: bool
     inference_plugin_encryption_key_configured: bool = False
     plugin_security_profile: Literal["strict", "lan"] = "strict"
+    plugin_lan_policy_enabled: bool = False
+    effective_inference_security_profile: Literal["strict", "lan"] = "strict"
     plugin_security_profile_source: Literal["deployment"] = "deployment"
     training_enabled: bool
     training_heartbeat_timeout_seconds: int

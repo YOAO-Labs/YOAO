@@ -11,20 +11,67 @@ from app.config import Settings
 from yoao_inference.host_guard import (
     InferenceHostDenied,
     build_pinned_http_transport,
+    effective_inference_security_profile,
+    normalize_inference_address,
     resolve_pinned_inference_ips,
     validate_inference_plugin_url,
 )
 
 
-def test_security_profile_defaults_to_strict_and_rejects_unknown() -> None:
+def test_security_profile_defaults_to_strict_and_preserves_legacy_lan_upgrade() -> None:
     default_settings = Settings(_env_file=None)
     assert default_settings.plugin_security_profile == "strict"
+    assert default_settings.plugin_lan_policy_enabled is False
+    assert (
+        effective_inference_security_profile(
+            default_settings.plugin_security_profile,
+            lan_policy_enabled=default_settings.plugin_lan_policy_enabled,
+        )
+        == "strict"
+    )
 
-    lan_settings = Settings(_env_file=None, plugin_security_profile="lan")
-    assert lan_settings.plugin_security_profile == "lan"
+    legacy_lan = Settings(_env_file=None, plugin_security_profile="lan")
+    assert legacy_lan.plugin_security_profile == "lan"
+    assert legacy_lan.plugin_lan_policy_enabled is False
+    assert (
+        effective_inference_security_profile(
+            legacy_lan.plugin_security_profile,
+            lan_policy_enabled=legacy_lan.plugin_lan_policy_enabled,
+        )
+        == "strict"
+    )
+
+    opted_in_lan = Settings(
+        _env_file=None,
+        plugin_security_profile="lan",
+        plugin_lan_policy_enabled=True,
+    )
+    assert (
+        effective_inference_security_profile(
+            opted_in_lan.plugin_security_profile,
+            lan_policy_enabled=opted_in_lan.plugin_lan_policy_enabled,
+        )
+        == "lan"
+    )
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, plugin_security_profile="permissive")
+
+
+def test_normalize_inference_address_adds_http_scheme_and_blocks_metadata_literals() -> (
+    None
+):
+    assert (
+        normalize_inference_address("192.168.1.100:8080") == "http://192.168.1.100:8080"
+    )
+    assert normalize_inference_address("127.0.0.1:8080/") == "http://127.0.0.1:8080"
+    assert (
+        normalize_inference_address("https://gpu.lan:8443/") == "https://gpu.lan:8443"
+    )
+    with pytest.raises(InferenceHostDenied):
+        normalize_inference_address("169.254.169.254:80")
+    with pytest.raises(InferenceHostDenied):
+        normalize_inference_address("http://[::ffff:169.254.169.254]:80")
 
 
 @pytest.mark.parametrize(

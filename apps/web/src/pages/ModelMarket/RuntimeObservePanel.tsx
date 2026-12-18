@@ -23,7 +23,7 @@ import { mergeTopologyAndSnapshot, type RuntimeTopologyViewModel } from "./runti
 import { ServicePoolRuntimeTable } from "./runtime/ServicePoolRuntimeTable";
 import { EnvOnlyContainerCard } from "./runtime/EnvOnlyContainerCard";
 import { FreshnessIndicator } from "./runtime/FreshnessIndicator";
-import { GlobalBackendFormModal } from "./GlobalBackendFormModal";
+import { ConnectInferenceServiceModal } from "@/pages/PluginMarket/ConnectInferenceServiceModal";
 import type { VariantWarmTarget } from "./VariantPanel";
 import { invalidateRuntimeQueries } from "./runtime/LifecycleActions";
 
@@ -220,7 +220,10 @@ export function RuntimeObservePanel(): React.ReactElement {
         </section>
 
         {registerOpen && (
-          <GlobalBackendFormModal open={registerOpen} onClose={() => setRegisterOpen(false)} />
+          <ConnectInferenceServiceModal
+            open={registerOpen}
+            onClose={() => setRegisterOpen(false)}
+          />
         )}
       </div>
     </TooltipProvider>

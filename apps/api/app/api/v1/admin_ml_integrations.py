@@ -30,8 +30,20 @@ from yoao_inference_contract.topology import to_record
 from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
 from yoao_protocol_v2.backend_auth import normalized_backend_url
 from yoao_inference.gpu.policy import strict_gpu_loaded_evidence
+from yoao_inference.host_guard import (
+    InferenceAllowlistInvalid,
+    InferenceHostDenied,
+    normalize_inference_address,
+    resolve_pinned_inference_ips,
+)
+from yoao_inference_contract.plugin import (
+    ManagedModelCompatibility,
+    PluginSourceTier,
+    RegisterDirectPluginRequest,
+    has_reserved_plugin_metadata,
+)
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import AnyHttpUrl, BaseModel, Field, TypeAdapter
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -88,6 +100,11 @@ from app.services.ml_backend import (
     MLBackendURLConflict,
 )
 from app.services.project_aggregates import count_visible_projects_by_primary_pool
+from app.services.plugin_egress_settings import (
+    get_effective_inference_security_profile,
+    get_inference_plugin_allowlists,
+)
+from app.services.plugin_installation_observation import inspect_inference_address
 from app.services.workspace_read_relations import project_rows
 
 
@@ -290,15 +307,30 @@ class ProbeResponse(BaseModel):
 async def probe_backend(
     payload: ProbeRequest,
     db: AsyncSession = Depends(get_db),
-    _admin: IdentityActorFacts = Depends(
-        require_roles(UserRole.PROJECT_ADMIN, UserRole.SUPER_ADMIN)
-    ),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
     """探测一个 ML backend URL 的 /health 端点; 不写 DB."""
-    _validate_probe_base_url(payload.url)
+    effective_profile = get_effective_inference_security_profile()
+    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
+    try:
+        normalized_url = normalize_inference_address(payload.url)
+        resolve_pinned_inference_ips(
+            normalized_url,
+            private_host_allowlist=private_allowlist,
+            loopback_host_allowlist=loopback_allowlist,
+            enforce_private_and_loopback=(effective_profile == "strict"),
+        )
+    except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_installation_host_denied",
+                "message": str(exc),
+            },
+        ) from None
     try:
         endpoint = BackendRequestOnlyEndpoint(
-            url=payload.url.rstrip("/"),
+            url=normalized_url,
             auth_method=payload.auth_method,
             auth_token=payload.auth_token,
         )
@@ -334,6 +366,454 @@ async def probe_backend(
         gpu_info=health.get("gpu_info"),
         cache=health.get("cache"),
         model_version=health.get("model_version"),
+    )
+
+
+class InferenceConnectInspectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: str = Field(..., min_length=1, max_length=512)
+    auth_token: str | None = Field(default=None, max_length=512, repr=False)
+
+
+class InferenceConnectInspectResponse(BaseModel):
+    status: Literal[
+        "ready",
+        "auth_required",
+        "auth_failed",
+        "unreachable",
+        "incompatible",
+        "gpu_collision",
+    ]
+    normalized_url: str
+    latency_ms: int
+    status_code: int | None = None
+    message: str | None = None
+    registration_mode: Literal["external_backend", "direct_plugin"] | None = None
+    requires_auth: bool = False
+    strict_auth_required: bool = False
+    effective_security_profile: Literal["strict", "lan"] = "strict"
+    suggested_name: str | None = None
+    plugin_id: str | None = None
+    version: str | None = None
+    device: str | None = None
+    logical_device: str | None = None
+    is_interactive: bool = False
+    models: list[dict[str, Any]] = Field(default_factory=list)
+    capabilities: dict[str, Any] | None = None
+    managed_model_compatibility: list[dict[str, Any]] = Field(default_factory=list)
+    managed_evaluation_supported: bool = False
+    asset_manifest_sha256: str | None = None
+    missing_capabilities: list[str] = Field(default_factory=list)
+    existing_backend_id: str | None = None
+    existing_backend_name: str | None = None
+
+
+class InferenceConnectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: str = Field(..., min_length=1, max_length=512)
+    auth_token: str | None = Field(default=None, max_length=512, repr=False)
+    name: str | None = Field(default=None, max_length=255)
+    project_id: UUID | None = None
+    source_tier: PluginSourceTier = "third_party"
+    display_name: str | None = Field(default=None, max_length=64)
+    description: str | None = Field(default=None, max_length=280)
+    homepage: str | None = Field(default=None, max_length=512)
+    publisher: str | None = Field(default=None, max_length=120)
+    license: str | None = Field(default=None, max_length=120)
+    asset_manifest_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    approved_managed_model_compatibility: list[ManagedModelCompatibility] = Field(
+        default_factory=list
+    )
+    approved_managed_evaluation: bool = False
+    gpu_resource_id: str | None = None
+    vram_budget_mb: int | None = Field(default=None, ge=1)
+    eviction_priority: int = 0
+    max_concurrency: int | None = Field(default=None, ge=1, le=32)
+
+
+class InferenceConnectResponse(BaseModel):
+    registry_id: UUID
+    pool_id: UUID | None = None
+    installation_id: UUID | None = None
+    registration_mode: Literal["external_backend", "direct_plugin"]
+    name: str
+    normalized_url: str
+    state: str
+    version: str | None = None
+    device: str | None = None
+    models: list[dict[str, Any]] = Field(default_factory=list)
+    is_interactive: bool = False
+    project_id: UUID | None = None
+    project_enabled: bool = False
+
+
+class RegistryDisconnectResponse(BaseModel):
+    registry_id: UUID
+    pool_id: UUID | None = None
+    disconnected: bool = True
+    traffic_state: str | None = None
+    pool_enabled: bool | None = None
+
+
+@router.post("/connect/inspect", response_model=InferenceConnectInspectResponse)
+async def inspect_inference_service(
+    payload: InferenceConnectInspectRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> InferenceConnectInspectResponse:
+    """只填地址自动补全协议并探测 /health 与 /setup，识别名称、模型、设备与认证需求。"""
+    effective_profile = get_effective_inference_security_profile()
+    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
+    health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
+    try:
+        result = await inspect_inference_address(
+            raw_address=payload.address,
+            auth_token=payload.auth_token,
+            private_host_allowlist=private_allowlist,
+            loopback_host_allowlist=loopback_allowlist,
+            effective_security_profile=effective_profile,
+            timeout_seconds=float(health_timeout or 10.0),
+        )
+    except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_installation_host_denied",
+                "message": str(exc),
+            },
+        ) from None
+    existing = await MLBackendService(db).get_by_url(result["normalized_url"])
+    if existing is not None:
+        result["existing_backend_id"] = str(existing.id)
+        result["existing_backend_name"] = existing.name
+    return InferenceConnectInspectResponse(**result)
+
+
+@router.post("/connect", response_model=InferenceConnectResponse, status_code=201)
+async def connect_inference_service(
+    payload: InferenceConnectRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> InferenceConnectResponse:
+    """统一地址直连接入：有完整插件凭据走直连插件，无控制凭据走外部推理后端并自动就绪。"""
+    effective_profile = get_effective_inference_security_profile()
+    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
+    health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
+    token = (
+        payload.auth_token.strip()
+        if payload.auth_token and payload.auth_token.strip()
+        else None
+    )
+
+    try:
+        inspected = await inspect_inference_address(
+            raw_address=payload.address,
+            auth_token=token,
+            private_host_allowlist=private_allowlist,
+            loopback_host_allowlist=loopback_allowlist,
+            effective_security_profile=effective_profile,
+            timeout_seconds=float(health_timeout or 10.0),
+        )
+    except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_installation_host_denied",
+                "message": str(exc),
+            },
+        ) from None
+
+    status = inspected["status"]
+    if status == "auth_required":
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "error_code": "inference_auth_required",
+                "message": inspected["message"]
+                or "该服务需要认证凭据，请提供 Bearer Token。",
+            },
+        )
+    if status == "auth_failed":
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "error_code": "inference_auth_failed",
+                "message": inspected["message"] or "凭据认证失败，不会降级为匿名连接。",
+            },
+        )
+    if status == "gpu_collision":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_direct_gpu_local_collision",
+                "message": inspected["message"] or "外部 GPU 服务与本机受管 GPU 冲突。",
+            },
+        )
+    if status == "incompatible":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "inference_protocol_incompatible",
+                "message": inspected["message"] or "服务协议不兼容或缺少推理能力。",
+                "missing_capabilities": inspected["missing_capabilities"],
+            },
+        )
+    if status != "ready":
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "inference_endpoint_unreachable",
+                "message": inspected["message"] or "无法连接到目标推理服务。",
+            },
+        )
+
+    if effective_profile == "strict" and token is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "strict_mode_requires_auth",
+                "message": "严格模式要求提供访问令牌，不允许匿名连接外部推理服务。",
+            },
+        )
+
+    normalized_url = inspected["normalized_url"]
+    svc = MLBackendService(db)
+    existing = await svc.get_by_url(normalized_url)
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "ml_backend_url_conflict",
+                "message": f"该地址已连接为推理服务 ({existing.name})",
+            },
+        )
+
+    derived_name = (
+        payload.name.strip()
+        if payload.name and payload.name.strip()
+        else (inspected["suggested_name"] or normalized_url)
+    )[:120]
+
+    registration_mode: Literal["external_backend", "direct_plugin"] = (
+        inspected["registration_mode"] or "external_backend"
+    )
+    installation_id: UUID | None = None
+    topology = InferenceTopologyData(db)
+
+    if registration_mode == "direct_plugin" and token is not None:
+        from app.api.v1.admin_plugin_installations import register_direct
+
+        direct_req = RegisterDirectPluginRequest(
+            name=derived_name,
+            url=normalized_url,
+            auth_token=token,
+            source_tier=payload.source_tier,
+            display_name=payload.display_name or derived_name[:64],
+            description=payload.description,
+            homepage=payload.homepage,
+            publisher=payload.publisher,
+            license=payload.license,
+            asset_manifest_sha256=payload.asset_manifest_sha256,
+            approved_managed_model_compatibility=payload.approved_managed_model_compatibility,
+            approved_managed_evaluation=payload.approved_managed_evaluation,
+        )
+        installed = await register_direct(direct_req, request, db=db, admin=admin)
+        registry_id = installed.registry_id
+        installation_id = installed.installation.installation_id
+        pool = await topology.pool_for_registry(registry_id)
+        pool_id = pool.id if pool is not None else None
+        state = "connected"
+    else:
+        extra_params: dict[str, Any] = {}
+        if payload.max_concurrency is not None:
+            extra_params["max_concurrency"] = payload.max_concurrency
+        try:
+            backend = await svc.create_registry(
+                name=derived_name,
+                url=normalized_url,
+                source="manual",
+                is_interactive=bool(inspected["is_interactive"]),
+                auth_method="token" if token is not None else "none",
+                auth_token=token,
+                extra_params=extra_params,
+                gpu_resource_id=payload.gpu_resource_id,
+                vram_budget_mb=payload.vram_budget_mb,
+                eviction_priority=payload.eviction_priority,
+            )
+        except GPUClaimConfigurationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "gpu_config_invalid",
+                    "message": str(exc),
+                    "diagnostics": [
+                        to_record(diagnostic) for diagnostic in exc.diagnostics
+                    ],
+                },
+            ) from exc
+        registry_id = backend.id
+        await AuditService.log(
+            db,
+            actor=admin,
+            action="ml_registry.connected",
+            target_type="ml_backend",
+            target_id=str(registry_id),
+            request=request,
+            status_code=201,
+            detail={
+                "name": derived_name,
+                "url": normalized_url,
+                "registration_mode": "external_backend",
+                "auth_method": "token" if token is not None else "none",
+            },
+        )
+        await db.commit()
+        if settings.inference_health_observation_url:
+            await backend_control_service(db).check_health(registry_id)
+            await db.commit()
+        else:
+            from types import SimpleNamespace
+            from yoao_inference.backend_transport import BackendTransport
+            from yoao_inference.health import BackendHealthCoordinator
+            from app.services.inference_health_data import InferenceHealthData
+            from app.services.inference_limits import capability_limits_from_settings
+
+            opts = SimpleNamespace(
+                ml_health_timeout=float(health_timeout or 10.0),
+                ml_predict_timeout=float(settings.ml_predict_timeout),
+                inference_plugin_private_host_allowlist=tuple(private_allowlist),
+                inference_plugin_loopback_host_allowlist=tuple(loopback_allowlist),
+                plugin_security_profile=settings.plugin_security_profile,
+                plugin_lan_policy_enabled=settings.plugin_lan_policy_enabled,
+            )
+
+            def _direct_factory(_backend_fact):
+                ep = SimpleNamespace(
+                    id=registry_id,
+                    url=normalized_url,
+                    auth_method="token" if token is not None else "none",
+                    auth_token=token,
+                    gpu_resource_id=payload.gpu_resource_id,
+                    vram_budget_mb=payload.vram_budget_mb,
+                    extra_params=extra_params,
+                    health_meta=None,
+                )
+                return BackendTransport(
+                    ep, options=opts, dispatch_context=None, observe=None
+                )
+
+            await BackendHealthCoordinator(
+                InferenceHealthData(db),
+                client_factory=_direct_factory,
+                capability_limits_factory=capability_limits_from_settings,
+            ).check_health(registry_id)
+            await db.commit()
+        pool = await topology.pool_for_registry(registry_id)
+        if pool is not None and not pool.enabled:
+            await topology.patch_pool(pool.id, {"enabled": True})
+            await db.commit()
+        pool = await topology.pool_for_registry(registry_id)
+        pool_id = pool.id if pool is not None else None
+        fresh = await svc.get_registry(registry_id)
+        state = fresh.state if fresh is not None else "connected"
+
+    project_enabled = False
+    if payload.project_id is not None and pool_id is not None:
+        from app.services.project_access import get_workspace_project
+
+        await get_workspace_project(
+            db, actor_id=admin.id, project_id=payload.project_id
+        )
+        await svc.set_project_pool_enablement(payload.project_id, pool_id, enabled=True)
+        await AuditService.log(
+            db,
+            actor=admin,
+            action="project.ml_backend_pool_enabled",
+            target_type="project",
+            target_id=str(payload.project_id),
+            request=request,
+            status_code=200,
+            detail={"pool_id": str(pool_id), "registry_id": str(registry_id)},
+        )
+        await db.commit()
+        project_enabled = True
+
+    return InferenceConnectResponse(
+        registry_id=registry_id,
+        pool_id=pool_id,
+        installation_id=installation_id,
+        registration_mode=registration_mode,
+        name=derived_name,
+        normalized_url=normalized_url,
+        state=state,
+        version=inspected["version"],
+        device=inspected["device"],
+        models=inspected["models"],
+        is_interactive=bool(inspected["is_interactive"]),
+        project_id=payload.project_id if project_enabled else None,
+        project_enabled=project_enabled,
+    )
+
+
+@router.post(
+    "/registry/{registry_id}/disconnect",
+    response_model=RegistryDisconnectResponse,
+)
+async def disconnect_registry(
+    registry_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> RegistryDisconnectResponse:
+    """解除外部推理服务连接：仅停止平台新派发，保留在途任务、历史依赖与外部进程。"""
+    topology = InferenceTopologyData(db)
+    registry = await topology.registry_facts(registry_id)
+    if registry is None:
+        raise HTTPException(status_code=404, detail="模型服务不存在")
+    if has_reserved_plugin_metadata(registry.extra_params):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_installation_owner_required",
+                "message": "受管或直连插件实例请使用插件停用与退役流程解除连接。",
+            },
+        )
+    pool = await topology.pool_for_registry(registry_id)
+    pool_id: UUID | None = None
+    traffic_state: str | None = None
+    pool_enabled: bool | None = None
+    if pool is not None:
+        pool_id = pool.id
+        members = await topology.pool_members(pool.id)
+        member = next((m for m in members if m.registry_id == registry_id), None)
+        if member is not None and member.traffic_state != "draining":
+            await topology.drain_member(pool.id, registry_id)
+        traffic_state = "draining"
+        if pool.legacy_instance_id == registry_id and pool.enabled:
+            await topology.patch_pool(pool.id, {"enabled": False})
+            pool_enabled = False
+        else:
+            pool_enabled = pool.enabled
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="ml_registry.disconnected",
+        target_type="ml_backend",
+        target_id=str(registry_id),
+        request=request,
+        status_code=200,
+        detail={"pool_id": str(pool_id) if pool_id else None},
+    )
+    await db.commit()
+    return RegistryDisconnectResponse(
+        registry_id=registry_id,
+        pool_id=pool_id,
+        disconnected=True,
+        traffic_state=traffic_state,
+        pool_enabled=pool_enabled,
     )
 
 

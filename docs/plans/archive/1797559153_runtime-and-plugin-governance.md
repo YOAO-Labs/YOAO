@@ -1,6 +1,14 @@
 # YOAO 本体部署、推理插件与训练执行联合治理实施计划
 
-> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01–G09、G13–G14。
+> Status: superseded。已停止按 G01 至 G17 推进，未通过联合验收。后续安装体验见[插件安装与更新计划草案](../1797580472_plugin-installation-and-updates.md)。
+>
+> **归档原因：原计划违背了降低安装门槛的初衷。** 用户希望本机点安装即可试跑，局域网有 SSH 就直接安装或推送镜像，没有 SSH 就自行部署后只填 `IP:端口`，上游更新后能直接升级。原计划却先规定不减少任何治理步骤，只合并表单、预填参数。这样即使少点几次，管理员仍得先配置执行组件、授权地址、配对令牌和确认能力。目录同步也没有解决已安装实例的升级和回滚。
+>
+> 原计划还把统一 Agent、跨载体资格和 GPU 协调放进同一轮交付。部分新增模块只有自身单测，没有生产调用方。按里程碑统计完成度掩盖了用户仍不能完成安装的事实。后续按真实操作验收，把后台能做的校验交给系统，不把宿主控制权、资源互斥或任务恢复一起删掉。
+>
+> 归档停止的是原排期，不是回退已接入的修复。下文保留 `deploy/deploy-opt` 在基线 `335309206` 上的原始方案，供追溯。原依赖图、复选框和默认值不再指导实施。
+
+## 原始目标（历史记录）
 
 运维一次初始化环境，按需选择 Compose 或裸机。超管在一个页面完成推理插件接入、核准和试跑。项目负责人可以在获准的目标范围内自助直连，不必先把团队模型注册成全平台服务。三种载体对同一项业务能力执行同一套资格检查。
 
@@ -55,25 +63,25 @@ flowchart TD
 
 | 来源   | 仓库事实与冲突                                                                                                                                                                                                                                                                                                                                     | 最终决定                                                                                                     |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| M1、R1 | [配置模板](../../.env.example#L55-L65)把恢复、发布、导出分给不同账号。[Inference](../../apps/inference/README.md)已经用一个进程承载八项能力，仍按用途授权。把 `SECRET_KEY` 分发给这些进程会让每个持有者都能派生其他凭据。                                                                                                                          | G01 自动生成、分发独立凭据。G08 不把缺失的受限连接串回退到主库。                                             |
-| M1     | [注册意图](../../apps/api/app/services/inference_topology_data.py#L499-L511)传递 `auth_token`，[安装 SQL](../../apps/api/alembic/sql/0513_inference_plugin_direct_mode.sql#L75-L84)直接写该值。观察报文加密和 API 脱敏不能证明 Registry 字段已加密。                                                                                               | 将推理凭据静态加密列为 G02 的独立交付项，不把它写成已满足的前提。                                            |
-| M2、M5 | [出网配置](../../apps/api/app/services/plugin_egress_settings.py#L34-L91)有八项，直连推理只用私网、回环两项。默认放开内网再下放任意 URL，会让项目用户借平台访问其他内网服务。                                                                                                                                                                      | G03 只简化本次需要的授权，G06 单独控制项目、目标和数据用途。                                                 |
-| M4     | [部署弹窗](../../apps/web/src/pages/PluginMarket/InferenceContainerDeployModal.tsx#L365-L404)已在提交前解析标签。[部署 SDK](../../packages/python-sdk/src/yoao/plugin_deployment.py#L447-L461)已生成令牌，并[注入注册 ID 和验签材料](../../packages/python-sdk/src/yoao/plugin_deployment.py#L580-L608)。                                          | 不再造标签解析或注册 ID 握手。保留先锁摘要再启动，不能先跑浮动标签、事后用 ImageID 补记。                    |
-| M4、R3 | [直连观察](../../apps/api/app/services/plugin_installation_observation.py#L760-L796)已校验实时声明与授权子集。[资产守卫](../../packages/python-sdk/src/yoao_inference_contract/plugin_assets.py#L244-L320)已区分外管权重和有清单的直连。                                                                                                           | G04 预填、集中确认；G07 只准备选定变体。探活不产生授权，下载成功不等于准入。                                 |
-| M4、M5 | [直连注册](../../apps/api/app/api/v1/admin_plugin_installations.py#L249-L361)已有预留、观察、提交、路由对账、激活和单实例池处理。[项目启用](../../apps/api/app/api/v1/ml_backends.py#L453-L526)是另一项授权。                                                                                                                                      | G05、G06 编排既有操作，不承诺跨 HTTP 的单事务。移除不能凭超时、离线或 `force` 跳过排空。                     |
-| M3、R4 | [注册](../../apps/api/app/services/plugin_installation_observation.py#L629-L653)和[派发](../../apps/inference/src/yoao_inference/gpu/backend_dispatch.py#L270-L299)拦截的是未受管直连占用受管卡或身份不明，并非禁止所有裸机 GPU。[生命周期协议](../../packages/python-sdk/src/yoao_protocol_v2/lifecycle.py#L169-L183)已有 `/drain` 和 `/unload`。 | G11、G12 自动化配钥、资格验证和故障对账。保留签发与验签分离，不引入共享 HMAC 或第二套卸载协议。              |
-| R1、R2 | [装配清单](../../apps/api/app/assembly/modules/platform.py#L62-L130)区分基础、生产叠加和独立 LAN 栈。草案列出的 PostgreSQL、Redis、MinIO、API、前端、Worker、Beat 已是七项，还未计推理。                                                                                                                                                           | G08 以同等功能下的资源占用和队列可用性验收，不承诺六容器或内存减半。G09 不把已有开发启动方式当作生产监督器。 |
-| R5     | 通用市场投影容纳训练器的 `local_process`，但[推理契约](../../packages/python-sdk/src/yoao_inference_contract/plugin.py#L37-L42)只有 `direct` 和 `container`。[启动收据](../../apps/api/alembic/sql/0527_ism_inference_plugin_saga_and_health.sql#L139-L186)仍要求真实容器身份。                                                                    | G10 增加独立的进程收据和执行器。虚拟环境只隔离依赖，不作为不可信代码的安全边界。                             |
+| M1、R1 | [配置模板](../../../.env.example#L55-L65)把恢复、发布、导出分给不同账号。[Inference](../../../apps/inference/README.md)已经用一个进程承载八项能力，仍按用途授权。把 `SECRET_KEY` 分发给这些进程会让每个持有者都能派生其他凭据。                                                                                                                          | G01 自动生成、分发独立凭据。G08 不把缺失的受限连接串回退到主库。                                             |
+| M1     | [注册意图](../../../apps/api/app/services/inference_topology_data.py#L499-L511)传递 `auth_token`，[安装 SQL](../../../apps/api/alembic/sql/0513_inference_plugin_direct_mode.sql#L75-L84)直接写该值。观察报文加密和 API 脱敏不能证明 Registry 字段已加密。                                                                                               | 将推理凭据静态加密列为 G02 的独立交付项，不把它写成已满足的前提。                                            |
+| M2、M5 | [出网配置](../../../apps/api/app/services/plugin_egress_settings.py#L34-L91)有八项，直连推理只用私网、回环两项。默认放开内网再下放任意 URL，会让项目用户借平台访问其他内网服务。                                                                                                                                                                      | G03 只简化本次需要的授权，G06 单独控制项目、目标和数据用途。                                                 |
+| M4     | [部署弹窗](../../../apps/web/src/pages/PluginMarket/InferenceContainerDeployModal.tsx#L365-L404)已在提交前解析标签。[部署 SDK](../../../packages/python-sdk/src/yoao/plugin_deployment.py#L447-L461)已生成令牌，并[注入注册 ID 和验签材料](../../../packages/python-sdk/src/yoao/plugin_deployment.py#L580-L608)。                                          | 不再造标签解析或注册 ID 握手。保留先锁摘要再启动，不能先跑浮动标签、事后用 ImageID 补记。                    |
+| M4、R3 | [直连观察](../../../apps/api/app/services/plugin_installation_observation.py#L760-L796)已校验实时声明与授权子集。[资产守卫](../../../packages/python-sdk/src/yoao_inference_contract/plugin_assets.py#L244-L320)已区分外管权重和有清单的直连。                                                                                                           | G04 预填、集中确认；G07 只准备选定变体。探活不产生授权，下载成功不等于准入。                                 |
+| M4、M5 | [直连注册](../../../apps/api/app/api/v1/admin_plugin_installations.py#L249-L361)已有预留、观察、提交、路由对账、激活和单实例池处理。[项目启用](../../../apps/api/app/api/v1/ml_backends.py#L453-L526)是另一项授权。                                                                                                                                      | G05、G06 编排既有操作，不承诺跨 HTTP 的单事务。移除不能凭超时、离线或 `force` 跳过排空。                     |
+| M3、R4 | [注册](../../../apps/api/app/services/plugin_installation_observation.py#L629-L653)和[派发](../../../apps/inference/src/yoao_inference/gpu/backend_dispatch.py#L270-L299)拦截的是未受管直连占用受管卡或身份不明，并非禁止所有裸机 GPU。[生命周期协议](../../../packages/python-sdk/src/yoao_protocol_v2/lifecycle.py#L169-L183)已有 `/drain` 和 `/unload`。 | G11、G12 自动化配钥、资格验证和故障对账。保留签发与验签分离，不引入共享 HMAC 或第二套卸载协议。              |
+| R1、R2 | [装配清单](../../../apps/api/app/assembly/modules/platform.py#L62-L130)区分基础、生产叠加和独立 LAN 栈。草案列出的 PostgreSQL、Redis、MinIO、API、前端、Worker、Beat 已是七项，还未计推理。                                                                                                                                                           | G08 以同等功能下的资源占用和队列可用性验收，不承诺六容器或内存减半。G09 不把已有开发启动方式当作生产监督器。 |
+| R5     | 通用市场投影容纳训练器的 `local_process`，但[推理契约](../../../packages/python-sdk/src/yoao_inference_contract/plugin.py#L37-L42)只有 `direct` 和 `container`。[启动收据](../../../apps/api/alembic/sql/0527_ism_inference_plugin_saga_and_health.sql#L139-L186)仍要求真实容器身份。                                                                    | G10 增加独立的进程收据和执行器。虚拟环境只隔离依赖，不作为不可信代码的安全边界。                             |
 
 ### 训练执行
 
 | 建议              | 仓库事实与冲突                                                                                                                                                                                                                                                                                                                                                                                                                                             | 最终决定                                                                                                                                                                               |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. 去掉桥接容器   | [训练叠加文件](../../infra/compose/docker-compose.training.yml#L1-L24)把命名卷、模型目录和宿主 socket 挂入桥接容器。[作业启动器](../../apps/training-executor/training_executor/plugin_runner.py#L444-L475)把容器内解析出的绝对路径交给宿主守护进程。两边路径不保证同义；[固定非 root 用户](../../apps/training-executor/Dockerfile)也不保证有 socket 权限。                                                                                               | G14 迁移监督器的部署位置，保留双轨执行内核和共享 `ContainerRuntimePort`。不靠放宽 socket 权限、猜卷路径或把宿主虚拟环境挂进桥接容器解决。                                              |
-| 2. 免手填注册     | [容器自动接入](../../apps/web/src/pages/PluginMarket/TrainerContainerOnboardModal.tsx#L117-L149)已有标签解析和可选启用。[Runner](../../scripts/ops/plugin-deployer-runner.py#L1717-L1841)从 OCI 标签取清单、剔除 `artifact`、断网执行 `describe`，所谓冒烟仅再做一次 `describe`。现有[报告校验](../../apps/api/app/services/trainer_plugins.py#L396-L436)核对摘要与身份，不能证明实际跑过 `train`。                                                        | G15 复用自动入口，补本地包和真实隔离试训。手工表单不再是常规路径。两次能力一致只证明发现可重复，不满足 [ADR-0189 的资格要求](../adr/archive/0189-trainer-extension-point.md#L29-L36)。 |
-| 3. 多卡及同卡     | [平台已枚举多槽](../../apps/api/app/services/training_adapters.py#L99-L127)，[子进程已按 UUID 设置可见卡](../../apps/training-executor/training_executor/plugin_runner.py#L319-L337)。问题是[监督器探测](../../apps/training-executor/training_executor/worker.py#L123-L150)要求整机只见一张卡，且[训练租约](../../apps/api/app/db/models/training_run.py#L204-L227)不代表推理已停。                                                                       | G14 按槽选卡，G16 由仲裁方排空并独占交接。复用签名 `/drain` 与 `/unload`，不让 Agent 直调插件，不增加 `/lifecycle/unload`。                                                            |
-| 4. 同机直挂       | [冻结任务](../../apps/api/app/workers/training_dataset.py#L724-L784)生成并发布 ZIP，含[重新生成的标签、划分和元数据](../../apps/api/app/services/training_dataset_bridge.py#L270-L345)，不是原图目录。[监督器](../../apps/training-executor/training_executor/worker.py#L1146-L1159)限制下载为 24 GiB，[解包](../../apps/training-executor/training_executor/files.py#L45-L74)另限展开总量与条目数。                                                       | G17 只读复用与已发布版本等价的不可变快照。不能把原始数据目录或可变硬链接树当冻结输入。保留远端和历史版本的 ZIP 路径。                                                                  |
-| 5. 凭据与摘要减负 | [Runner](../../scripts/ops/plugin-deployer-runner.py#L2701-L2716)使用超管 API Key；执行器共享令牌还用于[训练](../../apps/api/app/services/training_runs.py#L734-L740)和[预览](../../apps/api/app/services/training_previews.py#L318-L324)的租约令牌计算。桥接镜像是 Compose 必填，[原生监督器](../../apps/training-executor/training_executor/worker.py#L186-L189)已允许不填；[训练制品](../../apps/api/app/services/training_runs.py#L466-L488)另行冻结。 | G13 自动下发分权凭据，G14 移除桥接镜像配置。两档均可输入标签，资格验证前锁定制品，每次启动核实实际身份。不能用平台 `SECRET_KEY` 给节点派生通用权限，也不执行浮动标签。                 |
+| 1. 去掉桥接容器   | 原训练叠加文件 `335309206:infra/compose/docker-compose.training.yml`把命名卷、模型目录和宿主 socket 挂入桥接容器。[作业启动器](../../../apps/training-executor/training_executor/plugin_runner.py#L444-L475)把容器内解析出的绝对路径交给宿主守护进程。两边路径不保证同义；[固定非 root 用户](../../../apps/training-executor/Dockerfile)也不保证有 socket 权限。                                                                                               | G14 迁移监督器的部署位置，保留双轨执行内核和共享 `ContainerRuntimePort`。不靠放宽 socket 权限、猜卷路径或把宿主虚拟环境挂进桥接容器解决。                                              |
+| 2. 免手填注册     | [容器自动接入](../../../apps/web/src/pages/PluginMarket/TrainerContainerOnboardModal.tsx#L117-L149)已有标签解析和可选启用。[Runner](../../../scripts/ops/plugin-deployer-runner.py#L1717-L1841)从 OCI 标签取清单、剔除 `artifact`、断网执行 `describe`，所谓冒烟仅再做一次 `describe`。现有[报告校验](../../../apps/api/app/services/trainer_plugins.py#L396-L436)核对摘要与身份，不能证明实际跑过 `train`。                                                        | G15 复用自动入口，补本地包和真实隔离试训。手工表单不再是常规路径。两次能力一致只证明发现可重复，不满足 [ADR-0189 的资格要求](../../adr/archive/0189-trainer-extension-point.md#L29-L36)。 |
+| 3. 多卡及同卡     | [平台已枚举多槽](../../../apps/api/app/services/training_adapters.py#L99-L127)，[子进程已按 UUID 设置可见卡](../../../apps/training-executor/training_executor/plugin_runner.py#L319-L337)。问题是[监督器探测](../../../apps/training-executor/training_executor/worker.py#L123-L150)要求整机只见一张卡，且[训练租约](../../../apps/api/app/db/models/training_run.py#L204-L227)不代表推理已停。                                                                       | G14 按槽选卡，G16 由仲裁方排空并独占交接。复用签名 `/drain` 与 `/unload`，不让 Agent 直调插件，不增加 `/lifecycle/unload`。                                                            |
+| 4. 同机直挂       | [冻结任务](../../../apps/api/app/workers/training_dataset.py#L724-L784)生成并发布 ZIP，含[重新生成的标签、划分和元数据](../../../apps/api/app/services/training_dataset_bridge.py#L270-L345)，不是原图目录。[监督器](../../../apps/training-executor/training_executor/worker.py#L1146-L1159)限制下载为 24 GiB，[解包](../../../apps/training-executor/training_executor/files.py#L45-L74)另限展开总量与条目数。                                                       | G17 只读复用与已发布版本等价的不可变快照。不能把原始数据目录或可变硬链接树当冻结输入。保留远端和历史版本的 ZIP 路径。                                                                  |
+| 5. 凭据与摘要减负 | [Runner](../../../scripts/ops/plugin-deployer-runner.py#L2701-L2716)使用超管 API Key；执行器共享令牌还用于[训练](../../../apps/api/app/services/training_runs.py#L734-L740)和[预览](../../../apps/api/app/services/training_previews.py#L318-L324)的租约令牌计算。桥接镜像是 Compose 必填，[原生监督器](../../../apps/training-executor/training_executor/worker.py#L186-L189)已允许不填；[训练制品](../../../apps/api/app/services/training_runs.py#L466-L488)另行冻结。 | G13 自动下发分权凭据，G14 移除桥接镜像配置。两档均可输入标签，资格验证前锁定制品，每次启动核实实际身份。不能用平台 `SECRET_KEY` 给节点派生通用权限，也不执行浮动标签。                 |
 
 以上为源码和契约审查。路径错位和权限不足取决于部署环境。点击数、五秒完成试训、内存或磁盘减半、零 OOM 和全能力百分比都不是实测结果。
 
@@ -93,7 +101,7 @@ flowchart TD
 
 出网规则取交集。平台硬拒绝优先，其次是部署限制、扩展域规则、项目授权。只靠新增白名单不能越过上层拒绝。系统设置保留数据库覆写、环境基线与修订冲突语义；清空授权与恢复环境默认是两种操作。关闭自助入口只阻止新接入；撤销目标授权或切回严格档后，不再向失去授权的目标发送新请求。保留既有记录和未结责任，明确展示需要重新授权或人工核验的实例。
 
-格式适配器、组织通知、个人通知和目录源各用原域策略。个人自定义 Webhook 继续只允许获准公网 HTTPS 目标。遵循 [ADR-0217](../adr/0217-notification-channel-managed-deploy-and-personal-channels.md) 和 [ADR-0218](../adr/0218-format-adapter-unified-registry-and-v2-protocol.md)，不把推理内网许可复制给其他扩展点。
+格式适配器、组织通知、个人通知和目录源各用原域策略。个人自定义 Webhook 继续只允许获准公网 HTTPS 目标。遵循 [ADR-0217](../../adr/0217-notification-channel-managed-deploy-and-personal-channels.md) 和 [ADR-0218](../../adr/0218-format-adapter-unified-registry-and-v2-protocol.md)，不把推理内网许可复制给其他扩展点。
 
 ### 3.2 推理载体、能力、授权分开判断
 
@@ -110,7 +118,7 @@ flowchart TD
 
 - Inference 管理安装、Registry、池、路由、观察和 GPU。市场只投影与发起命令，不建立第二套安装表。API 和普通 Worker 不导入第三方插件，也不接触 Docker socket。
 - Workspace 决定项目权限和主池。Jobs 冻结执行与派发身份，Labeling 决定最终写入。历史任务不随默认池或能力升级换模型。Learning 独立核对权重、类别顺序、运行时、试用和发布。推理插件不承担训练。
-- 以 [ADR-0190](../adr/archive/0190-inference-plugin-generalization-and-direct-tier.md)、[ADR-0211](../adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md) 为边界，参考 [ADR-0180](../adr/0180-installable-inference-plugins.md) 和[训练器受管模式](../adr/archive/0189-trainer-extension-point.md)。改变受管资格、协议或进程边界前，相关 PR 须附维护者接受的补充决策。
+- 以 [ADR-0190](../../adr/archive/0190-inference-plugin-generalization-and-direct-tier.md)、[ADR-0211](../../adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md) 为边界，参考 [ADR-0180](../../adr/0180-installable-inference-plugins.md) 和[训练器受管模式](../../adr/archive/0189-trainer-extension-point.md)。改变受管资格、协议或进程边界前，相关 PR 须附维护者接受的补充决策。
 
 ### 3.3 一次提交不等于一次事务
 
@@ -124,9 +132,9 @@ flowchart TD
 - `yoao-host` 管本体，`yoao-node-agent` 管执行节点。两者可分机，Compose 本体也能使用宿主 Agent。一个 Agent 安装单元包含部署 Runner、按槽运行的训练监督器和节点级 CPU 预览监督器。各自拉取、独立运行和恢复。长时间训练、镜像构建或上传不得阻塞其他角色的心跳与取消。
 - 本文的 Runner 指部署职责，G14 后不再要求单独安装第二个守护程序。Learning 管理训练器注册与资格、训练租约、实验和产物，按项目权限判定是否允许执行。Inference 管理推理路由和受管 GPU 准入。节点报告观察与执行结果，不替任一方审批。插件市场不增加调度器。
 - `container` 是训练默认载体。`local_process` 仅供明确批准的受信软件，使用独立、锁定的 `uv`、venv 或 conda 环境。禁止把缺 Docker、缺 GPU 或验证失败解释为允许换载体。训练器无 `direct` 档。Agent 不导入 PyTorch 或第三方训练器，实际依赖包含锁定的 `yoao-sdk`、`httpx`、`psutil`，容器能力另需本机运行时。
-- [一次性作业契约](../../packages/python-sdk/src/training_contract/trainer_plugin.py)不变。监督器拉取带围栏的任务，准备已冻结的 `spec.json`、数据、基座和可选初始化或续训权重。一次调用只运行一个 `train`，读 `events.jsonl`、`result.json`，校验事件序号、退出状态、检查点和产物。可选 `preview` 独立走 CPU 限额与超时，不能初始化 CUDA。
-- 遵守 [ADR-0189 的恢复与隔离约束](../adr/archive/0189-trainer-extension-point.md#L59-L78)。提交、领取、心跳、完成、续训均复核授权；按原生进程计预算。启动前持锁并持久化 `spawn_intent`，重启先核对日志和孤儿，再领取。取消、超时、撤权或 OOM 后须确认容器或整个进程组退出。心跳丢失置 `lost` 并保租，不能凭过期推断退出。
-- 只有监督器能以当前尝试身份传输数据并生成执行 `manifest.json`。保留不可变上传清单、按原存储归属全量回读、大小及哈希核对、[原生加载成员收据](../../apps/api/app/services/training_runs.py#L1223-L1245)、脱敏观测与幂等 `finish`。续训仅使用已提交的检查点，新尝试隔离旧写入。执行证据扩展放在平台与节点契约，不给严格的训练器线载荷塞新字段。
+- [一次性作业契约](../../../packages/python-sdk/src/training_contract/trainer_plugin.py)不变。监督器拉取带围栏的任务，准备已冻结的 `spec.json`、数据、基座和可选初始化或续训权重。一次调用只运行一个 `train`，读 `events.jsonl`、`result.json`，校验事件序号、退出状态、检查点和产物。可选 `preview` 独立走 CPU 限额与超时，不能初始化 CUDA。
+- 遵守 [ADR-0189 的恢复与隔离约束](../../adr/archive/0189-trainer-extension-point.md#L59-L78)。提交、领取、心跳、完成、续训均复核授权；按原生进程计预算。启动前持锁并持久化 `spawn_intent`，重启先核对日志和孤儿，再领取。取消、超时、撤权或 OOM 后须确认容器或整个进程组退出。心跳丢失置 `lost` 并保租，不能凭过期推断退出。
+- 只有监督器能以当前尝试身份传输数据并生成执行 `manifest.json`。保留不可变上传清单、按原存储归属全量回读、大小及哈希核对、[原生加载成员收据](../../../apps/api/app/services/training_runs.py#L1223-L1245)、脱敏观测与幂等 `finish`。续训仅使用已提交的检查点，新尝试隔离旧写入。执行证据扩展放在平台与节点契约，不给严格的训练器线载荷塞新字段。
 
 ## 4. 实施清单
 
@@ -195,10 +203,10 @@ flowchart TD
 ### G08 精简 Compose 的资源和维护成本（部分接入）
 
 - [ ] 独立。部署与 Jobs 负责人修改三份 `docker-compose*.yml`、`infra/compose/`、`app/assembly/modules/`、`scripts/ops/development-restart.py` 和 `production-health-recover.py`。
-- [ ] 建立按部署方式、进程、队列、权限和资源限制列出的启动清单。以[队列路由](../../apps/api/app/modules/jobs/queue_routes.json)、装配模块、任务显式队列和实际订阅交叉校验。开发、整栈生产、LAN 生产默认分别为 13、14、13 个常驻服务，均含八组 Worker 和单例 Beat。整栈生产叠加基础文件，LAN 独立且外接 PostgreSQL 和对象存储。监控、一次性迁移、推理与训练按实际启用另列。
+- [ ] 建立按部署方式、进程、队列、权限和资源限制列出的启动清单。以[队列路由](../../../apps/api/app/modules/jobs/queue_routes.json)、装配模块、任务显式队列和实际订阅交叉校验。开发、整栈生产、LAN 生产默认分别为 13、14、13 个常驻服务，均含八组 Worker 和单例 Beat。整栈生产叠加基础文件，LAN 独立且外接 PostgreSQL 和对象存储。监控、一次性迁移、推理与训练按实际启用另列。
 - [ ] 增加可选 `compact` 配置，先降低普通、CPU 和导出组的预派生并发，保留金字塔内存限制及独立控制队列。仅当权限、资源限制、故障隔离和时延要求一致才合并消费者。扩容配置替换对应分组，不叠加两套调度。未通过对照前不改存量默认拓扑。
 - [ ] 单测：覆盖 `default,media,cleanup,audit`、`maintenance`、`ml,gpu`、`ml.cpu`、`export`、`image-pyramid`、`gpu.control`、`jobs.recovery`。核验进程实际环境及挂载，不能通过共享环境文件继承不应持有的凭据。维护、媒体、导出、恢复和 GPU 控制保留专权。通知内嵌模式只沿用已有回退；独立发布者失败不回退。
-- [ ] 实机：按上述三种文件组合分别用 `docker compose config --services` 核对清单，再核对运行实例及 Celery 实际订阅。向每组派发代表作业，制造一次提交后未发布，证明单例 Beat 触发恢复且只提交一次业务结果。[恢复入口](../../apps/api/app/workers/jobs_dispatch.py#L64-L102)只校验同库两类 LOGIN，不是恢复任务本身。
+- [ ] 实机：按上述三种文件组合分别用 `docker compose config --services` 核对清单，再核对运行实例及 Celery 实际订阅。向每组派发代表作业，制造一次提交后未发布，证明单例 Beat 触发恢复且只提交一次业务结果。[恢复入口](../../../apps/api/app/workers/jobs_dispatch.py#L64-L102)只校验同库两类 LOGIN，不是恢复任务本身。
 - [ ] 对照：相同功能、同一负载下采集常驻容器内存总量、重载峰值与各队列等待时间。精简档须降低稳态内存且控制、恢复队列等待时延不超第 5 节门槛；否则保留原拓扑，不以减少服务数抵偿丢任务或授权扩大。
 
 ### G09 无 Docker 的本体交付（部分接入）
@@ -206,7 +214,7 @@ flowchart TD
 - [ ] 依赖 G01、G08。运维负责人在 `scripts/ops/` 提供 `yoao-host`，扩展 `infra/systemd/`。复用 `scripts/worktree_runtime.py` 的进程管理经验，不复用开发数据库、重载模式或精简测试调度。
 - [ ] `check` 核验锁定的 Python 与 `uv` 环境、TrackEval、FFmpeg、FFprobe、libvips、ICC、Web 构建物、网关、数据库扩展及授权、Redis、桶、目录权限和端口。`migrate` 由独立迁移身份显式执行并重放授权；`up` 只查版本和就绪，不持有迁移身份。新装向导串联初始化、迁移、授权、首个超管和启动，不执行开发 seed。
 - [ ] `up/status/logs/down` 与 systemd 共用 G08 清单，单次只由一种监督器管理。启动 API、静态站点与反代、选定 Worker、单例 Beat。按需启动 `apps/inference`、`apps/media-probe`、`apps/media`、`apps/mask-store` 和 `apps/storage-gateway`。执行节点由 G14 单独管理，本体不再额外拉起训练监督器。保留健康依赖、脱敏轮转日志、失败清理和限时优雅退出。服务地址和文件路径显式配置，不依赖容器 DNS 或 `/run/secrets`。
-- [ ] 单测：重复启动、残留 PID、端口冲突、子进程退出、错误 DSN、缺授权、错误根目录均须定位到具体组件。禁止启动第二个 Beat、误停外部进程或让 Worker 越权。Linux `x86_64`、`aarch64` 还须验证 [openat2 安全打开](../../packages/filesystem-read/src/yoao_filesystem_read/roots.py#L111-L141)。
+- [ ] 单测：重复启动、残留 PID、端口冲突、子进程退出、错误 DSN、缺授权、错误根目录均须定位到具体组件。禁止启动第二个 Beat、误停外部进程或让 Worker 越权。Linux `x86_64`、`aarch64` 还须验证 [openat2 安全打开](../../../packages/filesystem-read/src/yoao_filesystem_read/roots.py#L111-L141)。
 - [ ] 实机：无 Docker 的 Linux 用已有 PG、Redis 和 S3 冷启动，经真实网关登录，原地引用、标注保存、导出、直连试跑、重启后读回，核对源字节未变。拒绝越根、符号链接和不支持的内核。macOS 只按实际通过的上传或对象存储路径声明试用支持，不降级为普通路径读取；无 systemd 时使用前台监督。
 - [ ] 对照：记录冷启动到首个可保存任务的耗时、稳定进程数和重启后的遗留进程数。Docker 调用、重复调度器与退出后遗留的自管子进程均为零。
 
@@ -242,18 +250,18 @@ flowchart TD
 - [ ] 依赖 G01。身份、部署与 Learning 负责人修改 `scripts/ops/bootstrap-remote-deployer.sh`、`plugin-deployer-runner.py`、`admin_plugin_deployments.py`、`plugin_deploy_operations.py`、`training_runs.py`、`training_previews.py`、`training_observability.py` 和执行器认证配置。
 - [ ] 本机由初始化工具直接写入独立随机凭据；远端用短时、一次性配对码经认证的加密连接注册。绑定部署、节点、用途和允许的槽。节点私有目录 `0700`、凭据文件 `0600`，支持按用途撤销和轮换。节点不持有 `SECRET_KEY`、超管通用 Key、数据库或长期对象存储密钥。训练子进程不继承任何节点凭据。
 - [ ] 部署身份只可拉取本节点已授权任务、写进度和提交绑定作业的结果。现有推理、训练器、通知渠道的注册、核准、启停与补偿由平台按原操作者和任务范围复核后调用原业务入口。节点不能自行添加动作或提升 `source_tier`。本地文件队列也须核验任务归属和有效授权，不能靠读写目录取得超管权限。
-- [ ] 将[执行器认证](../../apps/api/app/api/v1/training_runs.py#L81-L91)与租约校验分开。训练、预览的领取重放和恢复使用各自的服务端密钥与版本，绑定资源、尝试或预览、领取 ID 和围栏。旧密钥只验证存量在途任务至收尾，撤销的节点不得新领任务。同步更新就绪检查、观测脱敏、调用端和旧任务恢复；不能只替换请求头。
+- [ ] 将[执行器认证](../../../apps/api/app/api/v1/training_runs.py#L81-L91)与租约校验分开。训练、预览的领取重放和恢复使用各自的服务端密钥与版本，绑定资源、尝试或预览、领取 ID 和围栏。旧密钥只验证存量在途任务至收尾，撤销的节点不得新领任务。同步更新就绪检查、观测脱敏、调用端和旧任务恢复；不能只替换请求头。
 - [ ] 单测：跨节点、跨槽、跨用途、过期配对码、伪造作业、轮换中重放、迟到完成和撤权均按原授权判定。旧执行器只能在显式迁移窗口处理已绑定作业。
 - [ ] 实机：本机和远端各配对一次，分别跑部署、训练、CPU 预览。轮换期间中断上传并恢复，核对相同领取结果、唯一产物以及拒绝越权的审计。外部网关继续拒绝公开访问内部执行接口。
 - [ ] 对照：和旧 Runner、执行器启动流程比较，新节点人工复制长期密钥次数、常驻超管凭据数和跨域可用凭据数均为零。
 
 ### G14 宿主 Agent 取代训练桥接容器（部分接入）
 
-- [ ] 依赖 G13。节点负责人整合 `scripts/ops/plugin-deployer-runner.py` 与 `apps/training-executor/`，复用 [容器运行时](../../packages/python-sdk/src/yoao/container_runtime.py)。同步更新 `infra/systemd/`、`infra/compose/docker-compose.training.yml`、`apps/api/app/assembly/modules/learning.py`、`.env.example`、启动与打包脚本。保留监督器包及测试，不再分发桥接镜像和对应 `TRAINING_IMAGE*` 必填项。
+- [ ] 依赖 G13。节点负责人整合 `scripts/ops/plugin-deployer-runner.py` 与 `apps/training-executor/`，复用 [容器运行时](../../../packages/python-sdk/src/yoao/container_runtime.py)。同步更新 `infra/systemd/`、`infra/compose/docker-compose.training.yml`、`apps/api/app/assembly/modules/learning.py`、`.env.example`、启动与打包脚本。保留监督器包及测试，不再分发桥接镜像和对应 `TRAINING_IMAGE*` 必填项。
 - [ ] 提供独立的 `yoao-node-agent` 安装、检查、启动、排空与状态入口。启动前按角色核验 API 与存储可达性、状态目录、模型摘要、运行时和设备权限。仅在启用容器能力时检查本机 daemon 和账号权限。把能控制宿主 Docker 的账号视为高权限，禁止插件继承其 UID、附加组或 socket；拒绝远端 daemon 解释本地挂载源。用小作业验证输入、模型可读且不可写、输出可写。禁止 `chmod 666`。
 - [ ] 容器使用宿主绝对路径、只读 `/work/input` 和 `/models`、独立可写 `/work/output`、非 root、`--network=none`、去能力、禁止提权及 CPU、内存、PID、共享内存上限。本地任务只运行节点预授权入口，清洗环境并在 OS 层限制身份、网络、目录、设备和资源。无法落实时拒绝该模式。保留锁描述符继承、进程组回收和容器按标签对账，禁止按 PID 或名称单独认领。
-- [ ] 匹配 API 已配置的 `node/GPU-…` 和 `node/cpu-N`。宿主可见多卡，按完整 UUID 唯一查询名称、驱动和设备映射；容器限定 `--gpus device=…`，进程设置 `CUDA_VISIBLE_DEVICES` 并验证子进程实际设备。禁止只靠环境变量隔离。按槽分开 `executor.json`、`assignment.json`、锁和工作目录，同一物理卡只能被一个槽占有。把[当前随每个监督器启动的预览](../../apps/training-executor/training_executor/worker.py#L1575-L1586)收为节点唯一的 `augmentation-preview/cpu-0`。未通过 G16 时，推理与训练资源必须分离。
-- [ ] 每次启动前核对冻结制品。容器按固定摘要拉取并检查目标平台、`RepoDigests` 与 `ImageID`，再核对实际容器使用的镜像；本地核对包内容、入口、解释器和依赖锁摘要。将实际启动证据先写入尝试日志，再并入[执行清单](../../apps/training-executor/training_executor/worker.py#L891-L917)，API 完成时校验。区分 Agent 版本、执行运行时与补传运行时，不能用恢复进程身份覆盖原证据。
+- [ ] 匹配 API 已配置的 `node/GPU-…` 和 `node/cpu-N`。宿主可见多卡，按完整 UUID 唯一查询名称、驱动和设备映射；容器限定 `--gpus device=…`，进程设置 `CUDA_VISIBLE_DEVICES` 并验证子进程实际设备。禁止只靠环境变量隔离。按槽分开 `executor.json`、`assignment.json`、锁和工作目录，同一物理卡只能被一个槽占有。把[当前随每个监督器启动的预览](../../../apps/training-executor/training_executor/worker.py#L1575-L1586)收为节点唯一的 `augmentation-preview/cpu-0`。未通过 G16 时，推理与训练资源必须分离。
+- [ ] 每次启动前核对冻结制品。容器按固定摘要拉取并检查目标平台、`RepoDigests` 与 `ImageID`，再核对实际容器使用的镜像；本地核对包内容、入口、解释器和依赖锁摘要。将实际启动证据先写入尝试日志，再并入[执行清单](../../../apps/training-executor/training_executor/worker.py#L891-L917)，API 完成时校验。区分 Agent 版本、执行运行时与补传运行时，不能用恢复进程身份覆盖原证据。
 - [ ] 单测：无 Docker、socket 无权、挂载源错位、模型被替换、同卡别名、换卡、双启动、预览争抢、进程组残留、启动后未写 ID 即崩溃和上传重放。旧任务恢复不得改写冻结配置。
 - [ ] 实机：排空并从旧卷迁移到宿主。连接现有隔离平台，分别用有 Docker 的节点跑容器训练、无 Docker 的节点跑本地训练。双卡并行核对实际 UUID，另跑 CPU 预览。中途终止 Agent、撤权、取消、触发预算到期和 OOM，验证无重复启动，退出不明时仍保租，已提交检查点可续训。复验原部署、通知和构建任务未丢失。
 - [ ] 对照：记录常驻服务、进程内存、启动和取消耗时。每节点独立安装入口为一个，桥接容器和注入容器的 Docker socket 均为零；每次尝试至多一个有效作业，关闭后无未记账占用。
@@ -264,7 +272,7 @@ flowchart TD
 - [ ] 超管主路径只需选择节点与 `repo:tag`、固定摘要或节点列出的受信本地包。镜像先解析并锁定，清单来自 OCI 标签或本地包，能力来自断网 `describe`。自动规范化并校验清单、入口、离线基座和能力摘要，展示差异及来源。不得提交任意宿主路径、命令或自行声明官方身份。离线导入仅接收可复核的同等证据，不能绕过自动路径的门槛。
 - [ ] 在目标载体、相同隔离配置下运行 `validate-config` 和最小真实 `train`，使用适配任务的合成训练集、验证集与已核验基座。校验输入未变、原生加载成员、事件、结果、权重与检查点摘要、取消和进程回收；声明预览时另验 CPU 预览。复用 SDK 夹具和判据，不在 Agent 中导入插件。仅 CPU 通过不授予 GPU 资格；需真卡时先用独占槽，G16 后才可借卡。跳过、受阻或超时不算通过，试训产物不得发布为项目模型。
 - [ ] Learning 校验受信节点回执、操作 ID、插件与版本、模式、制品或入口及环境摘要、能力摘要、基座、设备、夹具与逐项结果，重算规范报告 SHA-256。按 `expected_revision` 推进 `registered → qualified → enabled`。`strict` 由超管看过结果后确认启用；`lan` 允许超管对本次精确身份预授权通过后启用。失败保留原因，可从已验证步骤恢复，不能由浏览器上传 `passed: true` 提权。
-- [ ] 遵守[插件 ID 和未退役框架唯一性](../../apps/api/alembic/sql/0514_trainer_plugins.sql#L1-L88)。同意图重放复用记录，同 ID 异物拒绝覆盖。替换框架实现时先离线验证新 ID 的候选，再由超管停用、排空、退役旧记录并登记候选。镜像、入口、依赖或基座漂移须重新核验。存量启用项先补验再切换新门槛，旧报告不补造证据。新任务须匹配有效资格，已冻结任务不换制品。
+- [ ] 遵守[插件 ID 和未退役框架唯一性](../../../apps/api/alembic/sql/0514_trainer_plugins.sql#L1-L88)。同意图重放复用记录，同 ID 异物拒绝覆盖。替换框架实现时先离线验证新 ID 的候选，再由超管停用、排空、退役旧记录并登记候选。镜像、入口、依赖或基座漂移须重新核验。存量启用项先补验再切换新门槛，旧报告不补造证据。新任务须匹配有效资格，已冻结任务不换制品。
 - [ ] 单测：`describe` 一致但 `train` 失败、无效成员、伪造摘要、离线缺权重、报告重放、换节点、标签移动、重复提交和审批撤销均不能越过门槛。对照旧注册接口与新版入口。
 - [ ] 实机：浏览器分别接入容器与本地包，刷新进度、查看失败、修复后复验、启用并从项目目录提交训练。用支持预览和不支持预览的官方训练器各一次，检查不出现虚假能力。确认试训与正式实验分开。
 - [ ] 对照：记录发现、拉取、试训和审批各阶段耗时。主路径手填摘要和粘贴 `manifest`、`capabilities`、`qualification_report` 次数均为零；已有预授权时一次提交。禁止以压缩试训或跳过验证达成时限。
@@ -298,7 +306,7 @@ flowchart TD
 - [ ] 运行受影响的合约和调用方测试。接入与隔离重点看 `test_plugins_marketplace.py`、`test_plugin_deployments.py`、`test_inference_routing_owner_integration.py`、`test_trained_models.py` 和 SDK 的 `test_plugin_assets.py`。部署重点看 `test_assembly_compose_overlays.py`、`test_compose_mail.py`、重启与恢复脚本测试、`test_filesystem_storage.py`。GPU 重点看 `test_gpu_plugin_admission_native.py`、`test_gpu_arbiter_proof_recovery.py`、`test_gpu_installation_wire.py` 与 `test_gpu_cold_start_contention.py`。
 - [ ] 训练至少覆盖 `test_training_runs.py`、`test_ism_training_execution_fence.py`、`test_training_previews.py`、`test_training_hub.py`、`test_training_datasets.py`、`test_dataset_source_training_immutability.py`、`apps/training-executor/tests/`、SDK 的 `tests/contracts/training_contract/` 与市场 `PluginMarketPage.test.tsx`。补齐上述真实试训、宿主故障、跨域互斥和快照差异用例。分别记录 CPU、单卡、多卡、容器和本地证据。
 - [ ] 所有历史 SQL 保持不变，包括早期 `0388` 至 `0434`、直连 `0513`、训练器 `0514` 和激活状态 `0527`。按实施时的迁移头追加，不预占编号。只在已验证的临时库运行 `scripts/validate_migrations.py`，覆盖新装、存量升级、恢复、受限 LOGIN 正反例和旧任务继续执行。验证旧写入端不能将新私有实例当作全局实例。
-- [ ] 公开 API 同步 OpenAPI 快照、`pnpm openapi:check`、`pnpm codegen`、SDK `api-coverage.toml`、操作目录和 `tests/test_openapi_contract.py`。插件协议区分清单名 `yoao-inference/v2` 与[线协议版本](../../packages/python-sdk/src/yoao_protocol_v2/version.py)。变更按主仓便携契约、外部 SDK、官方插件、锁定制品、平台消费方的顺序验证新旧组合，不靠本地可编辑安装宣称交付。
+- [ ] 公开 API 同步 OpenAPI 快照、`pnpm openapi:check`、`pnpm codegen`、SDK `api-coverage.toml`、操作目录和 `tests/test_openapi_contract.py`。插件协议区分清单名 `yoao-inference/v2` 与[线协议版本](../../../packages/python-sdk/src/yoao_protocol_v2/version.py)。变更按主仓便携契约、外部 SDK、官方插件、锁定制品、平台消费方的顺序验证新旧组合，不靠本地可编辑安装宣称交付。
 - [ ] G03 至 G07、G10、G12、G15、G16 的 Web 交互在隔离实例用独立 `agent-browser` 会话按角色验收，核对网络请求、刷新后状态、错误与恢复；样式变更运行 `pnpm --filter web lint:css-tokens`。G01、G08、G09、G11、G13 至 G17 用真实终端验收。所有交互变更须由维护者审阅后合入。
 - [ ] 最终按能力选样：同一检测插件覆盖三载体的单张、批量、权重、合格回流和评估；交互分割和视频追踪使用实际支持该能力的插件。对照模型与权重摘要、输入、类别、结果容差、任务落库和权限拒绝。未实测的组合标明未验证，不得写为通过。
 - [ ] 联合验收用同一项目串联：冻结数据集、接入并试训、预标、同卡让位、正式训练、断点恢复、产物回读、推理恢复、候选模型试用、评估和授权发布。用实验、尝试、制品、资源代次与模型版本关联证据。另以无 Docker 的受信进程和远端容器各验一次独立训练，避免把同机成功当作跨机可用。
@@ -310,21 +318,18 @@ flowchart TD
 3. 网络与项目自助可收紧策略；权重准备可退回受控预置；精简部署先停投、排空、再恢复原订阅与单例 Beat。切换宿主与 Compose 前先确认旧监督器已退出。受管进程和 D2 先停流、取得终止证明，再撤销资源绑定，不能原地伪装成 D1。
 4. 训练迁移先停新领取，排空旧 Runner、训练、预览和补传，核对宿主容器、进程组、部署收据与平台租约。备份并按槽迁移旧 `training-state`、执行器身份和私有日志，核对模型目录及权限。旧监督器停用并隔离后，Agent 先只读对账再接单。未决作业先由原身份恢复，不允许新旧监督器并跑。通过后撤销旧凭据、移除桥接入口及旧装配声明，不能自动删除历史卷。
 5. 训练回退先停新作业，按原围栏处理在途尝试。停止自动启用不降低资格标准；关闭共享先完成交接并恢复独立资源；停发快照引用后新任务走已验证的 ZIP，旧挂载等退出再回收。Agent 仅能回退到理解现有日志、身份和租约的版本，否则保持停领并前向修复，不自动恢复 DooD。
-6. 密文或项目私有数据写入后，不回滚到不识别它们的旧程序。保留兼容读取端、密钥和审计，必要时以前向修复恢复。完成后更新 `.env.example`、`DEV.md`、`README.md`、`CHANGELOG.md` 及 `YOAO-Labs/YOAO-Docs` 的部署、插件、训练、用户和接口文档，按[计划归档约定](README.md)补充 `## Outcome`。
+6. 密文或项目私有数据写入后，不回滚到不识别它们的旧程序。保留兼容读取端、密钥和审计，必要时以前向修复恢复。完成后更新 `.env.example`、`DEV.md`、`README.md`、`CHANGELOG.md` 及 `YOAO-Labs/YOAO-Docs` 的部署、插件、训练、用户和接口文档，按[计划归档约定](../README.md)补充 `## Outcome`。
 
-## 当前状态
+## 归档时的交付边界
 
-> 勘误（C0）：暂停按“17 项已完成”推广分支 `deploy/deploy-opt`（原截止提交 `7fca778bc`）。联合验收未通过，清理工作按 [1797568504_runtime-governance-cleanup.md](1797568504_runtime-governance-cleanup.md) 执行。
-
-- **部分接入**：G01–G06、G08、G09、G13、G14（仅保留已证实的窄改动；其中 G02 安装投影、G05 移除停止回调、G06 项目路由调用、G13 租约重放及 G14 宿主入口均存在断点，待 C2–C7 修复或收回）。
-- **主流程未交付**：G07、G10–G12、G15–G17（此前仅落地为未接入主调用链的旁路模块与自洽单测，待 C1 清理，未重新立项前不开放）。
-- **已部署环境约束**：禁止启用新增共卡、项目自助直连和未经核验的自动启用；保留现有任务恢复路径。
-- 原始提交索引与 C0 勘误见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)，清理执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。
+- [原验收台账与 C0 勘误](../evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)撤回了“17 项已完成”的结论。G07、G10 至 G12、G15 至 G17 没有接通主流程。其余项也只部分接入。
+- [清理方案](../1797568504_runtime-governance-cleanup.md)已执行 C0 至 C7，删除旁路实现，撤下未闭合的一键移除和项目自助入口。后续修复保留凭据加密、宿主启动、训练槽隔离和租约恢复，不代表统一 Agent、共卡或自动试训已交付。
+- [清理与修复台账](../evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)记录了隔离 PostgreSQL 迁移、API 和进程验证。未完成的真实 GPU、浏览器端到端和远端验收不能据此判为通过。
 
 ## Outcome
 
 - Reviewed commits (pre-cleanup snapshot `335309206..7fca778bc`): G01 (`738dbc276`), G02 (`a2ddbe692`), G03 (`d52e01876`), G04 (`000459fd2`), G05 (`a1e807b26`), G06 (`233de3aad`), G07 (`6f14faf9b`), G08 (`c9fa48457`), G09 (`537793c1b`), G13 (`4d5e43cda`), G14 (`4d64c816b`), G10 (`6d1381746`), G11 (`837e588aa`), G12 (`7ccedde27`), G15 (`5ec19ef29`), G16 (`79ac06187`), G17 (`7fca778bc`)
-- Delivery status: **Not completed / under cleanup** (see `docs/plans/1797568504_runtime-governance-cleanup.md`); joint end-to-end acceptance has NOT passed.
+- Delivery status: **Superseded, not completed.** The original joint end-to-end acceptance did not pass.
 - Release milestone: Not yet determined
 - CHANGELOG: Overstated `[Unreleased]` entry withdrawn in C0 until cleaned, verified changes are complete.
-- Remaining work: Execute cleanup slices C0–C7 per `docs/plans/1797568504_runtime-governance-cleanup.md`; re-scoping any withdrawn capability requires separate approval.
+- Remaining work: The [installation and update draft](../1797580472_plugin-installation-and-updates.md) replaces the original rollout. Archival does not authorize implementation or restore withdrawn capabilities.
