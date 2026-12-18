@@ -78,3 +78,11 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - Extended [plugin_assets.py](../../../../packages/python-sdk/src/yoao_inference_contract/plugin_assets.py) with `classify_asset_governance_mode` (keeping manifest-free direct as `external_managed`, legacy container as `prestart_prepare_assets`) and `verify_prepare_receipt_for_approval` (rejecting stale `boot_id` receipts).
 - Verification:
   - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/contracts/protocol_v2/test_model_assets.py packages/python-sdk/tests/contracts/inference_contract/test_plugin_assets.py -v`: 8 passed.
+
+## G08 — Runtime topology manifest and opt-in compact Compose sizing
+
+- Implementation:
+  - Added authoritative runtime process, queue, credential, and concurrency manifest [runtime_manifest.py](../../../../apps/api/app/assembly/runtime_manifest.py) covering all 8 worker groups, singleton `celery-beat`, and exact resident counts (`dev=13`, `prod=14`, `lan-prod=13`, plus `bare-metal`).
+  - Added opt-in [docker-compose.compact.yml](../../../../infra/compose/docker-compose.compact.yml) (registered in `platform.py`) lowering prefork concurrency on `celery-worker` (4->2), `celery-worker-cpu` (4->2), and `celery-worker-export` (2->1) while preserving pyramid memory caps, `gpu.control`, `jobs.recovery`, `maintenance`, singleton Beat, and unmodified default stacks.
+- Verification:
+  - `uv run pytest tests/test_runtime_topology_manifest.py tests/test_assembly_compose_overlays.py ../../scripts/tests/test_compose_mail.py -v`: all 19 passed (verified with live `docker compose config --format json` across `dev`, `prod`, `lan-prod`, and `compact`).

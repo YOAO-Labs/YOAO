@@ -6,7 +6,7 @@ Primary entrypoints stay at the repository root:
 - `docker-compose.prod.yml` (production overlay on `docker-compose.yml`)
 - `docker-compose.lan-prod.yml` (LAN production stack)
 
-Optional module splits, development overrides, and experiment files live under `infra/compose/`.
+Optional module splits, development overrides, compact worker sizing (`docker-compose.compact.yml`), and experiment files live under `infra/compose/`.
 
 ## Path resolution rule
 

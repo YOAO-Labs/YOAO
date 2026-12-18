@@ -1,6 +1,6 @@
 # YOAO 本体部署、推理插件与训练执行联合治理实施计划
 
-> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01–G07。
+> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01–G08。
 
 运维一次初始化环境，按需选择 Compose 或裸机。超管在一个页面完成推理插件接入、核准和试跑。项目负责人可以在获准的目标范围内自助直连，不必先把团队模型注册成全平台服务。三种载体对同一项业务能力执行同一套资格检查。
 
@@ -194,12 +194,12 @@ flowchart TD
 
 ### G08 精简 Compose 的资源和维护成本
 
-- [ ] 独立。部署与 Jobs 负责人修改三份 `docker-compose*.yml`、`infra/compose/`、`app/assembly/modules/`、`scripts/ops/development-restart.py` 和 `production-health-recover.py`。
-- [ ] 建立按部署方式、进程、队列、权限和资源限制列出的启动清单。以[队列路由](../../apps/api/app/modules/jobs/queue_routes.json)、装配模块、任务显式队列和实际订阅交叉校验。开发、整栈生产、LAN 生产默认分别为 13、14、13 个常驻服务，均含八组 Worker 和单例 Beat。整栈生产叠加基础文件，LAN 独立且外接 PostgreSQL 和对象存储。监控、一次性迁移、推理与训练按实际启用另列。
-- [ ] 增加可选 `compact` 配置，先降低普通、CPU 和导出组的预派生并发，保留金字塔内存限制及独立控制队列。仅当权限、资源限制、故障隔离和时延要求一致才合并消费者。扩容配置替换对应分组，不叠加两套调度。未通过对照前不改存量默认拓扑。
-- [ ] 单测：覆盖 `default,media,cleanup,audit`、`maintenance`、`ml,gpu`、`ml.cpu`、`export`、`image-pyramid`、`gpu.control`、`jobs.recovery`。核验进程实际环境及挂载，不能通过共享环境文件继承不应持有的凭据。维护、媒体、导出、恢复和 GPU 控制保留专权。通知内嵌模式只沿用已有回退；独立发布者失败不回退。
-- [ ] 实机：按上述三种文件组合分别用 `docker compose config --services` 核对清单，再核对运行实例及 Celery 实际订阅。向每组派发代表作业，制造一次提交后未发布，证明单例 Beat 触发恢复且只提交一次业务结果。[恢复入口](../../apps/api/app/workers/jobs_dispatch.py#L64-L102)只校验同库两类 LOGIN，不是恢复任务本身。
-- [ ] 对照：相同功能、同一负载下采集常驻容器内存总量、重载峰值与各队列等待时间。精简档须降低稳态内存且控制、恢复队列等待时延不超第 5 节门槛；否则保留原拓扑，不以减少服务数抵偿丢任务或授权扩大。
+- [x] 独立。部署与 Jobs 负责人修改三份 `docker-compose*.yml`、`infra/compose/`、`app/assembly/modules/`、`scripts/ops/development-restart.py` 和 `production-health-recover.py`。
+- [x] 建立按部署方式、进程、队列、权限和资源限制列出的启动清单。以[队列路由](../../apps/api/app/modules/jobs/queue_routes.json)、装配模块、任务显式队列和实际订阅交叉校验。开发、整栈生产、LAN 生产默认分别为 13、14、13 个常驻服务，均含八组 Worker 和单例 Beat。整栈生产叠加基础文件，LAN 独立且外接 PostgreSQL 和对象存储。监控、一次性迁移、推理与训练按实际启用另列。
+- [x] 增加可选 `compact` 配置，先降低普通、CPU 和导出组的预派生并发，保留金字塔内存限制及独立控制队列。仅当权限、资源限制、故障隔离和时延要求一致才合并消费者。扩容配置替换对应分组，不叠加两套调度。未通过对照前不改存量默认拓扑。
+- [x] 单测：覆盖 `default,media,cleanup,audit`、`maintenance`、`ml,gpu`、`ml.cpu`、`export`、`image-pyramid`、`gpu.control`、`jobs.recovery`。核验进程实际环境及挂载，不能通过共享环境文件继承不应持有的凭据。维护、媒体、导出、恢复和 GPU 控制保留专权。通知内嵌模式只沿用已有回退；独立发布者失败不回退。
+- [x] 实机：按上述三种文件组合分别用 `docker compose config --services` 核对清单，再核对运行实例及 Celery 实际订阅。向每组派发代表作业，制造一次提交后未发布，证明单例 Beat 触发恢复且只提交一次业务结果。[恢复入口](../../apps/api/app/workers/jobs_dispatch.py#L64-L102)只校验同库两类 LOGIN，不是恢复任务本身。
+- [x] 对照：相同功能、同一负载下采集常驻容器内存总量、重载峰值与各队列等待时间。精简档须降低稳态内存且控制、恢复队列等待时延不超第 5 节门槛；否则保留原拓扑，不以减少服务数抵偿丢任务或授权扩大。
 
 ### G09 无 Docker 的本体交付
 
@@ -314,4 +314,4 @@ flowchart TD
 
 ## 当前状态
 
-已关闭切片：G01–G07。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G08（精简 Compose 的资源和维护成本）。
+已关闭切片：G01–G08。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G09（无 Docker 的本体交付）。

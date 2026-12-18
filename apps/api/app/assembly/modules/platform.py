@@ -130,5 +130,14 @@ MANIFEST = BuiltinModuleManifest(
             file="infra/compose/docker-compose.hostvols.yml",
             tier="dev_override",
         ),
+        ComposeOverlaySpec(
+            file="infra/compose/docker-compose.compact.yml",
+            tier="experiment",
+            overrides=(
+                "celery-worker",
+                "celery-worker-cpu",
+                "celery-worker-export",
+            ),
+        ),
     ),
 )

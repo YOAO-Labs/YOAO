@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+from app.assembly.runtime_manifest import (
+    RUNTIME_WORKER_GROUPS,
+    STACK_INVENTORIES,
+    verify_queue_route_coverage,
+)
+
+ROOT = Path(__file__).resolve().parents[3]
+QUEUE_ROUTES = ROOT / "apps" / "api" / "app" / "modules" / "jobs" / "queue_routes.json"
+
+
+def test_queue_routes_are_fully_covered_by_eight_worker_groups() -> None:
+    report = verify_queue_route_coverage(QUEUE_ROUTES)
+    assert report["ok"] is True, report
+    assert report["worker_group_count"] == 8
+    assert report["uncovered_queues"] == []
+    assert "jobs.recovery" in report["subscribed_queues"]
+    assert "gpu.control" in report["subscribed_queues"]
+
+    assert len(STACK_INVENTORIES["dev"].resident_services) == 13
+    assert len(STACK_INVENTORIES["prod"].resident_services) == 14
+    assert len(STACK_INVENTORIES["lan-prod"].resident_services) == 13
+
+
+@pytest.mark.skipif(
+    shutil.which("docker") is None, reason="Docker Compose CLI required"
+)
+def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
+    tmp_path,
+) -> None:
+    insights_file = tmp_path / "insights_refresh"
+    insights_file.write_text("postgresql://insights:x@postgres/db\n", encoding="utf-8")
+    env_prod = tmp_path / ".env.production"
+    env_prod.write_text(
+        "\n".join(
+            [
+                "ENVIRONMENT=production",
+                "DATABASE_URL=postgresql+asyncpg://runtime:x@postgres/db",
+                "REDIS_URL=redis://redis:6379/0",
+                "MINIO_ENDPOINT=minio:9000",
+                "MINIO_ACCESS_KEY=ak",
+                "MINIO_SECRET_KEY=sk",
+                'CORS_ALLOW_ORIGINS=["https://app.example.test"]',
+                "AAP_IMAGE_TAG=fixture",
+                "AAP_SHARED_NETWORK=fixture-shared",
+                f"AAP_PRODUCTION_STATE_DIR={tmp_path}",
+                "LAN_BIND_IP=127.0.0.1",
+                "MINIO_TRAINING_BUCKET=training",
+                "MINIO_INPUTS_BUCKET=accepted-inputs",
+                f"INSIGHTS_REFRESH_DATABASE_URL_FILE={insights_file}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    for rel in (
+        "docker-compose.yml",
+        "docker-compose.prod.yml",
+        "docker-compose.lan-prod.yml",
+        "infra/compose/docker-compose.compact.yml",
+    ):
+        dest = tmp_path / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, dest)
+
+    def render(files: list[str]) -> dict:
+        cmd = [
+            "docker",
+            "compose",
+            "--project-directory",
+            str(tmp_path),
+            "--env-file",
+            str(env_prod),
+        ]
+        for file_name in files:
+            cmd.extend(["-f", str(tmp_path / file_name)])
+        cmd.extend(["config", "--format", "json"])
+        res = subprocess.run(
+            cmd,
+            cwd=tmp_path,
+            env={
+                k: os.environ[k]
+                for k in ("HOME", "PATH", "DOCKER_CONFIG")
+                if k in os.environ
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert res.returncode == 0, res.stderr
+        return json.loads(res.stdout)["services"]
+
+    dev_services = render(["docker-compose.yml"])
+    dev_default = {
+        name for name, cfg in dev_services.items() if not cfg.get("profiles")
+    }
+    assert dev_default == set(STACK_INVENTORIES["dev"].resident_services)
+    assert len(dev_default) == 13
+
+    prod_services = render(["docker-compose.yml", "docker-compose.prod.yml"])
+    prod_default = {
+        name for name, cfg in prod_services.items() if not cfg.get("profiles")
+    }
+    assert prod_default == set(STACK_INVENTORIES["prod"].resident_services)
+    assert len(prod_default) == 14
+
+    lan_services = render(["docker-compose.lan-prod.yml"])
+    lan_default = {
+        name for name, cfg in lan_services.items() if not cfg.get("profiles")
+    }
+    assert lan_default == set(STACK_INVENTORIES["lan-prod"].resident_services)
+    assert len(lan_default) == 13
+
+    compact_lan = render(
+        ["docker-compose.lan-prod.yml", "infra/compose/docker-compose.compact.yml"]
+    )
+    assert len([name for name in compact_lan if "beat" in name]) == 1
+    assert "--concurrency=2" in " ".join(compact_lan["celery-worker"]["command"])
+    assert "--concurrency=2" in " ".join(compact_lan["celery-worker-cpu"]["command"])
+    assert "--concurrency=1" in " ".join(compact_lan["celery-worker-export"]["command"])
+    assert "--max-memory-per-child=1572864" in " ".join(
+        compact_lan["celery-worker-image-pyramid"]["command"]
+    )
+    assert "gpu.control" in " ".join(
+        compact_lan["celery-worker-gpu-control"]["command"]
+    )
+    assert "jobs.recovery" in " ".join(
+        compact_lan["celery-worker-jobs-recovery"]["command"]
+    )
+    for group in RUNTIME_WORKER_GROUPS:
+        assert group.service_name in compact_lan
