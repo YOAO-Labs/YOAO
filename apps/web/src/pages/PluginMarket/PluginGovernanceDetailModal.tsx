@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
+import { InferenceUpdateSection } from "./InferenceUpdateSection";
 import {
   canonicalJsonSha256,
   inspectTrainerQualificationReport,
@@ -545,6 +546,16 @@ export function GovernanceInstanceDetailModal({
               )}
           </dl>
         </section>
+
+        {entry.extensionPoint === "inference" && (
+          <InferenceUpdateSection
+            installationId={entry.primaryId}
+            isGpuInstance={
+              Boolean(entry.raw.summary?.locally_arbitrated_gpu) ||
+              entry.raw.installation.manifest.resource.device === "cuda"
+            }
+          />
+        )}
 
         {entry.extensionPoint === "trainer" && (
           <>

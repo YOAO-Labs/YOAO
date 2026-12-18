@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 836,
+  "operation_count": 840,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -4471,6 +4471,34 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PluginDeployerStatusOut"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/plugin-deployments/updates/status",
+      "method": "GET",
+      "path": "/api/v1/admin/plugin-deployments/updates/status",
+      "operation_id": "list_plugin_update_statuses_api_v1_admin_plugin_deployments_updates_status_get",
+      "summary": "List Plugin Update Statuses",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUpdatesStatusListOut"
               }
             }
           }
@@ -36593,6 +36621,113 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/updates/check",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/updates/check",
+      "operation_id": "check_plugin_upstream_updates_api_v1_admin_plugin_deployments_updates_check_post",
+      "summary": "Check Plugin Upstream Updates",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUpdatesStatusListOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUpdatesCheckIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/updates/{installation_id}/apply",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/updates/{installation_id}/apply",
+      "operation_id": "apply_plugin_installation_update_api_v1_admin_plugin_deployments_updates__installation_id__apply_post",
+      "summary": "Apply Plugin Installation Update",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "202": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUpdateApplyIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/preannotate-queue/bulk-clear",
       "method": "POST",
       "path": "/api/v1/admin/preannotate-queue/bulk-clear",
@@ -56823,6 +56958,65 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ServicePoolMemberPutRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "PUT /api/v1/admin/plugin-deployments/updates/{installation_id}/policy",
+      "method": "PUT",
+      "path": "/api/v1/admin/plugin-deployments/updates/{installation_id}/policy",
+      "operation_id": "update_plugin_installation_update_policy_api_v1_admin_plugin_deployments_updates__installation_id__policy_put",
+      "summary": "Update Plugin Installation Update Policy",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallationUpdateStatusOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUpdatePolicyIn"
             }
           }
         }

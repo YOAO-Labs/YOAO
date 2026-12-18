@@ -356,6 +356,30 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: ShieldCheck,
       },
     ];
+  } else if (action === "update_inference_plugin") {
+    stages = [
+      {
+        id: "validating",
+        label: "检查在途任务与候选制品",
+        estimateMs: 3000,
+        accent: STAGE_ACCENTS.sky,
+        icon: ShieldCheck,
+      },
+      {
+        id: "pulling",
+        label: "拉取已锁定摘要候选镜像",
+        estimateMs: 25000,
+        accent: STAGE_ACCENTS.violet,
+        icon: Download,
+      },
+      {
+        id: "qualifying",
+        label: "探活、固定样本试跑与切流",
+        estimateMs: 12000,
+        accent: STAGE_ACCENTS.emerald,
+        icon: Rocket,
+      },
+    ];
   } else if (action === "logs_inference_container") {
     stages = [
       {

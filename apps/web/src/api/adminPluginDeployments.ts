@@ -5,6 +5,7 @@ export type PluginDeployAction =
   | "deploy_inference_uv"
   | "deploy_inference_ssh"
   | "manage_inference_ssh"
+  | "update_inference_plugin"
   | "start_inference_container"
   | "stop_inference_container"
   | "retire_inference_container"
@@ -207,6 +208,80 @@ export interface SshFingerprintProbeOut {
   fingerprint: string;
 }
 
+export type PluginUpdatePolicy =
+  | "notify_only"
+  | "auto_compatible_idle"
+  | "follow_dev"
+  | "pinned"
+  | "external_manual";
+
+export interface UpdateInferencePluginPayload {
+  installation_id: string;
+  expected_revision: number;
+  candidate_image?: string | null;
+  candidate_version?: string | null;
+  cutover_strategy?: "blue_green" | "drain_and_replace";
+  confirm_permission_expansion?: boolean;
+  allow_incompatible?: boolean;
+  defer_when_busy?: boolean;
+}
+
+export interface PluginInstallationUpdateStatusOut {
+  installation_id: string;
+  plugin_id: string;
+  execution_mode: string;
+  policy: PluginUpdatePolicy;
+  installed_version?: string | null;
+  installed_digest?: string | null;
+  running_version?: string | null;
+  running_digest?: string | null;
+  upstream_available_version?: string | null;
+  upstream_digest?: string | null;
+  tracked_image_ref?: string | null;
+  update_available: boolean;
+  change_classification:
+    | "none"
+    | "metadata_only"
+    | "new_version"
+    | "tag_digest_drift"
+    | "incompatible";
+  compatible: boolean;
+  incompatibility_reason?: string | null;
+  requires_reconfirmation: boolean;
+  reconfirmation_reasons: string[];
+  requires_approval: boolean;
+  requires_reauth: boolean;
+  can_platform_update: boolean;
+  can_auto_execute: boolean;
+  offline: boolean;
+  last_checked_at?: string | null;
+  last_successful_check_at?: string | null;
+  last_check_error?: string | null;
+}
+
+export interface PluginUpdatesStatusListOut {
+  items: PluginInstallationUpdateStatusOut[];
+  checked_at?: string | null;
+}
+
+export interface PluginUpdatesCheckIn {
+  installation_id?: string | null;
+  sync_catalog?: boolean;
+}
+
+export interface PluginUpdatePolicyIn {
+  policy: PluginUpdatePolicy;
+  tracked_image_ref?: string | null;
+}
+
+export interface PluginUpdateApplyIn {
+  candidate_image?: string | null;
+  cutover_strategy?: "blue_green" | "drain_and_replace";
+  confirm_permission_expansion?: boolean;
+  allow_incompatible?: boolean;
+  defer_when_busy?: boolean;
+}
+
 export interface ManageInferenceContainerPayload {
   installation_id: string;
   expected_revision: number;
@@ -264,6 +339,7 @@ export interface PluginDeployJobSubmission {
   deploy_uv?: DeployInferenceUvPayload;
   deploy_ssh?: DeployInferenceSshPayload;
   manage_ssh?: ManageInferenceSshPayload;
+  update_inference?: UpdateInferencePluginPayload;
   manage_inference?: ManageInferenceContainerPayload;
   onboard_trainer?: OnboardTrainerContainerPayload;
   build_image?: BuildPluginImagePayload;
@@ -453,6 +529,23 @@ export const adminPluginDeploymentsApi = {
     apiClient.postBlob("/admin/plugin-deployments/offline-bundle", body),
   probeSshFingerprint: (body: SshFingerprintProbeIn) =>
     apiClient.silentPost<SshFingerprintProbeOut>("/admin/plugin-deployments/ssh/fingerprint", body),
+  getUpdateStatuses: () =>
+    apiClient.get<PluginUpdatesStatusListOut>("/admin/plugin-deployments/updates/status"),
+  checkUpstreamUpdates: (body: PluginUpdatesCheckIn = {}) =>
+    apiClient.silentPost<PluginUpdatesStatusListOut>(
+      "/admin/plugin-deployments/updates/check",
+      body,
+    ),
+  setUpdatePolicy: (installationId: string, body: PluginUpdatePolicyIn) =>
+    apiClient.put<PluginInstallationUpdateStatusOut>(
+      `/admin/plugin-deployments/updates/${encodeURIComponent(installationId)}/policy`,
+      body,
+    ),
+  applyUpdate: (installationId: string, body: PluginUpdateApplyIn = {}) =>
+    apiClient.silentPost<PluginDeployJobOut>(
+      `/admin/plugin-deployments/updates/${encodeURIComponent(installationId)}/apply`,
+      body,
+    ),
   checkNode: (deployment: string) =>
     apiClient.silentPost<NodeReadinessCheckOut>(
       `/admin/plugin-deployments/nodes/${encodeURIComponent(deployment)}/check`,

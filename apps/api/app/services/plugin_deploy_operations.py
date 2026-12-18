@@ -23,6 +23,7 @@ DeployAction = Literal[
     "deploy_inference_uv",
     "deploy_inference_ssh",
     "manage_inference_ssh",
+    "update_inference_plugin",
     "start_inference_container",
     "stop_inference_container",
     "retire_inference_container",
@@ -58,6 +59,7 @@ DEPLOY_ACTIONS: frozenset[str] = frozenset(
         "deploy_inference_uv",
         "deploy_inference_ssh",
         "manage_inference_ssh",
+        "update_inference_plugin",
         "start_inference_container",
         "stop_inference_container",
         "retire_inference_container",
@@ -340,6 +342,17 @@ def build_request_summary(
             "runtime_mode",
             "operation",
             "tail",
+        )
+    elif action == "update_inference_plugin":
+        keys = (
+            "installation_id",
+            "expected_revision",
+            "candidate_image",
+            "candidate_version",
+            "cutover_strategy",
+            "confirm_permission_expansion",
+            "allow_incompatible",
+            "defer_when_busy",
         )
     elif action == "onboard_trainer_container":
         keys = ("image", "source_tier", "auto_enable")
@@ -1382,6 +1395,24 @@ class PluginDeployJobStore:
                     "uninstall",
                 }:
                     raise DeployerValidationError("不支持的远程实例管理操作")
+        elif action == "update_inference_plugin":
+            inst_id = str(payload.get("installation_id") or "").strip()
+            owned = {str(x) for x in hb.get("owned_installations") or []}
+            if not inst_id or inst_id not in owned:
+                raise DeployerValidationError(
+                    f"目标推理实例不由部署节点 {hb['deployment']} 纳管"
+                )
+            candidate_image = str(payload.get("candidate_image") or "").strip()
+            if candidate_image:
+                try:
+                    validate_digest_pinned_image(
+                        candidate_image, hb["allowed_image_hosts"]
+                    )
+                except ValueError as exc:
+                    raise DeployerValidationError(str(exc)) from None
+            strategy = str(payload.get("cutover_strategy") or "blue_green")
+            if strategy not in {"blue_green", "drain_and_replace"}:
+                raise DeployerValidationError("不支持的升级切换策略")
         elif action in {
             "start_inference_container",
             "stop_inference_container",

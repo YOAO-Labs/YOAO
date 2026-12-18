@@ -2143,6 +2143,7 @@ export function PluginMarketPage({
       action === "deploy_inference_uv" ||
       action === "deploy_inference_ssh" ||
       action === "manage_inference_ssh" ||
+      action === "update_inference_plugin" ||
       action === "start_inference_container" ||
       action === "stop_inference_container" ||
       action === "retire_inference_container" ||

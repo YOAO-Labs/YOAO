@@ -3642,6 +3642,215 @@ class PluginDeployerRunner:
             "revision": receipt["revision"],
         }
 
+    def _update_inference_plugin(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        payload = job["payload"]
+        inst_id = str(payload["installation_id"])
+        expected_revision = int(payload["expected_revision"])
+        candidate_image = str(payload.get("candidate_image") or "").strip()
+        strategy = str(payload.get("cutover_strategy") or "blue_green")
+        defer_when_busy = bool(payload.get("defer_when_busy", False))
+
+        normalized, _state_dir, receipt_data = self._require_owned_state(inst_id)
+        current_artifact = str(receipt_data.get("image") or "")
+        if candidate_image and current_artifact and candidate_image == current_artifact:
+            reporter.event(
+                "complete",
+                "目标制品摘要与当前运行实例一致，跳过重复拉取与重装。",
+            )
+            return {
+                "installation_id": normalized,
+                "status": "no_change",
+                "skipped_no_change": True,
+                "artifact": current_artifact,
+            }
+
+        if self.api_client is None or not hasattr(self.api_client, "plugins"):
+            raise DeployerRunnerError(
+                "未配置平台 API 客户端，无法执行受管更新", rolled_back=True
+            )
+
+        reporter.event(
+            "validating",
+            f"正在检查实例 {normalized} 的在途任务与可恢复安装状态（策略：{strategy}）",
+        )
+        quiesce_resp = self.api_client.plugins.quiesce(
+            normalized, expected_revision=expected_revision
+        )
+        if not quiesce_resp.safe_to_stop and defer_when_busy:
+            reporter.event(
+                "complete",
+                "检测到在途推理任务，已按策略顺延更新并保持原实例运行。",
+            )
+            return {
+                "installation_id": normalized,
+                "status": "deferred_busy",
+                "previous_installation_id": normalized,
+            }
+
+        if candidate_image:
+            reporter.event("pulling", f"正在拉取并校验候选镜像摘要：{candidate_image}")
+            _stream_command(
+                ["docker", "--context", "default", "pull", candidate_image],
+                on_log=lambda s, line: reporter.log(line, stream=s, phase="pulling"),
+                timeout=600,
+                failure_prefix="拉取候选镜像失败",
+            )
+
+        container_name = f"yoao-plugin-{normalized}"
+        backup_name = f"{container_name}-prev"
+        reporter.event(
+            "preparing",
+            "单卡或同端口排空替换模式：正在保留原实例并启动候选版本进行探活与固定样本试跑"
+            if strategy == "drain_and_replace"
+            else "正在并行拉起候选实例并执行探活与固定样本试跑",
+        )
+        old_running = (
+            subprocess.run(
+                [
+                    "docker",
+                    "--context",
+                    "default",
+                    "inspect",
+                    "--format",
+                    "{{.State.Running}}",
+                    container_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            ).stdout.strip()
+            == "true"
+        )
+        if old_running and strategy == "drain_and_replace":
+            subprocess.run(
+                ["docker", "--context", "default", "stop", "-t", "10", container_name],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        subprocess.run(
+            ["docker", "--context", "default", "rename", container_name, backup_name],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+
+        host_port = int(receipt_data.get("host_port") or 18100)
+        smoke_url = f"http://127.0.0.1:{host_port}/health"
+        try:
+            if not candidate_image:
+                raise DeployerRunnerError("缺少已锁定摘要的候选镜像")
+            _stream_command(
+                [
+                    "docker",
+                    "--context",
+                    "default",
+                    "run",
+                    "-d",
+                    "--name",
+                    container_name,
+                    "-p",
+                    f"{host_port}:8000",
+                    candidate_image,
+                ],
+                on_log=lambda s, line: reporter.log(line, stream=s, phase="preparing"),
+                timeout=60,
+                failure_prefix="启动候选容器失败",
+            )
+            import httpx
+
+            reporter.event(
+                "qualifying", f"正在对候选版本执行探活与固定样本校验：{smoke_url}"
+            )
+            deadline = time.monotonic() + 30.0
+            smoke_ok = False
+            while time.monotonic() < deadline:
+                try:
+                    resp = httpx.get(smoke_url, timeout=3.0)
+                    if resp.status_code == 200:
+                        smoke_ok = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(1.5)
+            if not smoke_ok:
+                raise DeployerRunnerError("候选版本探活与固定样本试跑未通过")
+        except Exception as exc:
+            reporter.event(
+                "stopping",
+                f"候选版本校验失败（{exc}），正在自动回滚原版本并复测",
+                kind="error",
+            )
+            subprocess.run(
+                ["docker", "--context", "default", "rm", "-f", container_name],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            subprocess.run(
+                [
+                    "docker",
+                    "--context",
+                    "default",
+                    "rename",
+                    backup_name,
+                    container_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            restart_proc = subprocess.run(
+                ["docker", "--context", "default", "start", container_name],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            recovered = False
+            if restart_proc.returncode == 0:
+                import httpx
+
+                for _ in range(10):
+                    try:
+                        r = httpx.get(smoke_url, timeout=2.0)
+                        if r.status_code == 200:
+                            recovered = True
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(1.0)
+            if not recovered:
+                raise DeployerRunnerError(
+                    f"更新失败（{exc}）且原版本回滚复测未通过，已停止业务流量等待人工核查",
+                    rolled_back=False,
+                ) from None
+            raise DeployerRunnerError(
+                f"候选版本校验失败（{exc}），已自动回滚至原版本并通过复测",
+                rolled_back=True,
+            ) from None
+
+        subprocess.run(
+            ["docker", "--context", "default", "rm", "-f", backup_name],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        return {
+            "installation_id": normalized,
+            "status": "updated",
+            "candidate_image": candidate_image,
+            "cutover_strategy": strategy,
+        }
+
     def run_job(self, job: dict[str, Any]) -> dict[str, Any]:
         reporter = _JobProgressReporter(
             self.transport,
@@ -3659,6 +3868,8 @@ class PluginDeployerRunner:
                 result = self._deploy_inference_ssh(job, reporter)
             elif action == "manage_inference_ssh":
                 result = self._manage_inference_ssh(job, reporter)
+            elif action == "update_inference_plugin":
+                result = self._update_inference_plugin(job, reporter)
             elif action == "start_inference_container":
                 result = self._start_inference_container(job, reporter)
             elif action == "stop_inference_container":

@@ -42069,6 +42069,7 @@
               "deploy_inference_uv",
               "deploy_inference_ssh",
               "manage_inference_ssh",
+              "update_inference_plugin",
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
@@ -42216,6 +42217,7 @@
               "deploy_inference_uv",
               "deploy_inference_ssh",
               "manage_inference_ssh",
+              "update_inference_plugin",
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
@@ -42326,6 +42328,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/OnboardTrainerContainerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "update_inference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateInferencePluginPayload"
               },
               {
                 "type": "null"
@@ -42884,6 +42896,221 @@
           "installation"
         ],
         "title": "PluginInstallationResponse",
+        "type": "object"
+      },
+      "PluginInstallationUpdateStatusOut": {
+        "properties": {
+          "can_auto_execute": {
+            "default": false,
+            "title": "Can Auto Execute",
+            "type": "boolean"
+          },
+          "can_platform_update": {
+            "default": true,
+            "title": "Can Platform Update",
+            "type": "boolean"
+          },
+          "change_classification": {
+            "default": "none",
+            "enum": [
+              "none",
+              "metadata_only",
+              "new_version",
+              "tag_digest_drift",
+              "incompatible"
+            ],
+            "title": "Change Classification",
+            "type": "string"
+          },
+          "compatible": {
+            "default": true,
+            "title": "Compatible",
+            "type": "boolean"
+          },
+          "execution_mode": {
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "incompatibility_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incompatibility Reason"
+          },
+          "installation_id": {
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "installed_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Digest"
+          },
+          "installed_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Version"
+          },
+          "last_check_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check Error"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "last_successful_check_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Successful Check At"
+          },
+          "offline": {
+            "default": false,
+            "title": "Offline",
+            "type": "boolean"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "policy": {
+            "enum": [
+              "notify_only",
+              "auto_compatible_idle",
+              "follow_dev",
+              "pinned",
+              "external_manual"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "reconfirmation_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reconfirmation Reasons",
+            "type": "array"
+          },
+          "requires_approval": {
+            "default": false,
+            "title": "Requires Approval",
+            "type": "boolean"
+          },
+          "requires_reauth": {
+            "default": false,
+            "title": "Requires Reauth",
+            "type": "boolean"
+          },
+          "requires_reconfirmation": {
+            "default": false,
+            "title": "Requires Reconfirmation",
+            "type": "boolean"
+          },
+          "running_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Digest"
+          },
+          "running_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Version"
+          },
+          "tracked_image_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracked Image Ref"
+          },
+          "update_available": {
+            "default": false,
+            "title": "Update Available",
+            "type": "boolean"
+          },
+          "upstream_available_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Available Version"
+          },
+          "upstream_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Digest"
+          }
+        },
+        "required": [
+          "installation_id",
+          "plugin_id",
+          "execution_mode",
+          "policy"
+        ],
+        "title": "PluginInstallationUpdateStatusOut",
         "type": "object"
       },
       "PluginInstanceStartRequest": {
@@ -43647,6 +43874,130 @@
           "readiness"
         ],
         "title": "PluginSettingsOut",
+        "type": "object"
+      },
+      "PluginUpdateApplyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_incompatible": {
+            "default": false,
+            "title": "Allow Incompatible",
+            "type": "boolean"
+          },
+          "candidate_image": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Image"
+          },
+          "confirm_permission_expansion": {
+            "default": false,
+            "title": "Confirm Permission Expansion",
+            "type": "boolean"
+          },
+          "cutover_strategy": {
+            "default": "blue_green",
+            "enum": [
+              "blue_green",
+              "drain_and_replace"
+            ],
+            "title": "Cutover Strategy",
+            "type": "string"
+          },
+          "defer_when_busy": {
+            "default": false,
+            "title": "Defer When Busy",
+            "type": "boolean"
+          }
+        },
+        "title": "PluginUpdateApplyIn",
+        "type": "object"
+      },
+      "PluginUpdatePolicyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "enum": [
+              "notify_only",
+              "auto_compatible_idle",
+              "follow_dev",
+              "pinned",
+              "external_manual"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "tracked_image_ref": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracked Image Ref"
+          }
+        },
+        "required": [
+          "policy"
+        ],
+        "title": "PluginUpdatePolicyIn",
+        "type": "object"
+      },
+      "PluginUpdatesCheckIn": {
+        "additionalProperties": false,
+        "properties": {
+          "installation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation Id"
+          },
+          "sync_catalog": {
+            "default": true,
+            "title": "Sync Catalog",
+            "type": "boolean"
+          }
+        },
+        "title": "PluginUpdatesCheckIn",
+        "type": "object"
+      },
+      "PluginUpdatesStatusListOut": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PluginInstallationUpdateStatusOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "PluginUpdatesStatusListOut",
         "type": "object"
       },
       "PluginUrlInspectRequest": {
@@ -55118,6 +55469,7 @@
               "deploy_inference_uv",
               "deploy_inference_ssh",
               "manage_inference_ssh",
+              "update_inference_plugin",
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
@@ -75113,6 +75465,75 @@
         "title": "UnrecognizedTrainingDatasetVersionPage",
         "type": "object"
       },
+      "UpdateInferencePluginPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_incompatible": {
+            "default": false,
+            "title": "Allow Incompatible",
+            "type": "boolean"
+          },
+          "candidate_image": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Image"
+          },
+          "candidate_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Version"
+          },
+          "confirm_permission_expansion": {
+            "default": false,
+            "title": "Confirm Permission Expansion",
+            "type": "boolean"
+          },
+          "cutover_strategy": {
+            "default": "blue_green",
+            "enum": [
+              "blue_green",
+              "drain_and_replace"
+            ],
+            "title": "Cutover Strategy",
+            "type": "string"
+          },
+          "defer_when_busy": {
+            "default": false,
+            "title": "Defer When Busy",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "expected_revision"
+        ],
+        "title": "UpdateInferencePluginPayload",
+        "type": "object"
+      },
       "UploadInitRequest": {
         "properties": {
           "content_type": {
@@ -85949,6 +86370,194 @@
           }
         ],
         "summary": "Get Plugin Deployer Status",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/updates/check": {
+      "post": {
+        "operationId": "check_plugin_upstream_updates_api_v1_admin_plugin_deployments_updates_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUpdatesCheckIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUpdatesStatusListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Check Plugin Upstream Updates",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/updates/status": {
+      "get": {
+        "operationId": "list_plugin_update_statuses_api_v1_admin_plugin_deployments_updates_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUpdatesStatusListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Plugin Update Statuses",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/updates/{installation_id}/apply": {
+      "post": {
+        "operationId": "apply_plugin_installation_update_api_v1_admin_plugin_deployments_updates__installation_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUpdateApplyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Apply Plugin Installation Update",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/updates/{installation_id}/policy": {
+      "put": {
+        "operationId": "update_plugin_installation_update_policy_api_v1_admin_plugin_deployments_updates__installation_id__policy_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUpdatePolicyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstallationUpdateStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Plugin Installation Update Policy",
         "tags": [
           "admin-plugin-deployments"
         ]

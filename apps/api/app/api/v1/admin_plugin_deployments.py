@@ -225,6 +225,94 @@ class ManageInferenceContainerPayload(BaseModel):
     tail: StrictInt | None = Field(default=None, ge=1, le=500)
 
 
+class UpdateInferencePluginPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    installation_id: uuid.UUID
+    expected_revision: StrictInt = Field(ge=1)
+    candidate_image: StrictStr | None = Field(default=None, max_length=512)
+    candidate_version: StrictStr | None = Field(default=None, max_length=64)
+    cutover_strategy: Literal["blue_green", "drain_and_replace"] = "blue_green"
+    confirm_permission_expansion: StrictBool = False
+    allow_incompatible: StrictBool = False
+    defer_when_busy: StrictBool = False
+
+
+class PluginInstallationUpdateStatusOut(BaseModel):
+    installation_id: str
+    plugin_id: str
+    execution_mode: str
+    policy: Literal[
+        "notify_only",
+        "auto_compatible_idle",
+        "follow_dev",
+        "pinned",
+        "external_manual",
+    ]
+    installed_version: str | None = None
+    installed_digest: str | None = None
+    running_version: str | None = None
+    running_digest: str | None = None
+    upstream_available_version: str | None = None
+    upstream_digest: str | None = None
+    tracked_image_ref: str | None = None
+    update_available: bool = False
+    change_classification: Literal[
+        "none",
+        "metadata_only",
+        "new_version",
+        "tag_digest_drift",
+        "incompatible",
+    ] = "none"
+    compatible: bool = True
+    incompatibility_reason: str | None = None
+    requires_reconfirmation: bool = False
+    reconfirmation_reasons: list[str] = Field(default_factory=list)
+    requires_approval: bool = False
+    requires_reauth: bool = False
+    can_platform_update: bool = True
+    can_auto_execute: bool = False
+    offline: bool = False
+    last_checked_at: str | None = None
+    last_successful_check_at: str | None = None
+    last_check_error: str | None = None
+
+
+class PluginUpdatesStatusListOut(BaseModel):
+    items: list[PluginInstallationUpdateStatusOut] = Field(default_factory=list)
+    checked_at: str | None = None
+
+
+class PluginUpdatesCheckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    installation_id: uuid.UUID | None = None
+    sync_catalog: StrictBool = True
+
+
+class PluginUpdatePolicyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    policy: Literal[
+        "notify_only",
+        "auto_compatible_idle",
+        "follow_dev",
+        "pinned",
+        "external_manual",
+    ]
+    tracked_image_ref: StrictStr | None = Field(default=None, max_length=512)
+
+
+class PluginUpdateApplyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_image: StrictStr | None = Field(default=None, max_length=512)
+    cutover_strategy: Literal["blue_green", "drain_and_replace"] = "blue_green"
+    confirm_permission_expansion: StrictBool = False
+    allow_incompatible: StrictBool = False
+    defer_when_busy: StrictBool = False
+
+
 class DeployInferenceSshPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -352,6 +440,7 @@ class PluginDeployJobSubmission(BaseModel):
     deploy_uv: DeployInferenceUvPayload | None = None
     deploy_ssh: DeployInferenceSshPayload | None = None
     manage_ssh: ManageInferenceSshPayload | None = None
+    update_inference: UpdateInferencePluginPayload | None = None
     manage_inference: ManageInferenceContainerPayload | None = None
     onboard_trainer: OnboardTrainerContainerPayload | None = None
     build_image: BuildPluginImagePayload | None = None
@@ -365,6 +454,7 @@ class PluginDeployJobSubmission(BaseModel):
             "deploy_uv": self.deploy_uv is not None,
             "deploy_ssh": self.deploy_ssh is not None,
             "manage_ssh": self.manage_ssh is not None,
+            "update_inference": self.update_inference is not None,
             "manage_inference": self.manage_inference is not None,
             "onboard_trainer": self.onboard_trainer is not None,
             "build_image": self.build_image is not None,
@@ -376,6 +466,7 @@ class PluginDeployJobSubmission(BaseModel):
             "deploy_inference_uv": "deploy_uv",
             "deploy_inference_ssh": "deploy_ssh",
             "manage_inference_ssh": "manage_ssh",
+            "update_inference_plugin": "update_inference",
             "start_inference_container": "manage_inference",
             "stop_inference_container": "manage_inference",
             "retire_inference_container": "manage_inference",
@@ -407,6 +498,9 @@ class PluginDeployJobSubmission(BaseModel):
         if self.action == "manage_inference_ssh":
             assert self.manage_ssh is not None
             return self.manage_ssh.model_dump(mode="json")
+        if self.action == "update_inference_plugin":
+            assert self.update_inference is not None
+            return self.update_inference.model_dump(mode="json")
         if self.action == "onboard_trainer_container":
             assert self.onboard_trainer is not None
             return self.onboard_trainer.model_dump(mode="json")
@@ -1041,6 +1135,348 @@ async def report_plugin_deploy_job_progress(
             status_code=503, detail="插件部署队列异常，无法写入任务进度。"
         ) from None
     return PluginDeployJobOut.model_validate(updated)
+
+
+async def _build_installation_update_evaluations(
+    db: AsyncSession,
+    *,
+    installation_id: uuid.UUID | None = None,
+    refresh_upstream: bool = False,
+    sync_catalog: bool = False,
+) -> list[PluginInstallationUpdateStatusOut]:
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.plugin_catalog_sync import (
+        get_cached_official_plugin_catalog,
+        sync_official_plugin_catalog,
+    )
+    from app.services.plugin_egress_settings import (
+        get_effective_inference_security_profile,
+    )
+    from app.services.plugin_update_service import (
+        PluginUpdateStateStore,
+        evaluate_installation_update_status,
+    )
+
+    store = get_plugin_deploy_store()
+    state_store = PluginUpdateStateStore(store.directory)
+    security_profile = get_effective_inference_security_profile()
+    online_nodes = store.online_nodes()
+    allowed_hosts = sorted(
+        {h for n in online_nodes for h in n.get("allowed_image_hosts") or []}
+    )
+    cached_images = [
+        item for n in online_nodes for item in (n.get("catalog_images") or [])
+    ]
+
+    catalog_offline = False
+    catalog_error: str | None = None
+    if refresh_upstream and sync_catalog:
+        try:
+            catalog = await sync_official_plugin_catalog(db)
+        except Exception as exc:
+            catalog_offline = True
+            catalog_error = str(exc)
+            catalog = get_cached_official_plugin_catalog()
+    else:
+        catalog = get_cached_official_plugin_catalog()
+
+    catalog_by_plugin: dict[str, Any] = {}
+    for entry in catalog.items:
+        catalog_by_plugin[entry.catalog_id.lower()] = entry
+        for pid in entry.match_plugin_ids:
+            catalog_by_plugin[pid.lower()] = entry
+
+    topology = InferenceTopologyData(db)
+    installations = await topology.list_plugin_installations()
+    if installation_id is not None:
+        installations = [
+            item
+            for item in installations
+            if item.installation.installation_id == installation_id
+        ]
+
+    now_iso = (
+        __import__("datetime")
+        .datetime.now(__import__("datetime").timezone.utc)
+        .isoformat()
+    )
+    results: list[PluginInstallationUpdateStatusOut] = []
+    for item in installations:
+        inst = item.installation
+        inst_id_str = str(inst.installation_id)
+        plugin_id = inst.manifest.plugin_id
+        saved = state_store.read(inst_id_str)
+        policy = saved.get("policy") or "notify_only"
+        tracked_ref = saved.get("tracked_image_ref")
+        cat_match = catalog_by_plugin.get(plugin_id.lower())
+
+        upstream_version = saved.get("upstream_version")
+        upstream_artifact = saved.get("upstream_artifact")
+        upstream_content_hash = saved.get("upstream_content_hash")
+        upstream_models = list(saved.get("upstream_models") or [])
+        offline = catalog_offline
+        last_checked_at = saved.get("last_checked_at")
+        last_successful_check_at = saved.get("last_successful_check_at")
+        last_check_error = saved.get("last_check_error")
+
+        if cat_match is not None:
+            upstream_version = cat_match.version
+            upstream_content_hash = cat_match.content_hash
+            if getattr(cat_match, "artifact", None):
+                upstream_artifact = cat_match.artifact
+
+        if refresh_upstream:
+            last_checked_at = now_iso
+            check_succeeded = not catalog_offline
+            if tracked_ref and allowed_hosts:
+                try:
+                    resolved = await resolve_oci_image_reference(
+                        tracked_ref,
+                        allowed_image_hosts=allowed_hosts,
+                        cached_images=cached_images,
+                    )
+                    upstream_artifact = str(resolved["resolved_image"])
+                    if resolved.get("version"):
+                        upstream_version = str(resolved["version"])
+                    if resolved.get("models"):
+                        upstream_models = [str(m) for m in resolved["models"]]
+                    check_succeeded = True
+                    offline = False
+                    last_check_error = None
+                except Exception as exc:
+                    offline = True
+                    check_succeeded = False
+                    last_check_error = str(exc)
+            elif catalog_offline:
+                last_check_error = catalog_error
+            if check_succeeded:
+                last_successful_check_at = now_iso
+                last_check_error = None
+            state_store.write(
+                inst_id_str,
+                {
+                    **saved,
+                    "policy": policy,
+                    "tracked_image_ref": tracked_ref,
+                    "last_checked_at": last_checked_at,
+                    "last_successful_check_at": last_successful_check_at,
+                    "last_check_error": last_check_error,
+                    "upstream_version": upstream_version,
+                    "upstream_artifact": upstream_artifact,
+                    "upstream_content_hash": upstream_content_hash,
+                    "upstream_models": upstream_models,
+                },
+            )
+
+        evidence = await topology.get_plugin_installation_evidence(inst.installation_id)
+        running_version = inst.manifest.version
+        running_artifact = inst.manifest.artifact
+        if isinstance(evidence, dict):
+            obs = evidence.get("observation")
+            if isinstance(obs, dict):
+                if isinstance(obs.get("version"), str) and obs["version"].strip():
+                    running_version = obs["version"].strip()
+                if isinstance(obs.get("artifact"), str) and obs["artifact"].strip():
+                    running_artifact = obs["artifact"].strip()
+
+        evaluated = evaluate_installation_update_status(
+            installation_id=inst_id_str,
+            plugin_id=plugin_id,
+            execution_mode=inst.execution_mode,
+            policy=policy,
+            installed_version=inst.manifest.version,
+            installed_artifact=inst.manifest.artifact,
+            installed_lockfile_sha256=inst.manifest.lockfile_sha256,
+            running_version=running_version,
+            running_artifact=running_artifact,
+            upstream_version=upstream_version,
+            upstream_artifact=upstream_artifact,
+            tracked_image_ref=tracked_ref,
+            installed_content_hash=saved.get("installed_content_hash"),
+            upstream_content_hash=upstream_content_hash,
+            installed_source_tier=inst.source_tier,
+            installed_models=[m.id for m in inst.manifest.models],
+            upstream_models=upstream_models,
+            security_profile=security_profile,
+            offline=offline,
+            last_checked_at=last_checked_at,
+            last_successful_check_at=last_successful_check_at,
+            last_check_error=last_check_error,
+        )
+        results.append(
+            PluginInstallationUpdateStatusOut.model_validate(evaluated.to_dict())
+        )
+    return results
+
+
+@router.get("/updates/status", response_model=PluginUpdatesStatusListOut)
+async def list_plugin_update_statuses(
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginUpdatesStatusListOut:
+    items = await _build_installation_update_evaluations(db, refresh_upstream=False)
+    latest_check = max(
+        (i.last_checked_at for i in items if i.last_checked_at),
+        default=None,
+    )
+    return PluginUpdatesStatusListOut(items=items, checked_at=latest_check)
+
+
+@router.post("/updates/check", response_model=PluginUpdatesStatusListOut)
+async def check_plugin_upstream_updates(
+    data: PluginUpdatesCheckIn,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginUpdatesStatusListOut:
+    items = await _build_installation_update_evaluations(
+        db,
+        installation_id=data.installation_id,
+        refresh_upstream=True,
+        sync_catalog=data.sync_catalog,
+    )
+    latest_check = max(
+        (i.last_checked_at for i in items if i.last_checked_at),
+        default=None,
+    )
+    return PluginUpdatesStatusListOut(items=items, checked_at=latest_check)
+
+
+@router.put(
+    "/updates/{installation_id}/policy",
+    response_model=PluginInstallationUpdateStatusOut,
+)
+async def update_plugin_installation_update_policy(
+    installation_id: uuid.UUID,
+    data: PluginUpdatePolicyIn,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginInstallationUpdateStatusOut:
+    from app.services.plugin_update_service import (
+        PluginUpdateRejectedError,
+        PluginUpdateStateStore,
+    )
+
+    store = get_plugin_deploy_store()
+    state_store = PluginUpdateStateStore(store.directory)
+    try:
+        state_store.set_policy(
+            str(installation_id),
+            policy=data.policy,
+            tracked_image_ref=data.tracked_image_ref,
+        )
+    except PluginUpdateRejectedError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": "plugin_update_policy_invalid", "message": str(exc)},
+        ) from None
+    items = await _build_installation_update_evaluations(
+        db, installation_id=installation_id, refresh_upstream=False
+    )
+    if not items:
+        raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
+    return items[0]
+
+
+@router.post(
+    "/updates/{installation_id}/apply",
+    status_code=202,
+    response_model=PluginDeployJobOut,
+)
+async def apply_plugin_installation_update(
+    installation_id: uuid.UUID,
+    data: PluginUpdateApplyIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginDeployJobOut:
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    items = await _build_installation_update_evaluations(
+        db, installation_id=installation_id, refresh_upstream=False
+    )
+    if not items:
+        raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
+    ev = items[0]
+    if not ev.can_platform_update:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_external_manual_only",
+                "message": "外部自行维护的服务仅提示版本变化，不支持平台直接替换远端进程。",
+            },
+        )
+    if ev.requires_reauth:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_ssh_reauth_required",
+                "message": "缺少远端 SSH 授权，请重新认证后再执行更新。",
+            },
+        )
+    if not ev.compatible and not data.allow_incompatible:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_incompatible",
+                "message": ev.incompatibility_reason
+                or "候选版本存在不兼容变更，需显式确认后方可升级。",
+            },
+        )
+    if ev.requires_reconfirmation and not data.confirm_permission_expansion:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_update_permission_reconfirm_required",
+                "message": "候选版本扩大了权限或来源范围，请确认后再升级："
+                + "；".join(ev.reconfirmation_reasons),
+            },
+        )
+
+    store = get_plugin_deploy_store()
+    owner_node = store.node_for_installation(str(installation_id))
+    if owner_node is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_deployer_owner_offline",
+                "message": "纳管该实例的部署节点当前未在线，无法提交更新任务。",
+            },
+        )
+    topology = InferenceTopologyData(db)
+    inst_resp = await topology.get_plugin_installation(installation_id)
+    if inst_resp is None:
+        raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
+
+    candidate_image = data.candidate_image or (
+        ev.tracked_image_ref
+        if ev.tracked_image_ref and "@sha256:" in ev.tracked_image_ref
+        else None
+    )
+    if (
+        not candidate_image
+        and ev.upstream_digest
+        and inst_resp.installation.manifest.artifact
+        and "@sha256:" in inst_resp.installation.manifest.artifact
+    ):
+        repo_part = inst_resp.installation.manifest.artifact.split("@sha256:", 1)[0]
+        candidate_image = f"{repo_part}@{ev.upstream_digest}"
+
+    submission = PluginDeployJobSubmission(
+        action="update_inference_plugin",
+        expected_deployment=owner_node["deployment"],
+        expected_runner_id=owner_node["runner_id"],
+        update_inference=UpdateInferencePluginPayload(
+            installation_id=installation_id,
+            expected_revision=inst_resp.installation.revision,
+            candidate_image=candidate_image,
+            candidate_version=ev.upstream_available_version,
+            cutover_strategy=data.cutover_strategy,
+            confirm_permission_expansion=data.confirm_permission_expansion,
+            allow_incompatible=data.allow_incompatible,
+            defer_when_busy=data.defer_when_busy,
+        ),
+    )
+    return await submit_plugin_deploy_job(submission, request, db=db, admin=admin)
 
 
 @router.post("/ssh/fingerprint", response_model=SshFingerprintProbeOut)
