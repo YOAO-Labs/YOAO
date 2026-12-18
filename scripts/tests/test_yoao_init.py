@@ -498,6 +498,41 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(final_keyring.startswith("v2:"))
         self.assertNotIn("v1:", final_keyring)
 
+    def test_relative_secrets_dir_writes_absolute_paths_readable_from_other_cwd(
+        self,
+    ) -> None:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(OPS_DIR / "yoao-init.py"),
+                "init",
+                "--env-file",
+                ".env",
+                "--secrets-dir",
+                "data/secrets",
+                "--mode",
+                "bare-metal",
+                "--capabilities",
+                "core,training",
+                "--json",
+            ],
+            cwd=str(self.root),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["ok"])
+        env_map = parse_env_file(self.root / ".env")
+        file_vars = [k for k in env_map if k.endswith("_FILE") and env_map[k]]
+        self.assertTrue(file_vars)
+        other_cwd = self.root / "subdir"
+        other_cwd.mkdir()
+        for key in file_vars:
+            val = Path(env_map[key])
+            self.assertTrue(val.is_absolute(), f"{key} was relative: {val}")
+            self.assertTrue(val.is_file(), f"{key} missing at {val}")
+
 
 if __name__ == "__main__":
     unittest.main()

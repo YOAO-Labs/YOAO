@@ -241,6 +241,28 @@ def is_port_available(host: str, port: int) -> bool:
             return False
 
 
+def resolve_worker_service_name(name: str) -> str:
+    cleaned = name.strip()
+    known = {group.service_name for group in RUNTIME_WORKER_GROUPS}
+    if cleaned in known:
+        return cleaned
+    if cleaned == "default":
+        return "celery-worker"
+    prefixed = f"celery-worker-{cleaned}"
+    if prefixed in known:
+        return prefixed
+    valid_instances = [
+        "default"
+        if g.service_name == "celery-worker"
+        else g.service_name.removeprefix("celery-worker-")
+        for g in RUNTIME_WORKER_GROUPS
+    ]
+    raise HostSupervisorError(
+        "run-worker",
+        f"Unknown worker group {name!r}; expected one of {', '.join(valid_instances)} or {', '.join(sorted(known))}",
+    )
+
+
 def build_service_env(
     service_name: str,
     base_env: Mapping[str, str],
@@ -251,6 +273,7 @@ def build_service_env(
         if key not in allowed:
             env.pop(key, None)
     env["ALEMBIC_AUTO_UPGRADE"] = "false"
+    env["YOAO_DISABLE_DOTENV"] = "1"
     env.pop("E2E_SEED_ENABLED", None)
     return env
 

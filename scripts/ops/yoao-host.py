@@ -19,6 +19,7 @@ from yoao_host import (  # noqa: E402
     build_host_service_plan,
     build_service_env,
     check_host_environment,
+    resolve_worker_service_name,
 )
 
 
@@ -118,12 +119,13 @@ def main(argv: list[str] | None = None) -> int:
             return proc.returncode
 
         if args.command == "run-worker":
+            service_name = resolve_worker_service_name(args.service)
             plan = build_host_service_plan(compact=args.compact)
-            target = next((cmd for cmd in plan if cmd.name == args.service), None)
+            target = next((cmd for cmd in plan if cmd.name == service_name), None)
             if target is None or not target.name.startswith("celery-worker"):
                 raise HostSupervisorError(
                     "run-worker",
-                    f"Unknown worker group {args.service!r}; use a celery-worker* service name from runtime_manifest",
+                    f"Unknown worker group {args.service!r}",
                 )
             env_map = {**os.environ, **parse_env_file(args.env_file)}
             scoped_env = build_service_env(target.name, env_map)

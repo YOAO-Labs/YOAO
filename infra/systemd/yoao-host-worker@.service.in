@@ -6,6 +6,7 @@ After=yoao-host-api.service
 Type=simple
 WorkingDirectory=@REPO_ROOT@
 Environment=ALEMBIC_AUTO_UPGRADE=false
+Environment=YOAO_DISABLE_DOTENV=1
 UnsetEnvironment=MIGRATION_DATABASE_URL MIGRATION_DATABASE_URL_FILE
 ExecStart=@REPO_ROOT@/apps/api/.venv/bin/python @REPO_ROOT@/scripts/ops/yoao-host.py --env-file @ENV_FILE@ run-worker %i
 Restart=on-failure

@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=@REPO_ROOT@/apps/training-executor
+Environment=TRAINING_STATE_DIR=@STATE_ROOT@/%i
 EnvironmentFile=@SLOT_ENV_DIR@/%i.env
 Environment=TRAINING_ENABLE_EMBEDDED_PREVIEW=0
 ExecStart=@TRAINING_EXECUTOR_PYTHON@ -m training_executor.worker

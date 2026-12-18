@@ -384,13 +384,15 @@ def _project_plugin_failure(
     )
 
 
+def _slot_state_dirname(resource: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", resource).strip("._")
+    return slug or "slot"
+
+
 class Supervisor:
     def __init__(
         self, *, container_runtime: ContainerRuntimePort | None | object = _UNSET
     ):
-        self.state = Path(os.environ.get("TRAINING_STATE_DIR", "/state"))
-        self.state.mkdir(parents=True, exist_ok=True)
-        self.state.chmod(0o700)
         self.models = Path(os.environ.get("TRAINING_MODELS_DIR", "/models"))
         self.boot = str(uuid.uuid4())
         self.container_runtime: ContainerRuntimePort | None = (
@@ -403,15 +405,48 @@ class Supervisor:
             container_runtime_available=self.container_runtime is not None,
             local_plugins=self.local_plugins,
         )
-        identity_path = self.state / "executor.json"
-        if not identity_path.exists():
-            atomic_json(identity_path, {"id": "executor-" + uuid.uuid4().hex})
-        self.executor_id = json.loads(identity_path.read_text())["id"]
         node_id = os.environ.get("TRAINING_NODE_ID", "local")
         if self.runtime.get("device_kind") == "cpu":
             self.resource = f"{node_id}/cpu-{_cpu_slot()}"
         else:
             self.resource = f"{node_id}/{self.runtime['gpu_uuid']}"
+        explicit_state_dir = (os.environ.get("TRAINING_STATE_DIR") or "").strip()
+        if explicit_state_dir:
+            self.state = Path(explicit_state_dir)
+        else:
+            state_root = Path(os.environ.get("TRAINING_STATE_ROOT", "/state"))
+            self.state = state_root / _slot_state_dirname(self.resource)
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.state.chmod(0o700)
+        self._state_lock_file = (self.state / ".slot.lock").open("a+", encoding="utf-8")
+        try:
+            fcntl.flock(self._state_lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            self._state_lock_file.close()
+            self._state_lock_file = None
+            raise RuntimeError(
+                f"Training state directory {self.state} is already locked by another live supervisor"
+            ) from exc
+        identity_path = self.state / "executor.json"
+        if not identity_path.exists():
+            atomic_json(
+                identity_path,
+                {"id": "executor-" + uuid.uuid4().hex, "resource": self.resource},
+            )
+            identity_payload = json.loads(identity_path.read_text(encoding="utf-8"))
+        else:
+            identity_payload = json.loads(identity_path.read_text(encoding="utf-8"))
+            stored_resource = identity_payload.get("resource")
+            if stored_resource and stored_resource != self.resource:
+                self.close()
+                raise RuntimeError(
+                    f"Training state directory {self.state} belongs to resource {stored_resource!r}, "
+                    f"refusing to share with {self.resource!r}"
+                )
+            if not stored_resource:
+                identity_payload["resource"] = self.resource
+                atomic_json(identity_path, identity_payload)
+        self.executor_id = identity_payload["id"]
         token_file = os.environ.get("TRAINING_EXECUTOR_TOKEN_FILE")
         token = (
             Path(token_file).read_text().strip()
@@ -419,6 +454,7 @@ class Supervisor:
             else os.environ["TRAINING_EXECUTOR_TOKEN"]
         )
         if len(token) < 32:
+            self.close()
             raise ValueError("Executor authentication token is too short")
         self.redaction_secrets = (token,)
         self.client = httpx.Client(
@@ -438,6 +474,25 @@ class Supervisor:
         self.active_budget = None
         self.active_capture = None
         self.retiring_observation = None
+
+    def close(self) -> None:
+        lock_file = getattr(self, "_state_lock_file", None)
+        if lock_file is not None:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                lock_file.close()
+            except OSError:
+                pass
+            self._state_lock_file = None
+        client = getattr(self, "client", None)
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
 
     def api(self, endpoint, payload):
         response = self.client.post(endpoint, json=payload)

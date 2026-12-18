@@ -817,7 +817,17 @@ class Settings(BaseSettings):
         dotenv_settings,
         file_secret_settings,
     ):
+        disable_dotenv = str(
+            env_settings.env_vars.get(
+                "yoao_disable_dotenv",
+                os.environ.get("YOAO_DISABLE_DOTENV", ""),
+            )
+            or ""
+        ).strip().lower() in {"1", "true", "yes", "on"}
+
         def configured(key):
+            if disable_dotenv:
+                return env_settings.env_vars.get(key)
             return env_settings.env_vars.get(key, dotenv_settings.env_vars.get(key))
 
         for key in _RETIRED_HOST_BINDINGS:
@@ -836,6 +846,8 @@ class Settings(BaseSettings):
             "f",
         }:
             raise RuntimeError("JOBS_DISPATCH_RELAY_ENABLED selects a retired service")
+        if disable_dotenv:
+            return init_settings, env_settings, file_secret_settings
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
     class Config:

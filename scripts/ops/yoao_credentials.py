@@ -799,6 +799,7 @@ def check_credentials(
     capabilities: tuple[str, ...] = ("core", "format", "notifications", "connectors"),
     existing_data: bool = False,
 ) -> dict[str, object]:
+    secrets_dir = secrets_dir.expanduser().resolve()
     caps = resolve_capabilities(capabilities)
     specs = _selected_specs(caps)
     env_map = parse_env_file(env_file)
@@ -830,6 +831,12 @@ def check_credentials(
                 warnings.append(f"{spec.spec_id} is not configured yet.")
 
         if value is not None:
+            if source == "file" and spec.file_var:
+                raw_file_path = env_map.get(spec.file_var, "").strip()
+                if raw_file_path and not Path(raw_file_path).is_absolute():
+                    warnings.append(
+                        f"{spec.file_var} uses a relative path ({raw_file_path}); use an absolute path so services starting from subdirectories can locate it."
+                    )
             if spec.kind == "fernet" and not is_valid_fernet_keyring(value):
                 errors.append(
                     f"{spec.spec_id} does not contain a valid Fernet key or comma-separated keyring."
@@ -985,6 +992,7 @@ def initialize_credentials(
     existing_data: bool = False,
     dry_run: bool = False,
 ) -> dict[str, object]:
+    secrets_dir = secrets_dir.expanduser().resolve()
     caps = resolve_capabilities(capabilities)
     specs = _selected_specs(caps)
     env_map = parse_env_file(env_file)
@@ -1140,6 +1148,7 @@ def initialize_credentials(
 def backup_credentials(
     *, env_file: Path, secrets_dir: Path, backup_dir: Path
 ) -> dict[str, object]:
+    secrets_dir = secrets_dir.expanduser().resolve()
     dir_issues = ensure_private_dir(secrets_dir, create=False)
     if dir_issues:
         raise CredentialInitError("\n".join(dir_issues))
@@ -1187,6 +1196,7 @@ def backup_credentials(
 def restore_credentials(
     *, env_file: Path, secrets_dir: Path, backup_dir: Path
 ) -> dict[str, object]:
+    secrets_dir = secrets_dir.expanduser().resolve()
     manifest_path = backup_dir / "manifest.json"
     if not manifest_path.is_file():
         raise CredentialInitError(f"Backup manifest missing: {manifest_path}")
@@ -1227,6 +1237,7 @@ def rotate_credential(
     spec_id: str,
     phase: Literal["stage", "activate", "finalize"] = "stage",
 ) -> dict[str, object]:
+    secrets_dir = secrets_dir.expanduser().resolve()
     spec = _SPEC_BY_ID.get(spec_id)
     if spec is None:
         raise CredentialInitError(

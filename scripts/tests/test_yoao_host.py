@@ -233,29 +233,55 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             redact_log_text("postgresql+asyncpg://admin:topsecret@127.0.0.1/db"),
         )
 
-    def test_systemd_worker_template_and_migrate_semantics(self) -> None:
+    def test_systemd_worker_target_instances_real_exec_and_dotenv_isolation(
+        self,
+    ) -> None:
+        import json as _json
+        import re as _re
+        import signal as _signal
+        import subprocess as _sub
+        import tempfile as _tempfile
+        import time as _time
+
         unit_text = (
             ROOT / "infra" / "systemd" / "yoao-host-worker@.service.in"
         ).read_text(encoding="utf-8")
         self.assertIn("yoao-host.py", unit_text)
         self.assertIn("run-worker %i", unit_text)
+        self.assertIn("YOAO_DISABLE_DOTENV=1", unit_text)
         self.assertNotIn("-Q %i", unit_text)
 
-        import json as _json
-        import subprocess as _sub
-        import tempfile as _tempfile
+        for unit_name in ("yoao-host-api.service.in", "yoao-host-beat.service.in"):
+            text = (ROOT / "infra" / "systemd" / unit_name).read_text(encoding="utf-8")
+            self.assertIn("YOAO_DISABLE_DOTENV=1", text)
+
+        from app.assembly.runtime_manifest import RUNTIME_WORKER_GROUPS
+
+        target_text = (ROOT / "infra" / "systemd" / "yoao-host.target").read_text(
+            encoding="utf-8"
+        )
+        instances = _re.findall(
+            r"yoao-host-worker@([A-Za-z0-9_-]+)\.service", target_text
+        )
+        self.assertEqual(len(instances), len(RUNTIME_WORKER_GROUPS))
+
+        expected_queues_by_service = {
+            g.service_name: ",".join(g.queues) for g in RUNTIME_WORKER_GROUPS
+        }
 
         with _tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / ".env"
             env_file.write_text(
-                "MIGRATION_DATABASE_URL=postgresql+asyncpg://mig:pw@127.0.0.1/db\n",
+                "SECRET_KEY=host_test_secret_key_0123456789abcdef0123456789\n"
+                "DATABASE_URL=postgresql+asyncpg://app:pw@127.0.0.1:5432/app\n"
+                "REDIS_URL=redis://127.0.0.1:6399/0\n"
+                "MIGRATION_DATABASE_URL=postgresql+asyncpg://mig:pw@127.0.0.1:5432/app\n"
+                "INSIGHTS_REFRESH_DATABASE_URL=postgresql+asyncpg://ins:pw@127.0.0.1:5432/app\n"
+                "INFERENCE_PLUGIN_ENCRYPTION_KEY=ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=\n",
                 encoding="utf-8",
             )
-            for svc, expected_q in (
-                ("celery-worker-cpu", "ml.cpu"),
-                ("celery-worker-gpu-control", "gpu.control"),
-                ("celery-worker-jobs-recovery", "jobs.recovery"),
-            ):
+            seen_services: set[str] = set()
+            for inst in instances:
                 res = _sub.run(
                     [
                         sys.executable,
@@ -263,7 +289,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                         "--env-file",
                         str(env_file),
                         "run-worker",
-                        svc,
+                        inst,
                         "--dry-run",
                     ],
                     capture_output=True,
@@ -271,7 +297,104 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                     check=True,
                 )
                 payload = _json.loads(res.stdout)
-                self.assertIn(expected_q, payload["argv"])
+                svc = payload["service"]
+                seen_services.add(svc)
+                self.assertIn(expected_queues_by_service[svc], payload["argv"])
+            self.assertEqual(seen_services, set(expected_queues_by_service))
+
+            real_proc = _sub.Popen(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "ops" / "yoao-host.py"),
+                    "--env-file",
+                    str(env_file),
+                    "run-worker",
+                    "cpu",
+                ],
+                stdout=_sub.PIPE,
+                stderr=_sub.STDOUT,
+                text=True,
+            )
+            try:
+                deadline = _time.monotonic() + 8.0
+                captured_lines: list[str] = []
+                saw_queue = False
+                while _time.monotonic() < deadline:
+                    line = real_proc.stdout.readline() if real_proc.stdout else ""
+                    if not line:
+                        if real_proc.poll() is not None:
+                            break
+                        _time.sleep(0.05)
+                        continue
+                    captured_lines.append(line)
+                    if "ml.cpu" in line:
+                        saw_queue = True
+                        break
+                output_text = "".join(captured_lines)
+                self.assertNotIn("Unknown worker group", output_text)
+                self.assertTrue(
+                    saw_queue,
+                    f"Real celery worker for systemd instance 'cpu' did not subscribe to ml.cpu:\n{output_text}",
+                )
+            finally:
+                if real_proc.poll() is None:
+                    real_proc.send_signal(_signal.SIGTERM)
+                    try:
+                        real_proc.wait(timeout=5)
+                    except _sub.TimeoutExpired:
+                        real_proc.kill()
+
+            api_python = ROOT / "apps" / "api" / ".venv" / "bin" / "python"
+            beat_env = build_service_env(
+                "celery-beat",
+                {
+                    "PATH": os.environ.get("PATH", ""),
+                    "SECRET_KEY": "host_test_secret_key_0123456789abcdef0123456789",
+                    "DATABASE_URL": "postgresql+asyncpg://app:pw@127.0.0.1:5432/app",
+                    "MIGRATION_DATABASE_URL": "postgresql+asyncpg://mig:pw@127.0.0.1:5432/app",
+                    "INSIGHTS_REFRESH_DATABASE_URL": "postgresql+asyncpg://ins:pw@127.0.0.1:5432/app",
+                    "INFERENCE_PLUGIN_ENCRYPTION_KEY": "ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
+                },
+            )
+            self.assertEqual(beat_env.get("YOAO_DISABLE_DOTENV"), "1")
+            check_code = (
+                "import json, sys; from app.config import Settings; "
+                "s = Settings(_env_file=sys.argv[1]); "
+                "print(json.dumps({"
+                "'migration_database_url': s.migration_database_url, "
+                "'insights_refresh_database_url': s.insights_refresh_database_url, "
+                "'inference_plugin_encryption_key': s.inference_plugin_encryption_key, "
+                "'format_adapter_encryption_key': s.format_adapter_encryption_key"
+                "}))"
+            )
+            dotenv_probe = _sub.run(
+                [str(api_python), "-c", check_code, str(env_file)],
+                cwd=str(ROOT / "apps" / "api"),
+                env=beat_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            loaded = _json.loads(dotenv_probe.stdout.strip().splitlines()[-1])
+            self.assertFalse(loaded["migration_database_url"])
+            self.assertFalse(loaded["insights_refresh_database_url"])
+            self.assertFalse(loaded["inference_plugin_encryption_key"])
+            self.assertFalse(loaded["format_adapter_encryption_key"])
+
+            unscoped_env = {
+                k: v for k, v in beat_env.items() if k != "YOAO_DISABLE_DOTENV"
+            }
+            control_probe = _sub.run(
+                [str(api_python), "-c", check_code, str(env_file)],
+                cwd=str(ROOT / "apps" / "api"),
+                env=unscoped_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            control = _json.loads(control_probe.stdout.strip().splitlines()[-1])
+            self.assertTrue(control["migration_database_url"])
+            self.assertTrue(control["inference_plugin_encryption_key"])
 
             mig_res = _sub.run(
                 [
