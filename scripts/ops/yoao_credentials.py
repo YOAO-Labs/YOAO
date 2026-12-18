@@ -378,6 +378,28 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         consumers=("api", "celery-worker", "training-executor"),
         description="Paired credential between platform training control plane and node executor.",
     ),
+    CredentialSpec(
+        spec_id="training_lease_signing_key",
+        capability="training",
+        kind="token",
+        primary_var="TRAINING_LEASE_SIGNING_KEY",
+        file_var="TRAINING_LEASE_SIGNING_KEY_FILE",
+        paired_file_vars=(),
+        filename="training_lease_signing_key",
+        consumers=("api", "celery-worker"),
+        description="Server-only HMAC key for training lease claim tokens (never given to nodes).",
+    ),
+    CredentialSpec(
+        spec_id="training_preview_lease_signing_key",
+        capability="training",
+        kind="token",
+        primary_var="TRAINING_PREVIEW_LEASE_SIGNING_KEY",
+        file_var="TRAINING_PREVIEW_LEASE_SIGNING_KEY_FILE",
+        paired_file_vars=(),
+        filename="training_preview_lease_signing_key",
+        consumers=("api", "celery-worker"),
+        description="Server-only HMAC key for CPU augmentation preview lease tokens (never given to nodes).",
+    ),
 )
 
 EXTERNAL_DEPENDENCIES: tuple[ExternalDependencySpec, ...] = (

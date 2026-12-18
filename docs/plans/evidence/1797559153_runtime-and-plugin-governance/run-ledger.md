@@ -94,3 +94,11 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - Added systemd templates under `infra/systemd/`: `yoao-host.target`, `yoao-host-api.service.in`, `yoao-host-beat.service.in`, and `yoao-host-worker@.service.in`.
 - Verification:
   - `uv run pytest ../../scripts/tests/test_yoao_host.py -v`: 3 passed (verified real process spawn/stop with 0 leftover children, 0 Docker calls, port-conflict pinpointing, duplicate Beat rejection, secret redaction in logs, cross-domain privilege stripping, and live Linux `SYS_openat2` safe open rejecting symlinks & `..` traversal).
+
+## G13 — Node auto-pairing, least-privilege credentials, and separated lease signing
+
+- Implementation:
+  - Added [node_agent_auth.py](../../../../apps/api/app/services/node_agent_auth.py) providing local `0700`/`0600` per-purpose credential provisioning (`deploy`, `training`, `preview`), short-lived single-use TLS remote pairing codes, per-purpose rotation (in-flight-only old keys) & revocation, cross-node/cross-slot/cross-purpose guards, job ownership & `source_tier` anti-escalation checks, and child subprocess credential scrubbing.
+  - Added [training_lease_tokens.py](../../../../apps/api/app/services/training_lease_tokens.py) separating executor auth from versioned server-side HMAC lease tokens (`TRAINING_LEASE_SIGNING_KEY`, `TRAINING_PREVIEW_LEASE_SIGNING_KEY`), wired into `training_runs.py`, `training_previews.py`, `config.py`, `.env.example`, and `yoao_credentials.py`.
+- Verification:
+  - `uv run pytest tests/test_node_agent_auth_and_leases.py ../../scripts/tests/test_yoao_init.py -v`: 8 passed.

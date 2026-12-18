@@ -298,6 +298,10 @@ class Settings(BaseSettings):
     minio_inputs_bucket: str = "accepted-inputs"
     training_enabled: bool = False
     training_executor_token: str = Field(default="", repr=False)
+    training_lease_signing_key: str = Field(default="", repr=False)
+    training_lease_signing_key_file: str = ""
+    training_preview_lease_signing_key: str = Field(default="", repr=False)
+    training_preview_lease_signing_key_file: str = ""
     training_node_id: str = "local"
     training_gpu_uuid: str = ""
     training_gpu_uuids: str = ""

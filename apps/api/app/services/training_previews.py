@@ -315,6 +315,23 @@ async def lock_resource(db):
 
 
 def token_for(preview, claim_id):
+    from app.config import resolve_optional_secret
+    from app.services.training_lease_tokens import issue_versioned_lease_token
+
+    lease_key = resolve_optional_secret(
+        settings.training_preview_lease_signing_key,
+        settings.training_preview_lease_signing_key_file,
+        "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
+    )
+    if lease_key:
+        return issue_versioned_lease_token(
+            domain="preview",
+            resource_id=str(getattr(preview, "resource_id", "") or resource_id()),
+            subject_id=str(preview.id),
+            claim_id=str(claim_id),
+            fence_token=getattr(preview, "fence_token", 0) or 0,
+            keyring_raw=lease_key,
+        )
     return hmac.new(
         settings.training_executor_token.encode(),
         f"preview:{preview.id}:{claim_id}".encode(),

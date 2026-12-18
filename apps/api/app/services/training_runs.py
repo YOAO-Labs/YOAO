@@ -733,6 +733,23 @@ def internal_download(key, *, bucket=None, audience="internal", transport=None):
 
 
 def claim_token(attempt, claim_id):
+    from app.config import resolve_optional_secret
+    from app.services.training_lease_tokens import issue_versioned_lease_token
+
+    lease_key = resolve_optional_secret(
+        settings.training_lease_signing_key,
+        settings.training_lease_signing_key_file,
+        "TRAINING_LEASE_SIGNING_KEY",
+    )
+    if lease_key:
+        return issue_versioned_lease_token(
+            domain="training",
+            resource_id=str(getattr(attempt, "resource_id", "") or ""),
+            subject_id=str(attempt.id),
+            claim_id=str(claim_id),
+            fence_token=getattr(attempt, "fence_token", 0) or 0,
+            keyring_raw=lease_key,
+        )
     return hmac.new(
         settings.training_executor_token.encode(),
         f"{attempt.id}:{claim_id}".encode(),
