@@ -195,3 +195,7 @@ AS $function$
     ) ORDER BY r.id),'[]'::jsonb)
     FROM public.ml_backend_registry r WHERE r.extra_params ? 'plugin'
 $function$;
+-- aap-statement-break
+REVOKE ALL ON FUNCTION yoao_inference_topology_v1.rotate_plugin_auth_token(uuid, integer, text, text) FROM PUBLIC;
+-- aap-statement-break
+REVOKE ALL ON FUNCTION yoao_inference_topology_v1.set_plugin_scope_project(uuid, uuid) FROM PUBLIC;
