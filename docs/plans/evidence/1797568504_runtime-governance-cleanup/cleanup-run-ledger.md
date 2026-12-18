@@ -156,4 +156,48 @@ Baseline range: `335309206..7fca778bc`
 | Migrations, grants, deploy configs & docs   |     11 |       +763 |        -197 |        +566 |
 | **Total (`7fca778bc` -> C7)**               | **73** | **+2,010** | **-13,223** | **-11,213** |
 
-Net delta vs `dev` (`335309206` -> C7): Handwritten source `+4,333` across wired G01–G04/G08/G09/G13/G14 fixes (down from `+11,445` before cleanup, a 62.1% reduction in handwritten additions).
+Net delta vs `dev` (`335309206` -> C7): Handwritten source `+4,333` across wired G01–G04/G08/G09/G13/G14 fixes (down from `+11,445` before cleanup, a 62.1% reduction in handwritten additions). Note: C7 final commit `dcf61a819` added 32 lines in ledger updates, putting `7fca778bc..dcf61a819` total at `-11,181` (vs `-11,213` recorded before committing the ledger).
+
+## Post-Review P0/P1 Remediation & Real PostgreSQL / Process Qualification (`dcf61a819` -> `6288c723d`)
+
+Four focused remediation batches addressed every P0, P1, and delivery-boundary issue found during review of `7fca778bc..dcf61a819`:
+
+1. **Batch 1 — Database & Credentials (`c2ce43429`, `6288c723d`)**:
+   - Fixed `bo0565` ([0565_fix_plugin_installation_projection_and_token_len.py](../../../../apps/api/alembic/versions/0565_fix_plugin_installation_projection_and_token_len.py)) to capture, drop, and atomically recreate all `auth_token`-dependent triggers (`trg_lock_gpu_registry_resource_membership`, `trg_sync_gpu_backend_membership_update`) around `ALTER TABLE public.ml_backend_registry ALTER COLUMN auth_token TYPE text`, reject legacy `local_process` inference rows before narrowing, and revoke `PUBLIC EXECUTE` on `yoao_inference_topology_v1.rotate_plugin_auth_token` and `set_plugin_scope_project`.
+   - Fixed `scripts/ops/yoao-init.py migrate-inference-credentials` to use `asyncpg` (`create_async_engine` + `run_sync`), remove manual `auth_revision = auth_revision + 1` (respecting `trg_rotate_ml_backend_authentication`), and scan all plugin rows via `count_unmigrated_plugin_rows` before setting `safe_to_retire_old_key = True`.
+2. **Batch 2 — Training & Preview Main Chain (`0010e8164`)**:
+   - Added forward migration `bo0566` ([0566_training_lease_fence_epoch_projections.py](../../../../apps/api/alembic/versions/0566_training_lease_fence_epoch_projections.py)) projecting `lease_fence_epoch` on `yoao_learning_v1._training_attempt_facts` / `_training_preview_facts` and `fence_epoch` on `training_gpu_lease`, `training_lock_gpu_lease`, `training_cpu_lease`, and `training_lock_cpu_lease` while preserving exact view/function owners and ACL grants.
+   - Added `lease_fence_epoch` to `AttemptFacts` and `fence_epoch` to `GpuLeaseFacts` in [training_run_data.py](../../../../apps/api/app/services/training_run_data.py); replaced `SimpleNamespace` DB mocks in [test_node_agent_auth_and_leases.py](../../../../apps/api/tests/test_node_agent_auth_and_leases.py) with real PostgreSQL claim/replay/heartbeat/rotation tests.
+   - Added two-phase `versioned_hmac` rotation (`stage` prepends `vN:<new>` preserving old keys; `finalize` retires old versions) for `training_lease_signing_key` and `training_preview_lease_signing_key` in [yoao_credentials.py](../../../../scripts/ops/yoao_credentials.py).
+3. **Batch 3 — Host Deployment (`c5fa00adb`)**:
+   - Added `resolve_worker_service_name` in [yoao_host.py](../../../../scripts/ops/yoao_host.py) so all 8 `infra/systemd/yoao-host.target` worker instances (`default`, `maintenance`, `gpu`, `cpu`, `export`, `image-pyramid`, `gpu-control`, `jobs-recovery`) resolve to `RUNTIME_WORKER_GROUPS`.
+   - Resolved `secrets_dir` to canonical absolute paths in [yoao_credentials.py](../../../../scripts/ops/yoao_credentials.py) so `*_FILE` paths work from any service working directory.
+   - Scoped default [worker.py](../../../../apps/training-executor/training_executor/worker.py) state directories per slot (`TRAINING_STATE_ROOT/<slot>`), added exclusive `fcntl.flock` + `executor.json` resource ownership checks, and set `TRAINING_STATE_DIR=@STATE_ROOT@/%i` in [yoao-training-executor@.service.in](../../../../infra/systemd/yoao-training-executor@.service.in).
+   - Added `YOAO_DISABLE_DOTENV=1` support in [config.py](../../../../apps/api/app/config.py), set it in `build_service_env` and systemd templates (`yoao-host-api`, `yoao-host-beat`, `yoao-host-worker@`), preventing `.env` disk reload from re-introducing stripped secrets.
+4. **Batch 4 — Direct Inference Security & Delivery Boundaries (`c08109958`)**:
+   - Passed direct plugin metadata (`extra_params={"plugin": {"execution_mode": "direct", "manifest": {"execution_mode": "direct"}}}`) in `precheck_direct_plugin_endpoint` ([plugin_installation_observation.py](../../../../apps/api/app/services/plugin_installation_observation.py)) so `BackendTransport` enforces private/loopback allowlists and propagates `InferenceHostDenied` instead of swallowing it.
+   - Clarified `PLUGIN_SECURITY_PROFILE` in `.env.example` and [PluginSecuritySettingsSection.tsx](../../../../apps/web/src/pages/Settings/PluginSecuritySettingsSection.tsx) as a read-only deployment profile label.
+
+### Real PostgreSQL 16 & Live Process Verification Evidence
+
+Executed against a disposable `postgres:16-alpine` container (`yoao-cleanup-verify-pg`, retired via `docker rm -f` immediately after verification):
+
+- `scripts/validate_migrations.py --json` (`bo0566`): **PASSED** all 3 phases (`fresh: base->bo0566`, `forward: base->0173->0174->bo0566`, `snapshot_repair: bo0540->bo0541`, 0 leftover DBs).
+- Upgrade path `bo0564 -> bo0565 -> bo0566` on real PG16: `ml_backend_registry.auth_token` widened to `text` with all 7 triggers intact (`tgenabled='O'`); `yoao-init.py migrate-inference-credentials` succeeded across 2-row batched backfill & key rotation (`auth_revision` auto-incremented by DB trigger, 363-char ciphertext stored, `safe_to_retire_old_key` stayed `False` while `remaining_unmigrated=1` and turned `True` at `remaining_unmigrated=0`).
+- Real PG16 API suites:
+  - `test_training_runs.py` (16/16), `test_training_previews.py` (20/20), `test_ism_training_execution_fence.py` (2/2), `test_node_agent_auth_and_leases.py` (4/4) — **42 passed**.
+  - `test_plugins_marketplace.py` + `test_plugin_deployments.py` — **48 passed**.
+  - `test_inference_plugin_credential_encryption.py` (7/7), `test_plugin_precheck_and_drift.py` (2/2, including live loopback server receiving 0 hits when `loopback_host_allowlist=[]`), `test_inference_egress_governance.py` (12/12) — **21 passed**.
+- Real host & executor process suites:
+  - `scripts/tests/test_yoao_host.py` + `test_yoao_init.py` — **11 passed** (including real `yoao-host.py run-worker cpu` Celery startup subscribing to `ml.cpu` without `--dry-run`, and real child `app.config.Settings()` proving `YOAO_DISABLE_DOTENV=1` blocks `.env` secret reload).
+  - `apps/training-executor/tests/` — **7 passed** (including multi-slot isolated state dirs, live `flock` rejection, and cross-resource state reuse rejection).
+  - `scripts/tests/test_alembic_migration_policy.py` + `apps/inference/tests/` + `packages/python-sdk/tests/contracts/` + `packages/python-sdk/tests/test_openapi_contract.py` — **753 passed**.
+  - `pnpm --filter web typecheck`, `lint:css-tokens`, and full Vitest suite — **459 test files / 3,413 tests passed**.
+- Remaining non-local checks not run here: `test_gpu_plugin_admission_native.py` (requires multi-role module-data fixture URLs + live Redis), real GPU hardware / browser E2E, and remote CI.
+
+### Reconciled Diff Metrics (prior to this ledger commit, `git diff --numstat`)
+
+| Range                                    |     Handwritten Source |                  Tests |           Generated | Migrations/Configs/Docs |                   Total |
+| ---------------------------------------- | ---------------------: | ---------------------: | ------------------: | ----------------------: | ----------------------: |
+| `335309206..6288c723d` (vs `dev`)        | 44 files, net `+4,621` | 10 files, net `+2,354` | 2 files, net `+284` |  25 files, net `+2,216` |  81 files, net `+9,475` |
+| `7fca778bc..6288c723d` (cleanup + fixes) | 45 files, net `-6,824` | 19 files, net `-3,499` | 2 files, net `-757` |    14 files, net `+969` | 80 files, net `-10,111` |
