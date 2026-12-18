@@ -86,3 +86,11 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - Added opt-in [docker-compose.compact.yml](../../../../infra/compose/docker-compose.compact.yml) (registered in `platform.py`) lowering prefork concurrency on `celery-worker` (4->2), `celery-worker-cpu` (4->2), and `celery-worker-export` (2->1) while preserving pyramid memory caps, `gpu.control`, `jobs.recovery`, `maintenance`, singleton Beat, and unmodified default stacks.
 - Verification:
   - `uv run pytest tests/test_runtime_topology_manifest.py tests/test_assembly_compose_overlays.py ../../scripts/tests/test_compose_mail.py -v`: all 19 passed (verified with live `docker compose config --format json` across `dev`, `prod`, `lan-prod`, and `compact`).
+
+## G09 — Docker-free bare-metal host supervisor (`yoao-host`) and systemd units
+
+- Implementation:
+  - Added bare-metal host supervisor library [yoao_host.py](../../../../scripts/ops/yoao_host.py) and CLI [yoao-host.py](../../../../scripts/ops/yoao-host.py) (`check`, `migrate`, `up`, `status`, `logs`, `down`) sharing the G08 `RUNTIME_WORKER_GROUPS` manifest with zero Docker calls, single-supervisor `flock`, singleton Beat guard, PID start-ticks ownership check, per-process privilege stripping (no migration DSN or cross-domain keys in runtime workers), redacted logs, and Linux `openat2` verification.
+  - Added systemd templates under `infra/systemd/`: `yoao-host.target`, `yoao-host-api.service.in`, `yoao-host-beat.service.in`, and `yoao-host-worker@.service.in`.
+- Verification:
+  - `uv run pytest ../../scripts/tests/test_yoao_host.py -v`: 3 passed (verified real process spawn/stop with 0 leftover children, 0 Docker calls, port-conflict pinpointing, duplicate Beat rejection, secret redaction in logs, cross-domain privilege stripping, and live Linux `SYS_openat2` safe open rejecting symlinks & `..` traversal).

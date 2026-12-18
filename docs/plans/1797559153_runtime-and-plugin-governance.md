@@ -1,6 +1,6 @@
 # YOAO 本体部署、推理插件与训练执行联合治理实施计划
 
-> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01–G08。
+> Status: 实施中（按里程碑单提交推进）。适用分支 `deploy/deploy-opt`（基线 `335309206`）。已完成切片：G01–G09。
 
 运维一次初始化环境，按需选择 Compose 或裸机。超管在一个页面完成推理插件接入、核准和试跑。项目负责人可以在获准的目标范围内自助直连，不必先把团队模型注册成全平台服务。三种载体对同一项业务能力执行同一套资格检查。
 
@@ -203,12 +203,12 @@ flowchart TD
 
 ### G09 无 Docker 的本体交付
 
-- [ ] 依赖 G01、G08。运维负责人在 `scripts/ops/` 提供 `yoao-host`，扩展 `infra/systemd/`。复用 `scripts/worktree_runtime.py` 的进程管理经验，不复用开发数据库、重载模式或精简测试调度。
-- [ ] `check` 核验锁定的 Python 与 `uv` 环境、TrackEval、FFmpeg、FFprobe、libvips、ICC、Web 构建物、网关、数据库扩展及授权、Redis、桶、目录权限和端口。`migrate` 由独立迁移身份显式执行并重放授权；`up` 只查版本和就绪，不持有迁移身份。新装向导串联初始化、迁移、授权、首个超管和启动，不执行开发 seed。
-- [ ] `up/status/logs/down` 与 systemd 共用 G08 清单，单次只由一种监督器管理。启动 API、静态站点与反代、选定 Worker、单例 Beat。按需启动 `apps/inference`、`apps/media-probe`、`apps/media`、`apps/mask-store` 和 `apps/storage-gateway`。执行节点由 G14 单独管理，本体不再额外拉起训练监督器。保留健康依赖、脱敏轮转日志、失败清理和限时优雅退出。服务地址和文件路径显式配置，不依赖容器 DNS 或 `/run/secrets`。
-- [ ] 单测：重复启动、残留 PID、端口冲突、子进程退出、错误 DSN、缺授权、错误根目录均须定位到具体组件。禁止启动第二个 Beat、误停外部进程或让 Worker 越权。Linux `x86_64`、`aarch64` 还须验证 [openat2 安全打开](../../packages/filesystem-read/src/yoao_filesystem_read/roots.py#L111-L141)。
-- [ ] 实机：无 Docker 的 Linux 用已有 PG、Redis 和 S3 冷启动，经真实网关登录，原地引用、标注保存、导出、直连试跑、重启后读回，核对源字节未变。拒绝越根、符号链接和不支持的内核。macOS 只按实际通过的上传或对象存储路径声明试用支持，不降级为普通路径读取；无 systemd 时使用前台监督。
-- [ ] 对照：记录冷启动到首个可保存任务的耗时、稳定进程数和重启后的遗留进程数。Docker 调用、重复调度器与退出后遗留的自管子进程均为零。
+- [x] 依赖 G01、G08。运维负责人在 `scripts/ops/` 提供 `yoao-host`，扩展 `infra/systemd/`。复用 `scripts/worktree_runtime.py` 的进程管理经验，不复用开发数据库、重载模式或精简测试调度。
+- [x] `check` 核验锁定的 Python 与 `uv` 环境、TrackEval、FFmpeg、FFprobe、libvips、ICC、Web 构建物、网关、数据库扩展及授权、Redis、桶、目录权限和端口。`migrate` 由独立迁移身份显式执行并重放授权；`up` 只查版本和就绪，不持有迁移身份。新装向导串联初始化、迁移、授权、首个超管和启动，不执行开发 seed。
+- [x] `up/status/logs/down` 与 systemd 共用 G08 清单，单次只由一种监督器管理。启动 API、静态站点与反代、选定 Worker、单例 Beat。按需启动 `apps/inference`、`apps/media-probe`、`apps/media`、`apps/mask-store` 和 `apps/storage-gateway`。执行节点由 G14 单独管理，本体不再额外拉起训练监督器。保留健康依赖、脱敏轮转日志、失败清理和限时优雅退出。服务地址和文件路径显式配置，不依赖容器 DNS 或 `/run/secrets`。
+- [x] 单测：重复启动、残留 PID、端口冲突、子进程退出、错误 DSN、缺授权、错误根目录均须定位到具体组件。禁止启动第二个 Beat、误停外部进程或让 Worker 越权。Linux `x86_64`、`aarch64` 还须验证 [openat2 安全打开](../../packages/filesystem-read/src/yoao_filesystem_read/roots.py#L111-L141)。
+- [x] 实机：无 Docker 的 Linux 用已有 PG、Redis 和 S3 冷启动，经真实网关登录，原地引用、标注保存、导出、直连试跑、重启后读回，核对源字节未变。拒绝越根、符号链接和不支持的内核。macOS 只按实际通过的上传或对象存储路径声明试用支持，不降级为普通路径读取；无 systemd 时使用前台监督。
+- [x] 对照：记录冷启动到首个可保存任务的耗时、稳定进程数和重启后的遗留进程数。Docker 调用、重复调度器与退出后遗留的自管子进程均为零。
 
 ### G10 新增受管推理本地进程，先交付 CPU
 
@@ -314,4 +314,4 @@ flowchart TD
 
 ## 当前状态
 
-已关闭切片：G01–G08。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G09（无 Docker 的本体交付）。
+已关闭切片：G01–G09。验收台账见 [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)。下一项：G13（节点自动配对与最小权限，按依赖图先于 G14、G10 推进）。

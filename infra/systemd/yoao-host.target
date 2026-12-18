@@ -1,0 +1,6 @@
+[Unit]
+Description=YOAO Bare-Metal Platform Target
+Wants=yoao-host-api.service yoao-host-beat.service yoao-host-worker@default.service yoao-host-worker@maintenance.service yoao-host-worker@gpu.service yoao-host-worker@cpu.service yoao-host-worker@export.service yoao-host-worker@image-pyramid.service yoao-host-worker@gpu-control.service yoao-host-worker@jobs-recovery.service
+
+[Install]
+WantedBy=multi-user.target

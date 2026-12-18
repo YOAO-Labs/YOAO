@@ -1,0 +1,19 @@
+[Unit]
+Description=YOAO Bare-Metal API Server
+After=network-online.target postgresql.service redis.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_ROOT@/apps/api
+EnvironmentFile=@ENV_FILE@
+Environment=ALEMBIC_AUTO_UPGRADE=false
+UnsetEnvironment=MIGRATION_DATABASE_URL MIGRATION_DATABASE_URL_FILE JOBS_DISPATCH_DATABASE_URL JOBS_DISPATCH_DATABASE_URL_FILE EXPORT_EXECUTION_DATABASE_URL EXPORT_EXECUTION_DATABASE_URL_FILE INSIGHTS_REFRESH_DATABASE_URL INSIGHTS_REFRESH_DATABASE_URL_FILE CONNECTOR_ENCRYPTION_KEY CONNECTOR_ENCRYPTION_KEY_FILE
+ExecStart=@REPO_ROOT@/apps/api/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=yoao-host.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=YOAO Bare-Metal Celery Worker (%i)
+After=yoao-host-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_ROOT@/apps/api
+EnvironmentFile=@ENV_FILE@
+Environment=ALEMBIC_AUTO_UPGRADE=false
+UnsetEnvironment=MIGRATION_DATABASE_URL MIGRATION_DATABASE_URL_FILE
+ExecStart=@REPO_ROOT@/apps/api/.venv/bin/python -m celery -A app.workers.celery_app worker -l info -Q %i
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=yoao-host.target

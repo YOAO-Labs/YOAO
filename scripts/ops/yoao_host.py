@@ -1,0 +1,707 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import time
+from typing import Literal, Mapping
+
+ROOT = Path(__file__).resolve().parents[2]
+API_DIR = ROOT / "apps" / "api"
+if str(API_DIR) not in sys.path:
+    sys.path.insert(0, str(API_DIR))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from app.assembly.runtime_manifest import RUNTIME_WORKER_GROUPS  # noqa: E402
+from yoao_credentials import parse_env_file  # noqa: E402
+
+SupervisorKind = Literal["foreground", "systemd"]
+
+OPTIONAL_STANDALONE_SERVICES: tuple[str, ...] = (
+    "inference",
+    "media-probe",
+    "media",
+    "mask-store",
+    "storage-gateway",
+)
+
+_SENSITIVE_PRIVILEGE_KEYS: frozenset[str] = frozenset(
+    {
+        "MIGRATION_DATABASE_URL",
+        "MIGRATION_DATABASE_URL_FILE",
+        "INSIGHTS_REFRESH_DATABASE_URL",
+        "INSIGHTS_REFRESH_DATABASE_URL_FILE",
+        "JOBS_DISPATCH_DATABASE_URL",
+        "JOBS_DISPATCH_DATABASE_URL_FILE",
+        "JOBS_PUBLICATION_DATABASE_URL",
+        "JOBS_PUBLICATION_DATABASE_URL_FILE",
+        "EXPORT_EXECUTION_DATABASE_URL",
+        "EXPORT_EXECUTION_DATABASE_URL_FILE",
+        "FORMAT_ADAPTER_ENCRYPTION_KEY",
+        "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
+        "NOTIFICATION_CHANNEL_ENCRYPTION_KEY",
+        "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
+        "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+        "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
+        "CONNECTOR_ENCRYPTION_KEY",
+        "CONNECTOR_ENCRYPTION_KEY_FILE",
+        "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
+        "GPU_ARBITER_COLLECTOR_DATABASE_URL",
+        "GPU_ARBITER_COLLECTOR_DATABASE_URL_FILE",
+    }
+)
+
+_SERVICE_ALLOWED_PRIVILEGE_KEYS: dict[str, frozenset[str]] = {
+    "api": frozenset(
+        {
+            "JOBS_PUBLICATION_DATABASE_URL",
+            "JOBS_PUBLICATION_DATABASE_URL_FILE",
+            "FORMAT_ADAPTER_ENCRYPTION_KEY",
+            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
+            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY",
+            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
+            "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
+        }
+    ),
+    "celery-beat": frozenset(),
+    "celery-worker": frozenset(
+        {
+            "JOBS_PUBLICATION_DATABASE_URL",
+            "JOBS_PUBLICATION_DATABASE_URL_FILE",
+            "FORMAT_ADAPTER_ENCRYPTION_KEY",
+            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
+            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY",
+            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
+            "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
+        }
+    ),
+    "celery-worker-maintenance": frozenset(
+        {
+            "INSIGHTS_REFRESH_DATABASE_URL",
+            "INSIGHTS_REFRESH_DATABASE_URL_FILE",
+        }
+    ),
+    "celery-worker-gpu": frozenset(
+        {
+            "JOBS_PUBLICATION_DATABASE_URL",
+            "JOBS_PUBLICATION_DATABASE_URL_FILE",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
+            "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
+        }
+    ),
+    "celery-worker-cpu": frozenset(
+        {
+            "JOBS_PUBLICATION_DATABASE_URL",
+            "JOBS_PUBLICATION_DATABASE_URL_FILE",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
+        }
+    ),
+    "celery-worker-export": frozenset(
+        {
+            "JOBS_PUBLICATION_DATABASE_URL",
+            "JOBS_PUBLICATION_DATABASE_URL_FILE",
+            "EXPORT_EXECUTION_DATABASE_URL",
+            "EXPORT_EXECUTION_DATABASE_URL_FILE",
+            "FORMAT_ADAPTER_ENCRYPTION_KEY",
+            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
+        }
+    ),
+    "celery-worker-image-pyramid": frozenset(),
+    "celery-worker-gpu-control": frozenset(
+        {
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
+            "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
+            "GPU_ARBITER_COLLECTOR_DATABASE_URL",
+            "GPU_ARBITER_COLLECTOR_DATABASE_URL_FILE",
+        }
+    ),
+    "celery-worker-jobs-recovery": frozenset(
+        {
+            "JOBS_DISPATCH_DATABASE_URL",
+            "JOBS_DISPATCH_DATABASE_URL_FILE",
+            "JOBS_PUBLICATION_DATABASE_URL",
+            "JOBS_PUBLICATION_DATABASE_URL_FILE",
+        }
+    ),
+    "inference": frozenset(
+        {
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
+            "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
+            "GPU_ARBITER_COLLECTOR_DATABASE_URL",
+            "GPU_ARBITER_COLLECTOR_DATABASE_URL_FILE",
+        }
+    ),
+    "storage-gateway": frozenset(),
+    "media-probe": frozenset(),
+    "media": frozenset(),
+    "mask-store": frozenset(),
+}
+
+_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(postgresql(?:\+\w+)?://[^:\s]+:)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (re.compile(r"(redis://:?)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (re.compile(r"(enc:v1:)[A-Za-z0-9_-]{12,}"), r"\1[REDACTED]"),
+)
+
+
+class HostSupervisorError(RuntimeError):
+    def __init__(self, component: str, message: str) -> None:
+        super().__init__(f"[{component}] {message}")
+        self.component = component
+
+
+@dataclass(frozen=True)
+class HostServiceCommand:
+    name: str
+    argv: tuple[str, ...]
+    cwd: str
+    port: int | None = None
+    singleton: bool = False
+
+
+@dataclass
+class ManagedProcessRecord:
+    name: str
+    pid: int
+    pgid: int
+    start_ticks: str
+    argv: list[str]
+    log_path: str
+    port: int | None = None
+
+
+def redact_log_text(raw: str) -> str:
+    text = raw
+    for pattern, repl in _REDACT_PATTERNS:
+        text = pattern.sub(repl, text)
+    return text
+
+
+def _process_start_ticks(pid: int) -> str | None:
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+    stat_path = Path(f"/proc/{pid}/stat")
+    if stat_path.is_file():
+        try:
+            content = stat_path.read_text(encoding="utf-8")
+            rparen = content.rfind(")")
+            if rparen != -1:
+                fields = content[rparen + 2 :].split()
+                if fields and fields[0] == "Z":
+                    return None
+                if len(fields) > 19:
+                    return fields[19]
+        except OSError:
+            return None
+    try:
+        os.kill(pid, 0)
+        return "alive"
+    except OSError:
+        return None
+
+
+def is_owned_process_alive(record: ManagedProcessRecord) -> bool:
+    ticks = _process_start_ticks(record.pid)
+    if ticks is None:
+        return False
+    if record.start_ticks and ticks != "alive":
+        return ticks == record.start_ticks
+    return True
+
+
+def is_port_available(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def build_service_env(
+    service_name: str,
+    base_env: Mapping[str, str],
+) -> dict[str, str]:
+    allowed = _SERVICE_ALLOWED_PRIVILEGE_KEYS.get(service_name, frozenset())
+    env = dict(base_env)
+    for key in _SENSITIVE_PRIVILEGE_KEYS:
+        if key not in allowed:
+            env.pop(key, None)
+    env["ALEMBIC_AUTO_UPGRADE"] = "false"
+    env.pop("E2E_SEED_ENABLED", None)
+    return env
+
+
+def build_host_service_plan(
+    *,
+    repo_root: Path = ROOT,
+    python_bin: str | None = None,
+    compact: bool = False,
+    api_host: str = "127.0.0.1",
+    api_port: int = 8000,
+    standalone_services: tuple[str, ...] = (),
+) -> list[HostServiceCommand]:
+    py = python_bin or str(repo_root / "apps" / "api" / ".venv" / "bin" / "python")
+    api_cwd = str(repo_root / "apps" / "api")
+    plan: list[HostServiceCommand] = [
+        HostServiceCommand(
+            name="api",
+            argv=(
+                py,
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--host",
+                api_host,
+                "--port",
+                str(api_port),
+            ),
+            cwd=api_cwd,
+            port=api_port,
+        ),
+        HostServiceCommand(
+            name="celery-beat",
+            argv=(
+                py,
+                "-m",
+                "celery",
+                "-A",
+                "app.workers.celery_app",
+                "beat",
+                "-l",
+                "info",
+            ),
+            cwd=api_cwd,
+            singleton=True,
+        ),
+    ]
+    for group in RUNTIME_WORKER_GROUPS:
+        concurrency = (
+            group.compact_concurrency if compact else group.default_concurrency
+        )
+        argv = [
+            py,
+            "-m",
+            "celery",
+            "-A",
+            "app.workers.celery_app",
+            "worker",
+            "-l",
+            "info",
+            "-Q",
+            ",".join(group.queues),
+            f"--concurrency={concurrency}",
+        ]
+        if group.prefetch_multiplier is not None:
+            argv.append(f"--prefetch-multiplier={group.prefetch_multiplier}")
+        if group.max_memory_per_child_kb is not None:
+            argv.append(f"--max-memory-per-child={group.max_memory_per_child_kb}")
+        plan.append(
+            HostServiceCommand(
+                name=group.service_name,
+                argv=tuple(argv),
+                cwd=api_cwd,
+            )
+        )
+
+    unknown_standalone = sorted(
+        set(standalone_services) - set(OPTIONAL_STANDALONE_SERVICES)
+    )
+    if unknown_standalone:
+        raise HostSupervisorError(
+            "plan", f"Unsupported standalone services: {', '.join(unknown_standalone)}"
+        )
+    standalone_modules = {
+        "inference": ("yoao_inference", str(repo_root / "apps" / "inference"), 8768),
+        "media-probe": (
+            "yoao_media_probe",
+            str(repo_root / "apps" / "media-probe"),
+            8769,
+        ),
+        "media": ("yoao_media", str(repo_root / "apps" / "media"), 8770),
+        "mask-store": ("yoao_mask_store", str(repo_root / "apps" / "mask-store"), 8771),
+        "storage-gateway": (
+            "yoao_storage_gateway_runtime",
+            str(repo_root / "apps" / "storage-gateway"),
+            8767,
+        ),
+    }
+    for svc in standalone_services:
+        module_name, cwd, port = standalone_modules[svc]
+        plan.append(
+            HostServiceCommand(
+                name=svc,
+                argv=(py, "-m", module_name),
+                cwd=cwd,
+                port=port,
+            )
+        )
+    return plan
+
+
+def check_host_environment(
+    *,
+    repo_root: Path = ROOT,
+    env_file: Path,
+    secrets_dir: Path,
+    api_host: str = "127.0.0.1",
+    api_port: int = 8000,
+) -> dict[str, object]:
+    checks: list[dict[str, object]] = []
+    env_map = parse_env_file(env_file)
+
+    def record(component: str, ok: bool, detail: str, *, required: bool = True) -> None:
+        checks.append(
+            {
+                "component": component,
+                "ok": ok,
+                "required": required,
+                "detail": detail,
+            }
+        )
+
+    api_python = repo_root / "apps" / "api" / ".venv" / "bin" / "python"
+    record("python_venv", api_python.is_file(), str(api_python))
+    uv_bin = shutil.which("uv")
+    record("uv", uv_bin is not None, uv_bin or "uv not found in PATH")
+    trackeval = repo_root / "apps" / "api" / "vendor" / "TrackEval"
+    record("trackeval", trackeval.is_dir(), str(trackeval), required=False)
+    record(
+        "ffmpeg",
+        shutil.which("ffmpeg") is not None,
+        shutil.which("ffmpeg") or "missing",
+        required=False,
+    )
+    record(
+        "ffprobe",
+        shutil.which("ffprobe") is not None,
+        shutil.which("ffprobe") or "missing",
+        required=False,
+    )
+    icc_path = Path(
+        env_map.get("IMAGE_PYRAMID_SRGB_PROFILE", "/usr/share/color/icc/sRGB.icc")
+    )
+    record("icc_profile", icc_path.is_file(), str(icc_path), required=False)
+    web_dist = repo_root / "apps" / "web" / "dist"
+    record("web_build", web_dist.is_dir(), str(web_dist), required=False)
+    gateway = shutil.which("caddy") or shutil.which("nginx")
+    record(
+        "gateway",
+        gateway is not None,
+        gateway or "neither caddy nor nginx found",
+        required=False,
+    )
+
+    db_url = env_map.get("DATABASE_URL", "").strip()
+    record(
+        "database_dsn",
+        bool(db_url and db_url.startswith("postgresql")),
+        "configured"
+        if db_url.startswith("postgresql")
+        else "missing or invalid DATABASE_URL",
+    )
+    redis_url = env_map.get("REDIS_URL", "").strip()
+    record(
+        "redis_url",
+        bool(redis_url and redis_url.startswith("redis")),
+        "configured"
+        if redis_url.startswith("redis")
+        else "missing or invalid REDIS_URL",
+    )
+    minio_ep = env_map.get("MINIO_ENDPOINT", "").strip()
+    record(
+        "object_storage",
+        bool(minio_ep),
+        "configured" if minio_ep else "missing MINIO_ENDPOINT",
+    )
+
+    if secrets_dir.exists():
+        mode = stat.S_IMODE(secrets_dir.stat().st_mode)
+        record(
+            "secrets_dir",
+            secrets_dir.is_dir() and (mode & 0o077) == 0,
+            f"{secrets_dir} mode={oct(mode)}",
+        )
+    else:
+        record("secrets_dir", False, f"missing {secrets_dir}")
+
+    record(
+        "api_port",
+        is_port_available(api_host, api_port),
+        f"{api_host}:{api_port}",
+    )
+
+    sys_name = platform.system().lower()
+    if sys_name == "linux":
+        fs_src = repo_root / "packages" / "filesystem-read" / "src"
+        if str(fs_src) not in sys.path:
+            sys.path.insert(0, str(fs_src))
+        try:
+            from yoao_filesystem_read.roots import _open_beneath
+
+            dir_fd = os.open(
+                str(secrets_dir if secrets_dir.is_dir() else repo_root),
+                os.O_RDONLY | os.O_DIRECTORY,
+            )
+            try:
+                probe_fd = _open_beneath(dir_fd, ".", directory=True)
+                os.close(probe_fd)
+            finally:
+                os.close(dir_fd)
+            record(
+                "linux_openat2", True, f"arch={platform.machine()} openat2=supported"
+            )
+        except Exception as exc:
+            record("linux_openat2", False, str(exc))
+    else:
+        record(
+            "platform_storage_mode",
+            True,
+            f"platform={sys_name}: trial upload/object-storage mode only (no local root fallback)",
+            required=False,
+        )
+
+    failed_required = [item for item in checks if item["required"] and not item["ok"]]
+    return {
+        "ok": len(failed_required) == 0,
+        "docker_invocations": 0,
+        "checks": checks,
+        "failed_components": [item["component"] for item in failed_required],
+    }
+
+
+class HostSupervisor:
+    def __init__(
+        self,
+        *,
+        state_dir: Path,
+        supervisor_kind: SupervisorKind = "foreground",
+    ) -> None:
+        self._state_dir = state_dir.resolve()
+        self._state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        self._logs_dir = self._state_dir / "logs"
+        self._logs_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        self._state_file = self._state_dir / "state.json"
+        self._lock_file = self._state_dir / "supervisor.lock"
+        self._supervisor_kind = supervisor_kind
+
+    def _acquire_exclusive_lock(self):
+        handle = self._lock_file.open("a+")
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            raise HostSupervisorError(
+                "supervisor",
+                f"Another supervisor already holds {self._lock_file}; only one supervisor may run at a time.",
+            ) from None
+        return handle
+
+    def _read_state(self) -> dict[str, object]:
+        if not self._state_file.is_file():
+            return {"supervisor": None, "processes": {}}
+        return json.loads(self._state_file.read_text(encoding="utf-8"))
+
+    def _write_state(self, state: dict[str, object]) -> None:
+        tmp = self._state_file.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self._state_file)
+
+    def up(
+        self,
+        commands: list[HostServiceCommand],
+        *,
+        base_env: Mapping[str, str],
+        host: str = "127.0.0.1",
+    ) -> dict[str, object]:
+        lock_handle = self._acquire_exclusive_lock()
+        try:
+            current = self._read_state()
+            existing_supervisor = current.get("supervisor")
+            if (
+                existing_supervisor
+                and existing_supervisor != self._supervisor_kind
+                and any(
+                    is_owned_process_alive(ManagedProcessRecord(**rec))
+                    for rec in current.get("processes", {}).values()
+                )
+            ):
+                raise HostSupervisorError(
+                    "supervisor",
+                    f"Stack is already managed by {existing_supervisor}; stop it before starting {self._supervisor_kind}.",
+                )
+
+            beat_count = sum(
+                1 for cmd in commands if cmd.singleton or cmd.name == "celery-beat"
+            )
+            if beat_count > 1:
+                raise HostSupervisorError(
+                    "celery-beat",
+                    "Refusing to launch more than one singleton celery-beat.",
+                )
+
+            alive_existing = {
+                name: ManagedProcessRecord(**rec)
+                for name, rec in current.get("processes", {}).items()
+                if is_owned_process_alive(ManagedProcessRecord(**rec))
+            }
+            if alive_existing:
+                raise HostSupervisorError(
+                    "supervisor",
+                    f"Services already running: {', '.join(sorted(alive_existing))}. Stop them first.",
+                )
+
+            for cmd in commands:
+                if cmd.port is not None and not is_port_available(host, cmd.port):
+                    raise HostSupervisorError(
+                        cmd.name, f"Port {host}:{cmd.port} is already in use."
+                    )
+
+            started: dict[str, ManagedProcessRecord] = {}
+            try:
+                for cmd in commands:
+                    log_path = self._logs_dir / f"{cmd.name}.log"
+                    svc_env = build_service_env(cmd.name, base_env)
+                    with log_path.open("ab") as log_stream:
+                        proc = subprocess.Popen(
+                            list(cmd.argv),
+                            cwd=cmd.cwd,
+                            env=svc_env,
+                            stdout=log_stream,
+                            stderr=subprocess.STDOUT,
+                            start_new_session=True,
+                        )
+                    ticks = _process_start_ticks(proc.pid) or ""
+                    pgid = os.getpgid(proc.pid)
+                    started[cmd.name] = ManagedProcessRecord(
+                        name=cmd.name,
+                        pid=proc.pid,
+                        pgid=pgid,
+                        start_ticks=ticks,
+                        argv=list(cmd.argv),
+                        log_path=str(log_path),
+                        port=cmd.port,
+                    )
+                time.sleep(0.15)
+                for name, rec in started.items():
+                    if not is_owned_process_alive(rec):
+                        raise HostSupervisorError(
+                            name,
+                            f"Process exited immediately during startup (log: {rec.log_path})",
+                        )
+            except Exception:
+                self._terminate_records(started.values(), timeout_seconds=3.0)
+                raise
+
+            self._write_state(
+                {
+                    "supervisor": self._supervisor_kind,
+                    "processes": {name: asdict(rec) for name, rec in started.items()},
+                }
+            )
+            return {
+                "ok": True,
+                "supervisor": self._supervisor_kind,
+                "docker_invocations": 0,
+                "started": sorted(started.keys()),
+                "beat_count": beat_count,
+            }
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+            lock_handle.close()
+
+    def status(self) -> dict[str, object]:
+        state = self._read_state()
+        services: dict[str, dict[str, object]] = {}
+        for name, raw in state.get("processes", {}).items():
+            rec = ManagedProcessRecord(**raw)
+            alive = is_owned_process_alive(rec)
+            services[name] = {
+                "pid": rec.pid,
+                "pgid": rec.pgid,
+                "alive": alive,
+                "stale_pid": not alive,
+                "port": rec.port,
+                "log_path": rec.log_path,
+            }
+        return {
+            "supervisor": state.get("supervisor"),
+            "services": services,
+            "alive_count": sum(1 for item in services.values() if item["alive"]),
+        }
+
+    def logs(self, service_name: str, *, tail_lines: int = 200) -> str:
+        log_path = self._logs_dir / f"{service_name}.log"
+        if not log_path.is_file():
+            raise HostSupervisorError(service_name, f"Log file not found: {log_path}")
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return redact_log_text("\n".join(lines[-tail_lines:]))
+
+    def _terminate_records(self, records, *, timeout_seconds: float) -> list[str]:
+        stopped: list[str] = []
+        target_records = [rec for rec in records if is_owned_process_alive(rec)]
+        for rec in target_records:
+            try:
+                os.killpg(rec.pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            if not any(is_owned_process_alive(rec) for rec in target_records):
+                break
+            time.sleep(0.05)
+        for rec in target_records:
+            if is_owned_process_alive(rec):
+                try:
+                    os.killpg(rec.pgid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            stopped.append(rec.name)
+        return stopped
+
+    def down(self, *, timeout_seconds: float = 10.0) -> dict[str, object]:
+        lock_handle = self._acquire_exclusive_lock()
+        try:
+            state = self._read_state()
+            records = [
+                ManagedProcessRecord(**raw)
+                for raw in state.get("processes", {}).values()
+            ]
+            stopped = self._terminate_records(records, timeout_seconds=timeout_seconds)
+            remaining = [rec.name for rec in records if is_owned_process_alive(rec)]
+            self._write_state({"supervisor": None, "processes": {}})
+            return {
+                "ok": len(remaining) == 0,
+                "stopped": sorted(stopped),
+                "leftover_owned_processes": remaining,
+                "docker_invocations": 0,
+            }
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+            lock_handle.close()
