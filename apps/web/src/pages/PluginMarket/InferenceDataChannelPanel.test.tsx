@@ -163,9 +163,13 @@ describe("InferenceDataChannelPanel", () => {
     const ttlSelect = screen.getByRole("combobox", { name: "数据通道授权期限" });
     const hintId = ttlSelect.getAttribute("aria-describedby");
     expect(hintId).toBeTruthy();
+    expect(hintId).toContain(blockedAddressOnly.registry_id);
     expect(document.getElementById(hintId!)).toHaveTextContent("默认授权时长");
 
     const portInput = screen.getByLabelText("受限转发端口");
+    const portHintId = portInput.getAttribute("aria-describedby");
+    expect(portHintId).toBeTruthy();
+    expect(document.getElementById(portHintId!)).toHaveTextContent("仅绑定远端 127.0.0.1");
     fireEvent.change(portInput, { target: { value: "18950" } });
     fireEvent.click(screen.getByRole("button", { name: "授权受限数据通道" }));
 

@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -802,6 +803,22 @@ def evaluate_backend_reachability(
     )
 
 
+def _should_bypass_ambient_proxy(url_or_host: str) -> bool:
+    parsed = urlsplit(url_or_host if "://" in url_or_host else f"http://{url_or_host}")
+    host = (parsed.hostname or "").strip("[]").rstrip(".").lower()
+    if not host:
+        return False
+    if classify_host(host) != "addressable":
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return addr.is_private or addr.is_loopback
+
+
 async def probe_platform_to_model(
     endpoint_url: str, *, timeout_seconds: float = 4.0
 ) -> tuple[bool, str]:
@@ -810,9 +827,12 @@ async def probe_platform_to_model(
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return False, f"无效的推理服务地址：{endpoint_url}"
     health_url = endpoint_url.rstrip("/") + "/health"
+    trust_env = not _should_bypass_ambient_proxy(endpoint_url)
     try:
         async with httpx.AsyncClient(
-            timeout=timeout_seconds, follow_redirects=False
+            timeout=timeout_seconds,
+            follow_redirects=False,
+            trust_env=trust_env,
         ) as client:
             resp = await client.get(health_url)
         if resp.status_code < 500:
@@ -914,14 +934,14 @@ def read_granted_object_stream(
     actual_etag = str(response.get("ETag") or "").strip('"')
     if grant.object_version.startswith("etag:"):
         expected_etag = grant.object_version.removeprefix("etag:")
-        if expected_etag and actual_etag and actual_etag != expected_etag:
+        if not expected_etag or actual_etag != expected_etag:
             response["Body"].close()
             raise DataChannelAccessError(
                 "grant_version_mismatch",
                 "输入对象版本已变更，拒绝按旧授权读取。",
                 status_code=409,
             )
-    elif actual_version and str(actual_version) != grant.object_version:
+    elif str(actual_version or "") != grant.object_version:
         response["Body"].close()
         raise DataChannelAccessError(
             "grant_version_mismatch",
@@ -1092,12 +1112,29 @@ def rewrite_operation_inputs_for_target(
             )
         )
 
+    active_channel_port = (
+        int(channel_doc["remote_bind_port"])
+        if reachability.model_to_input_mode == "ssh_data_channel"
+        and channel_doc is not None
+        and channel_doc.get("remote_bind_port")
+        else None
+    )
+
     rewritten_tasks: list[dict[str, Any]] = []
     for raw_item in request.task_inputs:
         item = thaw_json(raw_item)
         task_id = str(item.get("id") or "")
 
         def _transform_locator(locator: str) -> str:
+            if active_channel_port is not None:
+                try:
+                    return check_remote_locator(
+                        locator,
+                        allow_channel=True,
+                        channel_port=active_channel_port,
+                    )
+                except LocatorRejected:
+                    pass
             parsed_s3 = _extract_s3_bucket_key_version(
                 locator, allowed_buckets=allowed_buckets
             )
@@ -1189,6 +1226,53 @@ def rewrite_operation_inputs_for_target(
     return replace(request, task_inputs=tuple(rewritten_tasks))
 
 
+def backend_has_ssh_target(
+    extra_params: Mapping[str, Any] | None,
+    *,
+    deploy_store=None,
+) -> bool:
+    extra = extra_params if isinstance(extra_params, Mapping) else {}
+    if extra.get("delivery_mode") == "ssh":
+        return True
+    inst_id = extra.get("plugin_installation_id") or extra.get("installation_id")
+    if not inst_id:
+        return False
+    try:
+        if deploy_store is None:
+            from app.services.plugin_deploy_operations import PluginDeployJobStore
+
+            deploy_store = PluginDeployJobStore(plugin_deploy_operations_directory())
+        return deploy_store.ssh_target_for_installation(str(inst_id)) is not None
+    except Exception:
+        return False
+
+
+def prepare_bound_operation_for_backend(
+    request: FrozenModelOperation,
+    *,
+    backend,
+    store: InferenceDataChannelStore | None = None,
+    s3_client=None,
+) -> FrozenModelOperation:
+    """Prepare inputs once the exact physical ``backend`` registry row is selected.
+
+    Covers single-image ``predict_test`` / ``interactive_predict``, multi-member pools,
+    and retries without minting duplicate grants when already rewritten.
+    """
+    if backend is None:
+        return request
+    extra = backend.extra_params if isinstance(backend.extra_params, Mapping) else None
+    return rewrite_operation_inputs_for_target(
+        request,
+        registry_id=backend.id,
+        endpoint_url=backend.url,
+        extra_params=extra,
+        has_ssh_target=backend_has_ssh_target(extra),
+        store=store,
+        s3_client=s3_client,
+    )
+
+
 class TargetAwareModelExecutionPort(ModelExecutionPort):
     """Wrap a ``ModelExecutionPort`` to prepare per-target remote input URLs or grants.
 
@@ -1213,7 +1297,6 @@ class TargetAwareModelExecutionPort(ModelExecutionPort):
 
     async def _resolve_candidate_backend(self, request: FrozenModelOperation):
         from app.services.inference_topology_data import InferenceTopologyData
-        from app.services.plugin_deploy_operations import PluginDeployJobStore
 
         data = InferenceTopologyData(self._db)
         reg_id = request.requested_registry_id or request.required_instance_id
@@ -1234,21 +1317,9 @@ class TargetAwareModelExecutionPort(ModelExecutionPort):
         if backend is None:
             return None, False
         extra = (
-            backend.extra_params if isinstance(backend.extra_params, Mapping) else {}
+            backend.extra_params if isinstance(backend.extra_params, Mapping) else None
         )
-        inst_id = extra.get("plugin_installation_id") or extra.get("installation_id")
-        has_ssh = bool(extra.get("delivery_mode") == "ssh")
-        if not has_ssh and inst_id:
-            try:
-                deploy_store = PluginDeployJobStore(
-                    plugin_deploy_operations_directory()
-                )
-                has_ssh = (
-                    deploy_store.ssh_target_for_installation(str(inst_id)) is not None
-                )
-            except Exception:
-                has_ssh = False
-        return backend, has_ssh
+        return backend, backend_has_ssh_target(extra)
 
     async def execute(
         self,

@@ -162,9 +162,6 @@ export function InferenceDataChannelPanel({
     }
   };
 
-  const ttlSelectId = `${idPrefix}-ttl-select`;
-  const ttlHintId = `${idPrefix}-ttl-hint`;
-
   return (
     <section
       aria-label="远端推理数据通道"
@@ -234,6 +231,9 @@ export function InferenceDataChannelPanel({
                 const storageInputId = `${idPrefix}-storage-${item.registry_id}`;
                 const storageHintId = `${idPrefix}-storage-hint-${item.registry_id}`;
                 const portInputId = `${idPrefix}-port-${item.registry_id}`;
+                const portHintId = `${idPrefix}-port-hint-${item.registry_id}`;
+                const ttlSelectId = `${idPrefix}-ttl-select-${item.registry_id}`;
+                const ttlHintId = `${idPrefix}-ttl-hint-${item.registry_id}`;
 
                 return (
                   <div key={item.registry_id} className="flex flex-col gap-2 py-3">
@@ -295,7 +295,7 @@ export function InferenceDataChannelPanel({
                         <strong
                           className={
                             item.reachability.platform_to_model_ok
-                              ? "font-medium text-status-success"
+                              ? "font-medium text-status-positive"
                               : "font-medium text-status-danger"
                           }
                         >
@@ -307,8 +307,8 @@ export function InferenceDataChannelPanel({
                         <strong
                           className={
                             item.reachability.model_to_input_ok
-                              ? "font-medium text-status-success"
-                              : "font-medium text-status-warning"
+                              ? "font-medium text-status-positive"
+                              : "font-medium text-status-caution"
                           }
                         >
                           {item.reachability.model_to_input_ok ? "已就绪" : "未就绪"}
@@ -330,7 +330,7 @@ export function InferenceDataChannelPanel({
                     </div>
 
                     {item.reachability.actionable_guidance && (
-                      <div className="rounded-md bg-status-warning-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-warning">
+                      <div className="rounded-md bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution">
                         {item.reachability.actionable_guidance}
                       </div>
                     )}
@@ -377,12 +377,13 @@ export function InferenceDataChannelPanel({
                           </label>
                           <Input
                             id={portInputId}
+                            aria-describedby={portHintId}
                             value={remotePortDraft}
                             onChange={(e) => setRemotePortDraft(e.target.value)}
                             placeholder="18940"
                             className="font-mono"
                           />
-                          <p className="m-0 text-xs text-muted-foreground">
+                          <p id={portHintId} className="m-0 text-xs text-muted-foreground">
                             仅绑定远端 127.0.0.1，不暴露完整 API、对象存储、数据库或宿主目录。
                           </p>
                         </div>

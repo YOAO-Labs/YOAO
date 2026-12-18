@@ -9,6 +9,7 @@ before the HTTP call) apply the same rules.
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -16,6 +17,9 @@ from urllib.parse import urlsplit
 HostClass = Literal["loopback", "link_local", "unspecified", "container", "addressable"]
 
 CHANNEL_PATH_PREFIX = "/inference-inputs/"
+_INLINE_IMAGE_DATA_RE = re.compile(
+    r"^data:image/[a-z0-9.+-]{1,32};base64,[A-Za-z0-9+/=]+$"
+)
 _LOCATOR_KEYS = frozenset({"file_path", "path", "url", "uri"})
 _LOCATOR_SUFFIXES = ("_url", "_uri", "_path", "_urls", "_paths")
 _CONTAINER_SUFFIXES = (".docker.internal", ".svc", ".cluster.local", ".internal")
@@ -93,11 +97,19 @@ def map_locators(value: Any, transform: Callable[[str], str], *, keyed=False) ->
     return value
 
 
-def check_remote_locator(value: str, *, allow_channel: bool) -> str:
+def check_remote_locator(
+    value: str,
+    *,
+    allow_channel: bool,
+    channel_port: int | None = None,
+) -> str:
     """Reject locators a remote backend cannot resolve or must not receive."""
+    if _INLINE_IMAGE_DATA_RE.fullmatch(value):
+        return value
     try:
         parts = urlsplit(value)
         host = parts.hostname
+        port = parts.port
     except ValueError:
         raise LocatorRejected("invalid_locator", value) from None
     if parts.scheme not in {"http", "https"} or not host:
@@ -110,6 +122,7 @@ def check_remote_locator(value: str, *, allow_channel: bool) -> str:
         and host_class == "loopback"
         and parts.path.startswith(CHANNEL_PATH_PREFIX)
         and not parts.query
+        and (channel_port is None or port == channel_port)
     ):
         return value
     raise LocatorRejected(f"{host_class}_locator", value)

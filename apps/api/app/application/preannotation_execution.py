@@ -92,9 +92,13 @@ class _CropPublishPort:
 
 def _model_execution_port(db, *, prediction_execution=None):
     """Use the parent-composed, route/GPU-authorized model execution owner."""
+    from app.services.inference_data_channel import TargetAwareModelExecutionPort
     from app.services.inference_model_execution import model_execution_port
 
-    return model_execution_port(db, prediction_execution=prediction_execution)
+    return TargetAwareModelExecutionPort(
+        db,
+        model_execution_port(db, prediction_execution=prediction_execution),
+    )
 
 
 class PreannotationInputDeferred(RuntimeError):
@@ -2669,14 +2673,16 @@ async def _execute_preannotation(
 
         from app.services.inference_data_channel import TargetAwareModelExecutionPort
 
-        model_port = TargetAwareModelExecutionPort(
+        inner_port = _model_execution_port(
             db,
-            _model_execution_port(
-                db,
-                prediction_execution=(
-                    batch_results._values() if batch_results is not None else None
-                ),
+            prediction_execution=(
+                batch_results._values() if batch_results is not None else None
             ),
+        )
+        model_port = (
+            inner_port
+            if isinstance(inner_port, TargetAwareModelExecutionPort)
+            else TargetAwareModelExecutionPort(db, inner_port)
         )
         model_ports = (model_port,) * len(stages)
         stage_contexts: list[dict | None] = []

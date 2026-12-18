@@ -127,6 +127,10 @@ def test_remote_locator_guard_allows_addressable_url_and_restricted_channel_gran
                 "id": "task-2",
                 "file_path": "http://127.0.0.1:18940/inference-inputs/AbCdEfGhIjKlMnOpQrStUv1234",
             },
+            {
+                "id": "trial-inline",
+                "file_path": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            },
         ],
         "http://192.168.10.25:18101",
     )

@@ -17,12 +17,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 import io
+import ipaddress
 import re
 import socket
 import threading
 import time
 from typing import Any, Literal
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 
 import paramiko
@@ -115,6 +117,21 @@ class UpstreamInputFetchResult:
     body: bytes
 
 
+def _bypass_proxy_for_url(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").strip("[]").rstrip(".").lower()
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost") or "." not in host:
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return addr.is_loopback or addr.is_private
+
+
 def fetch_granted_input_from_api(
     *,
     api_base_url: str,
@@ -138,8 +155,13 @@ def fetch_granted_input_from_api(
             "X-YOAO-Channel-Registry": registry_id,
         },
     )
+    open_fn = (
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        if _bypass_proxy_for_url(api_base_url)
+        else urllib.request.urlopen
+    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        with open_fn(req, timeout=timeout_seconds) as resp:
             data = resp.read()
             ctype = resp.headers.get("Content-Type") or "application/octet-stream"
             return UpstreamInputFetchResult(int(resp.status), ctype, data)

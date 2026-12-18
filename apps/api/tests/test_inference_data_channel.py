@@ -577,3 +577,225 @@ async def test_admin_inference_data_channels_router_lifecycle(
     finally:
         app.dependency_overrides.pop(get_data_channel_store, None)
         app.dependency_overrides.pop(get_deploy_job_store, None)
+
+
+def test_fail_closed_when_s3_version_id_is_missing_or_etag_changes(tmp_path):
+    store = InferenceDataChannelStore(tmp_path / "channels")
+    reg_id = uuid.uuid4()
+    store.authorize_channel(reg_id, remote_bind_port=18940, ttl_seconds=300)
+    payload = b"versioned-payload-bytes"
+    digest = hashlib.sha256(payload).hexdigest()
+
+    _tok_v, grant_v, _ = store.issue_grant(
+        registry_id=reg_id,
+        project_id=uuid.uuid4(),
+        job_id=uuid.uuid4(),
+        task_id="t-ver",
+        bucket="accepted-inputs",
+        object_key="k.jpg",
+        object_version="v-expected",
+        content_sha256=digest,
+        byte_size=len(payload),
+    )
+
+    class _NullVersionS3:
+        def get_object(self, **_kwargs):
+            return {
+                "Body": _FakeS3Body(payload),
+                "VersionId": None,
+                "ETag": '"etag-1"',
+                "ContentType": "image/jpeg",
+            }
+
+    with pytest.raises(DataChannelAccessError) as missing_ver:
+        read_granted_object_stream(grant_v, s3_client=_NullVersionS3())
+    assert missing_ver.value.code == "grant_version_mismatch"
+
+    _tok_e, grant_e, _ = store.issue_grant(
+        registry_id=reg_id,
+        project_id=uuid.uuid4(),
+        job_id=uuid.uuid4(),
+        task_id="t-etag",
+        bucket="datasets",
+        object_key="k.jpg",
+        object_version="etag:expected-etag",
+        content_sha256=digest,
+        byte_size=len(payload),
+    )
+
+    class _EmptyEtagS3:
+        def get_object(self, **_kwargs):
+            return {
+                "Body": _FakeS3Body(payload),
+                "VersionId": None,
+                "ETag": "",
+                "ContentType": "image/jpeg",
+            }
+
+    with pytest.raises(DataChannelAccessError) as missing_etag:
+        read_granted_object_stream(grant_e, s3_client=_EmptyEtagS3())
+    assert missing_etag.value.code == "grant_version_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_single_image_interactive_predict_multi_member_pool_idempotency_and_inline_data_uri(
+    db_session, tmp_path, monkeypatch
+):
+    from yoao_inference.input_locators import guard_remote_inputs
+    from app.services.inference_data_channel import prepare_bound_operation_for_backend
+    from app.services.inference_topology_data import InferenceTopologyData
+    from tests.conftest import create_registry_with_pool
+
+    monkeypatch.setattr(settings, "ml_backend_storage_host", "")
+    store = InferenceDataChannelStore(tmp_path / "channels")
+    payload = b"single-image-interactive-bytes"
+    digest = hashlib.sha256(payload).hexdigest()
+    fake_s3 = _FakeS3Client({("accepted-inputs", "single/t.jpg", "v-s1"): payload})
+    internal_url = storage_presigning.generate_url(
+        fake_s3.boto,
+        "get_object",
+        params={
+            "Bucket": "accepted-inputs",
+            "Key": "single/t.jpg",
+            "VersionId": "v-s1",
+        },
+        expires_in=300,
+        audience="internal",
+    )
+
+    reg1, pool = await create_registry_with_pool(
+        db_session, name="multi-remote-1", url="http://10.55.1.11:18101"
+    )
+    reg2, _ = await create_registry_with_pool(
+        db_session, name="multi-remote-2", url="http://10.55.1.12:18101"
+    )
+    topology = InferenceTopologyData(db_session)
+    selected_facts = await topology.registry_facts(reg2.id)
+    assert selected_facts is not None
+
+    single_op = FrozenModelOperation(
+        request_id=uuid.uuid4(),
+        operation="interactive_predict",
+        task_inputs=(
+            {
+                "id": str(uuid.uuid4()),
+                "file_path": internal_url,
+                "prompt": {"points": [[10, 20]]},
+            },
+        ),
+        context={"prompt_type": "point"},
+        project_id=uuid.uuid4(),
+        requested_registry_id=None,
+        requested_pool_id=pool.id,
+        endpoint_registry_id=None,
+        required_instance_id=None,
+        route_owner="predict_test",
+        route_operation="predict_test",
+        input_provenance={
+            "accepted_input": {"sha256": digest, "byte_size": len(payload)}
+        },
+    )
+
+    with pytest.raises(ModelExecutionError) as blocked:
+        prepare_bound_operation_for_backend(
+            single_op, backend=selected_facts, store=store, s3_client=fake_s3
+        )
+    assert blocked.value.failure.code == "remote_input_return_path_unavailable"
+
+    store.configure_direct_storage_host(reg2.id, target_storage_host="10.55.1.1:9000")
+    bidir_op = prepare_bound_operation_for_backend(
+        single_op, backend=selected_facts, store=store, s3_client=fake_s3
+    )
+    guard_remote_inputs(bidir_op.task_inputs, selected_facts.url)
+    assert urlsplit(bidir_op.task_inputs[0]["file_path"]).netloc == "10.55.1.1:9000"
+
+    store.configure_direct_storage_host(reg2.id, target_storage_host=None)
+    store.authorize_channel(reg2.id, remote_bind_port=18960, ttl_seconds=600)
+    chan_op_once = prepare_bound_operation_for_backend(
+        single_op, backend=selected_facts, store=store, s3_client=fake_s3
+    )
+    assert len(store.active_grants_for_registry(reg2.id)) == 1
+
+    chan_op_twice = prepare_bound_operation_for_backend(
+        chan_op_once, backend=selected_facts, store=store, s3_client=fake_s3
+    )
+    assert chan_op_twice.task_inputs == chan_op_once.task_inputs
+    assert len(store.active_grants_for_registry(reg2.id)) == 1
+    guard_remote_inputs(chan_op_twice.task_inputs, selected_facts.url)
+
+    inline_png = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    inline_op = FrozenModelOperation(
+        request_id=uuid.uuid4(),
+        operation="batch_predict",
+        task_inputs=({"id": "trial-1", "file_path": inline_png},),
+        context=None,
+        project_id=uuid.uuid4(),
+        requested_registry_id=reg1.id,
+        requested_pool_id=None,
+        endpoint_registry_id=None,
+        required_instance_id=None,
+        route_owner="trial",
+        route_operation="predict_test",
+    )
+    prepared_inline = prepare_bound_operation_for_backend(
+        inline_op,
+        backend=await topology.registry_facts(reg1.id),
+        store=store,
+        s3_client=fake_s3,
+    )
+    assert prepared_inline.task_inputs[0]["file_path"] == inline_png
+    guard_remote_inputs(prepared_inline.task_inputs, "http://10.55.1.11:18101")
+
+
+@pytest.mark.asyncio
+async def test_loopback_and_private_probes_and_grant_fetch_bypass_ambient_http_proxy(
+    monkeypatch,
+):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from app.services.inference_data_channel import probe_platform_to_model
+
+    class _LocalHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/health":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok"}')
+            elif self.path.startswith("/api/v1/admin/inference-data-channels/inputs/"):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.end_headers()
+                self.wfile.write(b"proxy-bypassed-bytes")
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, *_args):
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), _LocalHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+        monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+
+        ok, _detail = await probe_platform_to_model(f"http://127.0.0.1:{port}")
+        assert ok is True
+
+        fetched = plugin_data_channel.fetch_granted_input_from_api(
+            api_base_url=f"http://127.0.0.1:{port}",
+            runner_token="runner-secret",
+            registry_id=str(uuid.uuid4()),
+            grant_token="ValidGrantToken_1234567890",
+        )
+        assert fetched.status_code == 200
+        assert fetched.body == b"proxy-bypassed-bytes"
+    finally:
+        server.shutdown()
+        server.server_close()
