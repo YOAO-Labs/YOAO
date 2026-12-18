@@ -53,15 +53,17 @@ type ConnectModalStep =
   | { kind: "form" }
   | { kind: "connected"; connection: InferenceConnectResponse };
 
+interface ResumableUrlConflict {
+  existingRegistryId: string;
+  existingPoolId: string | null;
+  existingBackendName: string | null;
+  nextStep: InferenceConnectNextStep;
+}
+
 interface ParsedConnectFailure {
   errorCode?: string;
   missingCapabilities: string[];
-  resumableConflict: {
-    existingRegistryId: string;
-    existingPoolId: string | null;
-    existingBackendName: string | null;
-    nextStep: InferenceConnectNextStep;
-  } | null;
+  resumableConflict: ResumableUrlConflict | null;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -259,6 +261,9 @@ export function ConnectInferenceServiceModal({
   const [inspectError, setInspectError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [pendingConflictResume, setPendingConflictResume] = useState<ResumableUrlConflict | null>(
+    null,
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [step, setStep] = useState<ConnectModalStep>({ kind: "form" });
   const [bindingProject, setBindingProject] = useState(false);
@@ -297,6 +302,7 @@ export function ConnectInferenceServiceModal({
     setInspectError(null);
     setSubmitting(false);
     setSubmitError(null);
+    setPendingConflictResume(null);
     setErrors({});
     setStep({ kind: "form" });
     setBindingProject(false);
@@ -384,6 +390,7 @@ export function ConnectInferenceServiceModal({
     setInspecting(true);
     setInspectError(null);
     setSubmitError(null);
+    setPendingConflictResume(null);
     const trimmedToken = authToken.trim();
     if (trimmedToken && currentAddressKey) {
       setAuthLockedAddressKey(currentAddressKey);
@@ -591,6 +598,7 @@ export function ConnectInferenceServiceModal({
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       setSubmitError(null);
+      setPendingConflictResume(null);
       if (nextErrors.address) {
         addressRef.current?.focus();
       } else if (nextErrors.token) {
@@ -606,6 +614,7 @@ export function ConnectInferenceServiceModal({
       inspectResult.existing_resumable !== false
     ) {
       setErrors({});
+      setPendingConflictResume(null);
       await handleResumeInspectedExisting(inspectResult);
       return;
     }
@@ -616,6 +625,7 @@ export function ConnectInferenceServiceModal({
     }
     setErrors({});
     setSubmitError(null);
+    setPendingConflictResume(null);
     setSubmitting(true);
     try {
       const res = await adminMlIntegrationsApi.connectService({
@@ -639,35 +649,7 @@ export function ConnectInferenceServiceModal({
       await applyConnectedResponse(res, selectedProjectId);
     } catch (err) {
       const parsed = parseConnectFailure(err);
-      if (parsed.resumableConflict) {
-        const conflict = parsed.resumableConflict;
-        const normalizedUrl =
-          inspectResult?.normalized_url ??
-          (address.trim().includes("://") ? address.trim() : `http://${address.trim()}`);
-        setStep({
-          kind: "connected",
-          connection: {
-            registry_id: conflict.existingRegistryId,
-            pool_id: conflict.existingPoolId,
-            installation_id: null,
-            registration_mode: inspectResult?.registration_mode ?? "external_backend",
-            name: conflict.existingBackendName ?? (customName.trim() || normalizedUrl),
-            normalized_url: normalizedUrl,
-            state: "connected",
-            version: inspectResult?.version ?? null,
-            device: inspectResult?.device ?? null,
-            models: inspectResult?.models ?? [],
-            is_interactive: inspectResult?.is_interactive ?? false,
-            project_id: selectedProjectId || null,
-            project_enabled: false,
-            reused_existing: true,
-            next_step: conflict.nextStep,
-            bind_error: null,
-          },
-        });
-        setSubmitError(null);
-        return;
-      }
+      setPendingConflictResume(parsed.resumableConflict);
       if (
         parsed.errorCode === "inference_auth_required" ||
         parsed.errorCode === "inference_auth_failed" ||
@@ -681,6 +663,72 @@ export function ConnectInferenceServiceModal({
           ? `${baseMsg} 缺失能力：${parsed.missingCapabilities.join("；")}`
           : baseMsg,
       );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmConflictResume = async (conflict: ResumableUrlConflict) => {
+    const trimmedToken = authToken.trim();
+    const normalizedUrl =
+      inspectResult?.normalized_url ??
+      (address.trim().includes("://") ? address.trim() : `http://${address.trim()}`);
+    const baseConnection: InferenceConnectResponse = {
+      registry_id: conflict.existingRegistryId,
+      pool_id: conflict.existingPoolId,
+      installation_id: null,
+      registration_mode: inspectResult?.registration_mode ?? "external_backend",
+      name: conflict.existingBackendName ?? (customName.trim() || normalizedUrl),
+      normalized_url: normalizedUrl,
+      state: "connected",
+      version: inspectResult?.version ?? null,
+      device: inspectResult?.device ?? null,
+      models: inspectResult?.models ?? [],
+      is_interactive: inspectResult?.is_interactive ?? false,
+      project_id: selectedProjectId || null,
+      project_enabled: false,
+      reused_existing: true,
+      next_step: conflict.nextStep,
+      bind_error: null,
+    };
+
+    setPendingConflictResume(null);
+    if (!selectedProjectId) {
+      setSubmitError(null);
+      setStep({ kind: "connected", connection: baseConnection });
+      return;
+    }
+
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const canBindPoolDirectly =
+        conflict.nextStep === "bind_project" && conflict.existingPoolId !== null;
+      if (canBindPoolDirectly && conflict.existingPoolId) {
+        await mlBackendsApi.setPoolEnablement(selectedProjectId, conflict.existingPoolId, {
+          enabled: true,
+        });
+        const bound: InferenceConnectResponse = {
+          ...baseConnection,
+          project_id: selectedProjectId,
+          project_enabled: true,
+          next_step: "ready",
+        };
+        await invalidateAll(selectedProjectId);
+        setStep({ kind: "connected", connection: bound });
+        pushToast({ msg: `已为所选项目启用既有服务「${bound.name}」`, kind: "success" });
+        onConnected?.(bound);
+      } else {
+        const res = await adminMlIntegrationsApi.connectService({
+          address: address.trim() || normalizedUrl,
+          ...(trimmedToken ? { auth_token: trimmedToken } : {}),
+          project_id: selectedProjectId,
+          resume_registry_id: conflict.existingRegistryId,
+        });
+        await applyConnectedResponse(res, selectedProjectId);
+      }
+    } catch (err) {
+      setSubmitError(scrubSecret(formatInferencePluginError(err), trimmedToken));
     } finally {
       setSubmitting(false);
     }
@@ -979,6 +1027,28 @@ export function ConnectInferenceServiceModal({
         >
           <RegisterPrefillSourceBanner sourceUrl={prefill?.sourceUrl} />
           <RegisterSubmitErrorAlert message={submitError} />
+          {pendingConflictResume && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs">
+              <span className="text-muted-foreground">
+                目标地址已存在可复用的登记实例
+                {pendingConflictResume.existingBackendName
+                  ? `「${pendingConflictResume.existingBackendName}」`
+                  : ""}
+                ，若确认使用该实例，可在此直接续办。
+              </span>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                disabled={submitting}
+                onClick={() => void handleConfirmConflictResume(pendingConflictResume)}
+              >
+                {selectedProjectId
+                  ? `复用已有实例${pendingConflictResume.existingBackendName ? `「${pendingConflictResume.existingBackendName}」` : ""}并启用项目`
+                  : `复用已有实例${pendingConflictResume.existingBackendName ? `「${pendingConflictResume.existingBackendName}」` : ""}`}
+              </Button>
+            </div>
+          )}
 
           <div>
             <label htmlFor={addressId} className={REGISTER_LABEL_CLASS}>
@@ -1005,6 +1075,7 @@ export function ConnectInferenceServiceModal({
                   }
                   setInspectResult(null);
                   setInspectError(null);
+                  setPendingConflictResume(null);
                   setErrors((prev) => {
                     if (!prev.address) return prev;
                     const next = { ...prev };
@@ -1076,6 +1147,7 @@ export function ConnectInferenceServiceModal({
                   setAuthToken(e.target.value);
                   setInspectResult(null);
                   setInspectError(null);
+                  setPendingConflictResume(null);
                   setErrors((prev) => {
                     if (!prev.token) return prev;
                     const next = { ...prev };

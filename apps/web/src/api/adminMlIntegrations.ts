@@ -366,7 +366,7 @@ export interface InferenceConnectRequest {
   name?: string | null;
   project_id?: string | null;
   resume_registry_id?: string | null;
-  source_tier?: "official" | "third_party";
+  source_tier?: "third_party";
   display_name?: string | null;
   description?: string | null;
   homepage?: string | null;

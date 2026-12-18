@@ -397,6 +397,143 @@ describe("ConnectInferenceServiceModal", () => {
     expect(await screen.findByText("已在项目启用")).toBeTruthy();
   });
 
+  it("surfaces 409 ml_backend_url_conflict on the form instead of masking it as connected, and only resumes upon explicit user confirmation", async () => {
+    const setPoolSpy = vi.spyOn(mlBackendsApi, "setPoolEnablement").mockResolvedValue({
+      pool: {
+        id: "pool-conflict-1",
+        name: "ExistingYOLO",
+        enabled: true,
+        legacy_instance_id: "reg-conflict-1",
+        member_count: 1,
+        routing_generation: 1,
+      },
+      enabled: true,
+      default_variants: null,
+    });
+
+    let conflictResumable = false;
+    server.use(
+      http.post("*/api/v1/admin/ml-integrations/connect", () =>
+        HttpResponse.json(
+          {
+            detail: {
+              error_code: "ml_backend_url_conflict",
+              message: "该地址已连接为推理服务 (ExistingYOLO)",
+              existing_registry_id: "reg-conflict-1",
+              existing_pool_id: "pool-conflict-1",
+              existing_backend_name: "ExistingYOLO",
+              resumable: conflictResumable,
+              next_step: conflictResumable ? "bind_project" : null,
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    renderModal({ defaultProjectId: "proj-1" });
+
+    fireEvent.change(screen.getByLabelText("服务地址"), {
+      target: { value: "192.168.1.100:8080" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "连接并启用" }));
+
+    const nonResumableAlert = await screen.findByRole("alert");
+    expect(nonResumableAlert.textContent).toContain("该地址已连接为推理服务 (ExistingYOLO)");
+    expect(screen.getByLabelText("服务地址")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /复用已有实例/ })).toBeNull();
+    expect(screen.queryByText("已在项目启用")).toBeNull();
+
+    conflictResumable = true;
+    fireEvent.click(screen.getByRole("button", { name: "连接并启用" }));
+
+    const resumableBtn = await screen.findByRole("button", {
+      name: "复用已有实例「ExistingYOLO」并启用项目",
+    });
+    expect(screen.getByRole("alert").textContent).toContain(
+      "该地址已连接为推理服务 (ExistingYOLO)",
+    );
+    expect(screen.getByLabelText("服务地址")).toBeTruthy();
+    expect(setPoolSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(resumableBtn);
+
+    await waitFor(() => {
+      expect(setPoolSpy).toHaveBeenCalledWith("proj-1", "pool-conflict-1", { enabled: true });
+    });
+    expect(await screen.findByText("已在项目启用")).toBeTruthy();
+  });
+
+  it("resumes health and project bind via resume_registry_id when user confirms resumable 409 with check_health_then_bind", async () => {
+    const connectBodies: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post("*/api/v1/admin/ml-integrations/connect", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        connectBodies.push(body);
+        if (!body.resume_registry_id) {
+          return HttpResponse.json(
+            {
+              detail: {
+                error_code: "ml_backend_url_conflict",
+                message: "该地址已连接为推理服务 (DrainedYOLO)",
+                existing_registry_id: "reg-drained-1",
+                existing_pool_id: "pool-drained-1",
+                existing_backend_name: "DrainedYOLO",
+                resumable: true,
+                next_step: "check_health_then_bind",
+              },
+            },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json(
+          {
+            registry_id: "reg-drained-1",
+            pool_id: "pool-drained-1",
+            installation_id: null,
+            registration_mode: "external_backend",
+            name: "DrainedYOLO",
+            normalized_url: "http://192.168.1.100:8080",
+            state: "connected",
+            version: "1.0.0",
+            device: "cpu",
+            models: [{ id: "yolo11s", display_name: "YOLO11s", task: "detect" }],
+            is_interactive: false,
+            project_id: "proj-1",
+            project_enabled: true,
+            reused_existing: true,
+            next_step: "ready",
+            bind_error: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    renderModal({ defaultProjectId: "proj-1" });
+
+    fireEvent.change(screen.getByLabelText("服务地址"), {
+      target: { value: "192.168.1.100:8080" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "连接并启用" }));
+
+    const confirmBtn = await screen.findByRole("button", {
+      name: "复用已有实例「DrainedYOLO」并启用项目",
+    });
+    expect(screen.getByRole("alert").textContent).toContain("DrainedYOLO");
+    expect(connectBodies).toHaveLength(1);
+
+    fireEvent.click(confirmBtn);
+
+    expect(await screen.findByText("已在项目启用")).toBeTruthy();
+    expect(connectBodies).toHaveLength(2);
+    expect(connectBodies[1]).toMatchObject({
+      address: "192.168.1.100:8080",
+      project_id: "proj-1",
+      resume_registry_id: "reg-drained-1",
+    });
+  });
+
   it("blocks connecting when inspect reports incompatible capabilities", async () => {
     vi.spyOn(adminMlIntegrationsApi, "inspectConnect").mockResolvedValue({
       status: "incompatible",
