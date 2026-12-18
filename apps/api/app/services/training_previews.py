@@ -521,7 +521,21 @@ def due_to_stop(preview):
 
 
 async def assignment(db, preview, *, stop=False, token: str | None = None):
+    from app.services import training_remote_channel as remote_channel
+
     urls = {}
+    ownership = {
+        "tenant_id": "default",
+        "project_id": str(preview.project_id),
+        "dataset_id": str(preview.dataset_id),
+        "snapshot_digest": str(preview.spec.get("dataset_snapshot_digest") or ""),
+        "manifest_digest": str(
+            (preview.spec.get("config") or {}).get("dataset_digest") or ""
+        ),
+        "package_sha256": str(
+            (preview.spec.get("config") or {}).get("dataset_sha256") or ""
+        ),
+    }
     if not stop:
         storage_owner(preview)
         version = await datasets.read_version_facts(
@@ -548,30 +562,40 @@ async def assignment(db, preview, *, stop=False, token: str | None = None):
                 status_code=exc.status_code,
                 detail={"code": exc.code, "message": str(exc)},
             ) from None
+        resolution = remote_channel.resolve_resource_transport(
+            preview.resource_id or resource_id(),
+            owner_endpoint_url=owner.ref.get("endpoint_url"),
+        )
+        remote_channel.ensure_transport_reachable(resolution)
+        fence_epoch = int(getattr(preview, "lease_fence_epoch", 0) or 0)
         await db.commit()
         for source in preview.spec["sources"]:
-            urls[source["task_id"]] = await storage_io.read(
+            urls[source["task_id"]] = await remote_channel.sign_executor_download_url(
                 db,
-                owner,
-                "training_preview_assignment",
-                lambda transport: storage_io.sign_download(
-                    transport,
-                    source["media_key"],
-                    bucket=owner.bucket,
-                    expires_in=LIMITS["execution_seconds"],
-                    align=False,
-                    audience="internal",
-                ),
+                resolution=resolution,
+                purpose="preview",
+                project_id=preview.project_id,
+                subject_id=preview.id,
+                lease_fence_epoch=fence_epoch,
+                owner=owner,
+                owner_purpose="training-dataset",
+                owner_id=version.id,
+                artifact_name=source.get("image_path") or str(source["task_id"]),
                 object_key=source["media_key"],
-                sha256=source.get("sha256"),
+                sha256=source["sha256"],
                 size_bytes=source.get("size_bytes"),
+                expires_in=LIMITS["execution_seconds"],
             )
+    issued_at = preview.started_at or now()
     return dict(
         preview_id=str(preview.id),
         lease_token=token
         if token is not None
         else token_for(preview, preview.claim_id),
+        lease_ttl_seconds=30,
+        lease_expires_at=(issued_at + timedelta(seconds=30)).isoformat(),
         input_digest=preview.input_digest,
+        dataset_ownership=ownership,
         spec=preview.spec,
         source_urls=urls,
         stop=stop,
@@ -686,6 +710,15 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         ):
             await terminal(db, preview, "failed", "冻结数据身份发生变化")
             continue
+        from app.services import training_remote_channel as remote_channel
+
+        claim_preview_owner = storage_owner(preview)
+        remote_channel.ensure_transport_reachable(
+            remote_channel.resolve_resource_transport(
+                body.resource_id,
+                owner_endpoint_url=claim_preview_owner.ref.get("endpoint_url"),
+            )
+        )
         next_fence_epoch = int(lease.fence_epoch or 0) + 1
         preview.executor_id, preview.boot_id, preview.claim_id = (
             body.executor_id,
@@ -809,7 +842,9 @@ def artifact_key(owner, name, key=_GENERATE_KEY):
 
 
 async def uploads(db, preview_id, body, *, training_authority: TrainingAuthorityPort):
-    _, preview = await fenced(db, preview_id, body)
+    from app.services import training_remote_channel as remote_channel
+
+    lease, preview = await fenced(db, preview_id, body)
     await training.authority(
         training_authority,
         project_id=preview.project_id,
@@ -833,6 +868,11 @@ async def uploads(db, preview_id, body, *, training_authority: TrainingAuthority
         raise HTTPException(status_code=422, detail="预览产物清单不完整或超过上限")
     if preview.upload_inventory and preview.upload_inventory != inventory:
         raise HTTPException(status_code=409, detail="已授权的预览产物不能改写")
+    resolution = remote_channel.resolve_resource_transport(
+        preview.resource_id or resource_id(),
+        owner_endpoint_url=owner.ref.get("endpoint_url"),
+    )
+    remote_channel.ensure_transport_reachable(resolution)
     await data.authorize_uploads(
         db,
         preview.id,
@@ -840,13 +880,35 @@ async def uploads(db, preview_id, body, *, training_authority: TrainingAuthority
         inventory,
         now() + timedelta(seconds=LIMITS["put_seconds"]),
     )
+    fence_epoch = int(preview.lease_fence_epoch or lease.fence_epoch or 0)
+    entries = [
+        {
+            "name": name,
+            "key": artifact_key(owner, name),
+            "sha256": spec["sha256"],
+            "size_bytes": spec["size_bytes"],
+            "metadata": {
+                "preview-id": str(preview.id),
+                "input-digest": preview.input_digest,
+                "sha256": spec["sha256"],
+            },
+        }
+        for name, spec in inventory.items()
+    ]
     await db.commit()
-    return await storage_io.run(
+    return await remote_channel.sign_executor_upload_urls(
         db,
-        owner,
-        "training_preview_upload_urls",
-        lambda transport: _upload_urls(transport, owner, preview, inventory),
-        source_boot=body.boot_id,
+        resolution=resolution,
+        purpose="preview",
+        project_id=preview.project_id,
+        subject_id=preview.id,
+        lease_fence_epoch=fence_epoch,
+        boot_id=body.boot_id,
+        owner=owner,
+        owner_purpose="training-preview",
+        owner_id=preview.id,
+        entries=entries,
+        expires_in=LIMITS["put_seconds"],
     )
 
 

@@ -841,7 +841,21 @@ def candidate_claim_tokens(
     return candidates
 
 
+async def _lease_ttl_seconds(db) -> int:
+    if db is not None and hasattr(db, "scalar"):
+        try:
+            raw = await SystemSettingsService.get(
+                db, "training_heartbeat_timeout_seconds"
+            )
+            return max(5, min(int(raw), 300))
+        except Exception:
+            pass
+    return 45
+
+
 async def assignment(db, run, attempt, token):
+    from app.services import training_remote_channel as remote_channel
+
     run_owner = attempt_storage_owner(run, attempt)
     dataset = await datasets.read_version_facts(
         db, run.dataset_id, project_id=run.project_id
@@ -860,10 +874,14 @@ async def assignment(db, run, attempt, token):
             status_code=exc.status_code,
             detail={"code": exc.code, "message": str(exc)},
         ) from None
+    lease_ttl = await _lease_ttl_seconds(db)
+    issued_at = attempt.started_at or now()
     result = {
         "run_id": str(run.id),
         "attempt_id": str(attempt.id),
         "lease_token": token,
+        "lease_ttl_seconds": lease_ttl,
+        "lease_expires_at": (issued_at + timedelta(seconds=lease_ttl)).isoformat(),
         "config": run.config,
         "config_digest": run.config_digest,
         "resume": None,
@@ -902,41 +920,115 @@ async def assignment(db, run, attempt, token):
             **pin["artifact"],
             "source_digest": pin["source_digest"],
         }
+    fence_epoch = int(getattr(attempt, "lease_fence_epoch", 0) or 0)
+    dataset_resolution = remote_channel.resolve_resource_transport(
+        attempt.resource_id,
+        owner_endpoint_url=owner.ref.get("endpoint_url"),
+    )
+    remote_channel.ensure_transport_reachable(dataset_resolution)
+    sync_dataset = dataset
+    if (
+        dataset_resolution.mode != "colocated"
+        and "samples" not in (dataset.manifest or {})
+        and db is not None
+        and hasattr(db, "execute")
+    ):
+        loaded_full = await datasets.read_version(
+            db, run.dataset_id, project_id=run.project_id
+        )
+        if loaded_full is not None:
+            sync_dataset = loaded_full
+    run_resolution = None
+    if result["resume"] is not None:
+        run_resolution = remote_channel.resolve_resource_transport(
+            attempt.resource_id,
+            owner_endpoint_url=run_owner.ref.get("endpoint_url"),
+        )
+        remote_channel.ensure_transport_reachable(run_resolution)
+    init_resolution = None
+    if "initialization" in result:
+        init_resolution = remote_channel.resolve_resource_transport(
+            attempt.resource_id,
+            owner_endpoint_url=source_owner.ref.get("endpoint_url"),
+        )
+        remote_channel.ensure_transport_reachable(init_resolution)
     await db.commit()
-    result["dataset_url"] = await storage_io.read(
+    result["dataset_url"] = await remote_channel.sign_executor_download_url(
         db,
-        owner,
-        "training_assignment",
-        lambda transport: internal_download(
-            dataset.package_key, bucket=owner.bucket, transport=transport
-        ),
+        resolution=dataset_resolution,
+        purpose="training",
+        project_id=run.project_id,
+        subject_id=attempt.id,
+        lease_fence_epoch=fence_epoch,
+        owner=owner,
+        owner_purpose="training-dataset",
+        owner_id=dataset.id,
+        artifact_name="dataset.zip",
         object_key=dataset.package_key,
         sha256=dataset.package_sha256,
         size_bytes=dataset.size_bytes,
+        expires_in=600,
+        colocated_signer=lambda transport: internal_download(
+            dataset.package_key, bucket=owner.bucket, transport=transport
+        ),
     )
-    if result["resume"] is not None:
-        result["resume"]["url"] = await storage_io.read(
+    ownership, sync_manifest = await remote_channel.build_dataset_sync_descriptor(
+        db,
+        run=run,
+        attempt=attempt,
+        dataset=sync_dataset,
+        owner=owner,
+        resolution=dataset_resolution,
+        lease_fence_epoch=fence_epoch,
+        colocated_signer=lambda key, transport: internal_download(
+            key, bucket=owner.bucket, transport=transport
+        ),
+    )
+    result["dataset_ownership"] = ownership
+    if sync_manifest is not None:
+        result["dataset_sync"] = sync_manifest
+    if result["resume"] is not None and run_resolution is not None:
+        result["resume"]["url"] = await remote_channel.sign_executor_download_url(
             db,
-            run_owner,
-            "training_assignment",
-            lambda transport: internal_download(
+            resolution=run_resolution,
+            purpose="training",
+            project_id=run.project_id,
+            subject_id=attempt.id,
+            lease_fence_epoch=fence_epoch,
+            owner=run_owner,
+            owner_purpose="training-run",
+            owner_id=run.id,
+            artifact_name=checkpoint.get("name") or "resume.pt",
+            object_key=checkpoint["key"],
+            sha256=checkpoint["sha256"],
+            size_bytes=checkpoint.get("size_bytes"),
+            expires_in=600,
+            colocated_signer=lambda transport: internal_download(
                 checkpoint["key"], bucket=run_owner.bucket, transport=transport
             ),
-            object_key=checkpoint["key"],
-            sha256=checkpoint.get("sha256"),
-            size_bytes=checkpoint.get("size_bytes"),
         )
-    elif "initialization" in result:
-        result["initialization"]["url"] = await storage_io.read(
+    elif "initialization" in result and init_resolution is not None:
+        source_run_id = uuid.UUID(str(pin["run_id"]))
+        result["initialization"][
+            "url"
+        ] = await remote_channel.sign_executor_download_url(
             db,
-            source_owner,
-            "training_assignment",
-            lambda transport: internal_download(
-                pin["artifact"]["key"], bucket=source_owner.bucket, transport=transport
-            ),
+            resolution=init_resolution,
+            purpose="training",
+            project_id=run.project_id,
+            subject_id=attempt.id,
+            lease_fence_epoch=fence_epoch,
+            owner=source_owner,
+            owner_purpose="training-run",
+            owner_id=source_run_id,
+            artifact_name="initialization.pt",
             object_key=pin["artifact"]["key"],
             sha256=pin["artifact"]["sha256"],
             size_bytes=pin["artifact"]["size_bytes"],
+            expires_in=600,
+            colocated_signer=lambda transport: internal_download(
+                pin["artifact"]["key"], bucket=source_owner.bucket, transport=transport
+            ),
         )
     return result
 
@@ -1164,6 +1256,15 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     ),
                 )
                 continue
+        from app.services import training_remote_channel as remote_channel
+
+        claim_run_owner = attempt_storage_owner(run, attempt)
+        remote_channel.ensure_transport_reachable(
+            remote_channel.resolve_resource_transport(
+                body.resource_id,
+                owner_endpoint_url=claim_run_owner.ref.get("endpoint_url"),
+            )
+        )
         next_fence_epoch = int(lease.fence_epoch or 0) + 1
         attempt.claim_id = body.claim_id
         attempt.resource_id = body.resource_id
@@ -1263,7 +1364,9 @@ async def heartbeat(db, attempt_id, body, *, training_authority: TrainingAuthori
 
 
 async def authorize_upload(db, attempt_id, body):
-    _, run, attempt = await fenced(db, attempt_id, body)
+    from app.services import training_remote_channel as remote_channel
+
+    lease, run, attempt = await fenced(db, attempt_id, body)
     owner = attempt_storage_owner(run, attempt)
     if len({item.name for item in body.artifacts}) != len(body.artifacts):
         raise HTTPException(status_code=422, detail="产物名称不能重复")
@@ -1272,19 +1375,87 @@ async def authorize_upload(db, attempt_id, body):
         raise HTTPException(status_code=422, detail="单次产物超过大小限制")
     if attempt.upload_inventory and attempt.upload_inventory != inventory:
         raise HTTPException(status_code=409, detail="已授权产物不能改写")
+    resolution = remote_channel.resolve_resource_transport(
+        attempt.resource_id,
+        owner_endpoint_url=owner.ref.get("endpoint_url"),
+    )
+    remote_channel.ensure_transport_reachable(resolution)
     await data.authorize_attempt_upload(db, run.id, attempt.id, body, inventory)
     if run.status not in {"lost", "cancelling"}:
         run.status = attempt.status = "uploading"
         await jobs.update_progress(
             db, run.async_job_id, 95, extra_payload={"stage": "uploading"}
         )
+    fence_epoch = int(attempt.lease_fence_epoch or lease.fence_epoch or 0)
+    entries = [
+        {
+            "name": name,
+            "key": artifact_key(owner, attempt.id, name),
+            "sha256": spec["sha256"],
+            "size_bytes": spec["size_bytes"],
+            "metadata": {"sha256": spec["sha256"], "attempt-id": str(attempt.id)},
+        }
+        for name, spec in inventory.items()
+    ]
     await db.commit()
-    return await storage_io.run(
+    return await remote_channel.sign_executor_upload_urls(
         db,
-        owner,
-        "training_upload_urls",
-        lambda transport: _upload_urls(transport, owner, attempt, inventory),
-        source_boot=body.boot_id,
+        resolution=resolution,
+        purpose="training",
+        project_id=run.project_id,
+        subject_id=attempt.id,
+        lease_fence_epoch=fence_epoch,
+        boot_id=body.boot_id,
+        owner=owner,
+        owner_purpose="training-run",
+        owner_id=run.id,
+        entries=entries,
+        expires_in=600,
+    )
+
+
+async def authorize_checkpoint_upload(db, attempt_id, body):
+    from app.services import training_remote_channel as remote_channel
+
+    lease, run, attempt = await fenced(db, attempt_id, body)
+    owner = attempt_storage_owner(run, attempt)
+    if len(body.artifacts) != 1 or body.artifacts[0].role != "checkpoint":
+        raise HTTPException(
+            status_code=422, detail="渐进式检查点上传每次仅允许提交单个 checkpoint 产物"
+        )
+    spec = body.artifacts[0].model_dump()
+    key = artifact_key(owner, attempt.id, spec["name"])
+    resolution = remote_channel.resolve_resource_transport(
+        attempt.resource_id,
+        owner_endpoint_url=owner.ref.get("endpoint_url"),
+    )
+    remote_channel.ensure_transport_reachable(resolution)
+    fence_epoch = int(attempt.lease_fence_epoch or lease.fence_epoch or 0)
+    remote_channel.get_training_channel_store().record_attempt_checkpoint(
+        attempt.id, spec
+    )
+    await db.commit()
+    return await remote_channel.sign_executor_upload_urls(
+        db,
+        resolution=resolution,
+        purpose="training",
+        project_id=run.project_id,
+        subject_id=attempt.id,
+        lease_fence_epoch=fence_epoch,
+        boot_id=body.boot_id,
+        owner=owner,
+        owner_purpose="training-run",
+        owner_id=run.id,
+        entries=[
+            {
+                "name": spec["name"],
+                "key": key,
+                "sha256": spec["sha256"],
+                "size_bytes": spec["size_bytes"],
+                "metadata": {"sha256": spec["sha256"], "attempt-id": str(attempt.id)},
+            }
+        ],
+        expires_in=600,
     )
 
 
@@ -1869,6 +2040,42 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
         return
     if lease.attempt_id != attempt.id:
         raise HTTPException(status_code=409, detail="GPU 租约已变化")
+    from app.services import training_remote_channel as remote_channel
+
+    recovered_artifacts: dict | None = None
+    recorded_checkpoints = (
+        remote_channel.get_training_channel_store().list_attempt_checkpoints(attempt.id)
+    )
+    if recorded_checkpoints and getattr(run, "storage_ref", None) is not None:
+        try:
+            owner = attempt_storage_owner(run, attempt)
+        except HTTPException:
+            owner = None
+        if owner is not None:
+            await db.commit()
+            for cp_spec in recorded_checkpoints:
+                try:
+                    cp_key = artifact_key(owner, attempt.id, cp_spec["name"])
+                    await storage_io.run(
+                        db,
+                        owner,
+                        "training_artifact_verify",
+                        lambda transport, k=cp_key, s=cp_spec: verify_artifact(
+                            k, s, attempt.id, bucket=owner.bucket, transport=transport
+                        ),
+                        source_boot=body.boot_id,
+                    )
+                    recovered_artifacts = {cp_spec["name"]: {**cp_spec, "key": cp_key}}
+                    break
+                except Exception:
+                    continue
+            lease, run, attempt = await fenced(
+                db, attempt_id, body, allow_terminal=True
+            )
+            if attempt.status in TERMINAL:
+                return
+            if lease.attempt_id != attempt.id:
+                raise HTTPException(status_code=409, detail="GPU 租约已变化")
     status = "cancelled" if run.status == "cancelling" else "failed"
     error = "执行器重启，已通过独占资源锁确认旧进程退出"
     at = now()
@@ -1888,8 +2095,11 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
         at,
         error,
         failure=failure,
+        artifacts=recovered_artifacts,
         recovery_boot=body.new_boot_id,
     )
+    if recovered_artifacts is not None:
+        attempt.artifacts = recovered_artifacts
     await _terminal_job(db, run, attempt, status, at, error)
 
 

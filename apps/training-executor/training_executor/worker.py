@@ -50,11 +50,19 @@ from yoao._trainer_trial import (
 )
 from yoao.container_runtime import ContainerRuntimePort
 
+from .dataset_cache import sync_frozen_dataset
 from .files import (
     atomic_json,
     digest_file,
-    extract_dataset_archive,
     immutable_copy,
+    resumable_download,
+    resumable_upload,
+    should_trust_proxy_env,
+)
+from .process_identity import (
+    capture_process_identity,
+    terminate_verified_process,
+    verify_physical_process,
 )
 from .plugin_runner import (
     JobHandle,
@@ -495,18 +503,23 @@ class Supervisor:
             self.close()
             raise ValueError("Executor authentication token is too short")
         self.redaction_secrets = (token,)
+        api_base_url = os.environ["TRAINING_API_URL"].rstrip("/") + "/"
+        self.executor_token = token
         self.client = httpx.Client(
-            base_url=os.environ["TRAINING_API_URL"].rstrip("/") + "/",
+            base_url=api_base_url,
             headers={"X-Training-Executor-Token": token},
             timeout=15,
-            trust_env=False,
+            trust_env=should_trust_proxy_env(api_base_url),
         )
         self.journal_path = self.state / "assignment.json"
+        self.dataset_cache_dir = self.state / "dataset_cache"
         self.shutdown = threading.Event()
         self.stop_training = threading.Event()
         self.heartbeat_done = threading.Event()
         self.heartbeat_thread = None
         self.stop_reason = None
+        self._lease_lock = threading.Lock()
+        self._lease_deadline_monotonic: float | None = None
         self.lock = None
         self.active_process = None
         self.active_budget = None
@@ -594,18 +607,90 @@ class Supervisor:
             return []
         return _translate_plugin_events(plugin_path)
 
+    @staticmethod
+    def _bounded_lease_ttl(raw_ttl: Any, *, default: float = 30.0) -> float:
+        try:
+            val = float(raw_ttl)
+            if math.isfinite(val) and val > 0:
+                return max(1.0, min(val, 300.0))
+        except (TypeError, ValueError):
+            pass
+        return default
+
+    def _renew_lease_deadline(self, ttl_seconds: float) -> float:
+        bounded = self._bounded_lease_ttl(ttl_seconds)
+        deadline = time.monotonic() + bounded
+        lock = getattr(self, "_lease_lock", None)
+        if lock is not None:
+            with lock:
+                self._lease_deadline_monotonic = deadline
+        else:
+            self._lease_deadline_monotonic = deadline
+        return deadline
+
+    def _clear_lease_deadline(self) -> None:
+        lock = getattr(self, "_lease_lock", None)
+        if lock is not None:
+            with lock:
+                self._lease_deadline_monotonic = None
+        else:
+            self._lease_deadline_monotonic = None
+
+    def _lease_expired(self) -> bool:
+        lock = getattr(self, "_lease_lock", None)
+        if lock is not None:
+            with lock:
+                deadline = getattr(self, "_lease_deadline_monotonic", None)
+        else:
+            deadline = getattr(self, "_lease_deadline_monotonic", None)
+        return deadline is not None and time.monotonic() >= deadline
+
+    def _verify_reconnect_identity(self, journal: Mapping[str, Any]) -> str:
+        assignment = journal.get("assignment")
+        if not isinstance(assignment, Mapping) or not assignment.get("attempt_id"):
+            raise InputMismatchError("Reconnect journal is missing original attempt_id")
+        attempt_id = str(assignment["attempt_id"])
+        spawned_id = journal.get("spawned_attempt_id")
+        if isinstance(spawned_id, str) and spawned_id and spawned_id != attempt_id:
+            raise InputMismatchError(
+                "Reconnect journal attempt_id differs from spawned_attempt_id"
+            )
+        proc_state = verify_physical_process(
+            journal.get("process"), expected_attempt_id=attempt_id
+        )
+        if proc_state == "attempt_mismatch":
+            raise InputMismatchError(
+                "Recorded physical OS process belongs to a different attempt_id"
+            )
+        return proc_state
+
     def heartbeat(self, journal, directory):
         acknowledged = 0
-        last_success = time.monotonic()
+        assignment = journal.get("assignment") or {}
+        lease_ttl = self._bounded_lease_ttl(
+            assignment.get("lease_ttl_seconds"), default=30.0
+        )
+        self._renew_lease_deadline(lease_ttl)
+        was_disconnected = False
+        base_url_str = str(self.client.base_url)
         with httpx.Client(
             base_url=self.client.base_url,
             headers=self.client.headers,
-            timeout=10,
-            trust_env=False,
+            timeout=min(10.0, max(2.0, lease_ttl * 0.5)),
+            trust_env=should_trust_proxy_env(base_url_str),
         ) as transport:
             while not self.heartbeat_done.is_set():
                 events = []
                 try:
+                    if was_disconnected:
+                        proc_state = self._verify_reconnect_identity(journal)
+                        if (
+                            journal.get("stage") == "Running"
+                            and isinstance(journal.get("process"), Mapping)
+                            and "pid" in journal["process"]
+                            and proc_state != "alive_same_process"
+                        ):
+                            return
                     events = self.events(directory)[acknowledged : acknowledged + 100]
                     response = transport.post(
                         self.endpoint(journal, "heartbeat"),
@@ -615,46 +700,66 @@ class Supervisor:
                         self.stop_reason = "executor_authority_lost"
                         self.stop_training.set()
                         return
+                    if response.status_code == 409:
+                        try:
+                            detail = response.json().get("detail")
+                        except ValueError:
+                            detail = None
+                        if (
+                            isinstance(detail, Mapping)
+                            and detail.get("code") == "stale_attempt"
+                        ):
+                            self.stop_reason = "stale_attempt"
+                            self.stop_training.set()
+                            return
                     response.raise_for_status()
-                    if response.json()["stop"]:
-                        self.stop_reason = (
-                            response.json().get("reason") or "cancel_requested"
+                    payload = response.json()
+                    if payload["stop"]:
+                        self.stop_reason = payload.get("reason") or "cancel_requested"
+                        self.stop_training.set()
+                    else:
+                        lease_ttl = self._bounded_lease_ttl(
+                            payload.get("lease_ttl_seconds"), default=lease_ttl
                         )
-                        self.stop_training.set()
+                        self._renew_lease_deadline(lease_ttl)
                     acknowledged += len(events)
-                    last_success = time.monotonic()
+                    was_disconnected = False
+                except InputMismatchError:
+                    self.stop_reason = "reconnect_identity_mismatch"
+                    self.stop_training.set()
+                    return
                 except Exception:
-                    if time.monotonic() - last_success > 30:
-                        self.stop_reason = "heartbeat_unavailable"
+                    was_disconnected = True
+                    if self._lease_expired():
+                        self.stop_reason = "lease_expired_offline"
                         self.stop_training.set()
-                self.heartbeat_done.wait(0.2 if len(events) == 100 else 5)
+                        return
+                wait_slice = (
+                    0.2 if len(events) == 100 else min(5.0, max(0.25, lease_ttl * 0.25))
+                )
+                self.heartbeat_done.wait(wait_slice)
+
+    def _abort_if_stopped(self) -> None:
+        if self._lease_expired():
+            self.stop_reason = self.stop_reason or "lease_expired_offline"
+            self.stop_training.set()
+        if self.shutdown.is_set() or self.stop_training.is_set():
+            raise StopTraining()
 
     def download(self, url, path, expected_sha, maximum, *, exact_size=None):
-        temporary = path.with_suffix(".download")
-        digest = hashlib.sha256()
-        size = 0
-        with (
-            httpx.stream("GET", url, timeout=60, trust_env=False) as response,
-            temporary.open("wb") as target,
-        ):
-            response.raise_for_status()
-            for chunk in response.iter_bytes(1024 * 1024):
-                if self.shutdown.is_set() or self.stop_training.is_set():
-                    raise StopTraining()
-                size += len(chunk)
-                if size > maximum:
-                    raise InputMismatchError("Downloaded input exceeds its limit")
-                target.write(chunk)
-                digest.update(chunk)
-            target.flush()
-            os.fsync(target.fileno())
-        if digest.hexdigest() != expected_sha or (
-            exact_size is not None and size != exact_size
-        ):
-            raise InputMismatchError(
-                "Downloaded input digest or size differs from the frozen configuration"
-            )
-        os.replace(temporary, path)
+        token = getattr(self, "executor_token", None)
+        if not token:
+            secrets = getattr(self, "redaction_secrets", ())
+            token = secrets[0] if secrets else None
+        return resumable_download(
+            url,
+            path,
+            expected_sha,
+            maximum,
+            exact_size=exact_size,
+            executor_token=token,
+            on_abort_check=self._abort_if_stopped,
+        )
 
     def _stage_plugin_receipt(
         self, journal, directory: Path, output_dir: Path, *, config_digest: str, secrets
@@ -704,12 +809,12 @@ class Supervisor:
                     receipt, config_digest, secrets
                 )
                 immutable_copy(receipt_path, directory / "result.json")
-                self._stage_committed_checkpoint(output_dir, directory)
+                self._stage_committed_checkpoint(output_dir, directory, journal=journal)
                 return
             if receipt.status == "cancelled":
                 journal["outcome"] = "cancelled"
                 immutable_copy(receipt_path, directory / "result.json")
-                self._stage_committed_checkpoint(output_dir, directory)
+                self._stage_committed_checkpoint(output_dir, directory, journal=journal)
                 return
             resolved_output = output_dir.resolve()
             staged: list[dict[str, Any]] = []
@@ -803,21 +908,26 @@ class Supervisor:
                     )
             except (ValueError, OSError):
                 pass
-        self._stage_committed_checkpoint(output_dir, directory)
+        self._stage_committed_checkpoint(output_dir, directory, journal=journal)
 
     @staticmethod
-    def _stage_committed_checkpoint(output_dir: Path, directory: Path) -> None:
+    def _stage_committed_checkpoint(
+        output_dir: Path,
+        directory: Path,
+        *,
+        journal: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         pointer_path = output_dir / "checkpoint.json"
         if (
             pointer_path.is_symlink()
             or not pointer_path.is_file()
             or pointer_path.stat().st_size > 64 * 1024
         ):
-            return
+            return None
         try:
-            pointer = json.loads(pointer_path.read_text())
+            pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
             if not isinstance(pointer, dict):
-                return
+                return None
             name = pointer.get("name")
             epoch = pointer.get("epoch")
             sha256 = pointer.get("sha256")
@@ -832,7 +942,29 @@ class Supervisor:
                 or type(size_bytes) is not int
                 or not 0 < size_bytes <= _MAX_CHECKPOINT_BYTES
             ):
-                return
+                return None
+            existing_cp_path = directory / "checkpoint.json"
+            if existing_cp_path.is_file() and not existing_cp_path.is_symlink():
+                try:
+                    existing_cp = json.loads(
+                        existing_cp_path.read_text(encoding="utf-8")
+                    )
+                    if (
+                        isinstance(existing_cp, dict)
+                        and existing_cp.get("name") == name
+                        and existing_cp.get("sha256") == sha256
+                        and existing_cp.get("size_bytes") == size_bytes
+                        and (directory / name).is_file()
+                    ):
+                        return None
+                    if (
+                        isinstance(existing_cp, dict)
+                        and type(existing_cp.get("epoch")) is int
+                        and epoch < existing_cp["epoch"]
+                    ):
+                        return None
+                except (OSError, ValueError):
+                    pass
             src = output_dir / name
             resolved_output = output_dir.resolve()
             if (
@@ -842,12 +974,64 @@ class Supervisor:
                 or src.stat().st_size != size_bytes
                 or digest_file(src) != sha256
             ):
-                return
+                return None
             copied = immutable_copy(src, directory / name)
             copied.update(role="checkpoint", epoch=epoch)
             atomic_json(directory / "checkpoint.json", copied)
+            if isinstance(journal, dict):
+                journal["confirmed_checkpoint"] = dict(copied)
+            return copied
         except (ValueError, OSError):
-            return
+            return None
+
+    def _upload_confirmed_checkpoint(
+        self,
+        journal: dict[str, Any],
+        directory: Path,
+        checkpoint: Mapping[str, Any],
+    ) -> bool:
+        cp_name = str(checkpoint["name"])
+        cp_sha = str(checkpoint["sha256"])
+        cp_size = int(checkpoint["size_bytes"])
+        uploaded_map = journal.setdefault("uploaded_artifacts", {})
+        prev = uploaded_map.get(cp_name)
+        if (
+            isinstance(prev, Mapping)
+            and prev.get("sha256") == cp_sha
+            and prev.get("size_bytes") == cp_size
+        ):
+            return True
+        path = directory / cp_name
+        if not path.is_file():
+            return False
+        token = getattr(self, "executor_token", None)
+        try:
+            urls = self.api(
+                self.endpoint(journal, "checkpoints"),
+                {**self.fence(journal), "artifacts": [dict(checkpoint)]},
+            )
+            target = urls[cp_name]
+            resp, _ = resumable_upload(
+                path,
+                checkpoint,
+                target,
+                executor_token=token,
+                timeout=60.0,
+            )
+            require_upload_response(resp, target)
+            uploaded_map[cp_name] = {
+                "sha256": cp_sha,
+                "size_bytes": cp_size,
+                "confirmed": True,
+            }
+            self.save(journal)
+            return True
+        except RetiredAttempt:
+            self.stop_reason = "stale_attempt"
+            self.stop_training.set()
+            return False
+        except Exception:
+            return False
 
     def _build_train_spec(
         self,
@@ -1067,10 +1251,26 @@ class Supervisor:
         journal["stage"] = "Finishing"
         self.save(journal)
 
+    def _ensure_process_exited_before_publish(self, journal: Mapping[str, Any]) -> None:
+        proc_state = self._verify_reconnect_identity(journal)
+        if proc_state == "alive_same_process":
+            if not terminate_verified_process(
+                journal.get("process"),
+                expected_attempt_id=str(journal["assignment"]["attempt_id"]),
+            ):
+                raise LeaseRetainedError(
+                    "Physical training process is still alive before publication; retaining lease"
+                )
+
     def upload_and_finish(self, journal, directory):
+        token = getattr(self, "executor_token", None)
+        if not token:
+            secrets = getattr(self, "redaction_secrets", ())
+            token = secrets[0] if secrets else None
         while not self.shutdown.is_set():
             stage = "finish" if "finish_body" in journal else "inventory"
             try:
+                self._ensure_process_exited_before_publish(journal)
                 if "finish_body" in journal:
                     self.save(journal)
                     self.api(self.endpoint(journal, "finish"), journal["finish_body"])
@@ -1096,27 +1296,39 @@ class Supervisor:
                     self.endpoint(journal, "uploads"),
                     {**self.fence(journal), "artifacts": journal["artifacts"]},
                 )
+                uploaded_map = journal.setdefault("uploaded_artifacts", {})
                 for spec in journal["artifacts"]:
                     if self.shutdown.is_set():
                         return False
                     stage = "artifact"
-                    path = directory / spec["name"]
+                    name = spec["name"]
+                    prev = uploaded_map.get(name)
+                    if (
+                        isinstance(prev, Mapping)
+                        and prev.get("confirmed") is True
+                        and prev.get("sha256") == spec["sha256"]
+                        and prev.get("size_bytes") == spec["size_bytes"]
+                    ):
+                        continue
+                    path = directory / name
                     if digest_file(path) != spec["sha256"]:
                         raise ValueError("Local immutable artifact changed")
-                    target = urls[spec["name"]]
-                    with path.open("rb") as source:
-                        stage = "storage"
-                        response = httpx.put(
-                            target["url"],
-                            content=source,
-                            headers={
-                                **target["headers"],
-                                "Content-Length": str(spec["size_bytes"]),
-                            },
-                            timeout=120,
-                            trust_env=False,
-                        )
+                    target = urls[name]
+                    stage = "storage"
+                    response, _ = resumable_upload(
+                        path,
+                        spec,
+                        target,
+                        executor_token=token,
+                        timeout=120.0,
+                    )
                     require_upload_response(response, target)
+                    uploaded_map[name] = {
+                        "sha256": spec["sha256"],
+                        "size_bytes": spec["size_bytes"],
+                        "confirmed": True,
+                    }
+                    self.save(journal)
                 journal["finish_body"] = self.finish_body(journal)
                 journal["stage"] = "Finishing"
                 self.save(journal)
@@ -1125,12 +1337,26 @@ class Supervisor:
                 return True
             except RetiredAttempt:
                 return True
+            except LeaseRetainedError:
+                raise
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
                 transient = retryable_publication_response(
                     exc.response, storage=stage == "storage"
                 )
                 if 400 <= status < 500 and not transient:
+                    if (
+                        stage == "finish"
+                        and status == 422
+                        and journal.get("uploaded_artifacts")
+                        and "finish_reupload_attempted" not in journal
+                    ):
+                        journal.pop("finish_body", None)
+                        journal.pop("uploaded_artifacts", None)
+                        journal["finish_reupload_attempted"] = True
+                        journal["stage"] = "Uploading"
+                        self.save(journal)
+                        continue
                     if stage == "finish" and "publication_rejection" in journal:
                         journal["stage"] = "PublicationBlocked"
                         journal["publication_blocked"] = True
@@ -1251,20 +1477,20 @@ class Supervisor:
                 raise InputMismatchError(
                     "Controlled base weights are missing or changed"
                 ) from exc
-        self.download(
-            assignment["dataset_url"],
-            directory / "dataset.zip",
-            config["dataset_sha256"],
-            24 * 1024**3,
+        cache_dir = getattr(self, "dataset_cache_dir", None)
+        if cache_dir is None:
+            state_dir = getattr(self, "state", directory.parent)
+            cache_dir = Path(state_dir) / "dataset_cache"
+        sync_stats = sync_frozen_dataset(
+            cache_root=cache_dir,
+            assignment=assignment,
+            config=config,
+            destination=input_dir / "dataset",
+            downloader=lambda url, dst, sha, limit, exact: self.download(
+                url, dst, sha, limit, exact_size=exact
+            ),
         )
-        try:
-            extract_dataset_archive(
-                directory / "dataset.zip",
-                input_dir / "dataset",
-                require_data_yaml=False,
-            )
-        except ValueError as exc:
-            raise InputMismatchError(str(exc)) from exc
+        journal["dataset_sync_stats"] = sync_stats.to_dict()
         resume_path: Path | None = None
         initialization_path: Path | None = None
         if assignment.get("resume"):
@@ -1375,10 +1601,16 @@ class Supervisor:
                 live=None,
                 on_deadline=self.budget_deadline,
             )
+        if journal.get("attempt_executed_once"):
+            raise RuntimeError(
+                "Refusing duplicate execution of already-spawned attempt"
+            )
         journal["phase"] = "training"
         journal["stage"] = "Spawning"
         journal["execution_mode"] = execution_mode
         journal["spawn_intent"] = True
+        journal["attempt_executed_once"] = True
+        journal["spawned_attempt_id"] = str(assignment["attempt_id"])
         if execution_mode == "container":
             journal["container_name"] = trainer_container_name(
                 self.resource, str(assignment["attempt_id"])
@@ -1420,29 +1652,39 @@ class Supervisor:
         if execution_mode == "container":
             journal["container_id"] = handle.container_id
             journal["process"] = {
+                "attempt_id": str(assignment["attempt_id"]),
                 "container_id": handle.container_id,
                 "container_name": handle.name,
             }
         else:
-            try:
-                started_at = psutil.Process(handle.pid).create_time()
-            except psutil.NoSuchProcess:
-                started_at = time.time()
-            journal["process"] = {
-                "pid": handle.pid,
-                "started_at": started_at,
-            }
+            proc_identity = capture_process_identity(
+                handle.pid, attempt_id=str(assignment["attempt_id"])
+            )
+            journal["process"] = proc_identity
             if observation:
-                observation.sampler.attach(handle.pid, started_at)
+                observation.sampler.attach(handle.pid, proc_identity["started_at"])
         journal["stage"] = "Running"
         self.save(journal)
+        last_cp_poll = time.monotonic()
         while handle.poll() is None:
+            if self._lease_expired():
+                self.stop_reason = self.stop_reason or "lease_expired_offline"
+                self.stop_training.set()
             if self.stop_training.is_set() or self.shutdown.is_set():
                 self.terminate_process(
                     handle,
                     "shutdown" if self.shutdown.is_set() else "cancel",
                 )
                 break
+            now_mono = time.monotonic()
+            if now_mono - last_cp_poll >= 0.25:
+                last_cp_poll = now_mono
+                staged_cp = self._stage_committed_checkpoint(
+                    output_dir, directory, journal=journal
+                )
+                if staged_cp is not None and not self.stop_training.is_set():
+                    self.save(journal)
+                    self._upload_confirmed_checkpoint(journal, directory, staged_cp)
             time.sleep(0.05)
         if handle.is_alive():
             self.terminate_process(handle)
@@ -1452,7 +1694,10 @@ class Supervisor:
         interrupted = self.stop_reason in {
             "heartbeat_expired",
             "heartbeat_unavailable",
+            "lease_expired_offline",
             "executor_authority_lost",
+            "stale_attempt",
+            "reconnect_identity_mismatch",
         }
         journal["outcome"] = (
             "failed"
@@ -2228,11 +2473,47 @@ class Supervisor:
             shutil.rmtree(directory, ignore_errors=True)
             self.journal_path.unlink(missing_ok=True)
 
+    def _reconcile_process_on_reconnect(self, journal: Mapping[str, Any]) -> None:
+        proc_state = self._verify_reconnect_identity(journal)
+        container_id = journal.get("container_id")
+        container_name = journal.get("container_name")
+        if container_id or container_name:
+            container_runtime = getattr(self, "container_runtime", None)
+            if container_runtime is None:
+                raise LeaseRetainedError(
+                    "Container runtime unavailable during recovery; retaining lease"
+                )
+            reconcile_container_by_id_or_name(
+                container_runtime,
+                container_id=container_id,
+                name=container_name,
+            )
+            return
+        previous = journal.get("process")
+        if isinstance(previous, Mapping) and "pid" in previous:
+            if proc_state == "alive_same_process":
+                exited = terminate_verified_process(
+                    previous,
+                    expected_attempt_id=str(journal["assignment"]["attempt_id"]),
+                )
+                if not exited:
+                    raise LeaseRetainedError(
+                        "Previous training process (pid, start_ticks) is still alive; retaining its lease"
+                    )
+
     def execute(self, journal, *, recovery=False):
         from .log_capture import LogCapture
         from .observability import ObservationSession
 
         assignment = journal["assignment"]
+        effective_recovery = bool(
+            recovery
+            or journal.get("attempt_executed_once")
+            or journal.get("spawn_intent")
+            or "outcome" in journal
+            or "artifacts" in journal
+            or "finish_body" in journal
+        )
         directory = self.state / "attempts" / assignment["attempt_id"]
         directory.mkdir(parents=True, exist_ok=True)
         config_digest = assignment.get("config_digest", "")
@@ -2254,6 +2535,9 @@ class Supervisor:
             self.active_process = None
         self.stop_training.clear()
         self.stop_reason = None
+        self._renew_lease_deadline(
+            self._bounded_lease_ttl(assignment.get("lease_ttl_seconds"), default=30.0)
+        )
         self.heartbeat_done.clear()
         self.heartbeat_thread = threading.Thread(
             target=self.heartbeat, args=(journal, directory), daemon=True
@@ -2269,31 +2553,11 @@ class Supervisor:
                     if observation:
                         self.retire_observation(observation)
                     observation = None
-                if recovery:
-                    container_id = journal.get("container_id")
-                    container_name = journal.get("container_name")
-                    if container_id or container_name:
-                        container_runtime = getattr(self, "container_runtime", None)
-                        if container_runtime is None:
-                            raise LeaseRetainedError(
-                                "Container runtime unavailable during recovery; retaining lease"
-                            )
-                        reconcile_container_by_id_or_name(
-                            container_runtime,
-                            container_id=container_id,
-                            name=container_name,
-                        )
-                    else:
-                        previous = journal.get("process")
-                        if (
-                            previous
-                            and "pid" in previous
-                            and journal["claim"]["boot_id"] == self.boot
-                            and live_group(previous["pid"])
-                        ):
-                            raise LeaseRetainedError(
-                                "Previous training group is still alive; retaining its lease"
-                            )
+                if effective_recovery:
+                    self._reconcile_process_on_reconnect(journal)
+                    self._stage_committed_checkpoint(
+                        directory / "output", directory, journal=journal
+                    )
                     if "outcome" not in journal:
                         journal["outcome"] = "failed"
                         journal["error"] = (
@@ -2342,7 +2606,34 @@ class Supervisor:
                 ):
                     journal["outcome"] = "failed"
             except StopTraining:
-                journal["outcome"] = "cancelled"
+                self._stage_committed_checkpoint(
+                    directory / "output", directory, journal=journal
+                )
+                if self.stop_reason in {
+                    "heartbeat_expired",
+                    "heartbeat_unavailable",
+                    "lease_expired_offline",
+                    "executor_authority_lost",
+                    "stale_attempt",
+                }:
+                    journal["outcome"] = "failed"
+                    journal["error"] = (
+                        "执行器控制失联或租约已到期，已按围栏规则停止执行并保留检查点"
+                    )
+                    code = (
+                        "authority_lost"
+                        if self.stop_reason == "executor_authority_lost"
+                        else "execution_lost"
+                    )
+                    journal["failure"] = failure_receipt(
+                        code,
+                        "execution",
+                        config_digest,
+                        journal["error"],
+                        secrets=secrets,
+                    )
+                else:
+                    journal["outcome"] = "cancelled"
             except LeaseRetainedError:
                 raise
             except Exception as exc:
@@ -2369,14 +2660,20 @@ class Supervisor:
                         name=journal.get("container_name"),
                     )
                 if (
-                    recovery
-                    and journal.get("process")
+                    effective_recovery
+                    and isinstance(journal.get("process"), Mapping)
                     and "pid" in journal["process"]
-                    and journal["claim"]["boot_id"] == self.boot
-                    and live_group(journal["process"]["pid"])
+                    and verify_physical_process(
+                        journal["process"],
+                        expected_attempt_id=str(assignment["attempt_id"]),
+                    )
+                    == "alive_same_process"
                 ):
                     raise
                 self.active_process = None
+                self._stage_committed_checkpoint(
+                    directory / "output", directory, journal=journal
+                )
                 journal["outcome"] = "failed"
                 journal["error"] = f"训练准备失败：{type(exc).__name__}"
                 journal["failure"] = failure_receipt(
@@ -2404,6 +2701,7 @@ class Supervisor:
             self.save(journal)
             published = self.upload_and_finish(journal, directory)
         finally:
+            self._clear_lease_deadline()
             self.heartbeat_done.set()
             self.heartbeat_thread.join(timeout=20)
             if observation:

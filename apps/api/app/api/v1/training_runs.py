@@ -145,6 +145,40 @@ async def preview_executor_auth(x_training_executor_token: str = Header(default=
     )
 
 
+async def channel_executor_auth(x_training_executor_token: str = Header(default="")):
+    from app.services.training_node_registry import (
+        ScopedExecutorIdentity,
+        TrainingNodeRegistry,
+        is_scoped_executor_token,
+    )
+
+    if not settings.training_enabled:
+        raise HTTPException(status_code=403, detail="执行器通道认证失败")
+    if is_scoped_executor_token(x_training_executor_token):
+        registry = TrainingNodeRegistry()
+        for purpose in ("training", "preview"):
+            scoped = registry.verify_scoped_token(
+                x_training_executor_token, expected_purpose=purpose
+            )
+            if scoped is not None:
+                return scoped
+        raise HTTPException(
+            status_code=403, detail="训练或预览槽位受限凭据无效或已撤权"
+        )
+    expected = settings.training_executor_token
+    if len(expected) < 32 or not secrets.compare_digest(
+        expected, x_training_executor_token
+    ):
+        raise HTTPException(status_code=403, detail="执行器通道认证失败")
+    return ScopedExecutorIdentity(
+        node_id=None,
+        slot_id=None,
+        purpose="training",
+        resource_id=None,
+        scoped=False,
+    )
+
+
 async def _assert_attempt_slot_ownership(
     db: AsyncSession, attempt_id: uuid.UUID, identity: Any
 ) -> None:
@@ -208,9 +242,7 @@ class ExecutorTrialFinish(ExecutorFence):
     logs: list[str] = Field(default_factory=list, max_length=500)
 
 
-executor_router = APIRouter(
-    prefix="/internal/training", dependencies=[Depends(executor_auth)]
-)
+executor_router = APIRouter(prefix="/internal/training")
 
 
 @router.get("/catalog")
@@ -731,6 +763,94 @@ async def uploads(
 
 
 @executor_router.post(
+    "/attempts/{attempt_id}/checkpoints", response_model=ExecutorUploadResponse
+)
+async def checkpoints(
+    attempt_id: uuid.UUID,
+    body: ExecutorUpload,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(executor_auth),
+) -> dict:
+    await _assert_attempt_slot_ownership(db, attempt_id, identity)
+    result = await service.authorize_checkpoint_upload(db, attempt_id, body)
+    await db.commit()
+    return result
+
+
+@executor_router.get("/channel/inputs/{grant_token}", response_class=Response)
+async def channel_read_input(
+    grant_token: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(channel_executor_auth),
+) -> Response:
+    from app.services import training_remote_channel as remote_channel
+
+    try:
+        (
+            status_code,
+            headers,
+            payload,
+        ) = await remote_channel.read_granted_training_input(
+            db,
+            grant_token=grant_token,
+            range_header=request.headers.get("range"),
+            identity=identity,
+        )
+    except remote_channel.TrainingChannelError as exc:
+        raise exc.to_http_exception() from None
+    return Response(
+        content=payload,
+        status_code=status_code,
+        media_type="application/octet-stream",
+        headers=headers,
+    )
+
+
+@executor_router.head("/channel/uploads/{grant_token}", response_class=Response)
+async def channel_query_upload_offset(
+    grant_token: str,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(channel_executor_auth),
+) -> Response:
+    from app.services import training_remote_channel as remote_channel
+
+    try:
+        headers = await remote_channel.query_granted_upload_offset(
+            db,
+            grant_token=grant_token,
+            identity=identity,
+        )
+    except remote_channel.TrainingChannelError as exc:
+        raise exc.to_http_exception() from None
+    return Response(status_code=200, headers=headers)
+
+
+@executor_router.put("/channel/uploads/{grant_token}", response_class=Response)
+async def channel_upload_chunk(
+    grant_token: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(channel_executor_auth),
+) -> Response:
+    from app.services import training_remote_channel as remote_channel
+
+    payload = await request.body()
+    try:
+        status_code, headers = await remote_channel.receive_granted_upload_chunk(
+            db,
+            grant_token=grant_token,
+            payload=payload,
+            content_range=request.headers.get("content-range"),
+            identity=identity,
+        )
+    except remote_channel.TrainingChannelError as exc:
+        raise exc.to_http_exception() from None
+    await db.commit()
+    return Response(status_code=status_code, headers=headers)
+
+
+@executor_router.post(
     "/attempts/{attempt_id}/finish", response_model=TrainingAttemptOut
 )
 async def finish(
@@ -1088,3 +1208,141 @@ async def force_release_training_lease(
     )
     await db.commit()
     return result
+
+
+class TrainingNodeDataChannelStorageHostIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_storage_host: StrictStr | None = Field(default=None, max_length=255)
+
+
+class TrainingNodeDataChannelAuthorizeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    remote_bind_port: StrictInt = Field(ge=1024, le=65535)
+    ttl_seconds: StrictInt = Field(default=3600, ge=60, le=86400)
+    ssh_host: StrictStr | None = Field(default=None, max_length=255)
+    ssh_port: StrictInt | None = Field(default=None, ge=1, le=65535)
+    ssh_username: StrictStr | None = Field(default=None, max_length=64)
+    expected_host_key_fingerprint: StrictStr | None = Field(
+        default=None, max_length=128
+    )
+    forwarder_pid: StrictInt | None = Field(default=None, ge=1)
+
+
+class TrainingNodeDataChannelForwarderStateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel_epoch: StrictInt = Field(ge=1)
+    state: Literal["connected", "disconnected"]
+    forwarder_pid: StrictInt | None = Field(default=None, ge=1)
+    reason: StrictStr | None = Field(default=None, max_length=255)
+
+
+class TrainingNodeDataChannelDisconnectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: StrictStr = Field(default="operator_disconnected", max_length=255)
+
+
+@admin_router.get("/nodes/{node_id}/data-channel")
+async def get_training_node_data_channel(node_id: str) -> dict[str, Any]:
+    from app.services import training_remote_channel as remote_channel
+
+    store = remote_channel.get_training_channel_store()
+    try:
+        doc = store.get_channel(node_id)
+        resolution = remote_channel.resolve_resource_transport(f"{node_id}/cpu-0")
+    except remote_channel.TrainingChannelError as exc:
+        raise exc.to_http_exception() from None
+    return {
+        "node_id": resolution.node_id,
+        "mode": resolution.mode,
+        "target_storage_host": resolution.target_storage_host,
+        "remote_bind_port": resolution.remote_bind_port,
+        "channel_epoch": resolution.channel_epoch,
+        "detail": resolution.detail,
+        "guidance": resolution.guidance,
+        "channel": doc,
+    }
+
+
+@admin_router.put("/nodes/{node_id}/data-channel/storage-host")
+async def set_training_node_storage_host(
+    node_id: str,
+    body: TrainingNodeDataChannelStorageHostIn,
+) -> dict[str, Any]:
+    from app.services import training_remote_channel as remote_channel
+
+    store = remote_channel.get_training_channel_store()
+    try:
+        doc = store.configure_direct_storage_host(
+            node_id, target_storage_host=body.target_storage_host
+        )
+    except remote_channel.TrainingChannelError as exc:
+        raise exc.to_http_exception() from None
+    return doc
+
+
+@admin_router.post("/nodes/{node_id}/data-channel/authorize")
+async def authorize_training_node_data_channel(
+    node_id: str,
+    body: TrainingNodeDataChannelAuthorizeIn,
+) -> dict[str, Any]:
+    from app.services import training_remote_channel as remote_channel
+
+    store = remote_channel.get_training_channel_store()
+    try:
+        doc = store.authorize_channel(
+            node_id,
+            remote_bind_port=body.remote_bind_port,
+            ttl_seconds=body.ttl_seconds,
+            ssh_host=body.ssh_host,
+            ssh_port=body.ssh_port,
+            ssh_username=body.ssh_username,
+            expected_host_key_fingerprint=body.expected_host_key_fingerprint,
+            forwarder_pid=body.forwarder_pid,
+        )
+    except remote_channel.TrainingChannelError as exc:
+        raise exc.to_http_exception() from None
+    return doc
+
+
+@admin_router.post("/nodes/{node_id}/data-channel/forwarder-state")
+async def update_training_node_data_channel_forwarder_state(
+    node_id: str,
+    body: TrainingNodeDataChannelForwarderStateIn,
+) -> dict[str, Any]:
+    from app.services import training_remote_channel as remote_channel
+
+    store = remote_channel.get_training_channel_store()
+    try:
+        doc = store.update_forwarder_state(
+            node_id,
+            channel_epoch=body.channel_epoch,
+            state=body.state,
+            forwarder_pid=body.forwarder_pid,
+            reason=body.reason,
+        )
+    except remote_channel.TrainingChannelError as exc:
+        raise exc.to_http_exception() from None
+    if doc is None:
+        raise HTTPException(status_code=404, detail="训练节点数据通道不存在")
+    return doc
+
+
+@admin_router.post("/nodes/{node_id}/data-channel/disconnect")
+async def disconnect_training_node_data_channel(
+    node_id: str,
+    body: TrainingNodeDataChannelDisconnectIn | None = None,
+) -> dict[str, Any]:
+    from app.services import training_remote_channel as remote_channel
+
+    store = remote_channel.get_training_channel_store()
+    try:
+        return store.disconnect_channel(
+            node_id,
+            reason=body.reason if body is not None else "operator_disconnected",
+        )
+    except remote_channel.TrainingChannelError as exc:
+        raise exc.to_http_exception() from None

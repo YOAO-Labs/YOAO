@@ -367,3 +367,60 @@ async def test_p5a_stale_generation_heartbeats_late_receipts_and_revoked_slot_fe
         assert revoked_write.status_code == 403, (
             f"revoked token must be blocked on {path_suffix}"
         )
+
+
+@pytest.mark.asyncio
+async def test_d0d_stale_attempt_cannot_authorize_or_publish_checkpoint_after_lease_bump(
+    db_session,
+    httpx_client,
+    super_admin,
+    training_config,  # noqa: F811
+):
+    admin, admin_token = super_admin
+    project, dataset = await ready_dataset(db_session, admin)
+    run_payload, _ = await create_run(httpx_client, admin_token, project, dataset)
+    _ = run_payload
+    claim_body = executor_claim()
+    assigned = await service.claim(
+        db_session, claim_body, training_authority=bind_training_authority(db_session)
+    )
+    assert assigned is not None
+    attempt_id = assigned["attempt_id"]
+    lease = await db_session.get(TrainingResourceLease, f"test/{GPU}")
+    assert lease is not None
+    await db_session.commit()
+
+    rel = await httpx_client.post(
+        "/api/v1/admin/training/leases/force-release",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "resource_id": f"test/{GPU}",
+            "expected_attempt_id": attempt_id,
+            "expected_fence_epoch": lease.fence_epoch,
+            "reason": "remote lease expired while disconnected",
+        },
+    )
+    assert rel.status_code == 200, rel.text
+
+    from tests.test_training_runs import TOKEN
+
+    late_cp = await httpx_client.post(
+        f"/api/v1/internal/training/attempts/{attempt_id}/checkpoints",
+        headers={"X-Training-Executor-Token": TOKEN},
+        json={
+            "executor_id": claim_body.executor_id,
+            "boot_id": str(claim_body.boot_id),
+            "lease_token": assigned["lease_token"],
+            "artifacts": [
+                {
+                    "name": "checkpoint-0001.pt",
+                    "role": "checkpoint",
+                    "sha256": "a" * 64,
+                    "size_bytes": 64,
+                    "epoch": 1,
+                }
+            ],
+        },
+    )
+    assert late_cp.status_code == 409
+    assert late_cp.json()["detail"]["code"] == "stale_attempt"
