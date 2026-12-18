@@ -104,6 +104,10 @@ x-private-env: &private-env
   ASSETS_IMAGES_NATIVE_STORAGE_TOKEN_FILE: ""
   CONNECTOR_ENCRYPTION_KEY: ""
   CONNECTOR_ENCRYPTION_KEY_FILE: ""
+  FORMAT_ADAPTER_ENCRYPTION_KEY: ""
+  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ""
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ""
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ""
   ASSETS_SOURCE_URL: ""
   ASSETS_SOURCE_DATABASE_URL: ""
   ASSETS_SOURCE_DATABASE_URL_FILE: ""
@@ -260,6 +264,30 @@ x-jobs-publication-secret: &jobs-publication-secret
   bind:
     create_host_path: false
 
+x-format-adapter-key-env: &format-adapter-key-env
+  FORMAT_ADAPTER_ENCRYPTION_KEY: ${FORMAT_ADAPTER_ENCRYPTION_KEY:-}
+  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:+/run/secrets/format_adapter_encryption_key}
+
+x-format-adapter-key-secret: &format-adapter-key-secret
+  type: bind
+  source: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/format_adapter_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-notification-channel-key-env: &notification-channel-key-env
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY:-}
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:+/run/secrets/notification_channel_encryption_key}
+
+x-notification-channel-key-secret: &notification-channel-key-secret
+  type: bind
+  source: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/notification_channel_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
 x-export-execution-secret: &export-execution-secret
   type: bind
   source: ${EXPORT_EXECUTION_DATABASE_URL_FILE:-/dev/null}
@@ -311,6 +339,8 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
+          *notification-channel-key-env,
           *runtime-env,
         ]
       ASSETS_SOURCE_CONNECTIONS_TOKEN_FILE: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:+/run/secrets/assets_source_connections_token}
@@ -327,6 +357,8 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *format-adapter-key-secret
+      - *notification-channel-key-secret
       - type: bind
         source: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:-/dev/null}
         target: /run/secrets/assets_source_connections_token
@@ -445,6 +477,8 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
+          *notification-channel-key-env,
           *runtime-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
@@ -460,6 +494,8 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *format-adapter-key-secret
+      - *notification-channel-key-secret
       - type: bind
         source: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:-/dev/null}
         target: /run/secrets/notification_publish_database_url
@@ -554,6 +590,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
           *runtime-env,
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url
@@ -564,6 +601,7 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *format-adapter-key-secret
 
   celery-worker-image-pyramid:
     <<: *worker

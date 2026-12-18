@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from app.modules.labeling.format_adapter_contract import (
     FormatAdapterExportRenderRequest,
@@ -62,15 +62,28 @@ class FormatAdapterHttpError(RuntimeError):
         self.status_code = status_code
 
 
-def _fernet(key: str | bytes) -> Fernet:
+def _fernet(key: str | bytes) -> MultiFernet:
     if not key:
         raise FormatAdapterKeyNotConfigured("FORMAT_ADAPTER_ENCRYPTION_KEY is required")
     try:
-        return Fernet(key.encode("ascii") if isinstance(key, str) else key)
+        raw_text = key.decode("ascii") if isinstance(key, bytes) else key
+        parts = [item.strip() for item in raw_text.split(",") if item.strip()]
+        if not parts:
+            raise FormatAdapterKeyNotConfigured(
+                "FORMAT_ADAPTER_ENCRYPTION_KEY is required"
+            )
+        return MultiFernet([Fernet(part.encode("ascii")) for part in parts])
+    except FormatAdapterKeyNotConfigured:
+        raise
     except (ValueError, TypeError, UnicodeError) as exc:
         raise FormatAdapterKeyNotConfigured(
             "FORMAT_ADAPTER_ENCRYPTION_KEY is invalid"
         ) from exc
+
+
+def reencrypt_adapter_token(ciphertext: str, key: str | bytes) -> str:
+    plaintext = decrypt_adapter_token(ciphertext, key)
+    return encrypt_adapter_token(plaintext, key)
 
 
 def validate_adapter_token_plaintext(token: str) -> str:

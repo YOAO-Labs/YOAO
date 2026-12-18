@@ -8,6 +8,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.crypto import connector_encryption_key_configured
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
 from app.deps import get_db, require_roles
@@ -109,7 +110,7 @@ def _build_runtime_baseline() -> list[RuntimeBaselineItem]:
             key="connector_encryption_key_configured",
             env_var="CONNECTOR_ENCRYPTION_KEY",
             label="连接器凭据加密密钥",
-            value=bool(settings.connector_encryption_key),
+            value=connector_encryption_key_configured(),
             description="用于加密 S3/OSS/SFTP 存储连接器凭据，仅展示是否已配置。",
         ),
         RuntimeBaselineItem(

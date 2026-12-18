@@ -52,6 +52,28 @@ _ASSETS_SOURCE_TOKEN_ATTRIBUTES = {
 }
 
 
+def resolve_optional_secret(value: str, file_path: str, name: str) -> str:
+    direct_value = value.strip() if value else ""
+    path_value = file_path.strip() if file_path else ""
+    if direct_value and path_value:
+        raise ValueError(f"Set only one of {name} and {name}_FILE")
+    if direct_value:
+        return direct_value
+    if not path_value:
+        return ""
+    try:
+        with Path(path_value).open("rb") as stream:
+            raw = stream.read(8193)
+        if len(raw) > 8192:
+            raise ValueError(f"{name}_FILE exceeds maximum size")
+        resolved = raw.decode("utf-8").strip()
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"Cannot read {name}_FILE") from exc
+    if not resolved:
+        raise ValueError(f"{name}_FILE must not be empty")
+    return resolved
+
+
 def assets_source_scoped_token(access: str) -> str:
     tokens = {}
     for scope, name in _ASSETS_SOURCE_TOKEN_ATTRIBUTES.items():
@@ -190,7 +212,8 @@ class Settings(BaseSettings):
     secret_key: str = "dev-secret-change-in-production"
     access_token_expire_minutes: int = 60 * 24
 
-    connector_encryption_key: str = ""
+    connector_encryption_key: str = Field(default="", repr=False)
+    connector_encryption_key_file: str = ""
     connector_host_allowlist: Annotated[list[str], NoDecode] = []
     connector_deployment_sftp_host: str = ""
     storage_maintenance_protocol_enabled: bool = False

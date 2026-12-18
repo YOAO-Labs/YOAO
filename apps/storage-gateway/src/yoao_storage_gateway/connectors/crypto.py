@@ -8,7 +8,7 @@ import hmac
 import json
 from uuid import UUID
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 
 class ConnectorCryptoNotConfigured(RuntimeError):
@@ -19,11 +19,25 @@ class ConnectorCryptoError(RuntimeError):
     """The connector secret is malformed or does not match the configured key."""
 
 
-def _fernet(key: str | bytes) -> Fernet:
+def _split_fernet_keys(key: str | bytes) -> list[str]:
     if not key:
         raise ConnectorCryptoNotConfigured("CONNECTOR_ENCRYPTION_KEY is required")
     try:
-        return Fernet(key.encode("ascii") if isinstance(key, str) else key)
+        raw_text = key.decode("ascii") if isinstance(key, bytes) else key
+    except (ValueError, TypeError, UnicodeError) as exc:
+        raise ConnectorCryptoNotConfigured(
+            "CONNECTOR_ENCRYPTION_KEY is invalid"
+        ) from exc
+    parts = [item.strip() for item in raw_text.split(",") if item.strip()]
+    if not parts:
+        raise ConnectorCryptoNotConfigured("CONNECTOR_ENCRYPTION_KEY is required")
+    return parts
+
+
+def _fernet(key: str | bytes) -> MultiFernet:
+    parts = _split_fernet_keys(key)
+    try:
+        return MultiFernet([Fernet(part.encode("ascii")) for part in parts])
     except (ValueError, TypeError, UnicodeError) as exc:
         raise ConnectorCryptoNotConfigured(
             "CONNECTOR_ENCRYPTION_KEY is invalid"
@@ -51,7 +65,8 @@ def _encode_secret(secret: dict) -> bytes:
 def credential_fingerprint(secret: dict, key: str | bytes, operation_id: UUID) -> str:
     """Bind replay intent without retaining credentials or a password verifier."""
     _fernet(key)
-    key_bytes = base64.urlsafe_b64decode(key)
+    primary_key = _split_fernet_keys(key)[0]
+    key_bytes = base64.urlsafe_b64decode(primary_key)
     payload = (
         b"aap-assets-connections-request/v1\0"
         + str(operation_id).encode("ascii")
@@ -82,6 +97,10 @@ def decrypt_secret(token: bytes | str, key: str | bytes) -> dict:
     if not isinstance(value, dict):
         raise ConnectorCryptoError("connector secret payload must be an object")
     return value
+
+
+def reencrypt_secret(token: bytes | str, key: str | bytes) -> bytes:
+    return encrypt_secret(decrypt_secret(token, key), key)
 
 
 def _reject_json_constant(value: str) -> None:

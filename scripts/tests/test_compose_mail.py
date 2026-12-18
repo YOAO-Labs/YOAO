@@ -906,6 +906,44 @@ class ComposeMailTests(unittest.TestCase):
                         )
                 self.assertNotIn("fixture-only", json.dumps(services))
 
+    def test_domain_encryption_keys_are_scoped_to_their_consumers(self):
+        fmt_file = self.root / "format_adapter_encryption_key"
+        fmt_file.write_text("fmt-secret-fixture\n", encoding="utf-8")
+        notif_file = self.root / "notification_channel_encryption_key"
+        notif_file.write_text("notif-secret-fixture\n", encoding="utf-8")
+        values = {
+            **PRODUCTION,
+            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE": str(fmt_file),
+            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE": str(notif_file),
+        }
+        expected = {
+            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE": (
+                "/run/secrets/format_adapter_encryption_key",
+                fmt_file,
+                {"api", "celery-worker", "celery-worker-export"},
+            ),
+            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE": (
+                "/run/secrets/notification_channel_encryption_key",
+                notif_file,
+                {"api", "celery-worker"},
+            ),
+        }
+        for lan in (False, True):
+            with self.subTest(lan=lan):
+                services = self.config(production=values, lan=lan)
+                for name, service in services.items():
+                    env = service.get("environment", {})
+                    for key, (target, src, owners) in expected.items():
+                        if name in owners:
+                            self.assertEqual(env.get(key), target, (name, key))
+                            self.assert_read_only_bind(service, target, src)
+                        else:
+                            self.assertFalse(env.get(key), (name, key))
+                            self.assertNotIn(
+                                target,
+                                [v.get("target") for v in service.get("volumes", [])],
+                            )
+
 
 if __name__ == "__main__":
     unittest.main()

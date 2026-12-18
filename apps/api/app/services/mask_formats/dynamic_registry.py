@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, cast
 import uuid
 
@@ -23,7 +22,7 @@ from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStorePostgresData,
 )
 
-from app.config import settings
+from app.config import resolve_optional_secret, settings
 from app.schemas.mask_format import (
     FormatExportCapability,
     FormatImportCapability,
@@ -41,15 +40,11 @@ from app.services.mask_formats.remote_adapter import RemoteFormatAdapter
 
 
 def format_adapter_encryption_key() -> str:
-    if settings.format_adapter_encryption_key:
-        return settings.format_adapter_encryption_key.strip()
-    if settings.format_adapter_encryption_key_file:
-        return (
-            Path(settings.format_adapter_encryption_key_file)
-            .read_text(encoding="utf-8")
-            .strip()
-        )
-    return ""
+    return resolve_optional_secret(
+        settings.format_adapter_encryption_key,
+        settings.format_adapter_encryption_key_file,
+        "FORMAT_ADAPTER_ENCRYPTION_KEY",
+    )
 
 
 def build_format_adapter_http_client(

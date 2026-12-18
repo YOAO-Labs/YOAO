@@ -1,0 +1,439 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+OPS_DIR = ROOT / "scripts" / "ops"
+API_DIR = ROOT / "apps" / "api"
+STORAGE_SRC = ROOT / "apps" / "storage-gateway" / "src"
+INFERENCE_SRC = ROOT / "apps" / "inference" / "src"
+SDK_SRC = ROOT / "packages" / "python-sdk" / "src"
+
+for candidate in (OPS_DIR, API_DIR, STORAGE_SRC, INFERENCE_SRC, SDK_SRC):
+    if str(candidate) not in sys.path:
+        sys.path.insert(0, str(candidate))
+
+from yoao_credentials import (  # noqa: E402
+    CredentialInitError,
+    backup_credentials,
+    check_credentials,
+    grants_plan,
+    initialize_credentials,
+    parse_env_file,
+    restore_credentials,
+    rotate_credential,
+)
+
+
+class YoaoCredentialsInitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.env_file = self.root / ".env"
+        self.secrets_dir = self.root / "secrets"
+
+    def test_fresh_init_idempotent_zero_manual_keys_and_strict_permissions(
+        self,
+    ) -> None:
+        first = initialize_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            mode="compose",
+            security_profile="strict",
+            capabilities=(
+                "core",
+                "format",
+                "notifications",
+                "connectors",
+                "storage_source",
+                "gpu",
+            ),
+        )
+        self.assertTrue(first["ok"], first["errors"])
+        self.assertEqual(first["manual_internal_keys_required"], 0)
+        self.assertEqual(first["unexpected_rotations"], 0)
+        self.assertIn("format_adapter_key", first["created"])
+        self.assertIn("notification_channel_key", first["created"])
+        self.assertIn("connector_encryption_key", first["created"])
+        self.assertIn("gpu_lifecycle_signing_keys", first["created"])
+
+        self.assertEqual(stat.S_IMODE(self.secrets_dir.stat().st_mode), 0o700)
+        env_map = parse_env_file(self.env_file)
+        self.assertEqual(env_map["PLUGIN_SECURITY_PROFILE"], "strict")
+        self.assertEqual(
+            env_map["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"],
+            env_map["CONNECTOR_ENCRYPTION_KEY_FILE"],
+        )
+        self.assertEqual(
+            env_map["ASSETS_SOURCE_CLIENT_READ_TOKEN_FILE"],
+            env_map["ASSETS_SOURCE_SAVED_IO_READ_TOKEN_FILE"],
+        )
+        self.assertEqual(
+            env_map["NOTIFICATION_PUBLICATION_TOKEN_FILE"],
+            env_map["NOTIFICATION_PUBLISH_API_TOKEN_FILE"],
+        )
+
+        secret_values: dict[str, str] = {}
+        for var in (
+            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
+            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
+            "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE",
+            "NOTIFICATION_PUBLICATION_TOKEN_FILE",
+            "ASSETS_SOURCE_CLIENT_READ_TOKEN_FILE",
+            "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
+        ):
+            secret_path = Path(env_map[var])
+            self.assertEqual(stat.S_IMODE(secret_path.stat().st_mode), 0o600)
+            content = secret_path.read_text(encoding="utf-8").strip()
+            self.assertNotEqual(content, env_map["SECRET_KEY"])
+            secret_values[var] = content
+
+        pub_path = self.secrets_dir / "gpu_lifecycle_verify_public_keys.json"
+        self.assertTrue(pub_path.is_file())
+        pub_keys = json.loads(pub_path.read_text(encoding="utf-8"))
+        self.assertIn(env_map["GPU_LIFECYCLE_ACTIVE_SIGNING_KID"], pub_keys)
+
+        second = initialize_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            mode="compose",
+            security_profile="lan",
+            capabilities=(
+                "core",
+                "format",
+                "notifications",
+                "connectors",
+                "storage_source",
+                "gpu",
+            ),
+        )
+        self.assertTrue(second["ok"])
+        self.assertEqual(second["created"], [])
+        self.assertEqual(second["unexpected_rotations"], 0)
+        env_after = parse_env_file(self.env_file)
+        self.assertEqual(env_after["PLUGIN_SECURITY_PROFILE"], "strict")
+        for var, expected in secret_values.items():
+            self.assertEqual(
+                Path(env_after[var]).read_text(encoding="utf-8").strip(), expected
+            )
+
+    def test_mutual_exclusion_and_existing_value_precedence(self) -> None:
+        from cryptography.fernet import Fernet
+
+        existing_key = Fernet.generate_key().decode("ascii")
+        self.env_file.write_text(
+            f"FORMAT_ADAPTER_ENCRYPTION_KEY={existing_key}\n",
+            encoding="utf-8",
+        )
+        res = initialize_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            capabilities=("core", "format"),
+        )
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertIn("format_adapter_key", res["preserved"])
+        env_map = parse_env_file(self.env_file)
+        self.assertEqual(env_map["FORMAT_ADAPTER_ENCRYPTION_KEY"], existing_key)
+        self.assertFalse(env_map.get("FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"))
+
+        conflict_file = self.secrets_dir / "conflict_key"
+        conflict_file.write_text(existing_key + "\n", encoding="utf-8")
+        conflict_file.chmod(0o600)
+        self.env_file.write_text(
+            f"FORMAT_ADAPTER_ENCRYPTION_KEY={existing_key}\n"
+            f"FORMAT_ADAPTER_ENCRYPTION_KEY_FILE={conflict_file}\n",
+            encoding="utf-8",
+        )
+        check = check_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            capabilities=("core", "format"),
+        )
+        self.assertFalse(check["ok"])
+        self.assertTrue(any("Mutual exclusion" in err for err in check["errors"]))
+        with self.assertRaises(CredentialInitError):
+            initialize_credentials(
+                env_file=self.env_file,
+                secrets_dir=self.secrets_dir,
+                capabilities=("core", "format"),
+            )
+
+    def test_existing_data_missing_key_and_overly_permissive_mode_fail_closed(
+        self,
+    ) -> None:
+        self.env_file.write_text(
+            "DATABASE_URL=postgresql+asyncpg://u:p@localhost/db\n", encoding="utf-8"
+        )
+        with self.assertRaises(CredentialInitError) as ctx:
+            initialize_credentials(
+                env_file=self.env_file,
+                secrets_dir=self.secrets_dir,
+                capabilities=("core", "format"),
+                existing_data=True,
+            )
+        self.assertIn("Restore", str(ctx.exception))
+
+        initialize_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            capabilities=("core", "format"),
+        )
+        os.chmod(self.secrets_dir, 0o755)
+        check_dir = check_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            capabilities=("core", "format"),
+        )
+        self.assertFalse(check_dir["ok"])
+        self.assertTrue(any("chmod 700" in err for err in check_dir["errors"]))
+
+        os.chmod(self.secrets_dir, 0o700)
+        key_file = Path(
+            parse_env_file(self.env_file)["FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"]
+        )
+        os.chmod(key_file, 0o644)
+        check_file = check_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            capabilities=("core", "format"),
+        )
+        self.assertFalse(check_file["ok"])
+        self.assertTrue(any("chmod 600" in err for err in check_file["errors"]))
+
+    def test_backup_restore_and_two_phase_rotation_with_real_consumers(self) -> None:
+        from app.modules.labeling.format_adapter_security import (
+            decrypt_adapter_token,
+            encrypt_adapter_token,
+            reencrypt_adapter_token,
+        )
+        from app.modules.notifications.channel_crypto import (
+            decrypt_channel_token,
+            encrypt_channel_token,
+            reencrypt_channel_token,
+        )
+        from yoao_inference.gpu.signing import GPUAdmissionTokenSigner
+        from yoao_storage_gateway.connectors.crypto import (
+            decrypt_secret,
+            encrypt_secret,
+            reencrypt_secret,
+        )
+        from yoao_storage_gateway_runtime.config import load_config
+
+        initialize_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            capabilities=("core", "format", "notifications", "connectors", "gpu"),
+        )
+        env_map = parse_env_file(self.env_file)
+        fmt_path = Path(env_map["FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"])
+        notif_path = Path(env_map["NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE"])
+        conn_path = Path(env_map["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"])
+        gpu_path = Path(env_map["GPU_LIFECYCLE_SIGNING_KEYS_FILE"])
+
+        old_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
+        old_notif_key = notif_path.read_text(encoding="utf-8").strip()
+        old_conn_key = conn_path.read_text(encoding="utf-8").strip()
+
+        fmt_ct = encrypt_adapter_token("fmt-bearer-secret-1234567890", old_fmt_key)
+        notif_ct = encrypt_channel_token(
+            "notif-bearer-secret-1234567890", old_notif_key
+        )
+        conn_ct = encrypt_secret({"access_key": "ak", "secret_key": "sk"}, old_conn_key)
+
+        backup_dir = self.root / "backup-1"
+        backup_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            backup_dir=backup_dir,
+        )
+
+        stage_fmt = rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="format_adapter_key",
+            phase="stage",
+        )
+        self.assertEqual(stage_fmt["active_key_count"], 2)
+        staged_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
+        self.assertEqual(
+            decrypt_adapter_token(fmt_ct, staged_fmt_key),
+            "fmt-bearer-secret-1234567890",
+        )
+        fmt_ct_new = reencrypt_adapter_token(fmt_ct, staged_fmt_key)
+        rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="format_adapter_key",
+            phase="finalize",
+        )
+        final_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
+        self.assertEqual(
+            decrypt_adapter_token(fmt_ct_new, final_fmt_key),
+            "fmt-bearer-secret-1234567890",
+        )
+        with self.assertRaises(Exception):
+            decrypt_adapter_token(fmt_ct, final_fmt_key)
+
+        rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="notification_channel_key",
+            phase="stage",
+        )
+        staged_notif_key = notif_path.read_text(encoding="utf-8").strip()
+        self.assertEqual(
+            decrypt_channel_token(notif_ct, staged_notif_key),
+            "notif-bearer-secret-1234567890",
+        )
+        notif_ct_new = reencrypt_channel_token(notif_ct, staged_notif_key)
+        rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="notification_channel_key",
+            phase="finalize",
+        )
+        self.assertEqual(
+            decrypt_channel_token(
+                notif_ct_new, notif_path.read_text(encoding="utf-8").strip()
+            ),
+            "notif-bearer-secret-1234567890",
+        )
+
+        rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="connector_encryption_key",
+            phase="stage",
+        )
+        staged_conn_key = conn_path.read_text(encoding="utf-8").strip()
+        sg_cfg = load_config(
+            {
+                "ASSETS_SOURCE_DATABASE_URL": "postgresql://u:p@localhost/db",
+                "ASSETS_SOURCE_TOKEN": "a" * 32,
+                "ASSETS_SOURCE_IMPORT_VERIFY_TOKEN": "b" * 32,
+                "ASSETS_SOURCE_S3_ENDPOINT": "http://localhost:9000",
+                "ASSETS_SOURCE_S3_PUBLIC_ENDPOINT": "http://localhost:9000",
+                "ASSETS_SOURCE_S3_ACCESS_KEY": "ak",
+                "ASSETS_SOURCE_S3_SECRET_KEY": "sk",
+                "ASSETS_SOURCE_DATASETS_BUCKET": "datasets",
+                "ASSETS_SOURCE_IMPORT_BUCKET": "import",
+                "ASSETS_SOURCE_MEDIA_CACHE_BUCKET": "media-cache",
+                "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE": str(conn_path),
+            }
+        )
+        self.assertEqual(sg_cfg.connector_encryption_key, staged_conn_key)
+        self.assertEqual(
+            decrypt_secret(conn_ct, sg_cfg.connector_encryption_key),
+            {"access_key": "ak", "secret_key": "sk"},
+        )
+        conn_ct_new = reencrypt_secret(conn_ct, sg_cfg.connector_encryption_key)
+        rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="connector_encryption_key",
+            phase="finalize",
+        )
+        self.assertEqual(
+            decrypt_secret(conn_ct_new, conn_path.read_text(encoding="utf-8").strip()),
+            {"access_key": "ak", "secret_key": "sk"},
+        )
+
+        stage_gpu = rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="gpu_lifecycle_signing_keys",
+            phase="stage",
+        )
+        act_gpu = rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="gpu_lifecycle_signing_keys",
+            phase="activate",
+        )
+        self.assertEqual(act_gpu["active_kid"], stage_gpu["staged_kid"])
+        signer = GPUAdmissionTokenSigner.from_file(
+            str(gpu_path), str(act_gpu["active_kid"])
+        )
+        self.assertEqual(signer.active_kid, stage_gpu["staged_kid"])
+        rotate_credential(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            spec_id="gpu_lifecycle_signing_keys",
+            phase="finalize",
+        )
+        self.assertEqual(len(json.loads(gpu_path.read_text(encoding="utf-8"))), 1)
+
+        restore_credentials(
+            env_file=self.env_file,
+            secrets_dir=self.secrets_dir,
+            backup_dir=backup_dir,
+        )
+        self.assertEqual(fmt_path.read_text(encoding="utf-8").strip(), old_fmt_key)
+        self.assertEqual(
+            decrypt_adapter_token(fmt_ct, old_fmt_key), "fmt-bearer-secret-1234567890"
+        )
+
+    def test_grants_plan_and_cli_entrypoint(self) -> None:
+        plan = grants_plan(capabilities=("core", "jobs", "gpu"))
+        self.assertIn("infra/docker/jobs-grants.sql", plan["grant_sql_files"])
+        self.assertIn("infra/docker/inference-grants.sql", plan["grant_sql_files"])
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(OPS_DIR / "yoao-init.py"),
+                "init",
+                "--env-file",
+                str(self.env_file),
+                "--secrets-dir",
+                str(self.secrets_dir),
+                "--mode",
+                "bare-metal",
+                "--capabilities",
+                "core,format,notifications",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["mode"], "bare-metal")
+        self.assertEqual(payload["manual_internal_keys_required"], 0)
+
+        check_proc = subprocess.run(
+            [
+                sys.executable,
+                str(OPS_DIR / "yoao-init.py"),
+                "check",
+                "--env-file",
+                str(self.env_file),
+                "--secrets-dir",
+                str(self.secrets_dir),
+                "--mode",
+                "bare-metal",
+                "--capabilities",
+                "core,format,notifications",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(check_proc.returncode, 0, check_proc.stderr)
+        check_payload = json.loads(check_proc.stdout)
+        self.assertTrue(check_payload["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

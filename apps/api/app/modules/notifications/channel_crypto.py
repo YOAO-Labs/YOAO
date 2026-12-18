@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 
 class NotificationChannelKeyNotConfigured(RuntimeError):
@@ -17,17 +17,35 @@ class NotificationChannelCryptoError(RuntimeError):
     """Notification channel token ciphertext is malformed or cannot be decrypted."""
 
 
-def _fernet(key: str | bytes) -> Fernet:
+def _fernet(key: str | bytes) -> MultiFernet:
     if not key:
         raise NotificationChannelKeyNotConfigured(
             "NOTIFICATION_CHANNEL_ENCRYPTION_KEY is required"
         )
     try:
-        return Fernet(key.encode("ascii") if isinstance(key, str) else key)
+        raw_text = key.decode("ascii") if isinstance(key, bytes) else key
+        parts = [item.strip() for item in raw_text.split(",") if item.strip()]
+        if not parts:
+            raise NotificationChannelKeyNotConfigured(
+                "NOTIFICATION_CHANNEL_ENCRYPTION_KEY is required"
+            )
+        return MultiFernet([Fernet(part.encode("ascii")) for part in parts])
+    except NotificationChannelKeyNotConfigured:
+        raise
     except (ValueError, TypeError, UnicodeError) as exc:
         raise NotificationChannelKeyNotConfigured(
             "NOTIFICATION_CHANNEL_ENCRYPTION_KEY is invalid"
         ) from exc
+
+
+def reencrypt_channel_token(ciphertext: str, key: str | bytes) -> str:
+    plaintext = decrypt_channel_token(ciphertext, key)
+    return encrypt_channel_token(plaintext, key)
+
+
+def reencrypt_personal_secrets(ciphertext: str, key: str | bytes) -> str:
+    secrets = decrypt_personal_secrets(ciphertext, key)
+    return encrypt_personal_secrets(secrets, key)
 
 
 def validate_channel_token_plaintext(token: str) -> str:
