@@ -22,11 +22,13 @@ class PluginCredentialRow:
     auth_method: str
     auth_token: str | None
     extra_params: dict[str, Any] | None
+    auth_revision: int = 0
 
 
 @dataclass(frozen=True)
 class CredentialMigrationOutcome:
     migrated: int
+    verified_readback: int
     skipped_already_encrypted: int
     skipped_retired: int
     skipped_non_plugin: int
@@ -35,6 +37,14 @@ class CredentialMigrationOutcome:
     failed: int
     last_registry_id: UUID | None
     errors: tuple[str, ...]
+
+    @property
+    def safe_to_retire_old_key(self) -> bool:
+        return (
+            self.failed == 0
+            and self.cas_conflicts == 0
+            and self.verified_readback == self.migrated
+        )
 
 
 def is_plugin_registry_row(row: PluginCredentialRow) -> bool:
@@ -47,7 +57,8 @@ def migrate_plugin_credentials_batch(
     rows: Sequence[PluginCredentialRow],
     *,
     key: str,
-    update_cas: Callable[[UUID, str, str, str], bool],
+    update_cas: Callable[[UUID, int, str, str, str], bool],
+    readback_token: Callable[[UUID], str | None],
     rotate: bool = False,
 ) -> CredentialMigrationOutcome:
     if not key:
@@ -55,7 +66,9 @@ def migrate_plugin_credentials_batch(
             "INFERENCE_PLUGIN_ENCRYPTION_KEY is required"
         )
 
+    primary_key = key.split(",", 1)[0].strip()
     migrated = 0
+    verified_readback = 0
     skipped_already_encrypted = 0
     skipped_retired = 0
     skipped_non_plugin = 0
@@ -98,14 +111,41 @@ def migrate_plugin_credentials_batch(
             errors.append(f"{row.registry_id}: {type(exc).__name__}")
             continue
 
-        updated = update_cas(row.registry_id, row.auth_token, ciphertext, digest)
-        if updated:
-            migrated += 1
-        else:
+        updated = update_cas(
+            row.registry_id,
+            row.auth_revision,
+            row.auth_token,
+            ciphertext,
+            digest,
+        )
+        if not updated:
             cas_conflicts += 1
+            continue
+
+        migrated += 1
+        persisted = readback_token(row.registry_id)
+        try:
+            if (
+                persisted is None
+                or not is_encrypted_plugin_token(persisted)
+                or decrypt_plugin_token(persisted, primary_key) != plaintext
+            ):
+                failed += 1
+                errors.append(f"{row.registry_id}: readback_verification_failed")
+                continue
+        except (
+            InferencePluginKeyNotConfigured,
+            InferencePluginCredentialError,
+            ValueError,
+        ):
+            failed += 1
+            errors.append(f"{row.registry_id}: readback_decrypt_failed")
+            continue
+        verified_readback += 1
 
     return CredentialMigrationOutcome(
         migrated=migrated,
+        verified_readback=verified_readback,
         skipped_already_encrypted=skipped_already_encrypted,
         skipped_retired=skipped_retired,
         skipped_non_plugin=skipped_non_plugin,

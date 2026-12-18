@@ -89,7 +89,123 @@ def build_parser() -> argparse.ArgumentParser:
     grants_p.add_argument("--capabilities", default="all")
     grants_p.add_argument("--json", action="store_true", dest="as_json")
 
+    mig_p = sub.add_parser(
+        "migrate-inference-credentials",
+        help="Resumable revision-CAS backfill or rotation of inference plugin credentials",
+    )
+    mig_p.add_argument("--dsn", required=True)
+    mig_p.add_argument("--key-file", required=True)
+    mig_p.add_argument("--after-id", default=None)
+    mig_p.add_argument("--batch-size", type=int, default=100)
+    mig_p.add_argument("--rotate", action="store_true")
+    mig_p.add_argument("--json", action="store_true", dest="as_json")
+
     return parser
+
+
+def _run_inference_credential_migration(
+    *,
+    dsn: str,
+    key_file: str,
+    after_id: str | None,
+    batch_size: int,
+    rotate: bool,
+) -> dict[str, object]:
+    from uuid import UUID
+    from sqlalchemy import create_engine, text
+    from yoao_inference.plugin_credential_migration import (
+        PluginCredentialRow,
+        migrate_plugin_credentials_batch,
+    )
+
+    key = Path(key_file).read_text(encoding="utf-8").strip()
+    sync_dsn = dsn.replace("postgresql+asyncpg://", "postgresql://")
+    engine = create_engine(sync_dsn)
+    try:
+        with engine.begin() as conn:
+            cursor_clause = "AND id > CAST(:after_id AS uuid)" if after_id else ""
+            params: dict[str, object] = {"limit": max(1, min(batch_size, 1000))}
+            if after_id:
+                params["after_id"] = str(UUID(after_id))
+            raw_rows = conn.execute(
+                text(
+                    "SELECT id, auth_method, auth_token, extra_params, auth_revision "
+                    f"FROM public.ml_backend_registry WHERE extra_params ? 'plugin' {cursor_clause} "
+                    "ORDER BY id LIMIT :limit"
+                ),
+                params,
+            ).all()
+            rows = [
+                PluginCredentialRow(
+                    registry_id=r[0],
+                    auth_method=r[1],
+                    auth_token=r[2],
+                    extra_params=r[3],
+                    auth_revision=int(r[4] or 0),
+                )
+                for r in raw_rows
+            ]
+
+            def _update_cas(
+                reg_id: UUID,
+                expected_rev: int,
+                old_token: str,
+                new_ct: str,
+                digest: str,
+            ) -> bool:
+                res = conn.execute(
+                    text(
+                        "UPDATE public.ml_backend_registry "
+                        "SET auth_token = :new_ct, "
+                        "    auth_revision = auth_revision + 1, "
+                        "    extra_params = jsonb_set("
+                        "        jsonb_set(extra_params, '{plugin_auth_token_sha256}', to_jsonb(CAST(:digest AS text)), true), "
+                        "        '{plugin}', (extra_params->'plugin') - 'auth_token_sha256', true"
+                        "    ), "
+                        "    updated_at = clock_timestamp() "
+                        "WHERE id = :id AND auth_revision = :rev AND auth_token = :old_tok"
+                    ),
+                    {
+                        "id": reg_id,
+                        "rev": expected_rev,
+                        "old_tok": old_token,
+                        "new_ct": new_ct,
+                        "digest": digest,
+                    },
+                )
+                return res.rowcount == 1
+
+            def _readback(reg_id: UUID) -> str | None:
+                return conn.execute(
+                    text(
+                        "SELECT auth_token FROM public.ml_backend_registry WHERE id = :id"
+                    ),
+                    {"id": reg_id},
+                ).scalar_one_or_none()
+
+            outcome = migrate_plugin_credentials_batch(
+                rows,
+                key=key,
+                update_cas=_update_cas,
+                readback_token=_readback,
+                rotate=rotate,
+            )
+            return {
+                "ok": outcome.safe_to_retire_old_key,
+                "migrated": outcome.migrated,
+                "verified_readback": outcome.verified_readback,
+                "skipped_already_encrypted": outcome.skipped_already_encrypted,
+                "skipped_retired": outcome.skipped_retired,
+                "cas_conflicts": outcome.cas_conflicts,
+                "failed": outcome.failed,
+                "last_registry_id": (
+                    str(outcome.last_registry_id) if outcome.last_registry_id else None
+                ),
+                "safe_to_retire_old_key": outcome.safe_to_retire_old_key,
+                "errors": list(outcome.errors),
+            }
+    finally:
+        engine.dispose()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -141,6 +257,15 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "grants-plan":
             result = grants_plan(capabilities=_parse_capabilities(args.capabilities))
             exit_code = 0
+        elif args.command == "migrate-inference-credentials":
+            result = _run_inference_credential_migration(
+                dsn=args.dsn,
+                key_file=args.key_file,
+                after_id=args.after_id,
+                batch_size=args.batch_size,
+                rotate=args.rotate,
+            )
+            exit_code = 0 if result["ok"] else 1
         else:
             parser.error(f"Unknown command: {args.command}")
             return 2

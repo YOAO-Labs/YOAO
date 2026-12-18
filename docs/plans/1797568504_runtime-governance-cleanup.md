@@ -82,9 +82,9 @@ flowchart LR
 
 ### C3 修复真实安装读写，不把内部摘要加入公开协议
 
-- [ ] 依赖 C1、C2。G02 的[写入端](../../apps/api/app/services/inference_topology_data.py#L475-L480)传入 `auth_token_sha256`，[SQL](../../apps/api/alembic/sql/0562_inference_plugin_credential_encryption.sql#L89-L107)把它放回 `installation`，而[公开模型](../../packages/python-sdk/src/yoao_inference_contract/plugin.py#L810-L820)禁止额外字段。修复存储与公开投影的边界，覆盖准备、重放、查询、列表、轮换、激活及退役。不得放宽 `extra="forbid"`。
-- [ ] 保留真实发送端解密。核对 [500 字符列](../../apps/api/app/db/models/ml_backend_registry.py#L84)和原有令牌加密后的长度。必要时前向扩容，不截断。`plugin_credential_migration.py` 只有批处理函数，不能把 Alembic 升级当作存量回填。只保留接入受限运维入口的迁移逻辑，按修订条件更新、断点续跑，读回验证后才撤旧钥。
-- [ ] 单测：`test_inference_plugin_credential_encryption.py` 加真实 SQL 返回值与公开契约组合，覆盖最长存量值、旧明文、密文、错钥、重复准备、并发轮换和退役标记。加密失败不得降级写明文。
+- [x] 依赖 C1、C2。G02 的[写入端](../../apps/api/app/services/inference_topology_data.py#L475-L480)传入 `auth_token_sha256`，[SQL](../../apps/api/alembic/sql/0562_inference_plugin_credential_encryption.sql#L89-L107)把它放回 `installation`，而[公开模型](../../packages/python-sdk/src/yoao_inference_contract/plugin.py#L810-L820)禁止额外字段。修复存储与公开投影的边界，覆盖准备、重放、查询、列表、轮换、激活及退役。不得放宽 `extra="forbid"`。
+- [x] 保留真实发送端解密。核对 [500 字符列](../../apps/api/app/db/models/ml_backend_registry.py#L84)和原有令牌加密后的长度。必要时前向扩容，不截断。`plugin_credential_migration.py` 只有批处理函数，不能把 Alembic 升级当作存量回填。只保留接入受限运维入口的迁移逻辑，按修订条件更新、断点续跑，读回验证后才撤旧钥。
+- [x] 单测：`test_inference_plugin_credential_encryption.py` 加真实 SQL 返回值与公开契约组合，覆盖最长存量值、旧明文、密文、错钥、重复准备、并发轮换和退役标记。加密失败不得降级写明文。
 - [ ] 实机：在隔离 PostgreSQL 用受限服务账号跑新装和升级，分别接入直连与容器，验证探测、推理、轮换、重启和退役。检查库内值、公开响应及实际收到的鉴权类型，不记录令牌内容。
 - [ ] 对照：以旧版可用安装路径为基线，重复同一注册意图只产生一个安装和一个单实例池。公开摘要泄漏、列表解密、错发密文、回填覆写新值均为零。失败先停写，保留双读和旧钥，不回滚到只识别明文的版本。
 
@@ -144,4 +144,4 @@ flowchart LR
 
 ## 当前状态
 
-已完成 C0、C1、C2（累计手写源码净减 `-6,267` 行；OpenAPI/SDK/Web 生成物已重生成并通过契约、类型与样式检查；远端实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C3（修复真实安装读写，不把内部摘要加入公开协议）。
+已完成 C0–C3（迁移头 `bo0565` 修复安装公开投影与 `auth_token` 列长并接入受限运维回填 CLI；远端/隔离 PG 实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C4（预检和注册共用一次定义的探测规则）。

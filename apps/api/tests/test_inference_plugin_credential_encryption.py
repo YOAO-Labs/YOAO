@@ -4,8 +4,11 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from cryptography.fernet import Fernet
+from pydantic import ValidationError
 import pytest
+from sqlalchemy import Text
 
+from app.db.models.ml_backend_registry import MLBackendRegistry
 from yoao_inference.backend_control_manager import _endpoint_headers
 from yoao_inference.backend_transport import BackendTransport
 from yoao_inference.plugin_credential_crypto import (
@@ -28,6 +31,7 @@ from yoao_inference.plugin_credential_migration import (
     migrate_plugin_credentials_batch,
 )
 from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
+from yoao_inference_contract.plugin import PluginInstallationResponse
 
 
 def test_encrypt_decrypt_roundtrip_and_versioned_prefix() -> None:
@@ -124,40 +128,76 @@ def test_resumable_batch_migration_skips_non_plugin_retired_and_handles_conflict
     }
     digests: dict[UUID, str] = {}
 
+    revs: dict[UUID, int] = {
+        plain_plugin_id: 1,
+        encrypted_plugin_id: 2,
+        retired_plugin_id: 3,
+        ordinary_backend_id: 1,
+        conflict_plugin_id: 4,
+    }
     rows = [
         PluginCredentialRow(
-            plain_plugin_id, "token", plain_token, {"plugin": {"status": "active"}}
+            plain_plugin_id,
+            "token",
+            plain_token,
+            {"plugin": {"status": "active"}},
+            auth_revision=1,
         ),
         PluginCredentialRow(
-            encrypted_plugin_id, "token", enc_token, {"plugin": {"status": "active"}}
+            encrypted_plugin_id,
+            "token",
+            enc_token,
+            {"plugin": {"status": "active"}},
+            auth_revision=2,
         ),
         PluginCredentialRow(
-            retired_plugin_id, "token", retired_token, {"plugin": {"status": "retired"}}
+            retired_plugin_id,
+            "token",
+            retired_token,
+            {"plugin": {"status": "retired"}},
+            auth_revision=3,
         ),
         PluginCredentialRow(
-            ordinary_backend_id, "token", ordinary_token, {"models": []}
+            ordinary_backend_id,
+            "token",
+            ordinary_token,
+            {"models": []},
+            auth_revision=1,
         ),
         PluginCredentialRow(
             conflict_plugin_id,
             "token",
             conflict_token,
             {"plugin": {"status": "active"}},
+            auth_revision=4,
         ),
     ]
 
-    def update_cas(reg_id: UUID, expected_old: str, new_ct: str, digest: str) -> bool:
+    def update_cas(
+        reg_id: UUID,
+        expected_rev: int,
+        expected_old: str,
+        new_ct: str,
+        digest: str,
+    ) -> bool:
         if reg_id == conflict_plugin_id:
             return False
-        if store.get(reg_id) != expected_old:
+        if revs.get(reg_id) != expected_rev or store.get(reg_id) != expected_old:
             return False
         store[reg_id] = new_ct
+        revs[reg_id] = expected_rev + 1
         digests[reg_id] = digest
         return True
 
+    def readback_token(reg_id: UUID) -> str | None:
+        return store.get(reg_id)
+
     first = migrate_plugin_credentials_batch(
-        rows[:3], key=old_key, update_cas=update_cas
+        rows[:3], key=old_key, update_cas=update_cas, readback_token=readback_token
     )
     assert first.migrated == 1
+    assert first.verified_readback == 1
+    assert first.safe_to_retire_old_key is True
     assert first.skipped_already_encrypted == 1
     assert first.skipped_retired == 1
     assert first.last_registry_id == retired_plugin_id
@@ -166,10 +206,11 @@ def test_resumable_batch_migration_skips_non_plugin_retired_and_handles_conflict
     assert digests[plain_plugin_id] == plugin_token_sha256(plain_token)
 
     resumed = migrate_plugin_credentials_batch(
-        rows[3:], key=old_key, update_cas=update_cas
+        rows[3:], key=old_key, update_cas=update_cas, readback_token=readback_token
     )
     assert resumed.skipped_non_plugin == 1
     assert resumed.cas_conflicts == 1
+    assert resumed.safe_to_retire_old_key is False
     assert store[ordinary_backend_id] == ordinary_token
     assert store[conflict_plugin_id] == conflict_token
     assert is_retired_plugin_token(store[retired_plugin_id])
@@ -180,23 +221,99 @@ def test_resumable_batch_migration_skips_non_plugin_retired_and_handles_conflict
             "token",
             store[plain_plugin_id],
             {"plugin": {"status": "active"}},
+            auth_revision=revs[plain_plugin_id],
         ),
         PluginCredentialRow(
             encrypted_plugin_id,
             "token",
             store[encrypted_plugin_id],
             {"plugin": {"status": "active"}},
+            auth_revision=revs[encrypted_plugin_id],
         ),
     ]
     rotated = migrate_plugin_credentials_batch(
-        rotate_rows, key=combined, update_cas=update_cas, rotate=True
+        rotate_rows,
+        key=combined,
+        update_cas=update_cas,
+        readback_token=readback_token,
+        rotate=True,
     )
     assert rotated.migrated == 2
+    assert rotated.verified_readback == 2
+    assert rotated.safe_to_retire_old_key is True
     assert decrypt_plugin_token(store[plain_plugin_id], new_key) == plain_token
     assert (
         decrypt_plugin_token(store[encrypted_plugin_id], new_key)
         == "already-encrypted-plugin-token-123456789"
     )
+
+
+def test_public_installation_contract_forbids_internal_digest_and_widened_column_holds_max_token() -> (
+    None
+):
+    assert isinstance(MLBackendRegistry.__table__.c.auth_token.type, Text)
+
+    key = Fernet.generate_key().decode("ascii")
+    max_legacy_plaintext = "t" * 500
+    encrypted = encrypt_plugin_token(max_legacy_plaintext, key)
+    assert len(encrypted) > 500
+    assert decrypt_plugin_token(encrypted, key) == max_legacy_plaintext
+
+    reg_id = uuid4()
+    clean_installation = {
+        "installation_id": str(reg_id),
+        "manifest": {
+            "manifest_schema": "yoao-extension-manifest/v1",
+            "plugin_id": "demo.direct",
+            "version": "1.0.0",
+            "display_name": "Demo",
+            "description": None,
+            "homepage": None,
+            "publisher": "demo",
+            "license": "MIT",
+            "protocol_version": "yoao-inference/v2",
+            "execution_mode": "direct",
+            "sdk_compatibility": None,
+            "entrypoint": None,
+            "capabilities": ["inference"],
+            "models": [
+                {
+                    "id": "det",
+                    "task": "detect",
+                    "is_interactive": False,
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["full_image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"default": {"cap": 1}},
+            "resource": {"device": "cpu", "memory_mb": None, "gpu_memory_mb": 0},
+            "asset_manifest_sha256": None,
+            "managed_model_compatibility": [],
+            "allowed_asset_sources": [],
+            "artifact": None,
+        },
+        "resource": {
+            "gpu_resource_id": None,
+            "physical_gpu_uuid": None,
+            "logical_device": "cpu",
+        },
+        "status": "prepared",
+        "revision": 1,
+        "execution_mode": "direct",
+        "source_tier": "third_party",
+    }
+    validated = PluginInstallationResponse.model_validate(
+        {"registry_id": str(reg_id), "installation": clean_installation}
+    )
+    assert validated.registry_id == reg_id
+
+    leaked_installation = dict(clean_installation)
+    leaked_installation["auth_token_sha256"] = plugin_token_sha256(max_legacy_plaintext)
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        PluginInstallationResponse.model_validate(
+            {"registry_id": str(reg_id), "installation": leaked_installation}
+        )
 
 
 def test_transport_and_control_consumers_decrypt_ciphertext_and_never_send_raw_enc(

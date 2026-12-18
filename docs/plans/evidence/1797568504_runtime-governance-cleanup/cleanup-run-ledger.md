@@ -90,3 +90,15 @@ Baseline range: `335309206..7fca778bc`
   - `pnpm --filter web exec vitest run src/pages/PluginMarket/PluginMarketPage.test.tsx`: 31 passed.
   - `pnpm --filter web typecheck` and `pnpm --filter web lint:css-tokens`: passed.
   - Live multi-role browser/runner walkthrough: not executed in this local worktree (remains unchecked in plan).
+
+## C3 — Fix plugin installation read/write boundary, widen `auth_token`, and wire restricted backfill CLI
+
+- **Implementation**:
+  - Added forward Alembic migration [0565_fix_plugin_installation_projection_and_token_len.py](../../../../apps/api/alembic/versions/0565_fix_plugin_installation_projection_and_token_len.py) (`bo0565`, `down_revision="bo0564"`) and [0565_fix_plugin_installation_projection_and_token_len.sql](../../../../apps/api/alembic/sql/0565_fix_plugin_installation_projection_and_token_len.sql):
+    - Widens `public.ml_backend_registry.auth_token` from `VARCHAR(500)` to `TEXT` (matching [ml_backend_registry.py](../../../../apps/api/app/db/models/ml_backend_registry.py)) so encrypted 500-char legacy tokens (>750 chars `enc:v1:...`) never truncate.
+    - Moves internal `auth_token_sha256` out of `extra_params->'plugin'` into sibling key `extra_params->'plugin_auth_token_sha256'` across `prepare_plugin_installation` (also enforcing `exec_mode IN ('container','direct')`), `rotate_plugin_auth_token`, `plugin_installation`, `plugin_installations`, and `command_plugin_installation` retire expression, keeping `PluginInstallationRecord` `extra="forbid"` strict.
+  - Updated [plugin_credential_migration.py](../../../../apps/inference/src/yoao_inference/plugin_credential_migration.py) to require revision-conditional CAS (`auth_revision`) and readback decryption verification (`safe_to_retire_old_key`) before retiring old keys, wired to restricted ops entrypoint `scripts/ops/yoao-init.py migrate-inference-credentials`.
+- **Verification**:
+  - `cd apps/api && uv run alembic heads`: `bo0565 (head)`.
+  - `uv run pytest --noconftest tests/test_inference_plugin_credential_encryption.py ../../scripts/tests/test_yoao_init.py -v`: 11 passed (including `extra="forbid"` rejection of leaked `auth_token_sha256`, 500-char encrypted token length vs `Text` column, revision CAS conflict, and readback verification).
+  - Isolated PostgreSQL live upgrade & restricted-account run: not executed in this local worktree (remains unchecked in plan).
