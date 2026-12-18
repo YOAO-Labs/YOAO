@@ -6,7 +6,7 @@ from alembic import op
 from sqlalchemy import text
 
 revision = "bo0571"
-down_revision = "bo0569"
+down_revision = "bo0570"
 branch_labels = depends_on = None
 
 _ANCHOR_SIGNATURE = "yoao_learning_v1.register_trainer_plugin(jsonb)"

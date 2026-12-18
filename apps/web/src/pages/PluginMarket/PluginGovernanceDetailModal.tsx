@@ -333,24 +333,8 @@ export function GovernanceInstanceDetailModal({
     };
   }, [open, entry?.uid, entry?.primaryId, entry?.revision, inferenceAssetSha]);
 
-  if (!entry) {
-    return (
-      <Modal open={false} onClose={onClose} title="插件实例治理详情" width={720}>
-        {null}
-      </Modal>
-    );
-  }
-
-  const statusMeta = STATUS_BADGE_META[entry.rawStatus];
-  const isRetired = entry.rawStatus === "retired";
-  const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
-  const isInferenceContainer =
-    entry.extensionPoint === "inference" && entry.runtimeKind === "container";
-  const supportsProbe =
-    entry.extensionPoint !== "trainer" && entry.runtimeKind !== "builtin" && !isRetired;
-
   const storedTrainerEvidence = useMemo(() => {
-    if (entry.extensionPoint !== "trainer") {
+    if (!entry || entry.extensionPoint !== "trainer") {
       return { valid: true, verifying: false, issues: [] as string[] };
     }
     const expectedSha = entry.raw.qualification_report_sha256;
@@ -437,6 +421,7 @@ export function GovernanceInstanceDetailModal({
 
   const matchingSucceededTrial = useMemo(() => {
     if (
+      !entry ||
       entry.extensionPoint !== "trainer" ||
       trainerTrial?.status !== "succeeded" ||
       !trainerTrial.qualification_report_sha256
@@ -466,6 +451,22 @@ export function GovernanceInstanceDetailModal({
     }
     return true;
   }, [entry, trainerTrial]);
+
+  if (!entry) {
+    return (
+      <Modal open={false} onClose={onClose} title="插件实例治理详情" width={720}>
+        {null}
+      </Modal>
+    );
+  }
+
+  const statusMeta = STATUS_BADGE_META[entry.rawStatus];
+  const isRetired = entry.rawStatus === "retired";
+  const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
+  const isInferenceContainer =
+    entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+  const supportsProbe =
+    entry.extensionPoint !== "trainer" && entry.runtimeKind !== "builtin" && !isRetired;
 
   const hasVerifiedTrainerEvidence = matchingSucceededTrial || storedTrainerEvidence.valid;
 

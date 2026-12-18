@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 844,
+  "operation_count": 852,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -4801,6 +4801,127 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/admin/trainer-plugins/trials",
+      "method": "GET",
+      "path": "/api/v1/admin/trainer-plugins/trials",
+      "operation_id": "list_trainer_trial_jobs_api_v1_admin_trainer_plugins_trials_get",
+      "summary": "List Trainer Trial Jobs",
+      "description": null,
+      "tags": [
+        "admin-trainer-plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Plugin Id",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Limit",
+            "type": "integer",
+            "default": 20,
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response List Trainer Trial Jobs Api V1 Admin Trainer Plugins Trials Get",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrainerTrialJobOut"
+                }
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/trainer-plugins/trials/{trial_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/trainer-plugins/trials/{trial_id}",
+      "operation_id": "get_trainer_trial_job_api_v1_admin_trainer_plugins_trials__trial_id__get",
+      "summary": "Get Trainer Trial Job",
+      "description": null,
+      "tags": [
+        "admin-trainer-plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "trial_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Trial Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainerTrialJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/trainer-plugins/{plugin_id}",
@@ -36862,6 +36983,103 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/trainer-plugins/trials",
+      "method": "POST",
+      "path": "/api/v1/admin/trainer-plugins/trials",
+      "operation_id": "start_trainer_trial_onboarding_api_v1_admin_trainer_plugins_trials_post",
+      "summary": "Start Trainer Trial Onboarding",
+      "description": null,
+      "tags": [
+        "admin-trainer-plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "202": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainerTrialJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/StartTrainerTrialRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/trainer-plugins/trials/{trial_id}/cancel",
+      "method": "POST",
+      "path": "/api/v1/admin/trainer-plugins/trials/{trial_id}/cancel",
+      "operation_id": "cancel_trainer_trial_job_api_v1_admin_trainer_plugins_trials__trial_id__cancel_post",
+      "summary": "Cancel Trainer Trial Job",
+      "description": null,
+      "tags": [
+        "admin-trainer-plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "trial_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Trial Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainerTrialJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "POST /api/v1/admin/trainer-plugins/{plugin_id}/disable",
       "method": "POST",
       "path": "/api/v1/admin/trainer-plugins/{plugin_id}/disable",
@@ -37100,6 +37318,64 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/TransitionTrainerPluginRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/trainer-plugins/{plugin_id}/trials",
+      "method": "POST",
+      "path": "/api/v1/admin/trainer-plugins/{plugin_id}/trials",
+      "operation_id": "retry_trainer_plugin_trial_api_v1_admin_trainer_plugins__plugin_id__trials_post",
+      "summary": "Retry Trainer Plugin Trial",
+      "description": null,
+      "tags": [
+        "admin-trainer-plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Plugin Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "202": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainerTrialJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RetryTrainerPluginTrialRequest"
             }
           }
         }
@@ -42320,6 +42596,215 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PreviewUploads"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/internal/training/trials/{trial_id}/finish",
+      "method": "POST",
+      "path": "/api/v1/internal/training/trials/{trial_id}/finish",
+      "operation_id": "trial_finish_api_v1_internal_training_trials__trial_id__finish_post",
+      "summary": "Trial Finish",
+      "description": null,
+      "tags": [
+        "training-executor"
+      ],
+      "status": "excluded",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "trial_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Trial Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "x-training-executor-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Training-Executor-Token",
+            "type": "string",
+            "default": ""
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Trial Finish Api V1 Internal Training Trials  Trial Id  Finish Post",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "executor-only",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExecutorTrialFinish"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/internal/training/trials/{trial_id}/heartbeat",
+      "method": "POST",
+      "path": "/api/v1/internal/training/trials/{trial_id}/heartbeat",
+      "operation_id": "trial_heartbeat_api_v1_internal_training_trials__trial_id__heartbeat_post",
+      "summary": "Trial Heartbeat",
+      "description": null,
+      "tags": [
+        "training-executor"
+      ],
+      "status": "excluded",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "trial_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Trial Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "x-training-executor-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Training-Executor-Token",
+            "type": "string",
+            "default": ""
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorHeartbeatResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "executor-only",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExecutorTrialHeartbeat"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/internal/training/trials/{trial_id}/recover",
+      "method": "POST",
+      "path": "/api/v1/internal/training/trials/{trial_id}/recover",
+      "operation_id": "trial_recover_api_v1_internal_training_trials__trial_id__recover_post",
+      "summary": "Trial Recover",
+      "description": null,
+      "tags": [
+        "training-executor"
+      ],
+      "status": "excluded",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "trial_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Trial Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "x-training-executor-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Training-Executor-Token",
+            "type": "string",
+            "default": ""
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorRecoveryResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "executor-only",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExecutorRecovery"
             }
           }
         }

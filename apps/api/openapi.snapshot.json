@@ -21135,6 +21135,182 @@
         "title": "ExecutorResumeArtifact",
         "type": "object"
       },
+      "ExecutorTrialFinish": {
+        "additionalProperties": false,
+        "properties": {
+          "boot_id": {
+            "format": "uuid",
+            "title": "Boot Id",
+            "type": "string"
+          },
+          "capabilities_snapshot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capabilities Snapshot"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "executor_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Executor Id",
+            "type": "string"
+          },
+          "exit_code": {
+            "default": 0,
+            "maximum": 255.0,
+            "minimum": -255.0,
+            "title": "Exit Code",
+            "type": "integer"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "lease_token": {
+            "maxLength": 128,
+            "minLength": 32,
+            "title": "Lease Token",
+            "type": "string"
+          },
+          "logs": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Logs",
+            "type": "array"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "process_exited": {
+            "const": true,
+            "title": "Process Exited",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trial_evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Evidence"
+          }
+        },
+        "required": [
+          "executor_id",
+          "boot_id",
+          "lease_token",
+          "status",
+          "process_exited"
+        ],
+        "title": "ExecutorTrialFinish",
+        "type": "object"
+      },
+      "ExecutorTrialHeartbeat": {
+        "additionalProperties": false,
+        "properties": {
+          "boot_id": {
+            "format": "uuid",
+            "title": "Boot Id",
+            "type": "string"
+          },
+          "executor_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Executor Id",
+            "type": "string"
+          },
+          "lease_token": {
+            "maxLength": 128,
+            "minLength": 32,
+            "title": "Lease Token",
+            "type": "string"
+          },
+          "logs": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Logs",
+            "type": "array"
+          },
+          "phase": {
+            "default": "training",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Phase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "executor_id",
+          "boot_id",
+          "lease_token"
+        ],
+        "title": "ExecutorTrialHeartbeat",
+        "type": "object"
+      },
       "ExecutorUpload": {
         "additionalProperties": false,
         "properties": {
@@ -39880,62 +40056,6 @@
         "title": "OffboardingUnresolvedResult",
         "type": "object"
       },
-      "OnboardTrainerContainerPayload": {
-        "additionalProperties": false,
-        "properties": {
-          "auto_enable": {
-            "default": false,
-            "title": "Auto Enable",
-            "type": "boolean"
-          },
-          "execution_mode": {
-            "default": "container",
-            "enum": [
-              "container",
-              "local_process"
-            ],
-            "title": "Execution Mode",
-            "type": "string"
-          },
-          "image": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image"
-          },
-          "package_path": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Path"
-          },
-          "source_tier": {
-            "default": "third_party",
-            "enum": [
-              "official",
-              "third_party"
-            ],
-            "title": "Source Tier",
-            "type": "string"
-          }
-        },
-        "title": "OnboardTrainerContainerPayload",
-        "type": "object"
-      },
       "OnboardingPreferences": {
         "additionalProperties": false,
         "description": "Cross-device state for the employee/project start checklist.",
@@ -42308,7 +42428,6 @@
               "stop_inference_container",
               "retire_inference_container",
               "logs_inference_container",
-              "onboard_trainer_container",
               "build_plugin_image",
               "deploy_notification_channel_container",
               "start_notification_channel_container",
@@ -42404,16 +42523,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ManageInferenceSshPayload"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "onboard_trainer": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/OnboardTrainerContainerPayload"
               },
               {
                 "type": "null"
@@ -42768,6 +42877,13 @@
       },
       "PluginDeployerStatusOut": {
         "properties": {
+          "allowed_build_roots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Build Roots",
+            "type": "array"
+          },
           "allowed_image_hosts": {
             "items": {
               "type": "string"
@@ -42804,6 +42920,11 @@
             ],
             "title": "Deployment"
           },
+          "docker_available": {
+            "default": false,
+            "title": "Docker Available",
+            "type": "boolean"
+          },
           "docker_network": {
             "anyOf": [
               {
@@ -42825,6 +42946,17 @@
               }
             ],
             "title": "Endpoint Host"
+          },
+          "execution_modes": {
+            "items": {
+              "enum": [
+                "container",
+                "uv_venv"
+              ],
+              "type": "string"
+            },
+            "title": "Execution Modes",
+            "type": "array"
           },
           "jobs": {
             "items": {
@@ -42873,6 +43005,11 @@
               }
             ],
             "title": "Runner Id"
+          },
+          "uv_available": {
+            "default": false,
+            "title": "Uv Available",
+            "type": "boolean"
           }
         },
         "required": [
@@ -43648,6 +43785,15 @@
         "additionalProperties": false,
         "description": "Real OS process identity and locked dependency evidence for uv_venv plugins.",
         "properties": {
+          "entrypoint": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Entrypoint",
+            "type": "array"
+          },
           "entrypoint_sha256": {
             "pattern": "^[0-9a-f]{64}$",
             "title": "Entrypoint Sha256",
@@ -43658,15 +43804,28 @@
             "title": "Installation Id",
             "type": "string"
           },
+          "launch_generation": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Launch Generation",
+            "type": "integer"
+          },
           "lockfile_sha256": {
             "pattern": "^[0-9a-f]{64}$",
             "title": "Lockfile Sha256",
             "type": "string"
           },
           "pgid": {
-            "minimum": 1.0,
-            "title": "Pgid",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pgid"
           },
           "pid": {
             "minimum": 1.0,
@@ -43688,10 +43847,17 @@
             "$ref": "#/components/schemas/PluginResourceBinding"
           },
           "start_ticks": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Start Ticks",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Ticks"
           },
           "venv_path": {
             "maxLength": 512,
@@ -43704,10 +43870,9 @@
           "installation_id",
           "registry_id",
           "pid",
-          "pgid",
-          "start_ticks",
           "python_executable",
           "venv_path",
+          "entrypoint",
           "lockfile_sha256",
           "entrypoint_sha256",
           "resource"
@@ -54437,6 +54602,36 @@
         "title": "RetryResponse",
         "type": "object"
       },
+      "RetryTrainerPluginTrialRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_enable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Enable"
+          },
+          "target_resource_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Resource Id"
+          }
+        },
+        "title": "RetryTrainerPluginTrialRequest",
+        "type": "object"
+      },
       "ReviewAction": {
         "description": "审核员驳回请求；reason_type 必填，reason 保留可空自由文本补充。",
         "properties": {
@@ -55932,16 +56127,23 @@
             "title": "Endpoint Host"
           },
           "execution_modes": {
-            "items": {
-              "enum": [
-                "container",
-                "uv_venv"
-              ],
-              "type": "string"
-            },
-            "maxItems": 4,
-            "title": "Execution Modes",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "container",
+                    "uv_venv"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Modes"
           },
           "hostname": {
             "anyOf": [
@@ -60350,6 +60552,93 @@
           "fingerprint"
         ],
         "title": "SshFingerprintProbeOut",
+        "type": "object"
+      },
+      "StartTrainerTrialRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_enable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Enable"
+          },
+          "catalog_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
+          "execution_mode": {
+            "default": "container",
+            "enum": [
+              "container",
+              "local_process"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "package_path": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Path"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id"
+          },
+          "target_resource_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Resource Id"
+          }
+        },
+        "title": "StartTrainerTrialRequest",
         "type": "object"
       },
       "StorageBindingOut": {
@@ -69198,6 +69487,268 @@
           "updated_at"
         ],
         "title": "TrainerPluginRecord",
+        "type": "object"
+      },
+      "TrainerTrialJobOut": {
+        "additionalProperties": true,
+        "properties": {
+          "artifact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact"
+          },
+          "auto_enable": {
+            "title": "Auto Enable",
+            "type": "boolean"
+          },
+          "cancel_requested": {
+            "default": false,
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "execution_mode": {
+            "enum": [
+              "container",
+              "local_process"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "executor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executor Id"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "heartbeat_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "logs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Logs",
+            "type": "array"
+          },
+          "package_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Path"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id"
+          },
+          "qualification_report_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qualification Report Sha256"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          },
+          "result_plugin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainerPluginRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "security_profile": {
+            "enum": [
+              "lan",
+              "strict"
+            ],
+            "title": "Security Profile",
+            "type": "string"
+          },
+          "source_tier": {
+            "enum": [
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Resource Id"
+          },
+          "trial_evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Evidence"
+          },
+          "trial_published": {
+            "const": false,
+            "default": false,
+            "title": "Trial Published",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "execution_mode",
+          "source_tier",
+          "security_profile",
+          "auto_enable",
+          "status",
+          "phase",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TrainerTrialJobOut",
         "type": "object"
       },
       "TrainingArtifactSpec": {
@@ -87625,6 +88176,217 @@
         ]
       }
     },
+    "/api/v1/admin/trainer-plugins/trials": {
+      "get": {
+        "operationId": "list_trainer_trial_jobs_api_v1_admin_trainer_plugins_trials_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plugin_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plugin Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrainerTrialJobOut"
+                  },
+                  "title": "Response List Trainer Trial Jobs Api V1 Admin Trainer Plugins Trials Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Trainer Trial Jobs",
+        "tags": [
+          "admin-trainer-plugins"
+        ]
+      },
+      "post": {
+        "operationId": "start_trainer_trial_onboarding_api_v1_admin_trainer_plugins_trials_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTrainerTrialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainerTrialJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Trainer Trial Onboarding",
+        "tags": [
+          "admin-trainer-plugins"
+        ]
+      }
+    },
+    "/api/v1/admin/trainer-plugins/trials/{trial_id}": {
+      "get": {
+        "operationId": "get_trainer_trial_job_api_v1_admin_trainer_plugins_trials__trial_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainerTrialJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Trainer Trial Job",
+        "tags": [
+          "admin-trainer-plugins"
+        ]
+      }
+    },
+    "/api/v1/admin/trainer-plugins/trials/{trial_id}/cancel": {
+      "post": {
+        "operationId": "cancel_trainer_trial_job_api_v1_admin_trainer_plugins_trials__trial_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainerTrialJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Trainer Trial Job",
+        "tags": [
+          "admin-trainer-plugins"
+        ]
+      }
+    },
     "/api/v1/admin/trainer-plugins/{plugin_id}": {
       "get": {
         "operationId": "get_trainer_plugin_api_v1_admin_trainer_plugins__plugin_id__get",
@@ -87895,6 +88657,63 @@
           }
         ],
         "summary": "Retire Trainer Plugin",
+        "tags": [
+          "admin-trainer-plugins"
+        ]
+      }
+    },
+    "/api/v1/admin/trainer-plugins/{plugin_id}/trials": {
+      "post": {
+        "operationId": "retry_trainer_plugin_trial_api_v1_admin_trainer_plugins__plugin_id__trials_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryTrainerPluginTrialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainerTrialJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retry Trainer Plugin Trial",
         "tags": [
           "admin-trainer-plugins"
         ]
@@ -101398,6 +102217,197 @@
           }
         },
         "summary": "Uploads",
+        "tags": [
+          "training-executor"
+        ]
+      }
+    },
+    "/api/v1/internal/training/trials/{trial_id}/finish": {
+      "post": {
+        "operationId": "trial_finish_api_v1_internal_training_trials__trial_id__finish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorTrialFinish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Trial Finish Api V1 Internal Training Trials  Trial Id  Finish Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trial Finish",
+        "tags": [
+          "training-executor"
+        ]
+      }
+    },
+    "/api/v1/internal/training/trials/{trial_id}/heartbeat": {
+      "post": {
+        "operationId": "trial_heartbeat_api_v1_internal_training_trials__trial_id__heartbeat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorTrialHeartbeat"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorHeartbeatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trial Heartbeat",
+        "tags": [
+          "training-executor"
+        ]
+      }
+    },
+    "/api/v1/internal/training/trials/{trial_id}/recover": {
+      "post": {
+        "operationId": "trial_recover_api_v1_internal_training_trials__trial_id__recover_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorRecovery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorRecoveryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trial Recover",
         "tags": [
           "training-executor"
         ]

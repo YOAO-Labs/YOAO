@@ -101,6 +101,21 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
 
     with pytest.raises(DeployerTargetChanged):
         store.reserve(
+            action="deploy_inference_container",
+            payload={
+                "name": "infer-a",
+                "image": valid_img,
+                "host_port": 18100,
+                "cpus": 2,
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="wrong-host",
+            expected_runner_id="runner-1",
+        )
+
+    with pytest.raises(DeployerValidationError, match="训练执行器"):
+        store.reserve(
             action="onboard_trainer_container",
             payload={
                 "image": valid_img,
@@ -109,7 +124,7 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
             },
             requested_by_id=str(uuid4()),
             requested_by_role="super_admin",
-            expected_deployment="wrong-host",
+            expected_deployment="host-a",
             expected_runner_id="runner-1",
         )
 
@@ -129,8 +144,13 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
         )
 
     job = store.reserve(
-        action="onboard_trainer_container",
-        payload={"image": valid_img, "source_tier": "official", "auto_enable": False},
+        action="deploy_inference_container",
+        payload={
+            "name": "infer-a",
+            "image": valid_img,
+            "host_port": 18100,
+            "cpus": 2,
+        },
         requested_by_id=str(uuid4()),
         requested_by_role="super_admin",
         expected_deployment="host-a",
@@ -140,11 +160,12 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
 
     with pytest.raises(DeployerConflict) as exc_info:
         store.reserve(
-            action="onboard_trainer_container",
+            action="deploy_inference_container",
             payload={
+                "name": "infer-b",
                 "image": valid_img,
-                "source_tier": "official",
-                "auto_enable": False,
+                "host_port": 18101,
+                "cpus": 2,
             },
             requested_by_id=str(uuid4()),
             requested_by_role="super_admin",
@@ -165,11 +186,12 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
     assert store.status()["available"] is False
     with pytest.raises(DeployerConflict):
         store.reserve(
-            action="onboard_trainer_container",
+            action="deploy_inference_container",
             payload={
+                "name": "infer-b",
                 "image": valid_img,
-                "source_tier": "official",
-                "auto_enable": False,
+                "host_port": 18101,
+                "cpus": 2,
             },
             requested_by_id=str(uuid4()),
             requested_by_role="super_admin",
@@ -299,13 +321,14 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
                 await client.post(
                     "/api/v1/admin/plugin-deployments/jobs",
                     json={
-                        "action": "onboard_trainer_container",
+                        "action": "deploy_inference_container",
                         "expected_deployment": "host-a",
                         "expected_runner_id": "runner-1",
-                        "onboard_trainer": {
-                            "image": f"ghcr.io/yoao/tr@sha256:{'a' * 64}",
-                            "source_tier": "official",
-                            "auto_enable": False,
+                        "deploy_inference": {
+                            "name": "infer-pm",
+                            "image": f"ghcr.io/yoao/infer@sha256:{'a' * 64}",
+                            "host_port": 18100,
+                            "cpus": 2,
                         },
                     },
                 )
@@ -340,16 +363,27 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
             assert r_status.json()["available"] is True
             assert str(inst_id) in r_status.json()["owned_installations"]
 
-            r_bad_img = await client.post(
+            r_removed_trainer = await client.post(
                 "/api/v1/admin/plugin-deployments/jobs",
                 json={
                     "action": "onboard_trainer_container",
                     "expected_deployment": "host-a",
                     "expected_runner_id": "runner-1",
-                    "onboard_trainer": {
-                        "image": "ghcr.io/yoao/tr:latest",
-                        "source_tier": "official",
-                        "auto_enable": False,
+                },
+            )
+            assert r_removed_trainer.status_code == 422
+
+            r_bad_img = await client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                json={
+                    "action": "deploy_inference_container",
+                    "expected_deployment": "host-a",
+                    "expected_runner_id": "runner-1",
+                    "deploy_inference": {
+                        "name": "infer-bad",
+                        "image": "ghcr.io/yoao/infer:latest",
+                        "host_port": 18100,
+                        "cpus": 2,
                     },
                 },
             )
@@ -358,24 +392,25 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
             r_ok = await client.post(
                 "/api/v1/admin/plugin-deployments/jobs",
                 json={
-                    "action": "onboard_trainer_container",
+                    "action": "deploy_inference_container",
                     "expected_deployment": "host-a",
                     "expected_runner_id": "runner-1",
-                    "onboard_trainer": {
-                        "image": f"ghcr.io/yoao/tr@sha256:{'c' * 64}",
-                        "source_tier": "official",
-                        "auto_enable": False,
+                    "deploy_inference": {
+                        "name": "infer-ok",
+                        "image": f"ghcr.io/yoao/infer@sha256:{'c' * 64}",
+                        "host_port": 18100,
+                        "cpus": 2,
                     },
                 },
             )
             assert r_ok.status_code == 202
-            trainer_job_id = r_ok.json()["id"]
+            admin_job_id = r_ok.json()["id"]
 
             actor_state["id"] = pm_user_id
             actor_state["role"] = "project_admin"
             assert (
                 await client.get(
-                    f"/api/v1/admin/plugin-deployments/jobs/{trainer_job_id}"
+                    f"/api/v1/admin/plugin-deployments/jobs/{admin_job_id}"
                 )
             ).status_code == 403
     finally:
@@ -399,46 +434,9 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
             allowed_ports=[18100],
         )
 
-    from training_contract.trainer_plugin import (
-        TrainerCapabilitiesV1,
-        canonical_json_digest,
-    )
     from yoao.container_runtime import ContainerImageInfo
 
-    trainer_img = f"ghcr.io/yoao-labs/trainer-libreyolo@sha256:{'d' * 64}"
     infer_img = f"ghcr.io/yoao-labs/infer-libreyolo@sha256:{'e' * 64}"
-    trainer_manifest = {
-        "manifest_schema": "yoao-extension-manifest/v1",
-        "extension_point": "trainer",
-        "protocol_version": "yoao-trainer/v1",
-        "plugin_id": "yoao.trainer.libreyolo",
-        "version": "1.0.0",
-        "display_name": "LibreYOLO Trainer",
-        "publisher": "YOAO",
-        "license": "MIT",
-        "entrypoint": ["python3", "-m", "libreyolo_trainer"],
-        "capabilities": ["train"],
-        "resource": {"memory_mb": 1024, "cpus": 2},
-        "artifact": "should-be-stripped",
-        "extension": {"framework_id": "libreyolo"},
-    }
-    caps_payload = {
-        "protocol_version": "yoao-trainer/v1",
-        "framework_id": "libreyolo",
-        "framework_version": "1.0.0",
-        "supported_tasks": ["detect"],
-        "supported_dataset_contracts": ["coco_detection_v1"],
-        "architectures": [
-            {
-                "id": "libreyolo9t",
-                "family": "yolo",
-                "tasks": ["detect"],
-            }
-        ],
-    }
-    caps_digest = canonical_json_digest(
-        TrainerCapabilitiesV1.model_validate(caps_payload)
-    )
 
     infer_manifest = {
         "plugin_id": "yoao.infer.libreyolo",
@@ -465,16 +463,8 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
         "allowed_asset_sources": [],
     }
 
-    oneshot_networks: list[str] = []
-
     class FakeRuntime:
         def inspect_image(self, image: str):
-            if image == trainer_img:
-                return ContainerImageInfo(
-                    image_id=f"sha256:{'1' * 64}",
-                    repo_digests=(trainer_img,),
-                    labels={"io.yoao.plugin.manifest": json.dumps(trainer_manifest)},
-                )
             if image == infer_img:
                 return ContainerImageInfo(
                     image_id=f"sha256:{'2' * 64}",
@@ -482,93 +472,6 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
                     labels={"io.yoao.plugin.manifest": json.dumps(infer_manifest)},
                 )
             raise RuntimeError("image not found")
-
-        def run_oneshot(self, spec):
-            oneshot_networks.append(spec.network)
-            assert spec.network == "none"
-            if "describe" in spec.command:
-                return json.dumps(caps_payload)
-            if "validate-config" in spec.command:
-                return json.dumps({"valid": True})
-            if "train" in spec.command:
-                out_mount = next(m for m in spec.mounts if m.target == "/output")
-                in_mount = next(m for m in spec.mounts if m.target == "/input")
-                assert in_mount.readonly is True
-                weight_bytes = b"fake-weights-bytes"
-                (out_mount.source / "best.pt").write_bytes(weight_bytes)
-                ckpt_bytes = b"fake-ckpt-bytes"
-                (out_mount.source / "last.ckpt").write_bytes(ckpt_bytes)
-                (out_mount.source / "events.jsonl").write_text(
-                    json.dumps({"type": "epoch", "epoch": 1, "loss": 0.42}) + "\n",
-                    encoding="utf-8",
-                )
-                (out_mount.source / "result.json").write_text(
-                    json.dumps(
-                        {
-                            "status": "succeeded",
-                            "weights": [{"path": "best.pt"}],
-                            "checkpoints": [{"path": "last.ckpt"}],
-                            "loaded_members": ["libreyolo"],
-                        }
-                    ),
-                    encoding="utf-8",
-                )
-                return ""
-            raise AssertionError(f"unexpected command: {spec.command}")
-
-    trainer_calls: list[tuple[str, dict]] = []
-
-    class FakeTrainerClient:
-        def register(
-            self, manifest, capabilities, *, execution_mode, source_tier, artifact
-        ):
-            assert "artifact" not in manifest
-            trainer_calls.append(
-                ("register", {"artifact": artifact, "tier": source_tier})
-            )
-            return SimpleNamespace(
-                plugin_id="yoao.trainer.libreyolo",
-                framework_id="libreyolo",
-                version="1.0.0",
-                status="registered",
-                revision=1,
-                capabilities_digest=caps_digest,
-            )
-
-        def qualify(
-            self,
-            plugin_id,
-            *,
-            expected_revision,
-            qualification_report_sha256,
-            qualification_report,
-        ):
-            assert qualification_report["passed"] is True
-            assert qualification_report["network_mode"] == "none"
-            assert (
-                canonical_json_digest(qualification_report)
-                == qualification_report_sha256
-            )
-            trainer_calls.append(("qualify", {"revision": expected_revision}))
-            return SimpleNamespace(
-                plugin_id=plugin_id,
-                framework_id="libreyolo",
-                version="1.0.0",
-                status="qualified",
-                revision=2,
-                capabilities_digest=caps_digest,
-            )
-
-        def enable(self, plugin_id, *, expected_revision):
-            trainer_calls.append(("enable", {"revision": expected_revision}))
-            return SimpleNamespace(
-                plugin_id=plugin_id,
-                framework_id="libreyolo",
-                version="1.0.0",
-                status="enabled",
-                revision=3,
-                capabilities_digest=caps_digest,
-            )
 
     deployed_inst_id = uuid4()
     deployment_calls: list[str] = []
@@ -639,27 +542,12 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
         allowed_image_hosts=["ghcr.io"],
         docker_network="yoao-plugins",
         allowed_ports=[18100],
-        api_client=SimpleNamespace(trainer_plugins=FakeTrainerClient()),
+        api_client=SimpleNamespace(),
         runtime=FakeRuntime(),
         deployment_factory=lambda sd: FakeDeployment(sd),
         runner_id="runner-unit",
     )
     runner.write_heartbeat()
-
-    j_tr = store.reserve(
-        action="onboard_trainer_container",
-        payload={"image": trainer_img, "source_tier": "official", "auto_enable": True},
-        requested_by_id=str(uuid4()),
-        requested_by_role="super_admin",
-        expected_deployment="local-host",
-        expected_runner_id="runner-unit",
-    )
-    store.publish(j_tr["id"])
-    done_tr = runner.poll_once()
-    assert done_tr is not None and done_tr["status"] == "succeeded"
-    assert done_tr["result"]["status"] == "enabled"
-    assert [c[0] for c in trainer_calls] == ["register", "qualify", "enable"]
-    assert oneshot_networks == ["none", "none", "none"]
 
     j_dep = store.reserve(
         action="deploy_inference_container",
@@ -860,13 +748,14 @@ async def test_multi_node_http_runner_heartbeat_claim_progress_and_isolation(
             r_sub_local = await client.post(
                 "/api/v1/admin/plugin-deployments/jobs",
                 json={
-                    "action": "onboard_trainer_container",
+                    "action": "deploy_inference_container",
                     "expected_deployment": "local-host",
                     "expected_runner_id": "runner-local",
-                    "onboard_trainer": {
-                        "image": f"ghcr.io/yoao-labs/trainer@sha256:{'a' * 64}",
-                        "source_tier": "official",
-                        "auto_enable": False,
+                    "deploy_inference": {
+                        "name": "infer-local",
+                        "image": f"ghcr.io/yoao-labs/infer@sha256:{'a' * 64}",
+                        "host_port": 18100,
+                        "cpus": 2,
                     },
                 },
             )
@@ -875,13 +764,14 @@ async def test_multi_node_http_runner_heartbeat_claim_progress_and_isolation(
             r_conflict = await client.post(
                 "/api/v1/admin/plugin-deployments/jobs",
                 json={
-                    "action": "onboard_trainer_container",
+                    "action": "deploy_inference_container",
                     "expected_deployment": "remote-17",
                     "expected_runner_id": "runner-17",
-                    "onboard_trainer": {
-                        "image": f"ghcr.io/yoao-labs/trainer@sha256:{'b' * 64}",
-                        "source_tier": "official",
-                        "auto_enable": False,
+                    "deploy_inference": {
+                        "name": "infer-17-conflict",
+                        "image": f"ghcr.io/yoao-labs/infer@sha256:{'b' * 64}",
+                        "host_port": 18105,
+                        "cpus": 2,
                     },
                 },
             )

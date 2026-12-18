@@ -292,14 +292,6 @@ export interface ManageInferenceContainerPayload {
   tail?: number | null;
 }
 
-export interface OnboardTrainerContainerPayload {
-  execution_mode?: "container" | "local_process";
-  image?: string | null;
-  package_path?: string | null;
-  source_tier?: "official" | "third_party";
-  auto_enable?: boolean;
-}
-
 export interface BuildPluginImagePayload {
   catalog_id?: string | null;
   source_mode: "official_catalog" | "local_source" | "git_url";
@@ -347,7 +339,6 @@ export interface PluginDeployJobSubmission {
   manage_ssh?: ManageInferenceSshPayload;
   update_inference?: UpdateInferencePluginPayload;
   manage_inference?: ManageInferenceContainerPayload;
-  onboard_trainer?: OnboardTrainerContainerPayload;
   build_image?: BuildPluginImagePayload;
   deploy_notification_channel?: DeployNotificationChannelContainerPayload;
   manage_notification_channel?: ManageNotificationChannelContainerPayload;

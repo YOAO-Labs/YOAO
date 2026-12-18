@@ -381,14 +381,22 @@ class RunnerEphemeralConsumeOut(BaseModel):
     passphrase: str | None = None
 
 
-class OnboardTrainerContainerPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    execution_mode: Literal["container", "local_process"] = "container"
-    image: StrictStr | None = Field(default=None, min_length=1, max_length=512)
-    package_path: StrictStr | None = Field(default=None, min_length=1, max_length=512)
-    source_tier: Literal["official", "third_party"] = "third_party"
-    auto_enable: StrictBool = False
+SubmitDeployAction = Literal[
+    "deploy_inference_container",
+    "deploy_inference_uv",
+    "deploy_inference_ssh",
+    "manage_inference_ssh",
+    "update_inference_plugin",
+    "start_inference_container",
+    "stop_inference_container",
+    "retire_inference_container",
+    "logs_inference_container",
+    "build_plugin_image",
+    "deploy_notification_channel_container",
+    "start_notification_channel_container",
+    "stop_notification_channel_container",
+    "retire_notification_channel_container",
+]
 
 
 class BuildPluginImagePayload(BaseModel):
@@ -437,7 +445,7 @@ class ManageNotificationChannelContainerPayload(BaseModel):
 class PluginDeployJobSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: DeployAction
+    action: SubmitDeployAction
     expected_deployment: StrictStr = Field(min_length=1, max_length=128)
     expected_runner_id: StrictStr = Field(min_length=1, max_length=128)
     deploy_inference: DeployInferenceContainerPayload | None = None
@@ -446,7 +454,6 @@ class PluginDeployJobSubmission(BaseModel):
     manage_ssh: ManageInferenceSshPayload | None = None
     update_inference: UpdateInferencePluginPayload | None = None
     manage_inference: ManageInferenceContainerPayload | None = None
-    onboard_trainer: OnboardTrainerContainerPayload | None = None
     build_image: BuildPluginImagePayload | None = None
     deploy_notification_channel: DeployNotificationChannelContainerPayload | None = None
     manage_notification_channel: ManageNotificationChannelContainerPayload | None = None
@@ -460,7 +467,6 @@ class PluginDeployJobSubmission(BaseModel):
             "manage_ssh": self.manage_ssh is not None,
             "update_inference": self.update_inference is not None,
             "manage_inference": self.manage_inference is not None,
-            "onboard_trainer": self.onboard_trainer is not None,
             "build_image": self.build_image is not None,
             "deploy_notification_channel": self.deploy_notification_channel is not None,
             "manage_notification_channel": self.manage_notification_channel is not None,
@@ -475,7 +481,6 @@ class PluginDeployJobSubmission(BaseModel):
             "stop_inference_container": "manage_inference",
             "retire_inference_container": "manage_inference",
             "logs_inference_container": "manage_inference",
-            "onboard_trainer_container": "onboard_trainer",
             "build_plugin_image": "build_image",
             "deploy_notification_channel_container": "deploy_notification_channel",
             "start_notification_channel_container": "manage_notification_channel",
@@ -505,9 +510,6 @@ class PluginDeployJobSubmission(BaseModel):
         if self.action == "update_inference_plugin":
             assert self.update_inference is not None
             return self.update_inference.model_dump(mode="json")
-        if self.action == "onboard_trainer_container":
-            assert self.onboard_trainer is not None
-            return self.onboard_trainer.model_dump(mode="json")
         if self.action == "build_plugin_image":
             assert self.build_image is not None
             return self.build_image.model_dump(mode="json")
@@ -1883,17 +1885,6 @@ async def submit_plugin_deploy_job(
                         "frozen_executions": usage.frozen_executions,
                     },
                 )
-    if data.action == "onboard_trainer_container":
-        from app.services.plugin_egress_settings import (
-            get_effective_inference_security_profile,
-        )
-
-        effective_profile = get_effective_inference_security_profile()
-        payload["security_profile"] = effective_profile
-        if effective_profile == "strict":
-            payload["auto_enable"] = False
-        elif effective_profile == "lan":
-            payload["auto_enable"] = True
     if data.action == "deploy_notification_channel_container":
         from app.services.notification_channel_delivery import channel_encryption_key
 

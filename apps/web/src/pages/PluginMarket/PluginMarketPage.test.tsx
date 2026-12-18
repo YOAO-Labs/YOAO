@@ -386,7 +386,47 @@ describe("PluginMarketPage", () => {
     const regTrainerSpy = vi
       .spyOn(adminTrainerPluginsApi, "register")
       .mockResolvedValue({} as never);
-    const qualifySpy = vi.spyOn(adminTrainerPluginsApi, "qualify").mockResolvedValue({} as never);
+    const retryTrialSpy = vi.spyOn(adminTrainerPluginsApi, "retryPluginTrial").mockResolvedValue({
+      id: "trial-1",
+      plugin_id: "yoao.trainer.libreyolo",
+      execution_mode: "container",
+      artifact,
+      package_path: null,
+      source_tier: "official",
+      security_profile: "strict",
+      auto_enable: false,
+      target_resource_id: null,
+      status: "succeeded",
+      phase: "completed",
+      cancel_requested: false,
+      resource_id: "local/cpu-0",
+      executor_id: "executor-1",
+      exit_code: 0,
+      logs: [],
+      trial_evidence: {
+        protocol_version: "yoao-trainer/v1",
+        validate_config_ok: true,
+        real_train_ok: true,
+        exit_code: 0,
+        events_count: 3,
+        events_sha256: "d".repeat(64),
+        result_sha256: "e".repeat(64),
+        weights: [{ path: "best.pt", sha256: "f".repeat(64), size_bytes: 1024 }],
+        checkpoints: [],
+        loaded_members: ["train:00000000-0000-4000-8000-000000005b11"],
+        trial_published: false,
+      },
+      qualification_report_sha256: "c".repeat(64),
+      result_plugin: null,
+      error_code: null,
+      error_message: null,
+      trial_published: false,
+      heartbeat_at: null,
+      started_at: null,
+      completed_at: "2026-12-14T00:00:05Z",
+      created_at: "2026-12-14T00:00:00Z",
+      updated_at: "2026-12-14T00:00:05Z",
+    });
     vi.spyOn(adminTrainerPluginsApi, "list").mockResolvedValue([
       {
         id: "tr-1",
@@ -466,25 +506,12 @@ describe("PluginMarketPage", () => {
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "核验资格：LibreYOLO 训练器" }));
-    const report = {
-      passed: true,
-      plugin_id: "yoao.trainer.libreyolo",
-      version: "1.0.0",
-      execution_mode: "container",
-      capabilities_digest: capsDigest,
-      artifact,
-    };
-    const expectedSha = await canonicalJsonSha256(report);
-    fireEvent.change(await screen.findByLabelText(/隔离冒烟资格核验报告/), {
-      target: { value: JSON.stringify(report) },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /提交资格核验报告并晋升/ }));
+    expect(screen.queryByLabelText(/隔离冒烟资格核验报告/)).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "发起执行器试训核验" }));
 
     await waitFor(() => {
-      expect(qualifySpy).toHaveBeenCalledWith("yoao.trainer.libreyolo", {
-        expected_revision: 1,
-        qualification_report_sha256: expectedSha,
-        qualification_report: report,
+      expect(retryTrialSpy).toHaveBeenCalledWith("yoao.trainer.libreyolo", {
+        auto_enable: false,
       });
     });
   });
@@ -829,63 +856,76 @@ describe("PluginMarketPage", () => {
       requires_inspection: false,
       jobs: [],
     });
-    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
-      id: "job-trainer-1",
-      action: "onboard_trainer_container",
-      status: "queued",
-      phase: "queued",
-      created_at: "2026-12-14T10:00:00Z",
-      updated_at: "2026-12-14T10:00:00Z",
-      deployment: "local-host",
-      events: [],
-      error: null,
-      result: null,
-      requires_inspection: false,
-    });
-    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue({
-      id: "job-trainer-1",
-      action: "onboard_trainer_container",
+    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob");
+    const trainerDigest = `ghcr.io/yoao-labs/trainer-libreyolo@sha256:${"b".repeat(64)}`;
+    const startTrialSpy = vi.spyOn(adminTrainerPluginsApi, "startTrial").mockResolvedValue({
+      id: "trial-trainer-1",
+      plugin_id: "yoao.trainer.libreyolo",
+      execution_mode: "container",
+      artifact: trainerDigest,
+      package_path: null,
+      source_tier: "third_party",
+      security_profile: "lan",
+      auto_enable: true,
+      target_resource_id: null,
       status: "succeeded",
-      phase: "complete",
+      phase: "completed",
+      cancel_requested: false,
+      resource_id: "local/cpu-0",
+      executor_id: "executor-1",
+      exit_code: 0,
+      logs: [],
+      trial_evidence: {
+        protocol_version: "yoao-trainer/v1",
+        validate_config_ok: true,
+        real_train_ok: true,
+        exit_code: 0,
+        events_count: 3,
+        events_sha256: "d".repeat(64),
+        result_sha256: "e".repeat(64),
+        weights: [{ path: "best.pt", sha256: "f".repeat(64), size_bytes: 1024 }],
+        checkpoints: [],
+        loaded_members: ["train:00000000-0000-4000-8000-000000005b11"],
+        trial_published: false,
+      },
+      qualification_report_sha256: "c".repeat(64),
+      result_plugin: null,
+      error_code: null,
+      error_message: null,
+      trial_published: false,
+      heartbeat_at: null,
+      started_at: null,
+      completed_at: "2026-12-14T10:00:03Z",
       created_at: "2026-12-14T10:00:00Z",
       updated_at: "2026-12-14T10:00:03Z",
-      deployment: "local-host",
-      events: [
-        { at: "2026-12-14T10:00:03Z", message: "训练器自动冒烟核验完成。", kind: "success" },
-      ],
-      error: null,
-      result: null,
-      requires_inspection: false,
     });
     const regNotifSpy = vi
       .spyOn(notificationChannelsApi, "registerAdmin")
       .mockResolvedValue({} as never);
 
-    const trainerDigest = `ghcr.io/yoao-labs/trainer-libreyolo@sha256:${"b".repeat(64)}`;
     const { unmount } = renderMarket("/plugins?plugin=yoao.trainer.libreyolo&pTab=setup");
 
     fireEvent.click(await screen.findByRole("button", { name: /容器自动接入/ }));
-    expect(await screen.findByText("部署器在线")).toBeInTheDocument();
     expect(screen.queryByLabelText("选择要部署的容器插件类型")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("实例名称")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/训练器镜像/), {
+    fireEvent.change(await screen.findByLabelText("训练器镜像引用"), {
       target: { value: trainerDigest },
     });
-    fireEvent.click(screen.getByRole("button", { name: "提交训练器自动接入" }));
+    fireEvent.click(screen.getByRole("button", { name: "发起执行器试训接入" }));
 
     await waitFor(() => {
-      expect(submitSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "onboard_trainer_container",
-          onboard_trainer: expect.objectContaining({
-            image: trainerDigest,
-            auto_enable: false,
-          }),
-        }),
-      );
+      expect(startTrialSpy).toHaveBeenCalledWith({
+        execution_mode: "container",
+        image: trainerDigest,
+        package_path: null,
+        plugin_id: null,
+        catalog_id: "yoao.trainer.libreyolo",
+        auto_enable: true,
+      });
     });
-    expect(await screen.findByText("训练器自动冒烟核验完成。")).toBeInTheDocument();
+    expect(submitSpy).not.toHaveBeenCalled();
+    expect(await screen.findByText("试训产物未发布至模型列表")).toBeInTheDocument();
 
     unmount();
     renderMarket("/plugins?plugin=yoao-feishu-dm&pTab=setup");
