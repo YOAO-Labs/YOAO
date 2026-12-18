@@ -11,21 +11,12 @@ import uuid
 
 from fastapi.testclient import TestClient
 import pytest
-
-from app.api.v1 import admin_trainer_plugins as trainer_api
-from app.db.enums import UserRole
-from app.deps import get_current_user, get_db
-from app.main import app
-from app.schemas.trainer_plugin import (
-    QualifyTrainerPluginRequest,
-    TrainerPluginRecord,
+from training_contract.trainer_plugin import (
+    TRAINER_PROTOCOL_VERSION,
+    TrainerCapabilitiesV1,
+    canonical_json_digest,
+    trainer_entrypoint_digest,
 )
-from app.services.identity_contracts import IdentityActorFacts
-from app.services.trainer_plugins import (
-    entrypoint_digest,
-    validate_qualification_report,
-)
-from training_contract.trainer_plugin import canonical_json_digest
 from yoao._trainer_trial import (
     TrainerTrialCancelledError,
     TrainerTrialError,
@@ -34,20 +25,68 @@ from yoao._trainer_trial import (
     verify_trial_output_directory,
 )
 
+from app.api.v1 import admin_trainer_plugins as trainer_api
+from app.api.v1 import plugins as plugins_api
+from app.db.enums import UserRole
+from app.deps import get_current_user, get_db
+from app.main import app
+from app.schemas.trainer_plugin import (
+    QualifyTrainerPluginRequest,
+    RegisterTrainerPluginRequest,
+    TrainerPluginRecord,
+)
+from app.services.identity_contracts import IdentityActorFacts
+from app.services.trainer_plugins import (
+    build_verified_qualification_report,
+    entrypoint_digest,
+    validate_qualification_report,
+    validate_registration_payload,
+)
+from app.services.trainer_plugins_data import TrainerPluginsPostgresData
 
-def _write_fake_trainer_script(pkg_dir: Path, mode: str) -> Path:
+
+def _write_fake_v1_trainer_script(pkg_dir: Path, mode: str) -> Path:
     script = pkg_dir / "trainer_cli.py"
     code = f"""
 import hashlib, json, pathlib, sys, time
+from training_contract.input_membership import (
+    contract_for,
+    member_records,
+    observed_members,
+    receipt_for,
+)
+from training_contract.trainer_plugin import (
+    TRAINER_PROTOCOL_VERSION,
+    TrainArtifactV1,
+    TrainEventV1,
+    TrainReceiptV1,
+    TrainSpecV1,
+    ValidateConfigResultV1,
+    atomic_write_json,
+    canonical_json_digest,
+    write_event_jsonl,
+)
 
 cmd = sys.argv[1]
 if cmd == "validate-config":
-    print(json.dumps({{"valid": True}}))
+    cfg_path = pathlib.Path(sys.argv[sys.argv.index("--config") + 1])
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    res = ValidateConfigResultV1(
+        protocol_version=TRAINER_PROTOCOL_VERSION,
+        valid=True,
+        schema_id="demo-schema-v1",
+        schema_digest=canonical_json_digest({{"f": cfg["framework_id"], "t": cfg["task"]}}),
+        resolved_config=cfg.get("parameters", {{}}),
+        effective_values=cfg.get("parameters", {{}}),
+    )
+    print(json.dumps(res.model_dump(mode="json")))
     sys.exit(0)
+
 if cmd == "train":
-    out_idx = sys.argv.index("--output") + 1
-    out_dir = pathlib.Path(sys.argv[out_idx])
-    resume = "--resume" in sys.argv
+    assert "--config" not in sys.argv and "--input" not in sys.argv
+    spec_path = pathlib.Path(sys.argv[sys.argv.index("--spec") + 1])
+    out_dir = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
+    spec = TrainSpecV1.model_validate(json.loads(spec_path.read_text(encoding="utf-8")))
     mode = {mode!r}
     if mode == "fail_train":
         print("training diverged", file=sys.stderr)
@@ -57,40 +96,173 @@ if cmd == "train":
     if mode == "sleep_cancel":
         time.sleep(30)
         sys.exit(0)
+
+    dataset_dir = pathlib.Path(spec.dataset_dir)
+    ds_manifest = json.loads((dataset_dir / "manifest.json").read_text(encoding="utf-8"))
+    ident = json.loads((spec_path.parent / "dataset-identity.json").read_text(encoding="utf-8"))
+    records = member_records(ds_manifest)
+    members = {{
+        "train": observed_members(records, "train", ["images/train/sample_1.png"]),
+        "val": observed_members(records, "val", ["images/val/sample_2.png"]),
+    }}
+    trial_cfg = {{
+        "adapter_revision": 3,
+        "trainer_protocol": TRAINER_PROTOCOL_VERSION,
+        "trial_mode": True,
+        "publish_allowed": False,
+        "run_purpose": "trainer_trial",
+        "framework": spec.framework_id,
+        "architecture_id": spec.architecture_id,
+        "task": spec.task,
+        "dataset_contract": spec.dataset_contract,
+        "dataset_id": ident["dataset_id"],
+        "dataset_sha256": ident["dataset_sha256"],
+        "dataset_digest": spec.dataset_snapshot_digest,
+        "validation_digest": ds_manifest["validation_digest"],
+        "classes": ds_manifest["classes"],
+        "parameters": spec.parameters,
+        "input_contract": contract_for(ds_manifest),
+    }}
+    membership = receipt_for(trial_cfg, spec.run_id, spec.attempt_id, members)
+    mem_path = out_dir / "input-membership.json"
+    atomic_write_json(mem_path, membership)
+    mem_bytes = mem_path.read_bytes()
+
+    resumed = spec.resume_checkpoint_path is not None
+    write_event_jsonl(
+        out_dir / "events.jsonl",
+        TrainEventV1(
+            seq=1,
+            kind="epoch",
+            epoch=1,
+            total_epochs=int(spec.parameters.get("epochs", 1)),
+            metrics={{"loss": 0.25}},
+            detail={{"resumed_from_checkpoint": resumed}},
+        ),
+    )
+
     if mode == "missing_weights":
-        (out_dir / "events.jsonl").write_text(json.dumps({{"type": "epoch", "epoch": 1, "loss": 0.5}}) + "\\n")
-        (out_dir / "result.json").write_text(json.dumps({{"status": "succeeded", "weights": []}}))
+        receipt = TrainReceiptV1(
+            protocol_version=TRAINER_PROTOCOL_VERSION,
+            status="succeeded",
+            artifacts=[
+                TrainArtifactV1(
+                    role="input_membership",
+                    filename="input-membership.json",
+                    sha256=hashlib.sha256(mem_bytes).hexdigest(),
+                    size_bytes=len(mem_bytes),
+                )
+            ],
+        )
+        atomic_write_json(out_dir / "result.json", receipt)
         sys.exit(0)
-    if mode == "forged_hash":
-        (out_dir / "best.pt").write_bytes(b"real-weight-bytes")
-        (out_dir / "events.jsonl").write_text(json.dumps({{"type": "epoch", "epoch": 1, "loss": 0.5}}) + "\\n")
-        (out_dir / "result.json").write_text(json.dumps({{
-            "status": "succeeded",
-            "weights": [{{"path": "best.pt", "sha256": "0" * 64}}],
-        }}))
-        sys.exit(0)
+
     w_bytes = b"trained-model-weights-v1"
     c_bytes = b"checkpoint-epoch-1"
     (out_dir / "best.pt").write_bytes(w_bytes)
-    (out_dir / "last.ckpt").write_bytes(c_bytes)
-    (out_dir / "events.jsonl").write_text(json.dumps({{"type": "epoch", "epoch": 1, "loss": 0.25}}) + "\\n")
-    (out_dir / "result.json").write_text(json.dumps({{
-        "status": "succeeded",
-        "resumed_from_checkpoint": resume,
-        "loaded_members": ["demo_trainer"],
-        "weights": [{{"path": "best.pt", "sha256": hashlib.sha256(w_bytes).hexdigest()}}],
-        "checkpoints": [{{"path": "last.ckpt", "sha256": hashlib.sha256(c_bytes).hexdigest()}}],
-    }}))
+    (out_dir / "checkpoint-0001.pt").write_bytes(c_bytes)
+    w_sha = "0" * 64 if mode == "forged_hash" else hashlib.sha256(w_bytes).hexdigest()
+    receipt = TrainReceiptV1(
+        protocol_version=TRAINER_PROTOCOL_VERSION,
+        status="succeeded",
+        artifacts=[
+            TrainArtifactV1(
+                role="weights",
+                filename="best.pt",
+                sha256=w_sha,
+                size_bytes=len(w_bytes),
+            ),
+            TrainArtifactV1(
+                role="checkpoint",
+                filename="checkpoint-0001.pt",
+                sha256=hashlib.sha256(c_bytes).hexdigest(),
+                size_bytes=len(c_bytes),
+            ),
+            TrainArtifactV1(
+                role="input_membership",
+                filename="input-membership.json",
+                sha256=hashlib.sha256(mem_bytes).hexdigest(),
+                size_bytes=len(mem_bytes),
+            ),
+        ],
+    )
+    atomic_write_json(out_dir / "result.json", receipt)
     sys.exit(0)
 """
     script.write_text(code, encoding="utf-8")
     return script
 
 
-def test_real_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
+def _sample_manifest(
+    plugin_id: str = "yoao.trainer.demo", version: str = "1.0.0"
+) -> dict:
+    return {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "trainer",
+        "protocol_version": TRAINER_PROTOCOL_VERSION,
+        "plugin_id": plugin_id,
+        "version": version,
+        "display_name": f"Demo {version}",
+        "entrypoint": ["python", "-m", "demo_trainer"],
+        "capabilities": ["train"],
+        "resource": {"memory_mb": 1024, "cpus": 1},
+        "extension": {"framework_id": "demo", "requires_gpu": False},
+    }
+
+
+def _sample_capabilities(version: str = "1.0.0") -> TrainerCapabilitiesV1:
+    return TrainerCapabilitiesV1.model_validate(
+        {
+            "protocol_version": TRAINER_PROTOCOL_VERSION,
+            "framework_id": "demo",
+            "framework_version": version,
+            "supported_tasks": ["detect"],
+            "supported_dataset_contracts": ["ultralytics-bbox-1"],
+            "architectures": [{"id": "demo-s", "family": "demo", "tasks": ["detect"]}],
+        }
+    )
+
+
+def _sample_trial_evidence(ep: list[str] | None = None) -> dict:
+    return {
+        "protocol_version": TRAINER_PROTOCOL_VERSION,
+        "validate_config_ok": True,
+        "real_train_ok": True,
+        "exit_code": 0,
+        "events_count": 2,
+        "events_sha256": hashlib.sha256(b"events").hexdigest(),
+        "result_sha256": hashlib.sha256(b"result").hexdigest(),
+        "weights": [
+            {
+                "path": "best.pt",
+                "sha256": hashlib.sha256(b"w").hexdigest(),
+                "size_bytes": 128,
+            }
+        ],
+        "checkpoints": [
+            {
+                "path": "checkpoint-0001.pt",
+                "sha256": hashlib.sha256(b"c").hexdigest(),
+                "size_bytes": 64,
+            }
+        ],
+        "loaded_members": [
+            "train:00000000-0000-4000-8000-000000005b11",
+            "val:00000000-0000-4000-8000-000000005b12",
+        ],
+        "trial_published": False,
+        "network_mode": "none",
+        "entrypoint_digest": entrypoint_digest(ep or ["python", "-m", "demo_trainer"]),
+    }
+
+
+def test_real_v1_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
+    assert entrypoint_digest(["python", "-m", "demo"]) == trainer_entrypoint_digest(
+        ["python", "-m", "demo"]
+    )
     ok_dir = tmp_path / "ok"
     ok_dir.mkdir()
-    ok_script = _write_fake_trainer_script(ok_dir, "ok")
+    ok_script = _write_fake_v1_trainer_script(ok_dir, "ok")
     ev = run_trainer_trial_qualification(
         execution_mode="local_process",
         entrypoint=[sys.executable, str(ok_script)],
@@ -99,6 +271,7 @@ def test_real_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
         task="detect",
         package_dir=ok_dir,
     )
+    assert ev["protocol_version"] == TRAINER_PROTOCOL_VERSION
     assert ev["validate_config_ok"] is True
     assert ev["real_train_ok"] is True
     assert ev["exit_code"] == 0
@@ -106,7 +279,13 @@ def test_real_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
     assert ev["trial_published"] is False
     assert len(ev["weights"]) == 1
     assert len(ev["checkpoints"]) == 1
+    assert len(ev["loaded_members"]) == 2
+    assert ev["entrypoint_digest"] == entrypoint_digest(
+        [sys.executable, str(ok_script)]
+    )
 
+    seed_ckpt = tmp_path / "seed.ckpt"
+    seed_ckpt.write_bytes(b"seed-ckpt")
     resumed = run_trainer_trial_qualification(
         execution_mode="local_process",
         entrypoint=[sys.executable, str(ok_script)],
@@ -114,13 +293,13 @@ def test_real_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
         architecture="demo-s",
         task="detect",
         package_dir=ok_dir,
-        resume_checkpoint="last.ckpt",
+        resume_checkpoint=seed_ckpt,
     )
     assert resumed["resumed_from_checkpoint"] is True
 
     fail_dir = tmp_path / "fail"
     fail_dir.mkdir()
-    fail_script = _write_fake_trainer_script(fail_dir, "fail_train")
+    fail_script = _write_fake_v1_trainer_script(fail_dir, "fail_train")
     with pytest.raises(TrainerTrialError, match="真实试训失败"):
         run_trainer_trial_qualification(
             execution_mode="local_process",
@@ -133,7 +312,7 @@ def test_real_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
 
     forged_dir = tmp_path / "forged"
     forged_dir.mkdir()
-    forged_script = _write_fake_trainer_script(forged_dir, "forged_hash")
+    forged_script = _write_fake_v1_trainer_script(forged_dir, "forged_hash")
     with pytest.raises(TrainerTrialError, match="疑似伪造结果"):
         run_trainer_trial_qualification(
             execution_mode="local_process",
@@ -146,8 +325,8 @@ def test_real_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
 
     missing_dir = tmp_path / "missing"
     missing_dir.mkdir()
-    missing_script = _write_fake_trainer_script(missing_dir, "missing_weights")
-    with pytest.raises(TrainerTrialError, match="未声明任何权重产物"):
+    missing_script = _write_fake_v1_trainer_script(missing_dir, "missing_weights")
+    with pytest.raises(TrainerTrialError, match="未声明任何 weights"):
         run_trainer_trial_qualification(
             execution_mode="local_process",
             entrypoint=[sys.executable, str(missing_script)],
@@ -159,8 +338,8 @@ def test_real_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
 
     oom_dir = tmp_path / "oom"
     oom_dir.mkdir()
-    oom_script = _write_fake_trainer_script(oom_dir, "oom")
-    with pytest.raises(TrainerTrialOomError, match="OOM"):
+    oom_script = _write_fake_v1_trainer_script(oom_dir, "oom")
+    with pytest.raises(TrainerTrialOomError, match="137"):
         run_trainer_trial_qualification(
             execution_mode="local_process",
             entrypoint=[sys.executable, str(oom_script)],
@@ -172,7 +351,7 @@ def test_real_trial_success_resume_and_failure_modes(tmp_path: Path) -> None:
 
     cancel_dir = tmp_path / "cancel"
     cancel_dir.mkdir()
-    cancel_script = _write_fake_trainer_script(cancel_dir, "sleep_cancel")
+    cancel_script = _write_fake_v1_trainer_script(cancel_dir, "sleep_cancel")
     cancel_ev = threading.Event()
     timer = threading.Timer(0.2, cancel_ev.set)
     timer.start()
@@ -198,24 +377,52 @@ def test_verify_trial_output_blocks_symlink_escape(tmp_path: Path) -> None:
     out_dir.mkdir()
     (out_dir / "best.pt").symlink_to(outside)
     (out_dir / "events.jsonl").write_text(
-        json.dumps({"type": "epoch", "epoch": 1, "loss": 0.1}) + "\n",
+        json.dumps({"seq": 1, "kind": "epoch", "epoch": 1, "metrics": {"loss": 0.1}})
+        + "\n",
         encoding="utf-8",
     )
     (out_dir / "result.json").write_text(
-        json.dumps({"status": "succeeded", "weights": [{"path": "best.pt"}]}),
+        json.dumps(
+            {
+                "protocol_version": TRAINER_PROTOCOL_VERSION,
+                "status": "succeeded",
+                "artifacts": [
+                    {
+                        "role": "weights",
+                        "filename": "best.pt",
+                        "sha256": hashlib.sha256(b"do-not-read").hexdigest(),
+                        "size_bytes": 11,
+                    }
+                ],
+            }
+        ),
         encoding="utf-8",
     )
     with pytest.raises(TrainerTrialError, match="越界|符号链接"):
         verify_trial_output_directory(out_dir)
 
 
-def test_validate_qualification_report_requires_real_trial_evidence() -> None:
+def test_validate_qualification_report_rejects_old_report_replay_and_spoofed_tier() -> (
+    None
+):
+    reg_payload = validate_registration_payload(
+        RegisterTrainerPluginRequest(
+            manifest=_sample_manifest(),
+            capabilities_snapshot=_sample_capabilities(),
+            execution_mode="container",
+            source_tier="official",
+            artifact=f"ghcr.io/untrusted/custom-trainer@sha256:{'9' * 64}",
+        ),
+        enforce_catalog_source_tier=True,
+    )
+    assert reg_payload["source_tier"] == "third_party"
+
     now = datetime.now(UTC)
     record = TrainerPluginRecord(
         id=uuid.uuid4(),
         plugin_id="yoao.trainer.demo",
         framework_id="demo",
-        version="1.0.0",
+        version="2.0.0",
         display_name="Demo Trainer",
         description="demo",
         publisher="YOAO Labs",
@@ -225,8 +432,8 @@ def test_validate_qualification_report_requires_real_trial_evidence() -> None:
         source_tier="official",
         status="registered",
         revision=1,
-        entrypoint=["python", "-m", "demo"],
-        capabilities=["train"],
+        entrypoint=["python", "-m", "demo_v2"],
+        capabilities=["train", "evaluate"],
         capabilities_digest="a" * 64,
         resource={"device": "cpu", "memory_mb": 1024},
         manifest={},
@@ -234,85 +441,83 @@ def test_validate_qualification_report_requires_real_trial_evidence() -> None:
         created_at=now,
         updated_at=now,
     )
-    base_report = {
-        "passed": True,
-        "plugin_id": record.plugin_id,
-        "version": record.version,
-        "execution_mode": record.execution_mode,
-        "capabilities_digest": record.capabilities_digest,
-        "entrypoint_digest": entrypoint_digest(record.entrypoint),
-    }
 
-    with pytest.raises(ValueError, match="trial_run"):
-        validate_qualification_report(
-            record,
-            QualifyTrainerPluginRequest(
-                expected_revision=1,
-                qualification_report_sha256=canonical_json_digest(base_report),
-                qualification_report=base_report,
-            ),
-        )
-
-    valid_report = {
-        **base_report,
-        "trial_run": {
-            "validate_config_ok": True,
-            "real_train_ok": True,
-            "exit_code": 0,
-            "events_count": 2,
-            "events_sha256": hashlib.sha256(b"events").hexdigest(),
-            "result_sha256": hashlib.sha256(b"result").hexdigest(),
-            "weights": [
-                {
-                    "path": "best.pt",
-                    "sha256": hashlib.sha256(b"w").hexdigest(),
-                    "size_bytes": 128,
-                }
-            ],
-            "checkpoints": [],
-            "trial_published": False,
-        },
-    }
+    valid_report, valid_sha = build_verified_qualification_report(
+        record,
+        trial_evidence=_sample_trial_evidence(record.entrypoint),
+    )
     validate_qualification_report(
         record,
         QualifyTrainerPluginRequest(
             expected_revision=1,
-            qualification_report_sha256=canonical_json_digest(valid_report),
+            qualification_report_sha256=valid_sha,
             qualification_report=valid_report,
         ),
     )
 
-    published_trial = {
-        **valid_report,
-        "trial_run": {**valid_report["trial_run"], "trial_published": True},
-    }
-    with pytest.raises(ValueError, match="trial_published must be false"):
+    old_version_report = {**valid_report, "version": "1.0.0"}
+    with pytest.raises(ValueError, match="version does not match"):
         validate_qualification_report(
             record,
             QualifyTrainerPluginRequest(
                 expected_revision=1,
-                qualification_report_sha256=canonical_json_digest(published_trial),
-                qualification_report=published_trial,
+                qualification_report_sha256=canonical_json_digest(old_version_report),
+                qualification_report=old_version_report,
+            ),
+        )
+
+    old_caps_report = {**valid_report, "capabilities": ["train"]}
+    with pytest.raises(ValueError, match="capabilities does not match"):
+        validate_qualification_report(
+            record,
+            QualifyTrainerPluginRequest(
+                expected_revision=1,
+                qualification_report_sha256=canonical_json_digest(old_caps_report),
+                qualification_report=old_caps_report,
+            ),
+        )
+
+    old_ep_report = {
+        **valid_report,
+        "entrypoint_digest": entrypoint_digest(["python", "-m", "demo_v1"]),
+    }
+    with pytest.raises(ValueError, match="entrypoint_digest does not match"):
+        validate_qualification_report(
+            record,
+            QualifyTrainerPluginRequest(
+                expected_revision=1,
+                qualification_report_sha256=canonical_json_digest(old_ep_report),
+                qualification_report=old_ep_report,
             ),
         )
 
 
-def test_trainer_enable_switch_and_retire_block_when_inflight_runs_exist() -> None:
-    admin = IdentityActorFacts(
+def test_shared_enable_gate_blocks_missing_evidence_strict_non_admin_and_inflight_runs() -> (
+    None
+):
+    super_admin_actor = IdentityActorFacts(
         id=uuid.uuid4(),
         name="Admin",
         email="admin@example.com",
         role=UserRole.SUPER_ADMIN,
         is_active=True,
     )
+    project_admin_actor = IdentityActorFacts(
+        id=uuid.uuid4(),
+        name="PM",
+        email="pm@example.com",
+        role=UserRole.PROJECT_ADMIN,
+        is_active=True,
+    )
+    current_actor = {"actor": super_admin_actor}
     fake_db = MagicMock()
     fake_db.commit = AsyncMock()
     fake_db.rollback = AsyncMock()
-    app.dependency_overrides[get_current_user] = lambda: admin
+    app.dependency_overrides[get_current_user] = lambda: current_actor["actor"]
     app.dependency_overrides[get_db] = lambda: fake_db
 
     now = datetime.now(UTC)
-    new_rec = TrainerPluginRecord(
+    base_rec = TrainerPluginRecord(
         id=uuid.uuid4(),
         plugin_id="yoao.trainer.demo-v2",
         framework_id="demo",
@@ -323,7 +528,7 @@ def test_trainer_enable_switch_and_retire_block_when_inflight_runs_exist() -> No
         license="Apache-2.0",
         protocol_version="yoao-trainer/v1",
         execution_mode="container",
-        source_tier="official",
+        source_tier="third_party",
         status="qualified",
         revision=2,
         artifact=f"ghcr.io/yoao-labs/demo@sha256:{'b' * 64}",
@@ -336,7 +541,23 @@ def test_trainer_enable_switch_and_retire_block_when_inflight_runs_exist() -> No
         created_at=now,
         updated_at=now,
     )
-    old_rec = new_rec.model_copy(
+    valid_rep, valid_sha = build_verified_qualification_report(
+        base_rec, trial_evidence=_sample_trial_evidence(base_rec.entrypoint)
+    )
+    qualified_rec = base_rec.model_copy(
+        update={
+            "qualification_report": valid_rep,
+            "qualification_report_sha256": valid_sha,
+        }
+    )
+    disabled_without_evidence = base_rec.model_copy(
+        update={
+            "status": "disabled",
+            "qualification_report": None,
+            "qualification_report_sha256": None,
+        }
+    )
+    old_rec = qualified_rec.model_copy(
         update={
             "plugin_id": "yoao.trainer.demo-v1",
             "version": "1.0.0",
@@ -344,14 +565,23 @@ def test_trainer_enable_switch_and_retire_block_when_inflight_runs_exist() -> No
         }
     )
 
+    records_by_id = {
+        "yoao.trainer.demo-v2": qualified_rec,
+        "yoao.trainer.no-evidence": disabled_without_evidence,
+    }
     fake_store = MagicMock()
-    fake_store.get_plugin = AsyncMock(return_value=new_rec)
+    fake_store.get_plugin = AsyncMock(side_effect=lambda pid: records_by_id.get(pid))
+    fake_store.get_plugin_candidate = AsyncMock(return_value=None)
     fake_store.get_enabled_by_framework = AsyncMock(return_value=old_rec)
 
     try:
+        client = TestClient(app)
         with (
             patch.object(
                 trainer_api, "TrainerPluginsPostgresData", return_value=fake_store
+            ),
+            patch.object(
+                plugins_api, "TrainerPluginsPostgresData", return_value=fake_store
             ),
             patch.object(
                 trainer_api,
@@ -359,7 +589,42 @@ def test_trainer_enable_switch_and_retire_block_when_inflight_runs_exist() -> No
                 new=AsyncMock(return_value=2),
             ),
         ):
-            client = TestClient(app)
+            no_ev_admin = client.post(
+                "/api/v1/admin/trainer-plugins/yoao.trainer.no-evidence/enable",
+                json={"expected_revision": 2},
+            )
+            assert no_ev_admin.status_code == 422
+            assert (
+                no_ev_admin.json()["detail"]["error_code"]
+                == "trainer_plugin_not_qualified"
+            )
+
+            no_ev_mkt = client.post(
+                "/api/v1/plugins/instances/trainer/yoao.trainer.no-evidence/start",
+                json={"expected_revision": 2},
+            )
+            assert no_ev_mkt.status_code == 422
+            assert (
+                no_ev_mkt.json()["detail"]["error_code"]
+                == "trainer_plugin_not_qualified"
+            )
+
+            current_actor["actor"] = project_admin_actor
+            with patch(
+                "app.services.plugin_egress_settings.get_effective_inference_security_profile",
+                return_value="strict",
+            ):
+                strict_denied = client.post(
+                    "/api/v1/plugins/instances/trainer/yoao.trainer.demo-v2/start",
+                    json={"expected_revision": 2},
+                )
+                assert strict_denied.status_code == 403
+                assert (
+                    strict_denied.json()["detail"]["error_code"]
+                    == "strict_profile_requires_super_admin_approval"
+                )
+
+            current_actor["actor"] = super_admin_actor
             en = client.post(
                 "/api/v1/admin/trainer-plugins/yoao.trainer.demo-v2/enable",
                 json={"expected_revision": 2},
@@ -382,3 +647,291 @@ def test_trainer_enable_switch_and_retire_block_when_inflight_runs_exist() -> No
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_db, None)
+
+
+async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_trial_lifecycle(
+    db_session, super_admin, httpx_client, monkeypatch
+) -> None:
+    from app.config import settings
+    from app.db.models.trained_model import TrainedModelVersion
+    from sqlalchemy import func, select
+
+    exec_token = "test-executor-credential-" + "t" * 40
+    gpu_uuid = "GPU-11111111-2222-3333-4444-555555555555"
+    monkeypatch.setattr(settings, "training_enabled", True)
+    monkeypatch.setattr(settings, "training_executor_token", exec_token)
+    monkeypatch.setattr(settings, "training_gpu_uuid", gpu_uuid)
+    monkeypatch.setattr(settings, "training_node_id", "test")
+
+    _owner, token = super_admin
+    headers = {"Authorization": f"Bearer {token}"}
+    executor_headers = {"x-training-executor-token": exec_token}
+
+    store = TrainerPluginsPostgresData(db_session)
+
+    v1_artifact_bad = f"ghcr.io/yoao-labs/trainer-demo@sha256:{'1' * 64}"
+    v1_artifact_good = f"ghcr.io/yoao-labs/trainer-demo@sha256:{'2' * 64}"
+    first_reg = validate_registration_payload(
+        RegisterTrainerPluginRequest(
+            manifest=_sample_manifest("yoao.trainer.pgdemo", "1.0.0"),
+            capabilities_snapshot=_sample_capabilities("1.0.0"),
+            execution_mode="container",
+            source_tier="third_party",
+            artifact=v1_artifact_bad,
+        )
+    )
+    rec1 = await store.register_plugin(first_reg)
+    assert rec1.status == "registered" and rec1.revision == 1
+
+    retry_reg = validate_registration_payload(
+        RegisterTrainerPluginRequest(
+            manifest=_sample_manifest("yoao.trainer.pgdemo", "1.0.1"),
+            capabilities_snapshot=_sample_capabilities("1.0.1"),
+            execution_mode="container",
+            source_tier="third_party",
+            artifact=v1_artifact_good,
+        )
+    )
+    rec_retried = await store.register_plugin(retry_reg)
+    assert rec_retried.status == "registered"
+    assert rec_retried.version == "1.0.1"
+    assert rec_retried.artifact == v1_artifact_good
+    assert rec_retried.revision == 2
+
+    rep1, sha1 = build_verified_qualification_report(
+        rec_retried, trial_evidence=_sample_trial_evidence(rec_retried.entrypoint)
+    )
+    rec_qual = await store.qualify_plugin(
+        {
+            "plugin_id": rec_retried.plugin_id,
+            "expected_revision": rec_retried.revision,
+            "qualification_report_sha256": sha1,
+            "qualification_report": rep1,
+        }
+    )
+    rec_enabled = await store.transition_plugin(
+        {
+            "plugin_id": rec_qual.plugin_id,
+            "expected_revision": rec_qual.revision,
+            "target_status": "enabled",
+        }
+    )
+    assert rec_enabled.status == "enabled" and rec_enabled.version == "1.0.1"
+
+    v2_bad_artifact = f"ghcr.io/yoao-labs/trainer-demo@sha256:{'3' * 64}"
+    start_resp = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/trials",
+        headers=headers,
+        json={
+            "execution_mode": "container",
+            "image": v2_bad_artifact,
+            "plugin_id": "yoao.trainer.pgdemo",
+            "auto_enable": True,
+        },
+    )
+    assert start_resp.status_code == 202, start_resp.text
+    bad_trial_id = start_resp.json()["id"]
+
+    dup_resp = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/trials",
+        headers=headers,
+        json={
+            "execution_mode": "container",
+            "image": v2_bad_artifact,
+            "plugin_id": "yoao.trainer.pgdemo",
+            "auto_enable": True,
+        },
+    )
+    assert dup_resp.status_code == 202
+    assert dup_resp.json()["id"] == bad_trial_id
+
+    from app.services.training_adapters import configured_resource_slots
+
+    slot = configured_resource_slots()[0]
+    boot_id = str(uuid.uuid4())
+    claim_resp = await httpx_client.post(
+        "/api/v1/internal/training/claim",
+        headers=executor_headers,
+        json={
+            "executor_id": "exec-trial-1",
+            "boot_id": boot_id,
+            "claim_id": str(uuid.uuid4()),
+            "resource_id": slot["resource_id"],
+            "runtime": {
+                "executor_protocol": 3,
+                "trainer_protocols": [TRAINER_PROTOCOL_VERSION],
+                "execution_modes": ["container", "local_process"],
+                "gpu_uuid": slot["gpu_uuid"],
+            },
+        },
+    )
+    assert claim_resp.status_code == 200, claim_resp.text
+    claimed_trial = claim_resp.json()["trial_assignment"]
+    assert claimed_trial["trial_id"] == bad_trial_id
+
+    fin_fail = await httpx_client.post(
+        f"/api/v1/internal/training/trials/{bad_trial_id}/finish",
+        headers=executor_headers,
+        json={
+            "executor_id": "exec-trial-1",
+            "boot_id": boot_id,
+            "lease_token": claimed_trial["lease_token"],
+            "status": "failed",
+            "exit_code": 137,
+            "process_exited": True,
+            "error_code": "trial_oom",
+            "error_message": "OOM 137",
+        },
+    )
+    assert fin_fail.status_code == 200
+    assert fin_fail.json()["status"] == "failed"
+
+    active_after_fail = await store.get_enabled_by_framework("demo")
+    assert active_after_fail is not None
+    assert active_after_fail.plugin_id == "yoao.trainer.pgdemo"
+    assert active_after_fail.version == "1.0.1"
+    assert active_after_fail.artifact == v1_artifact_good
+
+    models_before = int(
+        (await db_session.scalar(select(func.count(TrainedModelVersion.id)))) or 0
+    )
+    v2_good_artifact = f"ghcr.io/yoao-labs/trainer-demo@sha256:{'4' * 64}"
+    monkeypatch.setattr(
+        "app.services.plugin_egress_settings.get_effective_inference_security_profile",
+        lambda: "strict",
+    )
+    strict_start = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/trials",
+        headers=headers,
+        json={
+            "execution_mode": "container",
+            "image": v2_good_artifact,
+            "plugin_id": "yoao.trainer.pgdemo",
+            "auto_enable": True,
+        },
+    )
+    assert strict_start.status_code == 202
+    assert strict_start.json()["security_profile"] == "strict"
+    assert strict_start.json()["auto_enable"] is False
+    good_trial_id = strict_start.json()["id"]
+
+    claim2 = await httpx_client.post(
+        "/api/v1/internal/training/claim",
+        headers=executor_headers,
+        json={
+            "executor_id": "exec-trial-1",
+            "boot_id": boot_id,
+            "claim_id": str(uuid.uuid4()),
+            "resource_id": slot["resource_id"],
+            "runtime": {
+                "executor_protocol": 3,
+                "trainer_protocols": [TRAINER_PROTOCOL_VERSION],
+                "execution_modes": ["container"],
+                "gpu_uuid": slot["gpu_uuid"],
+            },
+        },
+    )
+    claimed2 = claim2.json()["trial_assignment"]
+    assert claimed2["trial_id"] == good_trial_id
+
+    fin_ok = await httpx_client.post(
+        f"/api/v1/internal/training/trials/{good_trial_id}/finish",
+        headers=executor_headers,
+        json={
+            "executor_id": "exec-trial-1",
+            "boot_id": boot_id,
+            "lease_token": claimed2["lease_token"],
+            "status": "succeeded",
+            "exit_code": 0,
+            "process_exited": True,
+            "manifest": _sample_manifest("yoao.trainer.pgdemo", "2.0.0"),
+            "capabilities_snapshot": _sample_capabilities("2.0.0").model_dump(
+                mode="json"
+            ),
+            "trial_evidence": _sample_trial_evidence(),
+        },
+    )
+    assert fin_ok.status_code == 200, fin_ok.text
+    assert fin_ok.json()["status"] == "succeeded"
+    assert fin_ok.json()["trial_published"] is False
+
+    still_v1 = await store.get_enabled_by_framework("demo")
+    assert still_v1 is not None and still_v1.version == "1.0.1"
+    staged_cand = await store.get_plugin_candidate("yoao.trainer.pgdemo")
+    assert staged_cand is not None
+    assert staged_cand.version == "2.0.0" and staged_cand.status == "qualified"
+
+    approve = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.pgdemo/enable",
+        headers=headers,
+        json={"expected_revision": staged_cand.revision},
+    )
+    assert approve.status_code == 200, approve.text
+    assert approve.json()["version"] == "2.0.0"
+    assert approve.json()["status"] == "enabled"
+    assert approve.json()["artifact"] == v2_good_artifact
+
+    monkeypatch.setattr(
+        "app.services.plugin_egress_settings.get_effective_inference_security_profile",
+        lambda: "lan",
+    )
+    v3_lan_artifact = f"ghcr.io/yoao-labs/trainer-demo@sha256:{'5' * 64}"
+    lan_start = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/trials",
+        headers=headers,
+        json={
+            "execution_mode": "container",
+            "image": v3_lan_artifact,
+            "plugin_id": "yoao.trainer.pgdemo",
+            "auto_enable": True,
+        },
+    )
+    assert lan_start.status_code == 202
+    assert lan_start.json()["security_profile"] == "lan"
+    assert lan_start.json()["auto_enable"] is True
+    lan_trial_id = lan_start.json()["id"]
+
+    claim3 = await httpx_client.post(
+        "/api/v1/internal/training/claim",
+        headers=executor_headers,
+        json={
+            "executor_id": "exec-trial-1",
+            "boot_id": boot_id,
+            "claim_id": str(uuid.uuid4()),
+            "resource_id": slot["resource_id"],
+            "runtime": {
+                "executor_protocol": 3,
+                "trainer_protocols": [TRAINER_PROTOCOL_VERSION],
+                "execution_modes": ["container"],
+                "gpu_uuid": slot["gpu_uuid"],
+            },
+        },
+    )
+    claimed3 = claim3.json()["trial_assignment"]
+    assert claimed3["trial_id"] == lan_trial_id
+
+    fin_lan = await httpx_client.post(
+        f"/api/v1/internal/training/trials/{lan_trial_id}/finish",
+        headers=executor_headers,
+        json={
+            "executor_id": "exec-trial-1",
+            "boot_id": boot_id,
+            "lease_token": claimed3["lease_token"],
+            "status": "succeeded",
+            "exit_code": 0,
+            "process_exited": True,
+            "manifest": _sample_manifest("yoao.trainer.pgdemo", "3.0.0"),
+            "capabilities_snapshot": _sample_capabilities("3.0.0").model_dump(
+                mode="json"
+            ),
+            "trial_evidence": _sample_trial_evidence(),
+        },
+    )
+    assert fin_lan.status_code == 200, fin_lan.text
+    assert fin_lan.json()["result_plugin"]["status"] == "enabled"
+    assert fin_lan.json()["result_plugin"]["version"] == "3.0.0"
+
+    models_after = int(
+        (await db_session.scalar(select(func.count(TrainedModelVersion.id)))) or 0
+    )
+    assert models_after == models_before

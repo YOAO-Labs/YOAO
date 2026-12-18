@@ -36,6 +36,7 @@ from app.db.enums import UserRole
 from app.schemas.training_run import (
     ExecutorClaim,
     ExecutorClaimResponse,
+    ExecutorFence,
     ExecutorFinish,
     ExecutorHeartbeat,
     ExecutorHeartbeatResponse,
@@ -161,6 +162,50 @@ async def _assert_attempt_slot_ownership(
             status_code=403,
             detail="执行器令牌仅限绑定槽位使用，禁止跨槽或跨节点操作尝试",
         )
+
+
+async def _assert_trial_slot_ownership(
+    db: AsyncSession, trial_id: uuid.UUID, identity: Any
+) -> None:
+    from app.services.trainer_plugins_data import TrainerPluginsPostgresData
+
+    if not getattr(identity, "scoped", False):
+        return
+    if getattr(identity, "purpose", None) != "training":
+        raise HTTPException(
+            status_code=403, detail="非训练用途凭据禁止操作训练器试训任务"
+        )
+    trial = await TrainerPluginsPostgresData(db).get_trial_job(trial_id)
+    if trial is None:
+        raise HTTPException(status_code=404, detail="试训任务不存在")
+    res_id = trial.get("resource_id")
+    if (
+        not isinstance(res_id, str)
+        or not res_id
+        or not identity.allows_resource(res_id)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="执行器令牌仅限绑定槽位使用，禁止跨槽或跨节点操作试训任务",
+        )
+
+
+class ExecutorTrialHeartbeat(ExecutorFence):
+    phase: str = Field(default="training", min_length=1, max_length=64)
+    logs: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ExecutorTrialFinish(ExecutorFence):
+    status: Literal["succeeded", "failed", "cancelled"]
+    exit_code: int = Field(default=0, ge=-255, le=255)
+    process_exited: Literal[True]
+    manifest: dict[str, Any] | None = None
+    capabilities_snapshot: dict[str, Any] | None = None
+    image_id: str | None = Field(default=None, max_length=255)
+    trial_evidence: dict[str, Any] | None = None
+    error_code: str | None = Field(default=None, max_length=128)
+    error_message: str | None = Field(default=None, max_length=1000)
+    logs: list[str] = Field(default_factory=list, max_length=500)
 
 
 executor_router = APIRouter(
@@ -643,7 +688,12 @@ async def claim(
             status_code=403, detail="执行器令牌仅限绑定槽位使用，禁止跨槽领取"
         )
     result = await service.claim(db, body, training_authority=training_authority)
+    trial_result = None
+    if result is None:
+        trial_result = await service.claim_trial_for_executor(db, body)
     await db.commit()
+    if trial_result is not None:
+        return {"assignment": None, "trial_assignment": trial_result}
     return {"assignment": result}
 
 
@@ -709,6 +759,49 @@ async def recover(
 ) -> dict:
     await _assert_attempt_slot_ownership(db, attempt_id, identity)
     await service.recover(db, attempt_id, body)
+    await db.commit()
+    return {"recovered": True}
+
+
+@executor_router.post(
+    "/trials/{trial_id}/heartbeat", response_model=ExecutorHeartbeatResponse
+)
+async def trial_heartbeat(
+    trial_id: uuid.UUID,
+    body: ExecutorTrialHeartbeat,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(executor_auth),
+) -> dict:
+    await _assert_trial_slot_ownership(db, trial_id, identity)
+    result = await service.heartbeat_trial_for_executor(db, trial_id, body)
+    await db.commit()
+    return result
+
+
+@executor_router.post("/trials/{trial_id}/finish")
+async def trial_finish(
+    trial_id: uuid.UUID,
+    body: ExecutorTrialFinish,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(executor_auth),
+) -> dict:
+    await _assert_trial_slot_ownership(db, trial_id, identity)
+    result = await service.finish_trial_for_executor(db, trial_id, body)
+    await db.commit()
+    return result
+
+
+@executor_router.post(
+    "/trials/{trial_id}/recover", response_model=ExecutorRecoveryResponse
+)
+async def trial_recover(
+    trial_id: uuid.UUID,
+    body: ExecutorRecovery,
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(executor_auth),
+) -> dict:
+    await _assert_trial_slot_ownership(db, trial_id, identity)
+    await service.recover_trial_for_executor(db, trial_id, body)
     await db.commit()
     return {"recovered": True}
 

@@ -1006,6 +1006,21 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         or TrainingNodeRegistry().is_resource_draining(body.resource_id)
     ):
         return None
+    if db is not None and hasattr(db, "scalar"):
+        running_trials = await TrainerPluginsPostgresData(db).claim_trial_job(
+            {
+                "resource_id": body.resource_id,
+                "executor_id": body.executor_id,
+                "boot_id": str(body.boot_id),
+                "claim_id": str(body.claim_id),
+                "lease_token_sha256": "0" * 64,
+                "recover_only": True,
+                "execution_modes": [],
+                "allowed_local_plugins": [],
+            }
+        )
+        if running_trials.get("busy") or running_trials.get("job") is not None:
+            return None
     candidates = await data.gpu_queue(db)
     for run in candidates:
         config = run.config
@@ -1024,8 +1039,6 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         if attempt is None or attempt.run_id != run.id:
             raise HTTPException(status_code=409, detail="执行尝试不属于当前训练实验")
         if db is not None and hasattr(db, "scalar"):
-            from app.services.trainer_plugins_data import TrainerPluginsPostgresData
-
             plugin_id = plugin_cfg.get("plugin_id")
             current_plugin = (
                 await TrainerPluginsPostgresData(db).get_plugin(plugin_id)
@@ -1878,3 +1891,289 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
         recovery_boot=body.new_boot_id,
     )
     await _terminal_job(db, run, attempt, status, at, error)
+
+
+def trial_lease_token(resource_id: str, boot_id: uuid.UUID, claim_id: uuid.UUID) -> str:
+    secret = (
+        settings.training_executor_token.encode("utf-8")
+        if settings.training_executor_token
+        else f"yoao-training-trial:{settings.secret_key}".encode("utf-8")
+    )
+    return hmac.new(
+        secret,
+        f"trial:{resource_id}:{boot_id}:{claim_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+async def claim_trial_for_executor(db, body) -> dict | None:
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    if db is None or not hasattr(db, "scalar"):
+        return None
+    slots = {
+        slot["resource_id"]: slot
+        for slot in configured_resource_slots(include_draining=True)
+    }
+    slot = slots.get(body.resource_id)
+    if slot is None:
+        return None
+    lease = await lock_resource(db, body.resource_id)
+    if lease.attempt_id is not None:
+        return None
+    draining = bool(
+        slot.get("draining")
+        or TrainingNodeRegistry().is_resource_draining(body.resource_id)
+    )
+    token = trial_lease_token(body.resource_id, body.boot_id, body.claim_id)
+    token_sha = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    runtime = body.runtime if isinstance(body.runtime, dict) else {}
+    modes = [
+        str(m) for m in (runtime.get("execution_modes") or []) if isinstance(m, str)
+    ]
+    allowed_local = [
+        str(p)
+        for p in (runtime.get("allowed_local_plugins") or [])
+        if isinstance(p, str)
+    ]
+    outcome = await TrainerPluginsPostgresData(db).claim_trial_job(
+        {
+            "resource_id": body.resource_id,
+            "executor_id": body.executor_id,
+            "boot_id": str(body.boot_id),
+            "claim_id": str(body.claim_id),
+            "lease_token_sha256": token_sha,
+            "recover_only": bool(body.recover_only or draining),
+            "execution_modes": modes,
+            "allowed_local_plugins": allowed_local,
+        }
+    )
+    job = outcome.get("job")
+    if not isinstance(job, dict):
+        return None
+    return {
+        "trial_id": str(job["id"]),
+        "lease_token": token,
+        "execution_mode": job["execution_mode"],
+        "plugin_id": job.get("plugin_id"),
+        "image": job.get("artifact"),
+        "package_path": job.get("package_path"),
+        "manifest": job.get("manifest"),
+        "capabilities_snapshot": job.get("capabilities_snapshot"),
+        "timeout_seconds": 180.0,
+    }
+
+
+async def heartbeat_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
+    from app.services.trainer_plugins_data import TrainerPluginStoreError
+
+    token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
+    cleaned_logs = [
+        redact_text(str(item), (settings.training_executor_token, body.lease_token))[
+            :1000
+        ]
+        for item in (body.logs or [])
+    ]
+    try:
+        return await TrainerPluginsPostgresData(db).heartbeat_trial_job(
+            {
+                "trial_id": str(trial_id),
+                "executor_id": body.executor_id,
+                "boot_id": str(body.boot_id),
+                "lease_token_sha256": token_sha,
+                "phase": body.phase,
+                "logs": cleaned_logs,
+            }
+        )
+    except TrainerPluginStoreError as exc:
+        if exc.reason == "stale_trial_attempt":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "stale_attempt", "message": "试训尝试已过期或已终结"},
+            ) from None
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+
+
+async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
+    from training_contract.trainer_plugin import TrainerCapabilitiesV1
+    from app.schemas.trainer_plugin import RegisterTrainerPluginRequest
+    from app.services.trainer_plugins import (
+        build_verified_qualification_report,
+        count_inflight_runs_for_trainer,
+        validate_registration_payload,
+    )
+    from app.services.trainer_plugins_data import TrainerPluginStoreError
+
+    store = TrainerPluginsPostgresData(db)
+    existing = await store.get_trial_job(trial_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="试训任务不存在")
+    token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
+    cleaned_logs = [
+        redact_text(str(item), (settings.training_executor_token, body.lease_token))[
+            :1000
+        ]
+        for item in (body.logs or [])
+    ]
+
+    final_status = body.status
+    if existing.get("cancel_requested") and final_status == "succeeded":
+        final_status = "cancelled"
+
+    plugin_id: str | None = existing.get("plugin_id")
+    report: dict | None = None
+    report_sha: str | None = None
+    result_plugin_json: dict | None = None
+    err_code = body.error_code
+    err_msg = (
+        redact_text(
+            body.error_message,
+            (settings.training_executor_token, body.lease_token),
+        )[:1000]
+        if body.error_message
+        else None
+    )
+
+    if final_status == "succeeded" and existing["status"] == "running":
+        try:
+            raw_manifest = body.manifest or existing.get("manifest")
+            raw_caps = body.capabilities_snapshot or existing.get(
+                "capabilities_snapshot"
+            )
+            trial_evidence = body.trial_evidence
+            if not isinstance(raw_manifest, dict) or not isinstance(raw_caps, dict):
+                raise ValueError("试训回执缺少插件 manifest 或 capabilities_snapshot")
+            if not isinstance(trial_evidence, dict):
+                raise ValueError("试训回执缺少 trial_evidence")
+            clean_manifest = dict(raw_manifest)
+            clean_manifest.pop("artifact", None)
+            caps_model = TrainerCapabilitiesV1.model_validate(raw_caps)
+            exec_mode = existing["execution_mode"]
+            reg_payload = validate_registration_payload(
+                RegisterTrainerPluginRequest(
+                    manifest=clean_manifest,
+                    capabilities_snapshot=caps_model,
+                    execution_mode=exec_mode,
+                    source_tier=existing["source_tier"],
+                    artifact=existing.get("artifact"),
+                ),
+                enforce_catalog_source_tier=True,
+                local_allowlisted=(exec_mode == "local_process"),
+            )
+            plugin_id = reg_payload["plugin_id"]
+            registered = await store.register_plugin(reg_payload)
+            report, report_sha = build_verified_qualification_report(
+                registered,
+                trial_evidence=trial_evidence,
+                image_id=body.image_id,
+            )
+            qualified = await store.qualify_plugin(
+                {
+                    "plugin_id": registered.plugin_id,
+                    "expected_revision": registered.revision,
+                    "qualification_report_sha256": report_sha,
+                    "qualification_report": report,
+                }
+            )
+            final_record = qualified
+            should_auto_enable = (
+                bool(existing.get("auto_enable"))
+                and existing.get("security_profile") == "lan"
+            )
+            if should_auto_enable:
+                current_enabled = await store.get_enabled_by_framework(
+                    qualified.framework_id
+                )
+                active_pid = (
+                    current_enabled.plugin_id
+                    if current_enabled is not None
+                    else qualified.plugin_id
+                )
+                inflight = await count_inflight_runs_for_trainer(
+                    db,
+                    plugin_id=active_pid,
+                    framework_id=qualified.framework_id,
+                )
+                if inflight == 0:
+                    final_record = await store.transition_plugin(
+                        {
+                            "plugin_id": qualified.plugin_id,
+                            "expected_revision": qualified.revision,
+                            "target_status": "enabled",
+                        }
+                    )
+            result_plugin_json = final_record.model_dump(mode="json")
+        except (ValueError, TrainerPluginStoreError) as exc:
+            final_status = "failed"
+            err_code = "trial_qualification_rejected"
+            err_msg = str(exc)[:1000]
+            if plugin_id:
+                live = await store.get_plugin(plugin_id)
+                if live is not None and live.status == "enabled":
+                    await store.clear_plugin_candidate(plugin_id)
+    elif final_status in {"failed", "cancelled"} and plugin_id:
+        live = await store.get_plugin(plugin_id)
+        if live is not None and live.status == "enabled":
+            await store.clear_plugin_candidate(plugin_id)
+
+    try:
+        return await store.finish_trial_job(
+            {
+                "trial_id": str(trial_id),
+                "executor_id": body.executor_id,
+                "boot_id": str(body.boot_id),
+                "lease_token_sha256": token_sha,
+                "status": final_status,
+                "exit_code": body.exit_code,
+                "plugin_id": plugin_id,
+                "manifest": body.manifest,
+                "capabilities_snapshot": body.capabilities_snapshot,
+                "trial_evidence": body.trial_evidence,
+                "qualification_report": report,
+                "qualification_report_sha256": report_sha,
+                "result_plugin": result_plugin_json,
+                "error_code": err_code,
+                "error_message": err_msg,
+                "logs": cleaned_logs,
+            }
+        )
+    except TrainerPluginStoreError as exc:
+        if exc.reason == "stale_trial_attempt":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "stale_attempt", "message": "试训尝试已过期或已终结"},
+            ) from None
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+
+
+async def recover_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
+    from app.services.trainer_plugins_data import TrainerPluginStoreError
+
+    store = TrainerPluginsPostgresData(db)
+    existing = await store.get_trial_job(trial_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="试训任务不存在")
+    token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
+    try:
+        recovered = await store.recover_trial_job(
+            {
+                "trial_id": str(trial_id),
+                "executor_id": body.executor_id,
+                "boot_id": str(body.boot_id),
+                "new_boot_id": str(body.new_boot_id),
+                "lease_token_sha256": token_sha,
+            }
+        )
+    except TrainerPluginStoreError as exc:
+        if exc.reason == "stale_trial_attempt":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "stale_attempt", "message": "试训尝试已过期或已终结"},
+            ) from None
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+    plugin_id = existing.get("plugin_id")
+    if isinstance(plugin_id, str) and plugin_id:
+        live = await store.get_plugin(plugin_id)
+        if live is not None and live.status == "enabled":
+            await store.clear_plugin_candidate(plugin_id)
+    return recovered

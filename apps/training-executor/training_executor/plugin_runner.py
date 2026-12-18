@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import signal
 import subprocess
@@ -24,6 +25,7 @@ from yoao.container_runtime import (
     ContainerRuntimePort,
     DetachedContainerSpec,
     LocalDockerRuntime,
+    OneShotContainerSpec,
 )
 from yoao.errors import SDKError
 from yoao_inference_contract.plugin import validate_oci_digest_reference
@@ -302,6 +304,44 @@ def resolve_local_plugin_entrypoint(
     return allowed
 
 
+def resolve_local_plugin_package_dir(
+    plugin_id: str,
+    allowlist: Mapping[str, Mapping[str, Any]],
+    *,
+    requested_package_dir: str | Path | None = None,
+) -> Path | None:
+    entry = allowlist.get(plugin_id)
+    if entry is None:
+        raise InputMismatchError(
+            f"Local plugin {plugin_id!r} is not present in the host allowlist"
+        )
+    raw_allowed_dir = entry.get("package_dir") or entry.get("cwd")
+    allowed_dir: Path | None = None
+    if isinstance(raw_allowed_dir, str) and raw_allowed_dir.strip():
+        candidate = Path(raw_allowed_dir.strip())
+        if candidate.is_symlink():
+            raise InputMismatchError(
+                f"Local plugin {plugin_id!r} package_dir must not be a symlink"
+            )
+        allowed_dir = candidate.resolve()
+        if not allowed_dir.is_dir():
+            raise InputMismatchError(
+                f"Local plugin {plugin_id!r} package_dir does not exist"
+            )
+    if requested_package_dir is not None and str(requested_package_dir).strip():
+        req_raw = Path(str(requested_package_dir).strip())
+        if req_raw.is_symlink():
+            raise InputMismatchError(
+                f"Requested local plugin {plugin_id!r} package_dir must not be a symlink"
+            )
+        req_resolved = req_raw.resolve()
+        if allowed_dir is None or req_resolved != allowed_dir:
+            raise InputMismatchError(
+                f"Local plugin {plugin_id!r} package_dir differs from the host allowlist"
+            )
+    return allowed_dir
+
+
 _REMOTE_DOCKER_HOST_PREFIXES = ("tcp://", "ssh://", "http://", "https://")
 
 
@@ -514,6 +554,66 @@ def build_train_container_spec(
             "--output",
             "/work/output",
         ),
+        pids_limit=_bounded_positive_int(
+            resource,
+            "pids_limit",
+            DEFAULT_PIDS_LIMIT,
+            minimum=MIN_PIDS_LIMIT,
+            maximum=MAX_PIDS_LIMIT,
+        ),
+        shm_size_mb=_bounded_positive_int(
+            resource,
+            "shm_size_mb",
+            DEFAULT_SHM_SIZE_MB,
+            minimum=MIN_SHM_SIZE_MB,
+            maximum=MAX_SHM_SIZE_MB,
+        ),
+    )
+    spec.validate()
+    return spec
+
+
+def build_oneshot_trainer_container_spec(
+    *,
+    image: str,
+    entrypoint: Sequence[str],
+    args: Sequence[str],
+    input_dir: Path | None = None,
+    resource: Mapping[str, Any] | None = None,
+    requires_gpu: bool = False,
+    slot_gpu_uuid: str | None = None,
+) -> OneShotContainerSpec:
+    try:
+        validate_oci_digest_reference(image)
+    except ValueError as exc:
+        raise InputMismatchError(
+            "Plugin container image must be pinned to a sha256 digest"
+        ) from exc
+    validated_entrypoint = validate_plugin_entrypoint(
+        entrypoint, allow_absolute_head=True
+    )
+    if requires_gpu and not slot_gpu_uuid:
+        raise InputMismatchError(
+            "Plugin requires a GPU slot but executor has no physical GPU"
+        )
+    mounts: list[ContainerMount] = []
+    if input_dir is not None:
+        mounts.append(ContainerMount(input_dir.resolve(), "/work/input", readonly=True))
+    env = (
+        ()
+        if requires_gpu
+        else (("NVIDIA_VISIBLE_DEVICES", "void"), ("CUDA_VISIBLE_DEVICES", ""))
+    )
+    spec = OneShotContainerSpec(
+        image=image,
+        command=(*validated_entrypoint, *(str(a) for a in args)),
+        network="none",
+        memory_mb=_bounded_memory_mb(resource),
+        cpus=_bounded_cpus(resource),
+        user=_current_uid_gid(),
+        gpu_uuid=slot_gpu_uuid if requires_gpu else None,
+        env=env,
+        mounts=tuple(mounts),
         pids_limit=_bounded_positive_int(
             resource,
             "pids_limit",
@@ -752,6 +852,8 @@ def launch_local_process(
     requires_gpu: bool = False,
     gpu_uuid: str | None = None,
     lock_fd: int | None = None,
+    cwd: Path | None = None,
+    memory_mb: int | None = None,
     stdout: Any = subprocess.PIPE,
     env_overrides: Mapping[str, str] | None = None,
     grace_seconds: tuple[float, float, float] = (10.0, 10.0, 10.0),
@@ -759,6 +861,7 @@ def launch_local_process(
     entrypoint = resolve_local_plugin_entrypoint(
         plugin_id, allowlist, requested_entrypoint=requested_entrypoint
     )
+    resolved_cwd = cwd or resolve_local_plugin_package_dir(plugin_id, allowlist)
     if requires_gpu and not gpu_uuid:
         raise InputMismatchError(
             "Plugin requires a GPU slot but executor has no physical GPU"
@@ -767,12 +870,25 @@ def launch_local_process(
         requires_gpu=requires_gpu, gpu_uuid=gpu_uuid, extra=env_overrides
     )
     pass_fds = (lock_fd,) if lock_fd is not None else ()
+
+    def _preexec() -> None:
+        if memory_mb is not None and memory_mb >= MIN_MEMORY_MB:
+            limit_bytes = max(int(memory_mb) * 8, 2048) * 1024 * 1024
+            try:
+                _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+                if hard == resource.RLIM_INFINITY or limit_bytes <= hard:
+                    resource.setrlimit(resource.RLIMIT_AS, (limit_bytes, hard))
+            except (OSError, ValueError):
+                pass
+
     process = subprocess.Popen(
         [*entrypoint, *args],
+        cwd=str(resolved_cwd) if resolved_cwd is not None else None,
         stdout=stdout,
         stderr=subprocess.STDOUT,
         start_new_session=True,
         pass_fds=pass_fds,
+        preexec_fn=_preexec if (os.name == "posix" and memory_mb is not None) else None,
         env=env,
     )
     return LocalProcessJobHandle(process, grace_seconds=grace_seconds)
