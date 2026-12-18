@@ -545,8 +545,11 @@ class Supervisor:
             except Exception:
                 pass
 
-    def api(self, endpoint, payload):
-        response = self.client.post(endpoint, json=payload)
+    def api(self, endpoint, payload, *, timeout: float | None = None):
+        req_kwargs: dict[str, Any] = {"json": payload}
+        if timeout is not None:
+            req_kwargs["timeout"] = timeout
+        response = self.client.post(endpoint, **req_kwargs)
         if response.status_code in {404, 409}:
             detail = response.json().get("detail")
             if response.status_code == 404 or (
@@ -644,6 +647,17 @@ class Supervisor:
         else:
             deadline = getattr(self, "_lease_deadline_monotonic", None)
         return deadline is not None and time.monotonic() >= deadline
+
+    def _remaining_lease_seconds(self) -> float | None:
+        lock = getattr(self, "_lease_lock", None)
+        if lock is not None:
+            with lock:
+                deadline = getattr(self, "_lease_deadline_monotonic", None)
+        else:
+            deadline = getattr(self, "_lease_deadline_monotonic", None)
+        if deadline is None:
+            return None
+        return max(0.0, deadline - time.monotonic())
 
     def _verify_reconnect_identity(self, journal: Mapping[str, Any]) -> str:
         assignment = journal.get("assignment")
@@ -990,6 +1004,13 @@ class Supervisor:
         directory: Path,
         checkpoint: Mapping[str, Any],
     ) -> bool:
+        if (
+            self.stop_training.is_set()
+            or self.shutdown.is_set()
+            or self._lease_expired()
+        ):
+            self._abort_if_stopped_or_record()
+            return False
         cp_name = str(checkpoint["name"])
         cp_sha = str(checkpoint["sha256"])
         cp_size = int(checkpoint["size_bytes"])
@@ -1004,11 +1025,33 @@ class Supervisor:
         path = directory / cp_name
         if not path.is_file():
             return False
+        remaining = self._remaining_lease_seconds()
+        if remaining is not None and remaining <= 0.0:
+            self._abort_if_stopped_or_record()
+            return False
+        auth_timeout = min(10.0, max(1.0, remaining)) if remaining is not None else 10.0
         token = getattr(self, "executor_token", None)
         try:
             urls = self.api(
                 self.endpoint(journal, "checkpoints"),
                 {**self.fence(journal), "artifacts": [dict(checkpoint)]},
+                timeout=auth_timeout,
+            )
+            if (
+                self.stop_training.is_set()
+                or self.shutdown.is_set()
+                or self._lease_expired()
+            ):
+                self._abort_if_stopped_or_record()
+                return False
+            remaining_after_auth = self._remaining_lease_seconds()
+            if remaining_after_auth is not None and remaining_after_auth <= 0.0:
+                self._abort_if_stopped_or_record()
+                return False
+            upload_timeout = (
+                min(10.0, max(1.0, remaining_after_auth))
+                if remaining_after_auth is not None
+                else 10.0
             )
             target = urls[cp_name]
             resp, _ = resumable_upload(
@@ -1016,7 +1059,9 @@ class Supervisor:
                 checkpoint,
                 target,
                 executor_token=token,
-                timeout=60.0,
+                timeout=upload_timeout,
+                max_retries=1,
+                on_abort_check=self._abort_if_stopped,
             )
             require_upload_response(resp, target)
             uploaded_map[cp_name] = {
@@ -1032,6 +1077,11 @@ class Supervisor:
             return False
         except Exception:
             return False
+
+    def _abort_if_stopped_or_record(self) -> None:
+        if self._lease_expired():
+            self.stop_reason = self.stop_reason or "lease_expired_offline"
+            self.stop_training.set()
 
     def _build_train_spec(
         self,

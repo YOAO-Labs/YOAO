@@ -1454,8 +1454,21 @@ async def _resolve_grant_storage_owner(db, grant: TrainingDataGrant):
         return owner
     if grant.owner_purpose == "training-run":
         run = await run_data.get_run(db, project_id, owner_id)
+        if run is None:
+            raise TrainingChannelError(
+                "grant_owner_missing", "训练实验或执行尝试不存在。", status_code=404
+            )
+        if grant.direction == "read":
+            owner = training_run_storage.storage_owner(run)
+            try:
+                owner.contains(grant.object_key)
+            except dataset_bridge.TrainingDatasetError as exc:
+                raise TrainingChannelError(
+                    exc.code, str(exc), status_code=exc.status_code
+                ) from None
+            return owner
         attempt = await run_data.get_attempt(db, uuid.UUID(grant.subject_id))
-        if run is None or attempt is None or attempt.run_id != run.id:
+        if attempt is None or attempt.run_id != run.id:
             raise TrainingChannelError(
                 "grant_owner_missing", "训练实验或执行尝试不存在。", status_code=404
             )

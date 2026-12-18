@@ -296,19 +296,22 @@ def test_restricted_ssh_training_forwarder_exposes_only_slot_operations_and_bypa
                 b"HTTP/1.1 200 OK",
             ),
             (
-                b"GET /training-data/inputs/grant_token_abcdef123456 HTTP/1.1\r\n"
-                b"Range: bytes=0-16\r\n\r\n",
+                f"GET /training-data/inputs/grant_token_abcdef123456 HTTP/1.1\r\n"
+                f"X-Training-Executor-Token: {slot_token}\r\n"
+                "Range: bytes=0-16\r\n\r\n".encode(),
                 b"HTTP/1.1 206 Partial Content",
             ),
             (
-                b"HEAD /training-data/uploads/grant_upload_abcdef123456 HTTP/1.1\r\n\r\n",
+                f"HEAD /training-data/uploads/grant_upload_abcdef123456 HTTP/1.1\r\n"
+                f"X-Training-Executor-Token: {slot_token}\r\n\r\n".encode(),
                 b"HTTP/1.1 200 OK",
             ),
             (
-                b"PUT /training-data/uploads/grant_upload_abcdef123456 HTTP/1.1\r\n"
-                b"Content-Range: bytes 16-31/32\r\n"
-                b"Content-Length: 16\r\n\r\n"
-                b"0123456789abcdef",
+                f"PUT /training-data/uploads/grant_upload_abcdef123456 HTTP/1.1\r\n"
+                f"X-Training-Executor-Token: {slot_token}\r\n"
+                "Content-Range: bytes 16-31/32\r\n"
+                "Content-Length: 16\r\n\r\n"
+                "0123456789abcdef".encode(),
                 b"HTTP/1.1 200 OK",
             ),
         ):
@@ -335,6 +338,37 @@ def test_restricted_ssh_training_forwarder_exposes_only_slot_operations_and_bypa
         assert received_upstream[1][2].get("range") == "bytes=0-16"
         assert received_upstream[3][2].get("content-range") == "bytes 16-31/32"
         assert received_upstream[3][3] == b"0123456789abcdef"
+
+        wrong_token = "wrong-executor-secret-" + "x" * 32
+        for unpinned_or_wrong in (
+            b"GET /training-data/inputs/grant_token_abcdef123456 HTTP/1.1\r\n\r\n",
+            f"GET /training-data/inputs/grant_token_abcdef123456 HTTP/1.1\r\nX-Training-Executor-Token: {wrong_token}\r\n\r\n".encode(),
+            b"HEAD /training-data/uploads/grant_upload_abcdef123456 HTTP/1.1\r\n\r\n",
+            f"HEAD /training-data/uploads/grant_upload_abcdef123456 HTTP/1.1\r\nX-Training-Executor-Token: {wrong_token}\r\n\r\n".encode(),
+            b"PUT /training-data/uploads/grant_upload_abcdef123456 HTTP/1.1\r\nContent-Length: 4\r\n\r\ndata",
+            f"PUT /training-data/uploads/grant_upload_abcdef123456 HTTP/1.1\r\nX-Training-Executor-Token: {wrong_token}\r\nContent-Length: 4\r\n\r\ndata".encode(),
+        ):
+            left, right = socket.socketpair()
+            t = threading.Thread(
+                target=training_data_channel.handle_forwarded_training_stream,
+                args=(right,),
+                kwargs={
+                    "forwarder": _forward,
+                    "allowed_purpose": "training",
+                    "expected_token_sha256": slot_token_sha,
+                },
+            )
+            t.start()
+            left.sendall(unpinned_or_wrong)
+            chunks = []
+            while piece := left.recv(4096):
+                chunks.append(piece)
+            left.close()
+            t.join(timeout=3)
+            rejected_reply = b"".join(chunks)
+            assert rejected_reply.startswith(b"HTTP/1.1 403 Forbidden"), rejected_reply
+            assert rejected_reply.endswith(b"\r\n\r\n"), rejected_reply
+        assert len(received_upstream) == 4
     finally:
         server.shutdown()
         server.server_close()
@@ -810,6 +844,95 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
             json={**ssh_fence, "status": "succeeded", "process_exited": True},
         )
         assert stale_finish.status_code == 409
+
+        run_resumable = await _enqueue_run("ResumableSshRemoteRun")
+        resumable_claim_1 = plugin_executor_claim(
+            resource_id=remote_resource_id,
+            gpu_uuid=REMOTE_GPU,
+            image_digest=IMAGE_DIGEST,
+            extra_runtime=remote_extra_runtime,
+        )
+        resumable_claim_1_resp = await httpx_client.post(
+            "/api/v1/internal/training/claim",
+            headers={"X-Training-Executor-Token": train_slot_token},
+            json=resumable_claim_1.model_dump(mode="json"),
+        )
+        assert resumable_claim_1_resp.status_code == 200, resumable_claim_1_resp.text
+        resumable_assign_1 = resumable_claim_1_resp.json()["assignment"]
+        attempt_1_id = resumable_assign_1["attempt_id"]
+        fence_1 = {
+            "executor_id": resumable_claim_1.executor_id,
+            "boot_id": str(resumable_claim_1.boot_id),
+            "lease_token": resumable_assign_1["lease_token"],
+        }
+        resume_cp_bytes = b"prior-attempt-confirmed-checkpoint-bytes-over-ssh"
+        resume_cp_sha = hashlib.sha256(resume_cp_bytes).hexdigest()
+        resume_cp_auth = await httpx_client.post(
+            f"/api/v1/internal/training/attempts/{attempt_1_id}/checkpoints",
+            headers={"X-Training-Executor-Token": train_slot_token},
+            json={
+                **fence_1,
+                "artifacts": [
+                    {
+                        "name": "checkpoint-0001.pt",
+                        "role": "checkpoint",
+                        "sha256": resume_cp_sha,
+                        "size_bytes": len(resume_cp_bytes),
+                        "epoch": 1,
+                    }
+                ],
+            },
+        )
+        assert resume_cp_auth.status_code == 200, resume_cp_auth.text
+        resume_up_tok = resume_cp_auth.json()["checkpoint-0001.pt"]["url"].rsplit(
+            "/", 1
+        )[-1]
+        resume_put = await httpx_client.put(
+            f"/api/v1/internal/training/channel/uploads/{resume_up_tok}",
+            headers={"X-Training-Executor-Token": train_slot_token},
+            content=resume_cp_bytes,
+        )
+        assert resume_put.status_code == 200
+        recover_1 = await httpx_client.post(
+            f"/api/v1/internal/training/attempts/{attempt_1_id}/recover",
+            headers={"X-Training-Executor-Token": train_slot_token},
+            json={
+                **fence_1,
+                "new_boot_id": str(uuid.uuid4()),
+                "exclusive_resource_lock": True,
+                "process_exited": True,
+            },
+        )
+        assert recover_1.status_code == 200, recover_1.text
+        resume_api = await httpx_client.post(
+            f"/api/v1/projects/{project.id}/training-runs/{run_resumable['id']}/resume",
+            headers=admin_headers,
+        )
+        assert resume_api.status_code == 202, resume_api.text
+        resumable_claim_2 = plugin_executor_claim(
+            resource_id=remote_resource_id,
+            gpu_uuid=REMOTE_GPU,
+            image_digest=IMAGE_DIGEST,
+            extra_runtime=remote_extra_runtime,
+        )
+        resumable_claim_2_resp = await httpx_client.post(
+            "/api/v1/internal/training/claim",
+            headers={"X-Training-Executor-Token": train_slot_token},
+            json=resumable_claim_2.model_dump(mode="json"),
+        )
+        assert resumable_claim_2_resp.status_code == 200, resumable_claim_2_resp.text
+        resumable_assign_2 = resumable_claim_2_resp.json()["assignment"]
+        assert resumable_assign_2["attempt_id"] != attempt_1_id
+        assert resumable_assign_2["resume"]["url"].startswith(
+            "http://127.0.0.1:19444/training-data/inputs/"
+        )
+        resume_read_tok = resumable_assign_2["resume"]["url"].rsplit("/", 1)[-1]
+        resume_read_resp = await httpx_client.get(
+            f"/api/v1/internal/training/channel/inputs/{resume_read_tok}",
+            headers={"X-Training-Executor-Token": train_slot_token},
+        )
+        assert resume_read_resp.status_code == 200, resume_read_resp.text
+        assert resume_read_resp.content == resume_cp_bytes
 
         disc = await httpx_client.post(
             "/api/v1/admin/training/nodes/remote-ssh-1/data-channel/disconnect",

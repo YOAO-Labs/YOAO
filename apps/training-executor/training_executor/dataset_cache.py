@@ -354,22 +354,17 @@ def verify_materialized_dataset_tree(
         expected_digest = config.get("dataset_digest") or ownership.get(
             "manifest_digest"
         )
-        if expected_digest and manifest.get("content_digest") != expected_digest:
-            raise InputMismatchError(
-                "Frozen manifest content_digest differs from configuration"
+        if expected_digest:
+            recomputed_digest = _canonical_digest(
+                {k: v for k, v in manifest.items() if k != "content_digest"}
             )
-        if expected_digest and _canonical_digest(
-            {k: v for k, v in manifest.items() if k != "content_digest"}
-            if "content_digest" not in manifest
-            else manifest
-        ):
-            manifest_copy = dict(manifest)
             if (
-                "content_digest" in manifest_copy
-                and manifest_copy.get("samples")
-                and isinstance(manifest_copy.get("classes"), list)
+                manifest.get("content_digest") != expected_digest
+                or recomputed_digest != expected_digest
             ):
-                pass
+                raise InputMismatchError(
+                    "Frozen manifest content_digest differs from configuration"
+                )
         contract = declared_contract(dict(config))
         if contract is not None:
             computed_contract = input_contract_for(dict(manifest))

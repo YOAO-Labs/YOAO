@@ -811,7 +811,7 @@ async def heartbeat(db, preview_id, body, *, training_authority: TrainingAuthori
     elif preview.status == "lost":
         preview.status = "running"
     preview.heartbeat_at = at
-    return dict(stop=bool(stop), reason=stop)
+    return dict(stop=bool(stop), reason=stop, lease_ttl_seconds=30)
 
 
 def prefix(preview):

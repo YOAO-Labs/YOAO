@@ -333,6 +333,19 @@ def test_incremental_manifest_sync_reuses_unchanged_members_with_zero_retransfer
         )
     extra_file.unlink()
 
+    tampered_manifest = dict(assign_v1["dataset_sync"]["manifest"])
+    tampered_manifest["validation_digest"] = "f" * 64
+    assert tampered_manifest["content_digest"] == cfg_v1["dataset_digest"]
+    with pytest.raises(
+        InputMismatchError, match="Frozen manifest content_digest differs"
+    ):
+        verify_materialized_dataset_tree(
+            ds_tree,
+            manifest=tampered_manifest,
+            config=cfg_v1,
+            ownership=assign_v1["dataset_ownership"],
+        )
+
     missing_target = ds_tree / "images" / "train" / f"{t1}.jpg"
     missing_target.unlink()
     with pytest.raises(InputMismatchError, match="Missing frozen manifest member"):
@@ -988,5 +1001,40 @@ def test_transient_control_outage_within_lease_succeeds_in_one_execution_and_liv
                     },
                 }
             )
+
+        cp_dir = tmp_path / "expired_cp_dir"
+        cp_dir.mkdir(parents=True, exist_ok=True)
+        cp_file = cp_dir / "checkpoint-0002.pt"
+        cp_file.write_bytes(b"offline-cp-bytes")
+        cp_spec = {
+            "name": "checkpoint-0002.pt",
+            "role": "checkpoint",
+            "sha256": _sha256(b"offline-cp-bytes"),
+            "size_bytes": len(b"offline-cp-bytes"),
+            "epoch": 2,
+        }
+        atomic_json(cp_dir / "checkpoint.json", cp_spec)
+        sup.stop_training.clear()
+        sup.stop_reason = None
+        sup._lease_deadline_monotonic = time.monotonic() - 1.0
+        api_called = False
+
+        def _forbid_api(*_args, **_kwargs):
+            nonlocal api_called
+            api_called = True
+            raise AssertionError("Expired lease must not issue checkpoint network I/O")
+
+        monkeypatch.setattr(sup, "api", _forbid_api)
+        assert (
+            sup._upload_confirmed_checkpoint(
+                {"assignment": {"attempt_id": attempt_id}}, cp_dir, cp_spec
+            )
+            is False
+        )
+        assert api_called is False
+        assert sup.stop_training.is_set()
+        assert sup.stop_reason == "lease_expired_offline"
+        assert (cp_dir / "checkpoint.json").is_file()
+        assert cp_file.is_file()
     finally:
         sup.close()

@@ -309,7 +309,11 @@ async def test_executor_http_responses_match_worker_contract(
         json=ExecutorHeartbeat(**executor_fence).model_dump(mode="json"),
     )
     assert heartbeat.status_code == 200
-    assert heartbeat.json() == {"stop": False, "reason": None}
+    assert heartbeat.json() == {
+        "stop": False,
+        "reason": None,
+        "lease_ttl_seconds": assignment["lease_ttl_seconds"],
+    }
 
     monkeypatch.setattr(
         service.storage.client,
@@ -579,7 +583,11 @@ async def test_lost_heartbeat_does_not_release_gpu_or_allow_new_claim(
         ),
         training_authority=bind_training_authority(db_session),
     )
-    assert result == {"stop": True, "reason": "heartbeat_expired"}
+    assert result == {
+        "stop": True,
+        "reason": "heartbeat_expired",
+        "lease_ttl_seconds": assignment["lease_ttl_seconds"],
+    }
     await db_session.refresh(run)
     assert run.status == "lost"
     assert run.metrics["epoch"] == 1

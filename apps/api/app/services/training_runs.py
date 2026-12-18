@@ -929,7 +929,10 @@ async def assignment(db, run, attempt, token):
     sync_dataset = dataset
     if (
         dataset_resolution.mode != "colocated"
-        and "samples" not in (dataset.manifest or {})
+        and (
+            "samples" not in (dataset.manifest or {})
+            or "samples" not in (dataset.snapshot or {})
+        )
         and db is not None
         and hasattr(db, "execute")
     ):
@@ -1360,6 +1363,7 @@ async def heartbeat(db, attempt_id, body, *, training_authority: TrainingAuthori
     return {
         "stop": lost or run.status == "cancelling",
         "reason": "heartbeat_expired" if lost else run.error_message,
+        "lease_ttl_seconds": await _lease_ttl_seconds(db),
     }
 
 

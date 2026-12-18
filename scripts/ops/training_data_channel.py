@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import hashlib
 import re
+import secrets
 import socket
 import threading
 import time
@@ -146,13 +147,14 @@ def parse_restricted_training_request(
         return None
     content_length = int(raw_len)
     exec_token = headers.get("x-training-executor-token", "")
-    if exec_token:
+    if expected_token_sha256 is not None:
         if len(exec_token) < 32:
             return None
-        if expected_token_sha256 is not None:
-            observed_sha = hashlib.sha256(exec_token.encode("utf-8")).hexdigest()
-            if observed_sha != expected_token_sha256.lower():
-                return None
+        observed_sha = hashlib.sha256(exec_token.encode("utf-8")).hexdigest()
+        if not secrets.compare_digest(observed_sha, expected_token_sha256.lower()):
+            return None
+    elif exec_token and len(exec_token) < 32:
+        return None
 
     if method == "POST":
         if not exec_token:
