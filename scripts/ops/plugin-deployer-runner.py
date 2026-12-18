@@ -31,16 +31,10 @@ from typing import Any, Literal, Protocol
 from urllib.parse import urlparse
 import uuid
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-for extra_path in (
-    REPO_ROOT / "apps/api",
-    REPO_ROOT / "packages/python-sdk/src",
-    REPO_ROOT / "scripts/ops",
-):
-    if extra_path.is_dir():
-        text = str(extra_path)
-        if text not in sys.path:
-            sys.path.insert(0, text)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from yoao_runtime_config import bootstrap_runner_imports, bootstrap_runner_runtime
+
+bootstrap_runner_imports(Path(__file__))
 
 _NETWORK_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 _DEPLOYMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -7923,6 +7917,7 @@ def _build_api_client(api_url: str, token: str) -> Any:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    runtime_cfg, argv = bootstrap_runner_runtime(Path(__file__), argv)
     parser = argparse.ArgumentParser(
         description="Restricted host/remote YOAO plugin container deployer runner"
     )
@@ -8086,6 +8081,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         require_non_root=True,
         require_docker=require_docker,
         ensure_network=require_docker,
+        runtime_config=runtime_cfg,
     )
     if args.preflight_only:
         sys.stdout.write(json.dumps(preflight, ensure_ascii=False, indent=2) + "\n")
@@ -8140,7 +8136,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         from app.services.plugin_deploy_operations import PluginDeployJobStore
 
-        ops_dir = args.operations_dir or str(REPO_ROOT / "data/plugin-deployer")
+        ops_dir = (
+            args.operations_dir
+            or os.environ.get("PLUGIN_DEPLOY_OPERATIONS_DIR")
+            or str(Path(args.state_root).expanduser().resolve().parent / "operations")
+        )
         store = PluginDeployJobStore(ops_dir)
         transport = LocalFileJobTransport(store)
 

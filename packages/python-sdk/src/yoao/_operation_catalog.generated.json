@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 856,
+  "operation_count": 864,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -3658,6 +3658,161 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/FormatAdapterPluginRecord"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/inference-data-channels",
+      "method": "GET",
+      "path": "/api/v1/admin/inference-data-channels",
+      "operation_id": "list_inference_data_channels_api_v1_admin_inference_data_channels_get",
+      "summary": "List Inference Data Channels",
+      "description": "List inference instances with their split reachability, channel state, and grant expiry.",
+      "tags": [
+        "admin-inference-data-channels"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "remote_only",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Remote Only",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceDataChannelListOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/inference-data-channels/inputs/{grant_token}",
+      "method": "GET",
+      "path": "/api/v1/admin/inference-data-channels/inputs/{grant_token}",
+      "operation_id": "read_granted_inference_input_api_v1_admin_inference_data_channels_inputs__grant_token__get",
+      "summary": "Read Granted Inference Input",
+      "description": "Restricted internal endpoint consumed ONLY by the SSH data forwarder.\n\nRequires ``plugin_deployer`` / super-admin authentication AND a live, unrevoked,\nunexpired per-input grant token whose object version and SHA-256 match the stored bytes.",
+      "tags": [
+        "admin-inference-data-channels"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "grant_token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Grant Token",
+            "type": "string"
+          }
+        },
+        {
+          "name": "x-yoao-channel-registry",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Yoao-Channel-Registry",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/inference-data-channels/{registry_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/inference-data-channels/{registry_id}",
+      "operation_id": "get_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__get",
+      "summary": "Get Inference Data Channel",
+      "description": null,
+      "tags": [
+        "admin-inference-data-channels"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Registry Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
               }
             }
           }
@@ -34731,6 +34886,222 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/authorize",
+      "method": "POST",
+      "path": "/api/v1/admin/inference-data-channels/{registry_id}/authorize",
+      "operation_id": "authorize_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__authorize_post",
+      "summary": "Authorize Inference Data Channel",
+      "description": "Authorize an isolated time-bounded restricted data forward for a remote inference backend.",
+      "tags": [
+        "admin-inference-data-channels"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Registry Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AuthorizeDataChannelIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/disconnect",
+      "method": "POST",
+      "path": "/api/v1/admin/inference-data-channels/{registry_id}/disconnect",
+      "operation_id": "disconnect_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__disconnect_post",
+      "summary": "Disconnect Inference Data Channel",
+      "description": "Immediately disconnect the data channel and revoke all outstanding input grants.",
+      "tags": [
+        "admin-inference-data-channels"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Registry Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/forwarder-state",
+      "method": "POST",
+      "path": "/api/v1/admin/inference-data-channels/{registry_id}/forwarder-state",
+      "operation_id": "report_forwarder_state_api_v1_admin_inference_data_channels__registry_id__forwarder_state_post",
+      "summary": "Report Forwarder State",
+      "description": null,
+      "tags": [
+        "admin-inference-data-channels"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Registry Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ForwarderStateUpdateIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/probe",
+      "method": "POST",
+      "path": "/api/v1/admin/inference-data-channels/{registry_id}/probe",
+      "operation_id": "probe_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__probe_post",
+      "summary": "Probe Inference Data Channel",
+      "description": "Separately probe platform -> model and model -> input reachability.",
+      "tags": [
+        "admin-inference-data-channels"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Registry Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "POST /api/v1/admin/ml-backend-operations/jobs",
       "method": "POST",
       "path": "/api/v1/admin/ml-backend-operations/jobs",
@@ -57617,6 +57988,65 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/VideoFrameRetryRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "PUT /api/v1/admin/inference-data-channels/{registry_id}/storage-host",
+      "method": "PUT",
+      "path": "/api/v1/admin/inference-data-channels/{registry_id}/storage-host",
+      "operation_id": "configure_inference_storage_host_api_v1_admin_inference_data_channels__registry_id__storage_host_put",
+      "summary": "Configure Inference Storage Host",
+      "description": "Configure or clear the target-reachable object storage host:port for direct short-lived signing.",
+      "tags": [
+        "admin-inference-data-channels"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Registry Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigureStorageHostIn"
             }
           }
         }

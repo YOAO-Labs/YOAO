@@ -6102,6 +6102,99 @@
         "title": "AuditSummaryTotals",
         "type": "object"
       },
+      "AuthorizeDataChannelIn": {
+        "properties": {
+          "expected_host_key_fingerprint": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Host Key Fingerprint"
+          },
+          "forwarder_pid": {
+            "anyOf": [
+              {
+                "minimum": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forwarder Pid"
+          },
+          "remote_bind_port": {
+            "default": 18940,
+            "maximum": 65535.0,
+            "minimum": 1024.0,
+            "title": "Remote Bind Port",
+            "type": "integer"
+          },
+          "ssh_host": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Host"
+          },
+          "ssh_port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Port"
+          },
+          "ssh_username": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Username"
+          },
+          "target_storage_host": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Storage Host"
+          },
+          "ttl_seconds": {
+            "default": 3600,
+            "maximum": 86400.0,
+            "minimum": 60.0,
+            "title": "Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "AuthorizeDataChannelIn",
+        "type": "object"
+      },
       "AvatarBindingApply": {
         "additionalProperties": false,
         "properties": {
@@ -11982,6 +12075,24 @@
           }
         },
         "title": "ComputeInfo",
+        "type": "object"
+      },
+      "ConfigureStorageHostIn": {
+        "properties": {
+          "target_storage_host": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Storage Host"
+          }
+        },
+        "title": "ConfigureStorageHostIn",
         "type": "object"
       },
       "ConfusionCount": {
@@ -23339,6 +23450,53 @@
         "title": "FormatImportCapability",
         "type": "object"
       },
+      "ForwarderStateUpdateIn": {
+        "properties": {
+          "channel_epoch": {
+            "minimum": 1.0,
+            "title": "Channel Epoch",
+            "type": "integer"
+          },
+          "forwarder_pid": {
+            "anyOf": [
+              {
+                "minimum": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forwarder Pid"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "connected",
+              "disconnected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel_epoch",
+          "state"
+        ],
+        "title": "ForwarderStateUpdateIn",
+        "type": "object"
+      },
       "FramePose": {
         "properties": {
           "ego_rotation": {
@@ -27211,6 +27369,159 @@
           "state"
         ],
         "title": "InferenceConnectResponse",
+        "type": "object"
+      },
+      "InferenceDataChannelListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "InferenceDataChannelListOut",
+        "type": "object"
+      },
+      "InferenceDataChannelStatusOut": {
+        "properties": {
+          "active_input_grants": {
+            "default": 0,
+            "title": "Active Input Grants",
+            "type": "integer"
+          },
+          "authorized_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorized At"
+          },
+          "channel_epoch": {
+            "title": "Channel Epoch",
+            "type": "integer"
+          },
+          "connection_state": {
+            "enum": [
+              "colocated",
+              "bidirectional",
+              "channel_ready",
+              "channel_connected",
+              "channel_disconnected",
+              "return_unreachable"
+            ],
+            "title": "Connection State",
+            "type": "string"
+          },
+          "disconnect_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disconnect Reason"
+          },
+          "disconnected_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disconnected At"
+          },
+          "endpoint_url": {
+            "title": "Endpoint Url",
+            "type": "string"
+          },
+          "grant_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grant Expires At"
+          },
+          "has_ssh_target": {
+            "title": "Has Ssh Target",
+            "type": "boolean"
+          },
+          "installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation Id"
+          },
+          "is_remote": {
+            "title": "Is Remote",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reachability": {
+            "$ref": "#/components/schemas/ReachabilitySplitOut"
+          },
+          "registry_id": {
+            "title": "Registry Id",
+            "type": "string"
+          },
+          "remote_bind_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Bind Port"
+          },
+          "target_storage_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Storage Host"
+          }
+        },
+        "required": [
+          "registry_id",
+          "name",
+          "endpoint_url",
+          "is_remote",
+          "has_ssh_target",
+          "connection_state",
+          "channel_epoch",
+          "reachability"
+        ],
+        "title": "InferenceDataChannelStatusOut",
         "type": "object"
       },
       "InferencePluginSummary": {
@@ -43215,7 +43526,6 @@
               "deploy_inference_uv",
               "deploy_inference_ssh",
               "manage_inference_ssh",
-              "update_inference_plugin",
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
@@ -43315,16 +43625,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ManageInferenceSshPayload"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "update_inference": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UpdateInferencePluginPayload"
               },
               {
                 "type": "null"
@@ -43929,6 +44229,23 @@
       },
       "PluginInstallationUpdateStatusOut": {
         "properties": {
+          "active_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUpdateActiveJobOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blocked_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Reasons",
+            "type": "array"
+          },
           "can_auto_execute": {
             "default": false,
             "title": "Can Auto Execute",
@@ -43938,6 +44255,17 @@
             "default": true,
             "title": "Can Platform Update",
             "type": "boolean"
+          },
+          "candidate_artifact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Artifact"
           },
           "change_classification": {
             "default": "none",
@@ -43997,6 +44325,16 @@
             ],
             "title": "Installed Version"
           },
+          "interruption_expected": {
+            "default": false,
+            "title": "Interruption Expected",
+            "type": "boolean"
+          },
+          "is_ssh_managed": {
+            "default": false,
+            "title": "Is Ssh Managed",
+            "type": "boolean"
+          },
           "last_check_error": {
             "anyOf": [
               {
@@ -44018,6 +44356,16 @@
               }
             ],
             "title": "Last Checked At"
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUpdateLastResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "last_successful_check_at": {
             "anyOf": [
@@ -44048,6 +44396,15 @@
               "external_manual"
             ],
             "title": "Policy",
+            "type": "string"
+          },
+          "recommended_strategy": {
+            "default": "blue_green",
+            "enum": [
+              "blue_green",
+              "drain_and_replace"
+            ],
+            "title": "Recommended Strategy",
             "type": "string"
           },
           "reconfirmation_reasons": {
@@ -44104,6 +44461,11 @@
               }
             ],
             "title": "Tracked Image Ref"
+          },
+          "traffic_halted": {
+            "default": false,
+            "title": "Traffic Halted",
+            "type": "boolean"
           },
           "update_available": {
             "default": false,
@@ -45011,6 +45373,50 @@
         "title": "PluginSshTargetOut",
         "type": "object"
       },
+      "PluginUpdateActiveJobOut": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "scheduled"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "phase",
+          "created_at"
+        ],
+        "title": "PluginUpdateActiveJobOut",
+        "type": "object"
+      },
       "PluginUpdateApplyIn": {
         "additionalProperties": false,
         "properties": {
@@ -45031,27 +45437,126 @@
             ],
             "title": "Candidate Image"
           },
+          "candidate_package_path": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Package Path"
+          },
+          "confirm_interruption": {
+            "default": false,
+            "title": "Confirm Interruption",
+            "type": "boolean"
+          },
           "confirm_permission_expansion": {
             "default": false,
             "title": "Confirm Permission Expansion",
             "type": "boolean"
           },
+          "confirm_strict_approval": {
+            "default": false,
+            "title": "Confirm Strict Approval",
+            "type": "boolean"
+          },
           "cutover_strategy": {
-            "default": "blue_green",
-            "enum": [
-              "blue_green",
-              "drain_and_replace"
+            "anyOf": [
+              {
+                "enum": [
+                  "blue_green",
+                  "drain_and_replace"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Cutover Strategy",
-            "type": "string"
+            "title": "Cutover Strategy"
           },
           "defer_when_busy": {
-            "default": false,
+            "default": true,
             "title": "Defer When Busy",
             "type": "boolean"
+          },
+          "ssh_reauth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUpdateSshReauthIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "PluginUpdateApplyIn",
+        "type": "object"
+      },
+      "PluginUpdateLastResultOut": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "candidate_installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Installation Id"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "previous_installation_id": {
+            "title": "Previous Installation Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "no_change",
+              "deferred_busy",
+              "rolled_back",
+              "rollback_failed_halted",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "scheduled"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "message",
+          "at",
+          "previous_installation_id"
+        ],
+        "title": "PluginUpdateLastResultOut",
         "type": "object"
       },
       "PluginUpdatePolicyIn": {
@@ -45085,6 +45590,60 @@
           "policy"
         ],
         "title": "PluginUpdatePolicyIn",
+        "type": "object"
+      },
+      "PluginUpdateSshReauthIn": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_method": {
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "ssh_passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Passphrase"
+          },
+          "ssh_password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Password"
+          },
+          "ssh_private_key": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Private Key"
+          }
+        },
+        "required": [
+          "auth_method"
+        ],
+        "title": "PluginUpdateSshReauthIn",
         "type": "object"
       },
       "PluginUpdatesCheckIn": {
@@ -53730,6 +54289,67 @@
         "title": "RasterMaskGeometry",
         "type": "object"
       },
+      "ReachabilitySplitOut": {
+        "properties": {
+          "actionable_guidance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actionable Guidance"
+          },
+          "model_to_input_detail": {
+            "title": "Model To Input Detail",
+            "type": "string"
+          },
+          "model_to_input_mode": {
+            "enum": [
+              "colocated",
+              "direct_url",
+              "ssh_data_channel",
+              "blocked"
+            ],
+            "title": "Model To Input Mode",
+            "type": "string"
+          },
+          "model_to_input_ok": {
+            "title": "Model To Input Ok",
+            "type": "boolean"
+          },
+          "platform_to_model_detail": {
+            "title": "Platform To Model Detail",
+            "type": "string"
+          },
+          "platform_to_model_ok": {
+            "title": "Platform To Model Ok",
+            "type": "boolean"
+          },
+          "target_storage_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Storage Host"
+          }
+        },
+        "required": [
+          "platform_to_model_ok",
+          "platform_to_model_detail",
+          "model_to_input_ok",
+          "model_to_input_mode",
+          "model_to_input_detail"
+        ],
+        "title": "ReachabilitySplitOut",
+        "type": "object"
+      },
       "ReactivateRequest": {
         "properties": {
           "reason": {
@@ -54786,11 +55406,29 @@
             "title": "License",
             "type": "string"
           },
+          "lockfile_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lockfile Sha256"
+          },
           "match_plugin_ids": {
             "items": {
               "type": "string"
             },
             "title": "Match Plugin Ids",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
             "type": "array"
           },
           "publisher": {
@@ -56792,7 +57430,8 @@
               {
                 "enum": [
                   "deploy_inference_ssh",
-                  "manage_inference_ssh"
+                  "manage_inference_ssh",
+                  "update_inference_plugin"
                 ],
                 "type": "string"
               },
@@ -77710,75 +78349,6 @@
         "title": "UnrecognizedTrainingDatasetVersionPage",
         "type": "object"
       },
-      "UpdateInferencePluginPayload": {
-        "additionalProperties": false,
-        "properties": {
-          "allow_incompatible": {
-            "default": false,
-            "title": "Allow Incompatible",
-            "type": "boolean"
-          },
-          "candidate_image": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Candidate Image"
-          },
-          "candidate_version": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Candidate Version"
-          },
-          "confirm_permission_expansion": {
-            "default": false,
-            "title": "Confirm Permission Expansion",
-            "type": "boolean"
-          },
-          "cutover_strategy": {
-            "default": "blue_green",
-            "enum": [
-              "blue_green",
-              "drain_and_replace"
-            ],
-            "title": "Cutover Strategy",
-            "type": "string"
-          },
-          "defer_when_busy": {
-            "default": false,
-            "title": "Defer When Busy",
-            "type": "boolean"
-          },
-          "expected_revision": {
-            "minimum": 1.0,
-            "title": "Expected Revision",
-            "type": "integer"
-          },
-          "installation_id": {
-            "format": "uuid",
-            "title": "Installation Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "installation_id",
-          "expected_revision"
-        ],
-        "title": "UpdateInferencePluginPayload",
-        "type": "object"
-      },
       "UploadInitRequest": {
         "properties": {
           "content_type": {
@@ -85261,6 +85831,439 @@
         "summary": "Retire Format Adapter Plugin",
         "tags": [
           "format-adapters"
+        ]
+      }
+    },
+    "/api/v1/admin/inference-data-channels": {
+      "get": {
+        "description": "List inference instances with their split reachability, channel state, and grant expiry.",
+        "operationId": "list_inference_data_channels_api_v1_admin_inference_data_channels_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "remote_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Remote Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceDataChannelListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Inference Data Channels",
+        "tags": [
+          "admin-inference-data-channels"
+        ]
+      }
+    },
+    "/api/v1/admin/inference-data-channels/inputs/{grant_token}": {
+      "get": {
+        "description": "Restricted internal endpoint consumed ONLY by the SSH data forwarder.\n\nRequires ``plugin_deployer`` / super-admin authentication AND a live, unrevoked,\nunexpired per-input grant token whose object version and SHA-256 match the stored bytes.",
+        "operationId": "read_granted_inference_input_api_v1_admin_inference_data_channels_inputs__grant_token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_token",
+            "required": true,
+            "schema": {
+              "title": "Grant Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-yoao-channel-registry",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Yoao-Channel-Registry"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Granted Inference Input",
+        "tags": [
+          "admin-inference-data-channels"
+        ]
+      }
+    },
+    "/api/v1/admin/inference-data-channels/{registry_id}": {
+      "get": {
+        "operationId": "get_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Registry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Inference Data Channel",
+        "tags": [
+          "admin-inference-data-channels"
+        ]
+      }
+    },
+    "/api/v1/admin/inference-data-channels/{registry_id}/authorize": {
+      "post": {
+        "description": "Authorize an isolated time-bounded restricted data forward for a remote inference backend.",
+        "operationId": "authorize_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__authorize_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Registry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizeDataChannelIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Authorize Inference Data Channel",
+        "tags": [
+          "admin-inference-data-channels"
+        ]
+      }
+    },
+    "/api/v1/admin/inference-data-channels/{registry_id}/disconnect": {
+      "post": {
+        "description": "Immediately disconnect the data channel and revoke all outstanding input grants.",
+        "operationId": "disconnect_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__disconnect_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Registry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Disconnect Inference Data Channel",
+        "tags": [
+          "admin-inference-data-channels"
+        ]
+      }
+    },
+    "/api/v1/admin/inference-data-channels/{registry_id}/forwarder-state": {
+      "post": {
+        "operationId": "report_forwarder_state_api_v1_admin_inference_data_channels__registry_id__forwarder_state_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Registry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForwarderStateUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report Forwarder State",
+        "tags": [
+          "admin-inference-data-channels"
+        ]
+      }
+    },
+    "/api/v1/admin/inference-data-channels/{registry_id}/probe": {
+      "post": {
+        "description": "Separately probe platform -> model and model -> input reachability.",
+        "operationId": "probe_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__probe_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Registry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Probe Inference Data Channel",
+        "tags": [
+          "admin-inference-data-channels"
+        ]
+      }
+    },
+    "/api/v1/admin/inference-data-channels/{registry_id}/storage-host": {
+      "put": {
+        "description": "Configure or clear the target-reachable object storage host:port for direct short-lived signing.",
+        "operationId": "configure_inference_storage_host_api_v1_admin_inference_data_channels__registry_id__storage_host_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Registry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigureStorageHostIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Configure Inference Storage Host",
+        "tags": [
+          "admin-inference-data-channels"
         ]
       }
     },

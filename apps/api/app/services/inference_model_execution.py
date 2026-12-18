@@ -320,6 +320,11 @@ class _ModelExecutionGateway(ModelExecutionPort):
                 topology_generation=scope.generation,
                 health_meta=backend.health_meta,
             )
+            from app.services.inference_data_channel import (
+                prepare_bound_operation_for_backend,
+            )
+
+            bound = prepare_bound_operation_for_backend(bound, backend=backend)
             client = ModelExecutionHttpClient(
                 settings.inference_model_execution_url,
                 secret_source(

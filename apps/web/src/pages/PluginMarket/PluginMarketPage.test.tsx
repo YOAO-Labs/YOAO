@@ -11,6 +11,7 @@ import { pluginsApi } from "@/api/plugins";
 import { notificationChannelsApi } from "@/api/notificationChannels";
 import { notificationsApi } from "@/api/notifications";
 import { pluginSettingsApi } from "@/api/pluginSettings";
+import { adminInferenceDataChannelsApi } from "@/api/adminInferenceDataChannels";
 import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
@@ -116,6 +117,7 @@ describe("PluginMarketPage", () => {
         notification_channel_sweep_interval_seconds: 10,
       },
     });
+    vi.spyOn(adminInferenceDataChannelsApi, "listChannels").mockResolvedValue({ items: [] });
     vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([]);
     vi.spyOn(adminMlIntegrationsApi, "topology").mockResolvedValue({
       pools: [],

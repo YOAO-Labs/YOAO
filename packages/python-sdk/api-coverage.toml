@@ -869,3 +869,11 @@ watched_tags = ["*"]
 "POST /api/v1/admin/plugin-deployments/updates/check" = { status = "uncovered", reason = "not-implemented" }
 "PUT /api/v1/admin/plugin-deployments/updates/{installation_id}/policy" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/updates/{installation_id}/apply" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/inference-data-channels" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/inference-data-channels/inputs/{grant_token}" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/inference-data-channels/{registry_id}" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/inference-data-channels/{registry_id}/authorize" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/inference-data-channels/{registry_id}/disconnect" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/inference-data-channels/{registry_id}/forwarder-state" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/inference-data-channels/{registry_id}/probe" = { status = "uncovered", reason = "not-implemented" }
+"PUT /api/v1/admin/inference-data-channels/{registry_id}/storage-host" = { status = "uncovered", reason = "not-implemented" }
