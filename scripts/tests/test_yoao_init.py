@@ -566,6 +566,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self,
     ) -> None:
         from yoao_host import build_host_service_plan, build_service_env
+        from yoao_runtime_config import configure_runtime
 
         res = initialize_credentials(
             env_file=self.env_file,
@@ -587,9 +588,20 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", deployer_env)
         self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", worker_env)
 
-        plan = build_host_service_plan(standalone_services=("plugin-deployer",))
+        cfg = configure_runtime(
+            path=self.root / "etc" / "runtime.json",
+            program_dir=ROOT,
+            data_dir=self.root / "data",
+            cache_dir=self.root / "cache",
+            tmp_dir=self.root / "tmp",
+            env_file=self.env_file,
+            python=Path(sys.executable),
+            ports={"api": 18210},
+        )
+        plan = build_host_service_plan(cfg, standalone_services=("plugin-deployer",))
         deployer_cmd = next(item for item in plan if item.name == "plugin-deployer")
         self.assertIn("plugin-deployer-runner.py", " ".join(deployer_cmd.argv))
+        self.assertIn("http://127.0.0.1:18210", deployer_cmd.argv)
 
     def test_p2a_init_renders_non_root_runner_units_and_compose_vs_bare_metal_defaults(
         self,
@@ -601,6 +613,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             secrets_dir=compose_secrets,
             mode="compose",
             capabilities=("core", "gpu"),
+            program_dir=ROOT,
         )
         self.assertTrue(res_compose["ok"], res_compose["errors"])
         c_map = parse_env_file(compose_env)
@@ -654,6 +667,138 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 capabilities=("core",),
                 runner_user="root",
             )
+
+    def test_d0a_runtime_config_init_non_default_dirs_and_port_change_preserves_secrets(
+        self,
+    ) -> None:
+        from yoao_runtime_config import (
+            RuntimeConfigError,
+            configure_runtime,
+            with_ports,
+        )
+
+        with self.assertRaises(RuntimeConfigError):
+            configure_runtime(
+                path=self.root / "nested.json",
+                program_dir=self.root / "prog",
+                data_dir=self.root / "prog" / "data",
+                cache_dir=self.root / "cache",
+                tmp_dir=self.root / "tmp",
+                python=Path(sys.executable),
+            )
+
+        prog_dir = self.root / "custom_prog"
+        data_dir = self.root / "custom_data"
+        cache_dir = self.root / "custom_cache"
+        tmp_dir = self.root / "custom_tmp"
+        tools_dir = self.root / "custom_tools"
+        outside_cwd = self.root / "unrelated_cwd"
+        for d in (prog_dir / "systemd", prog_dir / "bin", tools_dir, outside_cwd):
+            d.mkdir(parents=True)
+        py_wrapper = tools_dir / "python-runtime"
+        py_wrapper.write_text(
+            f'#!/bin/sh\nexec {sys.executable!r} "$@"\n', encoding="utf-8"
+        )
+        py_wrapper.chmod(0o755)
+        for name in (
+            "yoao-init.py",
+            "yoao-host.py",
+            "yoao_host.py",
+            "yoao_credentials.py",
+            "yoao_runtime_config.py",
+            "plugin-deployer-runner.py",
+        ):
+            (prog_dir / "bin" / name).write_bytes((OPS_DIR / name).read_bytes())
+        (prog_dir / "app" / "assembly").mkdir(parents=True)
+        (prog_dir / "app" / "assembly" / "runtime_manifest.py").write_bytes(
+            (API_DIR / "app" / "assembly" / "runtime_manifest.py").read_bytes()
+        )
+        (prog_dir / "systemd" / "yoao-plugin-deployer.service.in").write_bytes(
+            (
+                ROOT / "infra" / "systemd" / "yoao-plugin-deployer.service.in"
+            ).read_bytes()
+        )
+
+        cfg_path = self.root / "etc" / "runtime.json"
+        cfg = configure_runtime(
+            path=cfg_path,
+            program_dir=prog_dir,
+            data_dir=data_dir,
+            cache_dir=cache_dir,
+            tmp_dir=tmp_dir,
+            python=py_wrapper,
+            bind_host="127.0.0.1",
+            ports={"api": 18311},
+            runner_allowed_ports="19100-19104",
+        )
+
+        init_proc = subprocess.run(
+            [
+                sys.executable,
+                str(prog_dir / "bin" / "yoao-init.py"),
+                "init",
+                "--config",
+                str(cfg_path),
+                "--mode",
+                "bare-metal",
+                "--profile",
+                "strict",
+                "--allow-no-docker",
+                "--capabilities",
+                "core,format,inference",
+                "--json",
+            ],
+            cwd=str(outside_cwd),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        init_doc = json.loads(init_proc.stdout)
+        self.assertTrue(init_doc["ok"], init_doc)
+        env_before = parse_env_file(cfg.env_file)
+        self.assertEqual(env_before["PLUGIN_SECURITY_PROFILE"], "strict")
+        self.assertEqual(env_before["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertEqual(
+            env_before["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:18311"
+        )
+        self.assertEqual(
+            Path(env_before["PLUGIN_DEPLOYER_STATE_ROOT"]), cfg.runner_state_root
+        )
+        self.assertEqual(
+            Path(env_before["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"]),
+            cfg.runner_package_root,
+        )
+        token_before = (
+            Path(env_before["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
+            .read_text(encoding="utf-8")
+            .strip()
+        )
+        unit_text = Path(init_doc["host_runner"]["user_unit_path"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(f"YOAO_RUNTIME_CONFIG={cfg_path}", unit_text)
+        self.assertNotIn("apps/api", unit_text)
+
+        updated_cfg = with_ports(cfg, {"api": 18322})
+        reinit = initialize_credentials(
+            mode="bare-metal",
+            security_profile="lan",
+            capabilities=("core", "format", "inference"),
+            allow_no_docker=True,
+            runtime_config=updated_cfg,
+        )
+        self.assertTrue(reinit["ok"], reinit["errors"])
+        self.assertEqual(reinit["created"], [])
+        env_after = parse_env_file(cfg.env_file)
+        self.assertEqual(env_after["PLUGIN_SECURITY_PROFILE"], "strict")
+        self.assertEqual(env_after["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertEqual(env_after["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:18322")
+        token_after = (
+            Path(env_after["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
+            .read_text(encoding="utf-8")
+            .strip()
+        )
+        self.assertEqual(token_before, token_after)
 
 
 if __name__ == "__main__":

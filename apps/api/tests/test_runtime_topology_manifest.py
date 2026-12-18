@@ -5,15 +5,25 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
 from app.assembly.runtime_manifest import (
+    PRIVILEGED_ENV_GRANTS,
+    PRIVILEGED_ENV_KEYS,
     RUNTIME_WORKER_GROUPS,
+    STANDALONE_SERVICE_SPECS,
+    build_manifest_service_env,
+    service_privileged_env_keys,
+    service_unset_env_keys,
     verify_queue_route_coverage,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
+OPS_DIR = ROOT / "scripts" / "ops"
+if str(OPS_DIR) not in sys.path:
+    sys.path.insert(0, str(OPS_DIR))
 QUEUE_ROUTES = ROOT / "apps" / "api" / "app" / "modules" / "jobs" / "queue_routes.json"
 
 
@@ -24,6 +34,79 @@ def test_queue_routes_are_fully_covered_by_eight_worker_groups() -> None:
     assert report["uncovered_queues"] == []
     assert "jobs.recovery" in report["subscribed_queues"]
     assert "gpu.control" in report["subscribed_queues"]
+
+
+def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_config(
+    tmp_path: Path,
+) -> None:
+    from yoao_runtime_config import ServiceDependencies, configure_runtime
+
+    prog = tmp_path / "prog"
+    data = tmp_path / "data"
+    cache = tmp_path / "cache"
+    tmp = tmp_path / "tmp"
+    prog.mkdir()
+    py_bin = Path(sys.executable)
+    cfg = configure_runtime(
+        path=tmp_path / "etc" / "runtime.json",
+        program_dir=prog,
+        data_dir=data,
+        cache_dir=cache,
+        tmp_dir=tmp,
+        python=py_bin,
+        bind_host="127.0.0.1",
+        ports={"api": 18400, "inference": 18401, "media-probe": 18402},
+        services=("plugin-deployer", "inference", "media-probe"),
+        dependencies=ServiceDependencies(
+            database_url="postgresql+asyncpg://app:pw@127.0.0.1:5432/yoao",
+            redis_url="redis://127.0.0.1:6379/0",
+            s3_endpoint="127.0.0.1:9000",
+        ),
+    )
+
+    for group in RUNTIME_WORKER_GROUPS:
+        expected = tuple(
+            sorted(
+                service_privileged_env_keys(group.service_name)
+                - service_privileged_env_keys("celery-beat")
+            )
+        )
+        assert group.dedicated_credentials == expected
+        assert set(service_unset_env_keys(group.service_name)) | set(
+            service_privileged_env_keys(group.service_name)
+        ) == set(PRIVILEGED_ENV_KEYS)
+
+    for spec in STANDALONE_SERVICE_SPECS.values():
+        assert not any(tok.isdigit() for tok in spec.argv_prefix)
+
+    all_secrets = {key: f"val-{key}" for key in PRIVILEGED_ENV_KEYS}
+    all_secrets["PLUGIN_SECURITY_PROFILE"] = "strict"
+    all_secrets["PLUGIN_LAN_POLICY_ENABLED"] = "false"
+
+    api_env = build_manifest_service_env("api", all_secrets, runtime_config=cfg)
+    assert api_env["PLUGIN_DEPLOYER_API_URL"] == "http://127.0.0.1:18400"
+    assert api_env["INFERENCE_PIPELINES_URL"] == "http://127.0.0.1:18401"
+    assert api_env["MEDIA_PROBE_URL"] == "http://127.0.0.1:18402"
+    assert api_env["XDG_CACHE_HOME"] == str(cache)
+    assert api_env["TMPDIR"] == str(tmp)
+    assert api_env["DUCKDB_PATH"] == str(data / "duckdb" / "analytics.duckdb")
+    assert api_env["PLUGIN_SECURITY_PROFILE"] == "strict"
+    assert api_env["PLUGIN_LAN_POLICY_ENABLED"] == "false"
+    assert "MIGRATION_DATABASE_URL" not in api_env
+    assert "JOBS_DISPATCH_DATABASE_URL" not in api_env
+
+    runner_env = build_manifest_service_env(
+        "plugin-deployer", all_secrets, runtime_config=cfg
+    )
+    assert set(runner_env) & set(PRIVILEGED_ENV_KEYS) == {
+        "PLUGIN_DEPLOYER_RUNNER_TOKEN",
+        "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
+    }
+    assert "SECRET_KEY" not in runner_env
+    assert "DATABASE_URL" not in runner_env
+    assert "REDIS_URL" not in runner_env
+    assert "MINIO_SECRET_KEY" not in runner_env
+    assert len(PRIVILEGED_ENV_GRANTS) >= 20
 
 
 @pytest.mark.skipif(
