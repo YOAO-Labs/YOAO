@@ -2,6 +2,7 @@ import { apiClient } from "./client";
 
 export type PluginDeployAction =
   | "deploy_inference_container"
+  | "deploy_inference_uv"
   | "start_inference_container"
   | "stop_inference_container"
   | "retire_inference_container"
@@ -105,6 +106,9 @@ export interface PluginDeployerNodeOut {
   available_gpus: PluginDeployGpuSlotOut[];
   owned_installations: string[];
   docker_insecure_registries?: string[];
+  docker_available?: boolean;
+  uv_available?: boolean;
+  execution_modes?: Array<"container" | "uv_venv">;
   build_enabled?: boolean;
   allowed_build_roots?: string[];
   allowed_git_hosts?: string[];
@@ -141,6 +145,16 @@ export interface DeployInferenceContainerPayload {
   physical_gpu_uuid?: string | null;
   prepare_assets?: boolean;
   run_qualify?: boolean;
+  source_tier?: "official" | "third_party";
+}
+
+export interface DeployInferenceUvPayload {
+  catalog_id?: string | null;
+  name: string;
+  package_path: string;
+  host_port: number;
+  gpu_resource_id?: string | null;
+  physical_gpu_uuid?: string | null;
   source_tier?: "official" | "third_party";
 }
 
@@ -198,6 +212,7 @@ export interface PluginDeployJobSubmission {
   expected_deployment: string;
   expected_runner_id: string;
   deploy_inference?: DeployInferenceContainerPayload;
+  deploy_uv?: DeployInferenceUvPayload;
   manage_inference?: ManageInferenceContainerPayload;
   onboard_trainer?: OnboardTrainerContainerPayload;
   build_image?: BuildPluginImagePayload;

@@ -2295,3 +2295,265 @@ def test_p2a_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspectio
     assert failed_retire["status"] == "failed"
     assert failed_retire["requires_inspection"] is True
     assert store.status()["requires_inspection"] is True
+
+
+def test_p2b_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch):
+    import yoao._plugin_uv as uv_mod
+
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "queue")
+    state_root = tmp_path / "state"
+    pkg_root = tmp_path / "plugins"
+    pkg_dir = pkg_root / "uv-ocr"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "server.py").write_text("print('uv-ocr')\n", encoding="utf-8")
+    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
+    (pkg_dir / "yoao-plugin.json").write_text(
+        json.dumps(
+            {
+                "plugin_id": "yoao.infer.uvocr",
+                "version": "1.0.0",
+                "publisher": "YOAO",
+                "license": "Apache-2.0",
+                "execution_mode": "uv_venv",
+                "entrypoint": ["python", "server.py", "--port", "18105"],
+                "capabilities": ["inference", "ocr"],
+                "models": [
+                    {
+                        "id": "ocr-v1",
+                        "task": "ocr",
+                        "is_interactive": False,
+                        "supported_prompts": ["auto"],
+                        "supported_inputs": ["image"],
+                        "supported_geometric_outputs": ["bbox"],
+                    }
+                ],
+                "pools": {"ocr": {"cap": 1}},
+                "resource": {"device": "cpu", "memory_mb": 1024, "gpu_memory_mb": 0},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    api_state: dict[str, object] = {"status": "prepared", "rev": 1, "inst_id": None}
+    api_calls: list[str] = []
+
+    class _FakePluginsClient:
+        def prepare(self, req):
+            api_calls.append("prepare")
+            api_state["inst_id"] = req.installation_id
+            api_state["manifest"] = req.manifest
+            api_state["status"] = "prepared"
+            api_state["rev"] = 1
+            return SimpleNamespace(
+                registry_id=req.installation_id,
+                installation=SimpleNamespace(
+                    installation_id=req.installation_id,
+                    status="prepared",
+                    revision=1,
+                    manifest=req.manifest,
+                ),
+            )
+
+        def get(self, _inst_id):
+            return SimpleNamespace(
+                registry_id=api_state["inst_id"],
+                installation=SimpleNamespace(
+                    installation_id=api_state["inst_id"],
+                    status=api_state["status"],
+                    revision=api_state["rev"],
+                    manifest=api_state["manifest"],
+                ),
+            )
+
+        def activate(self, _inst_id, req):
+            assert req.process_receipt is not None and req.receipt is None
+            api_calls.append("activate")
+            api_state["status"] = "active"
+            api_state["rev"] = int(api_state["rev"]) + 1
+            return self.get(_inst_id)
+
+        def disable(self, _inst_id, _rev):
+            api_calls.append("disable")
+            api_state["status"] = "disabled"
+            api_state["rev"] = int(api_state["rev"]) + 1
+            return self.get(_inst_id)
+
+        def quiesce(self, _inst_id, _rev):
+            api_calls.append("quiesce")
+            api_state["rev"] = int(api_state["rev"]) + 1
+            return self.get(_inst_id)
+
+        def retire(self, _inst_id, _rev):
+            api_calls.append("retire")
+            api_state["status"] = "retired"
+            api_state["rev"] = int(api_state["rev"]) + 1
+            return self.get(_inst_id)
+
+    venv_builds: list[str] = []
+
+    def fake_ensure_venv(venv_dir, _pkg, _lock_path, lock_sha, **_kwargs):
+        marker = venv_dir / ".yoao-lock-sha256"
+        py = venv_dir / "bin" / "python"
+        if py.is_file() and marker.is_file() and marker.read_text().strip() == lock_sha:
+            return py, False
+        venv_builds.append(lock_sha)
+        py.parent.mkdir(parents=True, exist_ok=True)
+        py.write_text("#!/bin/sh\n", encoding="utf-8")
+        marker.write_text(lock_sha + "\n", encoding="utf-8")
+        return py, True
+
+    def fake_spawn(**kwargs):
+        from yoao_inference_contract.plugin import PluginProcessLaunchReceipt
+
+        log_dir = kwargs["state_dir"] / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        (log_dir / "plugin.log").write_text(
+            f"uv plugin up\nBearer {kwargs['auth_token']}\n", encoding="utf-8"
+        )
+        return (
+            PluginProcessLaunchReceipt(
+                installation_id=kwargs["installation_id"],
+                registry_id=kwargs["registry_id"],
+                pid=43210,
+                pgid=43210,
+                start_ticks="777888",
+                python_executable=str(kwargs["venv_dir"] / "bin" / "python"),
+                venv_path=str(kwargs["venv_dir"]),
+                lockfile_sha256=kwargs["lockfile_sha256"],
+                entrypoint_sha256=kwargs["entrypoint_sha256"],
+                resource=kwargs["resource"],
+            ),
+            "boot-abc",
+        )
+
+    stopped_pids: list[int] = []
+    monkeypatch.setattr(uv_mod, "ensure_isolated_venv", fake_ensure_venv)
+    monkeypatch.setattr(uv_mod, "spawn_uv_plugin_process", fake_spawn)
+    monkeypatch.setattr(
+        uv_mod,
+        "stop_uv_plugin_process",
+        lambda **kw: (stopped_pids.append(kw["pid"]), "stopped")[1],
+    )
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="uv-node",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18105],
+        endpoint_host="127.0.0.1",
+        available_gpus=[],
+        allowed_build_roots=[str(pkg_root)],
+        api_client=SimpleNamespace(plugins=_FakePluginsClient()),
+    )
+    monkeypatch.setattr(
+        runner, "_detect_execution_capabilities", lambda: (False, True, ["uv_venv"])
+    )
+    monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *_a, **_kw: None)
+    runner.write_heartbeat()
+
+    status_doc = store.status()
+    assert status_doc["available"] is True
+    assert status_doc["nodes"][0]["docker_available"] is False
+    assert status_doc["nodes"][0]["uv_available"] is True
+    assert status_doc["nodes"][0]["execution_modes"] == ["uv_venv"]
+
+    with pytest.raises(DeployerValidationError, match="官方插件包"):
+        store.reserve(
+            action="deploy_inference_uv",
+            payload={
+                "name": "untrusted-uv",
+                "package_path": str(pkg_dir),
+                "host_port": 18105,
+                "source_tier": "third_party",
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="uv-node",
+            expected_runner_id=runner.runner_id,
+        )
+
+    j_dep = store.reserve(
+        action="deploy_inference_uv",
+        payload={
+            "name": "uv-ocr-1",
+            "package_path": str(pkg_dir),
+            "host_port": 18105,
+            "source_tier": "official",
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-node",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(j_dep["id"])
+    done_dep = runner.poll_once()
+    assert done_dep is not None and done_dep["status"] == "succeeded"
+    assert done_dep["result"]["execution_mode"] == "uv_venv"
+    assert len(venv_builds) == 1
+    inst_id = done_dep["result"]["installation_id"]
+
+    j_logs = store.reserve(
+        action="logs_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 2, "tail": 20},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-node",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(j_logs["id"])
+    done_logs = runner.poll_once()
+    assert done_logs is not None and done_logs["status"] == "succeeded"
+    assert "[REDACTED]" in "\n".join(done_logs["result"]["lines"])
+
+    j_stop = store.reserve(
+        action="stop_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 2},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-node",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(j_stop["id"])
+    done_stop = runner.poll_once()
+    assert done_stop is not None and done_stop["status"] == "succeeded"
+    assert stopped_pids == [43210]
+
+    j_start = store.reserve(
+        action="start_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 4},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-node",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(j_start["id"])
+    done_start = runner.poll_once()
+    assert done_start is not None and done_start["status"] == "succeeded"
+    assert done_start["result"]["rebuilt_venv"] is False
+    assert len(venv_builds) == 1
+
+    j_retire = store.reserve(
+        action="retire_inference_container",
+        payload={"installation_id": inst_id, "expected_revision": 5},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="uv-node",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(j_retire["id"])
+    done_retire = runner.poll_once()
+    assert done_retire is not None and done_retire["status"] == "succeeded"
+    assert api_calls == [
+        "prepare",
+        "activate",
+        "disable",
+        "quiesce",
+        "activate",
+        "disable",
+        "quiesce",
+        "retire",
+    ]

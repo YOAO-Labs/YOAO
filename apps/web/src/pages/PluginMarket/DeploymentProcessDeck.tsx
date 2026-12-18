@@ -291,6 +291,30 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: Trash2,
       },
     ];
+  } else if (action === "deploy_inference_uv") {
+    stages = [
+      {
+        id: "validating",
+        label: "校验官方包与依赖锁",
+        estimateMs: 2500,
+        accent: STAGE_ACCENTS.sky,
+        icon: ShieldCheck,
+      },
+      {
+        id: "preparing",
+        label: "创建独立 uv 环境",
+        estimateMs: 12000,
+        accent: STAGE_ACCENTS.amber,
+        icon: Package,
+      },
+      {
+        id: "activating",
+        label: "受限进程启动与探活",
+        estimateMs: 10000,
+        accent: STAGE_ACCENTS.emerald,
+        icon: Rocket,
+      },
+    ];
   } else if (action === "logs_inference_container") {
     stages = [
       {

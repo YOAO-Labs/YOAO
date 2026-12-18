@@ -149,6 +149,11 @@ class PluginDeployerNodeOut(BaseModel):
     available_gpus: list[PluginDeployGpuSlotOut] = Field(default_factory=list)
     owned_installations: list[str] = Field(default_factory=list)
     docker_insecure_registries: list[str] = Field(default_factory=list)
+    docker_available: bool = True
+    uv_available: bool = False
+    execution_modes: list[Literal["container", "uv_venv"]] = Field(
+        default_factory=lambda: ["container"]
+    )
     build_enabled: bool = False
     allowed_build_roots: list[str] = Field(default_factory=list)
     allowed_git_hosts: list[str] = Field(default_factory=list)
@@ -192,6 +197,22 @@ class DeployInferenceContainerPayload(BaseModel):
     prepare_assets: StrictBool = True
     run_qualify: StrictBool = False
     source_tier: Literal["official", "third_party"] = "third_party"
+
+
+class DeployInferenceUvPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    catalog_id: StrictStr | None = Field(default=None, max_length=128)
+    name: StrictStr = Field(min_length=1, max_length=255)
+    package_path: StrictStr = Field(min_length=1, max_length=512)
+    host_port: StrictInt = Field(ge=1, le=65535)
+    gpu_resource_id: StrictStr | None = Field(
+        default=None, min_length=1, max_length=255
+    )
+    physical_gpu_uuid: StrictStr | None = Field(
+        default=None, min_length=1, max_length=128
+    )
+    source_tier: Literal["official", "third_party"] = "official"
 
 
 class ManageInferenceContainerPayload(BaseModel):
@@ -260,6 +281,7 @@ class PluginDeployJobSubmission(BaseModel):
     expected_deployment: StrictStr = Field(min_length=1, max_length=128)
     expected_runner_id: StrictStr = Field(min_length=1, max_length=128)
     deploy_inference: DeployInferenceContainerPayload | None = None
+    deploy_uv: DeployInferenceUvPayload | None = None
     manage_inference: ManageInferenceContainerPayload | None = None
     onboard_trainer: OnboardTrainerContainerPayload | None = None
     build_image: BuildPluginImagePayload | None = None
@@ -270,6 +292,7 @@ class PluginDeployJobSubmission(BaseModel):
     def _validate_payload_match(self) -> PluginDeployJobSubmission:
         populated = {
             "deploy_inference": self.deploy_inference is not None,
+            "deploy_uv": self.deploy_uv is not None,
             "manage_inference": self.manage_inference is not None,
             "onboard_trainer": self.onboard_trainer is not None,
             "build_image": self.build_image is not None,
@@ -278,6 +301,7 @@ class PluginDeployJobSubmission(BaseModel):
         }
         expected_field_map = {
             "deploy_inference_container": "deploy_inference",
+            "deploy_inference_uv": "deploy_uv",
             "start_inference_container": "manage_inference",
             "stop_inference_container": "manage_inference",
             "retire_inference_container": "manage_inference",
@@ -300,6 +324,9 @@ class PluginDeployJobSubmission(BaseModel):
         if self.action == "deploy_inference_container":
             assert self.deploy_inference is not None
             return self.deploy_inference.model_dump(mode="json")
+        if self.action == "deploy_inference_uv":
+            assert self.deploy_uv is not None
+            return self.deploy_uv.model_dump(mode="json")
         if self.action == "onboard_trainer_container":
             assert self.onboard_trainer is not None
             return self.onboard_trainer.model_dump(mode="json")
@@ -420,6 +447,11 @@ class RunnerHeartbeatIn(BaseModel):
     owned_installations: list[StrictStr] = Field(default_factory=list, max_length=512)
     docker_insecure_registries: list[StrictStr] = Field(
         default_factory=list, max_length=64
+    )
+    docker_available: StrictBool = True
+    uv_available: StrictBool = False
+    execution_modes: list[Literal["container", "uv_venv"]] = Field(
+        default_factory=lambda: ["container"], max_length=4
     )
     build_enabled: StrictBool = False
     allowed_build_roots: list[StrictStr] = Field(default_factory=list, max_length=32)
@@ -653,6 +685,9 @@ async def report_plugin_deployer_heartbeat(
                 ],
                 "owned_installations": list(data.owned_installations),
                 "docker_insecure_registries": list(data.docker_insecure_registries),
+                "docker_available": data.docker_available,
+                "uv_available": data.uv_available,
+                "execution_modes": list(data.execution_modes),
                 "build_enabled": data.build_enabled,
                 "allowed_build_roots": list(data.allowed_build_roots),
                 "allowed_git_hosts": list(data.allowed_git_hosts),
@@ -765,7 +800,7 @@ async def submit_plugin_deploy_job(
 ) -> PluginDeployJobOut:
     store = get_plugin_deploy_store()
     payload = data.extract_payload()
-    if data.action == "deploy_inference_container":
+    if data.action in {"deploy_inference_container", "deploy_inference_uv"}:
         from app.services.plugin_egress_settings import (
             get_effective_inference_security_profile,
         )

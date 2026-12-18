@@ -20,6 +20,7 @@ import uuid
 
 DeployAction = Literal[
     "deploy_inference_container",
+    "deploy_inference_uv",
     "start_inference_container",
     "stop_inference_container",
     "retire_inference_container",
@@ -52,6 +53,7 @@ LogStream = Literal["stdout", "stderr", "system"]
 DEPLOY_ACTIONS: frozenset[str] = frozenset(
     {
         "deploy_inference_container",
+        "deploy_inference_uv",
         "start_inference_container",
         "stop_inference_container",
         "retire_inference_container",
@@ -291,6 +293,16 @@ def build_request_summary(
             "run_qualify",
             "source_tier",
         )
+    elif action == "deploy_inference_uv":
+        keys = (
+            "catalog_id",
+            "name",
+            "package_path",
+            "host_port",
+            "gpu_resource_id",
+            "physical_gpu_uuid",
+            "source_tier",
+        )
     elif action == "onboard_trainer_container":
         keys = ("image", "source_tier", "auto_enable")
     elif action == "build_plugin_image":
@@ -497,6 +509,23 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         else []
     )
 
+    docker_available = bool(hb.get("docker_available", True))
+    uv_available = bool(hb.get("uv_available", False))
+    raw_modes = hb.get("execution_modes")
+    if isinstance(raw_modes, list):
+        execution_modes = [
+            m for m in raw_modes if isinstance(m, str) and m in {"container", "uv_venv"}
+        ]
+    else:
+        execution_modes = []
+    if not execution_modes:
+        if docker_available:
+            execution_modes.append("container")
+        if uv_available:
+            execution_modes.append("uv_venv")
+    if not execution_modes:
+        execution_modes = ["container"]
+
     catalog_images = _validate_catalog_images(hb.get("catalog_images"))
 
     return {
@@ -513,6 +542,9 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         "available_gpus": gpus,
         "owned_installations": sorted(set(owned)),
         "docker_insecure_registries": insecure_registries,
+        "docker_available": docker_available,
+        "uv_available": uv_available,
+        "execution_modes": execution_modes,
         "build_enabled": build_enabled,
         "allowed_build_roots": sorted(set(allowed_build_roots)),
         "allowed_git_hosts": allowed_git_hosts,
@@ -1080,6 +1112,9 @@ class PluginDeployJobStore:
                     "docker_insecure_registries": list(
                         hb.get("docker_insecure_registries") or []
                     ),
+                    "docker_available": bool(hb.get("docker_available", True)),
+                    "uv_available": bool(hb.get("uv_available", False)),
+                    "execution_modes": list(hb.get("execution_modes") or ["container"]),
                     "build_enabled": bool(hb.get("build_enabled", False)),
                     "allowed_build_roots": list(hb.get("allowed_build_roots") or []),
                     "allowed_git_hosts": list(hb.get("allowed_git_hosts") or []),
@@ -1159,6 +1194,44 @@ class PluginDeployJobStore:
                 validate_digest_pinned_image(image, hb["allowed_image_hosts"])
             except ValueError as exc:
                 raise DeployerValidationError(str(exc)) from None
+            host_port = payload.get("host_port")
+            allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
+            if not isinstance(host_port, int) or host_port not in allowed_ports:
+                raise DeployerValidationError(
+                    f"宿主端口 {host_port} 不在部署节点 {hb['deployment']} 允许的端口白名单内"
+                )
+            gpu_id = payload.get("gpu_resource_id")
+            gpu_uuid = payload.get("physical_gpu_uuid")
+            if gpu_id or gpu_uuid:
+                if not gpu_id or not gpu_uuid:
+                    raise DeployerValidationError(
+                        "GPU 部署必须同时提供 gpu_resource_id 与 physical_gpu_uuid"
+                    )
+                if not _GPU_UUID_RE.fullmatch(str(gpu_uuid)):
+                    raise DeployerValidationError("无效的物理 GPU UUID 格式")
+                slots = hb.get("available_gpus") or []
+                matched = any(
+                    isinstance(slot, Mapping)
+                    and slot.get("gpu_resource_id") == gpu_id
+                    and slot.get("physical_gpu_uuid") == gpu_uuid
+                    for slot in slots
+                )
+                if not matched:
+                    raise DeployerValidationError(
+                        f"所选 GPU 槽位不在部署节点 {hb['deployment']} 上报的可用 GPU 列表中"
+                    )
+        elif action == "deploy_inference_uv":
+            if not bool(hb.get("uv_available", False)):
+                raise DeployerValidationError(
+                    f"部署节点 {hb['deployment']} 未安装 uv 或未启用独立 uv 环境模式"
+                )
+            if str(payload.get("source_tier") or "third_party") != "official":
+                raise DeployerValidationError(
+                    "独立 uv 环境仅允许部署受信任的官方插件包"
+                )
+            allowed_roots = list(hb.get("allowed_build_roots") or [])
+            raw_pkg = str(payload.get("package_path") or "")
+            _validate_build_source_path(raw_pkg, allowed_roots)
             host_port = payload.get("host_port")
             allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
             if not isinstance(host_port, int) or host_port not in allowed_ports:

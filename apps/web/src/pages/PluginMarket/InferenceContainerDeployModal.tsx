@@ -152,6 +152,10 @@ export function InferenceContainerDeployModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [installRuntimeMode, setInstallRuntimeMode] = useState<"container" | "uv_venv">(
+    "container",
+  );
+  const [uvPackagePath, setUvPackagePath] = useState("");
 
   const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
 
@@ -214,6 +218,20 @@ export function InferenceContainerDeployModal({
     }
     return nodes.find((n) => n.available) ?? nodes[0] ?? null;
   }, [nodes, selectedDeployment, prefill?.deployment]);
+
+  const supportsContainer = selectedNode?.docker_available !== false;
+  const supportsUv = Boolean(
+    selectedNode?.uv_available || selectedNode?.execution_modes?.includes("uv_venv"),
+  );
+
+  useEffect(() => {
+    if (!open || !selectedNode) return;
+    if (!supportsContainer && supportsUv) {
+      setInstallRuntimeMode("uv_venv");
+    } else if (!supportsUv && installRuntimeMode === "uv_venv") {
+      setInstallRuntimeMode("container");
+    }
+  }, [open, selectedNode, supportsContainer, supportsUv, installRuntimeMode]);
 
   const occupiedPortSet = useMemo(
     () => new Set<number>(selectedNode?.occupied_ports ?? []),
@@ -456,6 +474,56 @@ export function InferenceContainerDeployModal({
       setErrorMsg("请填写推理插件实例名称。");
       return;
     }
+    if (installRuntimeMode === "uv_venv") {
+      const trimmedPkg = uvPackagePath.trim();
+      if (!trimmedPkg) {
+        setErrorMsg(
+          "请填写受信任官方插件包在目标机上的目录路径（含 uv.lock 与 yoao-plugin.json）。",
+        );
+        return;
+      }
+      if (sourceTier !== "official") {
+        setErrorMsg("独立 uv 环境仅隔离依赖而不隔离不可信代码，仅支持受信任官方插件包。");
+        return;
+      }
+      const parsedPort = Number.parseInt(hostPort, 10);
+      if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+        setErrorMsg("请选择有效的宿主端口。");
+        return;
+      }
+      if (occupiedPortSet.has(parsedPort)) {
+        setErrorMsg(`端口 ${parsedPort} 已被占用，请选择标记为空闲的其他端口。`);
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const created = await adminPluginDeploymentsApi.submitJob({
+          action: "deploy_inference_uv",
+          expected_deployment: selectedNode.deployment,
+          expected_runner_id: selectedNode.runner_id,
+          deploy_uv: {
+            catalog_id: prefill?.catalogId ?? null,
+            name: trimmedName,
+            package_path: trimmedPkg,
+            host_port: parsedPort,
+            gpu_resource_id: selectedGpuSlot?.gpu_resource_id ?? null,
+            physical_gpu_uuid: selectedGpuSlot?.physical_gpu_uuid ?? null,
+            source_tier: "official",
+          },
+        });
+        setActiveJobId(created.id);
+        saveActiveJobId(prefill?.catalogId, created.id);
+        onRefreshStatus();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "提交独立 uv 环境部署任务失败，请检查参数后重试。",
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     if (cudaGpuMissingReason) {
       setErrorMsg(cudaGpuMissingReason);
       return;
@@ -556,6 +624,8 @@ export function InferenceContainerDeployModal({
   const imageId = `${idPrefix}-image`;
   const imageHintId = `${idPrefix}-image-hint`;
   const cpusId = `${idPrefix}-cpus`;
+  const uvPackageId = `${idPrefix}-uv-package`;
+  const uvPackageHintId = `${idPrefix}-uv-package-hint`;
 
   const modalTitle = activeJobId
     ? "推理容器部署进度与日志"
@@ -590,6 +660,53 @@ export function InferenceContainerDeployModal({
           />
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+            {supportsUv && (
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-foreground">运行方式</span>
+                <Select
+                  label="运行方式"
+                  className="w-full"
+                  value={installRuntimeMode}
+                  onValueChange={(next) =>
+                    setInstallRuntimeMode(next === "uv_venv" ? "uv_venv" : "container")
+                  }
+                  items={[
+                    ...(supportsContainer ? [{ value: "container", label: "Docker 容器" }] : []),
+                    { value: "uv_venv", label: "独立 uv 环境（无 Docker）" },
+                  ]}
+                />
+                {!supportsContainer && (
+                  <span className="text-xs text-muted-foreground">
+                    当前节点未检测到 Docker，已自动切换为独立 uv
+                    虚拟环境模式（仅允许受信任的官方锁文件包）。
+                  </span>
+                )}
+              </div>
+            )}
+
+            {installRuntimeMode === "uv_venv" && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor={uvPackageId} className="text-xs font-medium text-foreground">
+                  官方插件包目录（目标机路径）
+                </label>
+                <Input
+                  id={uvPackageId}
+                  value={uvPackagePath}
+                  onChange={(e) => setUvPackagePath(e.target.value)}
+                  placeholder="/opt/yoao-plugins/rapidocr"
+                  aria-describedby={uvPackageHintId}
+                  className="font-mono"
+                  required
+                />
+                <span id={uvPackageHintId} className="text-xs text-muted-foreground">
+                  目录内须包含锁定依赖（<span className="font-mono">uv.lock</span> 或{" "}
+                  <span className="font-mono">requirements.lock</span>）与{" "}
+                  <span className="font-mono">yoao-plugin.json</span>
+                  。uv 仅隔离依赖，不隔离不可信代码；进程以非 root 受限身份运行。
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1">
                 <label htmlFor={nameId} className="text-xs font-medium text-foreground">
@@ -667,7 +784,7 @@ export function InferenceContainerDeployModal({
 
             {showAdvanced && (
               <div className="flex flex-col gap-3">
-                {catalogImageOptions.length > 0 && (
+                {installRuntimeMode === "container" && catalogImageOptions.length > 0 && (
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-medium text-foreground">
@@ -699,62 +816,64 @@ export function InferenceContainerDeployModal({
                   </div>
                 )}
 
-                <div className="flex flex-col gap-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label htmlFor={imageId} className="text-xs font-medium text-foreground">
-                      容器镜像（支持 <span className="font-mono">repo:tag</span> 一键解析为{" "}
-                      <span className="font-mono">@sha256</span>）
-                    </label>
-                    {catalogImageOptions.length === 0 && onOpenBuildImage && (
+                {installRuntimeMode === "container" && (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor={imageId} className="text-xs font-medium text-foreground">
+                        容器镜像（支持 <span className="font-mono">repo:tag</span> 一键解析为{" "}
+                        <span className="font-mono">@sha256</span>）
+                      </label>
+                      {catalogImageOptions.length === 0 && onOpenBuildImage && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => onOpenBuildImage(prefill?.catalogId, prefill?.displayName)}
+                        >
+                          <Hammer size={12} />
+                          现场构建新镜像
+                        </Button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id={imageId}
+                        value={image}
+                        onChange={(e) => {
+                          setImage(e.target.value);
+                          setResolvedMeta(null);
+                          setRewriteNotice(null);
+                        }}
+                        placeholder="例如：ghcr.io/yoao-labs/rapidocr:cuda-v1 或 @sha256:..."
+                        aria-describedby={imageHintId}
+                        className="min-w-0 flex-1 font-mono"
+                        required
+                      />
                       <Button
                         type="button"
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => onOpenBuildImage(prefill?.catalogId, prefill?.displayName)}
+                        size="sm"
+                        variant="default"
+                        disabled={resolvingImage || !image.trim()}
+                        onClick={() => void handleResolveImage()}
                       >
-                        <Hammer size={12} />
-                        现场构建新镜像
+                        {resolvingImage ? <Spinner className="size-3.5" /> : <Search size={13} />}
+                        {resolvingImage ? "解析中…" : "解析 @sha256"}
                       </Button>
-                    )}
+                    </div>
+                    <span id={imageHintId} className="text-xs text-muted-foreground">
+                      输入标签后点击「解析 @sha256」或直接提交将自动锁定不可变摘要。允许仓库：
+                      {selectedNode?.allowed_image_hosts.length ? (
+                        <span className="font-mono">
+                          {selectedNode.allowed_image_hosts.join(", ")}
+                        </span>
+                      ) : (
+                        <span>未检测到在线部署节点</span>
+                      )}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id={imageId}
-                      value={image}
-                      onChange={(e) => {
-                        setImage(e.target.value);
-                        setResolvedMeta(null);
-                        setRewriteNotice(null);
-                      }}
-                      placeholder="例如：ghcr.io/yoao-labs/rapidocr:cuda-v1 或 @sha256:..."
-                      aria-describedby={imageHintId}
-                      className="min-w-0 flex-1 font-mono"
-                      required
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="default"
-                      disabled={resolvingImage || !image.trim()}
-                      onClick={() => void handleResolveImage()}
-                    >
-                      {resolvingImage ? <Spinner className="size-3.5" /> : <Search size={13} />}
-                      {resolvingImage ? "解析中…" : "解析 @sha256"}
-                    </Button>
-                  </div>
-                  <span id={imageHintId} className="text-xs text-muted-foreground">
-                    输入标签后点击「解析 @sha256」或直接提交将自动锁定不可变摘要。允许仓库：
-                    {selectedNode?.allowed_image_hosts.length ? (
-                      <span className="font-mono">
-                        {selectedNode.allowed_image_hosts.join(", ")}
-                      </span>
-                    ) : (
-                      <span>未检测到在线部署节点</span>
-                    )}
-                  </span>
-                </div>
+                )}
 
-                {resolvedMeta && (
+                {installRuntimeMode === "container" && resolvedMeta && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs">
                     <Badge variant="success" dot>
                       摘要已锁定
@@ -883,10 +1002,14 @@ export function InferenceContainerDeployModal({
                   submitting ||
                   resolvingImage ||
                   !selectedNode?.available ||
-                  Boolean(cudaGpuMissingReason)
+                  (installRuntimeMode === "container" && Boolean(cudaGpuMissingReason))
                 }
               >
-                {submitting ? "安装中…" : "一键安装容器"}
+                {submitting
+                  ? "安装中…"
+                  : installRuntimeMode === "uv_venv"
+                    ? "一键安装独立 uv 环境"
+                    : "一键安装容器"}
               </Button>
             </div>
           </form>

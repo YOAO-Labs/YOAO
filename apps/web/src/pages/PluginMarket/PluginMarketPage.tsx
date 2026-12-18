@@ -2065,7 +2065,8 @@ export function PluginMarketPage({
 
   const handleToggleAdminEntry = (entry: InstalledPluginEntry, nextChecked: boolean) => {
     const isInfContainer =
-      entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+      entry.extensionPoint === "inference" &&
+      (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv");
     const isNotifContainer =
       entry.extensionPoint === "notification_channel" && entry.runtimeKind === "container";
     const runnerOwnsInf =
@@ -2139,6 +2140,7 @@ export function PluginMarketPage({
       action === "onboard_trainer_container";
     const isInferenceAction = (action: PluginDeployJobOut["action"]) =>
       action === "deploy_inference_container" ||
+      action === "deploy_inference_uv" ||
       action === "start_inference_container" ||
       action === "stop_inference_container" ||
       action === "retire_inference_container" ||
@@ -3742,7 +3744,8 @@ function GovernanceTableRow({
   const isRetired = entry.rawStatus === "retired";
   const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
   const isInferenceContainer =
-    entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+    entry.extensionPoint === "inference" &&
+    (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv");
   const isBuiltinFormat =
     entry.extensionPoint === "format_adapter" && entry.runtimeKind === "builtin";
   const blockedByRequiredDep =

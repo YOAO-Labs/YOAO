@@ -811,6 +811,7 @@ export function DeployJobProgressPanel({
     (activeJob.status === "failed" || activeJob.status === "interrupted") &&
     activeJob.request_summary &&
     (activeJob.action === "deploy_inference_container" ||
+      activeJob.action === "deploy_inference_uv" ||
       activeJob.action === "onboard_trainer_container" ||
       activeJob.action === "deploy_notification_channel_container" ||
       activeJob.action === "build_plugin_image") &&
@@ -952,7 +953,8 @@ export function DeployJobProgressPanel({
       </div>
 
       {activeJob?.status === "succeeded" &&
-        activeJob.action === "deploy_inference_container" &&
+        (activeJob.action === "deploy_inference_container" ||
+          activeJob.action === "deploy_inference_uv") &&
         resultInstallationId && (
           <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-xs">
             <div className="flex flex-wrap items-center gap-2">
@@ -1030,7 +1032,8 @@ export function DeployJobProgressPanel({
         )}
         {activeJob?.status === "succeeded" &&
           resultInstallationId &&
-          activeJob.action === "deploy_inference_container" &&
+          (activeJob.action === "deploy_inference_container" ||
+            activeJob.action === "deploy_inference_uv") &&
           onOpenInstallationDetail && (
             <Button
               type="button"

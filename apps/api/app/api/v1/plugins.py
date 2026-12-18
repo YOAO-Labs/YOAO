@@ -94,7 +94,9 @@ class ManageablePluginInstanceOut(BaseModel):
     description: str | None = None
     homepage: str | None = None
     source_tier: Literal["builtin", "official", "third_party"] = "third_party"
-    execution_mode: Literal["direct", "container", "local_process", "builtin"]
+    execution_mode: Literal[
+        "direct", "container", "uv_venv", "local_process", "builtin"
+    ]
     status: Literal[
         "prepared",
         "registered",
@@ -479,10 +481,12 @@ async def list_manageable_plugin_instances(
                 continue
             manifest = inst.manifest
             inst_id = str(inst.installation_id)
-            exec_mode: Literal["direct", "container"] = (
-                "direct" if inst.execution_mode == "direct" else "container"
+            exec_mode: Literal["direct", "container", "uv_venv"] = (
+                "direct"
+                if inst.execution_mode == "direct"
+                else ("uv_venv" if inst.execution_mode == "uv_venv" else "container")
             )
-            requires_runner = exec_mode == "container"
+            requires_runner = exec_mode in {"container", "uv_venv"}
             runner_owns = runner_online and inst_id in owned_installations
             can_start = False
             blocker: str | None = None

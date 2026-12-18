@@ -25,6 +25,7 @@ from yoao_inference_contract.plugin import (
     PluginInstallationCommand,
     PluginInstallationResponse,
     PluginLaunchReceipt,
+    PluginProcessLaunchReceipt,
     PluginQuiesceResponse,
     PreparePluginInstallation,
     RegisterDirectPluginRequest,
@@ -92,6 +93,11 @@ def _operation_id(
 
 
 def _gpu_control_request(installation, launch, evidence, action):
+    launch_token = (
+        launch.process_identity
+        if isinstance(launch, PluginProcessLaunchReceipt)
+        else launch.container_id
+    )
     return GPUInstallationControlRequest(
         registry_id=installation.registry_id,
         resource_id=installation.installation.resource.gpu_resource_id,
@@ -99,11 +105,11 @@ def _gpu_control_request(installation, launch, evidence, action):
         boot_id=evidence["boot_id"],
         operation_id=_operation_id(
             installation.installation.installation_id,
-            launch.container_id,
+            launch_token,
             evidence["boot_id"],
             action,
         ),
-        container_id=launch.container_id,
+        container_id=launch_token,
         pool_ids=sorted(installation.installation.manifest.pools),
     )
 
@@ -633,7 +639,11 @@ async def activate(
     topology = InferenceTopologyData(db)
     existing = await _installation(db, installation_id)
     if existing.installation.execution_mode == "direct":
-        if data.receipt is not None or data.qualification is not None:
+        if (
+            data.receipt is not None
+            or data.process_receipt is not None
+            or data.qualification is not None
+        ):
             raise HTTPException(
                 status_code=422,
                 detail={"error_code": "plugin_direct_receipt_unexpected"},
@@ -647,18 +657,37 @@ async def activate(
             existing=existing,
         )
 
-    if data.receipt is None:
+    is_uv_venv = existing.installation.execution_mode == "uv_venv"
+    active_receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt | None = (
+        data.process_receipt if is_uv_venv else data.receipt
+    )
+    if (
+        active_receipt is None
+        or (is_uv_venv and data.receipt is not None)
+        or (not is_uv_venv and data.process_receipt is not None)
+    ):
         raise HTTPException(
             status_code=422,
-            detail={"error_code": "plugin_launch_receipt_required"},
+            detail={
+                "error_code": (
+                    "plugin_process_launch_receipt_required"
+                    if is_uv_venv
+                    else "plugin_launch_receipt_required"
+                )
+            },
         )
+    launch_identity = (
+        active_receipt.process_identity
+        if isinstance(active_receipt, PluginProcessLaunchReceipt)
+        else active_receipt.container_id
+    )
     lifecycle = await topology.get_plugin_installation_evidence(installation_id) or {}
     saga_ctx = (
         dict(lifecycle.get("activation_context"))
         if isinstance(lifecycle.get("activation_context"), dict)
         else {}
     )
-    receipt_dict = data.receipt.model_dump(mode="json")
+    receipt_dict = active_receipt.model_dump(mode="json")
     base_revision = saga_ctx.get("base_revision")
 
     if (
@@ -674,13 +703,13 @@ async def activate(
         and data.expected_revision in {existing.installation.revision, base_revision}
     ):
         try:
-            verify_launch_receipt(existing, data.receipt)
+            verify_launch_receipt(existing, active_receipt)
         except PluginObservationRejected:
             raise _conflict() from None
         reserved = existing
     else:
         try:
-            verify_launch_receipt(existing, data.receipt)
+            verify_launch_receipt(existing, active_receipt)
             reserved = await topology.command_plugin_installation(
                 installation_id,
                 data.expected_revision,
@@ -692,13 +721,13 @@ async def activate(
         await _audit(db, admin, request, "launch_recorded", reserved)
         await db.commit()
         saga_ctx = {
-            "container_id": data.receipt.container_id,
+            ("process_id" if is_uv_venv else "container_id"): launch_identity,
             "base_revision": data.expected_revision,
         }
 
     try:
         evidence = await observe_plugin_endpoint(
-            db, reserved, data.receipt, data.qualification
+            db, reserved, active_receipt, data.qualification
         )
     except PluginObservationRejected:
         raise HTTPException(
@@ -716,7 +745,7 @@ async def activate(
             {
                 "phase": "endpoint_observed",
                 "context": {
-                    "container_id": data.receipt.container_id,
+                    ("process_id" if is_uv_venv else "container_id"): launch_identity,
                     "boot_id": evidence["boot_id"],
                     "endpoint": evidence["endpoint"],
                 },
@@ -741,7 +770,7 @@ async def activate(
     await db.commit()
 
     routing_id = _operation_id(
-        installation_id, data.receipt.container_id, evidence["boot_id"], "bind-routing"
+        installation_id, launch_identity, evidence["boot_id"], "bind-routing"
     )
     routing_id_str = str(routing_id)
 
@@ -755,7 +784,7 @@ async def activate(
                 reserved.installation.revision,
                 routing_id,
                 endpoint=evidence["endpoint"],
-                container_id=data.receipt.container_id,
+                container_id=launch_identity,
                 boot_id=evidence["boot_id"],
             )
             await topology.command_plugin_installation(
@@ -802,7 +831,9 @@ async def activate(
         ):
             evidence["control_epoch"] = saga_ctx["control_epoch"]
         else:
-            control = _gpu_control_request(reserved, data.receipt, evidence, "activate")
+            control = _gpu_control_request(
+                reserved, active_receipt, evidence, "activate"
+            )
             try:
                 reply = await gpu_authority_client().activate_installation(control)
             except GPUArbiterDispatchError as error:
@@ -1078,10 +1109,12 @@ async def quiesce(
         )
     except ValueError:
         raise _conflict() from None
+    is_uv_venv = installation.installation.execution_mode == "uv_venv"
+    launch_model = PluginProcessLaunchReceipt if is_uv_venv else PluginLaunchReceipt
     prior = lifecycle.get("proof")
     if isinstance(prior, dict) and prior.get("revision") == data.expected_revision:
         try:
-            launch = PluginLaunchReceipt.model_validate(lifecycle["launch"])
+            launch = launch_model.model_validate(lifecycle["launch"])
             if {k: prior.get(k) for k in launch.model_fields} != launch.model_dump(
                 mode="json"
             ):
@@ -1090,7 +1123,10 @@ async def quiesce(
             raise _conflict() from None
         await db.commit()
         return PluginQuiesceResponse(
-            **installation.model_dump(), safe_to_stop=True, launch=launch
+            **installation.model_dump(),
+            safe_to_stop=True,
+            launch=None if is_uv_venv else launch,
+            process_launch=launch if is_uv_venv else None,
         )
     await db.commit()
     pool = await topology.pool_for_registry(installation.registry_id)
@@ -1110,7 +1146,7 @@ async def quiesce(
         )
         await db.commit()
     try:
-        launch = PluginLaunchReceipt.model_validate(lifecycle["launch"])
+        launch = launch_model.model_validate(lifecycle["launch"])
         evidence = await observe_plugin_endpoint(
             db, installation, launch, for_drain=True
         )
@@ -1119,8 +1155,13 @@ async def quiesce(
             status_code=409, detail={"error_code": "plugin_endpoint_mismatch"}
         ) from None
     await db.commit()
+    launch_identity = (
+        launch.process_identity
+        if isinstance(launch, PluginProcessLaunchReceipt)
+        else launch.container_id
+    )
     operation_id = _operation_id(
-        installation_id, launch.container_id, evidence["boot_id"], "quiesce"
+        installation_id, launch_identity, evidence["boot_id"], "quiesce"
     )
     if _is_local_gpu(installation):
         control = _gpu_control_request(installation, launch, evidence, "quiesce")
@@ -1213,7 +1254,10 @@ async def quiesce(
     await _audit(db, admin, request, "quiesced", finalized)
     await db.commit()
     return PluginQuiesceResponse(
-        **finalized.model_dump(), safe_to_stop=True, launch=launch
+        **finalized.model_dump(),
+        safe_to_stop=True,
+        launch=None if is_uv_venv else launch,
+        process_launch=launch if is_uv_venv else None,
     )
 
 

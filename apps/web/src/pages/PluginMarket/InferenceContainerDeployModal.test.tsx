@@ -169,4 +169,87 @@ describe("InferenceContainerDeployModal", () => {
     });
     expect(screen.getByText("实时部署日志")).toBeTruthy();
   });
+
+  it("auto-selects uv_venv mode on a Docker-free node and submits deploy_inference_uv", async () => {
+    const fakeJob: PluginDeployJobOut = {
+      id: "33333333-3333-3333-3333-333333333333",
+      action: "deploy_inference_uv",
+      status: "queued",
+      phase: "queued",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "bare-uv",
+      endpoint_host: "127.0.0.1",
+      events: [],
+      logs: [],
+      requires_inspection: false,
+    };
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
+
+    renderModal({
+      deployerStatus: {
+        available: true,
+        deployment: "bare-uv",
+        runner_id: "runner-uv-1",
+        endpoint_host: "127.0.0.1",
+        allowed_image_hosts: ["ghcr.io"],
+        docker_network: "yoao-plugins",
+        allowed_ports: [18105],
+        available_gpus: [],
+        owned_installations: [],
+        requires_inspection: false,
+        jobs: [],
+        nodes: [
+          {
+            deployment: "bare-uv",
+            runner_id: "runner-uv-1",
+            endpoint_host: "127.0.0.1",
+            hostname: "bare-uv",
+            transport: "http",
+            online: true,
+            available: true,
+            allowed_image_hosts: ["ghcr.io"],
+            docker_network: "yoao-plugins",
+            allowed_ports: [18105],
+            occupied_ports: [],
+            free_ports: [18105],
+            available_gpus: [],
+            owned_installations: [],
+            docker_available: false,
+            uv_available: true,
+            execution_modes: ["uv_venv"],
+            catalog_images: [],
+            requires_inspection: false,
+            last_seen_at: new Date().toISOString(),
+          },
+        ],
+      },
+      prefill: {
+        catalogId: "rapidocr",
+        displayName: "RapidOCR",
+        sourceTier: "official",
+      },
+    });
+
+    expect(screen.getByText(/当前节点未检测到 Docker/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/官方插件包目录/), {
+      target: { value: "/opt/yoao-plugins/rapidocr" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
+
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "deploy_inference_uv",
+          expected_deployment: "bare-uv",
+          deploy_uv: expect.objectContaining({
+            package_path: "/opt/yoao-plugins/rapidocr",
+            host_port: 18105,
+            source_tier: "official",
+          }),
+        }),
+      );
+    });
+  });
 });

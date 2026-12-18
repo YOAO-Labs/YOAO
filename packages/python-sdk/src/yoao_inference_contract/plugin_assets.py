@@ -253,9 +253,9 @@ def plugin_requires_asset_approval(extra_params) -> bool:
         return True
     manifest = plugin.get("manifest")
     if (
-        plugin.get("execution_mode") == "direct"
+        plugin.get("execution_mode") in {"direct", "uv_venv"}
         and isinstance(manifest, Mapping)
-        and manifest.get("execution_mode") == "direct"
+        and manifest.get("execution_mode") in {"direct", "uv_venv"}
         and manifest.get("asset_manifest_sha256") is None
     ):
         return False
@@ -277,7 +277,7 @@ def plugin_asset_reason(extra_params, state, model_id, variants):
         plugin = extra_params["plugin"]
         manifest = plugin["manifest"]
         descriptor = decision.descriptor
-        is_direct = plugin.get("execution_mode") == "direct"
+        uses_runtime_instance = plugin.get("execution_mode") in {"direct", "uv_venv"}
         if (
             descriptor.plugin_id != manifest["plugin_id"]
             or descriptor.plugin_version != manifest["version"]
@@ -285,7 +285,7 @@ def plugin_asset_reason(extra_params, state, model_id, variants):
             or descriptor.asset_manifest_sha256 != manifest["asset_manifest_sha256"]
         ):
             return "plugin_asset_unavailable"
-        if is_direct:
+        if uses_runtime_instance:
             activation = extra_params["plugin_lifecycle"]["activation"]
             if (
                 descriptor.artifact is not None

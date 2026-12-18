@@ -25,6 +25,7 @@ from yoao_inference_contract.plugin import (
     PluginManifest,
     PluginModelCapability,
     PluginPoolTopology,
+    PluginProcessLaunchReceipt,
     PluginResourceBinding,
     PluginResourceRequirements,
     RegisterDirectPluginRequest,
@@ -168,11 +169,25 @@ def _parse_residency(value: object) -> BackendResidency:
 
 
 def verify_launch_receipt(
-    installation: PluginInstallationResponse, receipt: PluginLaunchReceipt
+    installation: PluginInstallationResponse,
+    receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt,
 ) -> None:
     reserved = installation.installation
+    if isinstance(receipt, PluginProcessLaunchReceipt):
+        if (
+            reserved.execution_mode != "uv_venv"
+            or receipt.installation_id != reserved.installation_id
+            or receipt.registry_id != installation.registry_id
+            or receipt.lockfile_sha256 != reserved.manifest.lockfile_sha256
+            or receipt.resource != reserved.resource
+        ):
+            raise PluginObservationRejected(
+                "process launch receipt differs from reserved uv_venv installation"
+            )
+        return
     if (
-        receipt.installation_id != reserved.installation_id
+        reserved.execution_mode != "container"
+        or receipt.installation_id != reserved.installation_id
         or receipt.registry_id != installation.registry_id
         or receipt.artifact != reserved.manifest.artifact
         or receipt.resource != reserved.resource
@@ -184,7 +199,7 @@ def verify_launch_receipt(
 
 def verify_endpoint_observation(
     installation: PluginInstallationResponse,
-    receipt: PluginLaunchReceipt,
+    receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt,
     *,
     endpoint: str,
     challenge: str,
@@ -319,9 +334,10 @@ def verify_endpoint_observation(
     ):
         raise PluginObservationRejected("lifecycle identity differs from reservation")
     if manifest.resource.device == "cuda" and not for_drain:
-        verify_qualification(
-            installation, receipt, qualification, health, setup, residency
-        )
+        if isinstance(receipt, PluginLaunchReceipt) or qualification is not None:
+            verify_qualification(
+                installation, receipt, qualification, health, setup, residency
+            )
     elif qualification is not None:
         raise PluginObservationRejected(
             "GPU qualification is not applicable to CPU installations"
@@ -366,7 +382,10 @@ def verify_qualification(
     gpu_info = health["gpu_info"]
     if (
         report["backend_name"] != item.manifest.plugin_id
-        or deployment["image_id"] != receipt.image_id
+        or (
+            isinstance(receipt, PluginLaunchReceipt)
+            and deployment["image_id"] != receipt.image_id
+        )
         or gpu["uuid"] != resource.physical_gpu_uuid
         or gpu["driver_version"] != gpu_info.get("driver_version")
         or gpu["driver_version"] != runtime.get("driver_version")
@@ -537,7 +556,7 @@ def verify_qualification(
 async def observe_plugin_endpoint(
     db,
     installation: PluginInstallationResponse,
-    receipt: PluginLaunchReceipt,
+    receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt,
     qualification: PluginLifecycleQualification | None = None,
     *,
     for_drain: bool = False,

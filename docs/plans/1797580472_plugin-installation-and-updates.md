@@ -1,6 +1,6 @@
 # YOAO 插件安装与更新计划草案
 
-> Status: 实施中（P1 与 P2a 的本地实现、单测、OpenAPI/SDK 同步已完成；实机与浏览器录屏验收待在独立实机环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
+> Status: 实施中（P1、P2a、P2b 的本地实现、单测、OpenAPI/SDK 同步与临时 PG16 迁移 `bo0567`/`bo0568` 联验已完成；独立实机与浏览器录屏验收待在隔离环境执行）。以 `deploy/deploy-opt` 的 `6d3ac07` 为审查基线。
 
 **已有服务只填 `IP:端口` 就能试跑。本机选插件点安装。远端有 SSH 就直接装，没有 SSH 就把命令或离线包带过去。** 上游发布新版本后，管理员能看到变化、更新实例，失败时能恢复原版本。
 
@@ -66,9 +66,9 @@ flowchart LR
 
 ### P2b 无 Docker 时使用独立 uv 环境
 
-- [ ] 依赖 P2a。扩展同一安装入口、宿主 Runner、[推理安装契约](../../packages/python-sdk/src/yoao_inference_contract/plugin.py)和安装持久化逻辑。当前推理契约仅支持 `direct`、`container`。用真实的进程启动身份和依赖锁记录受管进程，不用虚构的容器 ID。
-- [ ] 只为可信且提供锁定依赖和启动入口的包创建独立环境。uv 隔离依赖，不能隔离不可信代码。以受限身份运行，支持查询日志、重启、卸载和宿主重启后核对进程。GPU 仅使用已验证的独占设备。
-- [ ] 测试依赖安装失败、入口漂移、PID 被复用、进程组残留及权限不足。不能修改系统 Python 环境或误杀同名程序。
+- [x] 依赖 P2a。扩展同一安装入口、[宿主 Runner](../../scripts/ops/plugin-deployer-runner.py)、[推理安装契约](../../packages/python-sdk/src/yoao_inference_contract/plugin.py)（新增 `uv_venv` 执行模式、`lockfile_sha256`、`PluginProcessLaunchReceipt`）与前向迁移 `bo0568`（`0568_uv_venv_inference_execution_mode.py`），以真实进程身份（`pid`/`pgid`/`start_ticks`/`venv_path`/`lockfile_sha256`/`entrypoint_sha256`）和依赖锁持久化受管进程，不伪造容器 ID。
+- [x] 新增 `packages/python-sdk/src/yoao/_plugin_uv.py`：仅允许受信任官方包且必须提供锁文件（`uv.lock` / `requirements.lock`）和合法非 shell 启动入口；原子创建独立虚拟环境并在锁未变更时跳过重建；禁止 root 运行；支持脱敏日志、重启、卸载、宿主重启核对与独占 GPU 绑定。
+- [x] 测试依赖安装失败回滚、入口漂移拦截、PID 复用防误杀、进程组子进程完整清理、权限不足、锁未变跳过重建、契约校验与临时 PostgreSQL 16 `bo0568` 升降级及真实 SQL 生命周期流转。
 - [ ] 实机在没有 Docker 的主机完成安装、推理、重启和卸载。CPU 与 CUDA 分开验收，CUDA 核对实际设备与退出后的显存回收。
 - [ ] 对照环境目录和进程树。锁文件未变的重启重建环境、重复下载整包、卸载后残留该实例的子进程，任一发生即失败。
 

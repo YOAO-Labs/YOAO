@@ -1,0 +1,321 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from yoao._plugin_uv import (
+    UvEntrypointDriftError,
+    UvPluginError,
+    UvProcessIdentityMismatch,
+    ensure_isolated_venv,
+    find_process_group_members,
+    read_proc_start_ticks,
+    read_uv_plugin_logs,
+    stop_uv_plugin_process,
+    validate_uv_package_source,
+    verify_entrypoint_unchanged,
+    verify_process_identity,
+)
+from yoao_inference_contract.plugin import (
+    PluginActivateRequest,
+    PluginManifest,
+    PluginProcessLaunchReceipt,
+    PluginResourceBinding,
+    PreparePluginInstallation,
+)
+
+
+def _write_valid_uv_package(pkg_dir: Path, *, device: str = "cpu") -> Path:
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
+    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
+    manifest = {
+        "plugin_id": "yoao.infer.uvdemo",
+        "version": "1.0.0",
+        "publisher": "YOAO",
+        "license": "Apache-2.0",
+        "execution_mode": "uv_venv",
+        "entrypoint": ["python", "server.py", "--port", "18105"],
+        "capabilities": ["inference", "ocr"],
+        "models": [
+            {
+                "id": "demo-ocr",
+                "task": "ocr",
+                "is_interactive": False,
+                "supported_prompts": ["auto"],
+                "supported_inputs": ["image"],
+                "supported_geometric_outputs": ["bbox"],
+            }
+        ],
+        "pools": {"ocr": {"cap": 1}},
+        "resource": {
+            "device": device,
+            "memory_mb": 1024,
+            "gpu_memory_mb": 2048 if device == "cuda" else 0,
+        },
+    }
+    (pkg_dir / "yoao-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return pkg_dir
+
+
+def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    validated = validate_uv_package_source(pkg, source_tier="official")
+    assert validated.manifest.execution_mode == "uv_venv"
+    assert validated.manifest.artifact is None
+    assert validated.lockfile_sha256 == hashlib.sha256(b"httpx==0.28.1\n").hexdigest()
+
+    with pytest.raises(UvPluginError, match="受信任的官方插件包"):
+        validate_uv_package_source(pkg, source_tier="third_party")
+
+    no_lock = _write_valid_uv_package(tmp_path / "no-lock")
+    (no_lock / "requirements.lock").unlink()
+    with pytest.raises(UvPluginError, match="锁定依赖文件"):
+        validate_uv_package_source(no_lock, source_tier="official")
+
+    shell_pkg = _write_valid_uv_package(tmp_path / "shell-pkg")
+    raw = json.loads((shell_pkg / "yoao-plugin.json").read_text(encoding="utf-8"))
+    raw["entrypoint"] = ["bash", "-c", "id"]
+    (shell_pkg / "yoao-plugin.json").write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(UvPluginError, match="shell"):
+        validate_uv_package_source(shell_pkg, source_tier="official")
+
+
+def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
+    tmp_path, monkeypatch
+):
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    validated = validate_uv_package_source(pkg, source_tier="official")
+    venv_dir = tmp_path / "state" / "venv"
+    venv_dir.parent.mkdir(parents=True)
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(list(cmd))
+        if cmd[1] == "venv":
+            target = Path(cmd[-1])
+            (target / "bin").mkdir(parents=True, exist_ok=True)
+            (target / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    py1, rebuilt1 = ensure_isolated_venv(
+        venv_dir,
+        validated.package_dir,
+        validated.lockfile_path,
+        validated.lockfile_sha256,
+        uv_bin="/usr/bin/uv",
+        run_fn=fake_run,
+    )
+    assert rebuilt1 is True
+    assert py1 == venv_dir / "bin" / "python"
+    assert len(calls) == 2
+
+    py2, rebuilt2 = ensure_isolated_venv(
+        venv_dir,
+        validated.package_dir,
+        validated.lockfile_path,
+        validated.lockfile_sha256,
+        uv_bin="/usr/bin/uv",
+        run_fn=fake_run,
+    )
+    assert rebuilt2 is False
+    assert py2 == py1
+    assert len(calls) == 2
+
+    def failing_install(cmd, **_kwargs):
+        if cmd[1] == "venv":
+            target = Path(cmd[-1])
+            (target / "bin").mkdir(parents=True, exist_ok=True)
+            (target / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="hash mismatch in lock")
+
+    with pytest.raises(UvPluginError, match="安装锁定依赖失败"):
+        ensure_isolated_venv(
+            venv_dir,
+            validated.package_dir,
+            validated.lockfile_path,
+            "f" * 64,
+            uv_bin="/usr/bin/uv",
+            run_fn=failing_install,
+        )
+    assert (venv_dir / ".yoao-lock-sha256").read_text(encoding="utf-8").strip() == (
+        validated.lockfile_sha256
+    )
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    with pytest.raises(UvPluginError, match="非 root"):
+        ensure_isolated_venv(
+            tmp_path / "state" / "venv-root",
+            validated.package_dir,
+            validated.lockfile_path,
+            validated.lockfile_sha256,
+            uv_bin="/usr/bin/uv",
+            run_fn=fake_run,
+        )
+
+
+def test_entrypoint_drift_detected(tmp_path):
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    validated = validate_uv_package_source(pkg, source_tier="official")
+    verify_entrypoint_unchanged(
+        validated.package_dir,
+        validated.manifest.entrypoint or [],
+        validated.entrypoint_sha256,
+    )
+    (pkg / "server.py").write_text("print('tampered')\n", encoding="utf-8")
+    with pytest.raises(UvEntrypointDriftError, match="漂移"):
+        verify_entrypoint_unchanged(
+            validated.package_dir,
+            validated.manifest.entrypoint or [],
+            validated.entrypoint_sha256,
+        )
+
+
+def test_pid_reuse_protection_and_process_group_cleanup(tmp_path, monkeypatch):
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import subprocess, sys, time; "
+                "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "time.sleep(60)"
+            ),
+        ],
+        start_new_session=True,
+    )
+    try:
+        pid = proc.pid
+        pgid = os.getpgid(pid)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if len(find_process_group_members(pgid)) >= 2:
+                break
+            time.sleep(0.05)
+        start_ticks = read_proc_start_ticks(pid)
+        assert start_ticks is not None
+
+        alive, reason = verify_process_identity(
+            pid=pid,
+            pgid=pgid,
+            expected_start_ticks=start_ticks,
+            expected_venv_path="",
+        )
+        assert alive is True and reason == "running"
+
+        with pytest.raises(UvProcessIdentityMismatch, match="pid_reused"):
+            stop_uv_plugin_process(
+                pid=pid,
+                pgid=pgid,
+                expected_start_ticks="999999999999",
+                expected_venv_path="",
+            )
+        assert read_proc_start_ticks(pid) == start_ticks
+
+        assert (
+            stop_uv_plugin_process(
+                pid=pid,
+                pgid=pgid,
+                expected_start_ticks=start_ticks,
+                expected_venv_path="",
+                expected_host_boot_id="different-boot-id",
+            )
+            == "host_rebooted"
+        )
+        assert read_proc_start_ticks(pid) == start_ticks
+
+        orig_killpg = os.killpg
+        monkeypatch.setattr(
+            os, "killpg", lambda *_a: (_ for _ in ()).throw(PermissionError("denied"))
+        )
+        with pytest.raises(UvPluginError, match="权限不足"):
+            stop_uv_plugin_process(
+                pid=pid,
+                pgid=pgid,
+                expected_start_ticks=start_ticks,
+                expected_venv_path="",
+            )
+        monkeypatch.setattr(os, "killpg", orig_killpg)
+
+        outcome = stop_uv_plugin_process(
+            pid=pid,
+            pgid=pgid,
+            expected_start_ticks=start_ticks,
+            expected_venv_path="",
+            timeout=2.0,
+        )
+        assert outcome in {"stopped", "killed"}
+        proc.wait(timeout=3)
+        assert find_process_group_members(pgid) == []
+    finally:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+
+
+def test_uv_venv_contract_and_redacted_logs(tmp_path):
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    validated = validate_uv_package_source(pkg, source_tier="official")
+    inst_id = uuid4()
+    prep = PreparePluginInstallation(
+        installation_id=inst_id,
+        name="uv-demo",
+        url="http://127.0.0.1:18105",
+        auth_token="a" * 40,
+        manifest=validated.manifest,
+        resource=PluginResourceBinding(logical_device="cpu"),
+    )
+    assert prep.manifest.execution_mode == "uv_venv"
+
+    with pytest.raises(ValueError, match="must not declare an OCI artifact"):
+        PluginManifest.model_validate(
+            {
+                **validated.manifest.model_dump(mode="json"),
+                "artifact": f"ghcr.io/yoao/uv@sha256:{'a' * 64}",
+            }
+        )
+
+    proc_receipt = PluginProcessLaunchReceipt(
+        installation_id=inst_id,
+        registry_id=inst_id,
+        pid=12345,
+        pgid=12345,
+        start_ticks="987654",
+        python_executable="/srv/venv/bin/python",
+        venv_path="/srv/venv",
+        lockfile_sha256=validated.lockfile_sha256,
+        entrypoint_sha256=validated.entrypoint_sha256,
+        resource=PluginResourceBinding(logical_device="cpu"),
+    )
+    req = PluginActivateRequest(expected_revision=1, process_receipt=proc_receipt)
+    assert req.process_receipt is not None
+    assert req.receipt is None
+
+    state_dir = tmp_path / "state"
+    (state_dir / "logs").mkdir(parents=True)
+    (state_dir / "logs" / "plugin.log").write_text(
+        "ready\nBearer top-secret-token-value\nAUTH_TOKEN=my-secret-value\n",
+        encoding="utf-8",
+    )
+    lines = read_uv_plugin_logs(state_dir, secret_tokens=["my-secret-value"])
+    joined = "\n".join(lines)
+    assert "top-secret-token-value" not in joined
+    assert "my-secret-value" not in joined
+    assert "[REDACTED]" in joined

@@ -1257,6 +1257,41 @@ class PluginDeployerRunner:
                 continue
         return owned
 
+    def _detect_execution_capabilities(self) -> tuple[bool, bool, list[str]]:
+        if not self._use_real_host_probes:
+            docker_ok = True
+            uv_ok = bool(shutil.which("uv"))
+        else:
+            docker_ok = False
+            if shutil.which("docker"):
+                try:
+                    proc = subprocess.run(
+                        [
+                            "docker",
+                            "--context",
+                            "default",
+                            "info",
+                            "--format",
+                            "{{.ServerVersion}}",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=4,
+                        check=False,
+                    )
+                    docker_ok = proc.returncode == 0
+                except OSError:
+                    docker_ok = False
+            uv_ok = bool(shutil.which("uv"))
+        modes: list[str] = []
+        if docker_ok:
+            modes.append("container")
+        if uv_ok:
+            modes.append("uv_venv")
+        if not modes:
+            modes.append("container")
+        return docker_ok, uv_ok, modes
+
     def _heartbeat_payload(self) -> dict[str, Any]:
         owned = sorted(
             {
@@ -1264,6 +1299,7 @@ class PluginDeployerRunner:
                 *self.discover_owned_notification_channels().keys(),
             }
         )
+        docker_ok, uv_ok, execution_modes = self._detect_execution_capabilities()
         return {
             "timestamp": time.time(),
             "deployment": self.deployment,
@@ -1278,6 +1314,9 @@ class PluginDeployerRunner:
             "available_gpus": list(self.available_gpus),
             "owned_installations": owned,
             "docker_insecure_registries": self._current_insecure_registries(),
+            "docker_available": docker_ok,
+            "uv_available": uv_ok,
+            "execution_modes": execution_modes,
             "build_enabled": self.build_enabled,
             "allowed_build_roots": list(self.allowed_build_roots),
             "allowed_git_hosts": list(self.allowed_git_hosts),
@@ -1777,7 +1816,9 @@ class PluginDeployerRunner:
         )
         return True
 
-    def _require_owned_deployment(self, installation_id: str) -> Any:
+    def _require_owned_state(
+        self, installation_id: str
+    ) -> tuple[str, Path, dict[str, Any]]:
         normalized = str(uuid.UUID(str(installation_id)))
         owned = self.discover_owned_installations()
         state_dir = owned.get(normalized)
@@ -1785,13 +1826,421 @@ class PluginDeployerRunner:
             raise DeployerRunnerError(
                 f"当前部署节点 {self.deployment} 未纳管推理实例 {normalized} 的私有收据"
             )
+        receipt_path = state_dir / "receipt.json"
+        receipt_data: dict[str, Any] = {}
+        if receipt_path.is_file():
+            try:
+                loaded = json.loads(receipt_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    receipt_data = loaded
+            except (OSError, ValueError):
+                pass
+        return normalized, state_dir, receipt_data
+
+    def _require_owned_deployment(self, installation_id: str) -> Any:
+        _normalized, state_dir, _receipt = self._require_owned_state(installation_id)
         return self._make_deployment(state_dir)
+
+    def _wait_local_http_ready(
+        self, host_port: int, *, pid: int, start_ticks: str
+    ) -> None:
+        import httpx
+        from yoao._plugin_uv import read_proc_start_ticks
+
+        deadline = time.monotonic() + 60.0
+        with httpx.Client(
+            timeout=1.5, trust_env=False, follow_redirects=False
+        ) as client:
+            while time.monotonic() < deadline:
+                if read_proc_start_ticks(pid) != start_ticks:
+                    raise DeployerRunnerError(
+                        "uv_venv 插件进程在健康检查就绪前已退出，请检查日志"
+                    )
+                try:
+                    resp = client.get(f"http://127.0.0.1:{host_port}/health")
+                except (
+                    httpx.NetworkError,
+                    httpx.TimeoutException,
+                    httpx.RemoteProtocolError,
+                ):
+                    pass
+                else:
+                    if resp.status_code == 200:
+                        try:
+                            body = resp.json()
+                        except Exception:
+                            body = None
+                        if not (isinstance(body, dict) and body.get("ready") is False):
+                            return
+                    elif resp.status_code != 503:
+                        raise DeployerRunnerError(
+                            f"uv_venv 插件启动探活返回 HTTP {resp.status_code}"
+                        )
+                time.sleep(0.25)
+        raise DeployerRunnerError("uv_venv 插件启动探活超时（60s），未提交激活")
+
+    def _save_uv_receipt(self, state_dir: Path, receipt: Mapping[str, Any]) -> None:
+        target = state_dir / "receipt.json"
+        fd, tmp = tempfile.mkstemp(prefix=".uv-receipt-", dir=state_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(dict(receipt), handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+
+    def _deploy_inference_uv(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        from yoao._plugin_uv import (
+            ensure_isolated_venv,
+            spawn_uv_plugin_process,
+            stop_uv_plugin_process,
+            validate_uv_package_source,
+        )
+        from yoao_inference_contract.plugin import (
+            PluginActivateRequest,
+            PluginResourceBinding,
+            PreparePluginInstallation,
+        )
+
+        if self.api_client is None or not hasattr(self.api_client, "plugins"):
+            raise DeployerRunnerError("未配置平台 API 客户端，无法部署 uv 独立环境插件")
+
+        payload = job["payload"]
+        name = str(payload.get("name") or "").strip()
+        package_path = Path(str(payload.get("package_path") or "").strip())
+        source_tier = str(payload.get("source_tier") or "third_party")
+        host_port = int(payload["host_port"])
+        if host_port not in self.allowed_ports:
+            raise DeployerRunnerError(
+                f"宿主端口 {host_port} 未在部署器白名单内", rolled_back=True
+            )
+        if host_port in self._current_occupied_ports():
+            raise DeployerRunnerError(
+                f"目标宿主端口 {host_port} 已被占用，请换用空闲端口", rolled_back=True
+            )
+
+        gpu_resource_id = payload.get("gpu_resource_id")
+        physical_gpu_uuid = payload.get("physical_gpu_uuid")
+        if gpu_resource_id or physical_gpu_uuid:
+            matched = any(
+                slot.get("gpu_resource_id") == gpu_resource_id
+                and slot.get("physical_gpu_uuid") == physical_gpu_uuid
+                for slot in self.available_gpus
+            )
+            if not matched:
+                raise DeployerRunnerError(
+                    "指定的 GPU 槽位不属于当前部署节点可用列表", rolled_back=True
+                )
+
+        reporter.event("validating", f"正在核验官方 uv 插件包与锁文件：{package_path}")
+        validated = validate_uv_package_source(package_path, source_tier=source_tier)
+        if validated.manifest.resource.device == "cuda" and not (
+            gpu_resource_id and physical_gpu_uuid
+        ):
+            raise DeployerRunnerError(
+                "该 uv 插件包需要 CUDA GPU，当前未选择可用独占 GPU 槽位（不会静默改为 CPU）",
+                rolled_back=True,
+            )
+
+        state_dir = _safe_private_dir(self.state_root / f"uv-{uuid.uuid4().hex[:12]}")
+        venv_dir = state_dir / "venv"
+        prepared_id: str | None = None
+        spawned_receipt = None
+        spawned_boot_id: str | None = None
+
+        try:
+            reporter.event("preparing", "正在创建独立 uv 虚拟环境并安装锁定依赖")
+            _py_exe, rebuilt = ensure_isolated_venv(
+                venv_dir,
+                validated.package_dir,
+                validated.lockfile_path,
+                validated.lockfile_sha256,
+            )
+            reporter.log(
+                f"独立 uv 环境就绪（rebuilt={rebuilt}, lock={validated.lockfile_sha256[:12]}...）",
+                stream="stdout",
+                phase="preparing",
+            )
+
+            inst_uuid = uuid.uuid4()
+            auth_token = secrets.token_urlsafe(48)
+            binding = PluginResourceBinding(
+                gpu_resource_id=gpu_resource_id,
+                physical_gpu_uuid=physical_gpu_uuid,
+                logical_device=(
+                    "cuda:0" if validated.manifest.resource.device == "cuda" else "cpu"
+                ),
+            )
+            endpoint_url = f"http://{self.endpoint_host}:{host_port}"
+            prepared = self.api_client.plugins.prepare(
+                PreparePluginInstallation(
+                    installation_id=inst_uuid,
+                    name=name,
+                    url=endpoint_url,
+                    auth_token=auth_token,
+                    manifest=validated.manifest,
+                    resource=binding,
+                )
+            )
+            prepared_id = str(prepared.installation.installation_id)
+
+            reporter.event(
+                "activating", "正在以受限身份启动独立 uv 插件进程并等待健康检查"
+            )
+            spawned_receipt, spawned_boot_id = spawn_uv_plugin_process(
+                installation_id=prepared.installation.installation_id,
+                registry_id=prepared.registry_id,
+                package_dir=validated.package_dir,
+                venv_dir=venv_dir,
+                state_dir=state_dir,
+                entrypoint=validated.manifest.entrypoint or [],
+                lockfile_sha256=validated.lockfile_sha256,
+                entrypoint_sha256=validated.entrypoint_sha256,
+                host_port=host_port,
+                auth_token=auth_token,
+                resource=binding,
+                gpu_verify_keyring=(
+                    self.gpu_verify_keyring if physical_gpu_uuid else None
+                ),
+            )
+            self._wait_local_http_ready(
+                host_port,
+                pid=spawned_receipt.pid,
+                start_ticks=spawned_receipt.start_ticks,
+            )
+
+            activated = self.api_client.plugins.activate(
+                prepared_id,
+                PluginActivateRequest(
+                    expected_revision=prepared.installation.revision,
+                    process_receipt=spawned_receipt,
+                ),
+            )
+            inst = activated.installation
+            self._save_uv_receipt(
+                state_dir,
+                {
+                    "version": 1,
+                    "execution_mode": "uv_venv",
+                    "api_origin": self.api_url.rstrip("/"),
+                    "installation_id": prepared_id,
+                    "registry_id": str(activated.registry_id),
+                    "token": auth_token,
+                    "phase": "active",
+                    "package_dir": str(validated.package_dir),
+                    "venv_path": str(venv_dir),
+                    "host_port": host_port,
+                    "entrypoint": list(validated.manifest.entrypoint or []),
+                    "lockfile_path": str(validated.lockfile_path),
+                    "lockfile_sha256": validated.lockfile_sha256,
+                    "entrypoint_sha256": validated.entrypoint_sha256,
+                    "resource": binding.model_dump(mode="json"),
+                    "launch": spawned_receipt.model_dump(mode="json"),
+                    "host_boot_id": spawned_boot_id,
+                },
+            )
+            return {
+                "installation_id": prepared_id,
+                "plugin_id": inst.manifest.plugin_id,
+                "version": getattr(inst.manifest, "version", None),
+                "models": [
+                    m.id for m in (getattr(inst.manifest, "models", None) or [])
+                ],
+                "endpoint_url": endpoint_url,
+                "execution_mode": "uv_venv",
+                "pid": spawned_receipt.pid,
+                "status": inst.status,
+                "revision": inst.revision,
+                "deployment": self.deployment,
+                "endpoint_host": self.endpoint_host,
+                "needs_asset_approval": False,
+                "auto_approved_assets": False,
+            }
+        except Exception as exc:
+            if spawned_receipt is not None:
+                try:
+                    stop_uv_plugin_process(
+                        pid=spawned_receipt.pid,
+                        pgid=spawned_receipt.pgid,
+                        expected_start_ticks=spawned_receipt.start_ticks,
+                        expected_venv_path=spawned_receipt.venv_path,
+                        expected_host_boot_id=spawned_boot_id,
+                    )
+                except Exception:
+                    pass
+            rolled_back = True
+            if prepared_id is not None:
+                rolled_back = self._cancel_prepared_installation(prepared_id, reporter)
+            if rolled_back:
+                shutil.rmtree(state_dir, ignore_errors=True)
+            raise DeployerRunnerError(str(exc), rolled_back=rolled_back) from None
+
+    def _start_uv_inference(
+        self,
+        inst_id: str,
+        state_dir: Path,
+        receipt: dict[str, Any],
+        reporter: _JobProgressReporter,
+    ) -> dict[str, Any]:
+        from yoao._plugin_uv import (
+            ensure_isolated_venv,
+            spawn_uv_plugin_process,
+            stop_uv_plugin_process,
+            verify_entrypoint_unchanged,
+        )
+        from yoao_inference_contract.plugin import (
+            PluginActivateRequest,
+            PluginResourceBinding,
+        )
+
+        if self.api_client is None or not hasattr(self.api_client, "plugins"):
+            raise DeployerRunnerError("未配置平台 API 客户端，无法重启 uv 插件")
+
+        package_dir = Path(receipt["package_dir"])
+        venv_dir = Path(receipt["venv_path"])
+        lockfile_path = Path(receipt["lockfile_path"])
+        lockfile_sha256 = str(receipt["lockfile_sha256"])
+        entrypoint = list(receipt["entrypoint"])
+        entrypoint_sha256 = str(receipt["entrypoint_sha256"])
+
+        verify_entrypoint_unchanged(package_dir, entrypoint, entrypoint_sha256)
+        _py, rebuilt = ensure_isolated_venv(
+            venv_dir, package_dir, lockfile_path, lockfile_sha256
+        )
+        reporter.log(
+            f"核验 uv 虚拟环境完成（锁未变更则跳过重建，rebuilt={rebuilt}）",
+            stream="stdout",
+            phase="activating",
+        )
+        current = self.api_client.plugins.get(inst_id)
+        binding = PluginResourceBinding.model_validate(receipt["resource"])
+        host_port = int(receipt["host_port"])
+        spawned_receipt, boot_id = spawn_uv_plugin_process(
+            installation_id=current.installation.installation_id,
+            registry_id=current.registry_id,
+            package_dir=package_dir,
+            venv_dir=venv_dir,
+            state_dir=state_dir,
+            entrypoint=entrypoint,
+            lockfile_sha256=lockfile_sha256,
+            entrypoint_sha256=entrypoint_sha256,
+            host_port=host_port,
+            auth_token=str(receipt["token"]),
+            resource=binding,
+            gpu_verify_keyring=(
+                self.gpu_verify_keyring if binding.physical_gpu_uuid else None
+            ),
+        )
+        try:
+            self._wait_local_http_ready(
+                host_port,
+                pid=spawned_receipt.pid,
+                start_ticks=spawned_receipt.start_ticks,
+            )
+            activated = self.api_client.plugins.activate(
+                inst_id,
+                PluginActivateRequest(
+                    expected_revision=current.installation.revision,
+                    process_receipt=spawned_receipt,
+                ),
+            )
+        except Exception:
+            try:
+                stop_uv_plugin_process(
+                    pid=spawned_receipt.pid,
+                    pgid=spawned_receipt.pgid,
+                    expected_start_ticks=spawned_receipt.start_ticks,
+                    expected_venv_path=spawned_receipt.venv_path,
+                    expected_host_boot_id=boot_id,
+                )
+            except Exception:
+                pass
+            raise
+        receipt["phase"] = "active"
+        receipt["launch"] = spawned_receipt.model_dump(mode="json")
+        receipt["host_boot_id"] = boot_id
+        self._save_uv_receipt(state_dir, receipt)
+        inst = activated.installation
+        return {
+            "installation_id": str(inst.installation_id),
+            "status": inst.status,
+            "revision": inst.revision,
+            "pid": spawned_receipt.pid,
+            "rebuilt_venv": rebuilt,
+        }
+
+    def _stop_uv_inference(
+        self,
+        inst_id: str,
+        state_dir: Path,
+        receipt: dict[str, Any],
+        reporter: _JobProgressReporter,
+        *,
+        retire: bool = False,
+    ) -> dict[str, Any]:
+        from yoao._plugin_uv import stop_uv_plugin_process
+
+        if self.api_client is None or not hasattr(self.api_client, "plugins"):
+            raise DeployerRunnerError("未配置平台 API 客户端，无法停止 uv 插件")
+
+        current = self.api_client.plugins.get(inst_id)
+        if current.installation.status == "active":
+            current = self.api_client.plugins.disable(
+                inst_id, current.installation.revision
+            )
+        if current.installation.status != "retired":
+            proof = self.api_client.plugins.quiesce(
+                inst_id, current.installation.revision
+            )
+            current = proof
+            if retire:
+                current = self.api_client.plugins.retire(
+                    inst_id, current.installation.revision
+                )
+        launch = receipt.get("launch")
+        if isinstance(launch, Mapping) and launch.get("pid"):
+            outcome = stop_uv_plugin_process(
+                pid=int(launch["pid"]),
+                pgid=int(launch["pgid"]),
+                expected_start_ticks=str(launch["start_ticks"]),
+                expected_venv_path=str(launch["venv_path"]),
+                expected_host_boot_id=receipt.get("host_boot_id"),
+            )
+            reporter.log(
+                f"受管 uv 进程组已终止（outcome={outcome}, pgid={launch['pgid']}）",
+                stream="stdout",
+                phase="retiring" if retire else "stopping",
+            )
+        if retire:
+            token_file = state_dir / "data" / "token"
+            token_file.unlink(missing_ok=True)
+            shutil.rmtree(Path(receipt["venv_path"]), ignore_errors=True)
+            receipt.pop("token", None)
+            receipt["phase"] = "retired"
+        else:
+            receipt["phase"] = "disabled"
+        self._save_uv_receipt(state_dir, receipt)
+        inst = current.installation
+        return {
+            "installation_id": str(inst.installation_id),
+            "status": inst.status,
+            "revision": inst.revision,
+        }
 
     def _start_inference_container(
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         inst_id = str(job["payload"]["installation_id"])
-        deployment = self._require_owned_deployment(inst_id)
+        normalized, state_dir, receipt = self._require_owned_state(inst_id)
+        if receipt.get("execution_mode") == "uv_venv":
+            reporter.event("activating", "正在核验锁文件并重新拉起独立 uv 推理进程")
+            return self._start_uv_inference(normalized, state_dir, receipt, reporter)
+        deployment = self._make_deployment(state_dir)
         reporter.event("activating", "正在从已验证收据拉起推理容器并执行健康检查")
         res = deployment.restart()
         inst = res.installation
@@ -1810,7 +2259,13 @@ class PluginDeployerRunner:
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         inst_id = str(job["payload"]["installation_id"])
-        deployment = self._require_owned_deployment(inst_id)
+        normalized, state_dir, receipt = self._require_owned_state(inst_id)
+        if receipt.get("execution_mode") == "uv_venv":
+            reporter.event("stopping", "正在排空请求并停止独立 uv 推理进程组")
+            return self._stop_uv_inference(
+                normalized, state_dir, receipt, reporter, retire=False
+            )
+        deployment = self._make_deployment(state_dir)
         reporter.event("stopping", "正在排空在途推理请求并停止容器")
         res = deployment.disable()
         inst = res.installation
@@ -1829,7 +2284,13 @@ class PluginDeployerRunner:
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         inst_id = str(job["payload"]["installation_id"])
-        deployment = self._require_owned_deployment(inst_id)
+        normalized, state_dir, receipt = self._require_owned_state(inst_id)
+        if receipt.get("execution_mode") == "uv_venv":
+            reporter.event("retiring", "正在核验无依赖、终止进程组并清理独立 uv 环境")
+            return self._stop_uv_inference(
+                normalized, state_dir, receipt, reporter, retire=True
+            )
+        deployment = self._make_deployment(state_dir)
         reporter.event("retiring", "正在核验无依赖并退役清理推理容器")
         res = deployment.uninstall()
         inst = res.installation
@@ -1852,25 +2313,30 @@ class PluginDeployerRunner:
         tail = (
             int(raw_tail) if isinstance(raw_tail, int) and 1 <= raw_tail <= 500 else 120
         )
-        normalized = str(uuid.UUID(inst_id))
-        owned = self.discover_owned_installations()
-        state_dir = owned.get(normalized)
-        if state_dir is None:
-            raise DeployerRunnerError(
-                f"当前部署节点 {self.deployment} 未纳管推理实例 {normalized} 的私有收据"
-            )
+        normalized, state_dir, receipt_data = self._require_owned_state(inst_id)
         secret_tokens: list[str] = []
-        receipt_path = state_dir / "receipt.json"
-        if receipt_path.is_file():
-            try:
-                receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
-                tok = receipt_data.get("token")
-                if isinstance(tok, str) and tok.strip():
-                    secret_tokens.append(tok.strip())
-            except (OSError, ValueError):
-                pass
+        tok = receipt_data.get("token")
+        if isinstance(tok, str) and tok.strip():
+            secret_tokens.append(tok.strip())
         if self.api_token:
             secret_tokens.append(self.api_token)
+        if receipt_data.get("execution_mode") == "uv_venv":
+            from yoao._plugin_uv import read_uv_plugin_logs
+
+            reporter.event(
+                "validating", f"正在读取独立 uv 推理进程最近 {tail} 行脱敏日志"
+            )
+            sanitized_lines = read_uv_plugin_logs(
+                state_dir, tail=tail, secret_tokens=secret_tokens
+            )
+            for line in sanitized_lines:
+                reporter.log(line, stream="stdout", phase="validating")
+            return {
+                "installation_id": normalized,
+                "execution_mode": "uv_venv",
+                "tail": tail,
+                "lines": sanitized_lines,
+            }
         container_name = f"yoao-plugin-{normalized}"
         reporter.event(
             "validating", f"正在读取受管容器 {container_name} 最近 {tail} 行日志"
@@ -2805,6 +3271,8 @@ class PluginDeployerRunner:
         try:
             if action == "deploy_inference_container":
                 result = self._deploy_inference_container(job, reporter)
+            elif action == "deploy_inference_uv":
+                result = self._deploy_inference_uv(job, reporter)
             elif action == "start_inference_container":
                 result = self._start_inference_container(job, reporter)
             elif action == "stop_inference_container":
