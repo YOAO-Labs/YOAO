@@ -131,3 +131,13 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
 - Verification:
   - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/contracts/lifecycle_contract/ packages/python-sdk/tests/contracts/protocol_v2/test_lifecycle.py -q`: 156 passed.
   - `apps/api/.venv/bin/python -m pytest apps/inference/tests/test_gpu_non_container_qualification.py apps/inference/tests/test_gpu_cold_start_contention.py apps/inference/tests/test_gpu_installation_wire.py -v`: 17 passed (using live host RTX 3090 `nvidia-smi` identity, verifying 3-phase key rotation, self-signed key rejection, CPU-only & D1 rejections, GPU/boot/artifact drift rejections, and container evidence compatibility).
+
+## G12 — Cross-carrier managed GPU sharing (`direct_d2`, `local_process`, and `container`)
+
+- Implementation:
+  - Added [cross_carrier_arbiter.py](../../../../apps/inference/src/yoao_inference/gpu/cross_carrier_arbiter.py) implementing `CrossCarrierGPUArbiter` for inference-to-inference GPU sharing across verified `container`, G11-qualified `local_process`, and G11-qualified `direct_d2` instances on managed GPU resources.
+  - Enforces single control plane per physical `(verified_host, physical_uuid, partition_id)`, rejects cross-host UUID-only pooling, rejects D1 collision and unverified non-container bindings, rejects training co-residency until G16, serializes cold-load budget admission with drain -> generational `/unload` -> proof verification (and identical idle reclaim), returns retryable `503` on capacity exhaustion / active tracker / unload refusal, and isolates fail-closed on Redis loss, offline, or `boot_id` drift until complete fresh reconciliation.
+  - Updated [local_process_inference.py](../../../../packages/python-sdk/src/yoao/local_process_inference.py) to allow GPU binding (`CUDA_VISIBLE_DEVICES=physical_gpu_uuid`) strictly when `gpu_qualification_verified=True`.
+- Verification:
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_local_process_inference.py -v`: 2 passed.
+  - `apps/api/.venv/bin/python -m pytest apps/inference/tests/test_gpu_cross_carrier_sharing.py apps/inference/tests/test_gpu_non_container_qualification.py apps/inference/tests/test_gpu_cold_start_contention.py -v`: 11 passed (direct-vs-direct, process-vs-container, direct-vs-container, concurrent cold start with peak VRAM <= allocatable, active tracker, unload refusal, unknown external VRAM, cross-host fake duplicate UUID, dual control plane, D1 collision, Redis loss & reconciliation, and live `local_process` GPU launch/stop).

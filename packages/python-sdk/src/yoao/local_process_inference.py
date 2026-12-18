@@ -189,6 +189,7 @@ class LocalProcessInferenceRunner:
         plugin_boot_id: str,
         actor_is_super_admin: bool,
         resource: PluginResourceBinding | None = None,
+        gpu_qualification_verified: bool = False,
         extra_env: Mapping[str, str] | None = None,
     ) -> ManagedLocalInstance:
         if not actor_is_super_admin:
@@ -207,9 +208,16 @@ class LocalProcessInferenceRunner:
         binding = resource or PluginResourceBinding(
             gpu_resource_id=None, physical_gpu_uuid=None, logical_device="cpu"
         )
-        if binding.gpu_resource_id is not None or binding.physical_gpu_uuid is not None:
+        wants_gpu = (
+            binding.gpu_resource_id is not None or binding.physical_gpu_uuid is not None
+        )
+        if wants_gpu and not gpu_qualification_verified:
             raise LocalProcessInferenceError(
-                "G10 local_process inference delivers CPU first; GPU binding requires G12"
+                "local_process GPU binding requires verified G11/G12 qualification"
+            )
+        if wants_gpu and not binding.physical_gpu_uuid:
+            raise LocalProcessInferenceError(
+                "local_process GPU binding requires an explicit physical_gpu_uuid"
             )
 
         inst_dir = self._instances_dir / str(installation_id)
@@ -239,7 +247,11 @@ class LocalProcessInferenceRunner:
                     "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                     "YOAO_INSTALLATION_ID": str(installation_id),
                     "YOAO_PLUGIN_BOOT_ID": plugin_boot_id,
-                    "CUDA_VISIBLE_DEVICES": "",
+                    "CUDA_VISIBLE_DEVICES": (
+                        binding.physical_gpu_uuid
+                        if wants_gpu and binding.physical_gpu_uuid
+                        else ""
+                    ),
                 }
                 if extra_env:
                     for key, val in extra_env.items():
