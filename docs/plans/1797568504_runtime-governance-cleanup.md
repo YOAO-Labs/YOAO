@@ -73,9 +73,9 @@ flowchart LR
 
 ### C2 收回未完成的移除和项目自助入口
 
-- [ ] 依赖 C0。处理 `admin_plugin_installations.py`、`plugin_removal_orchestrator.py`、`ml_backends.py`、`project_direct_inference.py`、相关设置、SDK 和客户端。无已发布依赖且无在途数据时，撤回本分支新增的 `/remove`、状态查询及 `/direct-connect`，同步删除专属表单入口、配置和无人调用的实现。保留数据库历史。
-- [ ] G05 的[移除路由](../../apps/api/app/api/v1/admin_plugin_installations.py#L1568-L1591)未提供停止回调，不能替代现有命令。已使用时先停新提交，按操作 ID、修订、启动收据与所属节点逐项核对，保留状态查询直至收尾。现有 [SDK 卸载](../../packages/python-sdk/src/yoao/plugin_deployment.py#L1456-L1478)先退役再停容器，不能用 `retired` 当退出证据。旧的停用、排空、取消预留和恢复入口保留。
-- [ ] G06 的依赖返回 [ProjectAccess](../../apps/api/app/deps.py#L340-L358)，新路由却读取用户 `.id`、请求[超管快照](../../apps/api/alembic/sql/0488_settings_diagnostics.sql#L102-L111)，并调用不存在的 `set_project_pool_enablement`。已有部署先在服务端拒绝新自助写入，不能只隐藏按钮。发现私有行先隔离其全局发现、绑定、缓存和派发；无法证明隔离就停发，不清空 `scope_project_id`。保留原有项目启用和受控启动权限。
+- [x] 依赖 C0。处理 `admin_plugin_installations.py`、`plugin_removal_orchestrator.py`、`ml_backends.py`、`project_direct_inference.py`、相关设置、SDK 和客户端。无已发布依赖且无在途数据时，撤回本分支新增的 `/remove`、状态查询及 `/direct-connect`，同步删除专属表单入口、配置和无人调用的实现。保留数据库历史。
+- [x] G05 的[移除路由](../../apps/api/app/api/v1/admin_plugin_installations.py#L1568-L1591)未提供停止回调，不能替代现有命令。已使用时先停新提交，按操作 ID、修订、启动收据与所属节点逐项核对，保留状态查询直至收尾。现有 [SDK 卸载](../../packages/python-sdk/src/yoao/plugin_deployment.py#L1456-L1478)先退役再停容器，不能用 `retired` 当退出证据。旧的停用、排空、取消预留和恢复入口保留。
+- [x] G06 的依赖返回 [ProjectAccess](../../apps/api/app/deps.py#L340-L358)，新路由却读取用户 `.id`、请求[超管快照](../../apps/api/alembic/sql/0488_settings_diagnostics.sql#L102-L111)，并调用不存在的 `set_project_pool_enablement`。已有部署先在服务端拒绝新自助写入，不能只隐藏按钮。发现私有行先隔离其全局发现、绑定、缓存和派发；无法证明隔离就停发，不清空 `scope_project_id`。保留原有项目启用和受控启动权限。
 - [ ] 单测：跑 `test_plugins_marketplace.py`、`test_plugin_deployments.py`、`test_inference_routing_owner_integration.py` 和 SDK `test_openapi_contract.py`。覆盖旧客户端、离线节点、重复提交、旧修订、撤权以及跨项目猜 ID。
 - [ ] 实机：用超管和两个项目负责人分别查市场、绑定、试跑和撤销。项目 B 看不到也用不了 A 的私有实例。断开 Runner 再恢复，核对容器、凭据和审计，不删除外部服务、模型卷或历史任务。
 - [ ] 对照：在父提交和候选上用同一组授权操作计数。原有授权流程成功数不得下降；跨项目可见或派发、无证明停止、重复停止和重复退役均须为零。
@@ -144,4 +144,4 @@ flowchart LR
 
 ## 当前状态
 
-已完成 C0、C1（C1 手写源码净减 `-5,134` 行；实机项未在远端环境执行保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C2（收回未完成的移除和项目自助入口）。
+已完成 C0、C1、C2（累计手写源码净减 `-6,267` 行；OpenAPI/SDK/Web 生成物已重生成并通过契约、类型与样式检查；远端实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C3（修复真实安装读写，不把内部摘要加入公开协议）。

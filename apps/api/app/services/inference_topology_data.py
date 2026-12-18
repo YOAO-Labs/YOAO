@@ -59,9 +59,6 @@ _ROTATE_PLUGIN_AUTH_TOKEN = text(
     "CAST(:id AS uuid),CAST(:expected_revision AS integer),"
     "CAST(:new_auth_token AS text),CAST(:new_auth_token_sha256 AS text))"
 )
-_SET_PLUGIN_SCOPE_PROJECT = text(
-    f"SELECT {_SCHEMA}.set_plugin_scope_project(CAST(:id AS uuid),CAST(:project_id AS uuid))"
-)
 _GET_PLUGIN = text(f"SELECT {_SCHEMA}.plugin_installation(CAST(:id AS uuid))")
 _LIST_PLUGINS = text(f"SELECT {_SCHEMA}.plugin_installations()")
 _PLUGIN_EVIDENCE = text(
@@ -572,15 +569,6 @@ class InferenceTopologyData:
             },
         )
         return PluginInstallationResponse.model_validate(_object(row))
-
-    async def set_plugin_scope_project(
-        self, installation_id: UUID, project_id: UUID
-    ) -> UUID:
-        bound = await self._plugin_scalar(
-            _SET_PLUGIN_SCOPE_PROJECT,
-            {"id": installation_id, "project_id": project_id},
-        )
-        return UUID(str(bound))
 
     async def get_plugin_installation(
         self, installation_id: UUID

@@ -187,35 +187,3 @@ class ProjectML:
             json=body.model_dump(mode="json") if body else None,
         )
         return response.json()
-
-    def direct_connect(
-        self,
-        project_id: IdLike,
-        *,
-        name: str,
-        url: str,
-        auth_token: str,
-        display_name: str | None = None,
-        description: str | None = None,
-        data_purposes: list[str] | None = None,
-        observation_token: str | None = None,
-    ) -> dict:
-        payload: dict[str, object] = {
-            "name": name,
-            "url": url,
-            "auth_token": auth_token,
-            "data_purposes": data_purposes or ["inference"],
-        }
-        if display_name is not None:
-            payload["display_name"] = display_name
-        if description is not None:
-            payload["description"] = description
-        if observation_token is not None:
-            payload["observation_token"] = observation_token
-        response = self._http.request(
-            "POST",
-            f"/projects/{project_id}/ml-backends/direct-connect",
-            json=payload,
-            timeout=300,
-        )
-        return dict(response.json())

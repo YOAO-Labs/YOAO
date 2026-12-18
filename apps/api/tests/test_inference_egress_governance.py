@@ -23,7 +23,6 @@ from yoao_inference.host_guard import (
 def test_security_profile_defaults_to_strict_and_rejects_unknown() -> None:
     default_settings = Settings(_env_file=None)
     assert default_settings.plugin_security_profile == "strict"
-    assert default_settings.allow_project_admin_direct_inference is False
 
     lan_settings = Settings(_env_file=None, plugin_security_profile="lan")
     assert lan_settings.plugin_security_profile == "lan"

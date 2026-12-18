@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 833,
+  "operation_count": 830,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -4006,66 +4006,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PluginAssetApprovalState"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove/{operation_id}",
-      "method": "GET",
-      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove/{operation_id}",
-      "operation_id": "get_removal_status_api_v1_admin_ml_integrations_plugins_installations__installation_id__remove__operation_id__get",
-      "summary": "Get Removal Status",
-      "description": null,
-      "tags": [
-        "admin-plugin-installations"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "plugins.get_removal_status"
-      ],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "installation_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Installation Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        {
-          "name": "operation_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Operation Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginRemovalOperationResponse"
               }
             }
           }
@@ -35112,66 +35052,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove",
-      "method": "POST",
-      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove",
-      "operation_id": "remove_installation_api_v1_admin_ml_integrations_plugins_installations__installation_id__remove_post",
-      "summary": "Remove Installation",
-      "description": null,
-      "tags": [
-        "admin-plugin-installations"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "plugins.remove"
-      ],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "installation_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Installation Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginRemovalOperationResponse"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/PluginRemovalRequest"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire",
       "method": "POST",
       "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire",
@@ -46424,66 +46304,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/MLBackendCreate"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/projects/{project_id}/ml-backends/direct-connect",
-      "method": "POST",
-      "path": "/api/v1/projects/{project_id}/ml-backends/direct-connect",
-      "operation_id": "project_direct_connect_api_v1_projects__project_id__ml_backends_direct_connect_post",
-      "summary": "Project Direct Connect",
-      "description": null,
-      "tags": [
-        "ml-backends"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "project_ml.direct_connect"
-      ],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "project_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Project Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProjectDirectConnectResponse"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ProjectDirectConnectRequest"
             }
           }
         }
@@ -70228,39 +70048,6 @@
       "external_http": false
     },
     {
-      "name": "plugins.get_removal_status",
-      "module": "yoao.plugins",
-      "class": "PluginInstallations",
-      "method": "get_removal_status",
-      "parameters": [
-        {
-          "name": "installation_id",
-          "kind": "positional_or_keyword",
-          "annotation": "str | UUID",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "operation_id",
-          "kind": "positional_or_keyword",
-          "annotation": "str | UUID",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "dict[str, object]",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove/{operation_id}"
-      ],
-      "api_operations": [
-        "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove/{operation_id}"
-      ],
-      "calls": [],
-      "external_http": false
-    },
-    {
       "name": "plugins.list",
       "module": "yoao.plugins",
       "class": "PluginInstallations",
@@ -70429,46 +70216,6 @@
       "cli_aliases": [
         "plugins.register-direct"
       ]
-    },
-    {
-      "name": "plugins.remove",
-      "module": "yoao.plugins",
-      "class": "PluginInstallations",
-      "method": "remove",
-      "parameters": [
-        {
-          "name": "installation_id",
-          "kind": "positional_or_keyword",
-          "annotation": "str | UUID",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "operation_id",
-          "kind": "keyword_only",
-          "annotation": "str | UUID",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "expected_revision",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "dict[str, object]",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove"
-      ],
-      "calls": [],
-      "external_http": false
     },
     {
       "name": "plugins.retire",
@@ -71519,81 +71266,6 @@
       "cli_aliases": [
         "project-ml.create-backend"
       ]
-    },
-    {
-      "name": "project_ml.direct_connect",
-      "module": "yoao.project_ml",
-      "class": "ProjectML",
-      "method": "direct_connect",
-      "parameters": [
-        {
-          "name": "project_id",
-          "kind": "positional_or_keyword",
-          "annotation": "IdLike",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "name",
-          "kind": "keyword_only",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "url",
-          "kind": "keyword_only",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "auth_token",
-          "kind": "keyword_only",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "display_name",
-          "kind": "keyword_only",
-          "annotation": "str | None",
-          "required": false,
-          "default": null
-        },
-        {
-          "name": "description",
-          "kind": "keyword_only",
-          "annotation": "str | None",
-          "required": false,
-          "default": null
-        },
-        {
-          "name": "data_purposes",
-          "kind": "keyword_only",
-          "annotation": "list[str] | None",
-          "required": false,
-          "default": null
-        },
-        {
-          "name": "observation_token",
-          "kind": "keyword_only",
-          "annotation": "str | None",
-          "required": false,
-          "default": null
-        }
-      ],
-      "return_type": "dict",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/projects/{project_id}/ml-backends/direct-connect"
-      ],
-      "api_operations": [
-        "POST /api/v1/projects/{project_id}/ml-backends/direct-connect"
-      ],
-      "calls": [],
-      "external_http": false
     },
     {
       "name": "project_ml.disable_backend",

@@ -115,15 +115,6 @@ export const adminInferencePluginsApi = {
       `/admin/ml-integrations/plugins/installations/${id}/assets`,
       payload,
     ),
-  remove: (id: string, payload: { operation_id: string; expected_revision: number }) =>
-    apiClient.silentPost<Record<string, unknown>>(
-      `/admin/ml-integrations/plugins/installations/${id}/remove`,
-      payload,
-    ),
-  getRemovalStatus: (id: string, operationId: string) =>
-    apiClient.get<Record<string, unknown>>(
-      `/admin/ml-integrations/plugins/installations/${id}/remove/${operationId}`,
-    ),
 };
 
 export function resolveInferencePluginSummary(

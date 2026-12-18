@@ -323,10 +323,6 @@ def read_plugin_runtime_readiness() -> dict[str, object]:
         "inference_plugin_encryption_key_configured": _has_key(_inference_key),
         "plugin_security_profile": str(settings.plugin_security_profile),
         "plugin_security_profile_source": "deployment",
-        "allow_project_admin_direct_inference": bool(
-            settings.allow_project_admin_direct_inference
-            and settings.plugin_security_profile == "lan"
-        ),
         "training_enabled": bool(settings.training_enabled),
         "training_heartbeat_timeout_seconds": int(
             settings.training_heartbeat_timeout_seconds

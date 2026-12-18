@@ -70,3 +70,23 @@ Baseline range: `335309206..7fca778bc`
   - `apps/api/.venv/bin/python -m pytest apps/inference/tests/test_gpu_cold_start_contention.py apps/inference/tests/test_gpu_installation_wire.py apps/inference/tests/test_plugin_control_admission.py apps/inference/tests/test_plugin_registry_guards.py -q`: 31 passed.
   - `cd apps/api && uv run alembic heads`: `bo0564 (head)`.
   - Live cluster / installed wheel run: not executed in this local worktree (remains unchecked in plan).
+
+## C2 — Withdraw unfinished removal and project self-connect endpoints
+
+- **Removed unfinished G05/G06 surfaces (while preserving `0563` & `m2b-runtime-grants.sql` database history)**:
+  - Deleted `apps/api/app/services/plugin_removal_orchestrator.py`, `apps/api/app/services/project_direct_inference.py`, `apps/api/tests/test_plugin_removal_orchestrator.py`, and `apps/api/tests/test_project_direct_inference.py`.
+  - Removed `/installations/{installation_id}/remove` & `/remove/{operation_id}` from `admin_plugin_installations.py`, `adminInferencePlugins.ts`, `packages/python-sdk/src/yoao/plugins.py`, and `api-coverage.toml`.
+  - Removed `/projects/{project_id}/ml-backends/direct-connect` from `ml_backends.py`, `set_plugin_scope_project` from `inference_topology_data.py`, `direct_connect` from `packages/python-sdk/src/yoao/project_ml.py`, and `api-coverage.toml`.
+  - Removed `ALLOW_PROJECT_ADMIN_DIRECT_INFERENCE` / `allow_project_admin_direct_inference` from `.env.example`, `config.py`, `system_settings.py`, `plugin_egress_settings.py`, `pluginSettings.ts`, and `PluginSecuritySettingsSection.tsx`.
+  - Regenerated `apps/api/openapi.snapshot.json`, `packages/python-sdk/src/yoao/_operation_catalog.generated.json`, and `apps/web/src/api/generated/*`.
+- **Delta vs C1 (`a19daa483`)**:
+  - Handwritten source: 14 files, `+0 / -1,133` (**net `-1,133`**; cumulative C1+C2 handwritten net: **`-6,267`**)
+  - Tests: 3 files, `+0 / -505`
+  - Generated artifacts: 2 files, `+1 / -758`
+  - Config (`.env.example`): 1 file, `+0 / -2`
+- **Verification**:
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_openapi_contract.py -q`: 15 passed.
+  - `apps/api`: `uv run pytest --noconftest tests/test_inference_egress_governance.py -q`: 19 passed.
+  - `pnpm --filter web exec vitest run src/pages/PluginMarket/PluginMarketPage.test.tsx`: 31 passed.
+  - `pnpm --filter web typecheck` and `pnpm --filter web lint:css-tokens`: passed.
+  - Live multi-role browser/runner walkthrough: not executed in this local worktree (remains unchecked in plan).

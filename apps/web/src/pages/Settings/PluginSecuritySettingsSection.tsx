@@ -419,15 +419,6 @@ export function PluginSecuritySettingsSection({
                   </Badge>
                   <Badge
                     variant={
-                      data.readiness.allow_project_admin_direct_inference ? "accent" : "outline"
-                    }
-                    dot
-                  >
-                    项目自助直连{" "}
-                    {data.readiness.allow_project_admin_direct_inference ? "已开启" : "已关闭"}
-                  </Badge>
-                  <Badge
-                    variant={
                       data.readiness.inference_plugin_encryption_key_configured
                         ? "success"
                         : "warning"

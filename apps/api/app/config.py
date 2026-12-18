@@ -349,7 +349,6 @@ class Settings(BaseSettings):
     inference_plugin_encryption_key: str = Field(default="", repr=False)
     inference_plugin_encryption_key_file: str = ""
     plugin_security_profile: Literal["strict", "lan"] = "strict"
-    allow_project_admin_direct_inference: bool = False
     format_adapter_host_allowlist: Annotated[list[str], NoDecode] = []
     format_adapter_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
     inference_plugin_private_host_allowlist: Annotated[list[str], NoDecode] = []
