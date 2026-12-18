@@ -732,7 +732,13 @@ def internal_download(key, *, bucket=None, audience="internal", transport=None):
     )
 
 
-def claim_token(attempt, claim_id):
+def claim_token(
+    attempt,
+    claim_id,
+    *,
+    resource_id: str | None = None,
+    fence_epoch: int | None = None,
+):
     from app.config import resolve_optional_secret
     from app.services.training_lease_tokens import issue_versioned_lease_token
 
@@ -741,13 +747,23 @@ def claim_token(attempt, claim_id):
         settings.training_lease_signing_key_file,
         "TRAINING_LEASE_SIGNING_KEY",
     )
+    resolved_resource = str(
+        resource_id
+        if resource_id is not None
+        else (getattr(attempt, "resource_id", "") or "")
+    )
+    resolved_fence = (
+        int(fence_epoch)
+        if fence_epoch is not None
+        else int(getattr(attempt, "lease_fence_epoch", 0) or 0)
+    )
     if lease_key:
         return issue_versioned_lease_token(
             domain="training",
-            resource_id=str(getattr(attempt, "resource_id", "") or ""),
+            resource_id=resolved_resource,
             subject_id=str(attempt.id),
             claim_id=str(claim_id),
-            fence_token=getattr(attempt, "fence_token", 0) or 0,
+            fence_token=resolved_fence,
             keyring_raw=lease_key,
         )
     return hmac.new(
@@ -755,6 +771,54 @@ def claim_token(attempt, claim_id):
         f"{attempt.id}:{claim_id}".encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+def candidate_claim_tokens(
+    attempt,
+    claim_id,
+    *,
+    resource_id: str | None = None,
+    fence_epoch: int | None = None,
+) -> list[str]:
+    from app.config import resolve_optional_secret
+    from app.services.training_lease_tokens import candidate_versioned_lease_tokens
+
+    lease_key = resolve_optional_secret(
+        settings.training_lease_signing_key,
+        settings.training_lease_signing_key_file,
+        "TRAINING_LEASE_SIGNING_KEY",
+    )
+    resolved_resource = str(
+        resource_id
+        if resource_id is not None
+        else (getattr(attempt, "resource_id", "") or "")
+    )
+    resolved_fence = (
+        int(fence_epoch)
+        if fence_epoch is not None
+        else int(getattr(attempt, "lease_fence_epoch", 0) or 0)
+    )
+    candidates: list[str] = []
+    if lease_key:
+        candidates.extend(
+            candidate_versioned_lease_tokens(
+                domain="training",
+                resource_id=resolved_resource,
+                subject_id=str(attempt.id),
+                claim_id=str(claim_id),
+                fence_token=resolved_fence,
+                keyring_raw=lease_key,
+            )
+        )
+    if settings.training_executor_token:
+        legacy = hmac.new(
+            settings.training_executor_token.encode(),
+            f"{attempt.id}:{claim_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if legacy not in candidates:
+            candidates.append(legacy)
+    return candidates
 
 
 async def assignment(db, run, attempt, token):
@@ -880,11 +944,27 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             and attempt.boot_id == body.boot_id
             and attempt.claim_id == body.claim_id
         ):
-            token = claim_token(attempt, body.claim_id)
-            proof = ExecutorFence(
-                executor_id=body.executor_id, boot_id=body.boot_id, lease_token=token
+            replay_fence = (
+                attempt.lease_fence_epoch
+                if attempt.lease_fence_epoch is not None
+                else int(lease.fence_epoch or 0)
             )
-            if not await data.attempt_matches(db, attempt.id, proof):
+            matched_token: str | None = None
+            for candidate in candidate_claim_tokens(
+                attempt,
+                body.claim_id,
+                resource_id=attempt.resource_id or body.resource_id,
+                fence_epoch=replay_fence,
+            ):
+                proof = ExecutorFence(
+                    executor_id=body.executor_id,
+                    boot_id=body.boot_id,
+                    lease_token=candidate,
+                )
+                if await data.attempt_matches(db, attempt.id, proof):
+                    matched_token = candidate
+                    break
+            if matched_token is None:
                 raise HTTPException(
                     status_code=409, detail="执行器密钥已变更，请先协调旧租约"
                 )
@@ -893,7 +973,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 raise HTTPException(
                     status_code=409, detail="执行器不支持冻结的训练输入合同"
                 )
-            return await assignment(db, run, attempt, token)
+            return await assignment(db, run, attempt, matched_token)
         return None
     if body.recover_only:
         return None
@@ -1042,17 +1122,25 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     ),
                 )
                 continue
+        next_fence_epoch = int(lease.fence_epoch or 0) + 1
         attempt.claim_id = body.claim_id
-        token = claim_token(attempt, body.claim_id)
+        attempt.resource_id = body.resource_id
+        attempt.lease_fence_epoch = next_fence_epoch
+        token = claim_token(
+            attempt,
+            body.claim_id,
+            resource_id=body.resource_id,
+            fence_epoch=next_fence_epoch,
+        )
         attempt.executor_id = body.executor_id
         attempt.boot_id = body.boot_id
         at = now()
         await data.claim_attempt(db, run.id, attempt.id, body, token, at)
-        attempt.resource_id = body.resource_id
         attempt.runtime = body.runtime
         attempt.started_at = attempt.heartbeat_at = at
         attempt.status = run.status = "preparing"
         lease.attempt_id = attempt.id
+        lease.fence_epoch = next_fence_epoch
         await jobs.mark_running(db, run.async_job_id)
         return await assignment(db, run, attempt, token)
     return None

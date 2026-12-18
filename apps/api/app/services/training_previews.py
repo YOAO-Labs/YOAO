@@ -314,7 +314,13 @@ async def lock_resource(db):
     return await data.get_lease(db, resource_id(), lock=True)
 
 
-def token_for(preview, claim_id):
+def token_for(
+    preview,
+    claim_id,
+    *,
+    resource_id_override: str | None = None,
+    fence_epoch: int | None = None,
+):
     from app.config import resolve_optional_secret
     from app.services.training_lease_tokens import issue_versioned_lease_token
 
@@ -323,13 +329,23 @@ def token_for(preview, claim_id):
         settings.training_preview_lease_signing_key_file,
         "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
     )
+    resolved_resource = str(
+        resource_id_override
+        if resource_id_override is not None
+        else (getattr(preview, "resource_id", "") or resource_id())
+    )
+    resolved_fence = (
+        int(fence_epoch)
+        if fence_epoch is not None
+        else int(getattr(preview, "lease_fence_epoch", 0) or 0)
+    )
     if lease_key:
         return issue_versioned_lease_token(
             domain="preview",
-            resource_id=str(getattr(preview, "resource_id", "") or resource_id()),
+            resource_id=resolved_resource,
             subject_id=str(preview.id),
             claim_id=str(claim_id),
-            fence_token=getattr(preview, "fence_token", 0) or 0,
+            fence_token=resolved_fence,
             keyring_raw=lease_key,
         )
     return hmac.new(
@@ -337,6 +353,54 @@ def token_for(preview, claim_id):
         f"preview:{preview.id}:{claim_id}".encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+def candidate_preview_tokens(
+    preview,
+    claim_id,
+    *,
+    resource_id_override: str | None = None,
+    fence_epoch: int | None = None,
+) -> list[str]:
+    from app.config import resolve_optional_secret
+    from app.services.training_lease_tokens import candidate_versioned_lease_tokens
+
+    lease_key = resolve_optional_secret(
+        settings.training_preview_lease_signing_key,
+        settings.training_preview_lease_signing_key_file,
+        "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
+    )
+    resolved_resource = str(
+        resource_id_override
+        if resource_id_override is not None
+        else (getattr(preview, "resource_id", "") or resource_id())
+    )
+    resolved_fence = (
+        int(fence_epoch)
+        if fence_epoch is not None
+        else int(getattr(preview, "lease_fence_epoch", 0) or 0)
+    )
+    candidates: list[str] = []
+    if lease_key:
+        candidates.extend(
+            candidate_versioned_lease_tokens(
+                domain="preview",
+                resource_id=resolved_resource,
+                subject_id=str(preview.id),
+                claim_id=str(claim_id),
+                fence_token=resolved_fence,
+                keyring_raw=lease_key,
+            )
+        )
+    if settings.training_executor_token:
+        legacy = hmac.new(
+            settings.training_executor_token.encode(),
+            f"preview:{preview.id}:{claim_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if legacy not in candidates:
+            candidates.append(legacy)
+    return candidates
 
 
 async def terminal(db, preview, status, error=None):
@@ -380,7 +444,7 @@ def due_to_stop(preview):
     return None
 
 
-async def assignment(db, preview, *, stop=False):
+async def assignment(db, preview, *, stop=False, token: str | None = None):
     urls = {}
     if not stop:
         storage_owner(preview)
@@ -428,7 +492,9 @@ async def assignment(db, preview, *, stop=False):
             )
     return dict(
         preview_id=str(preview.id),
-        lease_token=token_for(preview, preview.claim_id),
+        lease_token=token
+        if token is not None
+        else token_for(preview, preview.claim_id),
         input_digest=preview.input_digest,
         spec=preview.spec,
         source_urls=urls,
@@ -447,11 +513,27 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             body.boot_id,
             body.claim_id,
         ):
-            token = token_for(preview, body.claim_id)
-            proof = ExecutorFence(
-                executor_id=body.executor_id, boot_id=body.boot_id, lease_token=token
+            replay_fence = (
+                preview.lease_fence_epoch
+                if preview.lease_fence_epoch is not None
+                else int(lease.fence_epoch or 0)
             )
-            if not await data.preview_matches(db, preview.id, proof):
+            matched_token: str | None = None
+            for candidate in candidate_preview_tokens(
+                preview,
+                body.claim_id,
+                resource_id_override=preview.resource_id or body.resource_id,
+                fence_epoch=replay_fence,
+            ):
+                proof = ExecutorFence(
+                    executor_id=body.executor_id,
+                    boot_id=body.boot_id,
+                    lease_token=candidate,
+                )
+                if await data.preview_matches(db, preview.id, proof):
+                    matched_token = candidate
+                    break
+            if matched_token is None:
                 raise HTTPException(
                     status_code=409, detail="执行器密钥变化，CPU 租约需要协调"
                 )
@@ -474,7 +556,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     if exc.status_code != 409:
                         raise
                     stop = True
-            return await assignment(db, preview, stop=stop)
+            return await assignment(db, preview, stop=stop, token=matched_token)
         return None
     if body.recover_only:
         return None
@@ -521,19 +603,27 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         ):
             await terminal(db, preview, "failed", "冻结数据身份发生变化")
             continue
+        next_fence_epoch = int(lease.fence_epoch or 0) + 1
         preview.executor_id, preview.boot_id, preview.claim_id = (
             body.executor_id,
             body.boot_id,
             body.claim_id,
         )
-        at = now()
-        await data.claim_preview(
-            db, preview.id, body, token_for(preview, body.claim_id), at
+        preview.resource_id = body.resource_id
+        preview.lease_fence_epoch = next_fence_epoch
+        token = token_for(
+            preview,
+            body.claim_id,
+            resource_id_override=body.resource_id,
+            fence_epoch=next_fence_epoch,
         )
+        at = now()
+        await data.claim_preview(db, preview.id, body, token, at)
+        lease.fence_epoch = next_fence_epoch
         preview.runtime, preview.status = body.runtime, "running"
         preview.started_at = preview.heartbeat_at = at
         await jobs.mark_running(db, preview.async_job_id)
-        return await assignment(db, preview)
+        return await assignment(db, preview, token=token)
     return None
 
 

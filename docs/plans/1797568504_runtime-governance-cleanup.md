@@ -98,9 +98,9 @@ flowchart LR
 
 ### C5 让初始化凭据可消费，保证训练和预览可以重放
 
-- [ ] 依赖 C0。G01 保留 `yoao-init.py` 的生成、备份、恢复和轮换。将 `yoao_credentials.py` 的凭据映射与 `config.py`、Compose 和真实进程统一。当前初始化写 `TRAINING_EXECUTOR_TOKEN_PATH` 并清空直值，[执行器](../../apps/training-executor/training_executor/worker.py#L415-L422)读 `_FILE` 或直值，[API](../../apps/api/app/api/v1/training_runs.py#L81-L92)读设置值。迁移现有文件引用后去掉无消费者的变量，不换掉已有密钥，不把租约签发钥交给节点。
-- [ ] G13 新签发分支[先计算令牌再填资源](../../apps/api/app/services/training_runs.py#L1045-L1057)，[重放](../../apps/api/app/services/training_runs.py#L876-L895)却用已填资源。训练和预览读取的 `fence_token` 也不是 [SQL 分配的围栏](../../apps/api/alembic/sql/0525_ism_training_execution_fence.sql#L72-L93)。在 `training_runs.py`、`training_previews.py` 及对应数据访问层统一规则：在同一受锁领取事务确定用途、资源、对象、claim、真实代次与密钥版本，再保存匹配摘要。重放使用原身份和版本，旧钥仅服务已绑定的在途作业。复用现有数据库围栏，不另发一套许可。
-- [ ] `node_agent_auth.py` 的内存配对表未替换执行器鉴权和 Runner 超管凭据。把仍被使用的子进程环境清洗移到实际启动边界，再删除无消费者的配对和授权模拟。不要把修复租约称为完成节点分权。
+- [x] 依赖 C0。G01 保留 `yoao-init.py` 的生成、备份、恢复和轮换。将 `yoao_credentials.py` 的凭据映射与 `config.py`、Compose 和真实进程统一。当前初始化写 `TRAINING_EXECUTOR_TOKEN_PATH` 并清空直值，[执行器](../../apps/training-executor/training_executor/worker.py#L415-L422)读 `_FILE` 或直值，[API](../../apps/api/app/api/v1/training_runs.py#L81-L92)读设置值。迁移现有文件引用后去掉无消费者的变量，不换掉已有密钥，不把租约签发钥交给节点。
+- [x] G13 新签发分支[先计算令牌再填资源](../../apps/api/app/services/training_runs.py#L1045-L1057)，[重放](../../apps/api/app/services/training_runs.py#L876-L895)却用已填资源。训练和预览读取的 `fence_token` 也不是 [SQL 分配的围栏](../../apps/api/alembic/sql/0525_ism_training_execution_fence.sql#L72-L93)。在 `training_runs.py`、`training_previews.py` 及对应数据访问层统一规则：在同一受锁领取事务确定用途、资源、对象、claim、真实代次与密钥版本，再保存匹配摘要。重放使用原身份和版本，旧钥仅服务已绑定的在途作业。复用现有数据库围栏，不另发一套许可。
+- [x] `node_agent_auth.py` 的内存配对表未替换执行器鉴权和 Runner 超管凭据。把仍被使用的子进程环境清洗移到实际启动边界，再删除无消费者的配对和授权模拟。不要把修复租约称为完成节点分权。
 - [ ] 单测：`test_yoao_init.py`、`test_training_runs.py`、`test_training_previews.py`、`test_ism_training_execution_fence.py`。覆盖启用独立签发钥、首次响应丢失、轮换、重启、换槽、强制释放、迟到完成与原任务补传。
 - [ ] 实机：从新生成配置启动隔离 API 和执行器，分别领取训练和 CPU 预览。提交已落库但响应中断后用同一 claim 恢复，再轮换、上传并完成。换节点、过期围栏及跨用途重放均被拒。
 - [ ] 对照：按相同故障序列比较父提交与候选的尝试 ID、制品清单和租约记录。每个领取只产生一次有效执行，错发、重复发布和提前释放均为零。异常时停新领，按原身份收尾，不能清空租约重跑。
@@ -144,4 +144,4 @@ flowchart LR
 
 ## 当前状态
 
-已完成 C0–C4（预检已统一复用 `BackendTransport` 健康挑战与完整观测摘要，并删去未接线出网策略与重复漂移分类；远端/浏览器实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C5（让初始化凭据可消费，保证训练和预览可以重放）。
+已完成 C0–C5（已统一 `TRAINING_EXECUTOR_TOKEN_FILE`、修复训练与预览的 SQL `lease_fence_epoch` 签发与重放轮换，并删除无消费者的 `node_agent_auth.py`；数据库集成测试与实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C6（用已有监督器恢复宿主训练，不再造执行器）。

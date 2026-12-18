@@ -114,3 +114,14 @@ Baseline range: `335309206..7fca778bc`
   - `apps/inference`: `pytest tests/test_backend_transport.py -q`: 6 passed.
   - `pnpm --filter web exec vitest run src/pages/PluginMarket/PluginMarketPage.test.tsx`: 31 passed.
   - Live browser walkthrough in `DirectInferenceConnectModal.tsx`: not executed in this local worktree (remains unchecked in plan).
+
+## C5 — Align initialized credentials with consumers, fix training/preview lease replay & SQL fence binding, remove unwired pairing mock
+
+- **Implementation**:
+  - Unified `TRAINING_EXECUTOR_TOKEN_FILE` across [yoao_credentials.py](../../../../scripts/ops/yoao_credentials.py), `.env.example`, and [config.py](../../../../apps/api/app/config.py) (`resolve_optional_secret` mutual exclusion matching `training_executor/worker.py`), removing unconsumed `TRAINING_EXECUTOR_TOKEN_PATH`; kept `TRAINING_LEASE_SIGNING_KEY` and `TRAINING_PREVIEW_LEASE_SIGNING_KEY` server-side only.
+  - Fixed [training_runs.py](../../../../apps/api/app/services/training_runs.py), [training_previews.py](../../../../apps/api/app/services/training_previews.py), and [training_lease_tokens.py](../../../../apps/api/app/services/training_lease_tokens.py) so initial claim and replay compute tokens using the exact same `resource_id` and SQL `lease_fence_epoch` (`int(lease.fence_epoch or 0) + 1` on initial claim, persisted `lease_fence_epoch` on replay), supporting rotated key versions (`candidate_versioned_lease_tokens`) and legacy in-flight fallback.
+  - Deleted unwired in-memory pairing/auth mock `apps/api/app/services/node_agent_auth.py` (-358 lines) and tightened `scrubbed_local_env` directly at the real subprocess launch boundary in [plugin_runner.py](../../../../apps/training-executor/training_executor/plugin_runner.py).
+- **Verification**:
+  - `apps/api`: `uv run pytest --noconftest tests/test_node_agent_auth_and_leases.py ../../scripts/tests/test_yoao_init.py -v`: 8 passed.
+  - `apps/training-executor`: `uv run --with pytest pytest -q`: 3 passed.
+  - Isolated API + live PostgreSQL + executor claim/replay/rotation run: not executed in this local worktree (remains unchecked in plan).

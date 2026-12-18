@@ -298,6 +298,7 @@ class Settings(BaseSettings):
     minio_inputs_bucket: str = "accepted-inputs"
     training_enabled: bool = False
     training_executor_token: str = Field(default="", repr=False)
+    training_executor_token_file: str = ""
     training_lease_signing_key: str = Field(default="", repr=False)
     training_lease_signing_key_file: str = ""
     training_preview_lease_signing_key: str = Field(default="", repr=False)
@@ -778,6 +779,15 @@ class Settings(BaseSettings):
 
     login_captcha_threshold: int = 5
     login_failed_window_seconds: int = 3600
+
+    @model_validator(mode="after")
+    def _resolve_training_executor_token(self):
+        self.training_executor_token = resolve_optional_secret(
+            self.training_executor_token,
+            self.training_executor_token_file,
+            "TRAINING_EXECUTOR_TOKEN",
+        )
+        return self
 
     @property
     def effective_celery_broker(self) -> str:

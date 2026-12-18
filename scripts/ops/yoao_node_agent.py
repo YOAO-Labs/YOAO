@@ -9,15 +9,30 @@ import re
 import shutil
 import stat
 import subprocess
-import sys
 from typing import Any, Literal, Mapping
 
-ROOT = Path(__file__).resolve().parents[2]
-API_DIR = ROOT / "apps" / "api"
-if str(API_DIR) not in sys.path:
-    sys.path.insert(0, str(API_DIR))
+_FORBIDDEN_CHILD_ENV_PREFIXES = (
+    "SECRET_KEY",
+    "DATABASE_URL",
+    "TRAINING_EXECUTOR_TOKEN",
+    "TRAINING_LEASE_SIGNING_KEY",
+    "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
+    "YOAO_NODE_",
+    "YOAO_API_KEY",
+    "AWS_SECRET_",
+    "MINIO_ROOT_",
+)
 
-from app.services.node_agent_auth import sanitize_child_subprocess_env  # noqa: E402
+
+def sanitize_child_subprocess_env(env: Mapping[str, str]) -> dict[str, str]:
+    return {
+        key: val
+        for key, val in env.items()
+        if not any(
+            key.upper().startswith(prefix) for prefix in _FORBIDDEN_CHILD_ENV_PREFIXES
+        )
+    }
+
 
 NODE_AGENT_VERSION = "1.0.0"
 NODE_PREVIEW_RESOURCE_ID = "augmentation-preview/cpu-0"

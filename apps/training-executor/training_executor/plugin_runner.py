@@ -317,6 +317,19 @@ def resolve_container_runtime(
     return LocalDockerRuntime(executable=cleaned)
 
 
+_FORBIDDEN_CHILD_ENV_PREFIXES = (
+    "SECRET_KEY",
+    "DATABASE_URL",
+    "TRAINING_EXECUTOR_TOKEN",
+    "TRAINING_LEASE_SIGNING_KEY",
+    "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
+    "YOAO_NODE_",
+    "YOAO_API_KEY",
+    "AWS_SECRET_",
+    "MINIO_ROOT_",
+)
+
+
 def scrubbed_local_env(
     *,
     requires_gpu: bool,
@@ -333,7 +346,13 @@ def scrubbed_local_env(
         env["CUDA_VISIBLE_DEVICES"] = ""
         env["NVIDIA_VISIBLE_DEVICES"] = "void"
     if extra:
-        env.update(extra)
+        for key, value in extra.items():
+            upper = key.upper()
+            if any(
+                upper.startswith(prefix) for prefix in _FORBIDDEN_CHILD_ENV_PREFIXES
+            ):
+                continue
+            env[key] = value
     return env
 
 

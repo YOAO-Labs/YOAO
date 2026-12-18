@@ -70,6 +70,31 @@ def issue_versioned_lease_token(
     return f"{version}.{sig}"
 
 
+def candidate_versioned_lease_tokens(
+    *,
+    domain: LeaseDomain,
+    resource_id: str,
+    subject_id: str,
+    claim_id: str,
+    fence_token: int | str,
+    keyring_raw: str,
+) -> list[str]:
+    keys = parse_versioned_lease_keys(keyring_raw)
+    if not keys:
+        return []
+    msg = _message(
+        domain=domain,
+        resource_id=resource_id,
+        subject_id=subject_id,
+        claim_id=claim_id,
+        fence_token=fence_token,
+    )
+    return [
+        f"{version}.{hmac.new(secret.encode('utf-8'), msg, hashlib.sha256).hexdigest()}"
+        for version, secret in keys
+    ]
+
+
 def verify_versioned_lease_token(
     token: str,
     *,
