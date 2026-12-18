@@ -1255,6 +1255,8 @@ async def run_preannotation(
                     or (
                         isinstance(exc, ModelExecutionError)
                         and exc.failure.kind != "admission"
+                        and not exc.failure.uncertain
+                        and exc.failure.kind != "uncertain"
                         and (
                             (
                                 exc.failure.status_code is not None
@@ -2665,10 +2667,15 @@ async def _execute_preannotation(
             )
             return
 
-        model_port = _model_execution_port(
+        from app.services.inference_data_channel import TargetAwareModelExecutionPort
+
+        model_port = TargetAwareModelExecutionPort(
             db,
-            prediction_execution=(
-                batch_results._values() if batch_results is not None else None
+            _model_execution_port(
+                db,
+                prediction_execution=(
+                    batch_results._values() if batch_results is not None else None
+                ),
             ),
         )
         model_ports = (model_port,) * len(stages)
