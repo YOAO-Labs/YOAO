@@ -822,12 +822,14 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "import json, os, sys, time, urllib.request\n"
                 "from pathlib import Path\n"
                 "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
-                "from yoao_runtime_config import apply_runner_runtime, extract_config_arg, load_runtime_config\n"
-                "cfg_path, _ = extract_config_arg()\n"
-                "cfg = apply_runner_runtime(load_runtime_config(cfg_path))\n"
-                "if '--preflight-only' in sys.argv:\n"
-                "    print(json.dumps({'ok': True, 'api_url': cfg.api_url}))\n"
-                "    raise SystemExit(0)\n"
+                "from yoao_runtime_config import bootstrap_runner_imports, bootstrap_runner_runtime\n"
+                "bootstrap_runner_imports(Path(__file__))\n"
+                "runtime_cfg, argv = bootstrap_runner_runtime(Path(__file__), sys.argv[1:])\n"
+                "if '--preflight-only' in (argv or []):\n"
+                "    from yoao_host import verify_plugin_deployer_preflight\n"
+                "    pf = verify_plugin_deployer_preflight(env_map=os.environ, require_docker=False, runtime_config=runtime_cfg)\n"
+                "    print(json.dumps(pf))\n"
+                "    raise SystemExit(0 if pf['ok'] else 1)\n"
                 "tok = Path(os.environ['PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE']).read_text().strip()\n"
                 "pair_file = Path(os.environ['PLUGIN_DEPLOYER_STATE_ROOT']) / 'paired.json'\n"
                 "while True:\n"
@@ -845,6 +847,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "                    'uv_resolved': os.path.realpath(os.path.join(os.environ['PATH'].split(os.pathsep)[0], 'uv')),\n"
                 "                    'cache_dir': os.environ['XDG_CACHE_HOME'],\n"
                 "                    'tmp_dir': os.environ['TMPDIR'],\n"
+                "                    'no_proxy': os.environ.get('NO_PROXY', ''),\n"
                 "                }))\n"
                 "    except Exception:\n"
                 "        pass\n"
@@ -884,6 +887,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             port_a = allocate_port("127.0.0.1", set())
             port_b = allocate_port("127.0.0.1", {port_a})
             runner_port = allocate_port("127.0.0.1", {port_a, port_b})
+            runner_port_spec = f"{runner_port}-{runner_port + 4}"
             cfg_path = base / "etc" / "yoao-runtime.json"
 
             prog_snapshot_before = sorted(
@@ -923,7 +927,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                     "--port",
                     f"api={port_a}",
                     "--runner-ports",
-                    str(runner_port),
+                    runner_port_spec,
                     "--database-url",
                     "postgresql+asyncpg://app:pw@127.0.0.1:5432/yoao",
                     "--redis-url",
@@ -971,7 +975,10 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 env=cli_env,
                 capture_output=True,
                 text=True,
-                check=True,
+                check=False,
+            )
+            self.assertEqual(
+                chk_proc.returncode, 0, f"{chk_proc.stdout}\n{chk_proc.stderr}"
             )
             chk_doc = _json.loads(chk_proc.stdout)
             self.assertTrue(chk_doc["ok"], chk_doc)
@@ -1038,7 +1045,16 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 ]
 
             sup = HostSupervisor.from_runtime_config(cfg_a)
-            env_a = {**os.environ, **parse_env_file(cfg_a.env_file)}
+            env_a = {
+                **os.environ,
+                **parse_env_file(cfg_a.env_file),
+                "HTTP_PROXY": "http://127.0.0.1:9",
+                "http_proxy": "http://127.0.0.1:9",
+                "HTTPS_PROXY": "http://127.0.0.1:9",
+                "https_proxy": "http://127.0.0.1:9",
+            }
+            env_a.pop("NO_PROXY", None)
+            env_a.pop("no_proxy", None)
             try:
                 up_a = sup.up(
                     _commands_for(cfg_a), base_env=env_a, runtime_config=cfg_a
@@ -1061,6 +1077,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 self.assertEqual(
                     pair_a["uv_resolved"], os.path.realpath(str(uv_target))
                 )
+                self.assertIn("127.0.0.1", pair_a["no_proxy"].split(","))
 
                 cfg_b = with_ports(cfg_a, {"api": port_b})
                 rst = sup.restart(
@@ -1093,7 +1110,8 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                     f"http://127.0.0.1:{port_b}/pair",
                     headers={"Authorization": f"Bearer {tok}"},
                 )
-                with _urlreq.urlopen(req, timeout=2.0) as resp:
+                opener = _urlreq.build_opener(_urlreq.ProxyHandler({}))
+                with opener.open(req, timeout=2.0) as resp:
                     api_doc = _json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(api_doc["data"], "dataset-1")
 
@@ -1356,6 +1374,38 @@ class YoaoHostSupervisorTests(unittest.TestCase):
         extracted, rest = extract_config_arg(["--config", "/tmp/rt.json", "--once"])
         self.assertEqual(extracted, "/tmp/rt.json")
         self.assertEqual(rest, ["--once"])
+
+        import subprocess as _sub
+        import tempfile as _tempfile
+        from yoao_runtime_config import discover_python_paths
+
+        discovered_roots = discover_python_paths(ROOT)
+        with _tempfile.TemporaryDirectory() as non_repo_cwd:
+            probe_code = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                f"runner = Path({str(ROOT / 'scripts/ops/plugin-deployer-runner.py')!r})\n"
+                "sys.path.insert(0, str(runner.parent))\n"
+                "from yoao_runtime_config import bootstrap_runner_imports, bootstrap_runner_runtime\n"
+                "bootstrap_runner_imports(runner)\n"
+                "cfg, rem = bootstrap_runner_runtime(runner, ['--once'])\n"
+                "assert cfg is None and rem == ['--once']\n"
+                "import app.assembly.runtime_manifest, yoao, yoao_inference, yoao_media_probe, yoao_media_runtime, yoao_mask_store_runtime, yoao_storage_gateway_runtime\n"
+                "print('COMPOSE_FALLBACK_OK')\n"
+            )
+            probe_res = _sub.run(
+                [sys.executable, "-c", probe_code],
+                cwd=non_repo_cwd,
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "YOAO_RUNTIME_CONFIG": "",
+                },
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("COMPOSE_FALLBACK_OK", probe_res.stdout)
+            self.assertGreaterEqual(len(discovered_roots), 8)
 
 
 if __name__ == "__main__":

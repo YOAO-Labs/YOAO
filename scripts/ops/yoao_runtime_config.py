@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import socket
@@ -96,19 +97,35 @@ def _find_in_tree(
     return _walk(root, 0)
 
 
+_DISCOVERABLE_PACKAGE_MARKERS: tuple[tuple[str, ...], ...] = (
+    ("app", "assembly", "runtime_manifest.py"),
+    ("yoao_filesystem_read", "roots.py"),
+    ("yoao", "_plugin_uv.py"),
+    ("yoao_inference", "__init__.py"),
+    ("yoao_media_probe", "__init__.py"),
+    ("yoao_media_runtime", "__init__.py"),
+    ("yoao_mask_store_runtime", "__init__.py"),
+    ("yoao_storage_gateway_runtime", "__init__.py"),
+)
+
+
+def _ancestor(path: Path, levels: int) -> Path:
+    cur = path
+    for _ in range(levels):
+        cur = cur.parent
+    return cur
+
+
 def discover_python_paths(
     program_dir: Path, python_bin: Path | None = None
 ) -> tuple[Path, ...]:
     paths: list[Path] = []
-    manifest = _find_in_tree(program_dir, ("app", "assembly", "runtime_manifest.py"))
-    if manifest is not None:
-        paths.append(manifest.parent.parent.parent)
-    fs_roots = _find_in_tree(program_dir, ("yoao_filesystem_read", "roots.py"))
-    if fs_roots is not None and fs_roots.parents[1] not in paths:
-        paths.append(fs_roots.parents[1])
-    sdk_init = _find_in_tree(program_dir, ("yoao", "_plugin_uv.py"))
-    if sdk_init is not None and sdk_init.parents[1] not in paths:
-        paths.append(sdk_init.parents[1])
+    for marker in _DISCOVERABLE_PACKAGE_MARKERS:
+        found = _find_in_tree(program_dir, marker)
+        if found is not None:
+            pkg_root = _ancestor(found, len(marker))
+            if pkg_root not in paths:
+                paths.append(pkg_root)
     if not paths and python_bin is not None and python_bin.is_file():
         probe = subprocess.run(
             [
@@ -518,6 +535,22 @@ def ensure_runtime_dirs(config: RuntimeConfig) -> None:
     materialize_tool_shims(config)
 
 
+def _merge_no_proxy_env(config: RuntimeConfig) -> None:
+    existing = os.environ.get("NO_PROXY") or os.environ.get("no_proxy", "")
+    merged: list[str] = [item.strip() for item in existing.split(",") if item.strip()]
+    hosts = ["127.0.0.1", "localhost", "::1", config.connect_host]
+    if config.bind_host not in {"0.0.0.0", "::"}:
+        hosts.append(config.bind_host)
+    if ":" in config.connect_host:
+        hosts.append(f"[{config.connect_host}]")
+    for host in hosts:
+        if host and host not in merged:
+            merged.append(host)
+    val = ",".join(merged)
+    os.environ["NO_PROXY"] = val
+    os.environ["no_proxy"] = val
+
+
 def apply_runner_runtime(config: RuntimeConfig) -> RuntimeConfig:
     ensure_runtime_dirs(config)
     for py_root in reversed(config.python_paths):
@@ -531,6 +564,7 @@ def apply_runner_runtime(config: RuntimeConfig) -> RuntimeConfig:
     os.environ["PATH"] = os.pathsep.join([shim, *path_items])
     os.environ[CONFIG_ENV_VAR] = str(config.path)
     os.environ["PLUGIN_DEPLOYER_API_URL"] = config.api_url
+    _merge_no_proxy_env(config)
     os.environ.setdefault("PLUGIN_DEPLOYER_STATE_ROOT", str(config.runner_state_root))
     os.environ.setdefault(
         "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS", str(config.runner_package_root)
@@ -560,6 +594,46 @@ def apply_runner_runtime(config: RuntimeConfig) -> RuntimeConfig:
     return config
 
 
+def bootstrap_runner_imports(script_file: Path) -> None:
+    resolved_script = Path(script_file).resolve()
+    script_dir = str(resolved_script.parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    cfg = load_optional_runtime_config()
+    if cfg is not None:
+        for py_root in reversed(cfg.python_paths):
+            text = str(py_root)
+            if text not in sys.path:
+                sys.path.insert(0, text)
+        return
+    if importlib.util.find_spec("app") is not None:
+        return
+    candidate = resolved_script.parent
+    for _ in range(3):
+        discovered = discover_python_paths(candidate)
+        if discovered:
+            for py_root in reversed(discovered):
+                text = str(py_root)
+                if text not in sys.path:
+                    sys.path.insert(0, text)
+            return
+        if candidate.parent == candidate:
+            break
+        candidate = candidate.parent
+
+
+def bootstrap_runner_runtime(
+    script_file: Path,
+    argv: Sequence[str] | None = None,
+) -> tuple[RuntimeConfig | None, list[str] | None]:
+    cfg_path, remaining = extract_config_arg(argv)
+    if cfg_path:
+        cfg = apply_runner_runtime(load_runtime_config(cfg_path))
+        return cfg, remaining
+    bootstrap_runner_imports(script_file)
+    return None, remaining
+
+
 def port_is_free(host: str, port: int) -> bool:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_STREAM) as sock:
@@ -572,6 +646,11 @@ def port_is_free(host: str, port: int) -> bool:
 
 
 def allocate_port(host: str, taken: set[int]) -> int:
+    rng = random.SystemRandom()
+    for _ in range(64):
+        candidate = rng.randint(20000, 31999)
+        if candidate not in taken and port_is_free(host, candidate):
+            return candidate
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     for _ in range(32):
         with socket.socket(family, socket.SOCK_STREAM) as sock:

@@ -266,6 +266,15 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
 )
 
 
+def _merge_no_proxy(existing: str, hosts: tuple[str, ...]) -> str:
+    merged: list[str] = [item.strip() for item in existing.split(",") if item.strip()]
+    for host in hosts:
+        cleaned = host.strip()
+        if cleaned and cleaned not in merged:
+            merged.append(cleaned)
+    return ",".join(merged)
+
+
 def build_manifest_service_env(
     service_name: str,
     base_env: Mapping[str, str],
@@ -344,6 +353,17 @@ def build_manifest_service_env(
         env.setdefault(
             "PLUGIN_DEPLOYER_ALLOWED_PORTS", runtime_config.runner_allowed_ports
         )
+        bypass_hosts = ["127.0.0.1", "localhost", "::1", runtime_config.connect_host]
+        if runtime_config.bind_host not in {"0.0.0.0", "::"}:
+            bypass_hosts.append(runtime_config.bind_host)
+        if ":" in runtime_config.connect_host:
+            bypass_hosts.append(f"[{runtime_config.connect_host}]")
+        no_proxy_val = _merge_no_proxy(
+            env.get("NO_PROXY") or env.get("no_proxy", ""),
+            tuple(bypass_hosts),
+        )
+        env["NO_PROXY"] = no_proxy_val
+        env["no_proxy"] = no_proxy_val
 
         for svc_name in runtime_config.services:
             spec = STANDALONE_SERVICE_SPECS.get(svc_name)

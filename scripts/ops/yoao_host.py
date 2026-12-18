@@ -113,6 +113,8 @@ def _process_launch_id(pid: int) -> tuple[bool, str | None]:
         raw = env_path.read_bytes()
     except OSError:
         return False, None
+    if not raw.strip(b"\x00"):
+        return False, None
     prefix = b"YOAO_SUPERVISOR_LAUNCH_ID="
     for entry in raw.split(b"\x00"):
         if entry.startswith(prefix):
