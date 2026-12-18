@@ -125,3 +125,13 @@ Baseline range: `335309206..7fca778bc`
   - `apps/api`: `uv run pytest --noconftest tests/test_node_agent_auth_and_leases.py ../../scripts/tests/test_yoao_init.py -v`: 8 passed.
   - `apps/training-executor`: `uv run --with pytest pytest -q`: 3 passed.
   - Isolated API + live PostgreSQL + executor claim/replay/rotation run: not executed in this local worktree (remains unchecked in plan).
+
+## C6 — Restore host training via packaged `training_executor.worker`, drop fake `yoao-node-agent`
+
+- **Implementation**:
+  - Removed non-persistent `infra/systemd/yoao-node-agent.service.in`, `scripts/ops/yoao-node-agent.py`, `scripts/ops/yoao_node_agent.py` (-498 source lines), `scripts/tests/test_yoao_node_agent.py`, and unconsumed `TRAINING_SUPERVISOR_MODE` from `.env.example`.
+  - Added real per-slot host systemd template [yoao-training-executor@.service.in](../../../../infra/systemd/yoao-training-executor@.service.in) launching `python -m training_executor.worker` with `TRAINING_ENABLE_EMBEDDED_PREVIEW=0` by default (explicitly set to `1` on the single designated preview slot), preserving existing `bootstrap-remote-deployer.sh` and `plugin-deployer-runner.py`.
+  - Moved remote `DOCKER_HOST` rejection (`tcp://`, `ssh://`, `http://`, `https://`) directly into `resolve_container_runtime` in [plugin_runner.py](../../../../apps/training-executor/training_executor/plugin_runner.py) while retaining `_probe_nvidia_gpu` physical UUID selection in `worker.py` and `TRAINING_ENABLE_EMBEDDED_PREVIEW`.
+- **Verification**:
+  - `uv run --directory apps/training-executor --with pytest pytest -v`: 6 passed (`test_assignment_state.py`, `test_preview_worker_recovery.py`, `test_host_supervisor_guards.py`).
+  - Live host container/local training & dual-slot GPU run: not executed in this local worktree (remains unchecked in plan).

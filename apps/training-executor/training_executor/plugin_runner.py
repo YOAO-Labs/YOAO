@@ -302,18 +302,26 @@ def resolve_local_plugin_entrypoint(
     return allowed
 
 
+_REMOTE_DOCKER_HOST_PREFIXES = ("tcp://", "ssh://", "http://", "https://")
+
+
 def resolve_container_runtime(
     env: Mapping[str, str] | None = None,
 ) -> ContainerRuntimePort | None:
     source = os.environ if env is None else env
     raw = source.get("TRAINING_CONTAINER_RUNTIME")
-    if raw is None or not raw.strip():
+    cleaned = raw.strip() if raw is not None else ""
+    if cleaned.lower() == "none":
+        return None
+    docker_host = source.get("DOCKER_HOST", "").strip().lower()
+    if any(docker_host.startswith(prefix) for prefix in _REMOTE_DOCKER_HOST_PREFIXES):
+        raise InputMismatchError(
+            "Remote DOCKER_HOST is forbidden for host training container mounts"
+        )
+    if not cleaned:
         return (
             LocalDockerRuntime(executable="docker") if shutil.which("docker") else None
         )
-    cleaned = raw.strip()
-    if cleaned.lower() == "none":
-        return None
     return LocalDockerRuntime(executable=cleaned)
 
 

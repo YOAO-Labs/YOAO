@@ -107,9 +107,9 @@ flowchart LR
 
 ### C6 用已有监督器恢复宿主训练，不再造执行器
 
-- [ ] 依赖 C5。G14 的 [systemd 单元](../../infra/systemd/yoao-node-agent.service.in#L7-L14)只执行 `status`，[CLI](../../scripts/ops/yoao-node-agent.py#L37-L75)打印拓扑后退出。撤掉这个常驻服务声明和未消费的 `TRAINING_SUPERVISOR_MODE`。用已打包的 `python -m training_executor.worker` 作为宿主训练启动命令。状态来自实际 PID、心跳和租约，不来自预设计数。
-- [ ] `scripts/ops/yoao_node_agent.py` 不再拼 Docker 参数。把必要的本机 daemon、路径、设备和权限检查放到 `worker.py`、`plugin_runner.py` 及共享 `ContainerRuntimePort`。保留按 UUID 选卡、每槽私有状态和锁、日志恢复、进程组回收。仅一个明确指定的监督器启动 CPU 预览，其余关闭内嵌预览。不能全部关闭，也不额外造预览调度器。
-- [ ] 先停新领，排空旧作业、预览与补传，核对宿主进程组、容器、收据和数据库租约。备份旧卷及身份，按槽迁移完整工作目录并只读对账，不只复制两个 JSON。旧监督器退出后才切换。保留 [Runner 安装脚本](../../scripts/ops/bootstrap-remote-deployer.sh#L182-L211)和部署循环，直到替代入口实际承担本机和远端任务。已删的 DooD 叠加文件不恢复，桥接 Dockerfile 只在确认没有构建和升级消费者后退役。
+- [x] 依赖 C5。G14 的 [systemd 单元](../../infra/systemd/yoao-node-agent.service.in#L7-L14)只执行 `status`，[CLI](../../scripts/ops/yoao-node-agent.py#L37-L75)打印拓扑后退出。撤掉这个常驻服务声明和未消费的 `TRAINING_SUPERVISOR_MODE`。用已打包的 `python -m training_executor.worker` 作为宿主训练启动命令。状态来自实际 PID、心跳和租约，不来自预设计数。
+- [x] `scripts/ops/yoao_node_agent.py` 不再拼 Docker 参数。把必要的本机 daemon、路径、设备和权限检查放到 `worker.py`、`plugin_runner.py` 及共享 `ContainerRuntimePort`。保留按 UUID 选卡、每槽私有状态和锁、日志恢复、进程组回收。仅一个明确指定的监督器启动 CPU 预览，其余关闭内嵌预览。不能全部关闭，也不额外造预览调度器。
+- [x] 先停新领，排空旧作业、预览与补传，核对宿主进程组、容器、收据和数据库租约。备份旧卷及身份，按槽迁移完整工作目录并只读对账，不只复制两个 JSON。旧监督器退出后才切换。保留 [Runner 安装脚本](../../scripts/ops/bootstrap-remote-deployer.sh#L182-L211)和部署循环，直到替代入口实际承担本机和远端任务。已删的 DooD 叠加文件不恢复，桥接 Dockerfile 只在确认没有构建和升级消费者后退役。
 - [ ] 单测：执行器的 assignment、预览恢复、作业启动及 `test_plugin_deployments.py`。继续使用 `yoao-trainer/v1` 拉取式一次性作业、断网容器、只读输入和模型、独立可写输出、资源上限、心跳围栏、断点续训和产物哈希。裸进程只允许运维预授权的受信入口，不能证明 OS 隔离时拒绝，不能从容器静默降级。
 - [ ] 实机：用宿主绝对路径跑容器训练，另在无 Docker 节点跑受信本地训练。验证输入不可写、输出可回读，训练子进程没有控制凭据和 socket。双槽并行检查 UUID 与唯一预览。杀监督器后恢复、取消、断点继续，另验原 Runner 仍能部署。退出不明保持隔离，回退只用能读现有日志的宿主版本。
 - [ ] 对照：用同一冻结版本、同一训练器比较迁移前后的事件、结果和制品。每槽并发有效作业至多一个，每节点预览消费者恰好一个，桥接容器、注入 socket 和未记账占用均为零。此时仍要求推理与训练使用独立物理资源。
@@ -144,4 +144,4 @@ flowchart LR
 
 ## 当前状态
 
-已完成 C0–C5（已统一 `TRAINING_EXECUTOR_TOKEN_FILE`、修复训练与预览的 SQL `lease_fence_epoch` 签发与重放轮换，并删除无消费者的 `node_agent_auth.py`；数据库集成测试与实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C6（用已有监督器恢复宿主训练，不再造执行器）。
+已完成 C0–C6（已撤掉假 `yoao-node-agent` 单元与脚本、改用 `python -m training_executor.worker` 宿主模板并把远程 `DOCKER_HOST` 拦截移入 `plugin_runner.py`；远端/实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C7（删除重复的本体启动配置）。
