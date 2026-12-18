@@ -11,10 +11,21 @@ import pwd
 import re
 import secrets
 import stat
+import sys
 import tempfile
 from typing import Literal, Mapping
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from yoao_runtime_config import (  # noqa: E402
+    RuntimeConfig,
+    _find_in_tree,
+    load_optional_runtime_config,
+    load_runtime_manifest,
+    render_unit_template,
+)
+
 _UNIX_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
 _DOCKER_NETWORK_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 
@@ -178,7 +189,7 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         file_var="ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE",
         paired_file_vars=("CONNECTOR_ENCRYPTION_KEY_FILE",),
         filename="assets_source_connector_encryption_key",
-        consumers=("assets-source",),
+        consumers=("assets-source", "storage-gateway"),
         encryption_at_rest=True,
         description="Fernet keyring for S3/OSS/SFTP storage connector secrets.",
     ),
@@ -517,7 +528,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         capability="gpu",
         env_var="GPU_ARBITER_COLLECTOR_DATABASE_URL",
         file_var="GPU_ARBITER_COLLECTOR_DATABASE_URL_FILE",
-        consumers=("inference",),
+        consumers=("celery-worker-gpu-control", "inference"),
         grant_sql="infra/docker/inference-grants.sql",
         description="Function-only LOGIN for Inference GPU arbiter collector.",
     ),
@@ -535,7 +546,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         capability="storage_source",
         env_var="ASSETS_SOURCE_SAVED_IO_DATABASE_URL",
         file_var="ASSETS_SOURCE_SAVED_IO_DATABASE_URL_FILE",
-        consumers=("assets-source",),
+        consumers=("assets-source", "storage-gateway"),
         grant_sql="infra/docker/source-channel-saved-io-grants.sql",
         description="Restricted LOGIN for independent assets-source saved I/O.",
     ),
@@ -755,7 +766,13 @@ def resolve_non_root_runner_identity(
     }
 
 
-def _default_plugin_deployer_api_url(mode: Mode, env_map: Mapping[str, str]) -> str:
+def _default_plugin_deployer_api_url(
+    mode: Mode,
+    env_map: Mapping[str, str],
+    runtime_config: RuntimeConfig | None = None,
+) -> str:
+    if runtime_config is not None:
+        return runtime_config.api_url
     existing = env_map.get("PLUGIN_DEPLOYER_API_URL", "").strip()
     if existing:
         return existing
@@ -771,7 +788,8 @@ def _default_plugin_deployer_api_url(mode: Mode, env_map: Mapping[str, str]) -> 
 
 def render_plugin_deployer_systemd_units(
     *,
-    repo_root: Path = REPO_ROOT,
+    runtime_config: RuntimeConfig | None = None,
+    program_dir: Path | None = None,
     env_file: Path,
     runtime_dir: Path,
     python_bin: str | None = None,
@@ -785,48 +803,97 @@ def render_plugin_deployer_systemd_units(
         runner_group=runner_group,
         docker_group=docker_group,
     )
-    resolved_repo = repo_root.expanduser().resolve()
-    resolved_env = env_file.expanduser().resolve()
-    py = python_bin or str(resolved_repo / "apps" / "api" / ".venv" / "bin" / "python")
-    template_path = (
-        resolved_repo / "infra" / "systemd" / "yoao-plugin-deployer.service.in"
+    resolved_env = (
+        runtime_config.env_file
+        if runtime_config is not None
+        else env_file.expanduser().resolve()
     )
-    raw_template = template_path.read_text(encoding="utf-8")
-    replacements = {
-        "@REPO_ROOT@": str(resolved_repo),
-        "@ENV_FILE@": str(resolved_env),
-        "@PYTHON_BIN@": py,
-        "@RUNNER_USER@": identity["runner_user"],
-        "@RUNNER_GROUP@": identity["runner_group"],
-        "@DOCKER_GROUP@": identity["docker_group"],
-    }
-    system_unit = raw_template
-    for token, val in replacements.items():
-        system_unit = system_unit.replace(token, val)
+    resolved_data = (
+        runtime_config.data_dir
+        if runtime_config is not None
+        else runtime_dir.expanduser().resolve()
+    )
+    py = (
+        str(runtime_config.python)
+        if runtime_config is not None
+        else (python_bin or sys.executable)
+    )
+    ops_dir = (
+        runtime_config.ops_dir
+        if runtime_config is not None
+        else Path(__file__).resolve().parent
+    )
+    runner_script = (
+        str(runtime_config.resolve_runner_script())
+        if runtime_config is not None
+        else str(ops_dir / "plugin-deployer-runner.py")
+    )
+    system_unit: str | None = None
+    if runtime_config is not None:
+        manifest = load_runtime_manifest(runtime_config)
+        unset_env = " ".join(manifest.service_unset_env_keys("plugin-deployer"))
+        system_unit = render_unit_template(
+            runtime_config,
+            "yoao-plugin-deployer.service.in",
+            extra={
+                "@UNSET_ENV@": unset_env,
+                "@RUNNER_USER@": identity["runner_user"],
+                "@RUNNER_GROUP@": identity["runner_group"],
+                "@DOCKER_GROUP@": identity["docker_group"],
+            },
+        )
+    elif program_dir is not None:
+        resolved_prog = program_dir.expanduser().resolve()
+        template_path = _find_in_tree(
+            resolved_prog,
+            ("yoao-plugin-deployer.service.in",),
+        )
+        if template_path is not None:
+            manifest = load_runtime_manifest(program_dir=resolved_prog)
+            unset_env = " ".join(manifest.service_unset_env_keys("plugin-deployer"))
+            raw_template = template_path.read_text(encoding="utf-8")
+            replacements = {
+                "@DATA_DIR@": str(resolved_data),
+                "@ENV_FILE@": str(resolved_env),
+                "@PYTHON_BIN@": py,
+                "@OPS_DIR@": str(ops_dir),
+                "@RUNTIME_CONFIG@": "",
+                "@UNSET_ENV@": unset_env,
+                "@RUNNER_USER@": identity["runner_user"],
+                "@RUNNER_GROUP@": identity["runner_group"],
+                "@DOCKER_GROUP@": identity["docker_group"],
+            }
+            system_unit = raw_template
+            for token, val in replacements.items():
+                system_unit = system_unit.replace(token, val)
 
-    user_lines: list[str] = []
-    for line in system_unit.splitlines():
-        if line.startswith(("User=", "Group=", "SupplementaryGroups=")):
-            continue
-        if line.startswith("WantedBy="):
-            user_lines.append("WantedBy=default.target")
-            continue
-        user_lines.append(line)
-    user_unit = "\n".join(user_lines) + "\n"
+    system_unit_path: Path | None = None
+    user_unit_path: Path | None = None
+    if system_unit is not None:
+        user_lines: list[str] = []
+        for line in system_unit.splitlines():
+            if line.startswith(("User=", "Group=", "SupplementaryGroups=")):
+                continue
+            if line.startswith("WantedBy="):
+                user_lines.append("WantedBy=default.target")
+                continue
+            user_lines.append(line)
+        user_unit = "\n".join(user_lines) + "\n"
 
-    systemd_dir = runtime_dir.expanduser().resolve() / "systemd"
-    system_unit_path = systemd_dir / "yoao-plugin-deployer.service"
-    user_unit_path = systemd_dir / "user" / "yoao-plugin-deployer.service"
-    if write_files:
-        _atomic_write_bytes(system_unit_path, system_unit.encode("utf-8"), mode=0o644)
-        _atomic_write_bytes(user_unit_path, user_unit.encode("utf-8"), mode=0o644)
+        systemd_dir = resolved_data / "systemd"
+        system_unit_path = systemd_dir / "yoao-plugin-deployer.service"
+        user_unit_path = systemd_dir / "user" / "yoao-plugin-deployer.service"
+        if write_files:
+            _atomic_write_bytes(
+                system_unit_path, system_unit.encode("utf-8"), mode=0o644
+            )
+            _atomic_write_bytes(user_unit_path, user_unit.encode("utf-8"), mode=0o644)
 
-    runner_script = str(resolved_repo / "scripts" / "ops" / "plugin-deployer-runner.py")
     return {
         **identity,
         "python_bin": py,
-        "system_unit_path": str(system_unit_path),
-        "user_unit_path": str(user_unit_path),
+        "system_unit_path": str(system_unit_path) if system_unit_path else None,
+        "user_unit_path": str(user_unit_path) if user_unit_path else None,
         "preflight_argv": [
             py,
             runner_script,
@@ -996,12 +1063,22 @@ def _read_spec_state(
 
 def check_credentials(
     *,
-    env_file: Path,
-    secrets_dir: Path,
+    env_file: Path | None = None,
+    secrets_dir: Path | None = None,
     mode: Mode = "compose",
     capabilities: tuple[str, ...] = ("core", "format", "notifications", "connectors"),
     existing_data: bool = False,
+    runtime_config: RuntimeConfig | None = None,
 ) -> dict[str, object]:
+    cfg = runtime_config or load_optional_runtime_config()
+    if env_file is None:
+        if cfg is None:
+            raise CredentialInitError("env_file or runtime_config is required")
+        env_file = cfg.env_file
+    if secrets_dir is None:
+        if cfg is None:
+            raise CredentialInitError("secrets_dir or runtime_config is required")
+        secrets_dir = cfg.secrets_dir
     secrets_dir = secrets_dir.expanduser().resolve()
     caps = resolve_capabilities(capabilities)
     specs = _selected_specs(caps)
@@ -1189,22 +1266,29 @@ def check_credentials(
         )
         errors.extend(build_root_issues)
 
+    default_state_root = (
+        cfg.runner_state_root
+        if cfg is not None
+        else (secrets_dir.parent / "plugin-deployer-state").resolve()
+    )
     host_runner_summary = {
         "deployment_name": env_map.get(
             "PLUGIN_DEPLOYER_DEPLOYMENT_NAME", "local"
         ).strip()
         or "local",
-        "api_url": _default_plugin_deployer_api_url(mode, env_map),
+        "api_url": _default_plugin_deployer_api_url(mode, env_map, cfg),
         "endpoint_host": env_map.get(
             "PLUGIN_DEPLOYER_ENDPOINT_HOST",
-            "host.docker.internal" if mode == "compose" else "127.0.0.1",
+            "host.docker.internal"
+            if mode == "compose"
+            else (cfg.connect_host if cfg is not None else "127.0.0.1"),
         ).strip(),
         "docker_network": deployer_net,
         "allowed_ports": env_map.get(
-            "PLUGIN_DEPLOYER_ALLOWED_PORTS", "18100-18120"
+            "PLUGIN_DEPLOYER_ALLOWED_PORTS",
+            cfg.runner_allowed_ports if cfg is not None else "18100-18120",
         ).strip(),
-        "state_root": raw_state_root
-        or str((secrets_dir.parent / "plugin-deployer-state").resolve()),
+        "state_root": raw_state_root or str(default_state_root),
         "allowed_build_roots": parsed_build_roots,
         "token_configured": any(
             item["spec_id"] == "plugin_deployer_runner_token"
@@ -1231,8 +1315,8 @@ def check_credentials(
 
 def initialize_credentials(
     *,
-    env_file: Path,
-    secrets_dir: Path,
+    env_file: Path | None = None,
+    secrets_dir: Path | None = None,
     mode: Mode = "compose",
     security_profile: SecurityProfile = "lan",
     capabilities: tuple[str, ...] = ("core", "format", "notifications", "connectors"),
@@ -1242,8 +1326,18 @@ def initialize_credentials(
     runner_group: str | None = None,
     docker_group: str = "docker",
     allow_no_docker: bool = False,
-    repo_root: Path = REPO_ROOT,
+    program_dir: Path | None = None,
+    runtime_config: RuntimeConfig | None = None,
 ) -> dict[str, object]:
+    cfg = runtime_config or load_optional_runtime_config()
+    if env_file is None:
+        if cfg is None:
+            raise CredentialInitError("env_file or runtime_config is required")
+        env_file = cfg.env_file
+    if secrets_dir is None:
+        if cfg is None:
+            raise CredentialInitError("secrets_dir or runtime_config is required")
+        secrets_dir = cfg.secrets_dir
     secrets_dir = secrets_dir.expanduser().resolve()
     caps = resolve_capabilities(capabilities)
     specs = _selected_specs(caps)
@@ -1393,7 +1487,11 @@ def initialize_credentials(
         state_root_path = (
             Path(configured_state_root).expanduser().resolve()
             if configured_state_root
-            else (secrets_dir.parent / "plugin-deployer-state").resolve()
+            else (
+                cfg.runner_state_root
+                if cfg is not None
+                else (secrets_dir.parent / "plugin-deployer-state").resolve()
+            )
         )
         state_issues = ensure_private_dir(state_root_path, create=not dry_run)
         if state_issues and not dry_run:
@@ -1406,7 +1504,11 @@ def initialize_credentials(
                 configured_build_roots, create_missing=not dry_run
             )
         else:
-            default_package_root = (secrets_dir.parent / "plugin-packages").absolute()
+            default_package_root = (
+                cfg.runner_package_root
+                if cfg is not None
+                else (secrets_dir.parent / "plugin-packages").absolute()
+            )
             normalized_roots, build_root_issues = validate_allowed_build_roots_config(
                 str(default_package_root), create_missing=not dry_run
             )
@@ -1417,13 +1519,19 @@ def initialize_credentials(
             )
         runner_defaults = {
             "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": "local",
-            "PLUGIN_DEPLOYER_API_URL": _default_plugin_deployer_api_url(mode, env_map),
+            "PLUGIN_DEPLOYER_API_URL": _default_plugin_deployer_api_url(
+                mode, env_map, cfg
+            ),
             "PLUGIN_DEPLOYER_ENDPOINT_HOST": (
-                "host.docker.internal" if mode == "compose" else "127.0.0.1"
+                "host.docker.internal"
+                if mode == "compose"
+                else (cfg.connect_host if cfg is not None else "127.0.0.1")
             ),
             "PLUGIN_DEPLOYER_DOCKER_NETWORK": "yoao-plugins",
             "PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS": "ghcr.io,docker.io",
-            "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18100-18120",
+            "PLUGIN_DEPLOYER_ALLOWED_PORTS": (
+                cfg.runner_allowed_ports if cfg is not None else "18100-18120"
+            ),
             "PLUGIN_DEPLOYER_STATE_ROOT": str(state_root_path),
             "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS": ",".join(normalized_roots),
         }
@@ -1432,6 +1540,11 @@ def initialize_credentials(
         for key, default_val in runner_defaults.items():
             if not env_map.get(key, "").strip() and key not in updates:
                 updates[key] = default_val
+        if (
+            cfg is not None
+            and env_map.get("PLUGIN_DEPLOYER_API_URL", "").strip() != cfg.api_url
+        ):
+            updates["PLUGIN_DEPLOYER_API_URL"] = cfg.api_url
         gpu_pub_path = secrets_dir / "gpu_lifecycle_verify_public_keys.json"
         if (
             gpu_pub_path.is_file()
@@ -1439,9 +1552,10 @@ def initialize_credentials(
         ):
             updates["GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"] = str(gpu_pub_path)
         host_runner_units = render_plugin_deployer_systemd_units(
-            repo_root=repo_root,
+            runtime_config=cfg,
+            program_dir=program_dir,
             env_file=env_file,
-            runtime_dir=secrets_dir.parent,
+            runtime_dir=cfg.data_dir if cfg is not None else secrets_dir.parent,
             runner_user=runner_user,
             runner_group=runner_group,
             docker_group=docker_group,
@@ -1457,6 +1571,7 @@ def initialize_credentials(
         mode=mode,
         capabilities=caps,
         existing_data=existing_data,
+        runtime_config=cfg,
     )
     if host_runner_units is not None and isinstance(report.get("host_runner"), dict):
         report["host_runner"] = {**report["host_runner"], **host_runner_units}

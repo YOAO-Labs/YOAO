@@ -21,6 +21,10 @@ from yoao_credentials import (  # noqa: E402
     restore_credentials,
     rotate_credential,
 )
+from yoao_runtime_config import (  # noqa: E402
+    RuntimeConfigError,
+    load_optional_runtime_config,
+)
 
 
 def _parse_capabilities(raw: str) -> tuple[str, ...]:
@@ -32,11 +36,14 @@ def build_parser() -> argparse.ArgumentParser:
         prog="yoao-init",
         description="Unified credential initialization, inspection, backup/restore, and rotation for YOAO Compose and bare-metal deployments.",
     )
+    parser.add_argument("--config", type=Path, default=None, dest="top_config")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_common(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--env-file", type=Path, default=Path(".env"))
-        p.add_argument("--secrets-dir", type=Path, default=Path("data/secrets"))
+        p.add_argument("--config", type=Path, default=None)
+        p.add_argument("--program-dir", type=Path, default=None)
+        p.add_argument("--env-file", type=Path, default=None)
+        p.add_argument("--secrets-dir", type=Path, default=None)
         p.add_argument("--mode", choices=("compose", "bare-metal"), default="compose")
         p.add_argument(
             "--capabilities",
@@ -270,10 +277,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        cfg_arg = getattr(args, "config", None) or getattr(args, "top_config", None)
+        runtime_cfg = load_optional_runtime_config(cfg_arg)
+        env_file = getattr(args, "env_file", None) or (
+            runtime_cfg.env_file if runtime_cfg is not None else Path(".env")
+        )
+        secrets_dir = getattr(args, "secrets_dir", None) or (
+            runtime_cfg.secrets_dir if runtime_cfg is not None else Path("data/secrets")
+        )
         if args.command == "init":
             result = initialize_credentials(
-                env_file=args.env_file,
-                secrets_dir=args.secrets_dir,
+                env_file=env_file,
+                secrets_dir=secrets_dir,
                 mode=args.mode,
                 security_profile=args.profile,
                 capabilities=_parse_capabilities(args.capabilities),
@@ -281,13 +296,15 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 runner_user=args.runner_user,
                 allow_no_docker=args.allow_no_docker,
+                program_dir=args.program_dir,
+                runtime_config=runtime_cfg,
             )
             if args.enable_runner_service and not args.dry_run and result["ok"]:
                 import shutil
                 import subprocess
                 from yoao_host import verify_plugin_deployer_preflight
 
-                env_map = parse_env_file(args.env_file)
+                env_map = parse_env_file(env_file)
                 allow_no_docker = bool(
                     args.allow_no_docker
                     or env_map.get("PLUGIN_DEPLOYER_ALLOW_NO_DOCKER", "")
@@ -300,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
                     require_non_root=True,
                     require_docker=not allow_no_docker,
                     ensure_network=not allow_no_docker,
+                    runtime_config=runtime_cfg,
                 )
                 result["runner_preflight"] = preflight
                 if not preflight["ok"]:
@@ -334,32 +352,33 @@ def main(argv: list[str] | None = None) -> int:
             exit_code = 0 if result["ok"] else 1
         elif args.command == "check":
             result = check_credentials(
-                env_file=args.env_file,
-                secrets_dir=args.secrets_dir,
+                env_file=env_file,
+                secrets_dir=secrets_dir,
                 mode=args.mode,
                 capabilities=_parse_capabilities(args.capabilities),
                 existing_data=args.existing_data,
+                runtime_config=runtime_cfg,
             )
             exit_code = 0 if result["ok"] else 1
         elif args.command == "rotate":
             result = rotate_credential(
-                env_file=args.env_file,
-                secrets_dir=args.secrets_dir,
+                env_file=env_file,
+                secrets_dir=secrets_dir,
                 spec_id=args.spec_id,
                 phase=args.phase,
             )
             exit_code = 0
         elif args.command == "backup":
             result = backup_credentials(
-                env_file=args.env_file,
-                secrets_dir=args.secrets_dir,
+                env_file=env_file,
+                secrets_dir=secrets_dir,
                 backup_dir=args.backup_dir,
             )
             exit_code = 0
         elif args.command == "restore":
             result = restore_credentials(
-                env_file=args.env_file,
-                secrets_dir=args.secrets_dir,
+                env_file=env_file,
+                secrets_dir=secrets_dir,
                 backup_dir=args.backup_dir,
             )
             exit_code = 0
@@ -378,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             parser.error(f"Unknown command: {args.command}")
             return 2
-    except CredentialInitError as exc:
+    except (CredentialInitError, RuntimeConfigError) as exc:
         if getattr(args, "as_json", False):
             print(
                 json.dumps(

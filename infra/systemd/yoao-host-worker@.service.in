@@ -4,11 +4,12 @@ After=yoao-host-api.service
 
 [Service]
 Type=simple
-WorkingDirectory=@REPO_ROOT@
+WorkingDirectory=@DATA_DIR@
 Environment=ALEMBIC_AUTO_UPGRADE=false
 Environment=YOAO_DISABLE_DOTENV=1
+Environment=YOAO_RUNTIME_CONFIG=@RUNTIME_CONFIG@
 UnsetEnvironment=MIGRATION_DATABASE_URL MIGRATION_DATABASE_URL_FILE
-ExecStart=@REPO_ROOT@/apps/api/.venv/bin/python @REPO_ROOT@/scripts/ops/yoao-host.py --env-file @ENV_FILE@ run-worker %i
+ExecStart=@PYTHON_BIN@ @OPS_DIR@/yoao-host.py --config @RUNTIME_CONFIG@ run-worker %i
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=60

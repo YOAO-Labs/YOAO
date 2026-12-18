@@ -1,8 +1,177 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+from typing import Any
+
+_APP_SERVICES: tuple[str, ...] = (
+    "api",
+    "celery-beat",
+    "celery-worker",
+    "celery-worker-maintenance",
+    "celery-worker-gpu",
+    "celery-worker-cpu",
+    "celery-worker-export",
+    "celery-worker-image-pyramid",
+    "celery-worker-gpu-control",
+    "celery-worker-jobs-recovery",
+    "inference",
+    "storage-gateway",
+    "media-probe",
+    "media",
+    "mask-store",
+)
+
+PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
+    "SECRET_KEY": _APP_SERVICES,
+    "DATABASE_URL": _APP_SERVICES,
+    "REDIS_URL": _APP_SERVICES,
+    "MINIO_ACCESS_KEY": _APP_SERVICES,
+    "MINIO_SECRET_KEY": _APP_SERVICES,
+    "MIGRATION_DATABASE_URL": ("migrate",),
+    "CONNECTOR_ENCRYPTION_KEY": ("storage-gateway",),
+    "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY": ("storage-gateway",),
+    "ASSETS_SOURCE_SAVED_IO_DATABASE_URL": ("storage-gateway",),
+    "INSIGHTS_REFRESH_DATABASE_URL": ("celery-worker-maintenance",),
+    "JOBS_DISPATCH_DATABASE_URL": ("celery-worker-jobs-recovery",),
+    "JOBS_PUBLICATION_DATABASE_URL": (
+        "api",
+        "celery-worker",
+        "celery-worker-gpu",
+        "celery-worker-cpu",
+        "celery-worker-export",
+        "celery-worker-jobs-recovery",
+    ),
+    "EXPORT_EXECUTION_DATABASE_URL": ("celery-worker-export",),
+    "ASSETS_CELERY_IMAGE_DATABASE_URL": (
+        "celery-worker",
+        "celery-worker-gpu",
+        "celery-worker-cpu",
+        "celery-worker-image-pyramid",
+    ),
+    "ASSETS_CELERY_VIDEO_DATABASE_URL": (
+        "celery-worker",
+        "celery-worker-gpu",
+        "celery-worker-cpu",
+    ),
+    "NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL": ("celery-worker",),
+    "FORMAT_ADAPTER_ENCRYPTION_KEY": ("api", "celery-worker", "celery-worker-export"),
+    "NOTIFICATION_CHANNEL_ENCRYPTION_KEY": ("api", "celery-worker"),
+    "NOTIFICATION_PUBLICATION_TOKEN": ("api", "celery-worker", "celery-worker-export"),
+    "NOTIFICATION_PUBLISH_API_TOKEN": ("api", "celery-worker", "celery-worker-export"),
+    "INFERENCE_PLUGIN_ENCRYPTION_KEY": (
+        "api",
+        "celery-worker",
+        "celery-worker-gpu",
+        "celery-worker-cpu",
+        "celery-worker-gpu-control",
+        "inference",
+    ),
+    "IDENTITY_RECOVERY_MAIL_KEY": ("api",),
+    "IDENTITY_RUNTIME_RECOVERY_MAIL_KEY": ("api",),
+    "TRAINING_LEASE_SIGNING_KEY": ("api", "celery-worker"),
+    "TRAINING_PREVIEW_LEASE_SIGNING_KEY": ("api", "celery-worker"),
+    "MEDIA_PROBE_TOKEN": ("api", "celery-worker", "media-probe"),
+    "GPU_LIFECYCLE_SIGNING_KEYS_FILE": (
+        "api",
+        "celery-worker",
+        "celery-worker-gpu",
+        "celery-worker-gpu-control",
+        "inference",
+    ),
+    "GPU_ARBITER_COLLECTOR_DATABASE_URL": ("celery-worker-gpu-control", "inference"),
+    "PLUGIN_DEPLOYER_RUNNER_TOKEN": ("api", "plugin-deployer"),
+}
+
+
+def _env_names(key: str) -> tuple[str, ...]:
+    return (key,) if key.endswith("_FILE") else (key, f"{key}_FILE")
+
+
+PRIVILEGED_ENV_KEYS: frozenset[str] = frozenset(
+    name for key in PRIVILEGED_ENV_GRANTS for name in _env_names(key)
+)
+
+
+def service_privileged_env_keys(service_name: str) -> frozenset[str]:
+    return frozenset(
+        name
+        for key, services in PRIVILEGED_ENV_GRANTS.items()
+        if service_name in services
+        for name in _env_names(key)
+    )
+
+
+def service_unset_env_keys(service_name: str) -> tuple[str, ...]:
+    return tuple(
+        sorted(PRIVILEGED_ENV_KEYS - service_privileged_env_keys(service_name))
+    )
+
+
+@dataclass(frozen=True)
+class StandaloneServiceSpec:
+    service_name: str
+    argv_prefix: tuple[str, ...]
+    passes_cli_bind: bool
+    host_env: str | None
+    port_env: str | None
+    client_url_envs: tuple[str, ...]
+
+
+STANDALONE_SERVICE_SPECS: dict[str, StandaloneServiceSpec] = {
+    "storage-gateway": StandaloneServiceSpec(
+        service_name="storage-gateway",
+        argv_prefix=("-m", "yoao_storage_gateway_runtime"),
+        passes_cli_bind=False,
+        host_env="ASSETS_SOURCE_HOST",
+        port_env="ASSETS_SOURCE_PORT",
+        client_url_envs=("ASSETS_SOURCE_URL",),
+    ),
+    "inference": StandaloneServiceSpec(
+        service_name="inference",
+        argv_prefix=("-m", "yoao_inference"),
+        passes_cli_bind=False,
+        host_env="INFERENCE_HOST",
+        port_env="INFERENCE_PORT",
+        client_url_envs=(
+            "INFERENCE_PIPELINES_URL",
+            "INFERENCE_BACKEND_PROBE_URL",
+            "INFERENCE_HEALTH_OBSERVATION_URL",
+            "INFERENCE_REGISTRY_INGRESS_URL",
+            "INFERENCE_ROUTING_URL",
+            "INFERENCE_MODEL_EXECUTION_URL",
+            "INFERENCE_BACKEND_CONTROL_URL",
+            "INFERENCE_GPU_URL",
+        ),
+    ),
+    "media-probe": StandaloneServiceSpec(
+        service_name="media-probe",
+        argv_prefix=("-m", "uvicorn", "yoao_media_probe.app:create_app", "--factory"),
+        passes_cli_bind=True,
+        host_env=None,
+        port_env=None,
+        client_url_envs=("MEDIA_PROBE_URL",),
+    ),
+    "media": StandaloneServiceSpec(
+        service_name="media",
+        argv_prefix=("-m", "yoao_media_runtime"),
+        passes_cli_bind=False,
+        host_env="ASSETS_MEDIA_HOST",
+        port_env="ASSETS_MEDIA_PORT",
+        client_url_envs=("ASSETS_MEDIA_URL",),
+    ),
+    "mask-store": StandaloneServiceSpec(
+        service_name="mask-store",
+        argv_prefix=("-m", "yoao_mask_store_runtime"),
+        passes_cli_bind=False,
+        host_env="MASK_CONTENT_HOST",
+        port_env="MASK_CONTENT_PORT",
+        client_url_envs=("ASSETS_MASK_CONTENT_URL",),
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -13,8 +182,12 @@ class WorkerGroupSpec:
     compact_concurrency: int
     prefetch_multiplier: int | None
     max_memory_per_child_kb: int | None
-    dedicated_credentials: tuple[str, ...]
     isolated_reason: str
+
+    @property
+    def dedicated_credentials(self) -> tuple[str, ...]:
+        baseline = service_privileged_env_keys("celery-beat")
+        return tuple(sorted(service_privileged_env_keys(self.service_name) - baseline))
 
 
 RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
@@ -25,12 +198,6 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         compact_concurrency=2,
         prefetch_multiplier=None,
         max_memory_per_child_kb=None,
-        dedicated_credentials=(
-            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
-            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
-            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
-            "JOBS_PUBLICATION_DATABASE_URL_FILE",
-        ),
         isolated_reason="General background, media, cleanup, audit, and notification sweep lane.",
     ),
     WorkerGroupSpec(
@@ -40,7 +207,6 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         compact_concurrency=1,
         prefetch_multiplier=1,
         max_memory_per_child_kb=None,
-        dedicated_credentials=("INSIGHTS_REFRESH_DATABASE_URL_FILE",),
         isolated_reason="Database maintenance, partitions, and Insights refresh privilege boundary.",
     ),
     WorkerGroupSpec(
@@ -50,10 +216,6 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         compact_concurrency=1,
         prefetch_multiplier=None,
         max_memory_per_child_kb=None,
-        dedicated_credentials=(
-            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
-            "JOBS_PUBLICATION_DATABASE_URL_FILE",
-        ),
         isolated_reason="Low-concurrency GPU preannotation and video tracking lane.",
     ),
     WorkerGroupSpec(
@@ -63,10 +225,6 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         compact_concurrency=2,
         prefetch_multiplier=None,
         max_memory_per_child_kb=None,
-        dedicated_credentials=(
-            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
-            "JOBS_PUBLICATION_DATABASE_URL_FILE",
-        ),
         isolated_reason="CPU-bound ML inference and active-learning lane.",
     ),
     WorkerGroupSpec(
@@ -76,11 +234,6 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         compact_concurrency=1,
         prefetch_multiplier=None,
         max_memory_per_child_kb=None,
-        dedicated_credentials=(
-            "EXPORT_EXECUTION_DATABASE_URL_FILE",
-            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
-            "JOBS_PUBLICATION_DATABASE_URL_FILE",
-        ),
         isolated_reason="Dedicated export execution-control LOGIN and format export boundary.",
     ),
     WorkerGroupSpec(
@@ -90,7 +243,6 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         compact_concurrency=1,
         prefetch_multiplier=1,
         max_memory_per_child_kb=1572864,
-        dedicated_credentials=("ASSETS_CELERY_IMAGE_DATABASE_URL_FILE",),
         isolated_reason="Memory-capped libvips tile pyramid generation lane.",
     ),
     WorkerGroupSpec(
@@ -100,11 +252,6 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         compact_concurrency=1,
         prefetch_multiplier=1,
         max_memory_per_child_kb=None,
-        dedicated_credentials=(
-            "GPU_LIFECYCLE_SIGNING_KEYS_FILE",
-            "GPU_ARBITER_COLLECTOR_DATABASE_URL_FILE",
-            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
-        ),
         isolated_reason="Low-latency GPU arbiter control and repair lane.",
     ),
     WorkerGroupSpec(
@@ -114,13 +261,115 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         compact_concurrency=1,
         prefetch_multiplier=1,
         max_memory_per_child_kb=None,
-        dedicated_credentials=(
-            "JOBS_DISPATCH_DATABASE_URL_FILE",
-            "JOBS_PUBLICATION_DATABASE_URL_FILE",
-        ),
         isolated_reason="Dedicated claim + publication LOGIN recovery consumer.",
     ),
 )
+
+
+def build_manifest_service_env(
+    service_name: str,
+    base_env: Mapping[str, str],
+    *,
+    runtime_config: Any = None,
+    launch_id: str | None = None,
+) -> dict[str, str]:
+    env = dict(base_env)
+    if runtime_config is not None:
+        env["YOAO_RUNTIME_CONFIG"] = str(runtime_config.path)
+        env["YOAO_PYTHON_BIN"] = str(runtime_config.python)
+        if runtime_config.uv is not None:
+            env["YOAO_UV_BIN"] = str(runtime_config.uv)
+        if runtime_config.ffmpeg is not None:
+            env["YOAO_FFMPEG_BIN"] = str(runtime_config.ffmpeg)
+        if runtime_config.ffprobe is not None:
+            env["YOAO_FFPROBE_BIN"] = str(runtime_config.ffprobe)
+
+        shim_dir = str(runtime_config.tool_shim_dir)
+        existing_path = env.get("PATH", "")
+        path_parts = [p for p in existing_path.split(os.pathsep) if p and p != shim_dir]
+        env["PATH"] = os.pathsep.join([shim_dir, *path_parts])
+
+        if runtime_config.python_paths:
+            py_parts = [str(p) for p in runtime_config.python_paths]
+            for item in env.get("PYTHONPATH", "").split(os.pathsep):
+                if item and item not in py_parts:
+                    py_parts.append(item)
+            env["PYTHONPATH"] = os.pathsep.join(py_parts)
+
+        env.setdefault(
+            "DUCKDB_PATH", str(runtime_config.data_dir / "duckdb" / "analytics.duckdb")
+        )
+        env.setdefault(
+            "ML_MANAGED_AUTH_DIR", str(runtime_config.data_dir / "ml-managed-auth")
+        )
+        env.setdefault(
+            "ML_BACKEND_OPERATIONS_DIR",
+            str(runtime_config.data_dir / "ml-backend-operations"),
+        )
+        env.setdefault(
+            "PLUGIN_DEPLOY_OPERATIONS_DIR",
+            str(runtime_config.data_dir / "plugin-deploy-operations"),
+        )
+        env.setdefault(
+            "PLUGIN_DEPLOYER_STATE_ROOT", str(runtime_config.runner_state_root)
+        )
+        env.setdefault(
+            "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
+            str(runtime_config.runner_package_root),
+        )
+        env["XDG_CACHE_HOME"] = str(runtime_config.cache_dir)
+        env.setdefault("PYTHONPYCACHEPREFIX", str(runtime_config.cache_dir / "pycache"))
+        env.setdefault(
+            "PLUGIN_CATALOG_CACHE_DIR",
+            str(runtime_config.cache_dir / "plugin-catalog"),
+        )
+        env["UV_CACHE_DIR"] = str(runtime_config.cache_dir / "uv")
+        env["TMPDIR"] = str(runtime_config.tmp_dir)
+        env["TEMP"] = str(runtime_config.tmp_dir)
+        env["TMP"] = str(runtime_config.tmp_dir)
+
+        deps = runtime_config.dependencies
+        if deps.database_url:
+            env["DATABASE_URL"] = deps.database_url
+        if deps.redis_url:
+            env["REDIS_URL"] = deps.redis_url
+        if deps.s3_endpoint:
+            env["MINIO_ENDPOINT"] = deps.s3_endpoint
+        for env_key, endpoint_val in deps.extra_endpoints.items():
+            if endpoint_val:
+                env[env_key] = endpoint_val
+
+        env["PLUGIN_DEPLOYER_API_URL"] = runtime_config.api_url
+        env.setdefault("PLUGIN_DEPLOYER_ENDPOINT_HOST", runtime_config.connect_host)
+        env.setdefault(
+            "PLUGIN_DEPLOYER_ALLOWED_PORTS", runtime_config.runner_allowed_ports
+        )
+
+        for svc_name in runtime_config.services:
+            spec = STANDALONE_SERVICE_SPECS.get(svc_name)
+            if spec is None or svc_name not in runtime_config.ports:
+                continue
+            if spec.host_env:
+                env[spec.host_env] = runtime_config.bind_host
+            if spec.port_env:
+                env[spec.port_env] = str(runtime_config.ports[svc_name])
+            svc_url = runtime_config.url_for(svc_name)
+            for url_key in spec.client_url_envs:
+                if url_key not in deps.extra_endpoints:
+                    env[url_key] = svc_url
+
+    allowed = service_privileged_env_keys(service_name)
+    for key in PRIVILEGED_ENV_KEYS:
+        if key not in allowed:
+            env.pop(key, None)
+    if service_name != "migrate":
+        env["ALEMBIC_AUTO_UPGRADE"] = "false"
+    env["YOAO_DISABLE_DOTENV"] = "1"
+    env.pop("E2E_SEED_ENABLED", None)
+    if launch_id:
+        env["YOAO_SUPERVISOR_LAUNCH_ID"] = launch_id
+        env["YOAO_SUPERVISOR_SERVICE"] = service_name
+    return env
 
 
 def verify_queue_route_coverage(queue_routes_path: Path) -> dict[str, object]:

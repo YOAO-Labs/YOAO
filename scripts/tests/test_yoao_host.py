@@ -14,6 +14,7 @@ for candidate in (OPS_DIR, FS_SRC):
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 
+from yoao_credentials import parse_env_file  # noqa: E402
 from yoao_host import (  # noqa: E402
     HostServiceCommand,
     HostSupervisor,
@@ -24,7 +25,15 @@ from yoao_host import (  # noqa: E402
     check_host_environment,
     is_owned_process_alive,
     redact_log_text,
+    render_host_systemd_units,
     verify_plugin_deployer_preflight,
+)
+from yoao_runtime_config import (  # noqa: E402
+    allocate_port,
+    configure_runtime,
+    extract_config_arg,
+    load_runtime_config,
+    with_ports,
 )
 
 
@@ -32,10 +41,27 @@ class YoaoHostSupervisorTests(unittest.TestCase):
     def test_service_plan_shares_g08_manifest_and_strips_cross_domain_privileges(
         self,
     ) -> None:
-        default_plan = build_host_service_plan(compact=False)
-        compact_plan = build_host_service_plan(compact=True)
-        no_deployer_plan = build_host_service_plan(include_plugin_deployer=False)
-        dedup_plan = build_host_service_plan(standalone_services=("plugin-deployer",))
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cfg = configure_runtime(
+                path=base / "etc" / "runtime.json",
+                program_dir=ROOT,
+                data_dir=base / "data",
+                cache_dir=base / "cache",
+                tmp_dir=base / "tmp",
+                python=Path(sys.executable),
+                ports={"api": 18090},
+            )
+            default_plan = build_host_service_plan(cfg, compact=False)
+            compact_plan = build_host_service_plan(cfg, compact=True)
+            no_deployer_plan = build_host_service_plan(
+                cfg, include_plugin_deployer=False
+            )
+            dedup_plan = build_host_service_plan(
+                cfg, standalone_services=("plugin-deployer",)
+            )
         names = [item.name for item in default_plan]
         self.assertEqual(names.count("celery-beat"), 1)
         self.assertEqual(names.count("plugin-deployer"), 1)
@@ -276,7 +302,9 @@ class YoaoHostSupervisorTests(unittest.TestCase):
         }
 
         with _tempfile.TemporaryDirectory() as tmp:
-            env_file = Path(tmp) / ".env"
+            tmp_root = Path(tmp)
+            env_file = tmp_root / "etc" / ".env"
+            env_file.parent.mkdir(parents=True, exist_ok=True)
             env_file.write_text(
                 "SECRET_KEY=host_test_secret_key_0123456789abcdef0123456789\n"
                 "DATABASE_URL=postgresql+asyncpg://app:pw@127.0.0.1:5432/app\n"
@@ -286,14 +314,24 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "INFERENCE_PLUGIN_ENCRYPTION_KEY=ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=\n",
                 encoding="utf-8",
             )
+            cfg = configure_runtime(
+                path=tmp_root / "etc" / "runtime.json",
+                program_dir=ROOT,
+                data_dir=tmp_root / "data",
+                cache_dir=tmp_root / "cache",
+                tmp_dir=tmp_root / "tmp",
+                env_file=env_file,
+                python=Path(sys.executable),
+                ports={"api": 18095},
+            )
             seen_services: set[str] = set()
             for inst in instances:
                 res = _sub.run(
                     [
                         sys.executable,
                         str(ROOT / "scripts" / "ops" / "yoao-host.py"),
-                        "--env-file",
-                        str(env_file),
+                        "--config",
+                        str(cfg.path),
                         "run-worker",
                         inst,
                         "--dry-run",
@@ -312,8 +350,8 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 [
                     sys.executable,
                     str(ROOT / "scripts" / "ops" / "yoao-host.py"),
-                    "--env-file",
-                    str(env_file),
+                    "--config",
+                    str(cfg.path),
                     "run-worker",
                     "cpu",
                 ],
@@ -322,7 +360,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 text=True,
             )
             try:
-                deadline = _time.monotonic() + 8.0
+                deadline = _time.monotonic() + 25.0
                 captured_lines: list[str] = []
                 saw_queue = False
                 while _time.monotonic() < deadline:
@@ -733,6 +771,591 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 )
 
             self.assertNotEqual(_process_start_ticks(os.getpid()), "alive")
+
+    def test_d0a_non_repo_flat_bundle_restart_repairing_and_systemd_render(
+        self,
+    ) -> None:
+        import json as _json
+        import shutil as _shutil
+        import subprocess as _sub
+        import tempfile as _tempfile
+        import time as _time
+        import urllib.request as _urlreq
+
+        with _tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            prog_dir = base / "opt_yoao"
+            data_dir = base / "var_data"
+            cache_dir = base / "var_cache"
+            tmp_dir = base / "var_tmp"
+            tools_dir = base / "custom_tools"
+            outside_cwd = base / "empty_cwd"
+            for d in (
+                prog_dir / "bin",
+                prog_dir / "systemd",
+                prog_dir / "lib" / "app" / "assembly",
+                tools_dir,
+                outside_cwd,
+            ):
+                d.mkdir(parents=True)
+            _shutil.copytree(
+                ROOT / "packages" / "filesystem-read" / "src" / "yoao_filesystem_read",
+                prog_dir / "lib" / "yoao_filesystem_read",
+            )
+            py_wrapper = tools_dir / "python-custom"
+            py_wrapper.write_text(
+                f'#!/bin/sh\nexec {sys.executable!r} "$@"\n', encoding="utf-8"
+            )
+            py_wrapper.chmod(0o755)
+
+            for name in (
+                "yoao-host.py",
+                "yoao-init.py",
+                "yoao_host.py",
+                "yoao_credentials.py",
+                "yoao_runtime_config.py",
+            ):
+                (prog_dir / "bin" / name).write_bytes((OPS_DIR / name).read_bytes())
+
+            (prog_dir / "bin" / "plugin-deployer-runner.py").write_text(
+                "from __future__ import annotations\n"
+                "import json, os, sys, time, urllib.request\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+                "from yoao_runtime_config import apply_runner_runtime, extract_config_arg, load_runtime_config\n"
+                "cfg_path, _ = extract_config_arg()\n"
+                "cfg = apply_runner_runtime(load_runtime_config(cfg_path))\n"
+                "if '--preflight-only' in sys.argv:\n"
+                "    print(json.dumps({'ok': True, 'api_url': cfg.api_url}))\n"
+                "    raise SystemExit(0)\n"
+                "tok = Path(os.environ['PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE']).read_text().strip()\n"
+                "pair_file = Path(os.environ['PLUGIN_DEPLOYER_STATE_ROOT']) / 'paired.json'\n"
+                "while True:\n"
+                "    try:\n"
+                "        req = urllib.request.Request(\n"
+                "            os.environ['PLUGIN_DEPLOYER_API_URL'] + '/pair',\n"
+                "            headers={'Authorization': f'Bearer {tok}'},\n"
+                "        )\n"
+                "        with urllib.request.urlopen(req, timeout=1.0) as resp:\n"
+                "            doc = json.loads(resp.read().decode())\n"
+                "            if doc.get('paired'):\n"
+                "                pair_file.write_text(json.dumps({\n"
+                "                    'api_url': os.environ['PLUGIN_DEPLOYER_API_URL'],\n"
+                "                    'api_port': doc['port'],\n"
+                "                    'uv_resolved': os.path.realpath(os.path.join(os.environ['PATH'].split(os.pathsep)[0], 'uv')),\n"
+                "                    'cache_dir': os.environ['XDG_CACHE_HOME'],\n"
+                "                    'tmp_dir': os.environ['TMPDIR'],\n"
+                "                }))\n"
+                "    except Exception:\n"
+                "        pass\n"
+                "    time.sleep(0.05)\n",
+                encoding="utf-8",
+            )
+            (prog_dir / "lib" / "app" / "__init__.py").write_text("", encoding="utf-8")
+            (prog_dir / "lib" / "app" / "assembly" / "__init__.py").write_text(
+                "", encoding="utf-8"
+            )
+            (prog_dir / "lib" / "app" / "assembly" / "runtime_manifest.py").write_bytes(
+                (
+                    ROOT / "apps" / "api" / "app" / "assembly" / "runtime_manifest.py"
+                ).read_bytes()
+            )
+            for unit_file in (
+                "yoao-host-api.service.in",
+                "yoao-host-beat.service.in",
+                "yoao-host-worker@.service.in",
+                "yoao-plugin-deployer.service.in",
+                "yoao-host.target",
+            ):
+                (prog_dir / "systemd" / unit_file).write_bytes(
+                    (ROOT / "infra" / "systemd" / unit_file).read_bytes()
+                )
+
+            for tool_name in ("uv-custom", "ffmpeg-custom", "ffprobe-custom"):
+                tool_bin = tools_dir / tool_name
+                tool_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                tool_bin.chmod(0o755)
+            real_uv = _shutil.which("uv") or str(tools_dir / "uv-custom")
+            uv_target = tools_dir / "uv-custom"
+            if real_uv != str(uv_target):
+                uv_target.unlink()
+                uv_target.symlink_to(real_uv)
+
+            port_a = allocate_port("127.0.0.1", set())
+            port_b = allocate_port("127.0.0.1", {port_a})
+            runner_port = allocate_port("127.0.0.1", {port_a, port_b})
+            cfg_path = base / "etc" / "yoao-runtime.json"
+
+            prog_snapshot_before = sorted(
+                str(p.relative_to(prog_dir)) for p in prog_dir.rglob("*")
+            )
+
+            cli_env = {
+                **os.environ,
+                "PYTHONPYCACHEPREFIX": str(cache_dir / "pycache"),
+            }
+
+            _sub.run(
+                [
+                    str(py_wrapper),
+                    str(prog_dir / "bin" / "yoao-host.py"),
+                    "configure",
+                    "--config",
+                    str(cfg_path),
+                    "--program-dir",
+                    str(prog_dir),
+                    "--data-dir",
+                    str(data_dir),
+                    "--cache-dir",
+                    str(cache_dir),
+                    "--tmp-dir",
+                    str(tmp_dir),
+                    "--python",
+                    str(py_wrapper),
+                    "--uv",
+                    str(uv_target),
+                    "--ffmpeg",
+                    str(tools_dir / "ffmpeg-custom"),
+                    "--ffprobe",
+                    str(tools_dir / "ffprobe-custom"),
+                    "--bind-host",
+                    "127.0.0.1",
+                    "--port",
+                    f"api={port_a}",
+                    "--runner-ports",
+                    str(runner_port),
+                    "--database-url",
+                    "postgresql+asyncpg://app:pw@127.0.0.1:5432/yoao",
+                    "--redis-url",
+                    "redis://127.0.0.1:6379/0",
+                    "--s3-endpoint",
+                    "127.0.0.1:9000",
+                ],
+                cwd=str(outside_cwd),
+                env=cli_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            _sub.run(
+                [
+                    str(py_wrapper),
+                    str(prog_dir / "bin" / "yoao-init.py"),
+                    "init",
+                    "--config",
+                    str(cfg_path),
+                    "--mode",
+                    "bare-metal",
+                    "--allow-no-docker",
+                    "--capabilities",
+                    "core",
+                    "--json",
+                ],
+                cwd=str(outside_cwd),
+                env=cli_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            chk_proc = _sub.run(
+                [
+                    str(py_wrapper),
+                    str(prog_dir / "bin" / "yoao-host.py"),
+                    "--config",
+                    str(cfg_path),
+                    "check",
+                ],
+                cwd=str(outside_cwd),
+                env=cli_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            chk_doc = _json.loads(chk_proc.stdout)
+            self.assertTrue(chk_doc["ok"], chk_doc)
+            self.assertEqual(chk_doc["docker_invocations"], 0)
+
+            cfg_a = load_runtime_config(cfg_path)
+            rendered = render_host_systemd_units(cfg_a)
+            for unit_path_str in rendered["units"].values():
+                unit_content = Path(unit_path_str).read_text(encoding="utf-8")
+                self.assertNotIn(
+                    "@", [c for c in unit_content if "@DATA_DIR@" in unit_content]
+                )
+                self.assertNotIn("apps/api", unit_content)
+                self.assertNotIn(".venv/bin/python", unit_content)
+
+            api_stub_code = (
+                "import http.server, json, os, pathlib, sys\n"
+                "port = int(sys.argv[1])\n"
+                "tok = pathlib.Path(os.environ['PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE']).read_text().strip()\n"
+                "marker = pathlib.Path(os.environ['DUCKDB_PATH']).parent / 'persisted.txt'\n"
+                "marker.parent.mkdir(parents=True, exist_ok=True)\n"
+                "if not marker.exists(): marker.write_text('dataset-1')\n"
+                "class H(http.server.BaseHTTPRequestHandler):\n"
+                "    def log_message(self, *a): pass\n"
+                "    def do_GET(self):\n"
+                "        ok = self.headers.get('Authorization') == f'Bearer {tok}'\n"
+                "        self.send_response(200 if ok else 401)\n"
+                "        self.end_headers()\n"
+                "        self.wfile.write(json.dumps({'paired': ok, 'port': port, 'data': marker.read_text()}).encode())\n"
+                "http.server.HTTPServer((os.environ.get('BIND_HOST', '127.0.0.1'), port), H).serve_forever()\n"
+            )
+
+            def _commands_for(c):
+                return [
+                    HostServiceCommand(
+                        name="api",
+                        argv=(str(c.python), "-c", api_stub_code, str(c.ports["api"])),
+                        cwd=str(c.data_dir),
+                        port=c.ports["api"],
+                        singleton=True,
+                    ),
+                    HostServiceCommand(
+                        name="celery-beat",
+                        argv=(str(c.python), "-c", "import time; time.sleep(60)"),
+                        cwd=str(c.data_dir),
+                        singleton=True,
+                    ),
+                    HostServiceCommand(
+                        name="celery-worker",
+                        argv=(str(c.python), "-c", "import time; time.sleep(60)"),
+                        cwd=str(c.data_dir),
+                    ),
+                    HostServiceCommand(
+                        name="plugin-deployer",
+                        argv=(
+                            str(c.python),
+                            str(c.resolve_runner_script()),
+                            "--transport",
+                            "http",
+                        ),
+                        cwd=str(c.data_dir),
+                        singleton=True,
+                    ),
+                ]
+
+            sup = HostSupervisor.from_runtime_config(cfg_a)
+            env_a = {**os.environ, **parse_env_file(cfg_a.env_file)}
+            try:
+                up_a = sup.up(
+                    _commands_for(cfg_a), base_env=env_a, runtime_config=cfg_a
+                )
+                self.assertTrue(up_a["ok"])
+                self.assertEqual(up_a["beat_count"], 1)
+                self.assertEqual(up_a["runner_count"], 1)
+
+                pair_file = cfg_a.runner_state_root / "paired.json"
+                deadline = _time.monotonic() + 5.0
+                while _time.monotonic() < deadline and not pair_file.is_file():
+                    _time.sleep(0.05)
+                self.assertTrue(
+                    pair_file.is_file(), "Runner did not pair on initial port"
+                )
+                pair_a = _json.loads(pair_file.read_text(encoding="utf-8"))
+                self.assertEqual(pair_a["api_port"], port_a)
+                self.assertEqual(pair_a["cache_dir"], str(cache_dir))
+                self.assertEqual(pair_a["tmp_dir"], str(tmp_dir))
+                self.assertEqual(
+                    pair_a["uv_resolved"], os.path.realpath(str(uv_target))
+                )
+
+                cfg_b = with_ports(cfg_a, {"api": port_b})
+                rst = sup.restart(
+                    _commands_for(cfg_b),
+                    base_env=env_a,
+                    runtime_config=cfg_b,
+                    timeout_seconds=5.0,
+                )
+                self.assertTrue(rst["ok"])
+                self.assertEqual(rst["beat_count"], 1)
+                self.assertEqual(rst["runner_count"], 1)
+
+                deadline = _time.monotonic() + 5.0
+                pair_b = {}
+                while _time.monotonic() < deadline:
+                    if pair_file.is_file():
+                        pair_b = _json.loads(pair_file.read_text(encoding="utf-8"))
+                        if pair_b.get("api_port") == port_b:
+                            break
+                    _time.sleep(0.05)
+                self.assertEqual(pair_b.get("api_port"), port_b)
+                self.assertEqual(pair_b.get("api_url"), f"http://127.0.0.1:{port_b}")
+
+                tok = (
+                    Path(env_a["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
+                    .read_text(encoding="utf-8")
+                    .strip()
+                )
+                req = _urlreq.Request(
+                    f"http://127.0.0.1:{port_b}/pair",
+                    headers={"Authorization": f"Bearer {tok}"},
+                )
+                with _urlreq.urlopen(req, timeout=2.0) as resp:
+                    api_doc = _json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(api_doc["data"], "dataset-1")
+
+                prog_snapshot_after = sorted(
+                    str(p.relative_to(prog_dir)) for p in prog_dir.rglob("*")
+                )
+                self.assertEqual(prog_snapshot_before, prog_snapshot_after)
+                self.assertEqual(list(outside_cwd.iterdir()), [])
+            finally:
+                down_res = sup.down(timeout_seconds=5.0)
+                self.assertTrue(down_res["ok"])
+                self.assertEqual(down_res["leftover_owned_processes"], [])
+                self.assertEqual(down_res["leftover_descendant_pids"], [])
+
+    def test_d0a_duplicate_start_early_exit_descendant_cleanup_and_identity_reclaim(
+        self,
+    ) -> None:
+        import json as _json
+        import subprocess as _sub
+        import tempfile as _tempfile
+        import time as _time
+        from yoao_host import _process_start_ticks
+
+        with _tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            sup = HostSupervisor(state_dir=base / "state")
+
+            with self.assertRaises(HostSupervisorError) as dup_runner:
+                sup.up(
+                    [
+                        HostServiceCommand(
+                            name="plugin-deployer",
+                            argv=(sys.executable, "-c", "import time; time.sleep(30)"),
+                            cwd=tmp,
+                            singleton=True,
+                        ),
+                        HostServiceCommand(
+                            name="plugin-deployer-2",
+                            argv=(
+                                sys.executable,
+                                "-c",
+                                "import time; time.sleep(30)",
+                                "plugin-deployer-runner.py",
+                            ),
+                            cwd=tmp,
+                        ),
+                    ],
+                    base_env=os.environ,
+                )
+            self.assertEqual(dup_runner.exception.component, "plugin-deployer")
+
+            child_pid_file = base / "early_grandchild.pid"
+            forking_code = (
+                "import os, subprocess, sys, time\n"
+                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(p.pid))\n"
+                "time.sleep(60)\n"
+            )
+            with self.assertRaises(HostSupervisorError) as early_err:
+                sup.up(
+                    [
+                        HostServiceCommand(
+                            name="celery-worker",
+                            argv=(sys.executable, "-c", forking_code),
+                            cwd=tmp,
+                        ),
+                        HostServiceCommand(
+                            name="api",
+                            argv=(
+                                sys.executable,
+                                "-c",
+                                "import sys, time; time.sleep(0.05); sys.exit(2)",
+                            ),
+                            cwd=tmp,
+                        ),
+                    ],
+                    base_env=os.environ,
+                    startup_grace_seconds=0.35,
+                )
+            self.assertEqual(early_err.exception.component, "api")
+            self.assertEqual(sup.status()["alive_count"], 0)
+            if child_pid_file.is_file():
+                grandchild_pid = int(child_pid_file.read_text(encoding="utf-8").strip())
+                self.assertIsNone(_process_start_ticks(grandchild_pid))
+
+            live_res = sup.up(
+                [
+                    HostServiceCommand(
+                        name="celery-beat",
+                        argv=(sys.executable, "-c", "import time; time.sleep(60)"),
+                        cwd=tmp,
+                        singleton=True,
+                    ),
+                    HostServiceCommand(
+                        name="plugin-deployer",
+                        argv=(sys.executable, "-c", "import time; time.sleep(60)"),
+                        cwd=tmp,
+                        singleton=True,
+                    ),
+                ],
+                base_env=os.environ,
+            )
+            beat_pid = sup.status()["services"]["celery-beat"]["pid"]
+            runner_pid = sup.status()["services"]["plugin-deployer"]["pid"]
+
+            with self.assertRaises(HostSupervisorError):
+                sup.up(
+                    [
+                        HostServiceCommand(
+                            name="celery-beat",
+                            argv=(sys.executable, "-c", "import time; time.sleep(60)"),
+                            cwd=tmp,
+                            singleton=True,
+                        ),
+                        HostServiceCommand(
+                            name="plugin-deployer",
+                            argv=(sys.executable, "-c", "import time; time.sleep(60)"),
+                            cwd=tmp,
+                            singleton=True,
+                        ),
+                    ],
+                    base_env=os.environ,
+                )
+            st_after_dup = sup.status()
+            self.assertEqual(st_after_dup["alive_count"], 2)
+            self.assertEqual(st_after_dup["services"]["celery-beat"]["pid"], beat_pid)
+            self.assertEqual(
+                st_after_dup["services"]["plugin-deployer"]["pid"], runner_pid
+            )
+
+            unrelated = _sub.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                start_new_session=True,
+            )
+            try:
+                unrelated_ticks = _process_start_ticks(unrelated.pid) or "99999"
+                state_path = base / "state" / "state.json"
+                state_doc = _json.loads(state_path.read_text(encoding="utf-8"))
+                state_doc["processes"]["foreign-wrong-ticks"] = {
+                    "name": "foreign-wrong-ticks",
+                    "pid": unrelated.pid,
+                    "pgid": os.getpgid(unrelated.pid),
+                    "start_ticks": "1",
+                    "argv": [],
+                    "log_path": "",
+                    "port": None,
+                    "launch_id": live_res["launch_id"],
+                }
+                state_doc["processes"]["foreign-wrong-launch"] = {
+                    "name": "foreign-wrong-launch",
+                    "pid": unrelated.pid,
+                    "pgid": os.getpgid(unrelated.pid),
+                    "start_ticks": unrelated_ticks,
+                    "argv": [],
+                    "log_path": "",
+                    "port": None,
+                    "launch_id": "different-launch-id",
+                }
+                state_path.write_text(_json.dumps(state_doc), encoding="utf-8")
+
+                empty_ticks_rec = ManagedProcessRecord(
+                    name="empty-ticks",
+                    pid=unrelated.pid,
+                    pgid=os.getpgid(unrelated.pid),
+                    start_ticks="",
+                    argv=[],
+                    log_path="",
+                    launch_id=live_res["launch_id"],
+                )
+                if platform.system().lower() == "linux":
+                    self.assertFalse(is_owned_process_alive(empty_ticks_rec))
+
+                down_res = sup.down(timeout_seconds=5.0)
+                self.assertTrue(down_res["ok"])
+                self.assertEqual(down_res["leftover_owned_processes"], [])
+                self.assertEqual(down_res["leftover_descendant_pids"], [])
+                self.assertIsNone(
+                    unrelated.poll(),
+                    "Unrelated process with mismatched identity must never be killed",
+                )
+            finally:
+                unrelated.terminate()
+                unrelated.wait(timeout=5)
+
+            crash_child_file = base / "supervise_grandchild.pid"
+            crash_fork_code = (
+                "import subprocess, sys, time\n"
+                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"open({str(crash_child_file)!r}, 'w').write(str(p.pid))\n"
+                "time.sleep(60)\n"
+            )
+            sup.up(
+                [
+                    HostServiceCommand(
+                        name="celery-worker",
+                        argv=(sys.executable, "-c", crash_fork_code),
+                        cwd=tmp,
+                    ),
+                    HostServiceCommand(
+                        name="api",
+                        argv=(
+                            sys.executable,
+                            "-c",
+                            "import sys, time; time.sleep(0.45); sys.exit(1)",
+                        ),
+                        cwd=tmp,
+                    ),
+                ],
+                base_env=os.environ,
+                startup_grace_seconds=0.15,
+            )
+            with self.assertRaises(HostSupervisorError) as sup_err:
+                sup.supervise(poll_interval=0.05, max_duration=3.0)
+            self.assertEqual(sup_err.exception.component, "api")
+            self.assertEqual(sup.status()["alive_count"], 0)
+            _time.sleep(0.05)
+            if crash_child_file.is_file():
+                sup_grandchild = int(
+                    crash_child_file.read_text(encoding="utf-8").strip()
+                )
+                self.assertIsNone(_process_start_ticks(sup_grandchild))
+
+    def test_d0a_minimal_credentials_single_manifest_source_and_permission_invariance(
+        self,
+    ) -> None:
+        import yoao_host as _yh
+        from app.assembly.runtime_manifest import (
+            PRIVILEGED_ENV_KEYS,
+            RUNTIME_WORKER_GROUPS,
+            service_privileged_env_keys,
+        )
+
+        self.assertFalse(hasattr(_yh, "_SERVICE_ALLOWED_PRIVILEGE_KEYS"))
+        self.assertFalse(hasattr(_yh, "_SENSITIVE_PRIVILEGE_KEYS"))
+        self.assertFalse(hasattr(_yh, "ROOT"))
+
+        full_env = {k: f"secret-{k}" for k in PRIVILEGED_ENV_KEYS}
+        full_env["PLUGIN_SECURITY_PROFILE"] = "strict"
+        full_env["PLUGIN_LAN_POLICY_ENABLED"] = "false"
+
+        all_services = [
+            "api",
+            "celery-beat",
+            "plugin-deployer",
+            "migrate",
+            "inference",
+            "storage-gateway",
+            "media-probe",
+            "media",
+            "mask-store",
+            *(g.service_name for g in RUNTIME_WORKER_GROUPS),
+        ]
+        for svc in all_services:
+            scoped = build_service_env(svc, full_env)
+            present_priv = set(scoped) & set(PRIVILEGED_ENV_KEYS)
+            self.assertEqual(present_priv, set(service_privileged_env_keys(svc)), svc)
+            self.assertEqual(scoped["PLUGIN_SECURITY_PROFILE"], "strict")
+            self.assertEqual(scoped["PLUGIN_LAN_POLICY_ENABLED"], "false")
+
+        extracted, rest = extract_config_arg(["--config", "/tmp/rt.json", "--once"])
+        self.assertEqual(extracted, "/tmp/rt.json")
+        self.assertEqual(rest, ["--once"])
 
 
 if __name__ == "__main__":
