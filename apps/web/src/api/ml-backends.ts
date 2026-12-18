@@ -15,6 +15,21 @@ export interface ProjectMLBackendEnablementPayload {
   default_variants?: Record<string, unknown> | null;
 }
 
+export interface ProjectMLBackendPoolSummary {
+  id: string;
+  name: string;
+  enabled: boolean;
+  legacy_instance_id: string | null;
+  member_count: number;
+  routing_generation: number;
+}
+
+export interface ProjectMLBackendPoolItem {
+  pool: ProjectMLBackendPoolSummary;
+  enabled: boolean;
+  default_variants: Record<string, unknown> | null;
+}
+
 export interface InteractiveRequest {
   task_id: string;
   context: Record<string, unknown>;
@@ -222,6 +237,16 @@ export const mlBackendsApi = {
   ) =>
     apiClient.put<ProjectMLBackendItem>(
       `/projects/${projectId}/ml-backends/${registryId}/enablement`,
+      payload,
+    ),
+
+  setPoolEnablement: (
+    projectId: string,
+    poolId: string,
+    payload: ProjectMLBackendEnablementPayload,
+  ) =>
+    apiClient.put<ProjectMLBackendPoolItem>(
+      `/projects/${projectId}/ml-backends/pools/${poolId}/enablement`,
       payload,
     ),
 

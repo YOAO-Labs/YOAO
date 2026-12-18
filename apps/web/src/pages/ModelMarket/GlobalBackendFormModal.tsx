@@ -57,7 +57,6 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
   const [url, setUrl] = useState("");
   const [authMethod, setAuthMethod] = useState<MLBackendAuthMethod>("none");
   const [authToken, setAuthToken] = useState("");
-  const [authTouched, setAuthTouched] = useState(false);
   const [maxConcurrency, setMaxConcurrency] = useState("");
   const [extraText, setExtraText] = useState("");
   const [extraOpen, setExtraOpen] = useState(false);
@@ -94,14 +93,6 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<ProbeResponse | null>(null);
 
-  useEffect(() => {
-    if (!open || backend || authTouched || !hintsQ.data?.managed_backend_urls) return;
-    const provider = Object.entries(hintsQ.data.managed_backend_urls).find(
-      ([, target]) => target.replace(/\/$/, "") === url.replace(/\/$/, ""),
-    )?.[0];
-    setAuthMethod(provider ? (`managed:${provider}` as MLBackendAuthMethod) : "none");
-  }, [open, backend, authTouched, hintsQ.data, url]);
-
   const onProbe = async () => {
     if (managedProvider) return;
     const trimmedUrl = url.trim();
@@ -130,34 +121,20 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !backend) return;
     setError(null);
     setGpuDiagnostics([]);
     setProbeResult(null);
-    setAuthTouched(false);
-    if (backend) {
-      setName(backend.name);
-      setUrl(backend.url);
-      setAuthMethod((backend.auth_method as MLBackendAuthMethod) ?? "none");
-      setAuthToken("");
-      setMaxConcurrency("");
-      setExtraText("");
-      setExtraOpen(false);
-      setGpuResourceId(backend.gpu_resource_id ?? "");
-      setVramBudgetMb(backend.vram_budget_mb == null ? "" : String(backend.vram_budget_mb));
-      setEvictionPriority(String(backend.eviction_priority));
-    } else {
-      setName("");
-      setUrl("");
-      setAuthMethod("none");
-      setAuthToken("");
-      setMaxConcurrency("");
-      setExtraText("");
-      setExtraOpen(false);
-      setGpuResourceId("");
-      setVramBudgetMb("");
-      setEvictionPriority("0");
-    }
+    setName(backend.name);
+    setUrl(backend.url);
+    setAuthMethod((backend.auth_method as MLBackendAuthMethod) ?? "none");
+    setAuthToken("");
+    setMaxConcurrency("");
+    setExtraText("");
+    setExtraOpen(false);
+    setGpuResourceId(backend.gpu_resource_id ?? "");
+    setVramBudgetMb(backend.vram_budget_mb == null ? "" : String(backend.vram_budget_mb));
+    setEvictionPriority(String(backend.eviction_priority));
   }, [open, backend]);
 
   const submitting = update.isPending;
@@ -318,14 +295,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             id="global-backend-url"
             value={url}
             onChange={(e) => {
-              const nextUrl = e.target.value;
-              setUrl(nextUrl);
-              if (!backend && !authTouched) {
-                const provider = Object.entries(managedUrls).find(
-                  ([, target]) => target.replace(/\/$/, "") === nextUrl.replace(/\/$/, ""),
-                )?.[0];
-                setAuthMethod(provider ? (`managed:${provider}` as MLBackendAuthMethod) : "none");
-              }
+              setUrl(e.target.value);
               setProbeResult(null);
             }}
             placeholder={urlPlaceholder}
@@ -378,8 +348,8 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
           健康检查时，平台从服务的 <span className="font-mono">/setup</span>{" "}
           读取交互式标注、图像输入提示和视频追踪等能力，无需在此手填。
         </div>
-        <fieldset className="flex flex-col gap-3 rounded-md border border-border p-3">
-          <legend className="px-1 text-xs font-semibold text-foreground">GPU 资源声明</legend>
+        <fieldset className="m-0 flex flex-col gap-3 border-x-0 border-y border-border px-0 py-3">
+          <legend className="px-0 text-xs font-semibold text-foreground">GPU 资源声明</legend>
           <div>
             <label htmlFor="global-backend-gpu-resource" className={LABEL_CLASS}>
               物理 GPU 资源
@@ -493,7 +463,6 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             value={authMethod}
             onChange={(e) => {
               setAuthMethod(e.target.value as MLBackendAuthMethod);
-              setAuthTouched(true);
               setProbeResult(null);
             }}
             className={clsx(INPUT_CLASS, "cursor-pointer")}

@@ -181,6 +181,23 @@ function appendDetail(base: string, detail?: string): string {
 export function formatInferencePluginError(error: unknown): string {
   const parsed = extractInferencePluginErrorDetail(error);
   switch (parsed.errorCode) {
+    case "inference_auth_required":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "目标推理服务需要 Bearer Token 认证，请填写服务访问令牌后重试（当前平台会话未退出）。";
+    case "inference_auth_failed":
+    case "backend_auth_failed":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "目标推理服务认证失败（令牌无效或权限不足），不会降级为匿名连接，请核对 Bearer Token。";
+    case "strict_mode_requires_auth":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "当前为严格安全模式，连接外部推理服务必须提供访问令牌，不允许匿名连接。";
+    case "ml_backend_url_conflict":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "该推理服务地址已存在，不能重复创建冲突实例。";
     case "plugin_direct_gpu_local_collision":
       return appendDetail(
         "检测到直连插件使用的 GPU UUID 命中本机受管 GPU 仲裁资源，不能以非仲裁直连档注册或启用",

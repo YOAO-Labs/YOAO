@@ -13,12 +13,11 @@ import { NO_METRICS_LABEL } from "../runtimeTopology";
 
 export interface EnvOnlyContainerCardProps {
   target: ObserveTarget;
-  onRegister?: (url: string) => void;
 }
 
-const URL_CLASS = "mono max-w-[420px] truncate text-xs text-muted-foreground";
+const URL_CLASS = "font-mono max-w-[420px] truncate text-xs text-muted-foreground";
 
-export function EnvOnlyContainerCard({ target, onRegister }: EnvOnlyContainerCardProps): ReactNode {
+export function EnvOnlyContainerCard({ target }: EnvOnlyContainerCardProps): ReactNode {
   const pushToast = useToastStore((s) => s.push);
   const [busy, setBusy] = useState(false);
 
@@ -121,16 +120,6 @@ export function EnvOnlyContainerCard({ target, onRegister }: EnvOnlyContainerCar
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        {onRegister && (
-          <Button
-            size="xs"
-            onClick={() => onRegister(target.url)}
-            title="打开注册表单显式纳入全局表"
-          >
-            <Icon name="plus" size={10} />
-            显式注册
-          </Button>
-        )}
         <Button
           size="xs"
           onClick={onSmokeTest}

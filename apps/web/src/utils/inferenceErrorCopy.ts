@@ -47,6 +47,24 @@ export function translateInferenceErrorMessage(
   const msg = rawMessage ?? "";
   const lowerMsg = msg.toLowerCase();
 
+  if (code === "inference_auth_required") {
+    return rawMessage && rawMessage.trim().length > 0
+      ? rawMessage
+      : "目标推理服务需要 Bearer Token 认证；当前平台会话未受影响，请提供服务访问令牌后重试。";
+  }
+
+  if (code === "inference_auth_failed" || code === "backend_auth_failed") {
+    return rawMessage && rawMessage.trim().length > 0
+      ? rawMessage
+      : "目标推理服务认证失败（Bearer Token 无效或无权限），不会降级为匿名连接；当前平台会话未受影响。";
+  }
+
+  if (code === "strict_mode_requires_auth") {
+    return rawMessage && rawMessage.trim().length > 0
+      ? rawMessage
+      : "当前处于严格安全模式，连接外部推理服务必须提供 Bearer Token，不允许匿名连接。";
+  }
+
   if (code === "gpu_admission_denied" || lowerMsg.includes("gpu_admission_denied")) {
     return "显卡尚未接入自动调度或运行凭证被拒绝（gpu_admission_denied）。请前往「插件市场 → 推理服务实例」检查该实例的显存自动调度与账本同步状态。";
   }

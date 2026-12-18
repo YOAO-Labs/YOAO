@@ -23,7 +23,6 @@ import { mergeTopologyAndSnapshot, type RuntimeTopologyViewModel } from "./runti
 import { ServicePoolRuntimeTable } from "./runtime/ServicePoolRuntimeTable";
 import { EnvOnlyContainerCard } from "./runtime/EnvOnlyContainerCard";
 import { FreshnessIndicator } from "./runtime/FreshnessIndicator";
-import { ConnectInferenceServiceModal } from "@/pages/PluginMarket/ConnectInferenceServiceModal";
 import type { VariantWarmTarget } from "./VariantPanel";
 import { invalidateRuntimeQueries } from "./runtime/LifecycleActions";
 
@@ -39,7 +38,6 @@ function normalizeUrl(url: string): string {
 
 export function RuntimeObservePanel(): React.ReactElement {
   const [autoRefresh, setAutoRefresh] = useState(false);
-  const [registerOpen, setRegisterOpen] = useState(false);
 
   const topologyQ = useQuery({
     queryKey: [...TOPOLOGY_KEY],
@@ -213,18 +211,9 @@ export function RuntimeObservePanel(): React.ReactElement {
               <ServicePoolRuntimeTable topology={topology} lookup={lookup} onWarm={onWarm} />
             ) : null}
 
-            {envOnlyTargets.length > 0 && (
-              <EnvOnlySection targets={envOnlyTargets} onRegister={() => setRegisterOpen(true)} />
-            )}
+            {envOnlyTargets.length > 0 && <EnvOnlySection targets={envOnlyTargets} />}
           </div>
         </section>
-
-        {registerOpen && (
-          <ConnectInferenceServiceModal
-            open={registerOpen}
-            onClose={() => setRegisterOpen(false)}
-          />
-        )}
       </div>
     </TooltipProvider>
   );
@@ -432,13 +421,7 @@ function formatObservedAt(iso: string | null): string {
   });
 }
 
-function EnvOnlySection({
-  targets,
-  onRegister,
-}: {
-  targets: ObserveTarget[];
-  onRegister: (url: string) => void;
-}): React.ReactElement {
+function EnvOnlySection({ targets }: { targets: ObserveTarget[] }): React.ReactElement {
   const [collapsed, setCollapsed] = useState(true);
   return (
     <section className="flex flex-col gap-2.5">
@@ -466,7 +449,7 @@ function EnvOnlySection({
         >
           {(t) => (
             <div className={listStyles.row}>
-              <EnvOnlyContainerCard target={t} onRegister={onRegister} />
+              <EnvOnlyContainerCard target={t} />
             </div>
           )}
         </VirtualListViewport>

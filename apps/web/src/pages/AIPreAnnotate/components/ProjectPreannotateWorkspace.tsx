@@ -142,6 +142,7 @@ export interface ProjectPreannotateWorkspaceProps {
   projectId: string;
   section?: string;
   initialCatalogModelId?: string | null;
+  initialBackendId?: string | null;
   initialPipelineModalMode?: "create" | "edit";
   initialPipelineModalId?: string;
   initialPipelineFromId?: string | null;
@@ -164,6 +165,7 @@ export function ProjectPreannotateWorkspace({
   projectId,
   section,
   initialCatalogModelId,
+  initialBackendId,
   initialPipelineModalMode,
   initialPipelineModalId,
   initialPipelineFromId,
@@ -283,11 +285,27 @@ export function ProjectPreannotateWorkspace({
   const enabledBackendIds = useMemo(() => new Set(backends.map((b) => b.id)), [backends]);
   const backendNameById = useMemo(() => new Map(backends.map((b) => [b.id, b.name])), [backends]);
 
-  const [selectedBackendId, setSelectedBackendId] = useState<string | null>(null);
+  const [trialBackendId] = useState<string | null>(() => {
+    if (initialBackendId) return initialBackendId;
+    if (typeof sessionStorage === "undefined") return null;
+    try {
+      const key = `yoao:preannotate-trial-backend:${projectId}`;
+      const stored = sessionStorage.getItem(key);
+      if (stored) {
+        sessionStorage.removeItem(key);
+        return stored;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+  const [selectedBackendId, setSelectedBackendId] = useState<string | null>(trialBackendId);
   const firstBackendId = backends[0]?.id ?? null;
   useEffect(() => {
     setSelectedBackendId((prev) => {
       if (prev && backends.some((b) => b.id === prev)) return prev;
+      if (trialBackendId && backends.some((b) => b.id === trialBackendId)) return trialBackendId;
       if (
         project?.ml_backend_id &&
         (backends.length === 0 || backends.some((b) => b.id === project.ml_backend_id))
@@ -296,7 +314,7 @@ export function ProjectPreannotateWorkspace({
       }
       return firstBackendId;
     });
-  }, [projectId, project?.ml_backend_id, firstBackendId, backends]);
+  }, [projectId, project?.ml_backend_id, firstBackendId, backends, trialBackendId]);
   const selectedBackend = backends.find((b) => b.id === selectedBackendId) ?? null;
 
   const savedPipelineMissingBackendCount = useMemo(() => {
@@ -371,7 +389,7 @@ export function ProjectPreannotateWorkspace({
   const hasSavedPipeline = activeSavedStageCount > 0 && !(isVideo && activeSavedStageCount > 1);
 
   useEffect(() => {
-    if (catalogParam) {
+    if (catalogParam || trialBackendId) {
       setRunPlanMode("single_model");
       return;
     }
@@ -380,7 +398,7 @@ export function ProjectPreannotateWorkspace({
     } else {
       setRunPlanMode("single_model");
     }
-  }, [hasSavedPipeline, catalogParam]);
+  }, [hasSavedPipeline, catalogParam, trialBackendId]);
 
   useEffect(() => {
     if (

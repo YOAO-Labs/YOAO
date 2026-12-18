@@ -81,13 +81,13 @@ function ManageBackendsPanel({
       }
     >
       <p className="mb-3 text-xs text-muted-foreground">
-        勾选本项目要启用的模型服务；全局模型服务由超级管理员在「模型市场」注册。
+        勾选本项目要启用的模型服务；全局模型服务由超级管理员在「插件市场」安装或连接。
       </p>
       {items.length === 0 ? (
         <PanelQueryState
           state="empty"
           emptyTitle="暂无可用的全局模型服务"
-          emptyDescription="请先由超级管理员在「模型市场」注册模型服务，再回到此处启用。"
+          emptyDescription="请先由超级管理员在「插件市场」安装或连接推理服务，再回到此处启用。"
         />
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
@@ -389,7 +389,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
             emptyDescription={
               items.length > 0
                 ? "点击「管理模型服务」从全局注册表中勾选启用。"
-                : "请先由超级管理员在「模型市场」注册模型服务后，再到此处启用。"
+                : "请先由超级管理员在「插件市场」安装或连接推理服务后，再到此处启用。"
             }
             emptyAction={
               canManage && items.length > 0 ? (
