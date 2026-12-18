@@ -146,6 +146,8 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_DATABASE_URL_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_CONTROL_TOKEN_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
 
 x-jobs-publication-env: &jobs-publication-env
   JOBS_PUBLICATION_DATABASE_URL: ${JOBS_PUBLICATION_DATABASE_URL:-}
@@ -369,6 +371,8 @@ services:
           create_host_path: false
     ports:
       - "${PROXY_BIND_HOST:-127.0.0.1}:8080:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -453,6 +457,8 @@ services:
       - .env.production
     environment:
       <<: [*inference-plugin-key-env, *prod-infra-env]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   celery-worker-gpu:
     env_file:
@@ -472,6 +478,8 @@ services:
       ASSETS_MASK_CLEANUP_TOKEN: ""
       ASSETS_MASK_CLEANUP_TOKEN_FILE: ""
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   celery-worker-cpu:
     env_file:
@@ -488,6 +496,8 @@ services:
           *prod-infra-env,
         ]
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   celery-worker-export:
     env_file:
@@ -509,6 +519,8 @@ services:
   celery-worker-jobs-recovery:
     environment:
       REDIS_URL: ${REDIS_URL:?.env.production 必须设置 REDIS_URL}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
+      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
     depends_on:
       api:
         condition: service_healthy

@@ -154,6 +154,8 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_DATABASE_URL_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_CONTROL_TOKEN_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
 
 x-broker-env: &broker-env
   REDIS_URL: ${REDIS_URL:-redis://redis-production:6379/0}
@@ -316,6 +318,8 @@ x-process: &process
   init: true
   logging: *logging
   networks: [production, shared]
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   depends_on:
     redis-production:
       condition: service_healthy
@@ -667,6 +671,8 @@ services:
     environment:
       <<: [*broker-env, *jobs-publication-env]
       ALEMBIC_AUTO_UPGRADE: "false"
+      PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
+      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
       JOBS_DISPATCH_DATABASE_URL: ${JOBS_DISPATCH_DATABASE_URL:-}
       JOBS_DISPATCH_DATABASE_URL_FILE: ${JOBS_DISPATCH_DATABASE_URL_FILE:+/run/secrets/jobs_dispatch_database_url}
     volumes:

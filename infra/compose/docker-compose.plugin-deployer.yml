@@ -1,45 +1,82 @@
+x-yoao-host-plugin-deployer:
+  execution: host
+  run_as_non_root: true
+  docker_socket_in_containers: false
+  unit_template: infra/systemd/yoao-plugin-deployer.service.in
+  init_command: python3 scripts/ops/yoao-init.py init --mode compose
+  preflight_command: python3 scripts/ops/plugin-deployer-runner.py --transport http --preflight-only
+  exec_command: python3 scripts/ops/plugin-deployer-runner.py --transport http
+  api_url: ${PLUGIN_DEPLOYER_API_URL:-http://127.0.0.1:8000}
+  deployment_name: ${PLUGIN_DEPLOYER_DEPLOYMENT_NAME:-local}
+  endpoint_host: ${PLUGIN_DEPLOYER_ENDPOINT_HOST:-host.docker.internal}
+  docker_network: ${PLUGIN_DEPLOYER_DOCKER_NETWORK:-yoao-plugins}
+  allowed_image_hosts: ${PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS:-ghcr.io,docker.io}
+  allowed_ports: ${PLUGIN_DEPLOYER_ALLOWED_PORTS:-18100-18120}
+  token_file: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-./data/secrets/plugin_deployer_runner_token}
+  state_root: ${PLUGIN_DEPLOYER_STATE_ROOT:-./data/plugin-deployer-state}
+
+x-strip-plugin-deployer-token: &strip-plugin-deployer-token
+  PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
+
 services:
-  plugin-deployer:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
-    restart: unless-stopped
-    command:
-      - python
-      - /workspace/scripts/ops/plugin-deployer-runner.py
-      - --transport
-      - http
-      - --api-url
-      - ${PLUGIN_DEPLOYER_API_URL:-http://api:8000}
+  api:
     environment:
-      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: /run/secrets/plugin_deployer_runner_token
-      PLUGIN_DEPLOYER_DEPLOYMENT_NAME: ${PLUGIN_DEPLOYER_DEPLOYMENT_NAME:-local}
-      PLUGIN_DEPLOYER_DOCKER_NETWORK: ${PLUGIN_DEPLOYER_DOCKER_NETWORK:-yoao-plugins}
-      PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS: ${PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS:-ghcr.io,docker.io}
-      PLUGIN_DEPLOYER_ALLOWED_PORTS: ${PLUGIN_DEPLOYER_ALLOWED_PORTS:-18100-18120}
-      PLUGIN_DEPLOYER_ENDPOINT_HOST: ${PLUGIN_DEPLOYER_ENDPOINT_HOST:-host.docker.internal}
-      PLUGIN_DEPLOYER_STATE_ROOT: /var/lib/yoao-plugin-deployer/state
-      GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE: ${GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE:+/run/secrets/gpu_lifecycle_verify_public_keys.json}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./scripts/ops:/workspace/scripts/ops:ro
-      - ./data/plugin-deployer-state:/var/lib/yoao-plugin-deployer/state
       - type: bind
         source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
         target: /run/secrets/plugin_deployer_runner_token
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
-        source: ${GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE:-/dev/null}
-        target: /run/secrets/gpu_lifecycle_verify_public_keys.json
-        read_only: true
-        bind:
-          create_host_path: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    security_opt:
-      - no-new-privileges:true
-    depends_on:
-      api:
-        condition: service_healthy
+
+  celery-worker:
+    environment:
+      <<: *strip-plugin-deployer-token
+
+  celery-worker-maintenance:
+    environment:
+      <<: *strip-plugin-deployer-token
+
+  celery-worker-gpu:
+    environment:
+      <<: *strip-plugin-deployer-token
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  celery-worker-cpu:
+    environment:
+      <<: *strip-plugin-deployer-token
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  celery-worker-export:
+    environment:
+      <<: *strip-plugin-deployer-token
+
+  celery-worker-image-pyramid:
+    environment:
+      <<: *strip-plugin-deployer-token
+
+  celery-worker-gpu-control:
+    environment:
+      <<: *strip-plugin-deployer-token
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  celery-worker-jobs-recovery:
+    environment:
+      <<: *strip-plugin-deployer-token
+
+  celery-beat:
+    environment:
+      <<: *strip-plugin-deployer-token
+
+networks:
+  yoao-plugins:
+    name: ${PLUGIN_DEPLOYER_DOCKER_NETWORK:-yoao-plugins}
+    driver: bridge

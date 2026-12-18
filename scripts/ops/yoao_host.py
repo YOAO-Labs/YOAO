@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 import fcntl
 import json
@@ -24,7 +25,9 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app.assembly.runtime_manifest import RUNTIME_WORKER_GROUPS  # noqa: E402
-from yoao_credentials import parse_env_file  # noqa: E402
+from yoao_credentials import check_secret_file_permissions, parse_env_file  # noqa: E402
+
+_DOCKER_NETWORK_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 
 SupervisorKind = Literal["foreground", "systemd"]
 
@@ -289,6 +292,264 @@ def build_service_env(
     return env
 
 
+def _parse_allowed_ports(raw: str) -> list[int]:
+    ports: set[int] = set()
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if "-" in token:
+            start_s, end_s = token.split("-", 1)
+            start = int(start_s.strip())
+            end = int(end_s.strip())
+            if not (1 <= start <= end <= 65535) or end - start > 512:
+                raise ValueError(f"Invalid port range: {token}")
+            ports.update(range(start, end + 1))
+        else:
+            port = int(token)
+            if not (1 <= port <= 65535):
+                raise ValueError(f"Invalid port number: {token}")
+            ports.add(port)
+    if not ports:
+        raise ValueError("At least one allowed host port must be configured")
+    return sorted(ports)
+
+
+def verify_plugin_deployer_preflight(
+    *,
+    env_map: Mapping[str, str],
+    require_non_root: bool = True,
+    require_docker: bool = True,
+    ensure_network: bool = False,
+    euid: int | None = None,
+    which_fn: Callable[[str], str | None] = shutil.which,
+    run_cmd: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    port_checker: Callable[[str, int], bool] = is_port_available,
+) -> dict[str, object]:
+    checks: list[dict[str, object]] = []
+    docker_invocations = 0
+
+    def record(component: str, ok: bool, detail: str, *, required: bool = True) -> None:
+        checks.append(
+            {
+                "component": component,
+                "ok": ok,
+                "required": required,
+                "detail": detail,
+            }
+        )
+
+    def _exec(
+        cmd: Sequence[str], timeout: int = 10
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal docker_invocations
+        docker_invocations += 1
+        if run_cmd is not None:
+            return run_cmd(list(cmd), timeout=timeout)
+        return subprocess.run(
+            list(cmd),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+
+    effective_uid = os.geteuid() if euid is None else euid
+    if require_non_root:
+        record(
+            "runner_non_root",
+            effective_uid != 0,
+            f"euid={effective_uid}"
+            if effective_uid != 0
+            else "Plugin deployer runner must run as a non-root host user (euid=0 rejected)",
+        )
+
+    direct_token = env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
+    token_file = env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", "").strip()
+    if direct_token and token_file:
+        record(
+            "deployer_token",
+            False,
+            "Mutual exclusion violation: both PLUGIN_DEPLOYER_RUNNER_TOKEN and PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE are set",
+        )
+    elif token_file:
+        perm_err = check_secret_file_permissions(Path(token_file))
+        if perm_err:
+            record("deployer_token", False, perm_err)
+        else:
+            val = Path(token_file).read_text(encoding="utf-8").strip()
+            record(
+                "deployer_token",
+                len(val) >= 16,
+                f"file={token_file}"
+                if len(val) >= 16
+                else f"token file too short or empty: {token_file}",
+            )
+    elif direct_token:
+        record(
+            "deployer_token",
+            len(direct_token) >= 16,
+            "inline token configured"
+            if len(direct_token) >= 16
+            else "PLUGIN_DEPLOYER_RUNNER_TOKEN is too short",
+        )
+    else:
+        record(
+            "deployer_token",
+            False,
+            "Neither PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE nor PLUGIN_DEPLOYER_RUNNER_TOKEN is configured",
+        )
+
+    raw_state_root = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
+    if raw_state_root:
+        sr_path = Path(raw_state_root)
+        if sr_path.exists():
+            sr_ok = (
+                sr_path.is_dir()
+                and not sr_path.is_symlink()
+                and (stat.S_IMODE(sr_path.stat().st_mode) & 0o077) == 0
+            )
+            record(
+                "deployer_state_root",
+                sr_ok,
+                str(sr_path)
+                if sr_ok
+                else f"State root {sr_path} must be a 0700 non-symlink directory",
+            )
+
+    docker_network = (
+        env_map.get("PLUGIN_DEPLOYER_DOCKER_NETWORK", "yoao-plugins").strip()
+        or "yoao-plugins"
+    )
+    net_name_ok = (
+        docker_network != "host"
+        and _DOCKER_NETWORK_RE.fullmatch(docker_network) is not None
+    )
+    record(
+        "docker_network_name",
+        net_name_ok,
+        docker_network
+        if net_name_ok
+        else f"Invalid or forbidden Docker network name: {docker_network!r}",
+    )
+
+    raw_ports = env_map.get("PLUGIN_DEPLOYER_ALLOWED_PORTS", "18100-18120").strip()
+    free_ports: list[int] = []
+    try:
+        allowed_ports = _parse_allowed_ports(raw_ports)
+        if effective_uid != 0 and any(p < 1024 for p in allowed_ports):
+            record(
+                "allowed_ports",
+                False,
+                "Non-root runner cannot bind privileged allowed_ports (< 1024)",
+            )
+        else:
+            free_ports = [p for p in allowed_ports if port_checker("0.0.0.0", p)]
+            record(
+                "allowed_ports",
+                len(free_ports) > 0,
+                f"free={len(free_ports)}/{len(allowed_ports)}"
+                if free_ports
+                else f"All configured allowed_ports ({raw_ports}) are currently occupied",
+            )
+    except ValueError as exc:
+        record("allowed_ports", False, str(exc))
+
+    if require_docker or ensure_network:
+        docker_bin = which_fn("docker")
+        record(
+            "docker_cli",
+            docker_bin is not None,
+            docker_bin or "docker CLI binary not found in PATH",
+            required=require_docker,
+        )
+        if docker_bin is not None:
+            info_proc = _exec(
+                [
+                    docker_bin,
+                    "--context",
+                    "default",
+                    "info",
+                    "--format",
+                    "{{.ServerVersion}}",
+                ]
+            )
+            daemon_ok = info_proc.returncode == 0 and bool(info_proc.stdout.strip())
+            record(
+                "docker_permissions",
+                daemon_ok,
+                f"server={info_proc.stdout.strip()}"
+                if daemon_ok
+                else f"Docker daemon unreachable or permission denied: {(info_proc.stderr or info_proc.stdout).strip()[:240]}",
+                required=require_docker,
+            )
+            if daemon_ok and net_name_ok:
+                net_proc = _exec(
+                    [
+                        docker_bin,
+                        "--context",
+                        "default",
+                        "network",
+                        "inspect",
+                        "--format",
+                        "{{.Driver}}",
+                        docker_network,
+                    ]
+                )
+                if net_proc.returncode != 0 and ensure_network:
+                    create_proc = _exec(
+                        [
+                            docker_bin,
+                            "--context",
+                            "default",
+                            "network",
+                            "create",
+                            "--driver",
+                            "bridge",
+                            docker_network,
+                        ]
+                    )
+                    if create_proc.returncode == 0:
+                        net_proc = _exec(
+                            [
+                                docker_bin,
+                                "--context",
+                                "default",
+                                "network",
+                                "inspect",
+                                "--format",
+                                "{{.Driver}}",
+                                docker_network,
+                            ]
+                        )
+                driver = (
+                    net_proc.stdout.strip().lower() if net_proc.returncode == 0 else ""
+                )
+                net_ready = net_proc.returncode == 0 and driver not in {
+                    "",
+                    "host",
+                    "null",
+                }
+                record(
+                    "docker_network",
+                    net_ready,
+                    f"{docker_network} (driver={driver})"
+                    if net_ready
+                    else f"Docker network {docker_network!r} missing or uses forbidden driver {driver!r}",
+                    required=require_docker,
+                )
+
+    failed_required = [item for item in checks if item["required"] and not item["ok"]]
+    return {
+        "ok": len(failed_required) == 0,
+        "docker_invocations": docker_invocations,
+        "checks": checks,
+        "failed_components": [item["component"] for item in failed_required],
+        "docker_network": docker_network,
+        "free_ports": free_ports,
+    }
+
+
 def build_host_service_plan(
     *,
     repo_root: Path = ROOT,
@@ -297,6 +558,7 @@ def build_host_service_plan(
     api_host: str = "127.0.0.1",
     api_port: int = 8000,
     standalone_services: tuple[str, ...] = (),
+    include_plugin_deployer: bool = True,
 ) -> list[HostServiceCommand]:
     py = python_bin or str(repo_root / "apps" / "api" / ".venv" / "bin" / "python")
     api_cwd = str(repo_root / "apps" / "api")
@@ -383,24 +645,31 @@ def build_host_service_plan(
             8767,
         ),
     }
+
+    def _plugin_deployer_command() -> HostServiceCommand:
+        return HostServiceCommand(
+            name="plugin-deployer",
+            argv=(
+                py,
+                str(repo_root / "scripts" / "ops" / "plugin-deployer-runner.py"),
+                "--transport",
+                "http",
+                "--api-url",
+                f"http://{api_host}:{api_port}",
+            ),
+            cwd=str(repo_root),
+        )
+
+    added_deployer = False
+    if include_plugin_deployer:
+        plan.append(_plugin_deployer_command())
+        added_deployer = True
+
     for svc in standalone_services:
         if svc == "plugin-deployer":
-            plan.append(
-                HostServiceCommand(
-                    name="plugin-deployer",
-                    argv=(
-                        py,
-                        str(
-                            repo_root / "scripts" / "ops" / "plugin-deployer-runner.py"
-                        ),
-                        "--transport",
-                        "http",
-                        "--api-url",
-                        f"http://{api_host}:{api_port}",
-                    ),
-                    cwd=str(repo_root),
-                )
-            )
+            if not added_deployer:
+                plan.append(_plugin_deployer_command())
+                added_deployer = True
             continue
         module_name, cwd, port = standalone_modules[svc]
         plan.append(
@@ -421,6 +690,7 @@ def check_host_environment(
     secrets_dir: Path,
     api_host: str = "127.0.0.1",
     api_port: int = 8000,
+    verify_docker: bool = False,
 ) -> dict[str, object]:
     checks: list[dict[str, object]] = []
     env_map = parse_env_file(env_file)
@@ -545,10 +815,36 @@ def check_host_environment(
             required=False,
         )
 
+    docker_invocations = 0
+    has_deployer_token = bool(
+        env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
+        or env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", "").strip()
+    )
+    if verify_docker or has_deployer_token:
+        deployer_preflight = verify_plugin_deployer_preflight(
+            env_map=env_map,
+            require_non_root=True,
+            require_docker=verify_docker,
+            ensure_network=False,
+        )
+        docker_invocations += int(deployer_preflight["docker_invocations"])
+        for item in deployer_preflight["checks"]:
+            checks.append(item)
+    else:
+        net_name = (
+            env_map.get("PLUGIN_DEPLOYER_DOCKER_NETWORK", "yoao-plugins").strip()
+            or "yoao-plugins"
+        )
+        record(
+            "docker_network_name",
+            net_name != "host" and _DOCKER_NETWORK_RE.fullmatch(net_name) is not None,
+            net_name,
+        )
+
     failed_required = [item for item in checks if item["required"] and not item["ok"]]
     return {
         "ok": len(failed_required) == 0,
-        "docker_invocations": 0,
+        "docker_invocations": docker_invocations,
         "checks": checks,
         "failed_components": [item["component"] for item in failed_required],
     }
@@ -643,6 +939,25 @@ class HostSupervisor:
                     raise HostSupervisorError(
                         cmd.name, f"Port {host}:{cmd.port} is already in use."
                     )
+                if cmd.name == "plugin-deployer" and any(
+                    "plugin-deployer-runner.py" in part for part in cmd.argv
+                ):
+                    deployer_env = build_service_env("plugin-deployer", base_env)
+                    require_docker = deployer_env.get(
+                        "PLUGIN_DEPLOYER_REQUIRE_DOCKER", ""
+                    ).strip().lower() in {"1", "true", "yes"}
+                    preflight = verify_plugin_deployer_preflight(
+                        env_map=deployer_env,
+                        require_non_root=True,
+                        require_docker=require_docker,
+                        ensure_network=require_docker,
+                    )
+                    if not preflight["ok"]:
+                        failed_str = ", ".join(preflight["failed_components"])
+                        raise HostSupervisorError(
+                            "plugin-deployer",
+                            f"Plugin deployer preflight failed ({failed_str}): {preflight['checks']}",
+                        )
 
             started: dict[str, ManagedProcessRecord] = {}
             try:

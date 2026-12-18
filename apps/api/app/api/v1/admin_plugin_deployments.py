@@ -737,6 +737,85 @@ class RunnerProgressIn(BaseModel):
     log_lines: list[RunnerLogLineIn] = Field(default_factory=list, max_length=100)
 
 
+class RunnerReconcileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deployment: StrictStr = Field(min_length=1, max_length=64)
+    runner_id: StrictStr = Field(min_length=1, max_length=128)
+    verified_clean: StrictBool
+    message: StrictStr = Field(min_length=1, max_length=2000)
+    result: dict[str, Any] | None = None
+
+
+def _is_verified_official_catalog_entry(catalog_id: str | None) -> bool:
+    from app.services.plugin_catalog_sync import get_cached_official_plugin_catalog
+
+    cleaned_catalog_id = (catalog_id or "").strip().lower()
+    if not cleaned_catalog_id:
+        return False
+    try:
+        catalog = get_cached_official_plugin_catalog()
+    except Exception:
+        return False
+    for entry in catalog.items:
+        if entry.extension_point != "inference" or entry.source_tier != "official":
+            continue
+        known_ids = {
+            entry.catalog_id.lower(),
+            *(pid.lower() for pid in entry.match_plugin_ids),
+        }
+        if cleaned_catalog_id in known_ids:
+            return True
+    return False
+
+
+def _is_verified_official_catalog_artifact(
+    catalog_id: str | None, image_ref: str | None
+) -> bool:
+    import json as _json
+    from app.services.plugin_catalog_sync import get_cached_official_plugin_catalog
+
+    cleaned_image = (image_ref or "").strip()
+    if "@sha256:" not in cleaned_image:
+        return False
+    cleaned_digest = cleaned_image.split("@", 1)[1].lower()
+    cleaned_catalog_id = (catalog_id or "").strip().lower()
+    try:
+        catalog = get_cached_official_plugin_catalog()
+    except Exception:
+        return False
+    for entry in catalog.items:
+        if entry.extension_point != "inference" or entry.source_tier != "official":
+            continue
+        if cleaned_catalog_id:
+            known_ids = {
+                entry.catalog_id.lower(),
+                *(pid.lower() for pid in entry.match_plugin_ids),
+            }
+            if cleaned_catalog_id not in known_ids:
+                continue
+        pinned_candidates: set[str] = set()
+        if isinstance(entry.artifact, str) and entry.artifact.strip():
+            pinned_candidates.add(entry.artifact.strip())
+        if isinstance(entry.raw_manifest_json, str) and entry.raw_manifest_json.strip():
+            try:
+                parsed_manifest = _json.loads(entry.raw_manifest_json)
+                if isinstance(parsed_manifest, dict) and isinstance(
+                    parsed_manifest.get("artifact"), str
+                ):
+                    pinned_candidates.add(parsed_manifest["artifact"].strip())
+            except ValueError:
+                pass
+        if cleaned_image in pinned_candidates:
+            return True
+        if cleaned_catalog_id and any(
+            "@sha256:" in cand and cand.split("@", 1)[1].lower() == cleaned_digest
+            for cand in pinned_candidates
+        ):
+            return True
+    return False
+
+
 def get_plugin_deploy_store() -> PluginDeployJobStore:
     return PluginDeployJobStore(plugin_deploy_operations_directory())
 
@@ -1137,6 +1216,113 @@ async def report_plugin_deploy_job_progress(
             status_code=503, detail="插件部署队列异常，无法写入任务进度。"
         ) from None
     return PluginDeployJobOut.model_validate(updated)
+
+
+@router.get("/runners/pending-inspection", include_in_schema=False)
+async def list_runner_pending_inspection_jobs(
+    deployment: str,
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> dict[str, Any]:
+    store = get_plugin_deploy_store()
+    try:
+        pending = store.pending_inspection_jobs(deployment=deployment)
+    except DeployerValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return {
+        "deployment": deployment,
+        "jobs": [
+            {
+                "id": item["id"],
+                "action": item["action"],
+                "status": item["status"],
+                "phase": item["phase"],
+                "deployment": item["deployment"],
+                "runner_id": item["runner_id"],
+                "requires_inspection": bool(item.get("requires_inspection")),
+                "payload": {
+                    k: v
+                    for k, v in (item.get("payload") or {}).items()
+                    if k
+                    not in {
+                        "encrypted_secrets",
+                        "secret_values",
+                        "ephemeral_credential_id",
+                        "ssh_password",
+                        "ssh_private_key",
+                        "ssh_passphrase",
+                    }
+                },
+                "result": item.get("result"),
+            }
+            for item in pending
+        ],
+    }
+
+
+@router.post("/runners/jobs/{job_id}/reconcile", include_in_schema=False)
+async def reconcile_runner_interrupted_job(
+    job_id: uuid.UUID,
+    data: RunnerReconcileIn,
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> PluginDeployJobOut:
+    store = get_plugin_deploy_store()
+    try:
+        updated = store.reconcile_job(
+            job_id=str(job_id),
+            deployment=data.deployment,
+            runner_id=data.runner_id,
+            message=data.message,
+            verified_clean=data.verified_clean,
+            result=data.result,
+        )
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="插件部署任务不存在") from None
+    except DeployerTargetChanged:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_deployer_target_changed",
+                "message": "部署节点未注册心跳或 runner_id 不匹配。",
+            },
+        ) from None
+    except DeployerValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return PluginDeployJobOut.model_validate(updated)
+
+
+@router.get(
+    "/runners/installations/{installation_id}/retirement-check",
+    include_in_schema=False,
+)
+async def check_runner_installation_retirement_eligibility(
+    installation_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> dict[str, Any]:
+    from app.services import learning_registry_usage
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    topology = InferenceTopologyData(db)
+    inst = await topology.get_plugin_installation(installation_id)
+    if inst is None:
+        raise HTTPException(
+            status_code=404, detail={"error_code": "plugin_installation_not_found"}
+        )
+    usage = await learning_registry_usage.registry_usage(db, inst.registry_id)
+    if usage.active_releases or usage.frozen_executions:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_installation_in_use",
+                "active_releases": usage.active_releases,
+                "frozen_executions": usage.frozen_executions,
+            },
+        )
+    return {
+        "eligible": True,
+        "installation_id": str(installation_id),
+        "registry_id": str(inst.registry_id),
+    }
 
 
 async def _build_installation_update_evaluations(
@@ -1604,15 +1790,93 @@ async def submit_plugin_deploy_job(
             deployment=data.expected_deployment,
         )
         payload["ephemeral_credential_id"] = ephemeral_ssh_cred_id
+    if data.action == "deploy_inference_container" or (
+        data.action == "deploy_inference_ssh"
+        and str(payload.get("runtime_mode") or "container") == "container"
+    ):
+        raw_image_ref = str(payload.get("image") or "").strip()
+        if raw_image_ref and "@sha256:" not in raw_image_ref:
+            target_hb = next(
+                (
+                    n
+                    for n in store.online_nodes()
+                    if n["deployment"] == data.expected_deployment
+                ),
+                None,
+            )
+            if target_hb is not None:
+                try:
+                    resolved_img = await resolve_oci_image_reference(
+                        raw_image_ref,
+                        allowed_image_hosts=list(target_hb["allowed_image_hosts"]),
+                        cached_images=list(target_hb.get("catalog_images") or []),
+                    )
+                    payload["image"] = str(resolved_img["resolved_image"])
+                except ImageResolveError as exc:
+                    if ephemeral_ssh_cred_id is not None:
+                        from app.services.ssh_ephemeral_credentials import (
+                            ssh_ephemeral_vault,
+                        )
+
+                        ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "error_code": "plugin_image_resolve_failed",
+                            "message": str(exc),
+                        },
+                    ) from None
+        verified_official = _is_verified_official_catalog_artifact(
+            payload.get("catalog_id"), payload.get("image")
+        )
+        payload["catalog_verified_official"] = verified_official
+        payload["source_tier"] = "official" if verified_official else "third_party"
+    elif data.action == "deploy_inference_uv" or (
+        data.action == "deploy_inference_ssh"
+        and str(payload.get("runtime_mode") or "container") == "uv_venv"
+    ):
+        verified_official_entry = _is_verified_official_catalog_entry(
+            payload.get("catalog_id")
+        )
+        payload["catalog_verified_official"] = verified_official_entry
+        payload["source_tier"] = (
+            "official" if verified_official_entry else "third_party"
+        )
+
     if data.action in {"deploy_inference_container", "deploy_inference_uv"}:
         from app.services.plugin_egress_settings import (
             get_effective_inference_security_profile,
         )
 
-        payload["auto_approve_official_assets"] = (
-            get_effective_inference_security_profile() == "lan"
-            and payload.get("source_tier") == "official"
+        is_trusted_official = (
+            bool(payload.get("catalog_verified_official"))
+            if data.action == "deploy_inference_container"
+            else payload.get("source_tier") == "official"
         )
+        payload["auto_approve_official_assets"] = (
+            get_effective_inference_security_profile() == "lan" and is_trusted_official
+        )
+
+    if data.action == "retire_inference_container" and hasattr(db, "execute"):
+        from app.services import learning_registry_usage
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        target_inst_id = uuid.UUID(str(payload["installation_id"]))
+        topology = InferenceTopologyData(db)
+        existing_inst = await topology.get_plugin_installation(target_inst_id)
+        if existing_inst is not None:
+            usage = await learning_registry_usage.registry_usage(
+                db, existing_inst.registry_id
+            )
+            if usage.active_releases or usage.frozen_executions:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error_code": "plugin_installation_in_use",
+                        "active_releases": usage.active_releases,
+                        "frozen_executions": usage.frozen_executions,
+                    },
+                )
     if data.action == "onboard_trainer_container":
         from app.services.plugin_egress_settings import (
             get_effective_inference_security_profile,

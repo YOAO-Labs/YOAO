@@ -24,6 +24,7 @@ from yoao_host import (  # noqa: E402
     check_host_environment,
     is_owned_process_alive,
     redact_log_text,
+    verify_plugin_deployer_preflight,
 )
 
 
@@ -33,9 +34,14 @@ class YoaoHostSupervisorTests(unittest.TestCase):
     ) -> None:
         default_plan = build_host_service_plan(compact=False)
         compact_plan = build_host_service_plan(compact=True)
+        no_deployer_plan = build_host_service_plan(include_plugin_deployer=False)
+        dedup_plan = build_host_service_plan(standalone_services=("plugin-deployer",))
         names = [item.name for item in default_plan]
         self.assertEqual(names.count("celery-beat"), 1)
-        self.assertEqual(len(default_plan), 10)
+        self.assertEqual(names.count("plugin-deployer"), 1)
+        self.assertEqual(len(default_plan), 11)
+        self.assertEqual(len(no_deployer_plan), 10)
+        self.assertEqual([item.name for item in dedup_plan].count("plugin-deployer"), 1)
         self.assertNotIn("training-executor", names)
 
         worker_default = next(i for i in default_plan if i.name == "celery-worker")
@@ -412,6 +418,201 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             mig_payload = _json.loads(mig_res.stdout)
             self.assertIs(mig_payload["alembic_only"], True)
             self.assertIs(mig_payload["grants_applied"], False)
+
+    def test_p2a_deployer_preflight_compose_systemd_and_worker_token_isolation(
+        self,
+    ) -> None:
+        import json as _json
+        import subprocess as _sub
+        import tempfile as _tempfile
+        import yaml as _yaml
+        from app.assembly.runtime_manifest import RUNTIME_WORKER_GROUPS
+
+        target_text = (ROOT / "infra" / "systemd" / "yoao-host.target").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("yoao-plugin-deployer.service", target_text)
+
+        deployer_unit = (
+            ROOT / "infra" / "systemd" / "yoao-plugin-deployer.service.in"
+        ).read_text(encoding="utf-8")
+        self.assertIn("User=@RUNNER_USER@", deployer_unit)
+        self.assertIn("Group=@RUNNER_GROUP@", deployer_unit)
+        self.assertIn("--preflight-only", deployer_unit)
+        self.assertNotIn("--api-url http://127.0.0.1:8000", deployer_unit)
+
+        class _ComposeLoader(_yaml.SafeLoader):
+            pass
+
+        _ComposeLoader.add_constructor("!reset", lambda _loader, _node: None)
+
+        for compose_rel in (
+            "docker-compose.lan-prod.yml",
+            "docker-compose.prod.yml",
+            "infra/compose/docker-compose.plugin-deployer.yml",
+        ):
+            raw_text = (ROOT / compose_rel).read_text(encoding="utf-8")
+            self.assertNotIn("/var/run/docker.sock", raw_text, compose_rel)
+            doc = _yaml.load(raw_text, Loader=_ComposeLoader)
+            services = doc.get("services") or {}
+            if compose_rel == "infra/compose/docker-compose.plugin-deployer.yml":
+                self.assertNotIn("plugin-deployer", services)
+                self.assertIn("x-yoao-host-plugin-deployer", doc)
+            for svc_name, svc_cfg in services.items():
+                if not svc_name.startswith("celery-"):
+                    continue
+                env_cfg = svc_cfg.get("environment") or {}
+                self.assertEqual(
+                    env_cfg.get("PLUGIN_DEPLOYER_RUNNER_TOKEN"),
+                    "",
+                    f"{compose_rel}:{svc_name} missing PLUGIN_DEPLOYER_RUNNER_TOKEN strip",
+                )
+                self.assertEqual(
+                    env_cfg.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"),
+                    "",
+                    f"{compose_rel}:{svc_name} missing PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE strip",
+                )
+
+        with _tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tok_file = root / "plugin_deployer_runner_token"
+            tok_file.write_text(
+                "scoped-runner-token-0123456789abcdef\n", encoding="utf-8"
+            )
+            os.chmod(tok_file, 0o600)
+            state_root = root / "deployer-state"
+            state_root.mkdir(mode=0o700)
+
+            base_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "SECRET_KEY": "host_test_secret_key_0123456789abcdef0123456789",
+                "DATABASE_URL": "postgresql+asyncpg://app:pw@127.0.0.1:5432/app",
+                "PLUGIN_DEPLOYER_RUNNER_TOKEN": "inline-runner-secret-0123456789",
+                "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE": str(tok_file),
+                "PLUGIN_DEPLOYER_STATE_ROOT": str(state_root),
+                "PLUGIN_DEPLOYER_DOCKER_NETWORK": "yoao-plugins",
+                "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18190-18191",
+            }
+            for svc in ("api", "plugin-deployer"):
+                scoped = build_service_env(svc, base_env)
+                self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN", scoped)
+                self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", scoped)
+
+            non_deployer_services = [
+                "celery-beat",
+                "migrate",
+                "storage-gateway",
+                "media-probe",
+                "media",
+                "mask-store",
+                *(g.service_name for g in RUNTIME_WORKER_GROUPS),
+            ]
+            for svc in non_deployer_services:
+                scoped = build_service_env(svc, base_env)
+                self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN", scoped, svc)
+                self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", scoped, svc)
+
+            env_file = root / ".env"
+            env_file.write_text(
+                "SECRET_KEY=host_test_secret_key_0123456789abcdef0123456789\n"
+                "DATABASE_URL=postgresql+asyncpg://app:pw@127.0.0.1:5432/app\n"
+                f"PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE={tok_file}\n",
+                encoding="utf-8",
+            )
+            api_python = ROOT / "apps" / "api" / ".venv" / "bin" / "python"
+            probe_code = (
+                "import json, sys; from app.config import Settings; "
+                "s = Settings(_env_file=sys.argv[1]); "
+                "print(json.dumps({'token': s.plugin_deployer_runner_token}))"
+            )
+            worker_env = build_service_env(
+                "celery-worker-gpu",
+                {
+                    "PATH": os.environ.get("PATH", ""),
+                    "SECRET_KEY": "host_test_secret_key_0123456789abcdef0123456789",
+                    "DATABASE_URL": "postgresql+asyncpg://app:pw@127.0.0.1:5432/app",
+                    "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE": str(tok_file),
+                },
+            )
+            w_probe = _sub.run(
+                [str(api_python), "-c", probe_code, str(env_file)],
+                cwd=str(ROOT / "apps" / "api"),
+                env=worker_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertFalse(
+                _json.loads(w_probe.stdout.strip().splitlines()[-1])["token"]
+            )
+
+            valid_env = {
+                "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE": str(tok_file),
+                "PLUGIN_DEPLOYER_STATE_ROOT": str(state_root),
+                "PLUGIN_DEPLOYER_DOCKER_NETWORK": "yoao-plugins",
+                "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18190-18191",
+            }
+            root_fail = verify_plugin_deployer_preflight(
+                env_map=valid_env,
+                require_non_root=True,
+                require_docker=False,
+                euid=0,
+                port_checker=lambda _h, _p: True,
+            )
+            self.assertFalse(root_fail["ok"])
+            self.assertIn("runner_non_root", root_fail["failed_components"])
+
+            host_net_fail = verify_plugin_deployer_preflight(
+                env_map={**valid_env, "PLUGIN_DEPLOYER_DOCKER_NETWORK": "host"},
+                require_non_root=True,
+                require_docker=False,
+                euid=1000,
+                port_checker=lambda _h, _p: True,
+            )
+            self.assertFalse(host_net_fail["ok"])
+            self.assertIn("docker_network_name", host_net_fail["failed_components"])
+
+            busy_ports_fail = verify_plugin_deployer_preflight(
+                env_map=valid_env,
+                require_non_root=True,
+                require_docker=False,
+                euid=1000,
+                port_checker=lambda _h, _p: False,
+            )
+            self.assertFalse(busy_ports_fail["ok"])
+            self.assertIn("allowed_ports", busy_ports_fail["failed_components"])
+
+            docker_calls: list[list[str]] = []
+            network_created = {"done": False}
+
+            def fake_run(cmd: list[str], timeout: float):
+                docker_calls.append(list(cmd))
+                if "info" in cmd:
+                    return _sub.CompletedProcess(cmd, 0, stdout="27.5.1\n", stderr="")
+                if "network" in cmd and "inspect" in cmd:
+                    if not network_created["done"]:
+                        return _sub.CompletedProcess(
+                            cmd, 1, stdout="", stderr="not found"
+                        )
+                    return _sub.CompletedProcess(cmd, 0, stdout="bridge\n", stderr="")
+                if "network" in cmd and "create" in cmd:
+                    network_created["done"] = True
+                    return _sub.CompletedProcess(cmd, 0, stdout="net-123\n", stderr="")
+                raise AssertionError(f"Unexpected docker command: {cmd}")
+
+            docker_ok = verify_plugin_deployer_preflight(
+                env_map=valid_env,
+                require_non_root=True,
+                require_docker=True,
+                ensure_network=True,
+                euid=1000,
+                which_fn=lambda name: "/usr/bin/docker" if name == "docker" else None,
+                run_cmd=fake_run,
+                port_checker=lambda _h, _p: True,
+            )
+            self.assertTrue(docker_ok["ok"], docker_ok)
+            self.assertTrue(network_created["done"])
+            self.assertEqual(docker_ok["docker_invocations"], 4)
 
 
 if __name__ == "__main__":
