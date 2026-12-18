@@ -150,3 +150,13 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
 - Verification:
   - `cd apps/api && uv run pytest --noconftest tests/test_trainer_auto_qualification.py -v`: 3 passed.
   - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/contracts/training_contract/ -q`: 143 passed.
+
+## G16 — Exclusive GPU handoff between inference and training with safe restoration
+
+- Implementation:
+  - Added [training_handoff.py](../../../../apps/inference/src/yoao_inference/gpu/training_handoff.py) implementing `TrainingGPUHandoffArbiter` and `NodeTrainingSlotGuard` for single-control-plane exclusive GPU handoff across managed inference containers and G12-qualified non-container inference instances.
+  - Enforces single resource lock and monotonic `handoff_generation`: fences new inference requests, waits for pools/trackers/native ops with explicit blocker reporting, issues Ed25519 generational `/drain` and `/unload` and validates CUDA completion + reclaimed VRAM before issuing a fresh `TrainingExclusivePermit` per train/trial-train/resume.
+  - Node slot guard serializes revocation and `spawn_intent` persistence under one lock to prevent late launches; exit proof verifies process + descendant exit and VRAM reclamation under the exact same fence before restoring healthy inference backends on demand with their original weights.
+  - Refuses sharing on `off`/`observe`, D1 collision, unknown external VRAM, or ambiguous partitions; keeps physical isolation on agent disconnect, Redis loss, arbiter restart, unload timeout, or manual lease force-release until local log/runtime/device reconciliation succeeds, with zero cross-card interference.
+- Verification:
+  - `apps/api/.venv/bin/python -m pytest apps/inference/tests/test_gpu_training_handoff.py apps/inference/tests/test_gpu_cross_carrier_sharing.py apps/inference/tests/test_gpu_non_container_qualification.py apps/inference/tests/test_gpu_cold_start_contention.py -v`: 14 passed.
