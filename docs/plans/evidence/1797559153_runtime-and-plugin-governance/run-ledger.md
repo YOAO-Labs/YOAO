@@ -111,3 +111,13 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - Retired `infra/compose/docker-compose.training.yml` and removed `TRAINING_IMAGE*` required bridge declarations from `learning.py`, `runtime_manifest.py`, and `.env.example`.
 - Verification:
   - `uv run pytest ../../scripts/tests/test_yoao_node_agent.py tests/test_assembly_compose_overlays.py tests/test_runtime_topology_manifest.py -v`: 6 passed (verified multi-GPU live `nvidia-smi` discovery on 2x RTX 3090, hardened container launch args without docker.sock, remote daemon & `chmod 666` rejection, local artifact digest & OS isolation enforcement, recovery evidence preservation, and legacy state migration).
+
+## G10 — Managed `local_process` CPU inference carrier and launch receipt
+
+- Implementation:
+  - Extended [plugin.py](../../../../packages/python-sdk/src/yoao_inference_contract/plugin.py) with `local_process` execution mode, `LocalProcessPackageSpec` (rejecting shell executables and untrusted/unpinned artifacts), and `LocalProcessLaunchReceipt` (binding node, runner, artifact/lockfile SHA-256, host boot ID, PID, start ticks, PGID, plugin `boot_id`, endpoint, and resource).
+  - Added [local_process_inference.py](../../../../packages/python-sdk/src/yoao/local_process_inference.py) implementing `LocalProcessInferenceRunner` without Docker dependency, refusing silent container-to-local fallback, enforcing super-admin-only installation, CPU-only initial gating, verified environment reuse without rebuild, per-installation `flock` idempotency, PID-reuse & owning-runner stop guards, redacted logs, and `requires_inspection` + rate-limited crash recovery.
+  - Added forward Alembic migration [0564_inference_local_process_carrier.py](../../../../apps/api/alembic/versions/0564_inference_local_process_carrier.py) (`bo0564`) extending `yoao_inference_topology_v1.prepare_plugin_installation` to accept `local_process`.
+- Verification:
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_local_process_inference.py packages/python-sdk/tests/contracts/inference_contract/ -v`: 85 passed (including live CPU subprocess launch, idempotent duplicate claim yielding 1 process group, verified env reuse without rebuild, PID-reuse & cross-runner stop rejection, redacted logs, and crash recovery guards).
+  - `cd apps/api && uv run alembic heads`: single head `bo0564 (head)`.
