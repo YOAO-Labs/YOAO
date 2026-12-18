@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 832,
+  "operation_count": 833,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -46430,6 +46430,66 @@
       }
     },
     {
+      "name": "POST /api/v1/projects/{project_id}/ml-backends/direct-connect",
+      "method": "POST",
+      "path": "/api/v1/projects/{project_id}/ml-backends/direct-connect",
+      "operation_id": "project_direct_connect_api_v1_projects__project_id__ml_backends_direct_connect_post",
+      "summary": "Project Direct Connect",
+      "description": null,
+      "tags": [
+        "ml-backends"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "project_ml.direct_connect"
+      ],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectDirectConnectResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectDirectConnectRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/capabilities/refresh",
       "method": "POST",
       "path": "/api/v1/projects/{project_id}/ml-backends/{backend_id}/capabilities/refresh",
@@ -71459,6 +71519,81 @@
       "cli_aliases": [
         "project-ml.create-backend"
       ]
+    },
+    {
+      "name": "project_ml.direct_connect",
+      "module": "yoao.project_ml",
+      "class": "ProjectML",
+      "method": "direct_connect",
+      "parameters": [
+        {
+          "name": "project_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "name",
+          "kind": "keyword_only",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "url",
+          "kind": "keyword_only",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "auth_token",
+          "kind": "keyword_only",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "display_name",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "description",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "data_purposes",
+          "kind": "keyword_only",
+          "annotation": "list[str] | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "observation_token",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "dict",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/projects/{project_id}/ml-backends/direct-connect"
+      ],
+      "api_operations": [
+        "POST /api/v1/projects/{project_id}/ml-backends/direct-connect"
+      ],
+      "calls": [],
+      "external_http": false
     },
     {
       "name": "project_ml.disable_backend",

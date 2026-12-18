@@ -47089,6 +47089,133 @@
         "title": "ProjectDatasetSummary",
         "type": "object"
       },
+      "ProjectDirectConnectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_token": {
+            "minLength": 32,
+            "title": "Auth Token",
+            "type": "string"
+          },
+          "data_purposes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Purposes",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "observation_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Token"
+          },
+          "url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "auth_token"
+        ],
+        "title": "ProjectDirectConnectRequest",
+        "type": "object"
+      },
+      "ProjectDirectConnectResponse": {
+        "properties": {
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "pool_id": {
+            "format": "uuid",
+            "title": "Pool Id",
+            "type": "string"
+          },
+          "primary_pool_assigned": {
+            "title": "Primary Pool Assigned",
+            "type": "boolean"
+          },
+          "registry_id": {
+            "format": "uuid",
+            "title": "Registry Id",
+            "type": "string"
+          },
+          "scope_project_id": {
+            "format": "uuid",
+            "title": "Scope Project Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "registry_id",
+          "pool_id",
+          "scope_project_id",
+          "primary_pool_assigned",
+          "status",
+          "device"
+        ],
+        "title": "ProjectDirectConnectResponse",
+        "type": "object"
+      },
       "ProjectDistributeBatches": {
         "description": "项目级 batch 分派：在所选 annotator / reviewer 间圆周分派 batch。\n每个 batch 落到 1 个 annotator + 1 个 reviewer。",
         "properties": {
@@ -108392,6 +108519,64 @@
           }
         ],
         "summary": "List Available Ml Backends",
+        "tags": [
+          "ml-backends"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/ml-backends/direct-connect": {
+      "post": {
+        "operationId": "project_direct_connect_api_v1_projects__project_id__ml_backends_direct_connect_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectDirectConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDirectConnectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Project Direct Connect",
         "tags": [
           "ml-backends"
         ]

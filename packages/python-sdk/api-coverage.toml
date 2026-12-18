@@ -191,6 +191,7 @@ watched_tags = ["*"]
 "POST /api/v1/projects/{project_id}/members" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/members/{member_id}/role/preview" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/ml-backends" = { status = "covered" }
+"POST /api/v1/projects/{project_id}/ml-backends/direct-connect" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/capabilities/refresh" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/health" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/interactive-annotating" = { status = "covered" }

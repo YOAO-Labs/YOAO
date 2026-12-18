@@ -58,3 +58,14 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
 - Verification:
   - `uv run pytest tests/test_plugin_removal_orchestrator.py -v`: 5 passed (including blockers, disable rejection, drain timeout -> resume with 0 duplicate retirements, managed launch-identity mismatch guard, and idempotent replay).
   - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_openapi_contract.py -q`: 15 passed.
+
+## G06 — Project-scoped self-service direct inference and isolation
+
+- Implementation:
+  - Added forward migration [0563_project_scoped_direct_inference.py](../../../../apps/api/alembic/versions/0563_project_scoped_direct_inference.py) (`bo0563`) adding `scope_project_id` (`ON DELETE RESTRICT`, immutability trigger, dedicated singleton-pool trigger), `project_direct_inference_grants` (HTTPS-only exact target + data purposes + quota), and `yoao_inference_topology_v1.set_plugin_scope_project`.
+  - Added policy & isolation service [project_direct_inference.py](../../../../apps/api/app/services/project_direct_inference.py) enforcing `lan` + `ALLOW_PROJECT_ADMIN_DIRECT_INFERENCE`, pre-authorized exact HTTPS targets, quota/purpose/privilege ceilings, non-leaking cross-project denial, role-based endpoint redaction, CAS primary-pool assignment (`WHERE ml_backend_pool_id IS NULL`), and `(project_id, backend_id)` cache scoping.
+  - Added `POST /api/v1/projects/{project_id}/ml-backends/direct-connect`, Python SDK `project_ml.direct_connect`, `api-coverage.toml`, OpenAPI snapshot, SDK catalog, and Web codegen.
+- Verification:
+  - `uv run alembic heads` confirmed single head `bo0563`.
+  - `uv run pytest tests/test_project_direct_inference.py -v`: 3 passed.
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_openapi_contract.py -q`: 15 passed.
