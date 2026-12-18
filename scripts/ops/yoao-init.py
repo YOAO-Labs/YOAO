@@ -111,101 +111,143 @@ def _run_inference_credential_migration(
     batch_size: int,
     rotate: bool,
 ) -> dict[str, object]:
+    import asyncio
     from uuid import UUID
-    from sqlalchemy import create_engine, text
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
     from yoao_inference.plugin_credential_migration import (
         PluginCredentialRow,
+        count_unmigrated_plugin_rows,
         migrate_plugin_credentials_batch,
     )
 
     key = Path(key_file).read_text(encoding="utf-8").strip()
-    sync_dsn = dsn.replace("postgresql+asyncpg://", "postgresql://")
-    engine = create_engine(sync_dsn)
-    try:
-        with engine.begin() as conn:
-            cursor_clause = "AND id > CAST(:after_id AS uuid)" if after_id else ""
-            params: dict[str, object] = {"limit": max(1, min(batch_size, 1000))}
-            if after_id:
-                params["after_id"] = str(UUID(after_id))
-            raw_rows = conn.execute(
-                text(
-                    "SELECT id, auth_method, auth_token, extra_params, auth_revision "
-                    f"FROM public.ml_backend_registry WHERE extra_params ? 'plugin' {cursor_clause} "
-                    "ORDER BY id LIMIT :limit"
-                ),
-                params,
-            ).all()
-            rows = [
-                PluginCredentialRow(
-                    registry_id=r[0],
-                    auth_method=r[1],
-                    auth_token=r[2],
-                    extra_params=r[3],
-                    auth_revision=int(r[4] or 0),
-                )
-                for r in raw_rows
-            ]
+    primary_key = key.split(",", 1)[0].strip()
+    async_dsn = (
+        dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
+        if dsn.startswith("postgresql://")
+        else dsn
+    )
 
-            def _update_cas(
-                reg_id: UUID,
-                expected_rev: int,
-                old_token: str,
-                new_ct: str,
-                digest: str,
-            ) -> bool:
-                res = conn.execute(
-                    text(
-                        "UPDATE public.ml_backend_registry "
-                        "SET auth_token = :new_ct, "
-                        "    auth_revision = auth_revision + 1, "
-                        "    extra_params = jsonb_set("
-                        "        jsonb_set(extra_params, '{plugin_auth_token_sha256}', to_jsonb(CAST(:digest AS text)), true), "
-                        "        '{plugin}', (extra_params->'plugin') - 'auth_token_sha256', true"
-                        "    ), "
-                        "    updated_at = clock_timestamp() "
-                        "WHERE id = :id AND auth_revision = :rev AND auth_token = :old_tok"
-                    ),
-                    {
-                        "id": reg_id,
-                        "rev": expected_rev,
-                        "old_tok": old_token,
-                        "new_ct": new_ct,
-                        "digest": digest,
-                    },
-                )
-                return res.rowcount == 1
+    async def _run() -> dict[str, object]:
+        engine = create_async_engine(async_dsn)
+        try:
+            async with engine.begin() as async_conn:
 
-            def _readback(reg_id: UUID) -> str | None:
-                return conn.execute(
-                    text(
-                        "SELECT auth_token FROM public.ml_backend_registry WHERE id = :id"
-                    ),
-                    {"id": reg_id},
-                ).scalar_one_or_none()
+                def _execute_in_tx(conn) -> dict[str, object]:
+                    cursor_clause = (
+                        "AND id > CAST(:after_id AS uuid)" if after_id else ""
+                    )
+                    params: dict[str, object] = {"limit": max(1, min(batch_size, 1000))}
+                    if after_id:
+                        params["after_id"] = str(UUID(after_id))
+                    raw_rows = conn.execute(
+                        text(
+                            "SELECT id, auth_method, auth_token, extra_params, auth_revision "
+                            f"FROM public.ml_backend_registry WHERE extra_params ? 'plugin' {cursor_clause} "
+                            "ORDER BY id LIMIT :limit"
+                        ),
+                        params,
+                    ).all()
+                    rows = [
+                        PluginCredentialRow(
+                            registry_id=r[0],
+                            auth_method=r[1],
+                            auth_token=r[2],
+                            extra_params=r[3],
+                            auth_revision=int(r[4] or 0),
+                        )
+                        for r in raw_rows
+                    ]
 
-            outcome = migrate_plugin_credentials_batch(
-                rows,
-                key=key,
-                update_cas=_update_cas,
-                readback_token=_readback,
-                rotate=rotate,
-            )
-            return {
-                "ok": outcome.safe_to_retire_old_key,
-                "migrated": outcome.migrated,
-                "verified_readback": outcome.verified_readback,
-                "skipped_already_encrypted": outcome.skipped_already_encrypted,
-                "skipped_retired": outcome.skipped_retired,
-                "cas_conflicts": outcome.cas_conflicts,
-                "failed": outcome.failed,
-                "last_registry_id": (
-                    str(outcome.last_registry_id) if outcome.last_registry_id else None
-                ),
-                "safe_to_retire_old_key": outcome.safe_to_retire_old_key,
-                "errors": list(outcome.errors),
-            }
-    finally:
-        engine.dispose()
+                    def _update_cas(
+                        reg_id: UUID,
+                        expected_rev: int,
+                        old_token: str,
+                        new_ct: str,
+                        digest: str,
+                    ) -> bool:
+                        res = conn.execute(
+                            text(
+                                "UPDATE public.ml_backend_registry "
+                                "SET auth_token = :new_ct, "
+                                "    extra_params = jsonb_set("
+                                "        jsonb_set(extra_params, '{plugin_auth_token_sha256}', to_jsonb(CAST(:digest AS text)), true), "
+                                "        '{plugin}', (extra_params->'plugin') - 'auth_token_sha256', true"
+                                "    ), "
+                                "    updated_at = clock_timestamp() "
+                                "WHERE id = :id AND auth_revision = :rev AND auth_token = :old_tok"
+                            ),
+                            {
+                                "id": reg_id,
+                                "rev": expected_rev,
+                                "old_tok": old_token,
+                                "new_ct": new_ct,
+                                "digest": digest,
+                            },
+                        )
+                        return res.rowcount == 1
+
+                    def _readback(reg_id: UUID) -> str | None:
+                        return conn.execute(
+                            text(
+                                "SELECT auth_token FROM public.ml_backend_registry WHERE id = :id"
+                            ),
+                            {"id": reg_id},
+                        ).scalar_one_or_none()
+
+                    outcome = migrate_plugin_credentials_batch(
+                        rows,
+                        key=key,
+                        update_cas=_update_cas,
+                        readback_token=_readback,
+                        rotate=rotate,
+                    )
+                    all_plugin_rows = [
+                        PluginCredentialRow(
+                            registry_id=r[0],
+                            auth_method=r[1],
+                            auth_token=r[2],
+                            extra_params=r[3],
+                            auth_revision=int(r[4] or 0),
+                        )
+                        for r in conn.execute(
+                            text(
+                                "SELECT id, auth_method, auth_token, extra_params, auth_revision "
+                                "FROM public.ml_backend_registry WHERE extra_params ? 'plugin' "
+                                "ORDER BY id"
+                            )
+                        ).all()
+                    ]
+                    remaining_unmigrated = count_unmigrated_plugin_rows(
+                        all_plugin_rows, primary_key=primary_key
+                    )
+                    safe_to_retire = (
+                        outcome.safe_to_retire_old_key and remaining_unmigrated == 0
+                    )
+                    return {
+                        "ok": outcome.failed == 0 and outcome.cas_conflicts == 0,
+                        "migrated": outcome.migrated,
+                        "verified_readback": outcome.verified_readback,
+                        "skipped_already_encrypted": outcome.skipped_already_encrypted,
+                        "skipped_retired": outcome.skipped_retired,
+                        "cas_conflicts": outcome.cas_conflicts,
+                        "failed": outcome.failed,
+                        "remaining_unmigrated": remaining_unmigrated,
+                        "last_registry_id": (
+                            str(outcome.last_registry_id)
+                            if outcome.last_registry_id
+                            else None
+                        ),
+                        "safe_to_retire_old_key": safe_to_retire,
+                        "errors": list(outcome.errors),
+                    }
+
+                return await async_conn.run_sync(_execute_in_tx)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(_run())
 
 
 def main(argv: list[str] | None = None) -> int:

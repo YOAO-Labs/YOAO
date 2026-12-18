@@ -1,6 +1,3 @@
-ALTER TABLE public.ml_backend_registry
-    ALTER COLUMN auth_token TYPE text;
--- aap-statement-break
 UPDATE public.ml_backend_registry
    SET extra_params = jsonb_set(
            jsonb_set(

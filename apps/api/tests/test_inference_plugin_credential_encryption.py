@@ -248,6 +248,59 @@ def test_resumable_batch_migration_skips_non_plugin_retired_and_handles_conflict
     )
 
 
+def test_count_unmigrated_plugin_rows_blocks_key_retirement_until_all_rows_migrated() -> (
+    None
+):
+    from yoao_inference.plugin_credential_migration import (
+        CredentialMigrationOutcome,
+        count_unmigrated_plugin_rows,
+    )
+
+    old_key = Fernet.generate_key().decode("ascii")
+    new_key = Fernet.generate_key().decode("ascii")
+    rows = [
+        PluginCredentialRow(
+            uuid4(),
+            "token",
+            encrypt_plugin_token("tok-new-123456789012345678901234567890", new_key),
+            {"plugin": {"status": "active"}},
+        ),
+        PluginCredentialRow(
+            uuid4(),
+            "token",
+            encrypt_plugin_token("tok-old-123456789012345678901234567890", old_key),
+            {"plugin": {"status": "active"}},
+        ),
+        PluginCredentialRow(
+            uuid4(),
+            "token",
+            "legacy-plaintext-token-12345678901234567890",
+            {"plugin": {"status": "active"}},
+        ),
+        PluginCredentialRow(
+            uuid4(),
+            "token",
+            f"{RETIRED_PREFIX}{plugin_token_sha256('retired-token')}",
+            {"plugin": {"status": "retired"}},
+        ),
+    ]
+    assert count_unmigrated_plugin_rows(rows, primary_key=new_key) == 2
+    partial_outcome = CredentialMigrationOutcome(
+        migrated=1,
+        verified_readback=1,
+        skipped_already_encrypted=0,
+        skipped_retired=0,
+        skipped_non_plugin=0,
+        skipped_no_token=0,
+        cas_conflicts=0,
+        failed=0,
+        last_registry_id=rows[0].registry_id,
+        errors=(),
+        remaining_unmigrated=2,
+    )
+    assert partial_outcome.safe_to_retire_old_key is False
+
+
 def test_public_installation_contract_forbids_internal_digest_and_widened_column_holds_max_token() -> (
     None
 ):

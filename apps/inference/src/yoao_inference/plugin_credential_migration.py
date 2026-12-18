@@ -37,6 +37,7 @@ class CredentialMigrationOutcome:
     failed: int
     last_registry_id: UUID | None
     errors: tuple[str, ...]
+    remaining_unmigrated: int = 0
 
     @property
     def safe_to_retire_old_key(self) -> bool:
@@ -44,7 +45,38 @@ class CredentialMigrationOutcome:
             self.failed == 0
             and self.cas_conflicts == 0
             and self.verified_readback == self.migrated
+            and self.remaining_unmigrated == 0
         )
+
+
+def count_unmigrated_plugin_rows(
+    rows: Sequence[PluginCredentialRow],
+    *,
+    primary_key: str,
+) -> int:
+    remaining = 0
+    for row in rows:
+        if not is_plugin_registry_row(row):
+            continue
+        if row.auth_method != "token" or not row.auth_token:
+            continue
+        if is_retired_plugin_token(row.auth_token):
+            continue
+        if not is_encrypted_plugin_token(row.auth_token):
+            remaining += 1
+            continue
+        try:
+            plaintext = decrypt_plugin_token(row.auth_token, primary_key)
+        except (
+            InferencePluginKeyNotConfigured,
+            InferencePluginCredentialError,
+            ValueError,
+        ):
+            remaining += 1
+            continue
+        if not plaintext:
+            remaining += 1
+    return remaining
 
 
 def is_plugin_registry_row(row: PluginCredentialRow) -> bool:
