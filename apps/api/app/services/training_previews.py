@@ -12,6 +12,7 @@ import tempfile
 from collections import Counter
 from datetime import timedelta
 from pathlib import PurePosixPath
+from typing import Any
 
 from fastapi import HTTPException
 from PIL import Image
@@ -54,6 +55,22 @@ def resource_id():
     return settings.training_node_id + "/augmentation-preview/cpu-0"
 
 
+def configured_preview_resource_ids(
+    *, include_draining: bool = False
+) -> tuple[str, ...]:
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    result: list[str] = [resource_id()]
+    seen: set[str] = set(result)
+    for res_id in TrainingNodeRegistry().active_preview_resource_ids(
+        include_draining=include_draining
+    ):
+        if res_id not in seen:
+            seen.add(res_id)
+            result.append(res_id)
+    return tuple(result)
+
+
 def _effective_values(config):
     return dict(
         (config.get("configuration") or {}).get("effective_values")
@@ -77,10 +94,19 @@ def _preview_runtime_config(config):
 
 
 def qualified_runtime(runtime):
+    from app.services.training_node_registry import TrainingNodeRegistry
+
     protocols = runtime.get("trainer_protocols", [])
     modes = runtime.get("execution_modes", [])
+    executor_ready = bool(
+        settings.training_enabled
+        and (
+            adapters.training_executor_configured(include_draining=True)
+            or TrainingNodeRegistry().has_active_preview_slots(include_draining=True)
+        )
+    )
     return bool(
-        adapters.training_executor_configured()
+        executor_ready
         and runtime.get("executor_protocol") == 3
         and runtime.get("preview_protocol") == 1
         and runtime.get("preview_policy_digest") == POLICY_DIGEST
@@ -91,22 +117,56 @@ def qualified_runtime(runtime):
     )
 
 
+async def _select_preview_lease(db, *, runtime_config: dict | None = None):
+    candidates: list[tuple[str, Any]] = []
+    for res_id in configured_preview_resource_ids(include_draining=False):
+        lease = await data.get_lease(db, res_id)
+        candidates.append((res_id, lease))
+    for res_id, lease in candidates:
+        caps = _capabilities(lease, target_resource_id=res_id)
+        if not caps["online"] or caps["busy"]:
+            continue
+        if runtime_config is not None and not training.runtime_compatible(
+            runtime_config, lease.runtime
+        ):
+            continue
+        return res_id, lease
+    for res_id, lease in candidates:
+        caps = _capabilities(lease, target_resource_id=res_id)
+        if not caps["online"]:
+            continue
+        if runtime_config is not None and not training.runtime_compatible(
+            runtime_config, lease.runtime
+        ):
+            continue
+        return res_id, lease
+    if candidates:
+        return candidates[0]
+    return resource_id(), await data.get_lease(db, resource_id())
+
+
 async def capabilities(db):
-    return _capabilities(await data.get_lease(db, resource_id()))
+    res_id, lease = await _select_preview_lease(db)
+    return _capabilities(lease, target_resource_id=res_id)
 
 
-def _capabilities(lease):
+def _capabilities(lease, *, target_resource_id: str | None = None):
     qualified = bool(lease and qualified_runtime(lease.runtime))
     online = bool(
         qualified
         and lease.last_seen_at
         and lease.last_seen_at > now() - timedelta(seconds=30)
     )
+    resolved_res = (
+        target_resource_id
+        or (getattr(lease, "resource_id", None) if lease is not None else None)
+        or resource_id()
+    )
     return dict(
         qualified=qualified,
         online=online,
         busy=bool(lease and lease.preview_id),
-        resource_id=resource_id(),
+        resource_id=resolved_res,
         policy=POLICY,
         policy_digest=POLICY_DIGEST,
         reason=None if online else "受控执行器尚未上报已验证的原生 CPU 预览能力",
@@ -247,10 +307,13 @@ async def create(db, project, user, body, api_key_id):
         sources, summary = select_sources(version, body.seed)
     except (ValueError, TrainingDatasetError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    lease = await data.get_lease(db, resource_id())
-    caps = _capabilities(lease)
+    preview_cfg = _preview_runtime_config(config)
+    selected_resource_id, lease = await _select_preview_lease(
+        db, runtime_config=preview_cfg
+    )
+    caps = _capabilities(lease, target_resource_id=selected_resource_id)
     if not caps["online"] or not training.runtime_compatible(
-        _preview_runtime_config(config), lease.runtime
+        preview_cfg, lease.runtime
     ):
         raise HTTPException(
             status_code=409, detail=caps["reason"] or "预览镜像与当前训练配置不一致"
@@ -283,7 +346,7 @@ async def create(db, project, user, body, api_key_id):
         input_digest=input_digest(spec),
         spec=spec,
         authorization={"api_key_id": str(api_key_id) if api_key_id else None},
-        resource_id=resource_id(),
+        resource_id=selected_resource_id,
         expires_at=now() + timedelta(seconds=LIMITS["ttl_seconds"]),
     )
     try:
@@ -310,8 +373,8 @@ async def create(db, project, user, body, api_key_id):
     return preview
 
 
-async def lock_resource(db):
-    return await data.get_lease(db, resource_id(), lock=True)
+async def lock_resource(db, target_resource_id: str | None = None):
+    return await data.get_lease(db, target_resource_id or resource_id(), lock=True)
 
 
 def token_for(
@@ -348,8 +411,13 @@ def token_for(
             fence_token=resolved_fence,
             keyring_raw=lease_key,
         )
+    fallback_secret = (
+        settings.training_executor_token.encode()
+        if settings.training_executor_token
+        else f"yoao-preview-lease:{settings.secret_key}".encode()
+    )
     return hmac.new(
-        settings.training_executor_token.encode(),
+        fallback_secret,
         f"preview:{preview.id}:{claim_id}".encode(),
         hashlib.sha256,
     ).hexdigest()
@@ -400,6 +468,14 @@ def candidate_preview_tokens(
         ).hexdigest()
         if legacy not in candidates:
             candidates.append(legacy)
+    elif not lease_key:
+        fallback = hmac.new(
+            f"yoao-preview-lease:{settings.secret_key}".encode(),
+            f"preview:{preview.id}:{claim_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if fallback not in candidates:
+            candidates.append(fallback)
     return candidates
 
 
@@ -503,9 +579,14 @@ async def assignment(db, preview, *, stop=False, token: str | None = None):
 
 
 async def claim(db, body, *, training_authority: TrainingAuthorityPort):
-    if body.resource_id != resource_id():
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    allowed_preview_resources = set(
+        configured_preview_resource_ids(include_draining=True)
+    )
+    if body.resource_id not in allowed_preview_resources:
         raise HTTPException(status_code=409, detail="CPU 预览资源不属于当前节点")
-    lease = await lock_resource(db)
+    lease = await lock_resource(db, body.resource_id)
     if lease.preview_id:
         preview = await data.executor_preview(db, lease.preview_id)
         if (preview.executor_id, preview.boot_id, preview.claim_id) == (
@@ -565,6 +646,8 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             status_code=409, detail="执行器未通过当前 CPU 预览协议与镜像验证"
         )
     await data.observe_executor(db, body, now())
+    if TrainingNodeRegistry().is_resource_draining(body.resource_id):
+        return None
     candidates = await data.queue(db, body.resource_id)
     for preview in candidates:
         if preview.expires_at <= now():
@@ -628,10 +711,10 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
 
 
 async def fenced(db, preview_id, body, *, allow_terminal=False):
-    lease = await lock_resource(db)
     preliminary = await data.executor_preview(db, preview_id)
     if preliminary is None:
         raise HTTPException(status_code=404, detail="原生预览不存在")
+    lease = await lock_resource(db, preliminary.resource_id or resource_id())
     from app.services.project_write_guard import lock_actor_project_authority
 
     if preliminary.creator_id:
@@ -644,7 +727,14 @@ async def fenced(db, preview_id, body, *, allow_terminal=False):
         or not await data.preview_matches(db, preview.id, body)
         or (
             not allow_terminal
-            and (lease.preview_id != preview.id or preview.status in TERMINAL)
+            and (
+                lease.preview_id != preview.id
+                or preview.status in TERMINAL
+                or (
+                    preview.lease_fence_epoch is not None
+                    and int(lease.fence_epoch or 0) != int(preview.lease_fence_epoch)
+                )
+            )
         )
     ):
         raise HTTPException(
@@ -1005,6 +1095,17 @@ async def recover(db, preview_id, body):
     """Release a crashed boot's CPU preview lease after confirmed process exit."""
     lease, preview = await fenced(db, preview_id, body, allow_terminal=True)
     if preview.status in TERMINAL:
+        if preview.finish_digest is not None or (
+            preview.lease_fence_epoch is not None
+            and int(lease.fence_epoch or 0) != int(preview.lease_fence_epoch)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "stale_preview",
+                    "message": "CPU 预览租约已变化，拒绝迟到恢复回报",
+                },
+            )
         return preview
     if lease.preview_id != preview.id:
         raise HTTPException(
@@ -1172,32 +1273,33 @@ async def output(preview, *, include_report=True, db):
 
 
 async def cleanup(db):
-    lease = await lock_resource(db)
     stopping = 0
-    if lease.preview_id:
-        active = await data.executor_preview(db, lease.preview_id, lock=True)
-        cutoff = now() - timedelta(seconds=30)
-        if (
-            active
-            and active.status == "running"
-            and active.heartbeat_at
-            and active.heartbeat_at < cutoff
-        ):
-            active.status, active.error_message = (
-                "lost",
-                "执行器心跳失联；CPU 租约保留，等待确认进程退出",
-            )
-            await data.declare_lost(db, active.id, cutoff, active.error_message)
-        if active and active.expires_at <= now() and active.status == "running":
-            active.status, active.error_message = (
-                "cancelling",
-                "原生预览已过期，等待确认进程退出",
-            )
-            await data.cancel(db, active.id, active.error_message)
-            await jobs.request_cancel(db, active.async_job_id)
-            stopping += 1
-        elif active and active.expires_at <= now() and active.status == "lost":
-            await jobs.request_cancel(db, active.async_job_id)
+    for preview_res_id in configured_preview_resource_ids(include_draining=True):
+        lease = await lock_resource(db, preview_res_id)
+        if lease.preview_id:
+            active = await data.executor_preview(db, lease.preview_id, lock=True)
+            cutoff = now() - timedelta(seconds=30)
+            if (
+                active
+                and active.status == "running"
+                and active.heartbeat_at
+                and active.heartbeat_at < cutoff
+            ):
+                active.status, active.error_message = (
+                    "lost",
+                    "执行器心跳失联；CPU 租约保留，等待确认进程退出",
+                )
+                await data.declare_lost(db, active.id, cutoff, active.error_message)
+            if active and active.expires_at <= now() and active.status == "running":
+                active.status, active.error_message = (
+                    "cancelling",
+                    "原生预览已过期，等待确认进程退出",
+                )
+                await data.cancel(db, active.id, active.error_message)
+                await jobs.request_cancel(db, active.async_job_id)
+                stopping += 1
+            elif active and active.expires_at <= now() and active.status == "lost":
+                await jobs.request_cancel(db, active.async_job_id)
     await db.commit()
     rows = await data.cleanup_queue(db, now())
     removed = 0

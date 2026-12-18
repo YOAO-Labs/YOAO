@@ -208,3 +208,162 @@ async def test_ism02_late_succeeded_from_lost_clears_execution_lost_and_failure_
                 ),
                 {"id": attempt_id},
             )
+
+
+@pytest.mark.asyncio
+async def test_p5a_stale_generation_heartbeats_late_receipts_and_revoked_slot_fencing(
+    db_session,
+    httpx_client,
+    super_admin,
+    training_config,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    from app.services.training_node_registry import TrainingNodeRegistry, gpu_slot_id
+
+    monkeypatch.setattr(
+        "app.services.training_node_registry.training_nodes_registry_path",
+        lambda base_dir=None: (
+            (base_dir or tmp_path) / "training-nodes" / "registry.json"
+        ),
+    )
+
+    reg = TrainingNodeRegistry(tmp_path)
+    prov = reg.provision_node(
+        node_id="test",
+        host="127.0.0.1",
+        install_mode="manual",
+        api_base_url="http://127.0.0.1:8000",
+        gpus=[{"physical_gpu_uuid": GPU}],
+        include_raw_tokens=True,
+    )
+    scoped_gpu_tok = next(
+        s["token"] for s in prov["_issued_slots"] if s["purpose"] == "training"
+    )
+
+    admin, admin_token = super_admin
+    project, dataset = await ready_dataset(db_session, admin)
+    run_payload, _ = await create_run(httpx_client, admin_token, project, dataset)
+    claim_body = executor_claim()
+
+    claim_resp = await httpx_client.post(
+        "/api/v1/internal/training/claim",
+        headers={"X-Training-Executor-Token": scoped_gpu_tok},
+        json=claim_body.model_dump(mode="json"),
+    )
+    assert claim_resp.status_code == 200, claim_resp.text
+    assigned = claim_resp.json()["assignment"]
+    assert assigned is not None and assigned["run_id"] == run_payload["id"]
+    attempt_id = assigned["attempt_id"]
+    fence_payload = {
+        "executor_id": claim_body.executor_id,
+        "boot_id": str(claim_body.boot_id),
+        "lease_token": assigned["lease_token"],
+    }
+
+    finish_resp = await httpx_client.post(
+        f"/api/v1/internal/training/attempts/{attempt_id}/finish",
+        headers={"X-Training-Executor-Token": scoped_gpu_tok},
+        json={
+            **fence_payload,
+            "status": "failed",
+            "process_exited": True,
+            "error_message": "first terminal receipt",
+        },
+    )
+    assert finish_resp.status_code == 200, finish_resp.text
+
+    stale_hb = await httpx_client.post(
+        f"/api/v1/internal/training/attempts/{attempt_id}/heartbeat",
+        headers={"X-Training-Executor-Token": scoped_gpu_tok},
+        json={**fence_payload, "events": []},
+    )
+    assert stale_hb.status_code == 409
+    assert stale_hb.json()["detail"]["code"] == "stale_attempt"
+
+    late_conflicting_finish = await httpx_client.post(
+        f"/api/v1/internal/training/attempts/{attempt_id}/finish",
+        headers={"X-Training-Executor-Token": scoped_gpu_tok},
+        json={
+            **fence_payload,
+            "status": "cancelled",
+            "process_exited": True,
+            "error_message": "late conflicting receipt",
+        },
+    )
+    assert late_conflicting_finish.status_code == 409
+
+    late_recover = await httpx_client.post(
+        f"/api/v1/internal/training/attempts/{attempt_id}/recover",
+        headers={"X-Training-Executor-Token": scoped_gpu_tok},
+        json={
+            **fence_payload,
+            "new_boot_id": str(uuid.uuid4()),
+            "exclusive_resource_lock": True,
+            "process_exited": True,
+        },
+    )
+    assert late_recover.status_code == 409
+    assert late_recover.json()["detail"]["code"] == "stale_attempt"
+
+    run2_payload, _ = await create_run(httpx_client, admin_token, project, dataset)
+    claim2_body = executor_claim()
+    claim2_resp = await httpx_client.post(
+        "/api/v1/internal/training/claim",
+        headers={"X-Training-Executor-Token": scoped_gpu_tok},
+        json=claim2_body.model_dump(mode="json"),
+    )
+    assert claim2_resp.status_code == 200
+    assigned2 = claim2_resp.json()["assignment"]
+    assert assigned2 is not None and assigned2["run_id"] == run2_payload["id"]
+    attempt2_id = assigned2["attempt_id"]
+    fence2_payload = {
+        "executor_id": claim2_body.executor_id,
+        "boot_id": str(claim2_body.boot_id),
+        "lease_token": assigned2["lease_token"],
+    }
+
+    reg.revoke_node("test", slot_id=gpu_slot_id(GPU))
+    for path_suffix, body in (
+        ("heartbeat", {**fence2_payload, "events": []}),
+        (
+            "uploads",
+            {
+                **fence2_payload,
+                "artifacts": [
+                    {
+                        "name": "train.log",
+                        "role": "log",
+                        "sha256": "a" * 64,
+                        "size_bytes": 16,
+                    }
+                ],
+            },
+        ),
+        (
+            "finish",
+            {
+                **fence2_payload,
+                "status": "failed",
+                "process_exited": True,
+                "error_message": "revoked",
+            },
+        ),
+        (
+            "recover",
+            {
+                **fence2_payload,
+                "new_boot_id": str(uuid.uuid4()),
+                "exclusive_resource_lock": True,
+                "process_exited": True,
+            },
+        ),
+    ):
+        revoked_write = await httpx_client.post(
+            f"/api/v1/internal/training/attempts/{attempt2_id}/{path_suffix}",
+            headers={"X-Training-Executor-Token": scoped_gpu_tok},
+            json=body,
+        )
+        assert revoked_write.status_code == 403, (
+            f"revoked token must be blocked on {path_suffix}"
+        )
