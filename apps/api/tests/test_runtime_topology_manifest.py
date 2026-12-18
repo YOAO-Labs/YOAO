@@ -10,7 +10,6 @@ import pytest
 
 from app.assembly.runtime_manifest import (
     RUNTIME_WORKER_GROUPS,
-    STACK_INVENTORIES,
     verify_queue_route_coverage,
 )
 
@@ -25,10 +24,6 @@ def test_queue_routes_are_fully_covered_by_eight_worker_groups() -> None:
     assert report["uncovered_queues"] == []
     assert "jobs.recovery" in report["subscribed_queues"]
     assert "gpu.control" in report["subscribed_queues"]
-
-    assert len(STACK_INVENTORIES["dev"].resident_services) == 13
-    assert len(STACK_INVENTORIES["prod"].resident_services) == 14
-    assert len(STACK_INVENTORIES["lan-prod"].resident_services) == 13
 
 
 @pytest.mark.skipif(
@@ -101,25 +96,30 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
         assert res.returncode == 0, res.stderr
         return json.loads(res.stdout)["services"]
 
+    worker_names = {group.service_name for group in RUNTIME_WORKER_GROUPS}
+
     dev_services = render(["docker-compose.yml"])
     dev_default = {
         name for name, cfg in dev_services.items() if not cfg.get("profiles")
     }
-    assert dev_default == set(STACK_INVENTORIES["dev"].resident_services)
+    assert worker_names.issubset(dev_default)
+    assert "celery-beat" in dev_default
     assert len(dev_default) == 13
 
     prod_services = render(["docker-compose.yml", "docker-compose.prod.yml"])
     prod_default = {
         name for name, cfg in prod_services.items() if not cfg.get("profiles")
     }
-    assert prod_default == set(STACK_INVENTORIES["prod"].resident_services)
+    assert worker_names.issubset(prod_default)
+    assert "celery-beat" in prod_default
     assert len(prod_default) == 14
 
     lan_services = render(["docker-compose.lan-prod.yml"])
     lan_default = {
         name for name, cfg in lan_services.items() if not cfg.get("profiles")
     }
-    assert lan_default == set(STACK_INVENTORIES["lan-prod"].resident_services)
+    assert worker_names.issubset(lan_default)
+    assert "celery-beat" in lan_default
     assert len(lan_default) == 13
 
     compact_lan = render(

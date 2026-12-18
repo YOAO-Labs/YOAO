@@ -135,3 +135,25 @@ Baseline range: `335309206..7fca778bc`
 - **Verification**:
   - `uv run --directory apps/training-executor --with pytest pytest -v`: 6 passed (`test_assignment_state.py`, `test_preview_worker_recovery.py`, `test_host_supervisor_guards.py`).
   - Live host container/local training & dual-slot GPU run: not executed in this local worktree (remains unchecked in plan).
+
+## C7 — Deduplicate host startup config, fix systemd worker queue dispatch, and remove duplicate stack inventory
+
+- **Implementation**:
+  - Removed hand-written duplicate `STACK_INVENTORIES` / `StackInventorySpec` from [runtime_manifest.py](../../../../apps/api/app/assembly/runtime_manifest.py) (-82 lines); stack composition and queue coverage are verified directly against real `docker compose config --format json` and `queue_routes.json`.
+  - Updated [yoao-host-worker@.service.in](../../../../infra/systemd/yoao-host-worker@.service.in) to invoke `yoao-host.py --env-file @ENV_FILE@ run-worker %i` (eliminating the broken `-Q %i` mapping where `cpu`/`gpu-control`/`jobs-recovery` did not match `ml.cpu`/`gpu.control`/`jobs.recovery`), using the single authoritative queue & scoped-env definition in `yoao_host.py`.
+  - Updated [yoao-host.py](../../../../scripts/ops/yoao-host.py) `migrate` to report `alembic_only: true` and `grants_applied: false` explicitly, and updated [yoao_host.py](../../../../scripts/ops/yoao_host.py) `check` so an unstarted web build / reverse proxy binary is never reported as a running ready gateway.
+- **Verification**:
+  - `apps/api`: `uv run pytest --noconftest tests/test_runtime_topology_manifest.py tests/test_assembly_compose_overlays.py ../../scripts/tests/test_compose_mail.py ../../scripts/tests/test_yoao_host.py -v`: 23 passed (including live `docker compose config` verification for `dev=13`, `prod=14`, `lan-prod=13`, `+ compact`, systemd template queue verification for `ml.cpu`/`gpu.control`/`jobs.recovery`, and `migrate --dry-run` `grants_applied=false`).
+  - Live isolated Compose/bare-metal benchmark & 3-round p95 comparison: not executed in this local worktree (remains unchecked in plan).
+
+## Cumulative Cleanup Reduction Report (`7fca778bc` -> C7)
+
+| Category                                    |  Files |      Added |     Deleted |         Net |
+| ------------------------------------------- | -----: | ---------: | ----------: | ----------: |
+| Handwritten source                          |     43 |       +563 |      -7,675 |  **-7,112** |
+| Tests (not credited toward source gate)     |     17 |       +683 |      -4,593 |      -3,910 |
+| Generated artifacts (OpenAPI + SDK catalog) |      2 |         +1 |        -758 |        -757 |
+| Migrations, grants, deploy configs & docs   |     11 |       +763 |        -197 |        +566 |
+| **Total (`7fca778bc` -> C7)**               | **73** | **+2,010** | **-13,223** | **-11,213** |
+
+Net delta vs `dev` (`335309206` -> C7): Handwritten source `+4,333` across wired G01–G04/G08/G09/G13/G14 fixes (down from `+11,445` before cleanup, a 62.1% reduction in handwritten additions).

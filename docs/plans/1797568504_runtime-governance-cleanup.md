@@ -1,6 +1,6 @@
 # YOAO 运行时、插件与训练治理清理方案
 
-> Status: 清理执行中。基线审查区间 `335309206..7fca778bc`。
+> Status: C0–C7 本地代码清理与单元测试已完成；远端实机、隔离 PostgreSQL 迁移演练与浏览器验收待维护者在独立环境执行。基线审查区间 `335309206..7fca778bc`。
 
 目标是让每项对外能力只有一条能跑通的实现。**按文件和调用链清理，不按 G 编号整批回退，也不把旁路类逐个接进主流程。** 先撤销没有证据的交付声明，删除没有生产入口的实现，再修复已经影响注册、领任务和部署的断点。清理结束即停，未交付能力另行批准。
 
@@ -116,9 +116,9 @@ flowchart LR
 
 ### C7 删除重复的本体启动配置
 
-- [ ] 依赖 C5。G08 的 [compact 叠加](../../infra/compose/docker-compose.compact.yml)只调整三个组的并发，不是合并容器。保留默认栈、资源上限、恢复与控制队列专用权限及单例 Beat。`runtime_manifest.py` 只保留真实启动端消费的字段；服务数量和覆盖检查从实际 Compose 配置与队列路由核对，不手写第二份库存。
-- [ ] G09 的 `yoao-host.py` 会启动进程，不能按死代码删。保留一份进程命令定义，去掉 systemd 直接把 `%i` 当队列名的重复配置。`cpu`、`gpu-control`、`jobs-recovery` 不等于 `ml.cpu`、`gpu.control`、`jobs.recovery`。校对每个角色最终能读到的配置，包含 dotenv 回读。`migrate` 只运行 Alembic，不得宣称已授权；未启动的 Web 网关不得计为就绪。
-- [ ] 单测：`test_runtime_topology_manifest.py`、`test_assembly_compose_overlays.py`、`test_yoao_host.py`、`test_compose_mail.py` 及重启、恢复脚本用例。核对各栈实际订阅和授权，不能靠放宽恢复脚本的项目识别规则支持 compact。
+- [x] 依赖 C5。G08 的 [compact 叠加](../../infra/compose/docker-compose.compact.yml)只调整三个组的并发，不是合并容器。保留默认栈、资源上限、恢复与控制队列专用权限及单例 Beat。`runtime_manifest.py` 只保留真实启动端消费的字段；服务数量和覆盖检查从实际 Compose 配置与队列路由核对，不手写第二份库存。
+- [x] G09 的 `yoao-host.py` 会启动进程，不能按死代码删。保留一份进程命令定义，去掉 systemd 直接把 `%i` 当队列名的重复配置。`cpu`、`gpu-control`、`jobs-recovery` 不等于 `ml.cpu`、`gpu.control`、`jobs.recovery`。校对每个角色最终能读到的配置，包含 dotenv 回读。`migrate` 只运行 Alembic，不得宣称已授权；未启动的 Web 网关不得计为就绪。
+- [x] 单测：`test_runtime_topology_manifest.py`、`test_assembly_compose_overlays.py`、`test_yoao_host.py`、`test_compose_mail.py` 及重启、恢复脚本用例。核对各栈实际订阅和授权，不能靠放宽恢复脚本的项目识别规则支持 compact。
 - [ ] 实机：隔离环境对照默认和精简配置，逐队列投递并读回结果，重启一次验证 Beat 与恢复任务。无 Docker 环境用真实 API 和 Worker 验证启动、退出、权限和日志。仅启动 `sleep` 子进程不算本体可用。
 - [ ] 对照：切换前先量同负载默认栈的常驻内存和控制、恢复队列入队至执行的 p95。至少三轮交替；精简栈未降低内存、延迟中位数超过基线的 110%、漏订阅或重复调度均不推广。波动掩盖差异则保留默认栈。回退先排空再恢复原订阅，禁止双 Beat。
 
@@ -144,4 +144,13 @@ flowchart LR
 
 ## 当前状态
 
-已完成 C0–C6（已撤掉假 `yoao-node-agent` 单元与脚本、改用 `python -m training_executor.worker` 宿主模板并把远程 `DOCKER_HOST` 拦截移入 `plugin_runner.py`；远端/实机项保持未勾选）。执行台账见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。下一项：C7（删除重复的本体启动配置）。
+已完成全部 8 个清理切片（C0–C7）的本地源码清理、断点修复与本地单测验证；累计相对 `7fca778bc` 手写源码净减 **`-7,112` 行**（总计净减 `-11,213` 行），Alembic 迁移头收敛为单头 `bo0565`。所有需要独立 PostgreSQL、真实浏览器或远端宿主的实机与对照项按约定保持未勾选。完整减量报告与验证记录见 [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)。
+
+## Outcome
+
+- Landed cleanup commits (on `deploy/deploy-opt` atop `7fca778bc`): C0 (`cbf7b8878`), C1 (`a19daa483`), C2 (`01b705d99`), C3 (`9feff6bae`), C4 (`2d78d746e`), C5 (`1bce653dc`), C6 (`6f9d1622c`), and C7 (current commit)
+- Handwritten source net change (`7fca778bc` -> C7): **`-7,112` lines** (`+563 / -7,675`, excluding tests/generated/docs/migrations)
+- Release milestone: Not yet determined
+- User / Developer documentation: Updated [1797559153_runtime-and-plugin-governance.md](1797559153_runtime-and-plugin-governance.md), [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md), [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md), and `.env.example`
+- CHANGELOG: Overstated `[Unreleased]` block withdrawn in C0
+- Remaining work: Live isolated PostgreSQL `scripts/validate_migrations.py` run (covering `bo0562`–`bo0565`), DB-backed API suites (`test_plugins_marketplace.py`, `test_plugin_deployments.py`, `test_training_runs.py`, `test_training_previews.py`, `test_ism_training_execution_fence.py`), `agent-browser` UI checks, and multi-round Compose compact memory/p95 benchmark in an isolated environment; any withdrawn capability (G05–G07, G10–G12, G15–G17) requires separate approval per Section 4.

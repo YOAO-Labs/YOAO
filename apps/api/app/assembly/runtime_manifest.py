@@ -3,9 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from typing import Literal
-
-DeployStack = Literal["dev", "prod", "lan-prod", "bare-metal"]
 
 
 @dataclass(frozen=True)
@@ -18,15 +15,6 @@ class WorkerGroupSpec:
     max_memory_per_child_kb: int | None
     dedicated_credentials: tuple[str, ...]
     isolated_reason: str
-
-
-@dataclass(frozen=True)
-class StackInventorySpec:
-    stack: DeployStack
-    compose_files: tuple[str, ...]
-    resident_services: tuple[str, ...]
-    external_dependencies: tuple[str, ...]
-    optional_overlays: tuple[str, ...]
 
 
 RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
@@ -133,75 +121,6 @@ RUNTIME_WORKER_GROUPS: tuple[WorkerGroupSpec, ...] = (
         isolated_reason="Dedicated claim + publication LOGIN recovery consumer.",
     ),
 )
-
-_WORKER_SERVICES = tuple(group.service_name for group in RUNTIME_WORKER_GROUPS)
-
-STACK_INVENTORIES: dict[DeployStack, StackInventorySpec] = {
-    "dev": StackInventorySpec(
-        stack="dev",
-        compose_files=("docker-compose.yml",),
-        resident_services=(
-            "postgres",
-            "redis",
-            "minio",
-            "mailpit",
-            "celery-beat",
-            *_WORKER_SERVICES,
-        ),
-        external_dependencies=(),
-        optional_overlays=(
-            "infra/compose/docker-compose.compact.yml",
-            "infra/compose/docker-compose.inference.yml",
-        ),
-    ),
-    "prod": StackInventorySpec(
-        stack="prod",
-        compose_files=("docker-compose.yml", "docker-compose.prod.yml"),
-        resident_services=(
-            "postgres",
-            "redis",
-            "minio",
-            "api",
-            "web",
-            "celery-beat",
-            *_WORKER_SERVICES,
-        ),
-        external_dependencies=(),
-        optional_overlays=(
-            "infra/compose/docker-compose.compact.yml",
-            "infra/compose/docker-compose.inference.yml",
-        ),
-    ),
-    "lan-prod": StackInventorySpec(
-        stack="lan-prod",
-        compose_files=("docker-compose.lan-prod.yml",),
-        resident_services=(
-            "api",
-            "web",
-            "gateway",
-            "redis-production",
-            "celery-beat",
-            *_WORKER_SERVICES,
-        ),
-        external_dependencies=("postgresql", "object_storage"),
-        optional_overlays=(
-            "infra/compose/docker-compose.compact.yml",
-            "infra/compose/docker-compose.inference.yml",
-        ),
-    ),
-    "bare-metal": StackInventorySpec(
-        stack="bare-metal",
-        compose_files=(),
-        resident_services=(
-            "api",
-            "web-gateway",
-            "celery-beat",
-            *_WORKER_SERVICES,
-        ),
-        external_dependencies=("postgresql", "redis", "object_storage"),
-        optional_overlays=(),
-    ),
-}
 
 
 def verify_queue_route_coverage(queue_routes_path: Path) -> dict[str, object]:

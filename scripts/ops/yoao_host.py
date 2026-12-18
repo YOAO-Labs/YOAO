@@ -406,12 +406,21 @@ def check_host_environment(
     )
     record("icc_profile", icc_path.is_file(), str(icc_path), required=False)
     web_dist = repo_root / "apps" / "web" / "dist"
-    record("web_build", web_dist.is_dir(), str(web_dist), required=False)
+    record(
+        "web_build",
+        web_dist.is_dir(),
+        f"{web_dist} (build check only; gateway not started)",
+        required=False,
+    )
     gateway = shutil.which("caddy") or shutil.which("nginx")
     record(
-        "gateway",
+        "gateway_binary",
         gateway is not None,
-        gateway or "neither caddy nor nginx found",
+        (
+            f"{gateway} (binary installed; reverse proxy not started or verified ready)"
+            if gateway
+            else "neither caddy nor nginx found"
+        ),
         required=False,
     )
 

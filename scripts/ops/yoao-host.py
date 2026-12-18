@@ -17,6 +17,7 @@ from yoao_host import (  # noqa: E402
     HostSupervisor,
     HostSupervisorError,
     build_host_service_plan,
+    build_service_env,
     check_host_environment,
 )
 
@@ -59,6 +60,14 @@ def build_parser() -> argparse.ArgumentParser:
     down = sub.add_parser("down", help="Gracefully stop all owned host processes")
     down.add_argument("--timeout", type=float, default=10.0)
 
+    rw = sub.add_parser(
+        "run-worker",
+        help="Exec one Celery worker group using the authoritative queue manifest",
+    )
+    rw.add_argument("service")
+    rw.add_argument("--compact", action="store_true")
+    rw.add_argument("--dry-run", action="store_true")
+
     return parser
 
 
@@ -91,7 +100,9 @@ def main(argv: list[str] | None = None) -> int:
                         {
                             "ok": True,
                             "dry_run": True,
-                            "grant_sql_files": plan["grant_sql_files"],
+                            "alembic_only": True,
+                            "grants_applied": False,
+                            "grant_sql_files_manual": plan["grant_sql_files"],
                         },
                         indent=2,
                     )
@@ -105,6 +116,31 @@ def main(argv: list[str] | None = None) -> int:
                 check=False,
             )
             return proc.returncode
+
+        if args.command == "run-worker":
+            plan = build_host_service_plan(compact=args.compact)
+            target = next((cmd for cmd in plan if cmd.name == args.service), None)
+            if target is None or not target.name.startswith("celery-worker"):
+                raise HostSupervisorError(
+                    "run-worker",
+                    f"Unknown worker group {args.service!r}; use a celery-worker* service name from runtime_manifest",
+                )
+            env_map = {**os.environ, **parse_env_file(args.env_file)}
+            scoped_env = build_service_env(target.name, env_map)
+            if args.dry_run:
+                print(
+                    json.dumps(
+                        {
+                            "service": target.name,
+                            "argv": list(target.argv),
+                            "cwd": target.cwd,
+                        },
+                        indent=2,
+                    )
+                )
+                return 0
+            os.chdir(target.cwd)
+            os.execvpe(target.argv[0], list(target.argv), scoped_env)
 
         supervisor = HostSupervisor(state_dir=args.state_dir)
         if args.command == "up":

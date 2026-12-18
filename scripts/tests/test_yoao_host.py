@@ -233,6 +233,63 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             redact_log_text("postgresql+asyncpg://admin:topsecret@127.0.0.1/db"),
         )
 
+    def test_systemd_worker_template_and_migrate_semantics(self) -> None:
+        unit_text = (
+            ROOT / "infra" / "systemd" / "yoao-host-worker@.service.in"
+        ).read_text(encoding="utf-8")
+        self.assertIn("yoao-host.py", unit_text)
+        self.assertIn("run-worker %i", unit_text)
+        self.assertNotIn("-Q %i", unit_text)
+
+        import json as _json
+        import subprocess as _sub
+        import tempfile as _tempfile
+
+        with _tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text(
+                "MIGRATION_DATABASE_URL=postgresql+asyncpg://mig:pw@127.0.0.1/db\n",
+                encoding="utf-8",
+            )
+            for svc, expected_q in (
+                ("celery-worker-cpu", "ml.cpu"),
+                ("celery-worker-gpu-control", "gpu.control"),
+                ("celery-worker-jobs-recovery", "jobs.recovery"),
+            ):
+                res = _sub.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "scripts" / "ops" / "yoao-host.py"),
+                        "--env-file",
+                        str(env_file),
+                        "run-worker",
+                        svc,
+                        "--dry-run",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                payload = _json.loads(res.stdout)
+                self.assertIn(expected_q, payload["argv"])
+
+            mig_res = _sub.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "ops" / "yoao-host.py"),
+                    "--env-file",
+                    str(env_file),
+                    "migrate",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            mig_payload = _json.loads(mig_res.stdout)
+            self.assertIs(mig_payload["alembic_only"], True)
+            self.assertIs(mig_payload["grants_applied"], False)
+
 
 if __name__ == "__main__":
     unittest.main()
