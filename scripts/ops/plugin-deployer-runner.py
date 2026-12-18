@@ -5088,7 +5088,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     if args.token_file:
         preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(args.token_file)
-    elif os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN"):
+    if os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip():
         preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN"] = os.environ[
             "PLUGIN_DEPLOYER_RUNNER_TOKEN"
         ]

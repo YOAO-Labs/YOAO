@@ -519,8 +519,6 @@ services:
   celery-worker-jobs-recovery:
     environment:
       REDIS_URL: ${REDIS_URL:?.env.production 必须设置 REDIS_URL}
-      PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
-      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
     depends_on:
       api:
         condition: service_healthy

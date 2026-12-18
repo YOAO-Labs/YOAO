@@ -6,7 +6,7 @@ x-yoao-host-plugin-deployer:
   init_command: python3 scripts/ops/yoao-init.py init --mode compose
   preflight_command: python3 scripts/ops/plugin-deployer-runner.py --transport http --preflight-only
   exec_command: python3 scripts/ops/plugin-deployer-runner.py --transport http
-  api_url: ${PLUGIN_DEPLOYER_API_URL:-http://127.0.0.1:8000}
+  api_url: ${PLUGIN_DEPLOYER_API_URL:-http://127.0.0.1:8080}
   deployment_name: ${PLUGIN_DEPLOYER_DEPLOYMENT_NAME:-local}
   endpoint_host: ${PLUGIN_DEPLOYER_ENDPOINT_HOST:-host.docker.internal}
   docker_network: ${PLUGIN_DEPLOYER_DOCKER_NETWORK:-yoao-plugins}
@@ -67,10 +67,6 @@ services:
       <<: *strip-plugin-deployer-token
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  celery-worker-jobs-recovery:
-    environment:
-      <<: *strip-plugin-deployer-token
 
   celery-beat:
     environment:

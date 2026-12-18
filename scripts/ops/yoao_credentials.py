@@ -710,12 +710,12 @@ def _default_plugin_deployer_api_url(mode: Mode, env_map: Mapping[str, str]) -> 
     if existing:
         return existing
     if mode == "compose":
-        lan_ip = env_map.get("LAN_BIND_IP", "").strip()
-        if lan_ip:
-            return f"http://{lan_ip}:8080"
-        proxy_host = env_map.get("PROXY_BIND_HOST", "").strip()
-        if proxy_host:
-            return f"http://{proxy_host}:8080"
+        if env_map.get("LAN_BIND_IP", "").strip():
+            return "http://127.0.0.1:18080"
+        proxy_host = env_map.get("PROXY_BIND_HOST", "").strip() or "127.0.0.1"
+        if proxy_host in {"0.0.0.0", "::"}:
+            proxy_host = "127.0.0.1"
+        return f"http://{proxy_host}:8080"
     return "http://127.0.0.1:8000"
 
 

@@ -462,6 +462,14 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 if not svc_name.startswith("celery-"):
                     continue
                 env_cfg = svc_cfg.get("environment") or {}
+                if svc_name == "celery-worker-jobs-recovery":
+                    self.assertFalse(
+                        svc_cfg.get("env_file"),
+                        f"{compose_rel}:{svc_name} must remain bare without env_file",
+                    )
+                    self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN", env_cfg)
+                    self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", env_cfg)
+                    continue
                 self.assertEqual(
                     env_cfg.get("PLUGIN_DEPLOYER_RUNNER_TOKEN"),
                     "",
@@ -613,6 +621,33 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             self.assertTrue(docker_ok["ok"], docker_ok)
             self.assertTrue(network_created["done"])
             self.assertEqual(docker_ok["docker_invocations"], 4)
+
+            mutual_excl_proc = _sub.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "ops" / "plugin-deployer-runner.py"),
+                    "--preflight-only",
+                    "--allow-no-docker",
+                    "--token-file",
+                    str(tok_file),
+                    "--state-root",
+                    str(state_root),
+                    "--allowed-ports",
+                    "18190-18191",
+                ],
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "PLUGIN_DEPLOYER_RUNNER_TOKEN": "inline-conflict-token-0123456789",
+                    "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE": str(tok_file),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(mutual_excl_proc.returncode, 1)
+            mutual_doc = _json.loads(mutual_excl_proc.stdout)
+            self.assertFalse(mutual_doc["ok"])
+            self.assertIn("deployer_token", mutual_doc["failed_components"])
 
 
 if __name__ == "__main__":

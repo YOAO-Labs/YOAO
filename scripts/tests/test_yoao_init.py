@@ -606,8 +606,23 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         c_map = parse_env_file(compose_env)
         self.assertEqual(c_map["PLUGIN_DEPLOYER_ENDPOINT_HOST"], "host.docker.internal")
         self.assertEqual(c_map["PLUGIN_DEPLOYER_DOCKER_NETWORK"], "yoao-plugins")
-        self.assertEqual(c_map["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:8000")
+        self.assertEqual(c_map["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:8080")
         c_state = Path(c_map["PLUGIN_DEPLOYER_STATE_ROOT"])
+
+        lan_env = self.root / "lan_compose.env"
+        lan_secrets = self.root / "lan_compose_secrets"
+        lan_env.write_text("LAN_BIND_IP=192.168.10.25\n", encoding="utf-8")
+        res_lan = initialize_credentials(
+            env_file=lan_env,
+            secrets_dir=lan_secrets,
+            mode="compose",
+            capabilities=("core",),
+        )
+        self.assertTrue(res_lan["ok"], res_lan["errors"])
+        self.assertEqual(
+            parse_env_file(lan_env)["PLUGIN_DEPLOYER_API_URL"],
+            "http://127.0.0.1:18080",
+        )
         self.assertTrue(c_state.is_dir())
         self.assertEqual(stat.S_IMODE(c_state.stat().st_mode), 0o700)
         self.assertTrue(Path(c_map["GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"]).is_file())
