@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from "react";
 
+import { InfoHint } from "@/components/ui/InfoHint";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { cn } from "@/lib/utils";
 
@@ -75,12 +76,32 @@ function fieldTitle(name: string, field: JsonSchemaField): string {
   return (role ? PLATFORM_ROLE_LABELS[role] : undefined) ?? field.title ?? name;
 }
 
+export type SchemaFormColumns = 1 | 2 | "auto";
+export type SchemaFormDescriptionMode = "inline" | "hint";
+
 export interface SchemaFormProps {
   schema: JsonSchemaObject | undefined;
   value: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
   disabled?: boolean;
-  columns?: 1 | 2;
+  columns?: SchemaFormColumns;
+  descriptionMode?: SchemaFormDescriptionMode;
+}
+
+function isNonEnumNumericField(field: JsonSchemaField): boolean {
+  return (field.type === "number" || field.type === "integer") && !Array.isArray(field.enum);
+}
+
+function resolveEffectiveColumns(
+  columns: SchemaFormColumns,
+  entries: ReadonlyArray<[string, unknown]>,
+): 1 | 2 | 3 {
+  if (columns === 1) return 1;
+  if (columns === 2) return 2;
+  if (entries.length === 3 && entries.every(([, raw]) => isNonEnumNumericField(asField(raw)))) {
+    return 3;
+  }
+  return 2;
 }
 
 export function hasSchemaProperties(schema: JsonSchemaObject | undefined): boolean {
@@ -143,6 +164,7 @@ export function SchemaForm({
   onChange,
   disabled = false,
   columns = 1,
+  descriptionMode = "inline",
 }: SchemaFormProps) {
   const entries = useMemo(
     () =>
@@ -167,6 +189,7 @@ export function SchemaForm({
       </div>
     );
   }
+  const effectiveColumns = resolveEffectiveColumns(columns, entries);
   const setField = (key: string, next: unknown) => {
     if (next === undefined) {
       const rest = { ...value };
@@ -179,11 +202,13 @@ export function SchemaForm({
   return (
     <div
       data-testid="schema-form"
-      data-columns={columns}
+      data-columns={effectiveColumns}
       className={cn(
-        columns === 2
-          ? "grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2"
-          : "flex flex-col gap-2.5",
+        effectiveColumns === 3
+          ? "grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3"
+          : effectiveColumns === 2
+            ? "grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2"
+            : "flex flex-col gap-2.5",
         "workbench:[overflow-wrap:anywhere]",
       )}
     >
@@ -195,6 +220,8 @@ export function SchemaForm({
           value={value[key]}
           required={requiredSet.has(key)}
           disabled={disabled}
+          descriptionMode={descriptionMode}
+          compactNumberInput={effectiveColumns === 3}
           onChange={(v) => setField(key, v)}
         />
       ))}
@@ -208,6 +235,8 @@ interface SchemaFieldProps {
   value: unknown;
   required: boolean;
   disabled: boolean;
+  descriptionMode: SchemaFormDescriptionMode;
+  compactNumberInput: boolean;
   onChange: (next: unknown) => void;
 }
 
@@ -216,39 +245,57 @@ const CONTROL_CLASS =
 const LABEL_CLASS =
   "text-xs font-medium text-foreground workbench:font-normal workbench:text-muted-foreground workbench:text-sm";
 
-function SchemaField({ name, field, value, required, disabled, onChange }: SchemaFieldProps) {
+function SchemaField({
+  name,
+  field,
+  value,
+  required,
+  disabled,
+  descriptionMode,
+  compactNumberInput,
+  onChange,
+}: SchemaFieldProps) {
   const baseId = useId();
   const inputId = `${baseId}-${name}`;
-  const descId = field.description ? `${inputId}-desc` : undefined;
   const title = fieldTitle(name, field);
   const ro = disabled || field.readOnly === true;
-  const desc = field.description ? (
-    <span
-      id={descId}
-      className="text-xs leading-relaxed text-muted-foreground workbench:leading-[var(--sc-leading-xs)]"
-    >
-      {field.description}
-    </span>
-  ) : null;
+  const useHintDesc = descriptionMode === "hint" && Boolean(field.description);
+  const descId = !useHintDesc && field.description ? `${inputId}-desc` : undefined;
+  const desc =
+    !useHintDesc && field.description ? (
+      <span
+        id={descId}
+        className="text-xs leading-relaxed text-muted-foreground workbench:leading-[var(--sc-leading-xs)]"
+      >
+        {field.description}
+      </span>
+    ) : null;
+  const hint =
+    useHintDesc && field.description ? (
+      <InfoHint kind="help" label={`${title}说明`} content={field.description} className="size-5" />
+    ) : null;
 
   if (field.type === "boolean") {
     const v = typeof value === "boolean" ? value : Boolean(field.default ?? false);
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
-        <label
-          htmlFor={inputId}
-          className={`flex items-center gap-1.5 cursor-pointer ${ro ? "cursor-not-allowed" : ""}`}
-        >
-          <input
-            id={inputId}
-            type="checkbox"
-            checked={v}
-            disabled={ro}
-            aria-describedby={descId}
-            onChange={(e) => onChange(e.target.checked)}
-          />
-          <span className={LABEL_CLASS}>{title}</span>
-        </label>
+        <div className="flex min-h-5 items-center gap-1">
+          <label
+            htmlFor={inputId}
+            className={`flex items-center gap-1.5 cursor-pointer ${ro ? "cursor-not-allowed" : ""}`}
+          >
+            <input
+              id={inputId}
+              type="checkbox"
+              checked={v}
+              disabled={ro}
+              aria-describedby={descId}
+              onChange={(e) => onChange(e.target.checked)}
+            />
+            <span className={LABEL_CLASS}>{title}</span>
+          </label>
+          {hint}
+        </div>
         {desc}
       </div>
     );
@@ -269,9 +316,12 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
     const stringValue = resolved === undefined ? "" : String(resolved);
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
-        <label htmlFor={inputId} className={LABEL_CLASS}>
-          {title}
-        </label>
+        <div className="flex min-h-5 items-center gap-1">
+          <label htmlFor={inputId} className={LABEL_CLASS}>
+            {title}
+          </label>
+          {hint}
+        </div>
         <NativeSelect
           id={inputId}
           size="sm"
@@ -310,6 +360,8 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
         descId={descId}
         title={title}
         desc={desc}
+        hint={hint}
+        compactNumberInput={compactNumberInput}
         field={field}
         value={value}
         required={required}
@@ -322,9 +374,12 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
   const v = typeof value === "string" ? value : String(field.default ?? "");
   return (
     <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
-      <label htmlFor={inputId} className={LABEL_CLASS}>
-        {title}
-      </label>
+      <div className="flex min-h-5 items-center gap-1">
+        <label htmlFor={inputId} className={LABEL_CLASS}>
+          {title}
+        </label>
+        {hint}
+      </div>
       <input
         id={inputId}
         type="text"
@@ -356,6 +411,8 @@ interface NumericSchemaFieldProps {
   descId: string | undefined;
   title: string;
   desc: React.ReactNode;
+  hint: React.ReactNode;
+  compactNumberInput: boolean;
   field: JsonSchemaField;
   value: unknown;
   required: boolean;
@@ -369,6 +426,8 @@ function NumericSchemaField({
   descId,
   title,
   desc,
+  hint,
+  compactNumberInput,
   field,
   value,
   required,
@@ -408,11 +467,14 @@ function NumericSchemaField({
     const numberInputValue = draftText ?? formatBoundedValue(v, isInt);
     return (
       <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <label htmlFor={inputId} className={LABEL_CLASS}>
-            {title}
-          </label>
-          <span className="text-xs text-muted-foreground tabular-nums">
+        <div className="flex min-h-5 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1">
+            <label htmlFor={inputId} className={LABEL_CLASS}>
+              {title}
+            </label>
+            {hint}
+          </div>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
             {min}–{max}
           </span>
         </div>
@@ -456,7 +518,10 @@ function NumericSchemaField({
               if (e.key === "Enter") commitDraft();
               if (e.key === "Escape") setDraftText(null);
             }}
-            className="h-(--sc-ctrl-h-sm) w-20 shrink-0 rounded-[var(--radius-sm)] border border-input bg-card px-2 text-right text-sm leading-none text-foreground tabular-nums workbench:w-16 workbench:px-1.5 workbench:text-sm"
+            className={cn(
+              "h-(--sc-ctrl-h-sm) shrink-0 rounded-[var(--radius-sm)] border border-input bg-card px-2 text-right text-sm leading-none text-foreground tabular-nums workbench:w-16 workbench:px-1.5 workbench:text-sm",
+              compactNumberInput ? "w-18" : "w-20",
+            )}
           />
         </div>
         {desc}
@@ -466,11 +531,14 @@ function NumericSchemaField({
 
   return (
     <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1">
-      <div className="flex items-baseline justify-between gap-2">
-        <label htmlFor={inputId} className={LABEL_CLASS}>
-          {title}
-        </label>
-        <span className="text-xs text-foreground tabular-nums workbench:text-sm">
+      <div className="flex min-h-5 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1">
+          <label htmlFor={inputId} className={LABEL_CLASS}>
+            {title}
+          </label>
+          {hint}
+        </div>
+        <span className="shrink-0 text-xs text-foreground tabular-nums workbench:text-sm">
           {v === undefined ? "—" : isInt ? v : Number(v).toFixed(2)}
         </span>
       </div>

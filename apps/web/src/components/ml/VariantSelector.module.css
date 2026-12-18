@@ -12,8 +12,8 @@
 
 .fieldHeader {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -25,8 +25,12 @@
 
 .cardGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
   gap: 8px;
+}
+
+.cardGridCompact {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 240px));
 }
 
 .cardOption {

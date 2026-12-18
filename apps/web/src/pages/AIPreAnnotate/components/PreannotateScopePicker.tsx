@@ -368,8 +368,11 @@ export function PreannotateScopePicker({
     pickerTarget?.kind === "batch" && scope.batches[pickerTarget.batchId]?.kind === "whole";
 
   return (
-    <section aria-label="预标目标范围" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section
+      aria-label="预标目标范围"
+      className="flex flex-col overflow-hidden rounded-xl border border-border bg-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 px-(--sc-pad-panel) py-3">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-semibold text-foreground">1. 选择预标范围</h2>
           <span className="text-xs text-muted-foreground tabular-nums">
@@ -407,15 +410,18 @@ export function PreannotateScopePicker({
       </div>
 
       {batchesLoading ? (
-        <div className="py-4 text-sm text-muted-foreground" role="status">
+        <div
+          className="border-t border-border px-(--sc-pad-panel) py-3 text-sm text-muted-foreground"
+          role="status"
+        >
           正在加载可预标批次…
         </div>
       ) : batches.length === 0 && unbatchedPendingTotal === 0 ? (
-        <div className="rounded-md border border-border bg-muted/20 p-(--sc-pad-box) text-sm text-muted-foreground">
+        <div className="border-t border-border px-(--sc-pad-panel) py-3 text-sm text-muted-foreground">
           当前项目暂无可预标的活跃批次、未分派草稿批次或未归批待处理任务。请先在数据管理或批次管理中导入数据并保持「待处理」状态。
         </div>
       ) : (
-        <ul className="divide-y divide-border rounded-md border border-border">
+        <ul className="divide-y divide-border border-t border-border">
           {batches.map((b) => {
             const sel = scope.batches[b.id];
             const isChecked = sel != null;
@@ -431,8 +437,8 @@ export function PreannotateScopePicker({
                 onClick={() => toggleBatchCheckbox(b.id)}
                 className={
                   isChecked
-                    ? "flex cursor-pointer flex-wrap items-center justify-between gap-3 bg-accent/45 px-(--sc-pad-box-x) py-(--sc-pad-box-y)"
-                    : "flex cursor-pointer flex-wrap items-center justify-between gap-3 px-(--sc-pad-box-x) py-(--sc-pad-box-y) hover:bg-muted/40"
+                    ? "flex cursor-pointer flex-wrap items-center justify-between gap-3 bg-accent/45 px-(--sc-pad-panel) py-(--sc-pad-box-y)"
+                    : "flex cursor-pointer flex-wrap items-center justify-between gap-3 px-(--sc-pad-panel) py-(--sc-pad-box-y) hover:bg-muted/40"
                 }
               >
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
@@ -496,8 +502,8 @@ export function PreannotateScopePicker({
               onClick={() => void toggleAllUnbatchedQuick()}
               className={
                 scope.unbatchedTaskIds.size > 0
-                  ? "flex cursor-pointer flex-wrap items-center justify-between gap-3 bg-accent/45 px-(--sc-pad-box-x) py-(--sc-pad-box-y)"
-                  : "flex cursor-pointer flex-wrap items-center justify-between gap-3 px-(--sc-pad-box-x) py-(--sc-pad-box-y) hover:bg-muted/40"
+                  ? "flex cursor-pointer flex-wrap items-center justify-between gap-3 bg-accent/45 px-(--sc-pad-panel) py-(--sc-pad-box-y)"
+                  : "flex cursor-pointer flex-wrap items-center justify-between gap-3 px-(--sc-pad-panel) py-(--sc-pad-box-y) hover:bg-muted/40"
               }
             >
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">

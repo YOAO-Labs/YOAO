@@ -6,9 +6,12 @@ import {
   type PredictTestRequest,
   type PredictTestResponse,
 } from "@/api/ml-backends";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { SelectionCheckbox } from "@/components/ui/SelectionBar";
+import type { PredictMode } from "@/hooks/usePreannotation";
 import type { PreannotateScopeState } from "./PreannotateScopePicker";
 import {
   PreannotateClassMappingSummary,
@@ -18,11 +21,24 @@ import {
 import { PreannotateSampleOverlay } from "./PreannotateSampleOverlay";
 import { useSampleTaskPicker } from "./useSampleTaskPicker";
 
+const PREDICT_MODES: readonly PredictMode[] = ["skip_predicted", "overwrite", "append"];
+const PREDICT_MODE_LABELS: Record<PredictMode, string> = {
+  skip_predicted: "跳过已有预测",
+  overwrite: "覆盖已有预测",
+  append: "追加新预测",
+};
+
 interface ScopeSummaryView {
   wholeBatchCount: number;
   explicitTaskCount: number;
   estimatedTotalTasks: number;
   requestSliceCount: number;
+}
+
+interface ConflictResolutionConfig {
+  conflictKeys: readonly string[];
+  lastWins: boolean;
+  onLastWinsChange: (next: boolean) => void;
 }
 
 interface Props {
@@ -34,7 +50,11 @@ interface Props {
   isVideo: boolean;
   executionUnit: "video" | "frame";
   isMultiStageSavedPipeline: boolean;
-  predictModeLabel: string;
+  predictMode: PredictMode;
+  onPredictModeChange: (next: PredictMode) => void;
+  concurrency?: "serial" | "parallel";
+  onConcurrencyChange?: (next: "serial" | "parallel") => void;
+  conflictResolution?: ConflictResolutionConfig | null;
   maxConcurrency: number | null;
   projectClassesConfig: ProjectClassesConfigMap | undefined;
   classMappingSummary: ClassMappingSummary | null;
@@ -63,7 +83,11 @@ export function PreannotateLivePreviewCard({
   isVideo,
   executionUnit,
   isMultiStageSavedPipeline,
-  predictModeLabel,
+  predictMode,
+  onPredictModeChange,
+  concurrency,
+  onConcurrencyChange,
+  conflictResolution,
   maxConcurrency,
   projectClassesConfig,
   classMappingSummary,
@@ -314,10 +338,10 @@ export function PreannotateLivePreviewCard({
       <div className="flex flex-col gap-3 p-(--sc-pad-panel)">
         <PreannotateClassMappingSummary projectId={projectId} summary={classMappingSummary} />
 
-        <div className="flex flex-col gap-1 text-xs">
-          <span className="font-medium text-foreground">执行范围与策略</span>
-          {scopeSelected ? (
-            <>
+        <div className="flex flex-col gap-2.5 text-xs">
+          <div className="flex flex-col gap-1">
+            <span className="font-medium text-foreground">执行范围与策略</span>
+            {scopeSelected ? (
               <span className="text-foreground tabular-nums">
                 {scopeSummary.wholeBatchCount > 0 ? `${scopeSummary.wholeBatchCount} 个整批` : ""}
                 {scopeSummary.wholeBatchCount > 0 && scopeSummary.explicitTaskCount > 0
@@ -329,16 +353,63 @@ export function PreannotateLivePreviewCard({
                 （预计约 {scopeSummary.estimatedTotalTasks} 题，分 {scopeSummary.requestSliceCount}{" "}
                 次请求幂等入队）
               </span>
-              <span className="text-muted-foreground tabular-nums">
-                策略：{predictModeLabel} · 不修改已采纳人工标注
-                {maxConcurrency != null ? ` · 最大并发 ${maxConcurrency}` : ""}
+            ) : (
+              <span className="text-muted-foreground">
+                请先在左侧勾选至少 1 个批次，或通过「挑选任务」选择待处理题目。
               </span>
-            </>
-          ) : (
-            <span className="text-muted-foreground">
-              请先在左侧勾选至少 1 个批次，或通过「挑选任务」选择待处理题目。
-            </span>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">已有预测处理</span>
+            <SegmentedControl
+              aria-label="已有预测处理模式"
+              value={predictMode}
+              onValueChange={(next) => onPredictModeChange(next || "skip_predicted")}
+              className="w-full"
+            >
+              {PREDICT_MODES.map((m) => (
+                <SegmentedControlItem key={m} value={m} className="flex-1 px-2">
+                  {PREDICT_MODE_LABELS[m]}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          </div>
+
+          {scopeSummary.requestSliceCount > 1 && concurrency && onConcurrencyChange && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">多请求入队方式</span>
+              <SegmentedControl
+                aria-label="多请求入队并发方式"
+                value={concurrency}
+                onValueChange={(next) => onConcurrencyChange(next || "serial")}
+                className="w-full"
+              >
+                <SegmentedControlItem value="serial" className="flex-1 px-2">
+                  串行入队
+                </SegmentedControlItem>
+                <SegmentedControlItem value="parallel" className="flex-1 px-2">
+                  并行入队
+                </SegmentedControlItem>
+              </SegmentedControl>
+            </div>
           )}
+
+          {conflictResolution && (
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-status-caution">
+              <SelectionCheckbox
+                checked={conflictResolution.lastWins}
+                onChange={() => conflictResolution.onLastWinsChange(!conflictResolution.lastWins)}
+                aria-label="多阶段同名属性键允许末位覆盖"
+              />
+              <span>同名属性键（{conflictResolution.conflictKeys.join("、")}）按末位阶段覆盖</span>
+            </label>
+          )}
+
+          <span className="text-muted-foreground tabular-nums">
+            不修改已采纳人工标注
+            {maxConcurrency != null ? ` · 最大并发 ${maxConcurrency}` : ""}
+          </span>
         </div>
       </div>
 

@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { classSourceLabel } from "@/api/modelCatalog";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import type { PreannotateConfig } from "./usePreannotateConfig";
 import styles from "./ProjectDetailPanel.module.css";
 
@@ -21,10 +22,11 @@ export function CatalogModelSelect({ cfg }: { cfg: PreannotateConfig }) {
       <label className={styles.fieldLabel} htmlFor={id}>
         项目模型目录
       </label>
-      <select
+      <NativeSelect
         id={id}
+        size="sm"
+        wrapperClassName="w-full"
         aria-describedby={cfg.selectedCatalogEntry ? hintId : undefined}
-        className={styles.selectInput}
         value={cfg.selectedCatalogId ?? ""}
         onChange={(event) => cfg.setCatalogModel(event.target.value)}
       >
@@ -35,7 +37,7 @@ export function CatalogModelSelect({ cfg }: { cfg: PreannotateConfig }) {
             {entry.name}（{CATALOG_TASK_LABELS[entry.task] ?? entry.task}）
           </option>
         ))}
-      </select>
+      </NativeSelect>
       {cfg.catalogQ?.isError && (
         <p role="alert" className="text-xs text-status-danger">
           读取项目模型失败，请重试。
