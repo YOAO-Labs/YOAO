@@ -69,3 +69,12 @@ Hardware: Linux x86_64, 2x NVIDIA GeForce RTX 3090 (`GPU-0d0ff398-3fa6-778c-8611
   - `uv run alembic heads` confirmed single head `bo0563`.
   - `uv run pytest tests/test_project_direct_inference.py -v`: 3 passed.
   - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/test_openapi_contract.py -q`: 15 passed.
+
+## G07 — Negotiated model weights preparation across carriers
+
+- Implementation:
+  - Added strict portable wire contract [model_assets.py](../../../../packages/python-sdk/src/yoao_protocol_v2/model_assets.py) (`GET /models/status`, `POST /models/prepare`, `extra="forbid"`, rejecting arbitrary URLs/paths/traversal).
+  - Added atomic, single-flight coalescing downloader [model_asset_preparer.py](../../../../packages/python-sdk/src/yoao_protocol_v2/model_asset_preparer.py) enforcing allowed sources, free-disk headroom, SHA-256 & exact byte verification, mid-flight authorization revocation, isolated temp files + atomic publish, single upstream fetch on concurrent same-digest requests, and 0 external bytes on hot cache hit.
+  - Extended [plugin_assets.py](../../../../packages/python-sdk/src/yoao_inference_contract/plugin_assets.py) with `classify_asset_governance_mode` (keeping manifest-free direct as `external_managed`, legacy container as `prestart_prepare_assets`) and `verify_prepare_receipt_for_approval` (rejecting stale `boot_id` receipts).
+- Verification:
+  - `packages/python-sdk/.venv/bin/python -m pytest packages/python-sdk/tests/contracts/protocol_v2/test_model_assets.py packages/python-sdk/tests/contracts/inference_contract/test_plugin_assets.py -v`: 8 passed.
