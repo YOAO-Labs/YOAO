@@ -43,6 +43,7 @@ from .backend_transport import (
     DispatchContext,
     ErrorFactory,
 )
+from .input_locators import LocatorRejected, guard_remote_inputs
 from .owner_transport import ModelDispatchDenied
 from .request_tracking import RequestContext
 
@@ -218,6 +219,7 @@ class BackendTransportModelExecutionProvider(ModelExecutionPort):
                     await before_dispatch(ModelExecutionDispatch.from_request(request))
                 except BaseException as error:
                     raise _DispatchBoundaryAbort(error) from error
+            guard_remote_inputs(request.task_inputs, endpoint.url)
             transport_backend = _TransportBackend(
                 id=endpoint.registry_id,
                 url=endpoint.url,
@@ -440,6 +442,15 @@ class BackendTransportModelExecutionProvider(ModelExecutionPort):
                     detail = (getattr(response, "text", "") or "")[:512]
             if detail is None:
                 detail = str(exc)
+        elif isinstance(exc, LocatorRejected):
+            kind = "invalid_request"
+            code = "remote_input_locator_rejected"
+            status_code = 422
+            detail = {
+                "reason": exc.reason,
+                "locator": exc.locator,
+                "message": "Remote inference backend rejected an unreachable or local input locator",
+            }
         elif isinstance(exc, (ValueError, TypeError)):
             kind = "invalid_request"
             code = "invalid_model_operation"

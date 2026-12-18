@@ -376,6 +376,8 @@ async def execute_task_pipeline(
         raise ValueError("Pipeline stage inputs are inconsistent")
     if type(task_id) is not str or not task_id:
         raise ValueError("Pipeline task identity is required")
+    if type(source_url) is not str or not source_url.strip():
+        raise ValueError("Pipeline source URL is required")
     modes = tuple(stage_modes or ("crop",) * len(stages))
     if len(modes) != len(stages) or any(
         mode not in {"crop", "geometry"} for mode in modes
@@ -461,12 +463,23 @@ async def execute_task_pipeline(
             )
         return selected
 
+    dispatched_stage_keys: set[tuple[int, tuple[str, ...]]] = set()
+
     async def call_stage(
         stage_index: int, inputs: Sequence[Mapping[str, Any]]
     ) -> ModelOperationResult:
-        attempted_stages.add(stage_index)
         stage = stages[stage_index]
         stage_number = int(stage["stage"])
+        stage_key = (
+            stage_number,
+            tuple(str(item.get("id")) for item in inputs),
+        )
+        if stage_key in dispatched_stage_keys:
+            raise ValueError(
+                f"Duplicate stage {stage_number} dispatch in the same pipeline execution"
+            )
+        dispatched_stage_keys.add(stage_key)
+        attempted_stages.add(stage_index)
         requested_registry_id = _uuid_or_none(stage.get("ml_backend_id"))
         context = frozen_contexts[stage_index]
         controlled = bool(
