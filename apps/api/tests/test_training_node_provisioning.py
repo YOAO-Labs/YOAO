@@ -893,3 +893,106 @@ async def test_real_db_provisioned_nodes_enforce_post_claim_ownership_and_drain_
 
 async def _async_val(val):
     return val
+
+
+def test_ssh_training_node_provision_auto_probes_repo_and_user_systemd_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    ops_dir = str(Path(__file__).resolve().parents[3] / "scripts" / "ops")
+    if ops_dir not in sys.path:
+        sys.path.insert(0, ops_dir)
+    import plugin_ssh_deployer
+
+    written_files: dict[str, str] = {}
+    seen_cmds: list[str] = []
+
+    def fake_exec(client, cmd: str, *, timeout: float = 30.0):
+        seen_cmds.append(cmd)
+        if "mkdir -p -m 0700" in cmd and "systemd/user" in cmd:
+            return 0, "/home/tyjt/.config/yoao-training-slots/remote-17\n", ""
+        if "training-executor/.venv/bin/python" in cmd and "for cand in" in cmd:
+            return 0, "/home/tyjt/.local/share/yoao\n", ""
+        if "local-plugins.json" in cmd:
+            return 0, "/home/tyjt/.config/yoao-training-slots/local-plugins.json\n", ""
+        if "mkdir -p -m 0700" in cmd:
+            return 0, "/tmp/train-state/remote-17-gpu-0\n", ""
+        if "systemctl --user is-active --quiet" in cmd:
+            return 3, "", ""
+        if "systemctl --user" in cmd:
+            return 0, "active\n", ""
+        return 0, "", ""
+
+    def fake_write(client, path: str, content: str, *, mode: int = 0o600):
+        written_files[path] = content
+
+    class _FakeSftpFile:
+        def __init__(self, path: str) -> None:
+            self._path = path
+            self._buf: list[str] = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            written_files[self._path] = "".join(self._buf)
+
+        def write(self, data: str | bytes) -> None:
+            self._buf.append(data.decode("utf-8") if isinstance(data, bytes) else data)
+
+    class _FakeSftp:
+        def open(self, path: str, mode: str = "wb"):
+            return _FakeSftpFile(path)
+
+        def chmod(self, path: str, mode: int) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _FakeClient:
+        def open_sftp(self):
+            return _FakeSftp()
+
+    monkeypatch.setattr(plugin_ssh_deployer, "_exec_fixed", fake_exec)
+    monkeypatch.setattr(plugin_ssh_deployer, "_write_remote_private_file", fake_write)
+
+    res = plugin_ssh_deployer.provision_remote_training_node(
+        _FakeClient(),
+        node_id="remote-17",
+        api_base_url="http://172.26.1.23:41810",
+        issued_slots=[
+            {
+                "slot_id": "gpu-0",
+                "purpose": "training",
+                "device_kind": "gpu",
+                "physical_gpu_uuid": "GPU-58863733-f399-e302-3980-de3a0ead6df1",
+                "state_dir": "/tmp/train-state/remote-17-gpu-0",
+                "token": "yoao_tn_secret_token_1234567890",
+            }
+        ],
+        state_root="/tmp/train-state",
+        repo_root="/opt/yoao",
+        unit_template_text=(
+            "[Unit]\nDescription=YOAO Training Executor\n"
+            "[Service]\nWorkingDirectory=@REPO_ROOT@\n"
+            "ExecStart=@TRAINING_EXECUTOR_PYTHON@ -m training_executor\n"
+            "[Install]\nWantedBy=multi-user.target\n"
+        ),
+    )
+    assert res["configured_units"] == ["yoao-training-executor@remote-17-gpu-0.service"]
+    unit_key = [
+        k for k in written_files if k.endswith("yoao-training-executor@.service")
+    ][0]
+    assert (
+        "/home/tyjt/.local/share/yoao/apps/training-executor/.venv/bin/python"
+        in written_files[unit_key]
+    )
+    assert "WantedBy=default.target" in written_files[unit_key]
+    assert "WantedBy=multi-user.target" not in written_files[unit_key]
+    env_key = [k for k in written_files if k.endswith(".env")][0]
+    assert (
+        "TRAINING_LOCAL_PLUGINS_FILE=/home/tyjt/.config/yoao-training-slots/local-plugins.json"
+        in written_files[env_key]
+    )

@@ -367,6 +367,7 @@ def inspect_remote_host(
     target_port: int,
     image_ref: str | None = None,
     registry_host: str | None = None,
+    expected_image_id: str | None = None,
 ) -> RemoteHostFacts:
     if installation_id is not None and not _SAFE_ID_RE.fullmatch(installation_id):
         raise SshDeployError("无效的安装标识")
@@ -506,6 +507,30 @@ def inspect_remote_host(
                 )
             else:
                 remote_has_image = True
+        if (
+            not remote_has_image
+            and expected_image_id
+            and _IMAGE_ID_RE.fullmatch(expected_image_id.strip())
+        ):
+            clean_img_id = expected_image_id.strip()
+            id_rc, id_out, _ = _exec_fixed(
+                client,
+                "docker image inspect --format '{{.Id}}|{{.Architecture}}|{{.Os}}|{{json .RepoDigests}}' "
+                + shlex.quote(clean_img_id),
+                timeout=15,
+            )
+            if id_rc == 0:
+                (
+                    found_id,
+                    found_arch,
+                    _found_os,
+                    found_digests,
+                ) = _parse_remote_image_inspect_line(id_out)
+                if found_id == clean_img_id:
+                    remote_image_id = found_id
+                    remote_image_arch = found_arch
+                    remote_image_digests = found_digests
+                    remote_has_image = True
         if not remote_has_image and registry_host:
             reg_host = registry_host.strip()
             scheme = "http" if ":" in reg_host else "https"
@@ -731,6 +756,23 @@ def ensure_remote_image(
             expected_image_id=expected_image_id,
             require_repo_digest=True,
         )
+        reused_target = cleaned_ref
+        if (
+            img_id is None
+            and expected_image_id
+            and _IMAGE_ID_RE.fullmatch(expected_image_id.strip())
+        ):
+            clean_img_id = expected_image_id.strip()
+            img_id, img_arch = _verify_remote_image_identity(
+                client,
+                image_target=clean_img_id,
+                pinned_ref=cleaned_ref,
+                remote_host_arch=facts.arch,
+                expected_arch=expected_arch,
+                expected_image_id=clean_img_id,
+                require_repo_digest=False,
+            )
+            reused_target = clean_img_id
         if img_id is not None:
             return ImageTransferReport(
                 strategy="reused_existing",
@@ -738,7 +780,7 @@ def ensure_remote_image(
                 verified_image_id=img_id,
                 verified_arch=img_arch,
                 verified_digest=expected_digest,
-                image_target=cleaned_ref,
+                image_target=reused_target,
             )
 
     if facts.remote_can_pull:
@@ -2566,12 +2608,55 @@ def provision_remote_training_node(
     )
     if rc != 0 or not env_out.strip():
         raise SshDeployError(f"创建远端训练节点配置目录失败：{err.strip() or rc}")
+    import os
     import posixpath
 
     abs_env_dir = env_out.strip().splitlines()[-1]
     abs_user_systemd_dir = posixpath.join(
         posixpath.dirname(posixpath.dirname(abs_env_dir)), "systemd", "user"
     )
+
+    effective_repo_root = repo_root
+    effective_executor_python = executor_python
+    if (
+        repo_root == "/opt/yoao"
+        and executor_python == "/opt/yoao/apps/training-executor/.venv/bin/python"
+    ):
+        env_override_root = os.environ.get("TRAINING_NODE_REMOTE_REPO_ROOT", "").strip()
+        probe_candidates: list[str] = []
+        if env_override_root:
+            probe_candidates.append(shlex.quote(env_override_root))
+        probe_candidates.extend(
+            [
+                shlex.quote("/opt/yoao"),
+                '"$HOME/.local/share/yoao"',
+                '"$HOME/yoao"',
+            ]
+        )
+        probe_cmd = (
+            "for cand in "
+            + " ".join(probe_candidates)
+            + '; do if [ -x "$cand/apps/training-executor/.venv/bin/python" ]; then realpath "$cand"; break; fi; done'
+        )
+        probe_rc, probe_out, _ = _exec_fixed(client, probe_cmd, timeout=10)
+        if probe_rc == 0 and probe_out.strip():
+            found_root = probe_out.strip().splitlines()[-1].strip()
+            if found_root.startswith("/"):
+                effective_repo_root = found_root.rstrip("/")
+                effective_executor_python = (
+                    f"{effective_repo_root}/apps/training-executor/.venv/bin/python"
+                )
+
+    remote_local_plugins_file: str | None = None
+    lp_rc, lp_out, _ = _exec_fixed(
+        client,
+        'if [ -f "$HOME/.config/yoao-training-slots/local-plugins.json" ]; then realpath "$HOME/.config/yoao-training-slots/local-plugins.json"; fi',
+        timeout=10,
+    )
+    if lp_rc == 0 and lp_out.strip():
+        cand_lp = lp_out.strip().splitlines()[-1].strip()
+        if cand_lp.startswith("/"):
+            remote_local_plugins_file = cand_lp
 
     configured_units: list[str] = []
     skipped_existing: list[str] = []
@@ -2580,10 +2665,13 @@ def provision_remote_training_node(
     try:
         if unit_template_text:
             rendered_unit = (
-                unit_template_text.replace("@REPO_ROOT@", repo_root.rstrip("/"))
+                unit_template_text.replace(
+                    "@REPO_ROOT@", effective_repo_root.rstrip("/")
+                )
                 .replace("@STATE_ROOT@", state_root.rstrip("/"))
                 .replace("@SLOT_ENV_DIR@", abs_env_dir.rstrip("/"))
-                .replace("@TRAINING_EXECUTOR_PYTHON@", executor_python)
+                .replace("@TRAINING_EXECUTOR_PYTHON@", effective_executor_python)
+                .replace("WantedBy=multi-user.target", "WantedBy=default.target")
             )
             unit_path = f"{abs_user_systemd_dir}/yoao-training-executor@.service"
             with sftp.open(unit_path, "wb") as unit_handle:
@@ -2668,6 +2756,10 @@ def provision_remote_training_node(
                     f"TRAINING_EXECUTOR_TOKEN_FILE={token_path}",
                 ]
             )
+            if remote_local_plugins_file:
+                env_lines.append(
+                    f"TRAINING_LOCAL_PLUGINS_FILE={remote_local_plugins_file}"
+                )
             with sftp.open(env_path, "wb") as handle:
                 handle.write(("\n".join(env_lines) + "\n").encode("utf-8"))
             sftp.chmod(env_path, 0o600)

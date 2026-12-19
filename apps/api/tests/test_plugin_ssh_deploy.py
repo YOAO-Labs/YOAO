@@ -2025,3 +2025,162 @@ def test_ssh_preflight_uv_path_and_nonroot_container_user(
     )
     assert launched["container_id"] == "a" * 64
     assert any("--user 1000:1000" in c for c in seen_cmds)
+
+
+def test_ssh_docker_load_image_id_cache_reuse_zero_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ssh_mod = plugin_ssh_deployer
+    expected_id = f"sha256:{'d' * 64}"
+    image_ref = f"127.0.0.1:41550/yoao/xh-pushonly@sha256:{'e' * 64}"
+    seen_cmds: list[str] = []
+
+    def fake_exec(client, cmd: str, *, timeout: float = 30.0):
+        seen_cmds.append(cmd)
+        if "uname -s" in cmd:
+            return 0, "Linux\n", ""
+        if "uname -m" in cmd:
+            return 0, "x86_64\n", ""
+        if "docker info" in cmd:
+            return 0, "Server Version: 29.10.2\n", ""
+        if "command -v uv" in cmd:
+            return 0, "/home/tyjt/.local/bin/uv\n", ""
+        if "connect_ex" in cmd:
+            return 1, "", ""
+        if "python3 -c" in cmd:
+            return 0, "3.10.12\n", ""
+        if "df -Pm" in cmd:
+            return 0, "50000\n", ""
+        if "nvidia-smi" in cmd:
+            return 1, "", ""
+        if "docker image inspect" in cmd and image_ref in cmd:
+            return 1, "", "Error: No such image"
+        if "docker image inspect" in cmd and expected_id in cmd:
+            if ".Os" in cmd:
+                return 0, f"{expected_id}|amd64|linux\n", ""
+            return 0, f"{expected_id}|amd64|[]\n", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(ssh_mod, "_exec_fixed", fake_exec)
+
+    facts = ssh_mod.inspect_remote_host(
+        object(),
+        target_port=18900,
+        image_ref=image_ref,
+        expected_image_id=expected_id,
+    )
+    assert facts.remote_has_image is True
+    assert facts.remote_image_id == expected_id
+
+    transfer = ssh_mod.ensure_remote_image(
+        object(),
+        image_ref=image_ref,
+        facts=facts,
+        expected_arch="amd64",
+        expected_image_id=expected_id,
+    )
+    assert transfer.strategy == "reused_existing"
+    assert transfer.ssh_bytes_transferred == 0
+    assert transfer.verified_image_id == expected_id
+    assert transfer.image_target == expected_id
+    assert not any("docker pull" in c for c in seen_cmds)
+
+
+def test_ssh_update_carries_forward_identical_asset_approval(tmp_path: Path) -> None:
+    from yoao_inference_contract.plugin_assets import (
+        PluginAssetApprovalState,
+        PluginAssetApprovalUpdate,
+        PluginAssetDescriptor,
+        PluginAssetSelection,
+    )
+
+    asset_sha = hashlib.sha256(b'{"files":[]}').hexdigest()
+    old_id = str(uuid.uuid4())
+    cand_id = str(uuid.uuid4())
+    old_art = f"127.0.0.1:41550/yoao/xh-infer@sha256:{'1' * 64}"
+    cand_art = f"127.0.0.1:41550/yoao/xh-infer@sha256:{'2' * 64}"
+    prev_desc = PluginAssetDescriptor(
+        schema_version=1,
+        plugin_id="yoao.infer.xhdemo",
+        plugin_version="1.0.0",
+        artifact=old_art,
+        asset_manifest_sha256=asset_sha,
+        selections=[
+            PluginAssetSelection(
+                model_id="xh-detector", variants={}, asset_free=True, assets=[]
+            )
+        ],
+    )
+    prev_state = PluginAssetApprovalState.model_validate(
+        {
+            "revision": 1,
+            "decision": {
+                "expected_revision": 0,
+                "expected_installation_revision": 3,
+                "descriptor": prev_desc.model_dump(mode="json"),
+                "descriptor_sha256": prev_desc.sha256(),
+                "approved": [{"model_id": "xh-detector", "variants": {}}],
+                "inventory": [],
+                "container_id": "1" * 64,
+                "image_id": f"sha256:{'a' * 64}",
+            },
+        }
+    )
+
+    recorded: list[tuple[str, PluginAssetApprovalUpdate]] = []
+
+    class _FakePlugins:
+        def asset_approval(self, inst_id: str) -> PluginAssetApprovalState:
+            assert inst_id == old_id
+            return prev_state
+
+        def set_asset_approval(
+            self, inst_id: str, upd: PluginAssetApprovalUpdate
+        ) -> PluginAssetApprovalState:
+            recorded.append((inst_id, upd))
+            return prev_state
+
+    class _FakeApiClient:
+        plugins = _FakePlugins()
+
+    class _FakeModel:
+        id = "xh-detector"
+
+    class _FakeManifest:
+        plugin_id = "yoao.infer.xhdemo"
+        version = "1.1.0"
+        asset_manifest_sha256 = asset_sha
+        models = [_FakeModel()]
+
+    class _FakeInst:
+        revision = 3
+        manifest = _FakeManifest()
+
+    class _FakeResp:
+        installation = _FakeInst()
+
+    class _FakeReporter:
+        def log(self, *_a, **_k) -> None:
+            pass
+
+    runner = object.__new__(runner_mod.PluginDeployerRunner)
+    runner.api_client = _FakeApiClient()
+    carried = runner._carry_forward_ssh_candidate_asset_approval(
+        previous_installation_id=old_id,
+        candidate_installation_id=cand_id,
+        candidate_resp=_FakeResp(),
+        pinned_image=cand_art,
+        container_id="2" * 64,
+        image_id=f"sha256:{'b' * 64}",
+        reporter=_FakeReporter(),
+    )
+    assert carried is True
+    assert len(recorded) == 1
+    target_id, upd = recorded[0]
+    assert target_id == cand_id
+    assert upd.container_id == "2" * 64
+    assert upd.image_id == f"sha256:{'b' * 64}"
+    assert upd.descriptor.plugin_version == "1.1.0"
+    assert upd.descriptor.artifact == cand_art
+    assert upd.descriptor.asset_manifest_sha256 == asset_sha
+    assert upd.expected_installation_revision == 3

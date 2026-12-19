@@ -4187,6 +4187,33 @@ class PluginDeployerRunner:
                 time.sleep(1.0)
         raise DeployerRunnerError(f"从平台访问远端推理服务超时：{last_err}")
 
+    def _inspect_local_cached_image_id(self, image_ref: str) -> str | None:
+        if not self._use_real_host_probes and self.runtime is None:
+            return None
+        try:
+            proc = subprocess.run(
+                [
+                    "docker",
+                    "--context",
+                    "default",
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{.Id}}",
+                    image_ref,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except Exception:
+            return None
+        if proc.returncode != 0:
+            return None
+        val = proc.stdout.strip()
+        return val if val.startswith("sha256:") and len(val) == 71 else None
+
     def _inspect_local_cached_image_arch(self, image_ref: str) -> str | None:
         if not self._use_real_host_probes and self.runtime is None:
             return None
@@ -4260,6 +4287,7 @@ class PluginDeployerRunner:
 
         pinned_image: str | None = None
         local_image_arch: str | None = None
+        local_image_id: str | None = None
         registry_host: str | None = None
         if runtime_mode == "container":
             if not raw_image_ref:
@@ -4280,6 +4308,7 @@ class PluginDeployerRunner:
                     raw_image_ref, self.allowed_image_hosts
                 )
                 local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
+                local_image_id = self._inspect_local_cached_image_id(pinned_image)
         else:
             if source_tier != "official":
                 raise DeployerRunnerError(
@@ -4344,6 +4373,7 @@ class PluginDeployerRunner:
                 target_port=host_port,
                 image_ref=pinned_image,
                 registry_host=registry_host,
+                expected_image_id=local_image_id,
             )
             reporter.log(
                 f"远端预检事实：os={facts.os_name}, arch={facts.normalized_arch}, "
@@ -4365,6 +4395,7 @@ class PluginDeployerRunner:
                     target_device=remote_device,
                 )
                 local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
+                local_image_id = self._inspect_local_cached_image_id(pinned_image)
             plugin_ssh_deployer.validate_remote_host_preflight(
                 facts,
                 runtime_mode=runtime_mode,
@@ -4385,6 +4416,8 @@ class PluginDeployerRunner:
                     "facts": facts,
                     "expected_arch": local_image_arch,
                 }
+                if local_image_id is not None:
+                    transfer_kwargs["expected_image_id"] = local_image_id
                 if self._local_image_streamer is not None:
                     transfer_kwargs["local_image_streamer"] = self._local_image_streamer
                 transfer = plugin_ssh_deployer.ensure_remote_image(
@@ -6285,6 +6318,21 @@ class PluginDeployerRunner:
     ) -> None:
         from yoao._plugin_uv import stop_uv_plugin_process
 
+        if cand_id is not None and (
+            cand_activated and cand_state_dir is not None and cand_receipt is not None
+        ):
+            try:
+                self._stop_uv_inference(
+                    cand_id,
+                    cand_state_dir,
+                    dict(cand_receipt),
+                    reporter,
+                    retire=True,
+                )
+                shutil.rmtree(cand_state_dir, ignore_errors=True)
+                return
+            except Exception:
+                pass
         if cand_receipt is not None and isinstance(cand_receipt.get("launch"), Mapping):
             ln = cand_receipt["launch"]
             if ln.get("pid"):
@@ -6303,23 +6351,6 @@ class PluginDeployerRunner:
                 except Exception:
                     pass
         if cand_id is not None:
-            if (
-                cand_activated
-                and cand_state_dir is not None
-                and cand_receipt is not None
-            ):
-                try:
-                    self._stop_uv_inference(
-                        cand_id,
-                        cand_state_dir,
-                        dict(cand_receipt),
-                        reporter,
-                        retire=True,
-                    )
-                    shutil.rmtree(cand_state_dir, ignore_errors=True)
-                    return
-                except Exception:
-                    pass
             try:
                 self.artifact_cache.release_owner_refs(f"installation:{cand_id}")
             except Exception:
@@ -7211,6 +7242,77 @@ class PluginDeployerRunner:
             "message": "候选独立 uv 版本已通过探活与固定样本真实推理，并完成切换。",
         }
 
+    def _carry_forward_ssh_candidate_asset_approval(
+        self,
+        *,
+        previous_installation_id: str,
+        candidate_installation_id: str,
+        candidate_resp: Any,
+        pinned_image: str | None,
+        container_id: str,
+        image_id: str,
+        reporter: _JobProgressReporter,
+    ) -> bool:
+        """Carry forward an already-approved identical asset manifest onto an SSH update candidate."""
+        get_approval = getattr(self.api_client.plugins, "asset_approval", None)
+        set_approval = getattr(self.api_client.plugins, "set_asset_approval", None)
+        if not callable(get_approval) or not callable(set_approval):
+            return False
+        if not container_id or not image_id or not pinned_image:
+            return False
+        cand_inst = getattr(candidate_resp, "installation", None)
+        if cand_inst is None:
+            return False
+        cand_manifest = cand_inst.manifest
+        expected_sha = getattr(cand_manifest, "asset_manifest_sha256", None)
+        if not expected_sha:
+            return False
+        try:
+            prev_state = get_approval(previous_installation_id)
+        except Exception:
+            return False
+        decision = getattr(prev_state, "decision", None)
+        if decision is None:
+            return False
+        prev_desc = decision.descriptor
+        if prev_desc.asset_manifest_sha256 != expected_sha:
+            return False
+        cand_model_ids = {m.id for m in (cand_manifest.models or ())}
+        if not all(sel.model_id in cand_model_ids for sel in prev_desc.selections):
+            return False
+        if not all(key.model_id in cand_model_ids for key in decision.approved):
+            return False
+        from yoao_inference_contract.plugin_assets import (
+            PluginAssetApprovalUpdate,
+            PluginAssetDescriptor,
+        )
+
+        cand_desc = PluginAssetDescriptor(
+            schema_version=1,
+            plugin_id=cand_manifest.plugin_id,
+            plugin_version=cand_manifest.version,
+            artifact=pinned_image,
+            asset_manifest_sha256=expected_sha,
+            selections=list(prev_desc.selections),
+        )
+        update = PluginAssetApprovalUpdate(
+            expected_revision=0,
+            expected_installation_revision=int(cand_inst.revision),
+            descriptor=cand_desc,
+            descriptor_sha256=cand_desc.sha256(),
+            approved=list(decision.approved),
+            inventory=list(decision.inventory),
+            container_id=container_id,
+            image_id=image_id,
+        )
+        set_approval(candidate_installation_id, update)
+        reporter.log(
+            f"已沿用原实例已批准的同摘要权重清单（sha256={expected_sha[:12]}...，{len(decision.approved)} 项模型组合）到 SSH 候选容器。",
+            stream="stdout",
+            phase="activating",
+        )
+        return True
+
     def _update_ssh_managed_plugin(
         self,
         *,
@@ -7491,11 +7593,17 @@ class PluginDeployerRunner:
                 expected_process=expected_proc,
             )
 
+            local_expected_image_id = (
+                self._inspect_local_cached_image_id(pinned_image)
+                if runtime_mode == "container" and pinned_image
+                else None
+            )
             facts = plugin_ssh_deployer.inspect_remote_host(
                 client,
                 target_port=cand_port,
                 image_ref=pinned_image,
                 registry_host=registry_host,
+                expected_image_id=local_expected_image_id,
             )
             if strategy == "blue_green" and facts.port_in_use:
                 raise DeployerRunnerError(
@@ -7547,6 +7655,8 @@ class PluginDeployerRunner:
                     "image_ref": pinned_image,
                     "facts": facts,
                     "expected_arch": local_image_arch,
+                    "expected_image_id": local_expected_image_id
+                    or self._inspect_local_cached_image_id(pinned_image),
                 }
                 if self._local_image_streamer is not None:
                     transfer_kwargs["local_image_streamer"] = self._local_image_streamer
@@ -7798,10 +7908,27 @@ class PluginDeployerRunner:
                 expected_device=manifest.resource.device,
                 physical_gpu_uuid=binding.physical_gpu_uuid,
             )
-            self.api_client.plugins.activate(cand_id, act_req)
+            activated_cand = self.api_client.plugins.activate(cand_id, act_req)
             cand_receipt_doc.update(phase="active", launch=launch_payload)
             cand_receipt_doc.pop("requires_inspection", None)
             self._save_uv_receipt(cand_state_dir, cand_receipt_doc)
+
+            if (
+                runtime_mode == "container"
+                and manifest.asset_manifest_sha256
+                and current_resp.installation.manifest.asset_manifest_sha256
+                and manifest.asset_manifest_sha256
+                == current_resp.installation.manifest.asset_manifest_sha256
+            ):
+                self._carry_forward_ssh_candidate_asset_approval(
+                    previous_installation_id=normalized,
+                    candidate_installation_id=cand_id,
+                    candidate_resp=activated_cand,
+                    pinned_image=pinned_image,
+                    container_id=str(cand_launch_info.get("container_id") or ""),
+                    image_id=str(cand_launch_info.get("image_id") or ""),
+                    reporter=reporter,
+                )
 
             self._write_update_job_ledger(job_id, {"cutover_phase": "smoke_testing"})
             smoke_res = self._run_fixed_sample_smoke(
@@ -7817,6 +7944,31 @@ class PluginDeployerRunner:
             )
         except Exception as exc:
             if cand_id is not None:
+                try:
+                    c_cur = self.api_client.plugins.get(cand_id)
+                    if c_cur.installation.status == "prepared":
+                        self.api_client.plugins.cancel_prepared(
+                            cand_id, c_cur.installation.revision
+                        )
+                    elif c_cur.installation.status == "active":
+                        c_dis = self.api_client.plugins.disable(
+                            cand_id, c_cur.installation.revision
+                        )
+                        c_q = self.api_client.plugins.quiesce(
+                            cand_id, c_dis.installation.revision
+                        )
+                        self.api_client.plugins.retire(
+                            cand_id, c_q.installation.revision
+                        )
+                    elif c_cur.installation.status == "disabled":
+                        c_q = self.api_client.plugins.quiesce(
+                            cand_id, c_cur.installation.revision
+                        )
+                        self.api_client.plugins.retire(
+                            cand_id, c_q.installation.revision
+                        )
+                except Exception:
+                    pass
                 if cand_launched:
                     try:
                         plugin_ssh_deployer.manage_remote_instance(
@@ -7834,24 +7986,6 @@ class PluginDeployerRunner:
                         )
                     except Exception:
                         pass
-                try:
-                    c_cur = self.api_client.plugins.get(cand_id)
-                    if c_cur.installation.status == "prepared":
-                        self.api_client.plugins.cancel_prepared(
-                            cand_id, c_cur.installation.revision
-                        )
-                    elif c_cur.installation.status == "active":
-                        c_dis = self.api_client.plugins.disable(
-                            cand_id, c_cur.installation.revision
-                        )
-                        c_q = self.api_client.plugins.quiesce(
-                            cand_id, c_dis.installation.revision
-                        )
-                        self.api_client.plugins.retire(
-                            cand_id, c_q.installation.revision
-                        )
-                except Exception:
-                    pass
                 if cand_state_dir is not None:
                     shutil.rmtree(cand_state_dir, ignore_errors=True)
                 (self.state_root / "ssh-targets" / f"{cand_id}.json").unlink(
