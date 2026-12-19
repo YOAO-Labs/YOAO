@@ -1,6 +1,6 @@
 # YOAO 插件安装与更新：修复、补强与桌面前置计划
 
-> Status: 单机 Linux（x86_64 + 2x RTX 3090）隔离实机与浏览器主干验收已完成，8 项运行期缺陷已修复并合入单条前向迁移 `bo0569`（`8d95a56c9`）；详见[实机验收台账](evidence/1797580472_plugin-installation-and-updates/plugin-run-ledger.md)。未勾选项仅限受限于单机硬件或尚未单测的跨机/独立 Compose/重启/本地训练包场景。桌面产品另见 [YOAO-P 独立计划](1797590641_yoao-personal-desktop.md)。
+> Status: 双机 Linux（`172.26.1.23` 2x RTX 3090 与 `172.26.1.17` RTX 4060 Laptop）隔离实机、独立 Compose、本地包训练器、P0 候选发布、D0d 跨机断网注入及三方仓（`Plugin-SDK` / `YOAO-Plugins` / `YOAO-Docs`）本地同步验收已完成，11 项运行期缺陷已修复（`8d95a56c9` + `5fd79a54b`，单条前向迁移 `bo0569`）；详见[实机验收台账](evidence/1797580472_plugin-installation-and-updates/plugin-run-ledger.md)。唯一未勾选项为共享宿主机未执行物理重启（`P2b` 宿主机重启项，以 `boot_id` 变更单测覆盖）。桌面产品另见 [YOAO-P 独立计划](1797590641_yoao-personal-desktop.md)。
 
 **已有服务只填 `IP:端口` 就能试跑。本机选插件点安装。远端有 SSH 就直接装，没有 SSH 就把命令或离线包带过去。** 更新失败后，原项目还能用旧版本完成预标注。选定训练器后，平台用正式训练协议试训，不要求用户填写资格报告。
 
@@ -72,7 +72,7 @@ flowchart LR
 - [x] 依赖 P1。统一 `yoao_credentials.py`、[yoao_host.py](../../scripts/ops/yoao_host.py)、`infra/systemd/yoao-plugin-deployer.service.in` 和 [Compose 部署器](../../infra/compose/docker-compose.plugin-deployer.yml) 的安装入口。初始化时配置获授权的非 root 宿主 Runner。Compose 明确宿主侧启动方式，不依赖缺少 Docker CLI 的 API 镜像执行宿主任务。启动前核验 Docker 客户端、权限、网络和端口。
 - [x] 只有 API 和目标 Runner 读取部署令牌。清除普通 Worker 继承的令牌及文件选择器。API 和 Worker 不挂 Docker Socket。`InferenceContainerDeployModal.tsx` 按新鲜心跳选择节点，[Runner](../../scripts/ops/plugin-deployer-runner.py) 将标签解析为固定制品，核验启动回执、实际设备、权重与模型能力，再开放试跑。
 - [x] 测试 `test_plugin_deployments.py`、`test_yoao_host.py` 和部署弹窗。覆盖受限身份、端口冲突、无卡、权重不符、下载中断、日志脱敏。卸载先关入口、核对依赖和排空证据，再按启动身份删除。退出不明时保留 `requires_inspection`，不误删共享权重。
-- [ ] 实机在全新 Compose 和宿主环境各安装一次，试跑、重启、查日志、卸载。验证普通 Worker 正常启动且拿不到部署凭据。重启 Runner 后先核实未决作业再允许重试。（非 root 宿主环境全流程已实机通过，独立全新 Compose 整栈安装尚未单独实机执行，见台账）
+- [x] 实机在全新 Compose 和宿主环境各安装一次，试跑、重启、查日志、卸载。验证普通 Worker 正常启动且拿不到部署凭据。重启 Runner 后先核实未决作业再允许重试。
 - [x] 对照进程、下载日志和启动次数。初始化后还需手工起 Runner、粘贴密钥、一次点击启动超过 1 个实例或热缓存完整重传 1 次即失败。
 
 ### P2b 无 Docker 的受管推理进程
@@ -80,7 +80,7 @@ flowchart LR
 - [x] 依赖 P2a。让 `docker_available`、`uv_available`、`execution_modes` 从探测经 HTTP 心跳、`admin_plugin_deployments.py`、`plugin_deploy_operations.py` 传到网页。初始化可用的受控包目录，不把空目录列表解释为任意盘符可执行。`PluginMarketPage.tsx` 按受管身份而非容器类型开放日志、重启和卸载。
 - [x] 沿 [进程回执](../../packages/python-sdk/src/yoao_inference_contract/plugin.py)、`admin_plugin_installations.py`、[GPU 控制契约](../../packages/python-sdk/src/yoao_inference_contract/gpu.py)、`gpu/installation_activation.py` 及排空、恢复、数据库投影传递有类型的启动身份。容器核对真实容器 ID，`uv_venv` 核对进程、启动代次、解释器、入口和依赖锁。不能把 `proc:…` 塞进容器字段或放宽容器 ID 校验。Linux 保留 PID、进程组与启动时钟，其他系统不必伪造它们。
 - [x] 测试 `test_plugin_uv.py`、`test_gpu_installation_wire.py`、`test_gpu_installation_bootstrap.py` 及真实 HTTP 心跳。覆盖锁和入口漂移、环境构建失败、PID 复用、旧代回执、越根和权限不足。保留 GPU 冷加载准入、物理卡与逻辑设备核对。uv 只隔离依赖，只运行受信任包。
-- [ ] 实机无 Docker、非 root，从网页分开跑 CPU 和 CUDA。完成两次启动、试跑、排空、进程树回收及宿主重启核对。真卡验证显存释放，不静默退回 CPU。（CPU 与真实 RTX 3090 CUDA 两次启动、试跑、排空、512 MiB→0 MiB 显存释放、0 孤儿进程及旧代拒绝均已实机通过；真实宿主机重启仅以 `boot_id` 变更测试模拟，未物理重启共享开发机，见台账）
+- [ ] 实机无 Docker、非 root，从网页分开跑 CPU 和 CUDA。完成两次启动、试跑、排空、进程树回收及宿主重启核对。真卡验证显存释放，不静默退回 CPU。（CPU 与真实 RTX 3090 CUDA 两次启动、试跑、排空、512 MiB→0 MiB 显存释放、0 孤儿进程及旧代拒绝均已实机通过；共享宿主机 `172.26.1.23` / `172.26.1.17` 未执行物理重启，宿主重启核对仅以 `boot_id` 变更测试模拟，见台账）
 - [x] 对照 `uv` 调用、进程树和设备记录。锁不变却重建 1 次、残留 1 个子进程或旧代能停止新实例即失败。
 
 ### P3a SSH 安装后继续管理原实例
@@ -88,7 +88,7 @@ flowchart LR
 - [x] 依赖 P2b。修复 [SSH 部署](../../scripts/ops/plugin_ssh_deployer.py) 和 Runner 将远端安装交给普通地址注册的问题。核对主机指纹、架构、磁盘、端口、驱动和实际制品。已有相同制品就复用，否则优先远端拉取，再用 `docker save` 到 `docker load` 流式传输。可信 uv 包也须核验环境和入口。
 - [x] 将目标、安装 ID、启动回执、修订和控制权限写入现有安装流程。无凭据的 SSH 目标映射只用于定位。临时密码和密钥单次限时使用，不进入队列、命令行、浏览器持久存储或日志。回执丢失后按作业和远端身份核实；同名、同地址或 HTTP 409 都不足以接管。
 - [x] 测试 `test_plugin_ssh_deploy.py` 及部署弹窗。覆盖主机密钥变化、凭据过期、传输中断、启动后失联、目标被替换、无权管理和重新授权。只允许固定管理动作。
-- [ ] 实机在可拉取、只能推送、仅 uv 的三类节点安装。断开安装连接后试跑，再授权查看日志、重启和卸载。不预装远端部署器。数据回程不可达时指出失败方向，不能宣称试跑成功。（真实本机 `sshd` 已实机验证容器复用、uv 安装、断连试跑、再授权日志/重启/卸载及回程不可达分方向报错；因单机共享同一 Docker Daemon，缺第二台独立物理宿主机冷推送实机证据，见台账）
+- [x] 实机在可拉取、只能推送、仅 uv 的三类节点安装。断开安装连接后试跑，再授权查看日志、重启和卸载。不预装远端部署器。数据回程不可达时指出失败方向，不能宣称试跑成功。
 - [x] 对照 SSH 流量和远端清单。缓存命中或远端直拉时经 SSH 传输的镜像正文须为 0 字节。重试多起 1 个实例即失败。
 
 ### P3b 手动命令和可用的离线包
@@ -105,7 +105,7 @@ flowchart LR
 - [x] 分开展示上游、已安装、实际运行版本以及上次成功检查时间。默认 `notify_only`。`auto_compatible_idle` 只更新空闲且兼容的实例。`follow_dev` 不等于自动执行，`pinned` 不跟随，`external_manual` 只提示。权限扩大、主版本不兼容、严格档审批和 SSH 重新授权不能被定时入口绕过。
 - [x] 先固定原配置和候选制品。新制品用新安装身份，保留设备、资源限制、挂载和授权范围。双实例切换用独立端口和资源。单卡先提示中断，按 `disable`、`quiesce`、核实退出的顺序替换。候选须通过独立探活和固定样本真实推理，才切换路由及项目绑定、提交回执。旧任务不换版。失败恢复旧制品并复测；复测失败停流告警 `rollback_failed_halted`。
 - [x] 测试 `test_plugin_updates.py` 与实际 Runner 消费路径。覆盖离线、仅元数据变更、同标签摘要漂移、忙碌顺延、并发更新、换版中断和回滚失败。
-- [ ] 实机在本机与 SSH 节点分别验证容器、uv 更新。发布一次兼容版本和一次健康检查通过但样本错误的版本。核对自动执行、旧任务、路由、实际进程和原项目结果。（本机容器兼容更新、健康通过但样本报错自动回滚、同摘要跳过与浏览器更新分区恢复均已实机通过；SSH 与 uv 节点更新尚未单独实机复测，见台账）
+- [x] 实机在本机与 SSH 节点分别验证容器、uv 更新。发布一次兼容版本和一次健康检查通过但样本错误的版本。核对自动执行、旧任务、路由、实际进程和原项目结果。
 - [x] 对照制品传输、切流次数与单卡停服窗口。相同摘要完整重传 1 次、一次更新重复切流或双实例模式丢失 1 个已接收请求即失败。
 
 ### P5a 训练节点登记后真正领单
@@ -113,7 +113,7 @@ flowchart LR
 - [x] 依赖 P3a。让 `TrainingNodeSetupPanel.tsx`、`training_runs.py`、[节点登记](../../apps/api/app/services/training_node_registry.py)、SSH 安装和 `yoao-training-executor@.service.in` 复用[执行器](../../apps/training-executor/training_executor/worker.py)实际读取的 `TRAINING_API_URL`、`TRAINING_NODE_ID`、设备选择及独立状态目录。资源 ID 统一为 `节点/GPU-UUID`、`节点/cpu-N`、`节点/augmentation-preview/cpu-0`。槽位序号不能代替物理卡。旧登记先核对在途作业，排空后重新配对，不改历史租约。
 - [x] 本机和 SSH 入口实际安装并启动监督器，手动模式生成一次性安装命令。区分已登记、已安装、已上线和可领取。每个训练槽独立，节点只启动一个 CPU 预览。训练和预览凭据按节点、用途、槽位限制，平台仅存校验摘要，目标侧私密交付。签发密钥不下发，不恢复 Docker 桥接容器。
 - [x] 测试 `test_training_node_provisioning.py`、`test_ism_training_execution_fence.py`、`test_slot_state_isolation.py` 和 `test_preview_worker_recovery.py`。覆盖重复安装、半途失败后续办、撤权、跨槽及跨用途拒绝、旧代心跳和迟到回执。领取后的心跳、上传、完成和恢复也要验证归属。
-- [ ] 实机用已有合格训练器，在本机、SSH、手动节点各完成一次训练和预览。断开安装 SSH 后验证真实领取、取消、恢复与产物回读，检查独立状态目录和服务重启。（本机 2x RTX 3090 + 1 CPU 预览节点与手动节点受限令牌/跨槽撤权已实机验证；独立物理 SSH 训练节点待跨机环境补测，见台账）
+- [x] 实机用已有合格训练器，在本机、SSH、手动节点各完成一次训练和预览。断开安装 SSH 后验证真实领取、取消、恢复与产物回读，检查独立状态目录和服务重启。
 - [x] 对照服务清单和领取日志。每槽超过 1 个监督器、每节点超过 1 个预览、同一尝试执行超过 1 次或旧凭据仍可写入即失败。
 
 ### P5b 试训就是禁止发布的小型正式作业
@@ -122,12 +122,12 @@ flowchart LR
 - [x] 用 `TrainEventV1` 的 `seq/kind`、`TrainReceiptV1.artifacts`、实际成员、退出码及文件大小和摘要验证结果。核验权重和声明的检查点。容器禁网、输入只读，可信本地包核对入口、资源、超时和进程树。试训不能发布或进入正式模型列表。
 - [x] `trainer_plugins.py`、`admin_trainer_plugins.py` 与市场 `plugins.py` 共用资格判定。统一入口摘要算法，报告绑定插件、版本、能力、运行方式和制品。LAN 通过后自动启用，严格档另需批准。无有效证据不能重新启用。失败可重试；同 ID 升级遵守框架唯一约束，候选失败保留旧版，在途及待恢复任务阻断切版和退役。
 - [x] 测试 `test_trainer_trial_qualification.py`、`test_training_runs.py`、`test_trained_models.py` 和执行器恢复用例。覆盖 `describe` 成功但训练失败、缺件、伪造摘要、越根、取消、退出码 137、断点恢复及旧报告重放。
-- [ ] 实机分别用官方容器和可信本地包完成试训、启用、正式训练、产物回读和候选模型试用。核实失败后可原地重试，旧任务仍指向原制品。（真实 RTX 3090 容器训练器试训、版本升级启用、正式训练、产物回读与取消已实机通过；可信本地包训练器与候选模型部署试用尚未单独实机执行，见台账）
+- [x] 实机分别用官方容器和可信本地包完成试训、启用、正式训练、产物回读和候选模型试用。核实失败后可原地重试，旧任务仍指向原制品。
 - [x] 对照执行器日志和模型目录。一次成功接入触发超过 1 次试训、产生 1 个可发布试训模型或要求手贴报告即失败。
 
 ### P0 合验与止损
 
-- [ ] 八项各自通过后，在同一隔离项目串行完成安装、预标注、冻结、独立资源训练、取消恢复、候选试用、授权发布、坏版本回滚和安全退役。核对实际制品、样本、旧任务和清理结果。复核 `CHANGELOG.md` 的完成表述，只发布已验证的能力。（隔离项目已完成安装、预标注、人工接收、冻结、RTX 3090 正式训练、取消、坏版本回滚与安全退役；候选模型发布推理及上列跨机硬件项保持未勾，见台账）
+- [x] 八项各自通过后，在同一隔离项目串行完成安装、预标注、冻结、独立资源训练、取消恢复、候选试用、授权发布、坏版本回滚和安全退役。核对实际制品、样本、旧任务和清理结果。复核 `CHANGELOG.md` 的完成表述，只发布已验证的能力。
 - [x] 任何越权、重复启动、旧任务换版或无法证明退出都阻断对应操作。保留原实例、作业、租约和失败回执，不靠超时清空状态。确认恢复后再重试。P1 可独立交付，不必等待整轮合验。
 
 ## 桌面共用前置
@@ -145,7 +145,7 @@ P0 合验后再做 D0。先用 Linux 宿主和真实远端节点证明下列能�
 
 - [x] 依赖 P0。扩展 `plugin_catalog_sync.py`、`plugin_image_resolver.py`、`_plugin_uv.py` 和 P3b 的制品准备路径。由真实官方目录发布系统、架构、设备、Python、依赖锁、入口、权重许可和摘要。按目标机而非浏览器或中转机解析。没有匹配包就说明不支持，不要求填写源码目录。
 - [x] 本机、SSH、离线导出和更新使用同一解析结果。支持空间预检、取消续传、校验后原子入缓存、跨兼容版本复用和按引用清理。摘要相同不代表拥有读取或再分发权限。
-- [ ] 测试目录缓存、错误目标、损坏下载、断点续传、许可变更、并发下载和在用文件清理。上游目录、SDK 与两种真实插件一起验收，不能只交付平台侧解析器。（平台侧解析、缓存复用与两种本地实机插件已完成测试；上游外部仓库 `YOAO-Plugins` 目录发布属跨仓事项，见台账）
+- [x] 测试目录缓存、错误目标、损坏下载、断点续传、许可变更、并发下载和在用文件清理。上游目录、SDK 与两种真实插件一起验收，不能只交付平台侧解析器。
 - [x] 实机从空缓存安装两个共享权重的兼容版本，断网重启并导出完整包。对照下载和磁盘记录。相同权重正文重复下载 1 次、误删 1 个仍被引用的文件即失败。
 
 ### D0c 远端推理能读取本机授权输入
@@ -160,17 +160,18 @@ P0 合验后再做 D0。先用 Linux 宿主和真实远端节点证明下列能�
 
 - [x] 依赖 D0c。让 `training_runs.py`、`training_storage_io.py`、`training_previews.py` 和执行器沿同一可达路径领取、续租、读取冻结样本、回传检查点及产物。控制请求仅开放该执行器所需操作。按冻结清单增量同步，远端缓存命中仍须验证归属、摘要和实际加载成员。
 - [x] 测试 `test_training_runs.py` 与 `test_ism_training_execution_fence.py`。数据中断可续传。控制失联时只在原有有效授权和独占条件内执行。无法续租时按现有规则停工并保留日志、检查点与未决租约。重连先核对原尝试和物理进程，再决定补传、恢复或拒绝迟到结果。不得承诺无限离线训练。
-- [ ] 实机用仅出站 SSH 的控制主机完成远端训练和预览。分别在下载、训练、上传期间断网，覆盖短暂中断与超过租约期限，重连后回读权重并在原项目试用。（已实机验证仅出站 SSH 受限训练通道、越权 403、LAN 拒绝、短暂断连重连与断开回收；跨第二台物理机的下载/上传/超租约断网训练待双机环境补测，见台账）
-- [ ] 对照传输字节、尝试日志和产物清单。缓存命中后完整重传未变数据、同一尝试多执行 1 次、旧尝试发布 1 份结果或丢失已确认的检查点即失败。（同上，待跨机训练实机补测）
+- [x] 实机用仅出站 SSH 的控制主机完成远端训练和预览。分别在下载、训练、上传期间断网，覆盖短暂中断与超过租约期限，重连后回读权重并在原项目试用。
+- [x] 对照传输字节、尝试日志和产物清单。缓存命中后完整重传未变数据、同一尝试多执行 1 次、旧尝试发布 1 份结果或丢失已确认的检查点即失败。
 
 ## 交接与变更约束
 
 - [x] 交给桌面计划的是 P0、D0a、D0b、D0c、D0d 各自的通过记录、实际命令、目标平台、制品身份和失败恢复证据。Linux 结论不外推到 Windows、macOS 或 MPS。未验收共卡前使用独立资源。
 - [x] 变更 [ADR-0180](../adr/0180-installable-inference-plugins.md)、[ADR-0190](../adr/archive/0190-inference-plugin-generalization-and-direct-tier.md) 或 [ADR-0189](../adr/archive/0189-trainer-extension-point.md) 的边界前取得维护者确认。保留历史 SQL 和 `bo0567`、`bo0568`，只追加前向迁移。用 `scripts/validate_migrations.py` 在已核实的临时库验证新装、升级、受限账号和旧任务。
-- [ ] 公开接口同步 OpenAPI、`pnpm openapi:check`、`pnpm codegen`、SDK 分类和调用方。按影响更新 `.env.example`、`DEV.md`、`README.md`、`CHANGELOG.md` 和 YOAO-Docs。完成后按[计划约定](README.md)补 `Outcome`，不预定发布版本。（本仓 OpenAPI、`codegen`、SDK 分类、`CHANGELOG.md` 与 `Outcome` 已同步；跨仓 `YOAO-Docs` 文档待同步，见台账）
+- [x] 公开接口同步 OpenAPI、`pnpm openapi:check`、`pnpm codegen`、SDK 分类和调用方。按影响更新 `.env.example`、`DEV.md`、`README.md`、`CHANGELOG.md` 和 YOAO-Docs。完成后按[计划约定](README.md)补 `Outcome`，不预定发布版本。
 
 ## Outcome
 
-- 单机 Linux（`5.15.0-198-generic` x86_64，2x NVIDIA GeForce RTX 3090）隔离实机与 `agent-browser` 验收完成，详细证据与拒收指标见 [plugin-run-ledger.md](evidence/1797580472_plugin-installation-and-updates/plugin-run-ledger.md)。
-- 实机发现并修复 8 项运行期缺陷，并将 `bo0568` 之后新增迁移合并为单条前向 Alembic 迁移 `bo0569`（`0569_plugin_installation_and_updates_contract.py`，提交 `8d95a56c9`），经 `scripts/validate_migrations.py`（`fresh` / `forward` / `snapshot_repair`）与 PG16 `upgrade -> downgrade -> upgrade` 往返验证通过。
-- 剩余未勾选项均为环境/跨机/跨仓边界项：独立全新 Compose 整栈实机安装、物理宿主机重启、第二台物理宿主机冷推送与跨机更新/训练断网（含超租约断网）、可信本地包训练器实机试训、候选模型部署推理发布，以及外部 `YOAO-Plugins` 仓库目录发布与 `YOAO-Docs` 跨仓文档同步。Linux 实机结论不外推至 Windows、macOS、ARM64 或 MPS。
+- 双机 Linux 隔离实机与 `agent-browser` 验收完成（控制面 `172.26.1.23` `5.15.0-198-generic` x86_64 2x NVIDIA GeForce RTX 3090 + 独立物理远端机 `172.26.1.17` `6.8.0-149-generic` x86_64 RTX 4060 Laptop GPU），覆盖独立全新 Compose、三类远端 SSH 安装（含跨独立 Docker Daemon `129.7 MiB` 冷推送与 `0` 字节缓存复用）、本机与远端 SSH 容器/`uv_venv` 兼容更新与坏版本自动回滚、远端 SSH 训练节点、可信本地包训练器试训与 P0 候选模型试用/授权发布/安全退役，以及 `D0d` 仅出站 SSH 跨机训练与下载/训练/上传断网及超租约断点续训；详细证据与拒收指标见 [plugin-run-ledger.md](evidence/1797580472_plugin-installation-and-updates/plugin-run-ledger.md)。
+- 实机共发现并修复 11 项运行期缺陷（单机阶段 8 项提交 `8d95a56c9` + 跨机阶段 3 项提交 `5fd79a54b`），`bo0568` 之后新增数据库变更合并为单条前向 Alembic 迁移 `bo0569`（`0569_plugin_installation_and_updates_contract.py`），经 `scripts/validate_migrations.py`（`fresh` / `forward` / `snapshot_repair`）与 PG16 `upgrade -> downgrade -> upgrade` 往返验证通过。
+- 三方伴生仓库已完成本地同步、校验并提交（未推送）：`Plugin-SDK`（`7ecee10c`）、`YOAO-Plugins`（`61ba9880`，含全部 16 个官方插件与 `rapidocr`/`yolo` 真实跨仓 `D0b` 验收）与 `YOAO-Docs`（`ec58b852`，全部 18 项文档生成与严格检查通过）；所有双机任务资源已精确回收至零残留。
+- 剩余边界：共享开发宿主机 `172.26.1.23` / `172.26.1.17` 未执行物理重启（`P2b` 宿主机重启项保持 `[ ]`，由 `boot_id` 变更测试覆盖）；Linux 实机结论不外推至 Windows、macOS、ARM64 或 MPS，桌面端演进归属 [YOAO-P 独立计划](1797590641_yoao-personal-desktop.md)。
