@@ -1590,12 +1590,15 @@ async def run_runner_installation_fixed_sample_smoke(
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerCandidateSmokeOut:
     import base64
-    from app.services.inference_backend_control import (
-        backend_control_service,
-        capture_backend_endpoint_subject,
-    )
+    from app.services.inference_backend_control import backend_control_service
+    from app.services.inference_model_execution import model_execution_port
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.prediction_shapes import to_internal_shape
+    from yoao_inference_contract.execution import (
+        FrozenModelOperation,
+        ModelExecutionError,
+        thaw_json,
+    )
 
     topology = InferenceTopologyData(db)
     inst = await topology.get_plugin_installation(installation_id)
@@ -1654,35 +1657,33 @@ async def run_runner_installation_fixed_sample_smoke(
         uploaded_key = None
         sample_url = _FIXED_SAMPLE_PNG_DATA_URI
 
+    smoke_task_id = f"fixed-sample-{installation_id}"
     try:
-        subject = await capture_backend_endpoint_subject(
-            db,
-            inst.registry_id,
+        smoke_request = FrozenModelOperation(
             request_id=uuid.uuid4(),
-            purpose="control",
+            operation="batch_predict",
+            task_inputs=({"id": smoke_task_id, "file_path": sample_url},),
+            context=predict_ctx or None,
+            project_id=None,
+            requested_registry_id=inst.registry_id,
+            requested_pool_id=None,
+            endpoint_registry_id=None,
+            required_instance_id=inst.registry_id,
+            route_owner=f"plugin-update-smoke:{installation_id}",
+            route_operation="backend_http",
         )
-        endpoint = subject.reveal_endpoint()
-        import httpx
-
-        headers: dict[str, str] = {}
-        if endpoint.auth_method == "token" and endpoint.auth_token:
-            headers["Authorization"] = f"Bearer {endpoint.auth_token}"
-        smoke_task_id = f"fixed-sample-{installation_id}"
-        predict_body: dict[str, Any] = {
-            "tasks": [{"id": smoke_task_id, "file_path": sample_url}],
-        }
-        if predict_ctx:
-            predict_body["context"] = predict_ctx
-        async with httpx.AsyncClient(
-            timeout=30.0, follow_redirects=False, trust_env=False
-        ) as http_client:
-            resp = await http_client.post(
-                f"{endpoint.url.rstrip('/')}/predict",
-                headers=headers,
-                json=predict_body,
-            )
+        execution = await model_execution_port(db).execute(smoke_request)
     except HTTPException:
         raise
+    except ModelExecutionError as exc:
+        detail = thaw_json(exc.failure.detail) if exc.failure.detail else str(exc)
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_fixed_sample_failed",
+                "message": f"候选实例固定样本真实推理请求失败：{detail}",
+            },
+        ) from None
     except Exception as exc:
         raise HTTPException(
             status_code=422,
@@ -1704,34 +1705,8 @@ async def run_runner_installation_fixed_sample_smoke(
             except Exception:
                 pass
 
-    if resp.status_code != 200:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_candidate_fixed_sample_failed",
-                "message": f"候选实例固定样本推理返回 HTTP {resp.status_code}：{resp.text[:240]}",
-            },
-        )
-    try:
-        parsed = resp.json()
-    except ValueError:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_candidate_fixed_sample_invalid_json",
-                "message": "候选实例固定样本推理返回非 JSON 载荷。",
-            },
-        ) from None
-    if not isinstance(parsed, Mapping) or not isinstance(parsed.get("results"), list):
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_candidate_fixed_sample_malformed",
-                "message": "候选实例固定样本推理响应缺少 results 数组。",
-            },
-        )
-    results_list = parsed["results"]
-    if len(results_list) != 1 or not isinstance(results_list[0], Mapping):
+    results_list = list(execution.results or ())
+    if len(results_list) != 1:
         raise HTTPException(
             status_code=422,
             detail={
@@ -1740,7 +1715,7 @@ async def run_runner_installation_fixed_sample_smoke(
             },
         )
     first_item = results_list[0]
-    raw_shapes = first_item.get("result")
+    raw_shapes = thaw_json(first_item.result)
     if not isinstance(raw_shapes, list):
         raise HTTPException(
             status_code=422,
@@ -1767,7 +1742,7 @@ async def run_runner_installation_fixed_sample_smoke(
                     "message": "候选实例固定样本推理返回的几何标注无法通过协议校验。",
                 },
             )
-    score = first_item.get("score")
+    score = first_item.score
     if score is not None and (
         isinstance(score, bool)
         or not isinstance(score, (int, float))
@@ -1788,8 +1763,8 @@ async def run_runner_installation_fixed_sample_smoke(
         fixed_sample_ok=True,
         shape_count=len(raw_shapes),
         model_version=(
-            str(first_item["model_version"])
-            if isinstance(first_item.get("model_version"), str)
+            str(first_item.model_version)
+            if isinstance(first_item.model_version, str)
             else None
         ),
     )

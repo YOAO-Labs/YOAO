@@ -1266,3 +1266,14 @@ async def test_enforce_routing_and_quiescence_parity_across_external_and_control
     assert drained.continuity == expected_continuity
     assert drained.active_scopes == 0
     assert drained.uncertain_scopes == 0
+
+
+def test_decode_routing_backend_ignores_scope_project_id_column() -> None:
+    import uuid
+    from yoao_inference.routing import _decode_routing_backend
+
+    row = _registry_row(_LEGACY_ID)
+    row["scope_project_id"] = str(uuid.uuid4())
+    decoded = _decode_routing_backend(row)
+    assert decoded.id == _LEGACY_ID
+    assert decoded.url == row["url"]

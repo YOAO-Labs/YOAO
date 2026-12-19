@@ -1173,7 +1173,7 @@ def detect_nvidia_gpus(node_name: str) -> list[dict[str, Any]]:
             mem_mb = None
         slots.append(
             {
-                "gpu_resource_id": f"{node_name}/gpu-{idx}",
+                "gpu_resource_id": f"{node_name}/{gpu_uuid}",
                 "physical_gpu_uuid": gpu_uuid,
                 "name": gpu_name,
                 "memory_mb": mem_mb,
@@ -4454,7 +4454,7 @@ class PluginDeployerRunner:
                         rolled_back=True,
                     )
                 gpu_uuid = resolved_gpu_uuid
-                gpu_resource_id = gpu_resource_id or f"ssh:{ssh_host}/gpu-0"
+                gpu_resource_id = gpu_resource_id or f"ssh:{ssh_host}/{gpu_uuid}"
                 binding = PluginResourceBinding(
                     gpu_resource_id=gpu_resource_id,
                     physical_gpu_uuid=gpu_uuid,
@@ -6652,8 +6652,14 @@ class PluginDeployerRunner:
             cand_inst = activated.installation
 
             auto_approved = False
-            if cand_inst.manifest.asset_manifest_sha256 and bool(
-                payload.get("auto_approve_official_assets")
+            same_asset_manifest = bool(
+                cand_inst.manifest.asset_manifest_sha256
+                and orig_cfg.manifest.asset_manifest_sha256
+                and cand_inst.manifest.asset_manifest_sha256
+                == orig_cfg.manifest.asset_manifest_sha256
+            )
+            if cand_inst.manifest.asset_manifest_sha256 and (
+                bool(payload.get("auto_approve_official_assets")) or same_asset_manifest
             ):
                 auto_approved = self._auto_approve_official_assets(
                     cand_deployment, cand_state_dir, cand_inst, reporter

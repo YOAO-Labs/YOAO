@@ -812,10 +812,7 @@ async def activate(
     )
     routing_id_str = str(routing_id)
 
-    if (
-        _is_local_gpu(reserved)
-        and saga_ctx.get("routing_authorized_id") != routing_id_str
-    ):
+    if saga_ctx.get("routing_authorized_id") != routing_id_str:
         try:
             await topology.authorize_plugin_routing_replacement(
                 installation_id,

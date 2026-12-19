@@ -86,16 +86,20 @@ async def activate_gpu_installation(
             raise GPUArbiterDispatchError(
                 GPUArbiterErrorCode.NOT_READY, message="installation identity changed"
             )
+        from yoao_inference_contract.execution import thaw_json
+
         expected_proc = request.process_identity.model_dump(mode="json")
-        launch_proc = {
-            k: v
-            for k, v in launch.items()
-            if k not in {"installation_id", "registry_id", "resource"}
-        }
+        launch_proc = thaw_json(
+            {
+                k: v
+                for k, v in launch.items()
+                if k not in {"installation_id", "registry_id", "resource"}
+            }
+        )
         if launch_proc != expected_proc or any(
             not isinstance(item, Mapping)
             or item.get("boot_id") == request.boot_id
-            or item.get("process_identity") == expected_proc
+            or thaw_json(item.get("process_identity")) == expected_proc
             or (
                 isinstance(item.get("process_identity"), Mapping)
                 and (

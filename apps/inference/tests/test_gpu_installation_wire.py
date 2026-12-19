@@ -334,3 +334,89 @@ async def test_p2b_installation_wire_round_trips_typed_uv_process_identity_witho
         json_module.dumps(bad_payload).encode(),
     )
     assert status == 400
+
+
+@pytest.mark.asyncio
+async def test_uv_venv_activation_identity_compares_frozen_tuple_entrypoint_with_json_list() -> (
+    None
+):
+    from types import SimpleNamespace
+    import uuid
+    from yoao_inference.gpu.installation_activation import activate_gpu_installation
+    from yoao_inference_contract.execution import freeze_json
+
+    inst_id = uuid.uuid4()
+    proc_identity = GPUProcessLaunchIdentity(
+        pid=24680,
+        pgid=24680,
+        start_ticks="123456789",
+        launch_generation=1,
+        python_executable="/var/lib/yoao/uv/venv/bin/python",
+        venv_path="/var/lib/yoao/uv/venv",
+        entrypoint=["python", "server.py"],
+        lockfile_sha256="a" * 64,
+        entrypoint_sha256="b" * 64,
+    )
+    launch_doc = freeze_json(
+        {
+            "installation_id": str(inst_id),
+            "registry_id": str(inst_id),
+            "resource": {"gpu_resource_id": "node-1/GPU-1", "logical_device": "cuda:0"},
+            **proc_identity.model_dump(mode="json"),
+        }
+    )
+    extra = freeze_json(
+        {
+            "plugin": {
+                "installation_id": str(inst_id),
+                "status": "prepared",
+                "revision": 2,
+                "execution_mode": "uv_venv",
+                "resource": {
+                    "gpu_resource_id": "node-1/GPU-1",
+                    "logical_device": "cuda:0",
+                },
+                "manifest": {
+                    "execution_mode": "uv_venv",
+                    "entrypoint": ["python", "server.py"],
+                    "lockfile_sha256": "a" * 64,
+                },
+            },
+            "plugin_lifecycle": {
+                "launch": launch_doc,
+                "stopped": [],
+            },
+        }
+    )
+
+    class _EndpointSource:
+        async def open_owned(self, *args, **kwargs):
+            return SimpleNamespace(
+                registry_id=inst_id,
+                url="http://127.0.0.1:39648",
+                gpu_resource_id="node-1/GPU-1",
+                extra_params=extra,
+            )
+
+    class _SentinelTransport:
+        async def health_meta(self, *args, **kwargs):
+            raise RuntimeError("reached_post_identity_stage")
+
+    req = GPUInstallationControlRequest(
+        registry_id=inst_id,
+        resource_id="node-1/GPU-1",
+        endpoint="http://127.0.0.1:39648",
+        boot_id="boot-1",
+        operation_id=uuid.uuid4(),
+        pool_ids=["pool-1"],
+        process_identity=proc_identity,
+    )
+    with pytest.raises(RuntimeError, match="reached_post_identity_stage"):
+        await activate_gpu_installation(
+            req,
+            data=None,
+            signer_factory=lambda *a, **k: None,
+            endpoint_source=_EndpointSource(),
+            backend_transport=_SentinelTransport(),
+            readiness_demoter=None,
+        )

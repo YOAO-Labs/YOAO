@@ -3759,7 +3759,7 @@ def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and
 
 
 @pytest.mark.asyncio
-async def test_p2b_bo0570_postgres_typed_uv_process_identity_and_strict_64_hex_container_id(
+async def test_p2b_bo0569_postgres_typed_uv_process_identity_and_strict_64_hex_container_id(
     db_session,
 ):
     from uuid import uuid5

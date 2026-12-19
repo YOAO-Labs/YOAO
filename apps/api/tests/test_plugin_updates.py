@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
 
 from fastapi.testclient import TestClient
-import httpx
 import pytest
 from sqlalchemy import text
 
@@ -2042,63 +2041,44 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
     project.ml_backend_pool_id = old_pool.id
     await db_session.flush()
 
-    bad_transport = httpx.MockTransport(
-        lambda req: httpx.Response(
-            200, json={"results": [{"task": "x", "result": "bad"}]}
-        )
-    )
-    good_transport = httpx.MockTransport(
-        lambda req: httpx.Response(
-            200,
-            json={
-                "results": [
-                    {
-                        "task": json.loads(req.content.decode("utf-8"))["tasks"][0][
-                            "id"
-                        ],
-                        "result": [
-                            {
-                                "type": "rectanglelabels",
-                                "value": {
-                                    "x": 10,
-                                    "y": 10,
-                                    "width": 30,
-                                    "height": 12,
-                                    "rectanglelabels": ["text"],
-                                },
-                                "score": 0.95,
-                            }
-                        ],
-                        "score": 0.95,
-                        "model_version": "rapidocr-1.1.0",
-                    }
-                ]
-            },
-        )
-    )
     fake_ctrl = MagicMock()
     fake_ctrl.check_health = AsyncMock(return_value=True)
-    fake_subject = MagicMock()
-    fake_subject.reveal_endpoint.return_value = SimpleNamespace(
-        url=f"http://127.0.0.1:18302/{cand_id.hex[:6]}",
-        auth_method="token",
-        auth_token="n" * 40,
+    bad_port = MagicMock()
+    bad_port.execute = AsyncMock(
+        return_value=SimpleNamespace(results=(SimpleNamespace(result="bad"),))
+    )
+    good_port = MagicMock()
+    good_port.execute = AsyncMock(
+        return_value=SimpleNamespace(
+            results=(
+                SimpleNamespace(
+                    result=(
+                        {
+                            "type": "rectanglelabels",
+                            "value": {
+                                "x": 10,
+                                "y": 10,
+                                "width": 30,
+                                "height": 12,
+                                "rectanglelabels": ["text"],
+                            },
+                            "score": 0.95,
+                        },
+                    ),
+                    score=0.95,
+                    model_version="1.1.0",
+                ),
+            )
+        )
     )
 
-    real_async_client = httpx.AsyncClient
-    with (
-        patch(
-            "app.services.inference_backend_control.backend_control_service",
-            return_value=fake_ctrl,
-        ),
-        patch(
-            "app.services.inference_backend_control.capture_backend_endpoint_subject",
-            new=AsyncMock(return_value=fake_subject),
-        ),
+    with patch(
+        "app.services.inference_backend_control.backend_control_service",
+        return_value=fake_ctrl,
     ):
         with patch(
-            "httpx.AsyncClient",
-            side_effect=lambda **kw: real_async_client(transport=bad_transport),
+            "app.services.inference_model_execution.model_execution_port",
+            return_value=bad_port,
         ):
             with pytest.raises(deployments_api.HTTPException) as bad_exc:
                 await deployments_api.run_runner_installation_fixed_sample_smoke(
@@ -2118,8 +2098,8 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
             assert bad_exc.value.status_code == 422
 
         with patch(
-            "httpx.AsyncClient",
-            side_effect=lambda **kw: real_async_client(transport=good_transport),
+            "app.services.inference_model_execution.model_execution_port",
+            return_value=good_port,
         ):
             smoke_ok = await deployments_api.run_runner_installation_fixed_sample_smoke(
                 cand_id,

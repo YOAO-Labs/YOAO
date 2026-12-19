@@ -1361,6 +1361,7 @@ def _decode_routing_backend(value: Any) -> BackendHealthRow:
     raw = dict(_json_object(value))
     raw.pop("plugin_activation_phase", None)
     raw.pop("plugin_activation_context", None)
+    raw.pop("scope_project_id", None)
     values = _record_values(raw, _ROUTING_BACKEND_FIELDS)
     auth_revision = values.pop("auth_revision")
     if type(auth_revision) is not int or auth_revision < 0:

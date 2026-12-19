@@ -1963,3 +1963,65 @@ def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retr
     assert ("retire", prepared_inst_id) not in plugins_api.calls
     assert store.read(f"{j1['id']}.json")["requires_inspection"] is False
     assert store.pending_inspection_jobs(deployment="local") == []
+
+
+def test_ssh_preflight_uv_path_and_nonroot_container_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ssh_mod = plugin_ssh_deployer
+    seen_cmds: list[str] = []
+
+    def fake_exec(client, cmd: str, *, timeout: float = 30.0):
+        seen_cmds.append(cmd)
+        if "uname -s" in cmd:
+            return 0, "Linux\n", ""
+        if "uname -m" in cmd:
+            return 0, "x86_64\n", ""
+        if "docker info" in cmd:
+            return 0, "Server Version: 29.1.0\n", ""
+        if "command -v uv" in cmd:
+            assert "$HOME/.local/bin" in cmd
+            return 0, "/home/ubuntu/.local/bin/uv\n", ""
+        if "connect_ex" in cmd:
+            return 1, "", ""
+        if "python3 -c" in cmd:
+            return 0, "3.12.4\n", ""
+        if "df -Pm" in cmd:
+            return 0, "50000\n", ""
+        if "nvidia-smi" in cmd:
+            return 1, "", "no gpu"
+        if "docker inspect --format '{{.Id}}'" in cmd:
+            return 1, "", "No such container"
+        if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
+            return 0, "/home/ubuntu/.local/state/yoao-remote-plugins/inst-1\n", ""
+        if cmd == "id -u && id -g":
+            return 0, "1000\n1000\n", ""
+        if "docker run -d" in cmd:
+            assert "--user 1000:1000" in cmd
+            return 0, "a" * 64 + "\n", ""
+        if (
+            "docker inspect --format '{{.Id}}|{{.Image}}|{{.State.Running}}|{{.State.StartedAt}}'"
+            in cmd
+        ):
+            return 0, f"{'a' * 64}|sha256:{'b' * 64}|true|2026-12-19T00:00:00Z\n", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(ssh_mod, "_exec_fixed", fake_exec)
+    monkeypatch.setattr(ssh_mod, "_write_remote_private_file", lambda *a, **k: None)
+
+    facts = ssh_mod.inspect_remote_host(object(), target_port=18900)
+    assert facts.uv_available is True
+
+    launched = ssh_mod.deploy_remote_container(
+        object(),
+        installation_id="inst-1",
+        registry_id="inst-1",
+        image_ref=f"ghcr.io/yoao-labs/yolo@sha256:{'c' * 64}",
+        host_port=18900,
+        container_port=8000,
+        cpus=1,
+        auth_token="tok-123",
+        facts=facts,
+    )
+    assert launched["container_id"] == "a" * 64
+    assert any("--user 1000:1000" in c for c in seen_cmds)

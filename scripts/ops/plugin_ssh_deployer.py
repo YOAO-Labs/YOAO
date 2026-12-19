@@ -416,7 +416,11 @@ def inspect_remote_host(
             )
             nvidia_runtime_ok = nrc == 0
 
-    u_rc, _, _ = _exec_fixed(client, "command -v uv", timeout=10)
+    u_rc, _, _ = _exec_fixed(
+        client,
+        'PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" command -v uv',
+        timeout=10,
+    )
     uv_ok = u_rc == 0
 
     py_rc, py_out, _ = _exec_fixed(
@@ -1032,6 +1036,13 @@ def deploy_remote_container(
         client, env_file_path, env_content.encode("utf-8"), mode=0o600
     )
 
+    id_rc, id_out, _ = _exec_fixed(client, "id -u && id -g", timeout=10)
+    remote_user_spec: str | None = None
+    if id_rc == 0:
+        id_lines = [line.strip() for line in id_out.splitlines() if line.strip()]
+        if len(id_lines) >= 2 and id_lines[0].isdigit() and id_lines[1].isdigit():
+            remote_user_spec = f"{id_lines[0]}:{id_lines[1]}"
+
     run_args = [
         "docker",
         "run",
@@ -1049,6 +1060,8 @@ def deploy_remote_container(
         "--label",
         f"io.yoao.plugin.installation={installation_id}",
     ]
+    if remote_user_spec:
+        run_args.extend(["--user", remote_user_spec])
     if memory_mb is not None and int(memory_mb) > 0:
         run_args.extend(["--memory", f"{int(memory_mb)}m"])
     if registry_id:
@@ -1497,6 +1510,7 @@ def deploy_remote_uv(
                 f"-r {shlex.quote(pkg_facts.lockfile_path)}"
             )
         prep_cmd = (
+            'export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" && '
             f"rm -rf {shlex.quote(staging_venv)} && "
             f"cd {shlex.quote(pkg_facts.package_path)} && "
             f"uv venv --no-project {shlex.quote(staging_venv)} && "
