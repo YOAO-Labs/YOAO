@@ -2879,12 +2879,9 @@ async def _build_installation_update_evaluations(
             if check_succeeded:
                 last_successful_check_at = now_iso
                 last_check_error = None
-            saved = state_store.write(
+            saved = state_store.merge_check_state(
                 inst_id_str,
                 {
-                    **saved,
-                    "policy": policy,
-                    "tracked_image_ref": tracked_ref,
                     "last_checked_at": last_checked_at,
                     "last_successful_check_at": last_successful_check_at,
                     "last_check_error": last_check_error,
@@ -2904,6 +2901,8 @@ async def _build_installation_update_evaluations(
                     "upstream_asset_manifest_sha256": upstream_asset_manifest_sha256,
                 },
             )
+            policy = saved.get("policy") or policy
+            tracked_ref = saved.get("tracked_image_ref")
 
         evidence = await topology.get_plugin_installation_evidence(inst.installation_id)
         running_version = inst.manifest.version

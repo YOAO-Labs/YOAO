@@ -277,7 +277,9 @@ async def _resolve_actor_fields(
     actor_id = getattr(actor, "id", None)
     actor_email = getattr(actor, "email", None)
     actor_role = getattr(actor, "role", None)
-    if actor_role == "plugin_deployer":
+    if actor_role == "plugin_deployer" or (
+        actor_id is not None and str(actor_id) == "00000000-0000-0000-0000-000000000000"
+    ):
         actor_id = None
     return actor_id, actor_email, actor_role
 

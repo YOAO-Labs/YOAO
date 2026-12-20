@@ -1716,7 +1716,7 @@ def render_start_offline_script(plan: Mapping[str, Any]) -> str:
         if lock_name == "uv.lock":
             lines.append(
                 'if [ -f "wheels/requirements.offline.txt" ]; then\n'
-                '  uv pip install --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
+                '  uv pip install --directory "$BUNDLE_DIR/wheels" --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
                 '--python "$BUNDLE_DIR/.venv/bin/python" -r "$BUNDLE_DIR/wheels/requirements.offline.txt"\n'
                 "else\n"
                 '  uv sync --frozen --no-dev --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
@@ -1726,7 +1726,7 @@ def render_start_offline_script(plan: Mapping[str, Any]) -> str:
         else:
             lines.append(
                 'if [ -f "wheels/requirements.offline.txt" ]; then\n'
-                '  uv pip install --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
+                '  uv pip install --directory "$BUNDLE_DIR/wheels" --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
                 '--python "$BUNDLE_DIR/.venv/bin/python" -r "$BUNDLE_DIR/wheels/requirements.offline.txt"\n'
                 "else\n"
                 '  uv pip install --offline --no-index --find-links "$BUNDLE_DIR/wheels" '

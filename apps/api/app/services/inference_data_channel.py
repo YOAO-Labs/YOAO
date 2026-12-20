@@ -1514,18 +1514,21 @@ class TargetAwareModelExecutionPort(ModelExecutionPort):
         from app.services.inference_topology_data import InferenceTopologyData
 
         data = InferenceTopologyData(self._db)
-        reg_id = request.requested_registry_id or request.required_instance_id
-        if reg_id is None and request.requested_pool_id is not None:
-            members = await data.pool_members(request.requested_pool_id)
-            if len(members) == 1:
-                reg_id = members[0].registry_id
-        elif reg_id is not None:
-            pool = await data.pool_for_registry(reg_id)
-            if pool is not None:
+        reg_id = request.endpoint_registry_id or request.required_instance_id
+        if reg_id is None and request.requested_registry_id is not None:
+            pool = await data.pool_for_registry(request.requested_registry_id)
+            if pool is None:
+                reg_id = request.requested_registry_id
+            else:
                 members = await data.pool_members(pool.id)
                 active = [m for m in members if getattr(m, "enabled", True)]
                 if len(active) == 1:
                     reg_id = active[0].registry_id
+        elif reg_id is None and request.requested_pool_id is not None:
+            members = await data.pool_members(request.requested_pool_id)
+            active = [m for m in members if getattr(m, "enabled", True)]
+            if len(active) == 1:
+                reg_id = active[0].registry_id
         if reg_id is None:
             return None, False
         backend = await data.registry_facts(reg_id)

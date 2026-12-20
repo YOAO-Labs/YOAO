@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -473,7 +474,31 @@ class PluginUpdateStateStore:
             merged["policy"] = "notify_only"
         return merged
 
-    def write(self, installation_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    def _lock(self):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        lock_path = self.directory / ".update-state.lock"
+
+        class _Guard:
+            def __enter__(self_inner):
+                self_inner._fd = os.open(
+                    lock_path,
+                    os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                )
+                fcntl.flock(self_inner._fd, fcntl.LOCK_EX)
+                return self_inner
+
+            def __exit__(self_inner, *_exc):
+                try:
+                    fcntl.flock(self_inner._fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(self_inner._fd)
+
+        return _Guard()
+
+    def _write_unlocked(
+        self, installation_id: str, data: Mapping[str, Any]
+    ) -> dict[str, Any]:
         self.directory.mkdir(parents=True, exist_ok=True)
         target = self._path(installation_id)
         payload = {**self._default_state(installation_id), **dict(data)}
@@ -490,6 +515,25 @@ class PluginUpdateStateStore:
             Path(tmp).unlink(missing_ok=True)
         return payload
 
+    def write(self, installation_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
+        with self._lock():
+            return self._write_unlocked(installation_id, data)
+
+    def merge_check_state(
+        self, installation_id: str, check_fields: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        with self._lock():
+            current = self.read(installation_id)
+            updated = {
+                **current,
+                **{
+                    k: v
+                    for k, v in check_fields.items()
+                    if k not in {"policy", "tracked_image_ref", "tracked_package_path"}
+                },
+            }
+            return self._write_unlocked(installation_id, updated)
+
     def set_policy(
         self,
         installation_id: str,
@@ -500,16 +544,17 @@ class PluginUpdateStateStore:
     ) -> dict[str, Any]:
         if policy not in VALID_UPDATE_POLICIES:
             raise PluginUpdateRejectedError(f"不支持的更新策略：{policy!r}")
-        state = self.read(installation_id)
-        state["policy"] = policy
-        if tracked_image_ref is not None:
-            cleaned = tracked_image_ref.strip()
-            state["tracked_image_ref"] = cleaned or None
-        if tracked_package_path is not None:
-            cleaned_pkg = tracked_package_path.strip()
-            state["tracked_package_path"] = cleaned_pkg or None
-        state["updated_at"] = _utc_now_iso()
-        return self.write(installation_id, state)
+        with self._lock():
+            state = self.read(installation_id)
+            state["policy"] = policy
+            if tracked_image_ref is not None:
+                cleaned = tracked_image_ref.strip()
+                state["tracked_image_ref"] = cleaned or None
+            if tracked_package_path is not None:
+                cleaned_pkg = tracked_package_path.strip()
+                state["tracked_package_path"] = cleaned_pkg or None
+            state["updated_at"] = _utc_now_iso()
+            return self._write_unlocked(installation_id, state)
 
     def record_cutover_outcome(
         self,

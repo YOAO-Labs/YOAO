@@ -9449,6 +9449,12 @@ class PluginDeployerRunner:
                 )
                 manifest = inspected_remote["manifest"]
                 verified_image_id = str(inspected_remote["image_id"])
+                self._verify_catalog_expected_identity(
+                    payload,
+                    manifest=manifest,
+                    actual_arch=transfer.verified_arch or local_image_arch,
+                    actual_device=remote_device,
+                )
             else:
                 assert candidate_pkg is not None
                 uv_pkg = plugin_ssh_deployer.inspect_remote_uv_package(
@@ -9459,6 +9465,14 @@ class PluginDeployerRunner:
                         device=remote_device,
                         execution_mode="uv_venv",
                     ),
+                )
+                self._verify_catalog_expected_identity(
+                    payload,
+                    manifest=uv_pkg.manifest,
+                    actual_arch=facts.normalized_arch,
+                    actual_device=remote_device,
+                    actual_entrypoint=uv_pkg.manifest.entrypoint,
+                    actual_lockfile_sha256=uv_pkg.lockfile_sha256,
                 )
                 if (
                     uv_pkg.lockfile_sha256
@@ -9480,6 +9494,27 @@ class PluginDeployerRunner:
                         "message": "远端 uv 插件包摘要与版本未变化，跳过重装。",
                     }
                 manifest = uv_pkg.manifest
+
+            expected_prev_pid = str(
+                getattr(current_resp.installation.manifest, "plugin_id", "") or ""
+            ).strip()
+            actual_cand_pid = str(
+                (
+                    manifest.get("plugin_id")
+                    if isinstance(manifest, Mapping)
+                    else getattr(manifest, "plugin_id", "")
+                )
+                or ""
+            ).strip()
+            if (
+                expected_prev_pid
+                and actual_cand_pid
+                and actual_cand_pid.lower() != expected_prev_pid.lower()
+            ):
+                raise DeployerRunnerError(
+                    f"候选制品 plugin_id={actual_cand_pid!r} 与当前安装插件 {expected_prev_pid!r} 不一致，已拒绝更新。",
+                    rolled_back=True,
+                )
 
             self._write_update_job_ledger(
                 job_id,

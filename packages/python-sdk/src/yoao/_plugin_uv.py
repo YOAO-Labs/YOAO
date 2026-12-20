@@ -718,7 +718,7 @@ def ensure_isolated_venv(
     }
     clean_env["UV_PROJECT_ENVIRONMENT"] = str(staging_dir)
 
-    venv_cmd = [resolved_uv, "venv", "--no-project"]
+    venv_cmd = [resolved_uv, "venv", "--no-project", "--relocatable"]
     if normalized_pref:
         venv_cmd.extend(["--python", normalized_pref])
     venv_cmd.append(str(staging_dir))

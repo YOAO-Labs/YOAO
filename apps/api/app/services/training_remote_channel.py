@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import errno
 import fcntl
 import hashlib
 import json
@@ -325,6 +327,34 @@ class TrainingRemoteChannelStore:
                     os.close(self._fd)
                     self._fd = None
 
+    class _AsyncLockContext:
+        def __init__(self, path: Path) -> None:
+            self._path = path
+            self._fd: int | None = None
+
+        async def __aenter__(self):
+            self._fd = os.open(
+                self._path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600
+            )
+            while True:
+                try:
+                    fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return self
+                except OSError as exc:
+                    if exc.errno not in {errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK}:
+                        os.close(self._fd)
+                        self._fd = None
+                        raise
+                    await asyncio.sleep(0.01)
+
+        async def __aexit__(self, *_exc) -> None:
+            if self._fd is not None:
+                try:
+                    fcntl.flock(self._fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(self._fd)
+                    self._fd = None
+
     def lock(self) -> _LockContext:
         self.prepare()
         return self._LockContext(self.root / "state.lock")
@@ -333,6 +363,11 @@ class TrainingRemoteChannelStore:
         self.prepare()
         cleaned = str(uuid.UUID(str(grant_id)))
         return self._LockContext(self.uploads_dir / f"{cleaned}.lock")
+
+    def async_upload_lock(self, grant_id: str) -> _AsyncLockContext:
+        self.prepare()
+        cleaned = str(uuid.UUID(str(grant_id)))
+        return self._AsyncLockContext(self.uploads_dir / f"{cleaned}.lock")
 
     def upload_part_path(self, grant_id: str) -> Path:
         self.prepare()
@@ -1737,7 +1772,7 @@ async def query_granted_upload_offset(
             "Upload-Length": str(grant.size_bytes),
             "X-YOAO-Upload-Confirmed": "true",
         }
-    with active_store.upload_lock(grant.grant_id):
+    async with active_store.async_upload_lock(grant.grant_id):
         part = active_store.upload_part_path(grant.grant_id)
         offset = part.stat().st_size if part.is_file() else 0
     return {
@@ -1788,7 +1823,7 @@ async def receive_granted_upload_chunk(
 
     part_path = active_store.upload_part_path(grant.grant_id)
     ready_to_commit = False
-    with active_store.upload_lock(grant.grant_id):
+    async with active_store.async_upload_lock(grant.grant_id):
         current_offset = part_path.stat().st_size if part_path.is_file() else 0
         if start == 0 and end == grant.size_bytes - 1:
             with part_path.open("wb") as handle:
@@ -1858,7 +1893,7 @@ async def receive_granted_upload_chunk(
             )
 
     try:
-        with active_store.upload_lock(grant.grant_id):
+        async with active_store.async_upload_lock(grant.grant_id):
             if not part_path.is_file():
                 return 200, {
                     "Upload-Offset": str(grant.size_bytes),

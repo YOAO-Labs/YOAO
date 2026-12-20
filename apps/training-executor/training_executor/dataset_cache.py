@@ -10,7 +10,9 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import threading
 from typing import Any
+import uuid
 
 from training_contract.input_membership import (
     contract_for as input_contract_for,
@@ -28,6 +30,19 @@ from .files import (
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_BLOB_LOCKS_GUARD = threading.Lock()
+_BLOB_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _blob_lock(blob_path: Path) -> threading.Lock:
+    key = str(blob_path.resolve())
+    with _BLOB_LOCKS_GUARD:
+        lock = _BLOB_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _BLOB_LOCKS[key] = lock
+        return lock
+
 
 DownloadFn = Callable[[str, Path, str, int, int | None], int | None]
 
@@ -258,59 +273,68 @@ def _ensure_cached_member_blob(
     blob_path = bucket_dir / expected_sha
     owner_path = bucket_dir / f"{expected_sha}.owner.json"
 
-    if _verify_cached_blob(
-        blob_path,
-        owner_path,
-        ownership=ownership,
-        expected_sha=expected_sha,
-        expected_size=expected_size,
-        stats=stats,
-    ):
-        stats.cache_hits += 1
-        stats.bytes_reused_from_cache += blob_path.stat().st_size
-        return blob_path
-
-    stats.cache_misses += 1
-    staging = bucket_dir / f".stage-{expected_sha}-{os.getpid()}"
-    try:
-        transferred = downloader(url, staging, expected_sha, max_bytes, expected_size)
-        if (
-            not staging.is_file()
-            or staging.is_symlink()
-            or (expected_size is not None and staging.stat().st_size != expected_size)
-            or digest_file(staging) != expected_sha
-        ):
-            raise InputMismatchError(
-                "Downloaded dataset member failed post-transfer digest or size check"
-            )
-        final_size = staging.stat().st_size
-        if isinstance(transferred, int) and transferred >= 0:
-            stats.bytes_downloaded += transferred
-        else:
-            stats.bytes_downloaded += final_size
-        os.replace(staging, blob_path)
-        sync_directory(bucket_dir)
-        atomic_json(
+    with _blob_lock(blob_path):
+        if _verify_cached_blob(
+            blob_path,
             owner_path,
-            {
-                "schema": 1,
-                "tenant_id": ownership["tenant_id"],
-                "project_id": ownership["project_id"],
-                "sha256": expected_sha,
-                "size_bytes": final_size,
-                "authorized_freezes": [
-                    {
-                        "dataset_id": ownership.get("dataset_id", ""),
-                        "snapshot_digest": ownership.get("snapshot_digest", ""),
-                        "manifest_digest": ownership.get("manifest_digest", ""),
-                    }
-                ],
-            },
+            ownership=ownership,
+            expected_sha=expected_sha,
+            expected_size=expected_size,
+            stats=stats,
+        ):
+            stats.cache_hits += 1
+            stats.bytes_reused_from_cache += blob_path.stat().st_size
+            return blob_path
+
+        stats.cache_misses += 1
+        staging = (
+            bucket_dir
+            / f".stage-{expected_sha}-{os.getpid()}-{threading.get_ident()}-{uuid.uuid4().hex[:8]}"
         )
-    finally:
-        staging.unlink(missing_ok=True)
-        staging.with_name(staging.name + ".part").unlink(missing_ok=True)
-        staging.with_name(staging.name + ".part.meta").unlink(missing_ok=True)
+        try:
+            transferred = downloader(
+                url, staging, expected_sha, max_bytes, expected_size
+            )
+            if (
+                not staging.is_file()
+                or staging.is_symlink()
+                or (
+                    expected_size is not None
+                    and staging.stat().st_size != expected_size
+                )
+                or digest_file(staging) != expected_sha
+            ):
+                raise InputMismatchError(
+                    "Downloaded dataset member failed post-transfer digest or size check"
+                )
+            final_size = staging.stat().st_size
+            if isinstance(transferred, int) and transferred >= 0:
+                stats.bytes_downloaded += transferred
+            else:
+                stats.bytes_downloaded += final_size
+            os.replace(staging, blob_path)
+            sync_directory(bucket_dir)
+            atomic_json(
+                owner_path,
+                {
+                    "schema": 1,
+                    "tenant_id": ownership["tenant_id"],
+                    "project_id": ownership["project_id"],
+                    "sha256": expected_sha,
+                    "size_bytes": final_size,
+                    "authorized_freezes": [
+                        {
+                            "dataset_id": ownership.get("dataset_id", ""),
+                            "snapshot_digest": ownership.get("snapshot_digest", ""),
+                            "manifest_digest": ownership.get("manifest_digest", ""),
+                        }
+                    ],
+                },
+            )
+        finally:
+            staging.unlink(missing_ok=True)
+            staging.with_name(staging.name + ".part").unlink(missing_ok=True)
+            staging.with_name(staging.name + ".part.meta").unlink(missing_ok=True)
     return blob_path
 
 
