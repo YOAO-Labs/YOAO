@@ -154,7 +154,8 @@ describe("PreannotateLivePreviewCard", () => {
       isVideo: false,
       executionUnit: "frame" as const,
       isMultiStageSavedPipeline: false,
-      predictModeLabel: "跳过已有预测",
+      predictMode: "skip_predicted" as const,
+      onPredictModeChange: vi.fn(),
       maxConcurrency: 4,
       projectClassesConfig: { car: { alias: "automobile" } },
       classMappingSummary,
@@ -296,7 +297,8 @@ describe("PreannotateLivePreviewCard", () => {
         isVideo
         executionUnit="video"
         isMultiStageSavedPipeline={false}
-        predictModeLabel="跳过已有预测"
+        predictMode="skip_predicted"
+        onPredictModeChange={vi.fn()}
         maxConcurrency={null}
         projectClassesConfig={undefined}
         classMappingSummary={null}
@@ -329,5 +331,60 @@ describe("PreannotateLivePreviewCard", () => {
     expect(rect).toHaveAttribute("y", "0.2");
     expect(rect).toHaveAttribute("width", "0.3");
     expect(rect).toHaveAttribute("height", "0.4");
+  });
+
+  it("lets users switch write policy and multi-slice concurrency in the right rail", async () => {
+    const user = userEvent.setup();
+    const onPredictModeChange = vi.fn();
+    const onConcurrencyChange = vi.fn();
+    const onLastWinsChange = vi.fn();
+
+    renderWithProviders(
+      <PreannotateLivePreviewCard
+        projectId={PROJECT_ID}
+        backendId={BACKEND_ID}
+        scope={{ batches: {}, unbatchedTaskIds: new Set() }}
+        scopeSelected
+        scopeSummary={{
+          wholeBatchCount: 2,
+          explicitTaskCount: 0,
+          estimatedTotalTasks: 40,
+          requestSliceCount: 2,
+        }}
+        isVideo={false}
+        executionUnit="frame"
+        isMultiStageSavedPipeline={false}
+        predictMode="skip_predicted"
+        onPredictModeChange={onPredictModeChange}
+        concurrency="serial"
+        onConcurrencyChange={onConcurrencyChange}
+        conflictResolution={{
+          conflictKeys: ["plate_text"],
+          lastWins: false,
+          onLastWinsChange,
+        }}
+        maxConcurrency={4}
+        projectClassesConfig={undefined}
+        classMappingSummary={null}
+        liveConfidenceThreshold={null}
+        nonConfidenceConfigSignature="sig-policy"
+        buildPredictTestPayload={() => null}
+        canRun
+        submitting={false}
+        onRun={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("radio", { name: "覆盖已有预测" }));
+    expect(onPredictModeChange).toHaveBeenCalledWith("overwrite");
+
+    await user.click(screen.getByRole("radio", { name: "追加新预测" }));
+    expect(onPredictModeChange).toHaveBeenCalledWith("append");
+
+    await user.click(screen.getByRole("radio", { name: "并行入队" }));
+    expect(onConcurrencyChange).toHaveBeenCalledWith("parallel");
+
+    await user.click(screen.getByRole("checkbox", { name: "多阶段同名属性键允许末位覆盖" }));
+    expect(onLastWinsChange).toHaveBeenCalledWith(true);
   });
 });

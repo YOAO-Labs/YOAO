@@ -5,6 +5,7 @@ import type {
   MLBackendSupportedVariantGroup,
   MLBackendSupportedVariantOption,
 } from "@/api/ml-backends";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { cn } from "@/lib/utils";
 import {
@@ -16,8 +17,11 @@ import {
 import styles from "./VariantSelector.module.css";
 
 export type VariantSelectorPresentation = "select" | "cards";
+type VariantAxisControlKind = "cards" | "pills" | "select";
 
 const RADIO_CARDS_MAX_OPTIONS = 5;
+const SEGMENTED_PILLS_MAX_OPTIONS = 8;
+const SEGMENTED_PILL_MAX_LABEL_LENGTH = 14;
 
 interface VariantSelectorProps {
   schema?: JsonSchemaObject;
@@ -45,6 +49,23 @@ function asField(raw: unknown): JsonSchemaField | null {
 
 function optionDisplayName(option: MLBackendSupportedVariantOption): string {
   return option.label ?? option.value;
+}
+
+function resolveAxisControlKind(
+  field: NormalizedVariantField,
+  presentation: VariantSelectorPresentation,
+): VariantAxisControlKind {
+  if (presentation !== "cards") return "select";
+  if (field.options.length <= RADIO_CARDS_MAX_OPTIONS) return "cards";
+  if (
+    field.options.length <= SEGMENTED_PILLS_MAX_OPTIONS &&
+    field.options.every(
+      (opt) => optionDisplayName(opt).trim().length <= SEGMENTED_PILL_MAX_LABEL_LENGTH,
+    )
+  ) {
+    return "pills";
+  }
+  return "select";
 }
 
 function tierLabel(tier: string) {
@@ -253,128 +274,188 @@ export function VariantSelector({
           typeof value[field.key] === "string" ? (value[field.key] as string) : field.fallback;
         const selected =
           field.options.find((option) => option.value === current) ?? field.options[0]!;
-        const useRadioCards =
-          presentation === "cards" && field.options.length <= RADIO_CARDS_MAX_OPTIONS;
+        const controlKind = resolveAxisControlKind(field, presentation);
         const selectId = `${idPrefix}-${field.key}`;
         const labelId = `${selectId}-label`;
         const noteId = `${selectId}-note`;
-
-        if (useRadioCards) {
-          return (
-            <div key={field.key} className={styles.field}>
-              <div className={styles.fieldHeader}>
-                <span id={labelId} className={styles.label}>
-                  {field.title}
-                </span>
-              </div>
-              <RadioGroup
-                aria-labelledby={labelId}
-                aria-describedby={field.description ? noteId : undefined}
-                data-testid={`ai-variant-${field.key}`}
-                value={selected.value}
-                disabled={disabled}
-                onValueChange={(next) => {
-                  if (next) handleChange(field.key, next);
-                }}
-                className={styles.cardGrid}
-              >
-                {field.options.map((option) => {
-                  const isChecked = option.value === selected.value;
-                  const hasOptionMeta = option.vram_gb != null || Boolean(option.tier);
-                  return (
-                    <Radio
-                      key={option.value}
-                      value={option.value}
-                      disabled={disabled}
-                      data-testid={`ai-variant-${field.key}-option-${option.value}`}
-                      className={cn(styles.cardOption, isChecked && styles.cardOptionSelected)}
-                    >
-                      <div className={styles.cardTopRow}>
-                        <span
-                          aria-hidden="true"
-                          className={cn(styles.radioDot, isChecked && styles.radioDotChecked)}
-                        >
-                          {isChecked && <span className={styles.radioDotInner} />}
-                        </span>
-                        <span className={styles.cardTitle}>{optionDisplayName(option)}</span>
-                        {option.recommended && (
-                          <span className={cn(styles.pill, styles.recommended)}>推荐</span>
-                        )}
-                      </div>
-                      {hasOptionMeta && (
-                        <div className={styles.metaRow}>
-                          {option.vram_gb != null && (
-                            <span className={styles.pill}>显存约 {option.vram_gb}GB</span>
-                          )}
-                          {option.tier && (
-                            <span className={cn(styles.pill, tierClass(option.tier))}>
-                              {tierLabel(option.tier)}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {option.note && <span className={styles.cardNote}>{option.note}</span>}
-                    </Radio>
-                  );
-                })}
-              </RadioGroup>
-              {field.description && (
-                <span id={noteId} className={styles.note}>
-                  {field.description}
-                </span>
-              )}
-            </div>
-          );
-        }
-
         const note = selected.note ?? field.description;
         const hasMeta =
           selected.vram_gb != null || Boolean(selected.tier) || Boolean(selected.recommended);
-        return (
-          <div key={field.key} className={styles.field}>
-            <div className={styles.fieldHeader}>
-              <label htmlFor={selectId} className={styles.label}>
-                {field.title}
-              </label>
-            </div>
-            <NativeSelect
-              id={selectId}
-              size="sm"
-              wrapperClassName="w-full"
-              data-testid={`ai-variant-${field.key}`}
-              value={selected.value}
-              disabled={disabled}
-              aria-describedby={note ? noteId : undefined}
-              onChange={(e) => handleChange(field.key, e.target.value)}
-            >
-              {field.options.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {optionDisplayName(option)}
-                </option>
-              ))}
-            </NativeSelect>
-            {hasMeta && (
-              <div className={styles.metaRow}>
-                {selected.vram_gb != null && (
-                  <span className={styles.pill}>显存约 {selected.vram_gb}GB</span>
-                )}
-                {selected.tier && (
-                  <span className={cn(styles.pill, tierClass(selected.tier))}>
-                    {tierLabel(selected.tier)}
+
+        switch (controlKind) {
+          case "cards":
+            return (
+              <div key={field.key} className={styles.field}>
+                <div className={styles.fieldHeader}>
+                  <span id={labelId} className={styles.label}>
+                    {field.title}
+                  </span>
+                </div>
+                <RadioGroup
+                  aria-labelledby={labelId}
+                  aria-describedby={field.description ? noteId : undefined}
+                  data-testid={`ai-variant-${field.key}`}
+                  value={selected.value}
+                  disabled={disabled}
+                  onValueChange={(next) => {
+                    if (next) handleChange(field.key, next);
+                  }}
+                  className={cn(
+                    styles.cardGrid,
+                    field.options.length <= 2 && styles.cardGridCompact,
+                  )}
+                >
+                  {field.options.map((option) => {
+                    const isChecked = option.value === selected.value;
+                    const hasOptionMeta = option.vram_gb != null || Boolean(option.tier);
+                    return (
+                      <Radio
+                        key={option.value}
+                        value={option.value}
+                        disabled={disabled}
+                        data-testid={`ai-variant-${field.key}-option-${option.value}`}
+                        className={cn(styles.cardOption, isChecked && styles.cardOptionSelected)}
+                      >
+                        <div className={styles.cardTopRow}>
+                          <span
+                            aria-hidden="true"
+                            className={cn(styles.radioDot, isChecked && styles.radioDotChecked)}
+                          >
+                            {isChecked && <span className={styles.radioDotInner} />}
+                          </span>
+                          <span className={styles.cardTitle}>{optionDisplayName(option)}</span>
+                          {option.recommended && (
+                            <span className={cn(styles.pill, styles.recommended)}>推荐</span>
+                          )}
+                        </div>
+                        {hasOptionMeta && (
+                          <div className={styles.metaRow}>
+                            {option.vram_gb != null && (
+                              <span className={styles.pill}>显存约 {option.vram_gb}GB</span>
+                            )}
+                            {option.tier && (
+                              <span className={cn(styles.pill, tierClass(option.tier))}>
+                                {tierLabel(option.tier)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {option.note && <span className={styles.cardNote}>{option.note}</span>}
+                      </Radio>
+                    );
+                  })}
+                </RadioGroup>
+                {field.description && (
+                  <span id={noteId} className={styles.note}>
+                    {field.description}
                   </span>
                 )}
-                {selected.recommended && (
-                  <span className={cn(styles.pill, styles.recommended)}>推荐</span>
+              </div>
+            );
+
+          case "pills":
+            return (
+              <div key={field.key} className={styles.field}>
+                <div className={styles.fieldHeader}>
+                  <span id={labelId} className={styles.label}>
+                    {field.title}
+                  </span>
+                  {hasMeta && (
+                    <div className={styles.metaRow}>
+                      {selected.vram_gb != null && (
+                        <span className={styles.pill}>显存约 {selected.vram_gb}GB</span>
+                      )}
+                      {selected.tier && (
+                        <span className={cn(styles.pill, tierClass(selected.tier))}>
+                          {tierLabel(selected.tier)}
+                        </span>
+                      )}
+                      {selected.recommended && (
+                        <span className={cn(styles.pill, styles.recommended)}>推荐</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <SegmentedControl
+                  aria-labelledby={labelId}
+                  aria-describedby={note ? noteId : undefined}
+                  data-testid={`ai-variant-${field.key}`}
+                  value={selected.value}
+                  disabled={disabled}
+                  onValueChange={(next) => {
+                    if (next) handleChange(field.key, next);
+                  }}
+                >
+                  {field.options.map((option) => (
+                    <SegmentedControlItem
+                      key={option.value}
+                      value={option.value}
+                      data-testid={`ai-variant-${field.key}-option-${option.value}`}
+                    >
+                      {optionDisplayName(option)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+                {note && (
+                  <span id={noteId} className={styles.note}>
+                    {note}
+                  </span>
                 )}
               </div>
-            )}
-            {note && (
-              <span id={noteId} className={styles.note}>
-                {note}
-              </span>
-            )}
-          </div>
-        );
+            );
+
+          case "select":
+            return (
+              <div key={field.key} className={styles.field}>
+                <div className={styles.fieldHeader}>
+                  <label htmlFor={selectId} className={styles.label}>
+                    {field.title}
+                  </label>
+                </div>
+                <NativeSelect
+                  id={selectId}
+                  size="sm"
+                  wrapperClassName={presentation === "cards" ? "w-full max-w-xs" : "w-full"}
+                  data-testid={`ai-variant-${field.key}`}
+                  value={selected.value}
+                  disabled={disabled}
+                  aria-describedby={note ? noteId : undefined}
+                  onChange={(e) => handleChange(field.key, e.target.value)}
+                >
+                  {field.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {optionDisplayName(option)}
+                    </option>
+                  ))}
+                </NativeSelect>
+                {hasMeta && (
+                  <div className={styles.metaRow}>
+                    {selected.vram_gb != null && (
+                      <span className={styles.pill}>显存约 {selected.vram_gb}GB</span>
+                    )}
+                    {selected.tier && (
+                      <span className={cn(styles.pill, tierClass(selected.tier))}>
+                        {tierLabel(selected.tier)}
+                      </span>
+                    )}
+                    {selected.recommended && (
+                      <span className={cn(styles.pill, styles.recommended)}>推荐</span>
+                    )}
+                  </div>
+                )}
+                {note && (
+                  <span id={noteId} className={styles.note}>
+                    {note}
+                  </span>
+                )}
+              </div>
+            );
+
+          default: {
+            const _exhaustive: never = controlKind;
+            return _exhaustive;
+          }
+        }
       })}
     </div>
   );

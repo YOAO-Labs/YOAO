@@ -154,20 +154,28 @@ export function ProjectSettingsPage() {
             : "min-w-0 border-t border-border pt-5"
         }
       >
-        {section === "general" && <GeneralSection project={project} canChangeOwner={superAdmin} />}
-        {section === "readiness" && <ProjectReadinessSection project={project} />}
-        {section === "classes" && <ClassesSection project={project} />}
-        {section === "members" && <MembersSection project={project} />}
-        {section === "datasets" && <DatasetsSection project={project} />}
-        {section === "batches" && <BatchesSection project={project} />}
-        {section === "ml-backends" && <MlBackendsSection project={project} />}
-        {section === "rendering" && <RenderingConfigSection project={project} />}
-        {section === "video-sampling" && <VideoSamplingSection project={project} />}
-        {section === "annotation-guide" && <AnnotationGuideSection project={project} />}
+        {formSection ? (
+          <div className="max-w-[1040px]">
+            {section === "general" && (
+              <GeneralSection project={project} canChangeOwner={superAdmin} />
+            )}
+            {section === "readiness" && <ProjectReadinessSection project={project} />}
+            {section === "rendering" && <RenderingConfigSection project={project} />}
+            {section === "video-sampling" && <VideoSamplingSection project={project} />}
+          </div>
+        ) : (
+          <>
+            {section === "classes" && <ClassesSection project={project} />}
+            {section === "members" && <MembersSection project={project} />}
+            {section === "datasets" && <DatasetsSection project={project} />}
+            {section === "batches" && <BatchesSection project={project} />}
+            {section === "ml-backends" && <MlBackendsSection project={project} />}
+            {section === "annotation-guide" && <AnnotationGuideSection project={project} />}
+          </>
+        )}
       </section>
     </>
   );
   if (listSection) return <Page layout="fill">{content}</Page>;
-  if (formSection) return <Page width="form">{content}</Page>;
   return <Page>{content}</Page>;
 }

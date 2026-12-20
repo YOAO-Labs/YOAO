@@ -14,7 +14,6 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { useToastStore } from "@/components/ui/Toast";
 import { useAsyncJob } from "@/hooks/useAsyncJob";
 import { useBatches } from "@/hooks/useBatches";
@@ -78,20 +77,19 @@ const SECTION_LABELS: Record<PreannotateWorkspaceTab, string> = {
   failures: "失败与导入",
 };
 
-const PREDICT_MODES: readonly PredictMode[] = ["skip_predicted", "overwrite", "append"];
-const PREDICT_MODE_LABELS: Record<PredictMode, string> = {
-  skip_predicted: "跳过已有预测",
-  overwrite: "覆盖已有预测",
-  append: "追加新预测",
-};
-
 const OUTPUT_MODE_LABELS: Record<TextOutputMode, string> = {
   box: "□ 框",
   mask: "○ 掩膜",
   both: "⊕ 全部",
 };
 
-function parseWorkspaceTab(params: URLSearchParams): PreannotateWorkspaceTab {
+function resolvePreannotateWorkspaceTab(
+  section: string | undefined,
+  params: URLSearchParams,
+): PreannotateWorkspaceTab {
+  if (section && VALID_TABS.has(section as PreannotateWorkspaceTab)) {
+    return section as PreannotateWorkspaceTab;
+  }
   const raw = params.get("tab");
   if (raw && VALID_TABS.has(raw as PreannotateWorkspaceTab)) {
     return raw as PreannotateWorkspaceTab;
@@ -185,10 +183,7 @@ export function ProjectPreannotateWorkspace({
   const runPipelineSelectId = useId();
   const savedPromptInputId = useId();
 
-  const activeTab: PreannotateWorkspaceTab =
-    section && VALID_TABS.has(section as PreannotateWorkspaceTab)
-      ? (section as PreannotateWorkspaceTab)
-      : parseWorkspaceTab(searchParams);
+  const activeTab: PreannotateWorkspaceTab = resolvePreannotateWorkspaceTab(section, searchParams);
   const focusBatchId = searchParams.get("batch_id") ?? searchParams.get("batch");
 
   const setTab = useCallback(
@@ -861,8 +856,8 @@ export function ProjectPreannotateWorkspace({
       : (activeJobQ.data?.progress_pct ?? 0);
 
   return (
-    <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div className="flex min-w-0 flex-col gap-1">
           {showBackToOverview && (
             <div>
@@ -1065,12 +1060,12 @@ export function ProjectPreannotateWorkspace({
               </div>
             </section>
           ) : (
-            <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,420px)]">
-              <div className="flex min-w-0 flex-col gap-6">
+            <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,820px)_minmax(380px,440px)]">
+              <div className="flex min-w-0 flex-col gap-4">
                 {isVideo && (
                   <section
                     aria-label="视频预标执行模式"
-                    className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-(--sc-pad-panel) py-3"
                   >
                     <div className="flex flex-col gap-0.5">
                       <span className="text-sm font-semibold text-foreground">视频执行模式</span>
@@ -1119,7 +1114,7 @@ export function ProjectPreannotateWorkspace({
 
                 <section
                   aria-label="推理方案与模型配置"
-                  className="flex flex-col gap-4 border-t border-border pt-5"
+                  className="flex flex-col gap-3.5 rounded-xl border border-border bg-card p-(--sc-pad-panel)"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1302,66 +1297,6 @@ export function ProjectPreannotateWorkspace({
                     </div>
                   )}
                 </section>
-
-                <section
-                  aria-label="运行策略与写入模式"
-                  className="flex flex-col gap-4 border-t border-border pt-5"
-                >
-                  <h2 className="text-sm font-semibold text-foreground">3. 写入策略</h2>
-
-                  <div className="flex flex-wrap items-end gap-6">
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        已有预测处理
-                      </span>
-                      <SegmentedControl
-                        aria-label="已有预测处理模式"
-                        value={predictMode}
-                        onValueChange={(next) =>
-                          setPredictMode((next as PredictMode) || "skip_predicted")
-                        }
-                      >
-                        {PREDICT_MODES.map((m) => (
-                          <SegmentedControlItem key={m} value={m}>
-                            {PREDICT_MODE_LABELS[m]}
-                          </SegmentedControlItem>
-                        ))}
-                      </SegmentedControl>
-                    </div>
-
-                    {scopeSummary.requestSliceCount > 1 && (
-                      <div className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          多请求入队方式
-                        </span>
-                        <SegmentedControl
-                          aria-label="多请求入队并发方式"
-                          value={concurrency}
-                          onValueChange={(next) =>
-                            setConcurrency((next as ConcurrencyMode) || "serial")
-                          }
-                        >
-                          <SegmentedControlItem value="serial">串行入队</SegmentedControlItem>
-                          <SegmentedControlItem value="parallel">并行入队</SegmentedControlItem>
-                        </SegmentedControl>
-                      </div>
-                    )}
-
-                    {showActiveConflictToggle && (
-                      <label className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 text-xs text-status-caution">
-                        <SelectionCheckbox
-                          checked={keyConflictLastWins}
-                          onChange={() => setKeyConflictLastWins((v) => !v)}
-                          aria-label="多阶段同名属性键允许末位覆盖"
-                        />
-                        <span>
-                          同名属性键（{Array.from(savedConflictInfo.displayFinals).join("、")}
-                          ）按末位阶段覆盖
-                        </span>
-                      </label>
-                    )}
-                  </div>
-                </section>
               </div>
 
               <PreannotateLivePreviewCard
@@ -1376,7 +1311,19 @@ export function ProjectPreannotateWorkspace({
                   runPlanMode === "saved_pipeline" &&
                   Boolean(activeSavedStages && activeSavedStages.length > 1)
                 }
-                predictModeLabel={PREDICT_MODE_LABELS[predictMode]}
+                predictMode={predictMode}
+                onPredictModeChange={setPredictMode}
+                concurrency={concurrency}
+                onConcurrencyChange={setConcurrency}
+                conflictResolution={
+                  showActiveConflictToggle
+                    ? {
+                        conflictKeys: Array.from(savedConflictInfo.displayFinals),
+                        lastWins: keyConflictLastWins,
+                        onLastWinsChange: setKeyConflictLastWins,
+                      }
+                    : null
+                }
                 maxConcurrency={summary?.ml_backend_max_concurrency ?? null}
                 projectClassesConfig={project?.classes_config}
                 classMappingSummary={classMappingSummary}

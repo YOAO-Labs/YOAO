@@ -172,4 +172,118 @@ describe("SchemaForm defaults, required checks, and defaultless controls", () =>
     expect(maxDetNumeric).toHaveValue(1);
     expect(onChange).toHaveBeenLastCalledWith({ confidence: 1, max_det: 1 });
   });
+
+  it("resolves columns='auto' to 3 columns for 3 non-enum numeric fields and 2 otherwise", () => {
+    const threeNumerics: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        confidence: { type: "number", title: "置信度", minimum: 0, maximum: 1, default: 0.5 },
+        iou: { type: "number", title: "IoU", minimum: 0, maximum: 1, default: 0.45 },
+        max_det: { type: "integer", title: "最大检出数", minimum: 1, maximum: 500, default: 100 },
+      },
+    };
+    const twoNumerics: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        confidence: { type: "number", title: "置信度", minimum: 0, maximum: 1, default: 0.5 },
+        iou: { type: "number", title: "IoU", minimum: 0, maximum: 1, default: 0.45 },
+      },
+    };
+    const mixedThree: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        confidence: { type: "number", title: "置信度", minimum: 0, maximum: 1, default: 0.5 },
+        iou: { type: "number", title: "IoU", minimum: 0, maximum: 1, default: 0.45 },
+        device: { type: "string", title: "设备", enum: ["gpu", "cpu"], default: "gpu" },
+      },
+    };
+
+    const { rerender } = render(
+      <SchemaForm
+        schema={threeNumerics}
+        value={deriveDefaults(threeNumerics)}
+        columns="auto"
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("schema-form")).toHaveAttribute("data-columns", "3");
+    expect(screen.getByLabelText("置信度数值")).toHaveClass("w-18");
+
+    rerender(
+      <SchemaForm
+        schema={twoNumerics}
+        value={deriveDefaults(twoNumerics)}
+        columns="auto"
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("schema-form")).toHaveAttribute("data-columns", "2");
+    expect(screen.getByLabelText("置信度数值")).toHaveClass("w-20");
+
+    rerender(
+      <SchemaForm
+        schema={mixedThree}
+        value={deriveDefaults(mixedThree)}
+        columns="auto"
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("schema-form")).toHaveAttribute("data-columns", "2");
+  });
+
+  it("hides inline descriptions and renders InfoHint triggers in descriptionMode='hint'", async () => {
+    const user = userEvent.setup();
+    const schema: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        confidence: {
+          type: "number",
+          title: "置信度阈值",
+          description: "低于该分数的预测框将被丢弃，调低可提高召回率但可能引入误检。",
+          minimum: 0,
+          maximum: 1,
+          default: 0.25,
+        },
+        strict_mode: {
+          type: "boolean",
+          title: "严格模式",
+          description: "仅保留高置信度结果。",
+          default: false,
+        },
+      },
+    };
+
+    render(
+      <SchemaForm
+        schema={schema}
+        value={deriveDefaults(schema)}
+        columns="auto"
+        descriptionMode="hint"
+        onChange={() => {}}
+      />,
+    );
+
+    const confField = screen.getByTestId("schema-field-confidence");
+    const boolField = screen.getByTestId("schema-field-strict_mode");
+    expect(confField.querySelector("span[id$='-desc']")).toBeNull();
+    expect(boolField.querySelector("span[id$='-desc']")).toBeNull();
+    expect(
+      screen.queryByText("低于该分数的预测框将被丢弃，调低可提高召回率但可能引入误检。"),
+    ).not.toBeVisible();
+    expect(screen.queryByText("仅保留高置信度结果。")).not.toBeVisible();
+
+    expect(screen.getByLabelText("置信度阈值")).not.toHaveAttribute("aria-describedby");
+    expect(screen.getByLabelText("置信度阈值数值")).not.toHaveAttribute("aria-describedby");
+    expect(screen.getByLabelText("严格模式")).not.toHaveAttribute("aria-describedby");
+
+    const confHintTrigger = screen.getByRole("button", { name: "置信度阈值说明" });
+    await user.click(confHintTrigger);
+    expect(
+      await screen.findByText("低于该分数的预测框将被丢弃，调低可提高召回率但可能引入误检。"),
+    ).toBeVisible();
+
+    const boolHintTrigger = screen.getByRole("button", { name: "严格模式说明" });
+    await user.click(boolHintTrigger);
+    expect(await screen.findByText("仅保留高置信度结果。")).toBeVisible();
+  });
 });

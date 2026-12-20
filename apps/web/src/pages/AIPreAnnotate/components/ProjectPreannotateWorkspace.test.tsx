@@ -1111,4 +1111,35 @@ describe("ProjectPreannotateWorkspace 项目预标工作区", () => {
     expect(backendSelect.value).toBe("");
     await new Promise((r) => setTimeout(r, 50));
   });
+
+  it("执行工作区将写入策略整合至右侧实时预览栏，并默认折叠空白类别筛选", async () => {
+    const projectId = "proj-tighten-ui";
+    const { capturedDispatches } = installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "image-det",
+    });
+
+    const user = userEvent.setup();
+    renderWithProviders(<ProjectPreannotateWorkspace projectId={projectId} standalone />);
+
+    expect(await screen.findByText("默认检出全部 1 类")).toBeVisible();
+    expect(screen.getByRole("button", { name: "按需筛选类别" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByRole("heading", { name: "3. 写入策略" })).not.toBeInTheDocument();
+
+    const previewPanel = screen.getByTestId("preannotate-live-preview-panel");
+    expect(
+      within(previewPanel).getByRole("radiogroup", { name: "已有预测处理模式" }),
+    ).toBeVisible();
+
+    await user.click(within(previewPanel).getByRole("radio", { name: "覆盖已有预测" }));
+    await user.click(await screen.findByRole("checkbox", { name: "选择 首批道路样本" }));
+    await user.click(screen.getByRole("button", { name: /开始预标注（1 项入队）/ }));
+
+    await waitFor(() => expect(capturedDispatches).toHaveLength(1));
+    expect(capturedDispatches[0].body.predict_mode).toBe("overwrite");
+  });
 });

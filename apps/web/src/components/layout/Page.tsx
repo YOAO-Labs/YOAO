@@ -6,8 +6,8 @@ export type PageLayout = "flow" | "fill";
 
 const PAGE_WIDTHS = {
   form: "max-w-[1040px]",
-  standard: "max-w-[1480px]",
-  wide: "max-w-[1800px]",
+  standard: "max-w-none",
+  wide: "max-w-none",
   full: "max-w-none",
 } as const;
 
@@ -22,7 +22,7 @@ export function Page({ layout = "flow", width = "standard", className, ...rest }
   return (
     <div
       className={cn(
-        "mx-auto w-full min-w-0 px-(--sc-pad-page-x) pb-6 pt-(--sc-pad-page-y) text-foreground max-[900px]:px-4 max-[900px]:pb-5 max-[900px]:pt-3",
+        "w-full min-w-0 px-(--sc-pad-page-x) pb-6 pt-(--sc-pad-page-y) text-foreground max-[900px]:px-4 max-[900px]:pb-5 max-[900px]:pt-3",
         PAGE_WIDTHS[width],
         layout === "fill" && "flex h-full min-h-0 flex-col",
         className,

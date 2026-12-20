@@ -337,35 +337,94 @@ describe("VariantSelector", () => {
     expect(onChange).toHaveBeenCalledWith({ size: "l" });
   });
 
-  it("falls back to NativeSelect in cards presentation when axis has more than 5 options", () => {
+  it("renders segmented pills in cards presentation for 6–8 short-label options", () => {
     const onChange = vi.fn();
     render(
       <VariantSelector
         presentation="cards"
         supportedVariants={[
           {
-            key: "size",
-            title: "尺寸",
+            key: "series",
+            title: "版本系列",
             variants: [
-              { value: "n", label: "Nano" },
-              { value: "s", label: "Small" },
-              { value: "m", label: "Medium" },
-              { value: "l", label: "Large" },
-              { value: "x", label: "XLarge" },
-              { value: "xx", label: "XXLarge" },
+              { value: "v5", label: "YOLOv5" },
+              { value: "v8", label: "YOLOv8" },
+              { value: "v9", label: "YOLOv9" },
+              { value: "v10", label: "YOLOv10" },
+              { value: "v11", label: "YOLO11", vram_gb: 2.4, tier: "balanced", recommended: true },
+              { value: "v12", label: "YOLO12" },
             ],
           },
         ]}
-        value={{ size: "m" }}
+        value={{ series: "v11" }}
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.getByRole("radiogroup", { name: "版本系列" })).toBeInTheDocument();
+    expect(screen.getAllByRole("radio")).toHaveLength(6);
+    expect(screen.getByText("显存约 2.4GB")).toBeInTheDocument();
+    expect(screen.getByText("均衡")).toBeInTheDocument();
+    expect(screen.getByText("推荐")).toBeInTheDocument();
+
+    const v12Pill = screen.getByRole("radio", { name: "YOLO12" });
+    fireEvent.click(v12Pill);
+    expect(onChange).toHaveBeenCalledWith({ series: "v12" });
+  });
+
+  it("falls back to max-w-xs NativeSelect in cards presentation for >8 options or long labels", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <VariantSelector
+        presentation="cards"
+        supportedVariants={[
+          {
+            key: "series",
+            title: "版本系列",
+            variants: Array.from({ length: 9 }, (_, i) => ({
+              value: `v${i + 1}`,
+              label: `V${i + 1}`,
+            })),
+          },
+        ]}
+        value={{ series: "v3" }}
         onChange={onChange}
       />,
     );
 
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
-    const select = screen.getByTestId("ai-variant-size") as HTMLSelectElement;
+    let select = screen.getByTestId("ai-variant-series") as HTMLSelectElement;
     expect(select.tagName).toBe("SELECT");
-    expect(select.value).toBe("m");
-    fireEvent.change(select, { target: { value: "x" } });
-    expect(onChange).toHaveBeenCalledWith({ size: "x" });
+    expect(select.parentElement).toHaveClass("max-w-xs");
+    expect(select.value).toBe("v3");
+    fireEvent.change(select, { target: { value: "v7" } });
+    expect(onChange).toHaveBeenCalledWith({ series: "v7" });
+
+    rerender(
+      <VariantSelector
+        presentation="cards"
+        supportedVariants={[
+          {
+            key: "series",
+            title: "版本系列",
+            variants: [
+              { value: "a", label: "Short" },
+              { value: "b", label: "Short B" },
+              { value: "c", label: "Short C" },
+              { value: "d", label: "Short D" },
+              { value: "e", label: "Short E" },
+              { value: "long", label: "Very Long Variant Name Exceeding Limit" },
+            ],
+          },
+        ]}
+        value={{ series: "a" }}
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    select = screen.getByTestId("ai-variant-series") as HTMLSelectElement;
+    expect(select.tagName).toBe("SELECT");
+    expect(select.parentElement).toHaveClass("max-w-xs");
   });
 });

@@ -10,6 +10,7 @@ import {
 } from "@ui-sdk/react/combobox";
 
 import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
 import type { ClassMatchEntry } from "./PreannotateClassMappingSummary";
 import styles from "./ProjectDetailPanel.module.css";
 
@@ -26,6 +27,7 @@ interface Props {
   onWarm?: () => void;
   warming?: boolean;
   matchByIndex?: ReadonlyMap<number, ClassMatchEntry>;
+  collapsible?: boolean;
 }
 
 export function ClassWhitelistRow({
@@ -35,9 +37,12 @@ export function ClassWhitelistRow({
   onWarm,
   warming,
   matchByIndex,
+  collapsible = false,
 }: Props) {
   const [draft, setDraft] = useState("");
   const [open, setOpen] = useState(false);
+  const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
+  const isExpanded = !collapsible ? true : (manualExpanded ?? selected.size > 0);
 
   const suggestions = useMemo(() => {
     const q = draft.trim().toLowerCase();
@@ -94,13 +99,82 @@ export function ClassWhitelistRow({
     onChange(next);
   };
 
+  if (collapsible && !isExpanded) {
+    const selectedClasses = classes.filter((c) => selected.has(c.index));
+    const previewClasses = selectedClasses.slice(0, 4);
+    const overflowCount = Math.max(0, selected.size - previewClasses.length);
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className={styles.fieldLabel}>类别筛选</span>
+          {selected.size === 0 ? (
+            <span className="text-xs text-foreground tabular-nums">
+              默认检出全部 {classes.length} 类
+            </span>
+          ) : (
+            <>
+              <span className="text-xs font-medium text-foreground tabular-nums">
+                已选 {selected.size} / {classes.length} 类
+              </span>
+              {previewClasses.map((c) => (
+                <span
+                  key={c.index}
+                  className="inline-flex h-(--sc-ctrl-h-xs) items-center rounded-full border border-border bg-muted px-2 text-xs leading-none text-foreground"
+                >
+                  {c.name}
+                </span>
+              ))}
+              {overflowCount > 0 && (
+                <span className="inline-flex h-(--sc-ctrl-h-xs) items-center rounded-full border border-border bg-muted px-2 text-xs leading-none text-muted-foreground tabular-nums">
+                  +{overflowCount}
+                </span>
+              )}
+              <Button type="button" size="xs" variant="ghost" onClick={() => onChange(new Set())}>
+                清空
+              </Button>
+            </>
+          )}
+        </div>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          aria-expanded={false}
+          onClick={() => setManualExpanded(true)}
+        >
+          {selected.size > 0 ? "调整筛选" : "按需筛选类别"}
+          <Icon name="chevDown" size={12} />
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div className={styles.field}>
-      <span className={styles.fieldLabel}>
-        类别筛选（可选，留空=检出全部 {classes.length} 类
-        {selected.size > 0 ? `；已选 ${selected.size}` : ""}）
-      </span>
-      <div className={styles.presetRow}>
+      {collapsible ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className={styles.fieldLabel}>
+            类别筛选（可选，留空=检出全部 {classes.length} 类
+            {selected.size > 0 ? `；已选 ${selected.size}` : ""}）
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-expanded={true}
+            onClick={() => setManualExpanded(false)}
+          >
+            收起
+            <Icon name="chevUp" size={12} />
+          </Button>
+        </div>
+      ) : (
+        <span className={styles.fieldLabel}>
+          类别筛选（可选，留空=检出全部 {classes.length} 类
+          {selected.size > 0 ? `；已选 ${selected.size}` : ""}）
+        </span>
+      )}
+      <div className={cx(styles.presetRow, collapsible && "max-w-md")}>
         <div className={styles.combo}>
           <Combobox
             filter={false}

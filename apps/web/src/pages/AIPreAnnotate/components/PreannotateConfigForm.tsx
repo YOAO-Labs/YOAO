@@ -4,6 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/t
 import { CatalogModelSelect } from "./CatalogModelSelect";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { VariantSelector } from "@/components/ml/VariantSelector";
 import { type TextOutputMode } from "@/hooks/usePreannotation";
@@ -132,37 +133,97 @@ export function PreannotateConfigForm({
       ? `未声明模型专属阈值时自动沿用项目级默认（${parts.join(" · ")}）。`
       : null;
   }, [stageParameters, parameters.hasNonVariantParams, cfg.fallbackThresholds, geometric, docMode]);
+  const showBackendSelector = Boolean(backends && backends.length > 1 && onSelectBackend);
+  const showCatalogSelector = !hideModelTaskSelector && !cfg.isVideoProject;
+  const showTaskModelSelector = Boolean(
+    cfg.backendId &&
+    !hideModelTaskSelector &&
+    !cfg.selectedCatalogId &&
+    !hasIncompatibleSource &&
+    (taskModels.length > 1 || taskModel),
+  );
+  const topSelectorCount =
+    Number(showBackendSelector) + Number(showCatalogSelector) + Number(showTaskModelSelector);
+  const useParamsInfoHint = isWorkspace && !stageParameters && !fallbackThresholdText;
+
+  const backendSelectorNode = showBackendSelector && backends && onSelectBackend && (
+    <div className={styles.field}>
+      <label className={styles.fieldLabel} htmlFor={backendSelectId}>
+        {backendSelectorLabel}
+      </label>
+      <NativeSelect
+        id={backendSelectId}
+        size="sm"
+        wrapperClassName="w-full"
+        value={selectedBackendId ?? ""}
+        onChange={(e) => {
+          cfg.setCatalogModel?.("");
+          onSelectBackend(e.target.value || null);
+        }}
+      >
+        {!selectedBackendId && <option value="" disabled hidden />}
+        {backends.map((b) => (
+          <option key={b.id} value={b.id}>
+            {b.name}
+          </option>
+        ))}
+      </NativeSelect>
+      {selectedBackendId && selectedBackendId === projectMlBackendId && (
+        <span className={styles.mutedText}>当前选用项目默认主服务。</span>
+      )}
+    </div>
+  );
+
+  const catalogSelectorNode = showCatalogSelector ? <CatalogModelSelect cfg={cfg} /> : null;
+
+  const taskModelSelectorNode = !showTaskModelSelector ? null : taskModels.length > 1 ? (
+    <div className={styles.field}>
+      <label className={styles.fieldLabel} htmlFor={taskModelSelectId}>
+        模型任务
+      </label>
+      <NativeSelect
+        id={taskModelSelectId}
+        size="sm"
+        wrapperClassName="w-full"
+        value={taskModel?.id ?? ""}
+        onChange={(e) => setTaskModelId(e.target.value)}
+      >
+        {taskModels.map((m) => (
+          <option key={m.id} value={m.id}>
+            {taskModelLabel(m)}
+          </option>
+        ))}
+      </NativeSelect>
+    </div>
+  ) : taskModel ? (
+    <div className={styles.field}>
+      <span className={styles.fieldLabel}>当前模型</span>
+      <span className={styles.readonlyValue}>{taskModelLabel(taskModel)}</span>
+    </div>
+  ) : null;
+
   return (
     <>
-      {backends && backends.length > 1 && onSelectBackend && (
-        <div className={styles.field}>
-          <label className={styles.fieldLabel} htmlFor={backendSelectId}>
-            {backendSelectorLabel}
-          </label>
-          <NativeSelect
-            id={backendSelectId}
-            size="sm"
-            wrapperClassName="w-full"
-            value={selectedBackendId ?? ""}
-            onChange={(e) => {
-              cfg.setCatalogModel?.("");
-              onSelectBackend(e.target.value || null);
-            }}
+      {isWorkspace ? (
+        topSelectorCount > 0 && (
+          <div
+            className={
+              topSelectorCount >= 3
+                ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                : "grid grid-cols-1 gap-3 sm:grid-cols-2"
+            }
           >
-            {!selectedBackendId && <option value="" disabled hidden />}
-            {backends.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </NativeSelect>
-          {selectedBackendId && selectedBackendId === projectMlBackendId && (
-            <span className={styles.mutedText}>当前选用项目默认主服务。</span>
-          )}
-        </div>
+            {backendSelectorNode}
+            {catalogSelectorNode}
+            {taskModelSelectorNode}
+          </div>
+        )
+      ) : (
+        <>
+          {backendSelectorNode}
+          {catalogSelectorNode}
+        </>
       )}
-
-      {!hideModelTaskSelector && <CatalogModelSelect cfg={cfg} />}
 
       {!cfg.backendId ? (
         <div className={cx(styles.field, styles.docHint)}>
@@ -175,33 +236,7 @@ export function PreannotateConfigForm({
         </div>
       ) : (
         <>
-          {hideModelTaskSelector ||
-          cfg.selectedCatalogId ||
-          hasIncompatibleSource ? null : taskModels.length > 1 ? (
-            <div className={styles.field}>
-              <label className={styles.fieldLabel} htmlFor={taskModelSelectId}>
-                模型任务
-              </label>
-              <NativeSelect
-                id={taskModelSelectId}
-                size="sm"
-                wrapperClassName="w-full"
-                value={taskModel?.id ?? ""}
-                onChange={(e) => setTaskModelId(e.target.value)}
-              >
-                {taskModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {taskModelLabel(m)}
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-          ) : taskModel ? (
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>当前模型</span>
-              <span className={styles.readonlyValue}>{taskModelLabel(taskModel)}</span>
-            </div>
-          ) : null}
+          {!isWorkspace && taskModelSelectorNode}
 
           {!stageParameters && !hideSourceWarnings && cfg.sourceBatchableWarning && (
             <div className={styles.stageWarn} role="status">
@@ -254,6 +289,7 @@ export function PreannotateConfigForm({
                     onWarm={cfg.selectedCatalogId ? undefined : () => cfg.warmMut.mutate()}
                     warming={cfg.warmMut.isPending}
                     matchByIndex={classMatchByIndex}
+                    collapsible={isWorkspace}
                   />
                   {!isWorkspace && classOverlap && (
                     <p
@@ -339,10 +375,20 @@ export function PreannotateConfigForm({
                 className={styles.field}
                 role="group"
                 aria-label="推理参数"
-                aria-describedby={paramsHintId}
+                aria-describedby={useParamsInfoHint ? undefined : paramsHintId}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className={styles.fieldLabel}>推理参数</span>
+                  <div className="flex items-center gap-1">
+                    <span className={styles.fieldLabel}>推理参数</span>
+                    {useParamsInfoHint && (
+                      <InfoHint
+                        kind="help"
+                        label="推理参数说明"
+                        content="按模型服务保存，覆盖项目默认值。"
+                        className="size-5"
+                      />
+                    )}
+                  </div>
                   {isWorkspace && (
                     <PresetRow
                       variant="header-inline"
@@ -378,16 +424,19 @@ export function PreannotateConfigForm({
                         schema={parameters.paramsSchema}
                         value={parameters.paramsValue}
                         onChange={parameters.onParamsChange}
-                        columns={isWorkspace ? 2 : 1}
+                        columns={isWorkspace ? "auto" : 1}
+                        descriptionMode={isWorkspace ? "hint" : "inline"}
                       />
                     )}
                   </div>
                 )}
-                <span id={paramsHintId} className={styles.mutedText}>
-                  {stageParameters
-                    ? "仅用于当前识别阶段。"
-                    : (fallbackThresholdText ?? "按模型服务保存，覆盖项目默认值。")}
-                </span>
+                {!useParamsInfoHint && (
+                  <span id={paramsHintId} className={styles.mutedText}>
+                    {stageParameters
+                      ? "仅用于当前识别阶段。"
+                      : (fallbackThresholdText ?? "按模型服务保存，覆盖项目默认值。")}
+                  </span>
+                )}
               </div>
 
               {!isWorkspace && (
