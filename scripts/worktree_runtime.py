@@ -19,7 +19,7 @@ import sys
 import time
 from urllib.request import urlopen
 
-from linux_pidfd import open_pidfd, pidfd_send_signal, waitid_pidfd
+from linux_pidfd import open_pidfd, pidfd_send_signal, process_children, waitid_pidfd
 
 from worktree_env import (
     WorktreeError,
@@ -359,11 +359,7 @@ def establish_e2e_subreaper() -> int:
 def _direct_children() -> set[int]:
     tasks = Path("/proc/self/task")
     before = {task.name for task in tasks.iterdir()}
-    children = set()
-    for tid in before:
-        children.update(
-            int(value) for value in (tasks / tid / "children").read_text().split()
-        )
+    children = process_children(os.getpid(), [tasks / tid for tid in before])
     if before != {task.name for task in tasks.iterdir()}:
         raise WorktreeError("e2e 消费者线程边界发生变化")
     return children

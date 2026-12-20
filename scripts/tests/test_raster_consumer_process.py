@@ -308,22 +308,26 @@ os._exit(0)
             try:
                 with stat_path.open() as stale_stat:
 
-                    def read_during_reap(path, *args, **kwargs):
+                    enumerate_children = consumer.process_children
+
+                    def reap_after_scan(*args, **kwargs):
                         nonlocal reaped
-                        if path == stat_path:
-                            return stale_stat.read()
-                        value = actual_read(path, *args, **kwargs)
-                        if (
-                            not reaped
-                            and path.name == "children"
-                            and str(exiting.pid) in value.split()
-                        ):
+                        children = enumerate_children(*args, **kwargs)
+                        if not reaped and exiting.pid in children:
                             exiting.stdin.close()
                             self.assertEqual(exiting.wait(timeout=5), 0)
                             reaped = True
-                        return value
+                        return children
 
-                    with patch.object(Path, "read_text", read_during_reap):
+                    def read_during_reap(path, *args, **kwargs):
+                        if path == stat_path:
+                            return stale_stat.read()
+                        return actual_read(path, *args, **kwargs)
+
+                    with (
+                        patch.object(consumer, "process_children", reap_after_scan),
+                        patch.object(Path, "read_text", read_during_reap),
+                    ):
                         consumer._track_consumer_descendants(os.getpid(), tracked)
                 self.assertTrue(reaped)
                 self.assertNotIn(exiting.pid, tracked)

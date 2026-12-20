@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import os
+from pathlib import Path
 import platform
 import select
 import sys
@@ -63,3 +64,42 @@ def pidfd_alive(fd: int) -> bool:
 def waitid_pidfd(fd: int, options: int):
     """Return os.waitid's result (or None with WNOHANG); preserve kernel errors."""
     return os.waitid(_P_PIDFD, fd, options)
+
+
+def _children_by_parent(pid: int) -> set[int]:
+    """Linux without CONFIG_CHECKPOINT_RESTORE still exposes PPid in stat."""
+    if int(os.readlink("/proc/self")) != os.getpid():
+        raise RuntimeError("procfs does not match the current PID namespace")
+    result = set()
+    for path in Path("/proc").iterdir():
+        if not path.name.isdigit():
+            continue
+        try:
+            raw = (path / "stat").read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            # A process may have been reaped since the directory scan.
+            continue
+        # comm can contain whitespace, ')' and non-UTF8 bytes.
+        if int(raw.rsplit(b")", 1)[1].split()[1]) == pid:
+            result.add(int(path.name))
+    return result
+
+
+def process_children(
+    pid: int, tasks: list[Path], *, allow_exited_tasks: bool = False
+) -> set[int]:
+    """Enumerate direct children only. Callers still verify ownership via pidfds."""
+    try:
+        Path("/proc/thread-self/children").stat()
+    except FileNotFoundError:
+        return _children_by_parent(pid)
+    children = set()
+    for task in tasks:
+        try:
+            values = (task / "children").read_text().split()
+        except (FileNotFoundError, ProcessLookupError):
+            if allow_exited_tasks:
+                continue
+            raise
+        children.update(map(int, values))
+    return children
