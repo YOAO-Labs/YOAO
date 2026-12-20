@@ -596,12 +596,12 @@ async def test_real_db_provisioned_nodes_enforce_post_claim_ownership_and_drain_
     schema = ultralytics_schema("yolo11n")
     monkeypatch.setattr(
         "app.services.training_previews.storage_io.sign_download",
-        lambda *_args, **_kwargs: "http://owned-storage/preview-src",
+        lambda *_args, **_kwargs: "http://192.168.10.1:9000/preview-src",
     )
     monkeypatch.setattr(
         "app.services.training_previews.storage_io.read",
         lambda _db, _owner, _op, fn, **_kw: _async_val(
-            "http://owned-storage/preview-src"
+            "http://192.168.10.1:9000/preview-src"
         ),
     )
     prev_create = await httpx_client.post(
