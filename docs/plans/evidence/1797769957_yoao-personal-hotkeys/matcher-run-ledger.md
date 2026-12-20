@@ -220,3 +220,15 @@ The run used the repository's Playwright supervisor, PostgreSQL 16, Redis, MinIO
 The first seven-case run passed six cases. The image test waited for a removed continuous creation control before exercising any shortcut. Its setup now creates the annotation with the fixture API and selects it in the UI. The test still checks the server geometry, write count and undo. The suite covers the shortcut changes only. OS keyboard drivers, live IME composition and native desktop lifecycle remain outside this browser run.
 
 The complete repeat passed **7/7 in 9.5 minutes** using one worker, with no skipped cases or retries. The isolated launcher exited with status 0 and cleared the active run and Inference owner records. The final doctor check reported healthy. Normal destroy succeeded. After shutting down the dedicated database and object store, Docker had no containers or volumes and only its default networks.
+
+### CI follow-up on cb6078899
+
+The notification integration test omitted the TopBar preference read. Its focused run failed on an unhandled GET to `/auth/me/preferences`. Providing the existing default workbench preferences in that test restored all 22 notification and navigation tests. Ruff formatted three Python tests.
+
+The changed-spec CI run also selected the entire continuous creation suite. Its pre-existing first case still waits for `continuous-creation-controls`, which no longer exists. The image nudge case now lives alongside the other shortcut tests, creates its own box on one task and checks the persisted geometry by ID. The independent continuous creation suite is unchanged from the base branch. Its stale selector remains a separate issue.
+
+The source comment review removed 12 standalone explanatory lines from the initial PR. Paths below are relative to the repository at `cb6078899`. No executable statements, directives or licenses were removed in that review.
+
+- [ADR 0181](../../../adr/archive/0181-workbench-interaction-and-rendering-contracts.md), 0181-K2a. Single-mode interpretation, browser reservations and matcher ownership came from `apps/web/src/components/shell/TopBar.tsx:89` and `apps/web/src/pages/Workbench/state/{hotkeyBindings.test.ts:473,hotkeyBindings.ts:1175,shortcutMode.ts:7–8}`.
+- ADR 0181, 0181-K3. Serial writes and acknowledgement ordering came from `apps/web/src/pages/Workbench/state/useBboxNudges.ts:102–103,120`.
+- The test steps above already describe `apps/web/e2e/helpers/window-focus.ts:3` and `apps/web/e2e/tests/workbench-shortcuts.spec.ts:114`. The process scan and tests cover the disappearing process and command name parsing in `scripts/linux_pidfd.py:80,82`. These lines repeated the implementation.

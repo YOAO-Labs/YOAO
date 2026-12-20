@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { createAgent } from "@ui-sdk/react/agent";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MeResponse } from "@/api/auth";
+import { authApi, DEFAULT_WORKBENCH_PREFERENCES, type MeResponse } from "@/api/auth";
 import { asyncJobsApi, type AsyncJob } from "@/api/asyncJobs";
 import { notificationsApi, type NotificationItem } from "@/api/notifications";
 import type { GlobalJobProgress } from "@/hooks/useGlobalPreannotationJobs";
@@ -409,6 +409,11 @@ describe("Unified NotificationsDrawer and TopBar integration", () => {
 
   it("renders notification bell in TopBar right actions on narrow screens and opens right-edge z-notification drawer", async () => {
     const input = userEvent.setup();
+    vi.spyOn(authApi, "getPreferences").mockResolvedValue({
+      workbench: DEFAULT_WORKBENCH_PREFERENCES,
+      ai: {},
+      ui: {},
+    });
     renderWithProviders(<TopBar showHamburger drawerOpen={false} onOpenDrawer={() => {}} />);
 
     const topbar = document.querySelector("header[data-app-topbar]");

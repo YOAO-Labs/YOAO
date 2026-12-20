@@ -4,8 +4,6 @@ export function shortcutMode(prefs?: WorkbenchShortcutPreferences): ShortcutMatc
   return prefs?.schemaVersion === 1 && prefs.matchMode === "physical" ? "physical" : "character";
 }
 
-// Use the US legends as stable v1 binding tokens. Never try the logical character
-// as a second candidate, even when the browser omits code.
 const printableCodes = new Map([
   ["Minus", "-_"],
   ["Equal", "=+"],

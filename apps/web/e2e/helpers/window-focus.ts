@@ -1,6 +1,5 @@
 import { expect, type Page } from "@playwright/test";
 
-/** Let Chromium deliver a real window blur instead of keeping background tabs focused. */
 export async function switchAwayAndBack(page: Page) {
   const session = await page.context().newCDPSession(page);
   await session.send("Emulation.setFocusEmulationEnabled", { enabled: false });

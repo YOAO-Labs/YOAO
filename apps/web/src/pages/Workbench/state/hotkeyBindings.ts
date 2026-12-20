@@ -1172,7 +1172,6 @@ export function createCommandEventMatcher(
 ): CommandEventMatcher {
   const key = shortcutKey(e, mode);
   if (!key || isShortcutTextInput(e)) return { match: () => false, conflict: false };
-  // Never take a browser shortcut just because its physical position differs.
   if (
     mode === "physical" &&
     (e.ctrlKey || e.metaKey) &&

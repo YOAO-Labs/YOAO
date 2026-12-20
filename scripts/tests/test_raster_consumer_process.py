@@ -307,7 +307,6 @@ os._exit(0)
             reaped = False
             try:
                 with stat_path.open() as stale_stat:
-
                     enumerate_children = consumer.process_children
 
                     def reap_after_scan(*args, **kwargs):

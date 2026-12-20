@@ -86,7 +86,6 @@ export function TopBar({
       const letter = physical ? event.code : event.key.toUpperCase();
       const sidebar = letter === (physical ? "KeyB" : SIDEBAR_KEY);
       if (!sidebar && letter !== (physical ? "KeyK" : SEARCH_KEY)) return;
-      // Select one explicit chord. Never let logical matching fall back to another position.
       const chord = physical
         ? { code: sidebar ? ("KeyB" as const) : ("KeyK" as const) }
         : ({ key: sidebar ? SIDEBAR_KEY : SEARCH_KEY } as const);

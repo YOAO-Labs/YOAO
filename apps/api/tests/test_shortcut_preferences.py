@@ -12,7 +12,9 @@ from app.modules.identity.preferences import (
 def test_mode_is_sparse_and_survives_command_writes_and_resets():
     shortcuts = {"image": {"image.tool.select": []}}
     existing = {"workbench": {"shortcuts": shortcuts}}
-    assert read_preferences(existing)["workbench"]["shortcuts"]["matchMode"] == "character"
+    assert (
+        read_preferences(existing)["workbench"]["shortcuts"]["matchMode"] == "character"
+    )
 
     stored, public = patch_preferences(
         existing, {"workbench": {"shortcuts": {"matchMode": "physical"}}}

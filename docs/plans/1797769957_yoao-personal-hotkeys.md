@@ -141,7 +141,7 @@
 pnpm --filter web typecheck
 pnpm --filter web test hotkeyBindings.test hotkeys.test multimodalHotkeys.test useWorkbenchHotkeys.test ClassPaletteCreation.test WorkspaceNavigation.hotkeys.test notificationWorkbenchNavigation.test useWorkbenchShortcutPreferences.test useWorkbenchConfig.session.test ToolDock.test
 pnpm dev:worktree -- exec --mode e2e -- pnpm --filter web test:e2e \
-  e2e/tests/workbench-{shortcuts,image-continuous-creation,layout,pointcloud-playback}.spec.ts \
+  e2e/tests/workbench-{shortcuts,layout,pointcloud-playback}.spec.ts \
   --project=chromium --project=pointcloud --timeout=120000 \
   --grep '快捷键面板：几何|管理页快捷键|视频空格平移|图片方向键微调|图片布局预设、面板隐藏|未完成 PSR 与在途保存|播放中暂停、跳转、打开设置'
 pnpm --filter web build

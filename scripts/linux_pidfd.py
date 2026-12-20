@@ -77,9 +77,7 @@ def _children_by_parent(pid: int) -> set[int]:
         try:
             raw = (path / "stat").read_bytes()
         except (FileNotFoundError, ProcessLookupError):
-            # A process may have been reaped since the directory scan.
             continue
-        # comm can contain whitespace, ')' and non-UTF8 bytes.
         if int(raw.rsplit(b")", 1)[1].split()[1]) == pid:
             result.add(int(path.name))
     return result

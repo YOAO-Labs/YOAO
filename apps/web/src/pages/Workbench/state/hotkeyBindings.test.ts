@@ -470,7 +470,6 @@ describe("selection shortcuts at the boundary between layouts and tools", () => 
       { key: "'", code: "Digit4", altKey: true },
     ]) {
       const event = ev(init);
-      // Re-evaluate the stop decision on a library upgrade. Only dispatchKey executes.
       expect(matchesKeyboardEvent(event, init.altKey ? "Alt+4" : "V", "windows")).toBe(true);
       expect(action(event)).not.toEqual({ type: "setTool", tool: "select" });
     }

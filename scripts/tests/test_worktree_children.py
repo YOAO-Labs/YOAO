@@ -26,7 +26,9 @@ class WorktreeChildrenTests(unittest.TestCase):
                 self.assertTrue({live.pid, exited.pid} <= found)
                 self.assertNotIn(os.getpid(), found)
                 self.assertEqual(exited.wait(), 0)
-                self.assertNotIn(exited.pid, linux_pidfd._children_by_parent(os.getpid()))
+                self.assertNotIn(
+                    exited.pid, linux_pidfd._children_by_parent(os.getpid())
+                )
             finally:
                 live.terminate()
 

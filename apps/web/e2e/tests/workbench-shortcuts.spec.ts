@@ -1,5 +1,5 @@
 import { switchAwayAndBack } from "../helpers/window-focus";
-import { test, expect } from "../fixtures/seed";
+import { test, expect, type SeedTaskAnnotation } from "../fixtures/seed";
 
 test("快捷键面板：几何、搜索、改绑、冲突与焦点恢复", async ({ page, seed }) => {
   test.setTimeout(90_000);
@@ -111,7 +111,6 @@ test("快捷键面板：几何、搜索、改绑、冲突与焦点恢复", async
     expect((await response.json()).workbench.shortcuts.matchMode).toBe(matchMode);
     await expect(radio).toBeChecked();
   };
-  // Chromium's US test keyboard cannot express the Russian layout with keyboard.press.
   const pressRussianVPosition = async () => {
     const session = await page.context().newCDPSession(page);
     try {
@@ -208,4 +207,54 @@ test("视频空格平移、跨标签页松键和恢复后轻按互不串扰", as
   await expect(source).toHaveJSProperty("paused", false);
   await page.keyboard.press("Space");
   await expect(source).toHaveJSProperty("paused", true);
+});
+
+test("图片方向键微调在失焦时仅保存一次，恢复后一次撤销", async ({ page, seed, request }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const data = await seed.owned();
+  const taskId = data.task_ids[0];
+  await seed.advanceTask({ taskId, toStatus: "pending", annotatorEmail: data.annotator_email });
+  const box = await seed.createTaskAnnotation(taskId, data.annotator_email, {
+    annotation_type: "bbox",
+    tool_unit_id: "bbox",
+    class_name: "car",
+    geometry: { type: "bbox", x: 0.3, y: 0.3, w: 0.3, h: 0.3 },
+  });
+  const headers = { Authorization: `Bearer ${await seed.accessToken(data.admin_email)}` };
+  const geometry = async () => {
+    const response = await request.get(`/api/v1/tasks/${taskId}/annotations`, { headers });
+    expect(response.ok()).toBe(true);
+    const rows: SeedTaskAnnotation[] = await response.json();
+    return rows.find((row) => row.id === box.id)?.geometry;
+  };
+  expect(await geometry()).toEqual(box.geometry);
+  await seed.injectToken(page, data.annotator_email);
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.goto(`/projects/${data.project_id}/annotate?task=${taskId}`);
+  const stage = page.getByTestId("workbench-stage");
+  await expect(stage).toHaveAttribute("data-image-ready", "true", { timeout: 30_000 });
+  await page.getByTestId(`box-list-item-${box.id}`).click();
+  await stage.focus();
+  await expect(stage).toHaveAttribute("data-selected-box-count", "1");
+
+  const writes: number[] = [];
+  page.on("response", (response) => {
+    if (
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname.endsWith(`/annotations/${box.id}`)
+    )
+      writes.push(response.status());
+  });
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("ArrowRight");
+  await switchAwayAndBack(page);
+  await expect.poll(() => writes).toEqual([200]);
+  await page.keyboard.up("ArrowRight");
+  expect(Number((await geometry())?.x)).toBeGreaterThan(Number(box.geometry.x));
+  await page.keyboard.press("Control+z");
+  await expect.poll(geometry).toEqual(box.geometry);
+  await expect.poll(() => writes).toEqual([200, 200]);
+  expect(errors).toEqual([]);
 });

@@ -99,8 +99,6 @@ export function useBboxNudges(options: Options) {
   async function save(draft: Draft, batch: Map<string, Move>): Promise<boolean> {
     let failed = false;
     const commands: Parameters<Options["pushBatch"]>[0] = [];
-    // The mutation's optimistic rollback restores an entire annotation list.
-    // Serialize writes so a rejected box cannot roll back its successful neighbours.
     for (const [id, { before, after }] of batch) {
       if (current.current !== draft) return false;
       const live = editable(id);
@@ -117,7 +115,6 @@ export function useBboxNudges(options: Options) {
         }
       }
       if (current.current !== draft) return false;
-      // Keep input received during this request relative to the confirmed position.
       const next = draft.moves.get(id);
       if (next && !same(after, next.after))
         draft.moves.set(id, { before: after, after: next.after });
