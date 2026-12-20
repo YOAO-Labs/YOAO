@@ -22,6 +22,8 @@
 - `state/workbenchInteractionGuards.ts` 和 `state/useWorkbenchHotkeys.ts` 在实际入口执行守卫，不以按钮禁用为代替。对话框刚开启但 portal 未挂载、或关闭后同一键事件还在冒泡时，后台仍让出事件；输入、IME、弹出菜单保留原生退格/方向键/Escape。`state/hotkeys.ts` 的稳定命令 ID、`state/hotkeyBindings.ts` 的物理按键和互斥上下文共同决定调度；录制键位隔离后台，固定命令也参与冲突检查。只能在可证明不相交的上下文复用组合键；冲突不执行、消费事件并诊断一次，坏版或未知覆盖留给用户修复。裸数字 `0` 仍是第十类别；实际尺寸/三正交视图重置使用 Shift + 物理 `Digit0`。输入区的属性数字键须有明确焦点范围；3D gizmo/删除键由 3D 局部处理，全局切题与帮助仍可用。用户文档生成器读取命令和设置字面量，不把章节注释放进运行时或生成协议。
 - `shell/WorkbenchOverlays.tsx` 区分 video 已换算好的固定屏幕锚点与 image 几何锚点，避免二次 transform。弹出的 class picker、工具栏、拖动浮窗须同时保持 portal 的外部点击判定、焦点回收和画布点击穿透；不能仅凭 `z-index` 重建命中关系。`shell/toolDockOverflow.ts` 的宽度预算与真实 DOM 的标签、分隔线、分组间隙一致，优先留当前工具和选择工具。图片/视频可模糊 backdrop，3D 对话框只调暗；不要让软件渲染环境的合成清理卡住下一次打开。引导的已读来自显式确认，并随项目/版本归属，不以打开面板推断。
 
+- **0181-K2a**　同一按键在不同布局中会产生不同字符。管理页搜索与侧栏、工作台可改绑命令按账号选择一种匹配规则，默认使用字符。物理模式以美式键位对应的字符复用原绑定，缺失位置时不回退。浏览器保留组合仍由浏览器处理。TanStack 的隐式回退会把俄语 `м` 识别成选择工具的 V，因此工作台继续由 `dispatchKey` 单独分发。升级依赖时复核[对照用例](../../../apps/web/src/pages/Workbench/state/hotkeyBindings.test.ts)。
+
 ### 2. 偏好、布局与讨论恢复不以挂载为身份
 
 - [0072](0072-workbench-dockable-layout.md) 规定 `state/useWorkbenchWorkspaceLayout.ts` 是自动布局快照的唯一写者；`state/useWorkbenchNamedPresets.ts` 独立写 `workspace.namedPresets`、对照 revision、保留未知项，不能用当前 layout patch 覆盖用户配置的其余上下文。快照是恢复输入，`layout/workbenchLayoutSnapshot.ts` 与 API `apps/api/app/schemas/workbench_workspace.py` 共守版本、允许面板、归一整数浮框边界。只有确认缺少 live 上下文时才一次性从旧偏好导入；损坏、较新版本和加载失败走显式恢复，不能写默认值覆盖它们。离开时脏快照归原上下文结算，旧响应不能进新上下文。
@@ -37,6 +39,8 @@
 - 视频几何、类别和轨迹属性只有服务端成功或 `enqueueDurably` 提交后才记入历史；写入失败显示「本机保存失败」和针对原编辑的重试，不把 HTTP 409 放入队列。撤销未同步创建与重放互斥，等待原账号、任务和片段的队列删除提交，才移除临时标注；若已同步，按持久化的 ID 映射撤销服务端对象。重放在同一个 IndexedDB 事务中保存映射并替换后续 update/delete 使用的临时 ID；退出时同步以及切换任务后的重放也保存映射。抽屉清空仅删除确认时展示的条目，失败不报告清空。
 - `state/useAnnotationHistory.ts` 的栈按账号、任务与适用的视频片段隔离。同一历史不能同时回放两次。普通批量撤销逆序、重做正序，每完成一项即保存实际结果；遇到失败立即停止并显示已完成数量，刷新或返回原任务后可重试剩余项，反向只回放已完成项。不能把普通批量当作原子操作。切割遵循 [0074](0074-atomic-annotation-slice-restore.md)，原生 Mask 采纳遵循 [0053](0053-native-mask-ai-candidate-lifecycle-and-video-correction.md)，视频恢复边界见 [0160](../0160-coordinated-video-restore.md)；这些原子恢复先保存版本及幂等键，失败不移动栈。新编辑不能因旧撤销完成而恢复已失效的重做记录。
 - 待同步创建在发送前持久化「已开始同步」；若服务端可能已接收但本机结算失败，不能将它当作从未同步的草稿取消。使用原幂等键重新确认后，同一事务删除创建行、替换依赖项 ID 并保存映射，再允许撤销服务端对象。
+
+- **0181-K3**　图片框微调按对象串行保存。乐观更新失败会恢复整份标注列表，并发提交时一个对象的回滚可能覆盖另一个对象的成功结果。请求期间收到的位移以刚确认的位置为起点，撤销只纳入已接受的变更。
 
 ### 4. 图片与通用几何：坐标、绘制、命中、编辑与存储分开
 

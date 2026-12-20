@@ -40,6 +40,8 @@
 
 ### Added
 
+- 工作台快捷键面板新增账号级匹配模式。默认按字符识别，也可切换到物理键位模式，按美式键盘位置录制和使用可改绑命令。管理页搜索与侧栏跟随该设置，切换模式会保留现有改绑和停用项。
+
 - 重构插件安装、部署、上游更新与宿主机运行闭环（前向 Alembic 迁移 `bo0567`、`bo0568`、`bo0569`，覆盖地址直连、本机一键 Docker / 独立 uv 环境、免预装远端 Runner 的按需 SSH 安装、手动与离线交付包、上游更新与失败自动回滚、训练节点自动配置、训练器真实试训核验及宿主机自定义目录/端口与受限远端数据通道）：
   - **地址直连与真实 LAN 档位**：合并旧直连弹窗为统一 `ConnectInferenceServiceModal`，新增 `POST /api/v1/admin/ml-integrations/connect/inspect`、`POST /api/v1/admin/ml-integrations/connect` 与 `POST /api/v1/admin/ml-integrations/registry/{id}/disconnect` 及前向迁移 `bo0567` / `bo0569`，支持输入 `IP:端口` 自动识别协议与能力、按需认证（插件 `401/403` 不登出平台会话、不降级匿名）、中断续办项目绑定、试跑直达 `/projects/:id/preannotate` 与无侵入解除连接；新增 `PLUGIN_SECURITY_PROFILE=lan` 与 `PLUGIN_LAN_POLICY_ENABLED` 真实档位语义（升级默认保留原严格策略），模型市场收口为仅编辑既有实例。
   - **本机一键容器与独立 uv 环境**：引入受限部署器凭据 `PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE`（隔离给 API 与 `plugin-deployer`，普通 Celery Worker 不可读取），实现非 root Runner 预检、自动空闲端口/GPU 选择、CUDA 无卡拒绝不静默降级 CPU、卸载后残留核查与脱敏日志查看；前向迁移 `bo0568` / `bo0569` 与 `yoao._plugin_uv` 新增 `uv_venv` 模式，持久化类型化 OS 进程身份（`pid`/`pgid`/`start_ticks`/`launch_generation`/`lockfile_sha256`）并在依赖锁未变时跳过重建、拒绝旧代停止指令并完整释放 GPU 显存。
@@ -242,6 +244,8 @@
 - 移除了旧版内置训练器和 `TRAINING_CATALOG_JSON` 配置。升级后须安装并启用对应的训练器插件，才能继续使用 Ultralytics 或 LibreYOLO 训练。
 
 ### Fixed
+
+- 修复管理页搜索和侧栏快捷键在长按、编辑文字或操作菜单时误触的问题。工作台切出窗口后会结束画布平移和 3D 漫游，返回时松开空格不会误播。任务锁续期后可以继续微调图片框。微调按批次保存，保存完成前暂停该批标注的撤销和重做，失败时保留未保存的位置，切题前可重试或确认放弃。
 
 - 加固插件安装、升级切流、跨机 SSH 受限通道与训练器试训链路可靠性（前向迁移 `bo0571`）：
   - 移除本地部署队列的固定成功桩实现，补齐原子切流事务锁（`pg_try_advisory_xact_lock`）、丢失响应对账、提交时修订与进程身份核验、`drain_and_replace` 独立候选端口分配及官方 `uv_venv` 离线包/权重引用复用。

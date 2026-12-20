@@ -211,6 +211,27 @@ describe("multimodal activeSurface hotkey isolation", () => {
     expect(setStandardView).toHaveBeenCalledTimes(1);
   });
 
+  it("stops flight on pagehide and requires a fresh keydown", () => {
+    vi.useFakeTimers();
+    try {
+      const { flyStep } = renderNavigation(true, false);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "w" }));
+      vi.advanceTimersByTime(20);
+      expect(flyStep).toHaveBeenCalled();
+      flyStep.mockClear();
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", repeat: true }));
+      vi.advanceTimersByTime(40);
+      expect(flyStep).not.toHaveBeenCalled();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "w" }));
+      vi.advanceTimersByTime(20);
+      expect(flyStep).toHaveBeenCalled();
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "w" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["w", "forward"],
     ["a", "left"],

@@ -1,3 +1,4 @@
+import { hasPhysicalKey } from "../shortcutMode";
 import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
 import type { AnnotationResponse } from "@/types";
 import type { AttributeSchema, ProjectResponse } from "@/api/projects";
@@ -134,17 +135,21 @@ export function useWorkbenchWorkspaceUi({
     const out: Record<string, { label: string; alt?: string } | null> = {};
     for (const [id, state] of shortcutPrefs.effective) {
       if (!id.startsWith("image.tool.") && !id.startsWith("video.tool.")) continue;
-      if (state.disabled || state.bindings.length === 0) {
+      const bindings =
+        shortcutPrefs.matchMode === "physical"
+          ? state.bindings.filter(hasPhysicalKey)
+          : state.bindings;
+      if (state.disabled || bindings.length === 0) {
         out[id] = null;
         continue;
       }
       out[id] = {
-        label: bindingKeyLabels(state.bindings[0]).join("+"),
-        alt: state.bindings.length > 1 ? bindingKeyLabels(state.bindings[1]).join("+") : undefined,
+        label: bindingKeyLabels(bindings[0]).join("+"),
+        alt: bindings.length > 1 ? bindingKeyLabels(bindings[1]).join("+") : undefined,
       };
     }
     return out;
-  }, [shortcutPrefs.effective]);
+  }, [shortcutPrefs.effective, shortcutPrefs.matchMode]);
 
   const [workspaceState, setWorkspaceState] = useState<WorkbenchWorkspaceState>({
     sides: { left: "empty", right: "empty" },

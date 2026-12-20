@@ -1,0 +1,241 @@
+# Keyboard matching evaluation ledger
+
+[Plan](../../1797769957_yoao-personal-hotkeys.md)
+
+## Run 1 — 2026-12-20 UTC
+
+### Source revisions
+
+All five working trees matched the default branch tips returned by GitHub at verification time. Four existing checkouts advanced by fast-forward. TrackEval was newly cloned. No package versions in the product or remote branches were changed.
+
+| Repository   | Default branch | Previous working HEAD | Verified HEAD                              |
+| ------------ | -------------- | --------------------- | ------------------------------------------ |
+| YOAO         | dev            | `56a29bf0c`           | `b700b17867fd35e705f5b105c19053c47a725382` |
+| YOAO-Docs    | main           | `bf5e8b3`             | `dd94f7287399d808b1271a971ff4537330b84617` |
+| Plugin-SDK   | main           | `ec3c547`             | `73cd02af85e990dff64175949b13db699ab0ea2c` |
+| YOAO-Plugins | main           | `62a2778`             | `5ae3aa80fbf4103cbd67ae2f0cfc8cfb903b40e1` |
+| TrackEval    | master         | New checkout          | `12c8791b303e0a0b50f753af204249e622d0281a` |
+
+### Checks and limits
+
+- Node 24.22.3 ran the repository's exported `eventMatchesBinding` and `@tanstack/hotkeys@1.0.1`'s `matchesKeyboardEvent` in an isolated directory. Samples used each binding's own base key, US shifted glyphs, three platform arguments and every combination of four modifier flags. A platform argument does not emulate OS input delivery.
+- 35 editable commands supplied 43 default bindings. Each was compared 48 times. Of 2,064 comparisons, 18 changed from true to false with native `Mod` resolution. `common.task.next`, `common.task.prev` and `video.track.bookmark` each accounted for six. Explicit alternatives Control, Meta and Control+Meta removed all 18 differences in this matrix.
+- Supplemental cases with no modifiers gave false in YOAO and true in TanStack for Russian `и` on `KeyB` against B and `&` on `Digit1` against 1. This matters when considering fallback to physical positions. Keeping only the modifier fix is insufficient for layout parity.
+- The 59 fixed entries are conflict definitions. They were counted separately and are excluded from this comparison. The test does not execute `dispatchKey`, application effects, UI SDK overlays, user overrides, native menus or actual IMEs. For instance, the existing dispatcher checks composition before matching.
+- The independent TypeScript sample below passed with TypeScript 5.6.3, React and React DOM 19.2.9, React types 19.2.18, and both TanStack packages at 1.0.1. This checks a narrow consumer type surface with the application's `skipLibCheck` setting. No product build or desktop runtime was exercised.
+- The YOAO-Docs generator ran with TypeScript 5.9.3 and `--check`. Its 136 entries matched the source. This check is independent of runtime matching.
+
+### Reproduction
+
+Use an isolated directory beside the YOAO and YOAO-Docs checkouts, with Node 24.22.3. Save the two source blocks as `compare.mjs` and `probe.ts` in that directory. The import assumes the baseline above. Inspect any new differences before updating expectations for later revisions.
+
+```sh
+npm install --prefix . --ignore-scripts --no-audit --no-fund @tanstack/hotkeys@1.0.1 @tanstack/react-hotkeys@1.0.1 react@19.2.9 react-dom@19.2.9 @types/react@19.2.18 ts56@npm:typescript@5.6.3 typescript@5.9.3
+node compare.mjs
+node node_modules/ts56/bin/tsc --noEmit --strict --skipLibCheck --module ESNext --moduleResolution bundler --target ES2020 --lib ES2020,DOM,DOM.Iterable probe.ts
+NODE_PATH="$PWD/node_modules" YOAO_REPO_PATH="$PWD/../YOAO" node ../YOAO-Docs/scripts/generate-hotkeys.mjs --check
+```
+
+```js
+import assert from "node:assert/strict";
+import { matchesKeyboardEvent } from "@tanstack/hotkeys";
+import {
+  eventMatchesBinding,
+  EDITABLE_SHORTCUT_COMMANDS as commands,
+  FIXED_SHORTCUTS,
+} from "../YOAO/apps/web/src/pages/Workbench/state/hotkeyBindings.ts";
+
+const codes = {
+  arrowright: "ArrowRight",
+  arrowleft: "ArrowLeft",
+  "/": "Slash",
+  ".": "Period",
+  ",": "Comma",
+};
+const shifted = { 1: "!", 2: "@", 3: "#", 4: "$", ",": "<", ".": ">", "/": "?" };
+function sample(key, code, flags) {
+  return {
+    type: "keydown",
+    key,
+    code,
+    ctrlKey: !!(flags & 1),
+    metaKey: !!(flags & 2),
+    shiftKey: !!(flags & 4),
+    altKey: !!(flags & 8),
+    keyCode: 0,
+    isComposing: false,
+    repeat: false,
+    getModifierState: () => false,
+  };
+}
+
+let total = 0;
+let adapted = 0;
+const changes = {};
+for (const { id, bindings } of commands) {
+  for (const b of bindings) {
+    const arrow = b.key.startsWith("arrow");
+    const name = arrow ? codes[b.key] : b.key.toUpperCase();
+    const code = codes[b.key] ?? (/\d/.test(b.key) ? "Digit" : "Key") + name;
+    const chord = [...b.modifiers.map((m) => m[0].toUpperCase() + m.slice(1)), name].join("+");
+    for (const platform of ["mac", "windows", "linux"]) {
+      for (let flags = 0; flags < 16; flags++) {
+        const key = arrow ? name : flags & 4 ? (shifted[b.key] ?? name) : b.key;
+        const event = sample(key, code, flags);
+        const old = eventMatchesBinding(event, b);
+        const direct = matchesKeyboardEvent(event, chord, platform);
+        const compatible = chord.includes("Mod+")
+          ? ["Control", "Meta", "Control+Meta"].some((mod) =>
+              matchesKeyboardEvent(event, chord.replace("Mod", mod), platform),
+            )
+          : direct;
+        if (old !== direct) {
+          assert.equal(old, true);
+          changes[id] = (changes[id] ?? 0) + 1;
+        }
+        if (old !== compatible) adapted++;
+        total++;
+      }
+    }
+  }
+}
+assert.deepEqual([commands.length, FIXED_SHORTCUTS.length, total, adapted], [35, 59, 2064, 0]);
+assert.deepEqual(changes, {
+  "common.task.next": 6,
+  "common.task.prev": 6,
+  "video.track.bookmark": 6,
+});
+for (const [key, code, chord] of [
+  ["и", "KeyB", "B"],
+  ["&", "Digit1", "1"],
+]) {
+  const event = sample(key, code, 0);
+  assert.equal(eventMatchesBinding(event, { key: chord.toLowerCase(), modifiers: [] }), false);
+  assert.equal(matchesKeyboardEvent(event, chord, "windows"), true);
+}
+console.log({ total, changes, adapted });
+```
+
+```ts
+import { matchesKeyboardEvent } from "@tanstack/hotkeys";
+import { useHotkey } from "@tanstack/react-hotkeys";
+export const match = (e: KeyboardEvent) => matchesKeyboardEvent(e, "Mod+K", "mac");
+export function useProbe(action: () => void) {
+  useHotkey("Mod+K", action, { ignoreInputs: true, preventDefault: false, stopPropagation: false });
+}
+```
+
+## Run 2 — 2026-12-20 UTC · K0–K3 Web
+
+YOAO working tree on `b700b1786`, pnpm 10.28.1, React 19.2.9, Vite 6.4.2. Restored the parent lockfile before measuring the baseline. Only the Web package adds `@tanstack/hotkeys` 1.0.1. There is no second shortcut registry, listener manager or preferences migration.
+
+### Event ownership and outcomes
+
+| Surface and focus                                                    | Input and phase                                              | Owner and expected action                                                                                                       | Default handling and annotation writes                                              |
+| -------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Management page outside editors or menus                             | Ctrl or Meta + K on keydown, extra Shift or Alt accepted     | TopBar opens search once. Esc returns focus to the opener.                                                                      | Prevent on accepted open, zero writes                                               |
+| Management page with a sidebar                                       | Ctrl or Meta + B on keydown, no Shift or Alt                 | TopBar invokes the available toggle once                                                                                        | Prevent on toggle, zero writes                                                      |
+| Compact layout or missing route panel                                | Ctrl or Meta + B                                             | No toggle                                                                                                                       | Leave to browser, zero writes                                                       |
+| Editor, menu, dialog, composition, repeated or consumed event        | Either shell shortcut                                        | No new shell action                                                                                                             | No additional consumption or writes                                                 |
+| Authorized health page navigation, focus outside editors and dialogs | Ctrl + Shift + P, first keydown only, no Alt or Meta         | AppShell retains its permission check and performance route. Source inspection only.                                            | Prevent if accepted, zero writes                                                    |
+| Image canvas, editable selection tool binding                        | V or Alt+4 on keydown                                        | Existing dispatcher selects the tool subject to draft, conflict and override rules                                              | Existing action controls consumption, zero writes                                   |
+| Video or image scene canvas                                          | Space down then up                                           | Workbench handles pan. A complete tap toggles playback once. Drag, blur and late release produce zero toggles.                  | Consume accepted down, zero writes                                                  |
+| 3D canvas and playback dock                                          | Space or movement keys                                       | Dock handles first Space down. Navigation stops its animation loop on focus loss and requires a fresh press.                    | Dock consumes Space, zero writes                                                    |
+| Writable image canvas with selected boxes                            | Arrow down and repeats, final release, blur or guarded leave | Preview locally and serialize one update per changed box per batch. Recheck owner, task, selection, lock and original geometry. | Consume the nudge, append one undo batch for confirmed or durably queued moves only |
+
+The parent shell had two independent window handlers. Repeat and editing exclusions were inconsistent. The new handler excludes repeats, editing targets, focused dialogs and menus. Search retains its extra modifier policy. Both buttons expose Control and Meta through `aria-keyshortcuts`. The old image nudge path pushed undo history before asynchronous writes settled. The new path preserves failed previews, retries on guarded leave and requests explicit confirmation before discard. A second key gesture during a write is based on the confirmed geometry. A task or session change invalidates late success and failure callbacks.
+
+### Measurements and tests
+
+- K0 focused parent suite passed 223 tests. The final seven-file command in the plan passed 258 tests. The two commands have different coverage. ESLint reported zero errors and four existing hook dependency warnings in the locked-orbit effect of `useThreeDNavigation.ts`.
+- The StrictMode jsdom probe counted net window keydown registrations on mount, after ten search open/close cycles and after unmount. Parent counts were 2 / 2 / 0, pilot counts 1 / 1 / 0. A temporary harness reused the shell test doubles, including a simplified tooltip. It dispatched the same unmatched Ctrl+X 1,000 times per batch, discarded ten warm-up batches and took the 95th sorted sample of 100. Observed batch times were 9.59 ms and 5.89 ms. This is a noisy synthetic sample. It does not establish user-perceived latency or sustained load on a real keyboard.
+- Exact logical key expectations cover 43 default bindings × 16 modifier masks. `hotkeyBindings.test.ts` also compares real candidate matching against dispatch for Russian `м` on KeyV and Alt + apostrophe on Digit4. Both would incorrectly select with the candidate. K2 stops here. No candidate runs in production workbench dispatch. Revisit only after a library change or an explicit layout policy decision.
+- Chromium component smoke used a temporary local Vite entry with the actual navigation shell, command palette, shortcut sheet and workbench hook. Verified Ctrl+B twice, Ctrl+K, text-input isolation, Esc focus restoration, filtering the sheet by 播放, one Space tap and transfer of focus to another frame while holding Space. Late release did not play again. Headless tab switching alone did not cause a reliable blur. The independent component page had no notifications backend or persisted account. These checks do not qualify authenticated editing, actual OS window switching, IME, native menus or suspension.
+- YOAO-Docs generation check matched 136 entries. Frontmatter and snippet checks passed.
+
+### Production build
+
+The parent and final production builds passed the project's size budgets. Vite reports decimal kB for individual files. The rows are representative chunks and do not measure the total download for a route.
+
+| JS chunk                             | Parent raw / gzip | K0–K3 raw / gzip |
+| ------------------------------------ | ----------------- | ---------------- |
+| Main index                           | 687.49 / 228.32   | 687.49 / 228.33  |
+| AppShell                             | 60.66 / 17.90     | 68.27 / 21.19    |
+| ImageWorkbench                       | 25.61 / 9.46      | 25.61 / 9.47     |
+| VideoWorkbench                       | 5.04 / 2.00       | 5.04 / 2.01      |
+| VideoKeyframesPropagateDialogContent | 955.03 / 296.66   | 957.31 / 297.53  |
+
+The shell adds 3.29 kB gzip. Keep the pilot scoped to the two shell actions. If the cost becomes unacceptable, revert the shell matcher and package changes together with the candidate-only comparison. The focus and save fixes are independent.
+
+### Full-stack limitation and cleanup receipt
+
+The Chromium scenario in `apps/web/e2e/tests/workbench-shortcuts.spec.ts` remains open. The worktree supervisor could not prove process settlement because this kernel lacks the expected procfs child listing. A separate isolated test run reached the native fixture setup. The host could not bind the Docker bridge gateway in `fixture_native_runtime.py` during seed setup (errno 99). No authenticated page assertion ran. A local test-only mapping of the owned object store to its published loopback port did not fix the gateway bind. No application or acceptance guard was changed. Rerun on a host with a reachable container bridge and the required process information. Check recording, cancel, conflict resolution, reload, task switching, dock transitions and persisted writes there.
+
+The normal destroy commands retained both environments due to incomplete supervisor settlement. After verifying local owners and stopping the remaining host processes, the disposable instances were retired as a whole. Removed two fixture stores, two Redis instances, the dedicated Postgres and MinIO containers, their owned volumes and networks. Verified no containers or volumes remained and only the default Docker networks remained. Private ownership journals, failure evidence and the cleanup inventory were retained locally outside the active mode paths. No shared development database or service was used.
+
+## Run 3 — 2026-12-20 UTC · K2a explicit layout mode
+
+### Decision and compatibility
+
+The user approved explicit opt-in to physical positions. The K2 finding against implicit layout fallback still applies. Management search and sidebar use an explicit logical or physical TanStack chord. Workbench commands use the existing dispatcher with one selected key interpretation. Fixed shortcuts retain their owners. The original 3D Alt+Backquote test caught a regression when the dead-key guard was placed ahead of fixed commands. Moving that filter to editable matching restored the existing 3D behavior.
+
+The existing preferences endpoint accepts a sparse `workbench.shortcuts.matchMode` write. No operation was added. The default is `character`. `physical` maps supported main keyboard codes to US binding tokens with explicit modifiers. A missing or unsupported position cannot activate an editable binding by character fallback. Existing unmappable custom characters remain stored and are identified in the sheet. The shared Web and API code is usable by the planned personal host. Independent account stores do not synchronize over the network.
+
+### Evidence
+
+| Check                                                              | Result                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web, ten targeted Vitest files listed in the plan                  | 293 passed. Includes Russian KeyV, French Digit4, swapped letters, punctuation, missing code, IME, AltGr, disabled and remapped commands, session changes and simultaneous mode and binding responses.                  |
+| Shortcut sheet with the real preference hook and a test API double | Selected physical mode, recorded Shift+KeyG from a Cyrillic event, confirmed the remap and switched back to character mode. Recorder locked the mode control.                                                           |
+| `apps/api/tests/test_shortcut_preferences.py`                      | 8 passed. Portable policy covered sparse merge, defaults, invalid writes, resets and damaged or future entries.                                                                                                         |
+| OpenAPI and SDK                                                    | Export and drift check passed, Web codegen succeeded. Regenerated SDK operation catalog had no diff. Python SDK OpenAPI contract tests passed 15 cases.                                                                 |
+| Web build                                                          | TypeScript and Vite passed. Size budgets passed. Main entry gzip 228.33 kB, AppShell 21.39 kB, ImageWorkbench 9.46 kB, VideoWorkbench 2.01 kB.                                                                          |
+| Static checks                                                      | Web CSS token check passed. No ESLint errors. The four existing 3D orbit effect warnings remain.                                                                                                                        |
+| Playwright                                                         | Extended the existing Chromium case to check the exact PATCH body, confirmed response, reload and switch back. Test discovery passed. Authenticated execution remains open due to the fixture host limitation in Run 2. |
+
+Physical layouts and IMEs were simulated in tests. Follow the D2a and D4a desktop checklist with an actual host, native menu and OS keyboard layout before declaring desktop support.
+
+## Run 4 — 2026-12-20 UTC · isolated browser integration
+
+### Reproducing the environment
+
+The Linux kernel did not expose the per-thread `children` file. The worktree supervisor and finite raster consumer used the parent PID in procfs when that interface was absent. The thread scan, pidfd checks and exit accounting remained enabled. Three direct child enumeration tests, eight consumer tests and twelve launcher tests passed.
+
+Rootless Docker exposed published loopback ports to the host, but the fixture bridge gateway was outside the host network namespace. A temporary local runner assigned the dedicated gateway, fixture address and hostname address inside an isolated network namespace. It forwarded only ports belonging to these disposable containers. The hostname address was necessary because the provider advertised it to Inference for health probes and routing cleanup. The test process had no external route. The runner was specific to the host and is not shipped with YOAO.
+
+The run used the repository's Playwright supervisor, PostgreSQL 16, Redis, MinIO, Inference, API, native workers and Chromium 156. Each failed bootstrap that left an unproven ownership boundary was retired with its dedicated services after confirming process and resource identities. Private journals were kept outside Git. The browser command is recorded in the [plan](../../1797769957_yoao-personal-hotkeys.md).
+
+### Browser checks
+
+| Stage  | Scenario               | Observed result                                                                                                                                                                                                                |
+| ------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| K0, K2 | Shortcut sheet         | Search, conflict, cancellation, rebind, tooltip, focus return and reset passed. The existing workbench dispatcher remains the only command owner.                                                                              |
+| K1     | Management page        | One toggle per Ctrl+B. Two search cycles restored the opener. Ctrl+B in the search field left the sidebar unchanged.                                                                                                           |
+| K2a    | Mode and account       | The PATCH carried only `workbench.shortcuts.matchMode`. Physical mode survived reload. Chromium received Cyrillic `м` at `KeyV` via CDP. It selected the tool in physical mode and left the box tool active in character mode. |
+| K3     | Image nudge            | Two right-arrow keydowns and a real tab switch produced one successful PATCH before the late keyup. One undo restored the original server geometry with one additional PATCH.                                                  |
+| K3     | Layout                 | Floating, docking and switching layouts kept the canvas and discussion draft. Reload restored the saved layout.                                                                                                                |
+| K3     | Video                  | A Space drag left playback paused. Switching tabs before releasing Space caused no playback. Fresh presses played and paused the video.                                                                                        |
+| K3     | Point cloud, two cases | Incomplete edits and a pending save prevented playback. Editing during playback paused first. Jumping, settings and simulated page visibility changes returned to an editable frame.                                           |
+
+The first seven-case run passed six cases. The image test waited for a removed continuous creation control before exercising any shortcut. Its setup now creates the annotation with the fixture API and selects it in the UI. The test still checks the server geometry, write count and undo. The suite covers the shortcut changes only. OS keyboard drivers, live IME composition and native desktop lifecycle remain outside this browser run.
+
+The complete repeat passed **7/7 in 9.5 minutes** using one worker, with no skipped cases or retries. The isolated launcher exited with status 0 and cleared the active run and Inference owner records. The final doctor check reported healthy. Normal destroy succeeded. After shutting down the dedicated database and object store, Docker had no containers or volumes and only its default networks.
+
+### CI follow-up on cb6078899
+
+The notification integration test omitted the TopBar preference read. Its focused run failed on an unhandled GET to `/auth/me/preferences`. Providing the existing default workbench preferences in that test restored all 22 notification and navigation tests. Ruff formatted three Python tests.
+
+The changed-spec CI run also selected the entire continuous creation suite. Its pre-existing first case still waits for `continuous-creation-controls`, which no longer exists. The image nudge case now lives alongside the other shortcut tests, creates its own box on one task and checks the persisted geometry by ID. The independent continuous creation suite is unchanged from the base branch. Its stale selector remains a separate issue.
+
+The source comment review removed 12 standalone explanatory lines from the initial PR. Paths below are relative to the repository at `cb6078899`. No executable statements, directives or licenses were removed in that review.
+
+- [ADR 0181](../../../adr/archive/0181-workbench-interaction-and-rendering-contracts.md), 0181-K2a. Single-mode interpretation, browser reservations and matcher ownership came from `apps/web/src/components/shell/TopBar.tsx:89` and `apps/web/src/pages/Workbench/state/{hotkeyBindings.test.ts:473,hotkeyBindings.ts:1175,shortcutMode.ts:7–8}`.
+- ADR 0181, 0181-K3. Serial writes and acknowledgement ordering came from `apps/web/src/pages/Workbench/state/useBboxNudges.ts:102–103,120`.
+- The test steps above already describe `apps/web/e2e/helpers/window-focus.ts:3` and `apps/web/e2e/tests/workbench-shortcuts.spec.ts:114`. The process scan and tests cover the disappearing process and command name parsing in `scripts/linux_pidfd.py:80,82`. These lines repeated the implementation.
+
+### Review follow-up on 544272dc2
+
+- The notification shard and lint passed. The headless browser measured the shortcut panel mid-transition after a fixed 300 ms delay. The assertion now polls for the original 1120 px width within 2 px.
+- Heartbeat returns the database expiry. The active session applies it and ignores late responses after changing tasks. The server test checks the missing-lock response and compares renewal with the stored timestamp. A fake clock exercises five renewals and moves beyond the original expiry.
+- The same annotation history guard protects keyboard and toolbar undo and redo while a nudge waits for acknowledgement. A deferred write test covers an earlier history entry, including callbacks captured before the nudge.
+- Local verification passed 312 Web tests, 22 isolated API tests and 35 SDK tests. The OpenAPI export, operation catalog, Web types and document checks passed.

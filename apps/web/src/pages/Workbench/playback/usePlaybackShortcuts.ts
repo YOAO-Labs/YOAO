@@ -23,6 +23,8 @@ export function usePlaybackShortcuts({
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
@@ -31,13 +33,18 @@ export function usePlaybackShortcuts({
         return;
       }
       const target = event.target as HTMLElement | null;
-      if (target?.closest(INTERACTIVE_SELECTOR) || target?.isContentEditable) return;
+      if (
+        (target instanceof Element && target.closest(INTERACTIVE_SELECTOR)) ||
+        target?.isContentEditable
+      )
+        return;
 
       const maxFrame = model.axis.frameCount - 1;
       const selectedObject = model.lanes.find((lane) => lane.kind === "object" && lane.selected);
 
       if (event.key === " " && handleSpace) {
         event.preventDefault();
+        if (event.repeat) return;
         if (isRunning(model.phase)) {
           model.commands.pause();
         } else if (model.playBlockedReason === null && model.error?.stopsPlayback !== true) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useMatch } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardApi } from "@/api/dashboard";
@@ -15,9 +15,6 @@ import { TopBar } from "./TopBar";
 import { useSidebarLayout } from "./useSidebarLayout";
 
 const PAGE_TITLE: Record<RailUtility, string> = { account: "账户菜单" };
-
-const EDITABLE_SELECTOR =
-  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]';
 
 type NavigationSurface = { entry: string; compact: boolean; page: "navigation" | RailUtility };
 
@@ -101,29 +98,6 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
       collapsed: !previous.collapsed,
     }));
   }, [sidebarLayout]);
-
-  useEffect(() => {
-    if (compact || !hasSidebarPanel) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        !(event.ctrlKey || event.metaKey) ||
-        event.altKey ||
-        event.shiftKey ||
-        event.key.toLowerCase() !== "b"
-      ) {
-        return;
-      }
-      const target = event.target;
-      if (target instanceof Element && target.closest(EDITABLE_SELECTOR)) return;
-      if (document.activeElement?.closest(EDITABLE_SELECTOR)) return;
-      event.preventDefault();
-      toggleSidebarCollapsed();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [compact, hasSidebarPanel, toggleSidebarCollapsed]);
 
   const sidebar = (
     <Sidebar

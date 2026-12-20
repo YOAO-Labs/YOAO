@@ -296,7 +296,7 @@ class TaskLockService:
 
     async def heartbeat(
         self, task_id: uuid.UUID, user_id: uuid.UUID, ttl: int | None = None
-    ) -> bool:
+    ) -> datetime | None:
         await self._lock_task_scope(task_id)
         await self._flush_for_orm_query()
         effective_ttl = ttl if ttl else self.DEFAULT_TTL
@@ -311,9 +311,9 @@ class TaskLockService:
             execution_options={"populate_existing": True},
         )
         if row is None:
-            return False
+            return None
         await self.db.flush()
-        return True
+        return row.expire_at
 
     async def assert_write_allowed(
         self, task_id: uuid.UUID, user_id: uuid.UUID

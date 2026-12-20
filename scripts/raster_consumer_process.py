@@ -12,6 +12,7 @@ from linux_pidfd import (
     open_pidfd,
     pidfd_alive as _pidfd_live,
     pidfd_send_signal,
+    process_children,
     waitid_pidfd,
 )
 from storage_s3_contract import ContractError, require
@@ -43,33 +44,27 @@ def _track_consumer_descendants(root_pid, tracked):
             tasks = list(Path(f"/proc/{parent}/task").iterdir())
         except (FileNotFoundError, ProcessLookupError):
             continue
-        for task in tasks:
-            try:
-                children = (task / "children").read_text().split()
-            except (FileNotFoundError, ProcessLookupError):
+        for pid in process_children(parent, tasks, allow_exited_tasks=True):
+            if pid in tracked:
+                pending.append(pid)
                 continue
-            for value in children:
-                pid = int(value)
-                if pid in tracked:
-                    pending.append(pid)
-                    continue
+            observed = _proc_stat(pid)
+            if observed is None or observed[1] != parent:
+                continue
+            try:
+                descriptor = open_pidfd(pid)
+            except ProcessLookupError:
+                continue
+            try:
                 observed = _proc_stat(pid)
                 if observed is None or observed[1] != parent:
                     continue
-                try:
-                    descriptor = open_pidfd(pid)
-                except ProcessLookupError:
-                    continue
-                try:
-                    observed = _proc_stat(pid)
-                    if observed is None or observed[1] != parent:
-                        continue
-                    tracked[pid] = descriptor
-                    descriptor = None
-                    pending.append(pid)
-                finally:
-                    if descriptor is not None:
-                        os.close(descriptor)
+                tracked[pid] = descriptor
+                descriptor = None
+                pending.append(pid)
+            finally:
+                if descriptor is not None:
+                    os.close(descriptor)
 
 
 def _group_live(group):

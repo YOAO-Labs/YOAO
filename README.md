@@ -89,6 +89,10 @@ pnpm docs:dev
 
 进入管理界面后，在左侧「工作区」选择项目：负责人和超级管理员进入项目设置，其他成员进入数据管理。全局搜索在顶栏；左侧一级栏底部可查看后台任务、AI 预标进度和通知。点击头像打开当前角色可用的管理入口和「设置」。个人资料、标注偏好和通知偏好在「设置」中，退出登录在「个人资料 → 登录会话」。窄屏从顶栏菜单进入，点「返回导航」可切换到其他入口。
 
+在工作台按 `?` 打开快捷键面板。默认按字符匹配，可切换到物理键位模式，按美式键盘位置使用可改绑命令。管理页搜索与侧栏也会采用该账号设置。详见[工作台快捷键](https://yoao-labs.github.io/YOAO-Docs/user-guide/workbench/#完整快捷键)。
+
+任务锁心跳 `POST /api/v1/tasks/{task_id}/lock/heartbeat` 成功后返回 `status` 和更新后的 `expire_at`。工作台按服务端返回的到期时间判断能否继续微调。详见[任务锁](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/task-locking)。
+
 ## 数据集批量上传
 
 浏览器默认最多同时传输 3 个文件或分片。达到 32 MiB 的文件按 8 MiB 分片，单文件上限 5 GiB。中断后，在原浏览器用同一账号打开原数据集，重新选择原文件。Python SDK 可设置 `upload_files(..., concurrency=3, checkpoint_dir="./checkpoints")`。对接 [数据集上传 API](https://yoao-labs.github.io/YOAO-Docs/api/guides/datasets) 时，在 `upload-init` 与 `upload-complete` 之间用 `POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}` 获取缺片地址并请求合并。

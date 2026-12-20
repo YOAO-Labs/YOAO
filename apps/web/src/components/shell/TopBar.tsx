@@ -1,5 +1,8 @@
+import { useUserPreferences } from "@/pages/Workbench/state/useUserPreferences";
+import { shortcutMode } from "@/pages/Workbench/state/shortcutMode";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQueryClient, useIsFetching } from "@tanstack/react-query";
+import { formatForAria, matchesKeyboardEvent } from "@tanstack/hotkeys";
 import { clsx } from "clsx";
 import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { Icon } from "@/components/ui/Icon";
@@ -17,6 +20,15 @@ const CommandPalette = lazy(() =>
 const NotificationsPopover = lazy(() =>
   import("./NotificationsPopover").then((module) => ({ default: module.NotificationsPopover })),
 );
+
+const SEARCH_KEY = "K";
+const SIDEBAR_KEY = "B";
+const EDITABLE_SELECTOR =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]';
+
+function shortcutLabel(key: typeof SEARCH_KEY | typeof SIDEBAR_KEY) {
+  return formatForAria({ default: { key, ctrl: true }, alternates: [{ key, meta: true }] });
+}
 
 const ICON_BTN_CLASS =
   "inline-flex size-(--sc-ctrl-h-sm) cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground sc-press hover:bg-accent hover:text-foreground";
@@ -60,32 +72,56 @@ export function TopBar({
     });
   }
 
+  const { prefs } = useUserPreferences();
+  const physical = shortcutMode(prefs?.workbench?.shortcuts) === "physical";
+  const toggleSidebar = sidebarToggle?.onToggle;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.defaultPrevented || !(event.ctrlKey || event.metaKey)) return;
       if (
-        e.defaultPrevented ||
-        e.isComposing ||
-        !(e.metaKey || e.ctrlKey) ||
-        e.key.toLowerCase() !== "k"
+        event.getModifierState?.("AltGraph") ||
+        ["Dead", "Process", "Unidentified"].includes(event.key)
+      )
+        return;
+      const letter = physical ? event.code : event.key.toUpperCase();
+      const sidebar = letter === (physical ? "KeyB" : SIDEBAR_KEY);
+      if (!sidebar && letter !== (physical ? "KeyK" : SEARCH_KEY)) return;
+      const chord = physical
+        ? { code: sidebar ? ("KeyB" as const) : ("KeyK" as const) }
+        : ({ key: sidebar ? SIDEBAR_KEY : SEARCH_KEY } as const);
+      if (
+        !matchesKeyboardEvent(event, {
+          ...chord,
+          ctrl: event.ctrlKey,
+          meta: event.metaKey,
+          alt: !sidebar && event.altKey,
+          shift: !sidebar && event.shiftKey,
+        })
       )
         return;
       const active = document.activeElement;
       if (
-        active instanceof HTMLElement &&
-        (active.isContentEditable ||
-          active.closest(
-            'input, textarea, select, [role="dialog"], [role="alertdialog"], [role="menu"]',
-          ))
+        active?.closest(EDITABLE_SELECTOR) ||
+        active?.closest('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]') ||
+        event
+          .composedPath()
+          .some((node) => node instanceof Element && node.matches(EDITABLE_SELECTOR))
       )
         return;
-      e.preventDefault();
+      if (sidebar) {
+        if (!toggleSidebar) return;
+        event.preventDefault();
+        toggleSidebar();
+        return;
+      }
+      event.preventDefault();
       setSearchOpener(
         active instanceof HTMLElement && active !== document.body ? active : searchTrigger.current,
       );
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [physical, toggleSidebar]);
 
   const handleRefresh = () => {
     qc.invalidateQueries();
@@ -133,13 +169,17 @@ export function TopBar({
           <div className="flex shrink-0 items-center gap-2">
             <HistoryNavigation />
             {!showHamburger && sidebarToggle && (
-              <Tooltip name={sidebarToggleLabel} hotkey="Ctrl/⌘ B" side="bottom">
+              <Tooltip
+                name={sidebarToggleLabel}
+                hotkey={physical ? "Ctrl/⌘ B（美式键位）" : "Ctrl/⌘ B"}
+                side="bottom"
+              >
                 <button
                   type="button"
                   aria-label={sidebarToggleLabel}
                   aria-expanded={!sidebarToggle.collapsed}
                   aria-controls={sidebarToggle.controlsId}
-                  aria-keyshortcuts="Control+B Meta+B"
+                  aria-keyshortcuts={physical ? undefined : shortcutLabel(SIDEBAR_KEY)}
                   onClick={sidebarToggle.onToggle}
                   className={ICON_BTN_CLASS}
                 >
@@ -160,8 +200,8 @@ export function TopBar({
             aria-label="全局搜索"
             aria-haspopup="dialog"
             aria-expanded={searchOpener !== null}
-            aria-keyshortcuts="Control+K Meta+K"
-            title="全局搜索 (Ctrl+K / ⌘K)"
+            aria-keyshortcuts={physical ? undefined : shortcutLabel(SEARCH_KEY)}
+            title={physical ? "全局搜索 (Ctrl+K / ⌘K，美式键位)" : "全局搜索 (Ctrl+K / ⌘K)"}
             onClick={(event) => setSearchOpener(event.currentTarget)}
             className={
               showHamburger

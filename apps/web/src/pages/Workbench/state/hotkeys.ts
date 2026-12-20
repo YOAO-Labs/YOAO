@@ -1524,7 +1524,7 @@ function dispatchEditableCommand(
 
 export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | null {
   if (ctx.isInputFocused) return null;
-  if (e.isComposing || e.keyCode === 229) return null;
+  if (e.isComposing || e.keyCode === 229 || e.getModifierState?.("AltGraph")) return null;
   if (e.altKey && (e.ctrlKey || e.metaKey) && e.key.length === 1) return null;
 
   const stage = ctx.stage ?? (ctx.videoMode ? "video" : "image");

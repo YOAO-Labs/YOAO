@@ -103,6 +103,8 @@ flowchart TD
 
 ### D2a 自动进入工作区，保留真实认证
 
+- [ ] 按[共享快捷键计划](1797769957_yoao-personal-hotkeys.md) K2a，用同一本地账号验证默认字符模式、切换物理键位、离线重启后回读、恢复字符模式。切换前后核对改绑和停用项。复用 `workbench.shortcuts.matchMode`，不另存桌面偏好。
+
 - [ ] 依赖 D0。由宿主初始化唯一持久的本地 `super_admin`。通过仅本次启动可用的私有凭据换取短期会话。沿 `config.py`、`deps.py`、`api/v1/auth.py`、`api/v1/ws.py`、`authStore.ts`、[RequireAuth](../../apps/web/src/components/routing/RequireAuth.tsx) 和 `api/originals.ts` 复用身份、续期和失效逻辑。宿主阶段先用受限启动入口验证，D4a 接入桌面主进程。
 - [ ] API、WebSocket 和媒体入口只接受已授权的本地会话，验证来源和 Host。不因请求来自回环就授予超管权限。启动凭据不进 URL、日志或渲染进程持久存储。插件、Runner、训练执行器继续用各自凭据。新建个人库默认采用 LAN 插件策略，不能改变团队环境。
 - [ ] 测试 `test_auth_refresh.py`、`test_auth_and_audit_integrity.py`、`RequireAuth.test.tsx`。覆盖重复初始化、错误数据库、过期或重放凭据、其他网页访问回环、跨进程访问和团队版正常登录。
@@ -147,6 +149,8 @@ flowchart TD
 ## D4 桌面应用与分发
 
 ### D4a 双击启动，原生选目录后直接标注
+
+- [ ] 用非美式布局分别验证字符与物理键位模式，确认原生菜单、输入法和 Web 命令各自只消费一次，切焦后不补触发。原生菜单不直接按字符偏好重写系统快捷键。
 
 - [ ] 依赖 D3b、D1d、D2b、D2c。新增 `apps/desktop`，复用 `apps/web` 构建产物和 D3b 监督器。主进程持单实例锁、管理窗口与本地会话，按依赖显示启动进度。失败指向具体组件，可重试或打开脱敏诊断。第二次启动聚焦原窗口。
 - [ ] 启用渲染隔离和沙箱，不向页面开放 Node、任意命令或任意路径读取。预加载层只暴露经来源与参数校验的原生选择、通知和生命周期操作。选择目录后交 D1d 授权，页面只拿授权标识。支持取消、重新定位和撤销。关闭到托盘与完整退出有明确区别。

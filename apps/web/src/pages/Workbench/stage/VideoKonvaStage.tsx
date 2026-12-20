@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useWorkbenchFocusLoss } from "../state/useWorkbenchFocusLoss";
 import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
 import { markWorkbenchPrimaryAssetReady } from "../state/workbenchReadySignal";
 import { isMaskHotkeyBlocked } from "../state/hotkeys";
@@ -2495,6 +2496,14 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
 
     const panPendingDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
     const panRafRef = useRef<number | null>(null);
+    const resetPan = useWorkbenchFocusLoss(() => {
+      if (panRafRef.current !== null) window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+      panPendingDeltaRef.current = { dx: 0, dy: 0 };
+      panRef.current = null;
+      setPanning(false);
+    });
+    useLayoutEffect(resetPan, [resetPan, manifest?.task_id, videoTool, readOnly]);
     useEffect(
       () => () => {
         if (panRafRef.current !== null) window.cancelAnimationFrame(panRafRef.current);
