@@ -7,6 +7,7 @@ from app.deps import (
     get_current_user,
 )
 from app.schemas.task import (
+    TaskLockHeartbeatResponse,
     TaskLockResponse,
 )
 from yoao_workspace_contract.access import ProjectAccess
@@ -59,7 +60,7 @@ async def acquire_lock(
     return lock
 
 
-@router.post("/{task_id}/lock/heartbeat")
+@router.post("/{task_id}/lock/heartbeat", response_model=TaskLockHeartbeatResponse)
 async def heartbeat_lock(
     task_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -69,11 +70,11 @@ async def heartbeat_lock(
     task = await _load_task_or_404(db, task_id)
     await task_access.assert_task_visible(db, task, current_user.id, access=access)
     svc = TaskLockService(db)
-    ok = await svc.heartbeat(task_id, current_user.id)
-    if not ok:
+    expire_at = await svc.heartbeat(task_id, current_user.id)
+    if expire_at is None:
         raise HTTPException(status_code=404, detail="No active lock found")
     await db.commit()
-    return {"status": "renewed"}
+    return TaskLockHeartbeatResponse(status="renewed", expire_at=expire_at)
 
 
 @router.delete("/{task_id}/lock", status_code=204)

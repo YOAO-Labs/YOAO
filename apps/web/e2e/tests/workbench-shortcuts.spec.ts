@@ -20,9 +20,9 @@ test("快捷键面板：几何、搜索、改绑、冲突与焦点恢复", async
   await page.keyboard.press("Shift+Slash");
   const dialog = page.getByTestId("workbench-hotkeys-dialog");
   await expect(dialog).toBeVisible();
-  await page.waitForTimeout(300);
-  const width = (await dialog.boundingBox())!.width;
-  expect(Math.abs(width - 1120)).toBeLessThanOrEqual(2);
+  await expect
+    .poll(async () => Math.abs(((await dialog.boundingBox())?.width ?? 0) - 1120))
+    .toBeLessThanOrEqual(2);
   const search = dialog.getByRole("textbox", { name: "搜索快捷键" });
   await expect(search).toBeFocused();
   await expect(search).toHaveCSS("font-size", "13px");

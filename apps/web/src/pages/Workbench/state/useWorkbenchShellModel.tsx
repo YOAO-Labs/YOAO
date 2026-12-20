@@ -1784,7 +1784,7 @@ export function useWorkbenchShellModel({
     selectedIds: s.selectedIds,
     stageGeom,
     update: updateAnnotationMut.mutateAsync,
-    pushBatch: history.pushBatch,
+    history,
     warn: (msg) => pushToast({ msg, kind: "warning" }),
   });
   const nudgePending = nudges.preview.size > 0;
@@ -2470,7 +2470,7 @@ export function useWorkbenchShellModel({
 
   const { spacePan, markSpacePanDrag } = useWorkbenchHotkeys({
     s,
-    history,
+    history: nudges.history,
     classes,
     currentProject,
     annotationsRef,
@@ -3082,7 +3082,7 @@ export function useWorkbenchShellModel({
     setStageGeom,
     stageGeom,
     hoveredCommentShapes,
-    history,
+    history: nudges.history,
     issueNavigation,
     onSeekIssueFrame,
     preannotationProgress,

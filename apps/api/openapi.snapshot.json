@@ -69655,6 +69655,26 @@
         "title": "TaskListResponse",
         "type": "object"
       },
+      "TaskLockHeartbeatResponse": {
+        "properties": {
+          "expire_at": {
+            "format": "date-time",
+            "title": "Expire At",
+            "type": "string"
+          },
+          "status": {
+            "const": "renewed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "expire_at"
+        ],
+        "title": "TaskLockHeartbeatResponse",
+        "type": "object"
+      },
       "TaskLockResponse": {
         "properties": {
           "expire_at": {
@@ -135343,7 +135363,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskLockHeartbeatResponse"
+                }
               }
             },
             "description": "Successful Response"

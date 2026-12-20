@@ -15,7 +15,7 @@ interface Options {
   selectedIds: string[];
   stageGeom: { imgW: number; imgH: number };
   update: ReturnType<typeof useUpdateAnnotation>["mutateAsync"];
-  pushBatch: ReturnType<typeof useAnnotationHistory>["pushBatch"];
+  history: ReturnType<typeof useAnnotationHistory>;
   warn: (message: string) => void;
 }
 
@@ -98,7 +98,7 @@ export function useBboxNudges(options: Options) {
 
   async function save(draft: Draft, batch: Map<string, Move>): Promise<boolean> {
     let failed = false;
-    const commands: Parameters<Options["pushBatch"]>[0] = [];
+    const commands: Parameters<Options["history"]["pushBatch"]>[0] = [];
     for (const [id, { before, after }] of batch) {
       if (current.current !== draft) return false;
       const live = editable(id);
@@ -127,7 +127,7 @@ export function useBboxNudges(options: Options) {
       });
     }
     if (current.current !== draft) return false;
-    if (commands.length) latest.current.pushBatch(commands);
+    if (commands.length) latest.current.history.pushBatch(commands);
     for (const [id, move] of draft.moves) {
       if (same(move.before, move.after)) draft.moves.delete(id);
     }
@@ -171,5 +171,16 @@ export function useBboxNudges(options: Options) {
     return true;
   }
 
-  return { preview, failed, apply, flush, beforeLeave };
+  const history = {
+    ...options.history,
+    canUndo: preview.size === 0 && options.history.canUndo,
+    canRedo: preview.size === 0 && options.history.canRedo,
+    async undo() {
+      if (!current.current) await options.history.undo();
+    },
+    async redo() {
+      if (!current.current) await options.history.redo();
+    },
+  };
+  return { preview, failed, apply, flush, beforeLeave, history };
 }

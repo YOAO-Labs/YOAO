@@ -261,3 +261,4 @@ class TaskLock(_TaskWorkflowResponse):
 
 class TaskLockHeartbeat(_TaskWorkflowResponse):
     status: str
+    expire_at: datetime | None = None

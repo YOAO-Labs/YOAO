@@ -782,7 +782,7 @@ export const tasksApi = {
   acquireLock: (taskId: string) => apiClient.post<TaskLockResponse>(`/tasks/${taskId}/lock`),
 
   heartbeatLock: (taskId: string) =>
-    apiClient.post<{ status: string }>(`/tasks/${taskId}/lock/heartbeat`),
+    apiClient.post<{ status: "renewed"; expire_at: string }>(`/tasks/${taskId}/lock/heartbeat`),
 
   releaseLock: (taskId: string) => apiClient.delete<void>(`/tasks/${taskId}/lock`),
 

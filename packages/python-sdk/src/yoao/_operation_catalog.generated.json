@@ -55599,7 +55599,14 @@
       ],
       "responses": {
         "200": {
-          "description": "Successful Response"
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskLockHeartbeatResponse"
+              }
+            }
+          }
         },
         "422": {
           "description": "Validation Error",

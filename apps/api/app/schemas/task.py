@@ -196,6 +196,11 @@ class TaskVideoFrameTimetableResponse(BaseModel):
     frames: list[VideoFrameTimetableEntry]
 
 
+class TaskLockHeartbeatResponse(BaseModel):
+    status: Literal["renewed"]
+    expire_at: datetime
+
+
 class TaskLockResponse(BaseModel):
     task_id: UUID
     user_id: UUID

@@ -21,6 +21,16 @@ afterEach(() => {
 function setup(mode: "video" | "image" | "scene" = "image") {
   const playback = vi.fn();
   const pushBatch = vi.fn();
+  const history = {
+    pushBatch,
+    push: vi.fn(),
+    replaceAnnotationId: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
+    canUndo: true,
+    canRedo: true,
+    busy: false,
+  };
   const update = vi.fn().mockResolvedValue({});
   const warn = vi.fn();
   const annotationsRef = {
@@ -48,7 +58,7 @@ function setup(mode: "video" | "image" | "scene" = "image") {
         ...p,
         annotationsRef,
         update,
-        pushBatch,
+        history,
         warn,
         stageGeom: { imgW: 100, imgH: 100 },
       });
@@ -60,6 +70,7 @@ function setup(mode: "video" | "image" | "scene" = "image") {
         aiBoxes: [],
         annotationsRef,
         nudges,
+        history: nudges.history,
         videoControlsRef: { current: { togglePlayback: playback } },
         onToggleScenePlayback: playback,
         polygonDraftPoints: [],
@@ -68,7 +79,7 @@ function setup(mode: "video" | "image" | "scene" = "image") {
     },
     { initialProps: props, wrapper: StrictMode },
   );
-  return { ...hook, props, playback, pushBatch, update, warn, annotationsRef };
+  return { ...hook, props, playback, history, pushBatch, update, warn, annotationsRef };
 }
 
 const down = (key: string, repeat = false) => fireEvent.keyDown(window, { key, repeat });
@@ -308,4 +319,42 @@ it("ignores a late failure after the first box was saved in a previous session",
   expect(result.current.failed).toBe(false);
   expect(pushBatch).not.toHaveBeenCalled();
   expect(warn).not.toHaveBeenCalled();
+});
+
+it("blocks shortcut and toolbar history until the nudge is recorded", async () => {
+  const { result, update, history } = setup();
+  let acknowledge!: () => void;
+  update.mockReturnValueOnce(
+    new Promise<void>((done) => {
+      acknowledge = done;
+    }),
+  );
+  const toolbar = result.current.history;
+  const shortcut = (key: string) => fireEvent.keyDown(window, { key, ctrlKey: true });
+  down("ArrowRight");
+  expect(result.current.history.canUndo).toBe(false);
+  await act(async () => {
+    up("ArrowRight");
+  });
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(result.current.history.canRedo).toBe(false);
+  shortcut("z");
+  shortcut("y");
+  await toolbar.undo();
+  await toolbar.redo();
+  expect(history.undo).not.toHaveBeenCalled();
+  expect(history.redo).not.toHaveBeenCalled();
+  expect(history.pushBatch).not.toHaveBeenCalled();
+
+  await act(async () => {
+    acknowledge();
+    await result.current.flush();
+  });
+  expect(history.pushBatch).toHaveBeenCalledOnce();
+  expect(result.current.history.canUndo).toBe(true);
+  expect(result.current.history.canRedo).toBe(true);
+  shortcut("z");
+  shortcut("y");
+  expect(history.undo).toHaveBeenCalledOnce();
+  expect(history.redo).toHaveBeenCalledOnce();
 });

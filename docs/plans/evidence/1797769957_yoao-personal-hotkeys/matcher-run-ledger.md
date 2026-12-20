@@ -232,3 +232,10 @@ The source comment review removed 12 standalone explanatory lines from the initi
 - [ADR 0181](../../../adr/archive/0181-workbench-interaction-and-rendering-contracts.md), 0181-K2a. Single-mode interpretation, browser reservations and matcher ownership came from `apps/web/src/components/shell/TopBar.tsx:89` and `apps/web/src/pages/Workbench/state/{hotkeyBindings.test.ts:473,hotkeyBindings.ts:1175,shortcutMode.ts:7–8}`.
 - ADR 0181, 0181-K3. Serial writes and acknowledgement ordering came from `apps/web/src/pages/Workbench/state/useBboxNudges.ts:102–103,120`.
 - The test steps above already describe `apps/web/e2e/helpers/window-focus.ts:3` and `apps/web/e2e/tests/workbench-shortcuts.spec.ts:114`. The process scan and tests cover the disappearing process and command name parsing in `scripts/linux_pidfd.py:80,82`. These lines repeated the implementation.
+
+### Review follow-up on 544272dc2
+
+- The notification shard and lint passed. The headless browser measured the shortcut panel mid-transition after a fixed 300 ms delay. The assertion now polls for the original 1120 px width within 2 px.
+- Heartbeat returns the database expiry. The active session applies it and ignores late responses after changing tasks. The server test checks the missing-lock response and compares renewal with the stored timestamp. A fake clock exercises five renewals and moves beyond the original expiry.
+- The same annotation history guard protects keyboard and toolbar undo and redo while a nudge waits for acknowledgement. A deferred write test covers an earlier history entry, including callbacks captured before the nudge.
+- Local verification passed 312 Web tests, 22 isolated API tests and 35 SDK tests. The OpenAPI export, operation catalog, Web types and document checks passed.

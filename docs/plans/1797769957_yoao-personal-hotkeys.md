@@ -91,6 +91,7 @@
 - [x] 浏览器切换标签页验证视频空格平移、迟到松键和再次播放，图片连续方向键微调失焦只保存一次，撤销一次恢复原坐标。点云验证编辑与在途保存阻止播放，以及暂停、跳转、设置和隐藏后的可编辑状态。
 - [ ] 补齐真实输入法与跨应用切焦验证。桌面挂起和恢复在 K5–K6 用安装包验收。
 - [x] 方向键连续微调保留本地预览。同任务、同选区且仍允许写入时，松键或离开前通过[微调保存入口](../../apps/web/src/pages/Workbench/state/useBboxNudges.ts) 合并，每个变化对象至多写一次，历史合并一批。切题前由离开保护确认写入，失锁或写入失败保留可恢复状态并提示，禁止把旧坐标提交给新任务。清理键状态本身不得触发提交质检。
+- [x] 任务锁续期以服务端新到期时间为准。微调预览存在时暂停工具栏和键盘的标注撤销、重做，直到保存并写入历史或明确放弃。
 - **通过条件**为重复失焦、失焦后再松键、切题后迟到事件、浮窗停靠与还原、恢复后首次操作均无卡键、误播、重复历史或跨任务写入。任何丢失已确认编辑的情况阻断合入。若库的按住状态不能表达这些规则，继续用现有状态和浏览器生命周期事件。
 
 ### K4　先在个人版 host 验证命令与偏好
@@ -139,7 +140,7 @@
 
 ```bash
 pnpm --filter web typecheck
-pnpm --filter web test hotkeyBindings.test hotkeys.test multimodalHotkeys.test useWorkbenchHotkeys.test ClassPaletteCreation.test WorkspaceNavigation.hotkeys.test notificationWorkbenchNavigation.test useWorkbenchShortcutPreferences.test useWorkbenchConfig.session.test ToolDock.test
+pnpm --filter web test useTaskLock.test NotificationsPopover.test hotkeyBindings.test hotkeys.test multimodalHotkeys.test useWorkbenchHotkeys.test ClassPaletteCreation.test WorkspaceNavigation.hotkeys.test notificationWorkbenchNavigation.test useWorkbenchShortcutPreferences.test useWorkbenchConfig.session.test ToolDock.test
 pnpm dev:worktree -- exec --mode e2e -- pnpm --filter web test:e2e \
   e2e/tests/workbench-{shortcuts,layout,pointcloud-playback}.spec.ts \
   --project=chromium --project=pointcloud --timeout=120000 \

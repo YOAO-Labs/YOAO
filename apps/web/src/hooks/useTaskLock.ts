@@ -41,6 +41,7 @@ export type TaskLockState =
 export type TaskLockAction =
   | { readonly type: "RESET" }
   | { readonly type: "PAUSE"; readonly taskId: string }
+  | { readonly type: "RENEWED"; readonly taskId: string; readonly expireAt: string }
   | { readonly type: "ACQUIRE_STARTED"; readonly taskId: string }
   | { readonly type: "ACQUIRE_SUCCEEDED"; readonly taskId: string; readonly lock: TaskLockResponse }
   | {
@@ -67,6 +68,9 @@ export function taskLockReducer(state: TaskLockState, action: TaskLockAction): T
         : { kind: "acquiring", taskId: action.taskId };
     case "ACQUIRE_SUCCEEDED":
       return { kind: "held", taskId: action.taskId, lock: action.lock };
+    case "RENEWED":
+      if (state.kind !== "held" || state.taskId !== action.taskId) return state;
+      return { ...state, lock: { ...state.lock, expire_at: action.expireAt } };
     case "ACQUIRE_CONFLICT":
       return {
         kind: "conflict",
@@ -243,7 +247,14 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
       void enqueueLockOperation(tid, async () => {
         try {
           if (cancelled) return;
-          await tasksApi.heartbeatLock(tid);
+          const renewed = await tasksApi.heartbeatLock(tid);
+          if (cancelled || !renewed.expire_at) return;
+          dispatchBound({
+            type: "SESSION_EVENT",
+            session,
+            action: { type: "RENEWED", taskId: tid, expireAt: renewed.expire_at },
+          });
+          setNow(Date.now());
         } catch {
           if (cancelled) return;
           dispatchBound({
