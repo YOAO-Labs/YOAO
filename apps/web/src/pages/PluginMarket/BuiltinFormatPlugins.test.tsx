@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { adminFormatAdaptersApi, type FormatAdapterPluginRecord } from "@/api/adminFormatAdapters";
+import { adminInferenceDataChannelsApi } from "@/api/adminInferenceDataChannels";
 import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
@@ -228,6 +229,7 @@ describe("PluginMarketPage built-in formats", () => {
       },
     });
     vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([]);
+    vi.spyOn(adminInferenceDataChannelsApi, "listChannels").mockResolvedValue({ items: [] });
     vi.spyOn(adminMlIntegrationsApi, "topology").mockResolvedValue({
       pools: [],
       router_mode: "off",

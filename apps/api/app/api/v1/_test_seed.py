@@ -3070,18 +3070,30 @@ async def _prepare_fixture_image_pyramid(
 
 async def _create_fixture_backend(db, providers, run_id, *, name, logical_key):
     """Publish and reconcile a provider owned by this fixture authority."""
+    from urllib.parse import urlsplit
+
+    from app.config import settings
     from app.services import fixture_run_ownership as ownership
     from app.services.ml_backend import MLBackendService
 
     backend_service = MLBackendService(db)
     provider = await providers.start(run_id)
+    provider_host = urlsplit(provider.url).hostname
+    minio_raw = settings.minio_endpoint
+    minio_port = (
+        urlsplit(minio_raw if "://" in minio_raw else f"http://{minio_raw}").port
+        or 9000
+    )
+    extra_params: dict[str, object] = {"e2e_mock": True}
+    if provider_host:
+        extra_params["ml_storage_host"] = f"{provider_host}:{minio_port}"
     backend = await backend_service.create_registry(
         name=name,
         url=provider.url,
         is_interactive=True,
         auth_method="token",
         auth_token=provider.token,
-        extra_params={"e2e_mock": True},
+        extra_params=extra_params,
     )
     await provider.control("registry", str(backend.id))
     provider.registry_id = backend.id

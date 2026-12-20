@@ -13,6 +13,10 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 import { ProjectPreannotatePage } from "../ProjectPreannotatePage";
 import { ProjectPreannotateWorkspace } from "./ProjectPreannotateWorkspace";
 
+vi.mock("@/hooks/useReconnectingWebSocket", () => ({
+  useReconnectingWebSocket: () => ({ state: "closed", retries: 0 }),
+}));
+
 const BACKEND_DET = "11111111-1111-4111-8111-111111111111";
 const BACKEND_OCR = "22222222-2222-4222-8222-222222222222";
 
@@ -1003,7 +1007,7 @@ describe("ProjectPreannotateWorkspace 项目预标工作区", () => {
     );
 
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("编辑编排：通用目标检测公共模板")).toBeVisible();
+    expect(await within(dialog).findByText("编辑编排：通用目标检测公共模板")).toBeVisible();
     expect(within(dialog).getByText(/此编排为只读共享模板/)).toBeVisible();
     expect(within(dialog).queryByText("未保存")).not.toBeInTheDocument();
 
@@ -1074,8 +1078,10 @@ describe("ProjectPreannotateWorkspace 项目预标工作区", () => {
       },
     );
 
-    await new Promise((r) => setTimeout(r, 40));
-    releaseBackends();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      releaseBackends();
+    });
 
     const matchedOcr = await screen.findAllByText("OCR 服务");
     expect(matchedOcr.length).toBeGreaterThan(0);
@@ -1109,7 +1115,6 @@ describe("ProjectPreannotateWorkspace 项目预标工作区", () => {
     expect(cautionAlert).toBeVisible();
     const backendSelect = screen.getByLabelText(/推理服务|模型服务/) as HTMLSelectElement;
     expect(backendSelect.value).toBe("");
-    await new Promise((r) => setTimeout(r, 50));
   });
 
   it("执行工作区将写入策略整合至右侧实时预览栏，并默认折叠空白类别筛选", async () => {

@@ -455,6 +455,10 @@ async def test_real_db_provisioned_nodes_enforce_post_claim_ownership_and_drain_
             (base_dir or tmp_path) / "training-nodes" / "registry.json"
         ),
     )
+    monkeypatch.setattr(
+        "app.config.settings.ml_backend_storage_host",
+        "192.168.10.1:9000",
+    )
 
     admin, admin_token = super_admin
     auth_headers = {"Authorization": f"Bearer {admin_token}"}

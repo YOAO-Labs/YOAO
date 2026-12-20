@@ -313,6 +313,7 @@ async def test_executor_http_responses_match_worker_contract(
         "stop": False,
         "reason": None,
         "lease_ttl_seconds": assignment["lease_ttl_seconds"],
+        "acked_log_seq": None,
     }
 
     monkeypatch.setattr(
