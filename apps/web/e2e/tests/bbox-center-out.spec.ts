@@ -1,10 +1,8 @@
-import { openContextToolbar } from "../fixtures/context-toolbar";
-import {
-  imageWorkbenchAborts,
-  isExpectedRequestAbort,
-  objectCommentsAborts,
-  type RequestErrorSignal,
-} from "../helpers/request-errors";
+import { isDeepStrictEqual } from "node:util";
+import { chooseContinuousCreation } from "../fixtures/continuous-creation";
+import { openContextToolbar, closeContextToolbar } from "../fixtures/context-toolbar";
+import { observeImageWorkbench } from "../helpers/image-workbench";
+import { objectCommentsAborts } from "../helpers/request-errors";
 import type { APIRequestContext, APIResponse, Page, Response } from "@playwright/test";
 import {
   expect,
@@ -33,10 +31,27 @@ interface Case {
 }
 const stage = (page: Page) => page.getByTestId("workbench-stage");
 const picker = (page: Page) => page.getByTestId("class-picker-popover");
-const mode = (page: Page, name: "角点" | "中心") =>
-  page
+async function expectBoxOrigin(page: Page, name: "角点" | "中心") {
+  await expect(page.getByTestId("tool-btn-box")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("geometry-settings-trigger")).toContainText(name);
+}
+
+async function setBoxOrigin(page: Page, name: "角点" | "中心") {
+  await openContextToolbar(page, "geometry");
+  const option = page
     .getByRole("radiogroup", { name: "画框起点", exact: true })
     .getByRole("radio", { name, exact: true });
+  await option.click();
+  await expect(option).toHaveAttribute("aria-checked", "true");
+  await closeContextToolbar(page, "geometry");
+  await expectBoxOrigin(page, name);
+}
+
+async function collapseSelection(page: Page) {
+  const collapse = page.getByRole("button", { name: "收起浮窗", exact: true });
+  await collapse.click();
+  await expect(page.getByLabel("展开选中信息卡(可拖动)", { exact: true })).toBeVisible();
+}
 const pathOf = (url: string) => new URL(url).pathname;
 const inference = /\/api\/v1\/projects\/[^/]+\/ml-backends\/[^/]+\/interactive-annotating$/;
 async function json<T>(response: APIResponse | Response): Promise<T> {
@@ -144,48 +159,32 @@ const test = base.extend<{ centerCase: Case; withCandidate: boolean }>({
       });
     }
     await seed.injectToken(page, data.annotator_email);
-    const errors: RequestErrorSignal[] = [];
-    page.on("pageerror", (error) => errors.push({ kind: "page", message: error.message }));
-    page.on("console", (message) => {
-      if (message.type() === "error")
-        errors.push({
-          kind: "console",
-          message: message.text(),
-          path: message.location().url ? pathOf(message.location().url) : undefined,
-        });
-    });
-    page.on("response", (response) => {
-      if (response.status() >= 400 && pathOf(response.url()).startsWith("/api/v1/"))
-        errors.push({
-          kind: "http",
-          path: pathOf(response.url()),
-          message: String(response.status()),
-          method: response.request().method(),
-        });
-    });
-    page.on("requestfailed", (request) => {
-      if (pathOf(request.url()).startsWith("/api/v1/"))
-        errors.push({
-          kind: "request",
-          path: pathOf(request.url()),
-          method: request.method(),
-          message: request.failure()?.errorText ?? "unknown",
-        });
-    });
-    page.on("request", (request) => {
-      const path = pathOf(request.url());
-      if (
-        request.method() !== "GET" &&
-        /^\/api\/v1\/tasks\/[^/]+\/(annotations|ai-mask-candidates\/accept)(\/|$)/.test(path)
-      )
-        fixture.writes.push({ method: request.method(), path, body: request.postDataJSON() });
-    });
+    const { errors, expectedAbort, failedRequests, dispose } = observeImageWorkbench(
+      page,
+      fixture,
+      objectCommentsAborts,
+    );
     let passed = false;
     try {
       await provideFixture(fixture);
-      const expectedAborts = errors.filter((error) =>
-        isExpectedRequestAbort(error, imageWorkbenchAborts, objectCommentsAborts),
-      );
+      const expectedAborts = errors.filter((error) => {
+        if (expectedAbort(error)) return true;
+        const aborted = failedRequests.get(error);
+        if (
+          !withCandidate ||
+          error.message !== "net::ERR_ABORTED" ||
+          !aborted ||
+          aborted.method() !== "POST" ||
+          !inference.test(aborted.url())
+        )
+          return false;
+        const { task_id, context } = aborted.postDataJSON();
+        return (
+          task_id === taskId &&
+          isDeepStrictEqual(context, { type: "point", points: [[0.5, 0.5]], labels: [1] }) &&
+          fixture.prompts.length === 1
+        );
+      });
       const unexpected = errors.filter((error) => !expectedAborts.includes(error));
       fixture.evidence.push({ expectedAborts, unexpectedErrors: unexpected });
       expect(unexpected).toEqual([]);
@@ -220,11 +219,7 @@ const test = base.extend<{ centerCase: Case; withCandidate: boolean }>({
           ),
         });
       } finally {
-        page.removeAllListeners("pageerror");
-        page.removeAllListeners("console");
-        page.removeAllListeners("response");
-        page.removeAllListeners("requestfailed");
-        page.removeAllListeners("request");
+        dispose();
         await page.unrouteAll({ behavior: "ignoreErrors" });
       }
     }
@@ -234,11 +229,12 @@ const test = base.extend<{ centerCase: Case; withCandidate: boolean }>({
 async function open(page: Page, fixture: Case) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/projects/${fixture.data.project_id}/annotate?task=${fixture.taskId}`);
+  await expect(stage(page)).toBeVisible({ timeout: 25_000 });
   await page.getByRole("button", { name: "布局", exact: true }).click();
   await page.getByRole("button", { name: "标准标注布局", exact: true }).click();
   await expect(stage(page)).toHaveAttribute("data-image-ready", "true", { timeout: 20_000 });
   await page.getByTestId("tool-btn-box").click();
-  await expect(mode(page, "角点")).toHaveAttribute("aria-checked", "true");
+  await expectBoxOrigin(page, "角点");
 }
 async function bounds(page: Page) {
   return stage(page).evaluate((node) => {
@@ -285,7 +281,12 @@ async function drag(
   options: { alt?: boolean; releaseAlt?: boolean; lateAlt?: boolean } = {},
 ) {
   const b = await bounds(page);
-  const origin = { x: b.x + b.width * start[0], y: b.y + b.height * start[1] };
+  const screen = ([x, y]: Point) => ({
+    x: Math.round(b.x + b.width * x),
+    y: Math.round(b.y + b.height * y),
+  });
+  const origin = screen(start);
+  const destination = screen(end);
   await expect
     .poll(() =>
       stage(page).evaluate((node, at) => {
@@ -294,24 +295,6 @@ async function drag(
       }, origin),
     )
     .toBe(true);
-  await page.evaluate(() => {
-    const target = window as unknown as { __h1Pointer?: { down?: Point; up?: Point } };
-    target.__h1Pointer = {};
-    document.addEventListener(
-      "mousedown",
-      (event) => {
-        target.__h1Pointer!.down = [event.clientX, event.clientY];
-      },
-      { capture: true, once: true },
-    );
-    document.addEventListener(
-      "pointerup",
-      (event) => {
-        target.__h1Pointer!.up = [event.clientX, event.clientY];
-      },
-      { capture: true, once: true },
-    );
-  });
   await page.mouse.move(origin.x, origin.y);
   if (options.alt) await page.keyboard.down("Alt");
   try {
@@ -319,21 +302,13 @@ async function drag(
     await expect(stage(page)).toHaveAttribute("data-drag-kind", "draw");
     if (options.releaseAlt) await page.keyboard.up("Alt");
     if (options.lateAlt) await page.keyboard.down("Alt");
-    await page.mouse.move(b.x + b.width * end[0], b.y + b.height * end[1], { steps: 8 });
+    await page.mouse.move(destination.x, destination.y, { steps: 8 });
     await page.mouse.up();
   } finally {
     await page.keyboard.up("Alt");
   }
-  const receipt = await page.evaluate(() => {
-    const target = window as unknown as { __h1Pointer?: { down?: Point; up?: Point } };
-    const result = target.__h1Pointer;
-    delete target.__h1Pointer;
-    return result;
-  });
-  expect(receipt?.down).toBeDefined();
-  expect(receipt?.up).toBeDefined();
-  const normalize = (p: Point): Point => [(p[0] - b.x) / b.width, (p[1] - b.y) / b.height];
-  return { start: normalize(receipt!.down!), end: normalize(receipt!.up!) };
+  const normalize = ({ x, y }: typeof origin): Point => [(x - b.x) / b.width, (y - b.y) / b.height];
+  return { start: normalize(origin), end: normalize(destination) };
 }
 async function save(page: Page, fixture: Case) {
   await expect(picker(page)).toBeVisible();
@@ -342,8 +317,9 @@ async function save(page: Page, fixture: Case) {
       pathOf(r.url()) === `/api/v1/tasks/${fixture.taskId}/annotations` &&
       r.request().method() === "POST",
   );
-  await picker(page).locator("span").filter({ hasText: /^car$/ }).click();
+  await page.keyboard.press("1");
   const annotation = await json<Annotation>(await response);
+  expect(annotation.class_name).toBe("car");
   await expect(picker(page)).toBeHidden();
   await expect(stage(page)).toHaveAttribute("data-pending-drawing", "false");
   return annotation;
@@ -412,6 +388,7 @@ test.describe("H1 center bbox creation", () => {
       expectCentered(annotation.geometry, receipt);
       saved.push(annotation);
       fixture.evidence.push({ receipt, annotation });
+      if (saved.length === 1) await collapseSelection(page);
     }
     const receipt = await drag(page, [0.45, 0.45], [0.56, 0.56]);
     const corner = await save(page, fixture);
@@ -454,11 +431,7 @@ test.describe("H1 center bbox creation", () => {
       expectCentered(annotation.geometry, receipt);
       saved.push(annotation);
       fixture.evidence.push({ receipt, annotation });
-      if (saved.length === 1) {
-        const collapseSelection = page.getByRole("button", { name: "收起浮窗", exact: true });
-        await collapseSelection.click();
-        await expect(collapseSelection).toBeHidden();
-      }
+      if (saved.length === 1) await collapseSelection(page);
     }
     await drag(page, [0.5, 0.5], [0.5, 0.5], { alt: true });
     await expect(stage(page)).toHaveAttribute("data-drag-kind", "none");
@@ -473,15 +446,19 @@ test.describe("H1 center bbox creation", () => {
     centerCase: fixture,
   }) => {
     await open(page, fixture);
-    await mode(page, "中心").click();
+    await setBoxOrigin(page, "中心");
     const first = await drag(page, [0.3, 0.3], [0.4, 0.4]);
     const a = await save(page, fixture);
+    await collapseSelection(page);
     expectCentered(a.geometry, first);
     await page.getByTestId("tool-btn-select").click();
-    await expect(page.getByTestId("bbox-creation-mode")).toBeHidden();
+    await openContextToolbar(page, "geometry");
+    await expect(page.getByTestId("geometry-toolbar-content")).toBeVisible();
+    await expect(page.getByTestId("bbox-creation-mode")).toHaveCount(0);
+    await closeContextToolbar(page, "geometry");
     await page.getByTestId("tool-btn-box").click();
-    await expect(mode(page, "中心")).toHaveAttribute("aria-checked", "true");
-    await mode(page, "角点").click();
+    await expectBoxOrigin(page, "中心");
+    await setBoxOrigin(page, "角点");
     const second = await drag(page, [0.7, 0.3], [0.8, 0.4], { alt: true, releaseAlt: true });
     const b = await save(page, fixture);
     expectCentered(b.geometry, second);
@@ -489,10 +466,10 @@ test.describe("H1 center bbox creation", () => {
     const c = await save(page, fixture);
     expect(c.geometry.x).toBeCloseTo(third.start[0], 5);
     expect(c.geometry.y).toBeCloseTo(third.start[1], 5);
-    await mode(page, "中心").click();
+    await setBoxOrigin(page, "中心");
     await reloadAndRead(page, request, fixture, [a, b, c]);
     await page.getByTestId("tool-btn-box").click();
-    await expect(mode(page, "角点")).toHaveAttribute("aria-checked", "true");
+    await expectBoxOrigin(page, "角点");
     expect(fixture.writes).toHaveLength(3);
   });
 
@@ -537,11 +514,9 @@ test.describe("H1 center bbox creation", () => {
       5,
     );
     expect(resized.geometry.w).toBeGreaterThan(original.geometry.w);
-    await mode(page, "中心").click();
-    const controls = page.getByTestId("continuous-creation-controls");
-    await controls.getByRole("switch", { name: "连续创建", exact: true }).click();
-    await controls.getByRole("combobox", { name: "创建工具单元" }).selectOption("bbox");
-    await controls.getByRole("button", { name: "car", exact: true }).click();
+    await setBoxOrigin(page, "中心");
+    await collapseSelection(page);
+    await chooseContinuousCreation(page, "bbox");
     const saved = [resized];
     for (const start of [
       [0.25, 0.25],
@@ -555,6 +530,7 @@ test.describe("H1 center bbox creation", () => {
       );
       const receipt = await drag(page, start, [start[0] + 0.06, start[1] + 0.06]);
       const annotation = await json<Annotation>(await response);
+      expect(annotation.class_name).toBe("car");
       expectCentered(annotation.geometry, receipt);
       expect(annotation.class_name).toBe("car");
       expect(annotation.attributes).toMatchObject({ verified: false, count: 0 });
@@ -578,12 +554,16 @@ test.describe("H1 candidate modifier compatibility", () => {
   }) => {
     test.setTimeout(90_000);
     await open(page, fixture);
-    await mode(page, "中心").click();
+    await setBoxOrigin(page, "中心");
     await page.getByTestId("tool-btn-smart-point").click();
     await openContextToolbar(page, "interactive");
     await expect(page.getByTestId("single-frame-output-geometry-select")).toHaveValue("mask");
     const b = await bounds(page);
-    const generated = page.waitForResponse(inference);
+    const generated = page.waitForResponse(
+      (response) =>
+        inference.test(response.url()) &&
+        response.request().postDataJSON().context.output_geometry === "mask",
+    );
     await page.mouse.click(b.x + b.width * 0.6, b.y + b.height * 0.5);
     expect((await generated).ok()).toBe(true);
     await expect(page.getByTestId("interactive-toolbar")).toBeHidden();
@@ -625,14 +605,14 @@ test.describe("H1 candidate modifier compatibility", () => {
         pathOf(r.url()) === `/api/v1/tasks/${fixture.taskId}/ai-mask-candidates/accept` &&
         r.request().method() === "POST",
     );
-    await picker(page).locator("span").filter({ hasText: /^car$/ }).click();
-    const result = await json<{ annotation: { id: string; annotation_type: string } }>(
-      await accepted,
-    );
-    expect(result.annotation.annotation_type).toBe("raster_mask");
+    await page.keyboard.press("1");
+    const result = await json<{
+      annotation: { id: string; annotation_type: string; class_name: string };
+    }>(await accepted);
+    expect(result.annotation).toMatchObject({ annotation_type: "raster_mask", class_name: "car" });
     await expect(picker(page)).toBeHidden();
     await page.getByTestId("tool-btn-box").click();
-    await expect(mode(page, "中心")).toHaveAttribute("aria-checked", "true");
+    await expectBoxOrigin(page, "中心");
     await page.reload();
     await expect(stage(page)).toHaveAttribute("data-image-ready", "true");
     const rle = await json(
