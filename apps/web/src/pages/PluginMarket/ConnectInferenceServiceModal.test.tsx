@@ -334,7 +334,7 @@ describe("ConnectInferenceServiceModal", () => {
     expect(screen.getByTestId("route-probe").textContent).toBe("/projects/proj-1/preannotate");
   });
 
-  it("allows binding an already-registered resumable instance found by inspect without calling connectService again", async () => {
+  it("verifies and resumes an already-registered resumable instance found by inspect via connectService resume_registry_id without bypassing /connect", async () => {
     vi.spyOn(adminMlIntegrationsApi, "inspectConnect").mockResolvedValue({
       status: "ready",
       normalized_url: "http://192.168.1.100:8080",
@@ -363,19 +363,25 @@ describe("ConnectInferenceServiceModal", () => {
       existing_pool_enabled: true,
       existing_resumable: true,
     });
-    const connectSpy = vi.spyOn(adminMlIntegrationsApi, "connectService");
-    const setPoolSpy = vi.spyOn(mlBackendsApi, "setPoolEnablement").mockResolvedValue({
-      pool: {
-        id: "pool-existing",
-        name: "ExistingYOLO",
-        enabled: true,
-        legacy_instance_id: "reg-existing",
-        member_count: 1,
-        routing_generation: 1,
-      },
-      enabled: true,
-      default_variants: null,
+    const connectSpy = vi.spyOn(adminMlIntegrationsApi, "connectService").mockResolvedValue({
+      registry_id: "reg-existing",
+      pool_id: "pool-existing",
+      installation_id: null,
+      registration_mode: "external_backend",
+      name: "ExistingYOLO",
+      normalized_url: "http://192.168.1.100:8080",
+      state: "connected",
+      version: "1.4.0",
+      device: "cpu",
+      models: [{ id: "yolo11s", display_name: "YOLO11s", task: "detect" }],
+      is_interactive: false,
+      project_id: "proj-1",
+      project_enabled: true,
+      reused_existing: true,
+      next_step: "ready",
+      bind_error: null,
     });
+    const setPoolSpy = vi.spyOn(mlBackendsApi, "setPoolEnablement");
 
     renderModal({ defaultProjectId: "proj-1" });
 
@@ -391,30 +397,50 @@ describe("ConnectInferenceServiceModal", () => {
     fireEvent.click(resumeBtn);
 
     await waitFor(() => {
-      expect(setPoolSpy).toHaveBeenCalledWith("proj-1", "pool-existing", { enabled: true });
+      expect(connectSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project_id: "proj-1",
+          resume_registry_id: "reg-existing",
+        }),
+      );
     });
-    expect(connectSpy).not.toHaveBeenCalled();
+    expect(setPoolSpy).not.toHaveBeenCalled();
     expect(await screen.findByText("已在项目启用")).toBeTruthy();
   });
 
-  it("surfaces 409 ml_backend_url_conflict on the form instead of masking it as connected, and only resumes upon explicit user confirmation", async () => {
-    const setPoolSpy = vi.spyOn(mlBackendsApi, "setPoolEnablement").mockResolvedValue({
-      pool: {
-        id: "pool-conflict-1",
-        name: "ExistingYOLO",
-        enabled: true,
-        legacy_instance_id: "reg-conflict-1",
-        member_count: 1,
-        routing_generation: 1,
-      },
-      enabled: true,
-      default_variants: null,
-    });
+  it("surfaces 409 ml_backend_url_conflict on the form instead of masking it as connected, and resumes via /connect resume_registry_id without bypassing backend verification", async () => {
+    const setPoolSpy = vi.spyOn(mlBackendsApi, "setPoolEnablement");
+    const connectBodies: Array<Record<string, unknown>> = [];
 
     let conflictResumable = false;
     server.use(
-      http.post("*/api/v1/admin/ml-integrations/connect", () =>
-        HttpResponse.json(
+      http.post("*/api/v1/admin/ml-integrations/connect", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        connectBodies.push(body);
+        if (body.resume_registry_id === "reg-conflict-1") {
+          return HttpResponse.json(
+            {
+              registry_id: "reg-conflict-1",
+              pool_id: "pool-conflict-1",
+              installation_id: null,
+              registration_mode: "external_backend",
+              name: "ExistingYOLO",
+              normalized_url: "http://192.168.1.100:8080",
+              state: "connected",
+              version: "1.4.0",
+              device: "cpu",
+              models: [{ id: "yolo11s", display_name: "YOLO11s", task: "detect" }],
+              is_interactive: false,
+              project_id: "proj-1",
+              project_enabled: true,
+              reused_existing: true,
+              next_step: "ready",
+              bind_error: null,
+            },
+            { status: 201 },
+          );
+        }
+        return HttpResponse.json(
           {
             detail: {
               error_code: "ml_backend_url_conflict",
@@ -427,8 +453,8 @@ describe("ConnectInferenceServiceModal", () => {
             },
           },
           { status: 409 },
-        ),
-      ),
+        );
+      }),
     );
 
     renderModal({ defaultProjectId: "proj-1" });
@@ -459,8 +485,9 @@ describe("ConnectInferenceServiceModal", () => {
     fireEvent.click(resumableBtn);
 
     await waitFor(() => {
-      expect(setPoolSpy).toHaveBeenCalledWith("proj-1", "pool-conflict-1", { enabled: true });
+      expect(connectBodies.some((b) => b.resume_registry_id === "reg-conflict-1")).toBe(true);
     });
+    expect(setPoolSpy).not.toHaveBeenCalled();
     expect(await screen.findByText("已在项目启用")).toBeTruthy();
   });
 

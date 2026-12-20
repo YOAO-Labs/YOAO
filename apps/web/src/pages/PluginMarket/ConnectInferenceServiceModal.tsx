@@ -517,29 +517,13 @@ export function ConnectInferenceServiceModal({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      if (inspected.existing_pool_id && inspected.existing_pool_enabled !== false) {
-        await mlBackendsApi.setPoolEnablement(selectedProjectId, inspected.existing_pool_id, {
-          enabled: true,
-        });
-        const bound: InferenceConnectResponse = {
-          ...baseConnection,
-          project_id: selectedProjectId,
-          project_enabled: true,
-          next_step: "ready",
-        };
-        await invalidateAll(selectedProjectId);
-        setStep({ kind: "connected", connection: bound });
-        pushToast({ msg: `已为所选项目启用既有服务「${bound.name}」`, kind: "success" });
-        onConnected?.(bound);
-      } else {
-        const res = await adminMlIntegrationsApi.connectService({
-          address: address.trim(),
-          ...(trimmedToken ? { auth_token: trimmedToken } : {}),
-          project_id: selectedProjectId,
-          resume_registry_id: inspected.existing_backend_id,
-        });
-        await applyConnectedResponse(res, selectedProjectId);
-      }
+      const res = await adminMlIntegrationsApi.connectService({
+        address: address.trim(),
+        ...(trimmedToken ? { auth_token: trimmedToken } : {}),
+        project_id: selectedProjectId,
+        resume_registry_id: inspected.existing_backend_id,
+      });
+      await applyConnectedResponse(res, selectedProjectId);
     } catch (err) {
       setStep({ kind: "connected", connection: baseConnection });
       setSubmitError(scrubSecret(formatInferencePluginError(err), trimmedToken));
@@ -702,31 +686,13 @@ export function ConnectInferenceServiceModal({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const canBindPoolDirectly =
-        conflict.nextStep === "bind_project" && conflict.existingPoolId !== null;
-      if (canBindPoolDirectly && conflict.existingPoolId) {
-        await mlBackendsApi.setPoolEnablement(selectedProjectId, conflict.existingPoolId, {
-          enabled: true,
-        });
-        const bound: InferenceConnectResponse = {
-          ...baseConnection,
-          project_id: selectedProjectId,
-          project_enabled: true,
-          next_step: "ready",
-        };
-        await invalidateAll(selectedProjectId);
-        setStep({ kind: "connected", connection: bound });
-        pushToast({ msg: `已为所选项目启用既有服务「${bound.name}」`, kind: "success" });
-        onConnected?.(bound);
-      } else {
-        const res = await adminMlIntegrationsApi.connectService({
-          address: address.trim() || normalizedUrl,
-          ...(trimmedToken ? { auth_token: trimmedToken } : {}),
-          project_id: selectedProjectId,
-          resume_registry_id: conflict.existingRegistryId,
-        });
-        await applyConnectedResponse(res, selectedProjectId);
-      }
+      const res = await adminMlIntegrationsApi.connectService({
+        address: address.trim() || normalizedUrl,
+        ...(trimmedToken ? { auth_token: trimmedToken } : {}),
+        project_id: selectedProjectId,
+        resume_registry_id: conflict.existingRegistryId,
+      });
+      await applyConnectedResponse(res, selectedProjectId);
     } catch (err) {
       setSubmitError(scrubSecret(formatInferencePluginError(err), trimmedToken));
     } finally {
@@ -808,7 +774,9 @@ export function ConnectInferenceServiceModal({
       }
     }
     onClose();
-    navigate(`/projects/${encodeURIComponent(targetProject)}/preannotate`);
+    navigate(
+      `/projects/${encodeURIComponent(targetProject)}/preannotate?trial_backend=${encodeURIComponent(connection.registry_id)}`,
+    );
   };
 
   const addressId = `${idPrefix}-address`;

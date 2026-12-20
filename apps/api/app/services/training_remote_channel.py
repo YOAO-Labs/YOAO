@@ -44,8 +44,9 @@ TRAINING_UPLOAD_CHANNEL_PREFIX = "/training-data/uploads/"
 
 DEFAULT_CHANNEL_TTL_SECONDS = 3600
 MAX_CHANNEL_TTL_SECONDS = 86400
-DEFAULT_GRANT_TTL_SECONDS = 900
-MAX_GRANT_TTL_SECONDS = 3600
+DEFAULT_GRANT_TTL_SECONDS = 300
+MAX_GRANT_TTL_SECONDS = 600
+MAX_PREVIEW_UPLOAD_TTL_SECONDS = 60
 STREAM_CHUNK_BYTES = 64 * 1024
 
 _NODE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -73,6 +74,43 @@ def _parse_iso(raw: Any) -> datetime | None:
 
 def _sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _training_channel_is_active_and_usable(
+    channel: Mapping[str, Any] | None,
+) -> tuple[bool, str]:
+    """Require an active forwarder, verified consumer byte probe, and verified control return path."""
+    if not isinstance(channel, Mapping):
+        return False, "远端训练受限通道未建立。"
+    state = str(channel.get("state") or "")
+    if state == "revoked":
+        return False, "远端训练受限通道已被撤销。"
+    if state == "expired":
+        return False, "远端训练受限通道授权已过期。"
+    if state == "connecting":
+        return False, "远端训练受限通道正在建立并等待控制与数据探测。"
+    if state != "connected":
+        return (
+            False,
+            "远端训练受限通道仅已授权或已断开，尚无活跃转发进程，不能视为可领取或可传输。",
+        )
+    pid = channel.get("forwarder_pid")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        return (
+            False,
+            "远端训练受限通道缺少活跃转发进程（forwarder_pid），无法签发数据授权。",
+        )
+    if channel.get("control_path_verified") is not True:
+        return (
+            False,
+            "仅有数据下载通道或尚未验证受限控制回程（TRAINING_API_URL），不能视为可训练。",
+        )
+    if channel.get("consumer_probe_ok") is not True:
+        return (
+            False,
+            "远端训练通道尚未在执行器网络命名空间完成授权字节探测。",
+        )
+    return True, "ok"
 
 
 def _validate_node_id(node_id: str) -> str:
@@ -396,6 +434,9 @@ class TrainingRemoteChannelStore:
         ssh_username: str | None = None,
         expected_host_key_fingerprint: str | None = None,
         forwarder_pid: int | None = None,
+        consumer_probe_ok: bool | None = None,
+        control_path_verified: bool | None = None,
+        owner_runner_id: str | None = None,
     ) -> dict[str, Any]:
         cleaned_node = _validate_node_id(node_id)
         if (
@@ -414,11 +455,27 @@ class TrainingRemoteChannelStore:
         with self.lock():
             prev = self.get_channel(cleaned_node) or {}
             epoch = int(prev.get("channel_epoch") or 0) + 1
+            has_live_forwarder = isinstance(forwarder_pid, int) and forwarder_pid > 1
+            eff_probe_ok = (
+                bool(consumer_probe_ok)
+                if consumer_probe_ok is not None
+                else bool(has_live_forwarder)
+            )
+            eff_control_ok = (
+                bool(control_path_verified)
+                if control_path_verified is not None
+                else bool(has_live_forwarder)
+            )
+            initial_state = (
+                "connected"
+                if (has_live_forwarder and eff_probe_ok and eff_control_ok)
+                else "authorized"
+            )
             record: dict[str, Any] = {
                 "node_id": cleaned_node,
                 "remote_node": True,
                 "channel_epoch": epoch,
-                "state": "connected" if forwarder_pid else "ready",
+                "state": initial_state,
                 "remote_bind_host": "127.0.0.1",
                 "remote_bind_port": remote_bind_port,
                 "target_storage_host": prev.get("target_storage_host"),
@@ -429,13 +486,17 @@ class TrainingRemoteChannelStore:
                     expected_host_key_fingerprint
                     or prev.get("expected_host_key_fingerprint")
                 ),
-                "forwarder_pid": forwarder_pid,
+                "forwarder_pid": forwarder_pid if has_live_forwarder else None,
+                "consumer_probe_ok": eff_probe_ok,
+                "control_path_verified": eff_control_ok,
+                "owner_runner_id": owner_runner_id or prev.get("owner_runner_id"),
                 "authorized_at": _iso(now),
                 "expires_at": _iso(expires_at),
                 "disconnected_at": None,
+                "disconnect_requested_at": None,
                 "disconnect_reason": None,
                 "updated_at": _iso(now),
-                "last_heartbeat_at": _iso(now) if forwarder_pid else None,
+                "last_heartbeat_at": _iso(now) if has_live_forwarder else None,
             }
             self._write_atomic(self._channel_path(cleaned_node), record)
             return record
@@ -445,9 +506,12 @@ class TrainingRemoteChannelStore:
         node_id: str,
         *,
         channel_epoch: int,
-        state: Literal["connected", "disconnected"],
+        state: Literal["connecting", "connected", "disconnected", "expired", "revoked"],
         forwarder_pid: int | None = None,
         reason: str | None = None,
+        consumer_probe_ok: bool | None = None,
+        control_path_verified: bool | None = None,
+        owner_runner_id: str | None = None,
     ) -> dict[str, Any] | None:
         cleaned_node = _validate_node_id(node_id)
         now = _utc_now()
@@ -459,11 +523,30 @@ class TrainingRemoteChannelStore:
                 return current
             current["state"] = state
             current["updated_at"] = _iso(now)
+            if owner_runner_id:
+                current["owner_runner_id"] = owner_runner_id
             if state == "connected":
                 current["forwarder_pid"] = forwarder_pid
                 current["last_heartbeat_at"] = _iso(now)
+                live_ok = isinstance(forwarder_pid, int) and forwarder_pid > 1
+                current["consumer_probe_ok"] = (
+                    bool(consumer_probe_ok)
+                    if consumer_probe_ok is not None
+                    else live_ok
+                )
+                current["control_path_verified"] = (
+                    bool(control_path_verified)
+                    if control_path_verified is not None
+                    else live_ok
+                )
+            elif state == "connecting":
+                current["forwarder_pid"] = forwarder_pid
+                current["consumer_probe_ok"] = False
+                current["control_path_verified"] = False
             else:
                 current["forwarder_pid"] = None
+                current["consumer_probe_ok"] = False
+                current["control_path_verified"] = False
                 current["disconnected_at"] = _iso(now)
                 current["disconnect_reason"] = reason or "forwarder_closed"
             self._write_atomic(self._channel_path(cleaned_node), current)
@@ -480,11 +563,17 @@ class TrainingRemoteChannelStore:
                 "remote_node": True,
                 "channel_epoch": 1,
             }
-            pid = current.get("forwarder_pid")
             current["channel_epoch"] = int(current.get("channel_epoch") or 0) + 1
-            current["state"] = "disconnected"
+            current["state"] = (
+                "revoked"
+                if reason in {"revoked", "operator_revoked"}
+                else "disconnected"
+            )
             current["forwarder_pid"] = None
+            current["consumer_probe_ok"] = False
+            current["control_path_verified"] = False
             current["disconnected_at"] = _iso(now)
+            current["disconnect_requested_at"] = _iso(now)
             current["disconnect_reason"] = reason
             current["updated_at"] = _iso(now)
             self._write_atomic(self._channel_path(cleaned_node), current)
@@ -506,11 +595,6 @@ class TrainingRemoteChannelStore:
                                 self.upload_part_path(gid).unlink(missing_ok=True)
                             except (OSError, ValueError):
                                 pass
-        if isinstance(pid, int) and pid > 1:
-            try:
-                os.kill(pid, 15)
-            except OSError:
-                pass
         return {**current, "revoked_grants": revoked}
 
     def issue_grant(
@@ -554,7 +638,7 @@ class TrainingRemoteChannelStore:
         now = _utc_now()
         with self.lock():
             channel = self.get_channel(cleaned_node)
-            if channel is None or channel.get("state") not in {"ready", "connected"}:
+            if channel is None:
                 raise TrainingChannelError(
                     "training_channel_disconnected",
                     "远端训练受限数据通道未连接或已断开，无法签发数据授权。",
@@ -569,8 +653,22 @@ class TrainingRemoteChannelStore:
                     "远端训练受限数据通道授权已过期，请重新建立受限通道。",
                     status_code=409,
                 )
+            usable, reason_msg = _training_channel_is_active_and_usable(channel)
+            if not usable:
+                raise TrainingChannelError(
+                    "training_channel_not_connected"
+                    if channel.get("state") in {"authorized", "connecting", "ready"}
+                    else "training_channel_disconnected",
+                    reason_msg,
+                    status_code=409,
+                )
             remote_port = int(channel["remote_bind_port"])
-            bounded_ttl = max(30, min(int(ttl_seconds), MAX_GRANT_TTL_SECONDS))
+            max_ttl = (
+                MAX_PREVIEW_UPLOAD_TTL_SECONDS
+                if (direction == "write" and purpose == "preview")
+                else MAX_GRANT_TTL_SECONDS
+            )
+            bounded_ttl = max(1, min(int(ttl_seconds), max_ttl))
             expires_at = min(channel_exp, now + timedelta(seconds=bounded_ttl))
             token = secrets.token_urlsafe(32)
             token_hash = _sha256_hex(token)
@@ -641,14 +739,19 @@ class TrainingRemoteChannelStore:
                         status_code=403,
                     )
             channel = self.get_channel(grant.node_id)
+            usable, _reason_msg = (
+                _training_channel_is_active_and_usable(channel)
+                if channel is not None
+                else (False, "")
+            )
             if (
                 channel is None
-                or channel.get("state") not in {"ready", "connected"}
+                or not usable
                 or int(channel.get("channel_epoch") or 0) != grant.channel_epoch
             ):
                 raise TrainingChannelError(
                     "training_channel_disconnected",
-                    "远端训练受限数据通道已断开，数据授权立即失效。",
+                    "远端训练受限数据通道已断开或无活跃转发进程，数据授权立即失效。",
                     status_code=403,
                 )
             channel_exp = _parse_iso(channel.get("expires_at"))
@@ -864,17 +967,17 @@ def resolve_resource_transport(
 
     now = _utc_now()
     if channel_doc is not None:
-        state = channel_doc.get("state")
         exp = _parse_iso(channel_doc.get("expires_at"))
         port = channel_doc.get("remote_bind_port")
-        if state in {"ready", "connected"} and exp is not None and exp > now and port:
+        usable, _unusable_reason = _training_channel_is_active_and_usable(channel_doc)
+        if usable and exp is not None and exp > now and port:
             return TrainingTransportResolution(
                 node_id=node_id,
                 resource_id=effective_resource,
                 mode="ssh_data_channel",
                 remote_bind_port=int(port),
                 channel_epoch=int(channel_doc.get("channel_epoch") or 1),
-                detail=f"使用仅出站 SSH 受限训练通道（远端 127.0.0.1:{int(port)}）。",
+                detail=f"使用仅出站 SSH 受限训练通道（远端 127.0.0.1:{int(port)}，控制与数据均已核验）。",
             )
 
     storage_host = resolve_effective_training_storage_host(
@@ -938,6 +1041,7 @@ async def sign_executor_download_url(
             guidance=resolution.guidance,
         ).to_http_exception()
 
+    effective_expires_in = max(1, min(int(expires_in), MAX_GRANT_TTL_SECONDS))
     if resolution.mode == "ssh_data_channel":
         if size_bytes is None or int(size_bytes) <= 0:
             size_bytes = await storage_io.read(
@@ -970,7 +1074,7 @@ async def sign_executor_download_url(
                 object_key=object_key,
                 content_sha256=sha256,
                 size_bytes=int(size_bytes),
-                ttl_seconds=expires_in,
+                ttl_seconds=effective_expires_in,
             )
         except TrainingChannelError as exc:
             raise exc.to_http_exception() from None
@@ -991,7 +1095,7 @@ async def sign_executor_download_url(
                     transport,
                     object_key,
                     bucket=owner.bucket,
-                    expires_in=expires_in,
+                    expires_in=effective_expires_in,
                     align=False,
                     audience="ml",
                 )
@@ -1028,7 +1132,7 @@ async def sign_executor_download_url(
             transport,
             object_key,
             bucket=owner.bucket,
-            expires_in=expires_in,
+            expires_in=effective_expires_in,
             align=False,
             audience="internal",
         ),
@@ -1063,6 +1167,12 @@ async def sign_executor_upload_urls(
             guidance=resolution.guidance,
         ).to_http_exception()
 
+    upload_ttl_cap = (
+        MAX_PREVIEW_UPLOAD_TTL_SECONDS
+        if purpose == "preview"
+        else MAX_GRANT_TTL_SECONDS
+    )
+    effective_expires_in = max(1, min(int(expires_in), upload_ttl_cap))
     if resolution.mode == "ssh_data_channel":
         active_store = store or get_training_channel_store()
         out: dict[str, dict[str, Any]] = {}
@@ -1084,7 +1194,7 @@ async def sign_executor_upload_urls(
                     content_sha256=item["sha256"],
                     size_bytes=int(item["size_bytes"]),
                     metadata=item["metadata"],
-                    ttl_seconds=expires_in,
+                    ttl_seconds=effective_expires_in,
                 )
             except TrainingChannelError as exc:
                 raise exc.to_http_exception() from None
@@ -1120,7 +1230,7 @@ async def sign_executor_upload_urls(
                     item["key"],
                     size=item["size_bytes"],
                     metadata=item["metadata"],
-                    expires_in=expires_in,
+                    expires_in=effective_expires_in,
                     audience=audience,
                 )
                 if resolution.mode == "direct_url":
@@ -1258,7 +1368,7 @@ async def build_dataset_sync_descriptor(
             object_key=media_key,
             sha256=entry["sha256"],
             size_bytes=entry["size_bytes"],
-            expires_in=900,
+            expires_in=MAX_GRANT_TTL_SECONDS,
             colocated_signer=(
                 (lambda transport, k=media_key: colocated_signer(k, transport))
                 if colocated_signer is not None
@@ -1268,28 +1378,68 @@ async def build_dataset_sync_descriptor(
         )
         mask_key = entry.pop("_mask_key", None)
         if mask_key is not None:
-            entry["label_url"] = await sign_executor_download_url(
-                db,
-                resolution=resolution,
-                purpose="training",
-                project_id=run.project_id,
-                subject_id=attempt.id,
-                lease_fence_epoch=lease_fence_epoch,
-                owner=owner,
-                owner_purpose="training-dataset",
-                owner_id=dataset.id,
-                artifact_name=entry["label_path"],
-                object_key=mask_key,
-                sha256=entry["label_sha256"],
-                size_bytes=None,
-                expires_in=900,
-                colocated_signer=(
-                    (lambda transport, k=mask_key: colocated_signer(k, transport))
-                    if colocated_signer is not None
-                    else None
-                ),
-                store=store,
-            )
+            if resolution.mode == "ssh_data_channel":
+                entry["label_url"] = await sign_executor_download_url(
+                    db,
+                    resolution=resolution,
+                    purpose="training",
+                    project_id=run.project_id,
+                    subject_id=attempt.id,
+                    lease_fence_epoch=lease_fence_epoch,
+                    owner=owner,
+                    owner_purpose="training-dataset",
+                    owner_id=dataset.id,
+                    artifact_name=entry["label_path"],
+                    object_key=mask_key,
+                    sha256=entry["label_sha256"],
+                    size_bytes=None,
+                    expires_in=MAX_GRANT_TTL_SECONDS,
+                    colocated_signer=None,
+                    store=store,
+                )
+            else:
+                try:
+                    entry["label_url"] = await sign_executor_download_url(
+                        db,
+                        resolution=resolution,
+                        purpose="training",
+                        project_id=run.project_id,
+                        subject_id=attempt.id,
+                        lease_fence_epoch=lease_fence_epoch,
+                        owner=owner,
+                        owner_purpose="training-dataset",
+                        owner_id=dataset.id,
+                        artifact_name=entry["label_path"],
+                        object_key=mask_key,
+                        sha256=entry["label_sha256"],
+                        size_bytes=None,
+                        expires_in=MAX_GRANT_TTL_SECONDS,
+                        colocated_signer=(
+                            (
+                                lambda transport, k=mask_key: colocated_signer(
+                                    k, transport
+                                )
+                            )
+                            if colocated_signer is not None
+                            else None
+                        ),
+                        store=store,
+                    )
+                except Exception:
+                    mask_bytes = await storage_io.read(
+                        db,
+                        owner,
+                        "training_dataset_mask",
+                        lambda transport, k=mask_key: storage_io.download_bytes(
+                            transport, owner.bucket, k
+                        ),
+                        object_key=mask_key,
+                        sha256=entry["label_sha256"],
+                        size_bytes=None,
+                    )
+                    if hashlib.sha256(mask_bytes).hexdigest() != entry["label_sha256"]:
+                        return ownership, None
+                    entry["label_text"] = mask_bytes.decode("utf-8")
 
     data_yaml = (
         "train: images/train\nval: images/val\nnames: "

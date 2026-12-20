@@ -156,6 +156,7 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
   PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
   PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
+  PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
 
 x-broker-env: &broker-env
   REDIS_URL: ${REDIS_URL:-redis://redis-production:6379/0}
@@ -414,6 +415,7 @@ services:
         bind:
           create_host_path: false
       - duckdb:/var/lib/duckdb:ro
+      - plugin_control_state:/var/lib/yoao-plugin-control
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -541,6 +543,7 @@ services:
         bind:
           create_host_path: false
       - duckdb:/var/lib/duckdb
+      - plugin_control_state:/var/lib/yoao-plugin-control
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -557,6 +560,7 @@ services:
     volumes:
       - *assets-source-read-secret
       - *assets-source-write-secret
+      - plugin_control_state:/var/lib/yoao-plugin-control
       - type: bind
         source: ${INSIGHTS_REFRESH_DATABASE_URL_FILE:?Set the maintenance-only Insights refresh DSN file}
         target: /run/secrets/insights_refresh_database_url
@@ -591,6 +595,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *inference-plugin-key-secret
+      - plugin_control_state:/var/lib/yoao-plugin-control
 
   celery-worker-cpu:
     <<: *worker
@@ -614,6 +619,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *inference-plugin-key-secret
+      - plugin_control_state:/var/lib/yoao-plugin-control
 
   celery-worker-export:
     <<: *worker
@@ -696,6 +702,7 @@ services:
       NOTIFICATION_PUBLICATION_URL: ${NOTIFICATION_PUBLICATION_URL:-}
     volumes:
       - beat_data:/var/lib/celery
+      - plugin_control_state:/var/lib/yoao-plugin-control
     depends_on:
       redis-production:
         condition: service_healthy
@@ -712,6 +719,7 @@ volumes:
   redis_data:
   duckdb:
   beat_data:
+  plugin_control_state:
   caddy_data:
   caddy_config:
 

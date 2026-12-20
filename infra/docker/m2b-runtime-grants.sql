@@ -1842,6 +1842,31 @@ GRANT EXECUTE ON FUNCTION
     yoao_jobs_v1.expired_media_backfill_job_ids(timestamptz,integer)
     TO :"application_role";
 
+GRANT USAGE ON SCHEMA yoao_learning_v1 TO :"application_role";
+GRANT EXECUTE ON FUNCTION
+    yoao_learning_v1.get_trainer_plugin_candidate(text),
+    yoao_learning_v1.clear_trainer_plugin_candidate(text),
+    yoao_learning_v1.enqueue_trainer_trial_job(jsonb),
+    yoao_learning_v1.get_trainer_trial_job(uuid),
+    yoao_learning_v1.list_trainer_trial_jobs(text,integer),
+    yoao_learning_v1.cancel_trainer_trial_job(uuid),
+    yoao_learning_v1.claim_trainer_trial_job(jsonb),
+    yoao_learning_v1.heartbeat_trainer_trial_job(jsonb),
+    yoao_learning_v1.finish_trainer_trial_job(jsonb),
+    yoao_learning_v1.recover_trainer_trial_job(jsonb),
+    yoao_learning_v1.count_blocking_runs_for_trainer(text,text)
+    TO :"application_role";
+
+GRANT USAGE ON SCHEMA yoao_inference_topology_v1 TO :"application_role";
+GRANT EXECUTE ON FUNCTION
+    yoao_inference_topology_v1.migrate_plugin_project_pool_bindings(uuid,uuid)
+    TO :"application_role";
+
+GRANT USAGE ON SCHEMA yoao_workspace_v1 TO :"application_role";
+GRANT EXECUTE ON FUNCTION
+    yoao_workspace_v1.replace_primary_backend_bindings(uuid,uuid)
+    TO :"application_role";
+
 GRANT SELECT, INSERT, UPDATE ON TABLE public.audit_logs TO :"application_role";
 GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq1 TO :"application_role";
 GRANT SELECT, UPDATE ON TABLE public.project_templates TO :"application_role";

@@ -436,4 +436,74 @@ describe("InferenceUpdateSection", () => {
     const applyBtn = screen.getByRole("button", { name: /原更新任务待核查/ }) as HTMLButtonElement;
     expect(applyBtn.disabled).toBe(true);
   });
+
+  it("never renders '已是最新' when check failed, offline, or target is unsupported", async () => {
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installation_id: "inst-offline-1",
+            update_available: false,
+            change_classification: "none",
+            offline: true,
+            last_check_error: "目录同步超时",
+          }),
+        ],
+        checked_at: "2026-12-18T12:30:00Z",
+      })
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installation_id: "inst-unsup-2",
+            update_available: false,
+            change_classification: "none",
+            offline: false,
+            target_supported: false,
+            target_unsupported_reason: "仅支持 linux/amd64",
+            last_check_error: "仅支持 linux/amd64",
+          }),
+        ],
+        checked_at: "2026-12-18T12:31:00Z",
+      });
+
+    const { rerender } = render(
+      <InferenceUpdateSection installationId="inst-offline-1" isGpuInstance={false} />,
+    );
+    expect(await screen.findByText("上游离线（缓存态）")).toBeTruthy();
+    expect(screen.queryByText("已是最新")).toBeNull();
+
+    rerender(<InferenceUpdateSection installationId="inst-unsup-2" isGpuInstance={false} />);
+    expect(await screen.findByText("当前机器不支持")).toBeTruthy();
+    expect(screen.queryByText("已是最新")).toBeNull();
+  });
+
+  it("R7: recovers and switches to successor installation when old installation retires after cutover", async () => {
+    const onSuperseded = vi.fn();
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          installation_id: "inst-new-2222",
+          supersedes_installation_id: "inst-old-1111",
+          installed_version: "1.1.0",
+          running_version: "1.1.0",
+          upstream_available_version: "1.1.0",
+          update_available: false,
+          change_classification: "none",
+          active_job: null,
+        }),
+      ],
+      checked_at: "2026-12-19T10:00:00Z",
+    });
+
+    render(
+      <InferenceUpdateSection
+        installationId="inst-old-1111"
+        isGpuInstance={false}
+        onSuperseded={onSuperseded}
+      />,
+    );
+
+    expect(await screen.findByText(/旧实例已完成切流并退役，已自动定位至新版本实例/)).toBeTruthy();
+    expect(onSuperseded).toHaveBeenCalledWith("inst-new-2222");
+  });
 });

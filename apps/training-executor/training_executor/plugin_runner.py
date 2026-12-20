@@ -12,6 +12,7 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import threading
 import time
@@ -267,6 +268,73 @@ def _parse_local_plugins_payload(raw_text: str) -> dict[str, dict[str, Any]]:
     return allowlist
 
 
+def _verify_local_plugins_file_security(path: Path) -> None:
+    """Enforce symlink, regular-file, ownership, and non-group/world-writable checks on TRAINING_LOCAL_PLUGINS_FILE."""
+    if path.is_symlink():
+        raise ValueError(f"TRAINING_LOCAL_PLUGINS_FILE must not be a symlink: {path}")
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"TRAINING_LOCAL_PLUGINS_FILE must be a regular file: {path}")
+    if os.name == "posix":
+        euid = os.geteuid()
+        if st.st_uid not in {euid, 0}:
+            raise ValueError(
+                f"TRAINING_LOCAL_PLUGINS_FILE owner uid={st.st_uid} does not match executor uid={euid} or root"
+            )
+        if st.st_mode & 0o022:
+            raise ValueError(
+                f"TRAINING_LOCAL_PLUGINS_FILE must not be group/world writable (mode={oct(st.st_mode & 0o777)}): {path}"
+            )
+
+
+def _verify_allowlist_entry_digests(plugin_id: str, entry: Mapping[str, Any]) -> None:
+    """Verify optional entrypoint_sha256 / lockfile_sha256 digests declared in a trusted local plugin entry."""
+    pkg_raw = entry.get("package_dir") or entry.get("cwd")
+    pkg_dir = (
+        Path(str(pkg_raw)).resolve()
+        if isinstance(pkg_raw, str) and pkg_raw.strip()
+        else None
+    )
+
+    for field_name, default_rel in (
+        ("lockfile_sha256", "uv.lock"),
+        ("entrypoint_sha256", None),
+    ):
+        expected = entry.get(field_name)
+        if expected is None:
+            continue
+        if not isinstance(expected, str) or len(expected.strip()) != 64:
+            raise ValueError(
+                f"Local plugin {plugin_id!r} {field_name} must be 64-hex sha256"
+            )
+        norm_expected = expected.strip().lower()
+        target_path: Path | None = None
+        if field_name == "lockfile_sha256":
+            lock_rel = str(entry.get("lockfile") or default_rel)
+            if pkg_dir is not None:
+                target_path = pkg_dir / lock_rel
+        else:
+            ep_file = entry.get("entrypoint_file")
+            if isinstance(ep_file, str) and ep_file.strip():
+                p = Path(ep_file.strip())
+                target_path = (
+                    p
+                    if p.is_absolute()
+                    else (pkg_dir / p if pkg_dir is not None else p)
+                )
+        if target_path is None:
+            continue
+        if target_path.is_symlink() or not target_path.is_file():
+            raise ValueError(
+                f"Local plugin {plugin_id!r} {field_name} target missing or symlink: {target_path}"
+            )
+        actual = hashlib.sha256(target_path.read_bytes()).hexdigest().lower()
+        if actual != norm_expected:
+            raise ValueError(
+                f"Local plugin {plugin_id!r} {field_name} mismatch: expected {norm_expected}, got {actual}"
+            )
+
+
 def load_local_plugins_allowlist(
     env: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
@@ -274,10 +342,18 @@ def load_local_plugins_allowlist(
     allowlist: dict[str, dict[str, Any]] = {}
     file_path = source.get("TRAINING_LOCAL_PLUGINS_FILE", "").strip()
     if file_path:
-        allowlist.update(_parse_local_plugins_payload(Path(file_path).read_text()))
+        path = Path(file_path)
+        _verify_local_plugins_file_security(path)
+        parsed = _parse_local_plugins_payload(path.read_text(encoding="utf-8"))
+        for pid, entry in parsed.items():
+            _verify_allowlist_entry_digests(pid, entry)
+        allowlist.update(parsed)
     inline = source.get("TRAINING_LOCAL_PLUGINS_JSON", "").strip()
     if inline:
-        allowlist.update(_parse_local_plugins_payload(inline))
+        parsed_inline = _parse_local_plugins_payload(inline)
+        for pid, entry in parsed_inline.items():
+            _verify_allowlist_entry_digests(pid, entry)
+        allowlist.update(parsed_inline)
     return allowlist
 
 

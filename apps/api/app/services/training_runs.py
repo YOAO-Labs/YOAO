@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from fastapi import HTTPException
 from training_contract.validation import CANONICAL
@@ -956,83 +957,132 @@ async def assignment(db, run, attempt, token):
         )
         remote_channel.ensure_transport_reachable(init_resolution)
     await db.commit()
-    result["dataset_url"] = await remote_channel.sign_executor_download_url(
-        db,
-        resolution=dataset_resolution,
-        purpose="training",
-        project_id=run.project_id,
-        subject_id=attempt.id,
-        lease_fence_epoch=fence_epoch,
-        owner=owner,
-        owner_purpose="training-dataset",
-        owner_id=dataset.id,
-        artifact_name="dataset.zip",
-        object_key=dataset.package_key,
-        sha256=dataset.package_sha256,
-        size_bytes=dataset.size_bytes,
-        expires_in=600,
-        colocated_signer=lambda transport: internal_download(
-            dataset.package_key, bucket=owner.bucket, transport=transport
-        ),
-    )
-    ownership, sync_manifest = await remote_channel.build_dataset_sync_descriptor(
-        db,
-        run=run,
-        attempt=attempt,
-        dataset=sync_dataset,
-        owner=owner,
-        resolution=dataset_resolution,
-        lease_fence_epoch=fence_epoch,
-        colocated_signer=lambda key, transport: internal_download(
-            key, bucket=owner.bucket, transport=transport
-        ),
-    )
-    result["dataset_ownership"] = ownership
-    if sync_manifest is not None:
-        result["dataset_sync"] = sync_manifest
-    if result["resume"] is not None and run_resolution is not None:
-        result["resume"]["url"] = await remote_channel.sign_executor_download_url(
+    try:
+        result["dataset_url"] = await remote_channel.sign_executor_download_url(
             db,
-            resolution=run_resolution,
+            resolution=dataset_resolution,
             purpose="training",
             project_id=run.project_id,
             subject_id=attempt.id,
             lease_fence_epoch=fence_epoch,
-            owner=run_owner,
-            owner_purpose="training-run",
-            owner_id=run.id,
-            artifact_name=checkpoint.get("name") or "resume.pt",
-            object_key=checkpoint["key"],
-            sha256=checkpoint["sha256"],
-            size_bytes=checkpoint.get("size_bytes"),
+            owner=owner,
+            owner_purpose="training-dataset",
+            owner_id=dataset.id,
+            artifact_name="dataset.zip",
+            object_key=dataset.package_key,
+            sha256=dataset.package_sha256,
+            size_bytes=dataset.size_bytes,
             expires_in=600,
             colocated_signer=lambda transport: internal_download(
-                checkpoint["key"], bucket=run_owner.bucket, transport=transport
+                dataset.package_key, bucket=owner.bucket, transport=transport
             ),
         )
-    elif "initialization" in result and init_resolution is not None:
-        source_run_id = uuid.UUID(str(pin["run_id"]))
-        result["initialization"][
-            "url"
-        ] = await remote_channel.sign_executor_download_url(
+        ownership, sync_manifest = await remote_channel.build_dataset_sync_descriptor(
             db,
-            resolution=init_resolution,
-            purpose="training",
-            project_id=run.project_id,
-            subject_id=attempt.id,
+            run=run,
+            attempt=attempt,
+            dataset=sync_dataset,
+            owner=owner,
+            resolution=dataset_resolution,
             lease_fence_epoch=fence_epoch,
-            owner=source_owner,
-            owner_purpose="training-run",
-            owner_id=source_run_id,
-            artifact_name="initialization.pt",
-            object_key=pin["artifact"]["key"],
-            sha256=pin["artifact"]["sha256"],
-            size_bytes=pin["artifact"]["size_bytes"],
-            expires_in=600,
-            colocated_signer=lambda transport: internal_download(
-                pin["artifact"]["key"], bucket=source_owner.bucket, transport=transport
+            colocated_signer=lambda key, transport: internal_download(
+                key, bucket=owner.bucket, transport=transport
             ),
         )
+        result["dataset_ownership"] = ownership
+        if sync_manifest is not None:
+            result["dataset_sync"] = sync_manifest
+        if result["resume"] is not None and run_resolution is not None:
+            result["resume"]["url"] = await remote_channel.sign_executor_download_url(
+                db,
+                resolution=run_resolution,
+                purpose="training",
+                project_id=run.project_id,
+                subject_id=attempt.id,
+                lease_fence_epoch=fence_epoch,
+                owner=run_owner,
+                owner_purpose="training-run",
+                owner_id=run.id,
+                artifact_name=checkpoint.get("name") or "resume.pt",
+                object_key=checkpoint["key"],
+                sha256=checkpoint["sha256"],
+                size_bytes=checkpoint.get("size_bytes"),
+                expires_in=600,
+                colocated_signer=lambda transport: internal_download(
+                    checkpoint["key"], bucket=run_owner.bucket, transport=transport
+                ),
+            )
+        elif "initialization" in result and init_resolution is not None:
+            source_run_id = uuid.UUID(str(pin["run_id"]))
+            result["initialization"][
+                "url"
+            ] = await remote_channel.sign_executor_download_url(
+                db,
+                resolution=init_resolution,
+                purpose="training",
+                project_id=run.project_id,
+                subject_id=attempt.id,
+                lease_fence_epoch=fence_epoch,
+                owner=source_owner,
+                owner_purpose="training-run",
+                owner_id=source_run_id,
+                artifact_name="initialization.pt",
+                object_key=pin["artifact"]["key"],
+                sha256=pin["artifact"]["sha256"],
+                size_bytes=pin["artifact"]["size_bytes"],
+                expires_in=600,
+                colocated_signer=lambda transport: internal_download(
+                    pin["artifact"]["key"],
+                    bucket=source_owner.bucket,
+                    transport=transport,
+                ),
+            )
+    except Exception as exc:
+        if (
+            attempt.status == "preparing"
+            and attempt.executor_id
+            and attempt.boot_id is not None
+        ):
+            from types import SimpleNamespace
+
+            err_msg = (
+                f"训练材料签发或通道分发失败（已释放槽位，可按尝试记录对账）：{exc}"
+            )
+            at_fail = now()
+            fail_digest = hashlib.sha256(
+                f"material_distribution_failed:{attempt.id}:{err_msg}".encode("utf-8")
+            ).hexdigest()
+            fail_proof = SimpleNamespace(
+                executor_id=attempt.executor_id,
+                boot_id=attempt.boot_id,
+                lease_token=token,
+                exited=True,
+            )
+            fail_receipt = failure_receipt(
+                "material_distribution_failed",
+                "distribution",
+                run.config_digest,
+                err_msg,
+            )
+            try:
+                await db.rollback()
+                await data.finish_executor_attempt(
+                    db,
+                    run.id,
+                    attempt.id,
+                    fail_proof,
+                    "failed",
+                    at_fail,
+                    err_msg,
+                    failure=fail_receipt,
+                    finish_digest=fail_digest,
+                    artifacts={},
+                )
+                await jobs.mark_failed(db, run.async_job_id, error=err_msg)
+                await db.commit()
+            except Exception:
+                await db.rollback()
+        raise
     return result
 
 
@@ -2189,16 +2239,17 @@ async def heartbeat_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
         for item in (body.logs or [])
     ]
     try:
-        return await TrainerPluginsPostgresData(db).heartbeat_trial_job(
-            {
-                "trial_id": str(trial_id),
-                "executor_id": body.executor_id,
-                "boot_id": str(body.boot_id),
-                "lease_token_sha256": token_sha,
-                "phase": body.phase,
-                "logs": cleaned_logs,
-            }
-        )
+        hb_payload: dict[str, Any] = {
+            "trial_id": str(trial_id),
+            "executor_id": body.executor_id,
+            "boot_id": str(body.boot_id),
+            "lease_token_sha256": token_sha,
+            "phase": body.phase,
+            "logs": cleaned_logs,
+        }
+        if getattr(body, "log_start_seq", None) is not None:
+            hb_payload["log_start_seq"] = int(body.log_start_seq)
+        return await TrainerPluginsPostgresData(db).heartbeat_trial_job(hb_payload)
     except TrainerPluginStoreError as exc:
         if exc.reason == "stale_trial_attempt":
             raise HTTPException(
@@ -2349,6 +2400,11 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
                 "error_code": err_code,
                 "error_message": err_msg,
                 "logs": cleaned_logs,
+                **(
+                    {"log_start_seq": int(body.log_start_seq)}
+                    if getattr(body, "log_start_seq", None) is not None
+                    else {}
+                ),
             }
         )
     except TrainerPluginStoreError as exc:

@@ -223,11 +223,15 @@ class HttpBundleExportTransport:
         if self._external_client is not None:
             return self._external_client
         import httpx
+        from urllib.parse import urlparse
 
+        host = (urlparse(self.api_url).hostname or "").strip().lower()
+        use_env_proxy = host not in {"127.0.0.1", "localhost", "::1"}
         return httpx.Client(
             base_url=self.api_url,
             headers={"Authorization": f"Bearer {self.api_token}"},
             timeout=self.timeout,
+            trust_env=use_env_proxy,
         )
 
     def _auth_headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -1429,7 +1433,7 @@ def _locate_redistributable_weights(
                 caller_auth_scopes=caller_auth_scopes,
                 accepted_licenses=accepted_licenses,
                 require_redistribution=True,
-                enforce_license_acceptance=bool(accepted_licenses),
+                enforce_license_acceptance=True,
             )
         except ArtifactAuthorizationError as exc:
             raise OfflineBundleError(str(exc)) from exc
@@ -1691,13 +1695,27 @@ def execute_offline_bundle_export_job(
             if default_cache_dir.is_dir():
                 effective_cache = PluginArtifactCache(default_cache_dir)
 
+        effective_auth_scopes = (
+            list(caller_auth_scopes)
+            if caller_auth_scopes
+            else [
+                str(s) for s in (job.get("caller_auth_scopes") or []) if str(s).strip()
+            ]
+        )
+        effective_accepted_licenses = (
+            list(accepted_licenses)
+            if accepted_licenses
+            else [
+                str(s) for s in (job.get("accepted_licenses") or []) if str(s).strip()
+            ]
+        )
         weight_specs = _locate_redistributable_weights(
             plan,
             weight_search_roots=search_roots,
             explicit_weight_files=explicit_weight_files,
             artifact_cache=effective_cache,
-            caller_auth_scopes=caller_auth_scopes,
-            accepted_licenses=accepted_licenses,
+            caller_auth_scopes=effective_auth_scopes,
+            accepted_licenses=effective_accepted_licenses,
         )
 
         _report("packaging", 60, "正在磁盘流式封装离线交付包并生成 SHA256SUMS")
@@ -1791,6 +1809,8 @@ def poll_and_execute_bundle_export_once(runner: Any) -> dict[str, Any] | None:
             allowed_build_roots=list(getattr(runner, "allowed_build_roots", ()) or ()),
             state_root=getattr(runner, "state_root", None),
             artifact_cache=getattr(runner, "artifact_cache", None),
+            caller_auth_scopes=list(claimed.get("caller_auth_scopes") or ()),
+            accepted_licenses=list(claimed.get("accepted_licenses") or ()),
         )
     except BundleExportCancelledError:
         return None

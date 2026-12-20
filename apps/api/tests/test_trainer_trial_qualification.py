@@ -935,3 +935,62 @@ async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_tria
         (await db_session.scalar(select(func.count(TrainedModelVersion.id)))) or 0
     )
     assert models_after == models_before
+
+
+@pytest.mark.asyncio
+async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_executor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R10: Web API must reject local_process trial requests without an allowlisted plugin_id on online executors instead of queuing unclaimable jobs."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from fastapi import HTTPException
+
+    from app.api.v1 import admin_trainer_plugins as trainer_api
+
+    StartTrainerTrialRequest = trainer_api.StartTrainerTrialRequest
+
+    admin_actor = SimpleNamespace(
+        id=uuid.uuid4(),
+        role="super_admin",
+        username="admin",
+        is_active=True,
+    )
+    fake_db = MagicMock()
+
+    with pytest.raises(HTTPException) as exc_no_pid:
+        await trainer_api.start_trainer_trial_onboarding(
+            StartTrainerTrialRequest(
+                execution_mode="local_process",
+                package_path="/opt/untrusted/trainer",
+            ),
+            request=MagicMock(),
+            admin=admin_actor,
+            db=fake_db,
+        )
+    assert exc_no_pid.value.status_code == 422
+    assert exc_no_pid.value.detail["error_code"] == "trainer_local_plugin_id_required"
+
+    monkeypatch.setattr(
+        trainer_api,
+        "_is_local_plugin_allowlisted_on_executors",
+        AsyncMock(return_value=False),
+    )
+    with pytest.raises(HTTPException) as exc_unlisted:
+        await trainer_api.start_trainer_trial_onboarding(
+            StartTrainerTrialRequest(
+                execution_mode="local_process",
+                plugin_id="yoao.trainer.not-on-any-node",
+                package_path="/opt/trainers/not-on-any-node",
+            ),
+            request=MagicMock(),
+            admin=admin_actor,
+            db=fake_db,
+        )
+    assert exc_unlisted.value.status_code == 422
+    assert (
+        exc_unlisted.value.detail["error_code"]
+        == "trainer_local_plugin_not_allowlisted"
+    )
+    assert "local-plugins.json" in exc_unlisted.value.detail["message"]

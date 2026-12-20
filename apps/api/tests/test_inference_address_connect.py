@@ -1498,3 +1498,177 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
     assert q_direct_drained.continuity == "ready"
     assert q_direct_drained.active_scopes == 0
     assert q_direct_drained.uncertain_scopes == 0
+
+
+@pytest.mark.asyncio
+async def test_r9_direct_connect_probe_failure_never_resumable_and_asset_manifest_mismatch_classified(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R9: Failed live probe must never be overridden to resumable=True; asset_manifest_sha256/device drift classified as identity_mismatch; live-verified name difference classified as name_conflict."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from fastapi import HTTPException
+
+    from app.api.v1 import admin_ml_integrations as integrations_api
+
+    plugin_token_sha256 = integrations_api.plugin_token_sha256
+
+    inst_id = uuid4()
+    reg_id = uuid4()
+    pool_id = uuid4()
+    token = "direct-secret-token"
+    asset_sha_v1 = "a" * 64
+    asset_sha_v2 = "b" * 64
+
+    existing_reg = SimpleNamespace(
+        id=reg_id,
+        name="ExistingDirectOCR",
+        url="http://10.0.0.50:8080",
+        auth_method="token",
+        state="connected",
+        extra_params={
+            "plugin": {
+                "installation_id": str(inst_id),
+                "execution_mode": "direct",
+                "auth_token_sha256": plugin_token_sha256(token),
+                "manifest": {
+                    "plugin_id": "rapidocr",
+                    "version": "1.0.0",
+                    "execution_mode": "direct",
+                    "asset_manifest_sha256": asset_sha_v1,
+                    "resource": {"device": "cpu"},
+                    "models": [{"id": "ocr-v4"}],
+                },
+            },
+            "plugin_auth_token_sha256": plugin_token_sha256(token),
+        },
+    )
+    existing_pool = SimpleNamespace(id=pool_id, enabled=True)
+    existing_inst = SimpleNamespace(
+        registry_id=reg_id,
+        installation=SimpleNamespace(installation_id=inst_id, status="active"),
+    )
+
+    fake_db = MagicMock()
+    fake_db.scalar = AsyncMock(return_value=None)
+    fake_db.commit = AsyncMock()
+    fake_db.rollback = AsyncMock()
+
+    fake_topology = SimpleNamespace(
+        pool_for_registry=AsyncMock(return_value=existing_pool),
+        get_plugin_installation=AsyncMock(return_value=existing_inst),
+    )
+
+    inspected_base = {
+        "status": "ready",
+        "normalized_url": "http://10.0.0.50:8080",
+        "registration_mode": "direct_plugin",
+        "plugin_id": "rapidocr",
+        "version": "1.0.0",
+        "device": "cpu",
+        "asset_manifest_sha256": asset_sha_v1,
+        "models": [{"id": "ocr-v4"}],
+        "suggested_name": "DifferentNameOCR",
+    }
+
+    monkeypatch.setattr(
+        integrations_api,
+        "InferenceTopologyData",
+        lambda _db: fake_topology,
+    )
+    monkeypatch.setattr(
+        integrations_api,
+        "MLBackendService",
+        lambda _db: SimpleNamespace(get_by_url=AsyncMock(return_value=existing_reg)),
+    )
+    monkeypatch.setattr(
+        integrations_api,
+        "get_inference_plugin_allowlists",
+        AsyncMock(return_value=([], [])),
+    )
+    monkeypatch.setattr(
+        integrations_api.SystemSettingsService,
+        "get",
+        AsyncMock(return_value=10.0),
+    )
+    monkeypatch.setattr(
+        integrations_api,
+        "inspect_inference_address",
+        AsyncMock(return_value=dict(inspected_base)),
+    )
+
+    admin_actor = SimpleNamespace(
+        id=uuid4(),
+        role="super_admin",
+        username="admin",
+        is_active=True,
+    )
+
+    monkeypatch.setattr(
+        "app.services.plugin_installation_observation.probe_plugin_installation",
+        AsyncMock(return_value=SimpleNamespace(healthy=False, matches_manifest=False)),
+    )
+    with pytest.raises(HTTPException) as exc_probe:
+        await integrations_api.connect_inference_service(
+            integrations_api.InferenceConnectRequest(
+                address="http://10.0.0.50:8080",
+                auth_token=token,
+                name="ExistingDirectOCR",
+            ),
+            request=MagicMock(),
+            db=fake_db,
+            admin=admin_actor,
+        )
+    assert exc_probe.value.status_code == 409
+    assert exc_probe.value.detail["resumable"] is False
+    assert exc_probe.value.detail["conflict_reason"] == "probe_mismatch"
+
+    monkeypatch.setattr(
+        integrations_api,
+        "inspect_inference_address",
+        AsyncMock(
+            return_value={
+                **inspected_base,
+                "asset_manifest_sha256": asset_sha_v2,
+            }
+        ),
+    )
+    with pytest.raises(HTTPException) as exc_asset:
+        await integrations_api.connect_inference_service(
+            integrations_api.InferenceConnectRequest(
+                address="http://10.0.0.50:8080",
+                auth_token=token,
+                name="ExistingDirectOCR",
+            ),
+            request=MagicMock(),
+            db=fake_db,
+            admin=admin_actor,
+        )
+    assert exc_asset.value.status_code == 409
+    assert exc_asset.value.detail["resumable"] is False
+    assert exc_asset.value.detail["conflict_reason"] == "identity_mismatch"
+
+    monkeypatch.setattr(
+        integrations_api,
+        "inspect_inference_address",
+        AsyncMock(return_value=dict(inspected_base)),
+    )
+    monkeypatch.setattr(
+        "app.services.plugin_installation_observation.probe_plugin_installation",
+        AsyncMock(return_value=SimpleNamespace(healthy=True, matches_manifest=True)),
+    )
+    with pytest.raises(HTTPException) as exc_name:
+        await integrations_api.connect_inference_service(
+            integrations_api.InferenceConnectRequest(
+                address="http://10.0.0.50:8080",
+                auth_token=token,
+                name="DifferentNameOCR",
+            ),
+            request=MagicMock(),
+            db=fake_db,
+            admin=admin_actor,
+        )
+    assert exc_name.value.status_code == 409
+    assert exc_name.value.detail["resumable"] is True
+    assert exc_name.value.detail["conflict_reason"] == "name_conflict"

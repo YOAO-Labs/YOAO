@@ -818,11 +818,33 @@ def render_plugin_deployer_systemd_units(
         if runtime_config is not None
         else (python_bin or sys.executable)
     )
-    ops_dir = (
-        runtime_config.ops_dir
-        if runtime_config is not None
-        else Path(__file__).resolve().parent
-    )
+    resolved_prog: Path | None = None
+    if runtime_config is not None:
+        resolved_prog = runtime_config.program_dir
+    elif program_dir is not None:
+        resolved_prog = program_dir.expanduser().resolve()
+    else:
+        inferred_repo_root = Path(__file__).resolve().parents[2]
+        if (
+            inferred_repo_root / "infra" / "systemd" / "yoao-plugin-deployer.service.in"
+        ).is_file():
+            resolved_prog = inferred_repo_root
+
+    if runtime_config is not None:
+        ops_dir = runtime_config.ops_dir
+    elif resolved_prog is not None:
+        candidate_ops = resolved_prog / "scripts" / "ops"
+        if candidate_ops.is_dir():
+            ops_dir = candidate_ops
+        else:
+            found_runner = _find_in_tree(resolved_prog, ("plugin-deployer-runner.py",))
+            ops_dir = (
+                found_runner.parent
+                if found_runner is not None
+                else Path(__file__).resolve().parent
+            )
+    else:
+        ops_dir = Path(__file__).resolve().parent
     runner_script = (
         str(runtime_config.resolve_runner_script())
         if runtime_config is not None
@@ -842,8 +864,7 @@ def render_plugin_deployer_systemd_units(
                 "@DOCKER_GROUP@": identity["docker_group"],
             },
         )
-    elif program_dir is not None:
-        resolved_prog = program_dir.expanduser().resolve()
+    elif resolved_prog is not None:
         template_path = _find_in_tree(
             resolved_prog,
             ("yoao-plugin-deployer.service.in",),
@@ -891,9 +912,14 @@ def render_plugin_deployer_systemd_units(
 
     return {
         **identity,
+        "program_dir": str(resolved_prog) if resolved_prog is not None else None,
+        "ops_dir": str(ops_dir),
         "python_bin": py,
         "system_unit_path": str(system_unit_path) if system_unit_path else None,
         "user_unit_path": str(user_unit_path) if user_unit_path else None,
+        "config_ready": bool(user_unit_path is not None),
+        "service_installed": False,
+        "runner_online": False,
         "preflight_argv": [
             py,
             runner_script,

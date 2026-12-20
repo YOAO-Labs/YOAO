@@ -403,3 +403,157 @@ if cmd == "train":
         assert finish_body["error_code"] == "trial_oom"
     finally:
         sup.close()
+
+
+@pytest.mark.parametrize("total_lines", [499, 500, 501, 1205])
+def test_r10_trial_chunked_sequence_logs_never_exceed_500_and_never_duplicate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, total_lines: int
+) -> None:
+    """R10: Trial log flush chunks <=500 with monotonic log_start_seq across 499/500/501/1205 lines with zero duplication."""
+    sup, api_calls = _make_supervisor(tmp_path, monkeypatch, container_runtime=None)
+    try:
+        trial_id = str(uuid.uuid4())
+        journal = {
+            "claim": {
+                "executor_id": sup.executor_id,
+                "boot_id": sup.boot,
+                "claim_id": str(uuid.uuid4()),
+                "resource_id": sup.resource,
+                "runtime": sup.runtime,
+            },
+            "trial_assignment": {
+                "trial_id": trial_id,
+                "lease_token": "m" * 64,
+                "execution_mode": "local_process",
+            },
+            "phase": "training",
+        }
+        sup.save(journal)
+        lines = [f"line-{i}" for i in range(total_lines)]
+        pre_acked = min(40, total_lines)
+        state_box = {"phase": "training", "logs": lines, "acked_log_seq": pre_acked}
+
+        server_logs: list[str] = list(lines[:pre_acked])
+        server_seq = pre_acked
+        recorded_batches: list[tuple[int, int]] = []
+
+        def fake_api(endpoint: str, body: dict):
+            nonlocal server_seq
+            assert endpoint == f"trials/{trial_id}/heartbeat"
+            batch = body["logs"]
+            start = body["log_start_seq"]
+            assert len(batch) <= 500
+            recorded_batches.append((start, len(batch)))
+            skip = max(0, server_seq - start)
+            if skip < len(batch):
+                server_logs.extend(batch[skip:])
+                server_seq = max(server_seq, start + len(batch))
+            return {"stop": False, "reason": None, "acked_log_seq": server_seq}
+
+        monkeypatch.setattr(sup, "api", fake_api)
+        tail_start, tail_logs = sup._flush_trial_logs_chunked(
+            journal, state_box, max_batch=500
+        )
+        assert len(tail_logs) <= 500
+        skip = max(0, server_seq - tail_start)
+        if skip < len(tail_logs):
+            server_logs.extend(tail_logs[skip:])
+            server_seq = max(server_seq, tail_start + len(tail_logs))
+        assert server_seq == total_lines
+        assert server_logs == lines
+    finally:
+        sup.close()
+
+
+def test_r10_trial_finish_422_retains_journal_and_local_plugins_allowlist_security(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R10: HTTP 422 on trial /finish must NOT mark finished or delete journal; TRAINING_LOCAL_PLUGINS_FILE enforces mode/symlink/sha256."""
+    import httpx
+    from training_executor.plugin_runner import load_local_plugins_allowlist
+
+    pkg_dir = tmp_path / "pkg"
+    pkg_dir.mkdir()
+    (pkg_dir / "uv.lock").write_text("lock-v1\n", encoding="utf-8")
+    good_lock_sha = __import__("hashlib").sha256(b"lock-v1\n").hexdigest()
+
+    allow_file = tmp_path / "local-plugins.json"
+    allow_file.write_text(
+        json.dumps(
+            {
+                "yoao.trainer.demo": {
+                    "entrypoint": [sys.executable, "-m", "demo"],
+                    "package_dir": str(pkg_dir),
+                    "lockfile_sha256": good_lock_sha,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    allow_file.chmod(0o666)
+    with pytest.raises(ValueError, match="group/world writable"):
+        load_local_plugins_allowlist({"TRAINING_LOCAL_PLUGINS_FILE": str(allow_file)})
+
+    allow_file.chmod(0o600)
+    sym_allow = tmp_path / "sym-plugins.json"
+    sym_allow.symlink_to(allow_file)
+    with pytest.raises(ValueError, match="symlink"):
+        load_local_plugins_allowlist({"TRAINING_LOCAL_PLUGINS_FILE": str(sym_allow)})
+
+    loaded = load_local_plugins_allowlist(
+        {"TRAINING_LOCAL_PLUGINS_FILE": str(allow_file)}
+    )
+    assert "yoao.trainer.demo" in loaded
+
+    (pkg_dir / "uv.lock").write_text("tampered\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="lockfile_sha256 mismatch"):
+        load_local_plugins_allowlist({"TRAINING_LOCAL_PLUGINS_FILE": str(allow_file)})
+
+    sup, _ = _make_supervisor(tmp_path, monkeypatch, container_runtime=None)
+    try:
+        trial_id = str(uuid.uuid4())
+        journal = {
+            "claim": {
+                "executor_id": sup.executor_id,
+                "boot_id": sup.boot,
+                "claim_id": str(uuid.uuid4()),
+                "resource_id": sup.resource,
+                "runtime": sup.runtime,
+            },
+            "trial_assignment": {
+                "trial_id": trial_id,
+                "lease_token": "n" * 64,
+                "execution_mode": "local_process",
+            },
+            "stage": "Finishing",
+            "trial_finish_body": {
+                "executor_id": sup.executor_id,
+                "boot_id": sup.boot,
+                "lease_token": "n" * 64,
+                "status": "succeeded",
+                "exit_code": 0,
+                "process_exited": True,
+                "logs": ["ok"],
+                "log_start_seq": 0,
+            },
+        }
+        sup.save(journal)
+
+        def fail_422(endpoint: str, body: dict):
+            req = httpx.Request("POST", f"http://test/{endpoint}")
+            resp = httpx.Response(422, request=req, json={"detail": "validation error"})
+            raise httpx.HTTPStatusError("422", request=req, response=resp)
+
+        monkeypatch.setattr(sup, "api", fail_422)
+        sup.execute_trial(journal, recovery=True)
+
+        assert sup.journal_path.is_file(), (
+            "Journal must be retained when trial /finish returns HTTP 422"
+        )
+        saved = json.loads(sup.journal_path.read_text(encoding="utf-8"))
+        assert saved["stage"] == "PublicationBlocked"
+        assert saved["publication_blocked"] is True
+        assert saved["trial_finish_blocked"] is True
+        assert saved["blocked_status_code"] == 422
+    finally:
+        sup.close()

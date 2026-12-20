@@ -824,10 +824,12 @@ GRANT SELECT (
 ) ON public.annotations TO :"labeling_owner";
 GRANT SELECT (
     id, project_id, scene_id, track_id, class_name, presence_mode, attributes,
-    attributes_meta, revision, created_by, retired_at, created_at, updated_at
+    attributes_meta, revision, created_by, retired_at, created_at, updated_at,
+    owner_sensor_role
 ), INSERT (
-    id, project_id, scene_id, track_id, class_name, created_by
-), UPDATE (class_name, presence_mode, revision, retired_at, attributes, attributes_meta, updated_at)
+    id, project_id, scene_id, track_id, class_name, created_by,
+    owner_sensor_role
+), UPDATE (class_name, presence_mode, revision, retired_at, attributes, attributes_meta, updated_at, owner_sensor_role)
     ON public.scene_tracks TO :"labeling_owner";
 GRANT UPDATE (source) ON public.annotations TO :"labeling_owner";
 GRANT SELECT (id, scene_track_id, start_frame, end_frame, source, version),
@@ -4128,6 +4130,7 @@ ALTER FUNCTION yoao_jobs_v1._jobs_lifecycle_has_keys(jsonb,text[]) OWNER TO :"jo
 ALTER FUNCTION yoao_jobs_v1._jobs_lifecycle_is_truthy(jsonb) OWNER TO :"jobs_owner";
 ALTER FUNCTION yoao_jobs_v1._jobs_lifecycle_integer(jsonb) OWNER TO :"jobs_owner";
 ALTER FUNCTION yoao_jobs_v1.apply_lifecycle(uuid,jsonb) OWNER TO :"jobs_owner";
+ALTER FUNCTION yoao_jobs_v1.clear_training_execution_lost(uuid) OWNER TO :"jobs_owner";
 ALTER TABLE yoao_jobs_v1.dispatch_intents OWNER TO :"jobs_owner";
 ALTER FUNCTION yoao_jobs_v1.prepare_dispatch(jsonb) OWNER TO :"jobs_owner";
 ALTER FUNCTION yoao_jobs_v1.claim_dispatches(jsonb) OWNER TO :"jobs_owner";
@@ -5284,7 +5287,8 @@ GRANT EXECUTE ON FUNCTION yoao_learning_v1.training_original_history() TO :"asse
 GRANT USAGE, CREATE ON SCHEMA yoao_learning_v1 TO :"learning_owner";
 GRANT USAGE ON SCHEMA yoao_jobs_v1 TO :"learning_owner";
 GRANT EXECUTE ON FUNCTION yoao_jobs_v1.frozen_deployment_usage(uuid,uuid,uuid),
-    yoao_jobs_v1.read_job(uuid) TO :"learning_owner";
+    yoao_jobs_v1.read_job(uuid),
+    yoao_jobs_v1.clear_training_execution_lost(uuid) TO :"learning_owner";
 GRANT SELECT (id, project_id) ON public.training_runs TO :"learning_owner";
 GRANT UPDATE (id) ON public.training_runs TO :"learning_owner";
 GRANT SELECT (id, run_id, status, artifacts) ON public.training_attempts TO :"learning_owner";
@@ -6865,7 +6869,35 @@ ALTER FUNCTION yoao_learning_v1.training_force_release_preview_lease(
 ALTER FUNCTION yoao_learning_v1.training_dataset_stalled_dispatches(
     timestamptz,integer
 ) OWNER TO :"learning_owner";
+ALTER TABLE yoao_learning_v1.trainer_trial_jobs OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1._trainer_plugin_candidate_projection(
+    yoao_learning_v1.trainer_plugins
+) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1._trainer_trial_job_projection(
+    yoao_learning_v1.trainer_trial_jobs
+) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.get_trainer_plugin_candidate(text) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.clear_trainer_plugin_candidate(text) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.enqueue_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.get_trainer_trial_job(uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.list_trainer_trial_jobs(text,integer) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.cancel_trainer_trial_job(uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.claim_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.heartbeat_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.finish_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.recover_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.count_blocking_runs_for_trainer(text,text) OWNER TO :"learning_owner";
 REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_inference_topology_v1 TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.migrate_plugin_project_pool_bindings(uuid,uuid)
+    OWNER TO :"inference_owner";
+REVOKE CREATE ON SCHEMA yoao_inference_topology_v1 FROM :"inference_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_workspace_v1 TO :"workspace_owner";
+ALTER FUNCTION yoao_workspace_v1.replace_primary_backend_bindings(uuid,uuid)
+    OWNER TO :"workspace_owner";
+REVOKE CREATE ON SCHEMA yoao_workspace_v1 FROM :"workspace_owner";
 
 GRANT SELECT (check_expires_at, last_ready_receipt, last_ready_trial),
     INSERT (check_expires_at, last_ready_receipt, last_ready_trial),

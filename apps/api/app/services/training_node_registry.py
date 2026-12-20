@@ -207,8 +207,20 @@ def build_slot_supervisor_env_lines(
     api_base_url: str,
     slot: Mapping[str, Any],
     token_file_path: str,
+    control_channel_port: int | None = None,
 ) -> list[str]:
-    executor_api_url = resolve_executor_api_url(api_base_url)
+    if control_channel_port is not None:
+        if (
+            isinstance(control_channel_port, bool)
+            or not isinstance(control_channel_port, int)
+            or not (1024 <= control_channel_port <= 65535)
+        ):
+            raise TrainingNodeError(f"受限控制通道端口非法：{control_channel_port!r}")
+        executor_api_url = (
+            f"http://127.0.0.1:{control_channel_port}/api/v1/internal/training"
+        )
+    else:
+        executor_api_url = resolve_executor_api_url(api_base_url)
     purpose = str(slot["purpose"]).strip()
     if purpose not in {"training", "preview"}:
         raise TrainingNodeError(f"未知的槽位用途：{purpose!r}")
@@ -262,6 +274,20 @@ def build_slot_supervisor_env_lines(
     return lines
 
 
+def _resolve_training_systemd_template() -> Path:
+    program_dir = os.environ.get("YOAO_PROGRAM_DIR", "").strip()
+    if program_dir:
+        candidate = (
+            Path(program_dir).expanduser().resolve()
+            / "infra"
+            / "systemd"
+            / "yoao-training-executor@.service.in"
+        )
+        if candidate.is_file():
+            return candidate
+    return _SYSTEMD_TEMPLATE_PATH
+
+
 def render_training_executor_systemd_unit(
     *,
     repo_root: str = "/opt/yoao",
@@ -269,7 +295,7 @@ def render_training_executor_systemd_unit(
     slot_env_dir: str = "/etc/yoao/training-slots",
     executor_python: str = "/opt/yoao/apps/training-executor/.venv/bin/python",
 ) -> str:
-    template = _SYSTEMD_TEMPLATE_PATH.read_text(encoding="utf-8")
+    template = _resolve_training_systemd_template().read_text(encoding="utf-8")
     return (
         template.replace("@REPO_ROOT@", repo_root.rstrip("/"))
         .replace("@STATE_ROOT@", state_root.rstrip("/"))

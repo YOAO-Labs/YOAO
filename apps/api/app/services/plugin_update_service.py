@@ -125,6 +125,8 @@ class UpdateCandidateEvaluation:
     target_supported: bool = True
     target_unsupported_reason: str | None = None
     supported_targets: tuple[dict[str, Any], ...] = ()
+    superseded_by_installation_id: str | None = None
+    supersedes_installation_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -164,6 +166,8 @@ class UpdateCandidateEvaluation:
             "target_supported": self.target_supported,
             "target_unsupported_reason": self.target_unsupported_reason,
             "supported_targets": [dict(t) for t in self.supported_targets],
+            "superseded_by_installation_id": self.superseded_by_installation_id,
+            "supersedes_installation_id": self.supersedes_installation_id,
         }
 
 
@@ -190,6 +194,10 @@ def evaluate_installation_update_status(
     upstream_source_tier: str | None = None,
     installed_models: Sequence[str] = (),
     upstream_models: Sequence[str] = (),
+    installed_device: str | None = None,
+    upstream_device: str | None = None,
+    installed_asset_manifest_sha256: str | None = None,
+    upstream_asset_manifest_sha256: str | None = None,
     security_profile: str = "lan",
     has_remote_ssh_auth: bool = False,
     is_ssh_managed: bool = False,
@@ -206,6 +214,8 @@ def evaluate_installation_update_status(
     target_supported: bool = True,
     target_unsupported_reason: str | None = None,
     supported_targets: Sequence[Mapping[str, Any]] = (),
+    superseded_by_installation_id: str | None = None,
+    supersedes_installation_id: str | None = None,
 ) -> UpdateCandidateEvaluation:
     installed_digest = _extract_digest(installed_artifact) or installed_lockfile_sha256
     running_digest = _extract_digest(running_artifact) or installed_digest
@@ -262,6 +272,23 @@ def evaluate_installation_update_status(
     )
     if added_models and security_profile == "strict":
         reconfirm_reasons.append(f"新增模型兼容范围：{', '.join(added_models)}")
+    if (
+        installed_device
+        and upstream_device
+        and installed_device.strip().lower() != upstream_device.strip().lower()
+    ):
+        reconfirm_reasons.append(
+            f"运行设备类型由 {installed_device.strip().lower()} 变更为 {upstream_device.strip().lower()}"
+        )
+    if (
+        upstream_asset_manifest_sha256
+        and upstream_asset_manifest_sha256.strip()
+        and (installed_asset_manifest_sha256 or "").strip()
+        != upstream_asset_manifest_sha256.strip()
+    ):
+        reconfirm_reasons.append(
+            "候选版本模型权重清单（asset_manifest_sha256）已变更，需确认权重审批"
+        )
 
     if not compatible:
         classification: ChangeClassification = "incompatible"
@@ -393,6 +420,8 @@ def evaluate_installation_update_status(
         target_supported=target_supported,
         target_unsupported_reason=target_unsupported_reason,
         supported_targets=tuple(dict(t) for t in supported_targets),
+        superseded_by_installation_id=superseded_by_installation_id,
+        supersedes_installation_id=supersedes_installation_id,
     )
 
 

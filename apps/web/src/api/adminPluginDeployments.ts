@@ -178,7 +178,9 @@ export interface DeployInferenceContainerPayload {
 export interface DeployInferenceUvPayload {
   catalog_id?: string | null;
   name: string;
-  package_path: string;
+  package_path?: string | null;
+  package_url?: string | null;
+  package_sha256?: string | null;
   host_port: number;
   gpu_resource_id?: string | null;
   physical_gpu_uuid?: string | null;
@@ -199,6 +201,8 @@ export interface DeployInferenceSshPayload {
   runtime_mode?: "container" | "uv_venv";
   image?: string | null;
   package_path?: string | null;
+  package_url?: string | null;
+  package_sha256?: string | null;
   host_port: number;
   container_port?: number;
   cpus?: number;
@@ -321,6 +325,8 @@ export interface PluginInstallationUpdateStatusOut {
   target_supported?: boolean;
   target_unsupported_reason?: string | null;
   supported_targets?: Array<Record<string, unknown>>;
+  superseded_by_installation_id?: string | null;
+  supersedes_installation_id?: string | null;
 }
 
 export interface PluginUpdatesStatusListOut {
@@ -341,6 +347,8 @@ export interface PluginUpdatePolicyIn {
 export interface PluginUpdateApplyIn {
   candidate_image?: string | null;
   candidate_package_path?: string | null;
+  candidate_package_url?: string | null;
+  candidate_package_sha256?: string | null;
   cutover_strategy?: PluginUpdateCutoverStrategy | null;
   confirm_interruption?: boolean;
   confirm_permission_expansion?: boolean;

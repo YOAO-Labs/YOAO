@@ -18,12 +18,14 @@ x-yoao-host-plugin-deployer:
 x-strip-plugin-deployer-token: &strip-plugin-deployer-token
   PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
   PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
+  PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
 
 services:
   api:
     environment:
       PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
       PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
+      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
     volumes:
       - type: bind
         source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
@@ -31,26 +33,35 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - plugin_control_state:/var/lib/yoao-plugin-control
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
   celery-worker:
     environment:
       <<: *strip-plugin-deployer-token
+    volumes:
+      - plugin_control_state:/var/lib/yoao-plugin-control
 
   celery-worker-maintenance:
     environment:
       <<: *strip-plugin-deployer-token
+    volumes:
+      - plugin_control_state:/var/lib/yoao-plugin-control
 
   celery-worker-gpu:
     environment:
       <<: *strip-plugin-deployer-token
+    volumes:
+      - plugin_control_state:/var/lib/yoao-plugin-control
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
   celery-worker-cpu:
     environment:
       <<: *strip-plugin-deployer-token
+    volumes:
+      - plugin_control_state:/var/lib/yoao-plugin-control
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -71,6 +82,11 @@ services:
   celery-beat:
     environment:
       <<: *strip-plugin-deployer-token
+    volumes:
+      - plugin_control_state:/var/lib/yoao-plugin-control
+
+volumes:
+  plugin_control_state:
 
 networks:
   yoao-plugins:

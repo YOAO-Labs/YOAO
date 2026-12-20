@@ -3,9 +3,13 @@ import { apiClient } from "./client";
 export type InferenceDataChannelState =
   | "colocated"
   | "bidirectional"
+  | "channel_authorized"
+  | "channel_connecting"
   | "channel_ready"
   | "channel_connected"
   | "channel_disconnected"
+  | "channel_expired"
+  | "channel_revoked"
   | "return_unreachable";
 
 export type InferenceInputTransportMode =

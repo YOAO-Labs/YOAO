@@ -1785,7 +1785,7 @@ class Supervisor:
             )
 
     def _trial_heartbeat_loop(self, journal, state_box: dict[str, Any]):
-        sent_logs = 0
+        sent_logs = int(state_box.get("acked_log_seq", 0))
         last_success = time.monotonic()
         with httpx.Client(
             base_url=self.client.base_url,
@@ -1796,12 +1796,13 @@ class Supervisor:
             while not self.heartbeat_done.is_set():
                 try:
                     all_logs = list(state_box.get("logs", ()))
-                    batch = all_logs[sent_logs : sent_logs + 50]
+                    batch = all_logs[sent_logs : sent_logs + 100]
                     response = transport.post(
                         self.trial_endpoint(journal, "heartbeat"),
                         json={
                             **self.trial_fence(journal),
                             "phase": state_box.get("phase", "preparing"),
+                            "log_start_seq": sent_logs,
                             "logs": batch,
                         },
                     )
@@ -1814,13 +1815,65 @@ class Supervisor:
                     if payload.get("stop"):
                         self.stop_reason = payload.get("reason") or "cancel_requested"
                         self.stop_training.set()
-                    sent_logs += len(batch)
+                    raw_acked = payload.get("acked_log_seq")
+                    if isinstance(raw_acked, int) and raw_acked >= sent_logs:
+                        sent_logs = raw_acked
+                    else:
+                        sent_logs += len(batch)
+                    state_box["acked_log_seq"] = sent_logs
                     last_success = time.monotonic()
                 except Exception:
                     if time.monotonic() - last_success > 30:
                         self.stop_reason = "heartbeat_unavailable"
                         self.stop_training.set()
                 self.heartbeat_done.wait(2.0)
+
+    def _flush_trial_logs_chunked(
+        self,
+        journal: dict[str, Any],
+        state_box: dict[str, Any],
+        *,
+        max_batch: int = 500,
+    ) -> tuple[int, list[str]]:
+        """Flush all unacked trial logs in <=max_batch chunks via heartbeat so finish never exceeds 500 lines or duplicates acked logs."""
+        all_logs = list(state_box.get("logs", ()))
+        acked = max(
+            int(state_box.get("acked_log_seq", 0)),
+            int(journal.get("trial_acked_log_seq", 0)),
+        )
+        while len(all_logs) - acked > max_batch and not self.shutdown.is_set():
+            chunk = all_logs[acked : acked + max_batch]
+            try:
+                resp = self.api(
+                    self.trial_endpoint(journal, "heartbeat"),
+                    {
+                        **self.trial_fence(journal),
+                        "phase": state_box.get("phase", "finishing"),
+                        "log_start_seq": acked,
+                        "logs": chunk,
+                    },
+                )
+            except RetiredAttempt:
+                break
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if 400 <= status < 500 and status not in {408, 425, 429}:
+                    raise
+                self.shutdown.wait(2)
+                continue
+            except Exception:
+                self.shutdown.wait(2)
+                continue
+            raw_acked = resp.get("acked_log_seq") if isinstance(resp, dict) else None
+            if isinstance(raw_acked, int) and raw_acked > acked:
+                acked = raw_acked
+            else:
+                acked += len(chunk)
+            state_box["acked_log_seq"] = acked
+            journal["trial_acked_log_seq"] = acked
+            self.save(journal)
+        tail = all_logs[acked : acked + max_batch]
+        return acked, tail
 
     def _run_local_oneshot_checked(
         self,
@@ -1903,7 +1956,11 @@ class Supervisor:
         self.stop_training.clear()
         self.stop_reason = None
         self.heartbeat_done.clear()
-        state_box: dict[str, Any] = {"phase": "preparing", "logs": []}
+        state_box: dict[str, Any] = {
+            "phase": "preparing",
+            "logs": [],
+            "acked_log_seq": int(journal.get("trial_acked_log_seq", 0)),
+        }
 
         def _append_log(msg: str) -> None:
             cleaned = redact_text(msg, secrets)[:1000]
@@ -1934,34 +1991,38 @@ class Supervisor:
                     raise LeaseRetainedError(
                         "Previous trial process group is still alive; retaining lease"
                     )
-            while not self.shutdown.is_set():
-                try:
-                    self.api(
-                        self.trial_endpoint(journal, "recover"),
-                        {
-                            **self.trial_fence(journal),
-                            "new_boot_id": self.boot,
-                            "exclusive_resource_lock": True,
-                            "process_exited": True,
-                        },
-                    )
-                    shutil.rmtree(directory, ignore_errors=True)
-                    self.journal_path.unlink(missing_ok=True)
-                    return
-                except RetiredAttempt:
-                    shutil.rmtree(directory, ignore_errors=True)
-                    self.journal_path.unlink(missing_ok=True)
-                    return
-                except Exception:
-                    self.shutdown.wait(5)
-            return
+            if "trial_finish_body" not in journal:
+                while not self.shutdown.is_set():
+                    try:
+                        self.api(
+                            self.trial_endpoint(journal, "recover"),
+                            {
+                                **self.trial_fence(journal),
+                                "new_boot_id": self.boot,
+                                "exclusive_resource_lock": True,
+                                "process_exited": True,
+                            },
+                        )
+                        shutil.rmtree(directory, ignore_errors=True)
+                        self.journal_path.unlink(missing_ok=True)
+                        return
+                    except RetiredAttempt:
+                        shutil.rmtree(directory, ignore_errors=True)
+                        self.journal_path.unlink(missing_ok=True)
+                        return
+                    except Exception:
+                        self.shutdown.wait(5)
+                return
 
-        self.heartbeat_thread = threading.Thread(
-            target=self._trial_heartbeat_loop,
-            args=(journal, state_box),
-            daemon=True,
-        )
-        self.heartbeat_thread.start()
+        if "trial_finish_body" not in journal:
+            self.heartbeat_thread = threading.Thread(
+                target=self._trial_heartbeat_loop,
+                args=(journal, state_box),
+                daemon=True,
+            )
+            self.heartbeat_thread.start()
+        else:
+            self.heartbeat_thread = None
 
         input_dir = directory / "input"
         output_dir = directory / "output"
@@ -2480,6 +2541,17 @@ class Supervisor:
                 finally:
                     set_tree_readonly(input_dir, readonly=False)
 
+                self.heartbeat_done.set()
+                if self.heartbeat_thread is not None:
+                    self.heartbeat_thread.join(timeout=10)
+                    self.heartbeat_thread = None
+
+                tail_start_seq, tail_logs = self._flush_trial_logs_chunked(
+                    journal, state_box, max_batch=500
+                )
+                finish_payload["log_start_seq"] = tail_start_seq
+                finish_payload["logs"] = tail_logs
+                journal["trial_acked_log_seq"] = tail_start_seq
                 journal["trial_finish_body"] = finish_payload
                 journal["stage"] = "Finishing"
                 self.save(journal)
@@ -2499,16 +2571,19 @@ class Supervisor:
                     finished = True
                     break
                 except httpx.HTTPStatusError as exc:
-                    if (
-                        400 <= exc.response.status_code < 500
-                        and exc.response.status_code
-                        not in {
-                            408,
-                            425,
-                            429,
-                        }
-                    ):
-                        finished = True
+                    status = exc.response.status_code
+                    if 400 <= status < 500 and status not in {408, 425, 429}:
+                        journal["stage"] = "PublicationBlocked"
+                        journal["publication_blocked"] = True
+                        journal["trial_finish_blocked"] = True
+                        journal["blocked_status_code"] = status
+                        self.save(journal)
+                        print(
+                            f"Trial finish rejected (HTTP {status}); retaining journal and slot for operator inspection.",
+                            flush=True,
+                        )
+                        self.shutdown.set()
+                        finished = False
                         break
                     self.shutdown.wait(3)
                 except Exception:

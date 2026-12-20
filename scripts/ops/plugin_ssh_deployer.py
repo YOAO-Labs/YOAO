@@ -9,7 +9,7 @@ import hashlib
 import io
 import ipaddress
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import socket
@@ -941,6 +941,9 @@ def _build_remote_container_env(
     manifest: Any | None,
     image_hosts: Sequence[str],
     has_auth_token: bool,
+    image_ref: str | None = None,
+    image_id: str | None = None,
+    qualification_sha256: str | None = None,
 ) -> dict[str, str]:
     data_target = "/var/lib/yoao-plugin"
     threads = str(max(1, int(cpus)))
@@ -952,6 +955,10 @@ def _build_remote_container_env(
         "MKL_NUM_THREADS": threads,
         "OPENBLAS_NUM_THREADS": threads,
     }
+    if image_ref:
+        env["YOAO_PLUGIN_OCI_ARTIFACT"] = image_ref
+    if image_id:
+        env["YOAO_PLUGIN_IMAGE_ID"] = image_id
     if has_auth_token:
         env["YOAO_PLUGIN_AUTH_TOKEN_FILE"] = f"{data_target}/token"
         env["YOAO_PLUGIN_TOKEN_FILE"] = f"{data_target}/token"
@@ -965,6 +972,11 @@ def _build_remote_container_env(
             env["YOAO_PLUGIN_GPU_RESOURCE_ID"] = gpu_resource_id
         if has_gpu_keyring:
             env["YOAO_PLUGIN_GPU_KEYRING_FILE"] = f"{data_target}/gpu-keyring.json"
+        if qualification_sha256:
+            env["YOAO_PLUGIN_QUALIFICATION_FILE"] = (
+                "/var/lib/yoao-plugin-qualification/report.json"
+            )
+            env["YOAO_PLUGIN_QUALIFICATION_SHA256"] = qualification_sha256
     else:
         env["NVIDIA_VISIBLE_DEVICES"] = "void"
         env["CUDA_VISIBLE_DEVICES"] = ""
@@ -993,6 +1005,282 @@ def _build_remote_container_env(
     return env
 
 
+def run_remote_qualification(
+    client: paramiko.SSHClient,
+    *,
+    installation_id: str,
+    registry_id: str,
+    image_ref: str,
+    image_target: str | None = None,
+    image_id: str,
+    qualification_command: Sequence[str],
+    gpu_uuid: str,
+    gpu_resource_id: str,
+    manifest: Any,
+    cpus: float = 2.0,
+    memory_mb: int | None = None,
+) -> dict[str, Any]:
+    """Run isolated remote GPU lifecycle qualification per the existing YOAO protocol."""
+    import secrets as _secrets
+    from yoao_lifecycle_contract import validate_managed_lifecycle_evidence
+
+    def _canonical_bytes(payload: Mapping[str, Any]) -> bytes:
+        return json.dumps(
+            dict(payload),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("utf-8")
+
+    if not _SAFE_ID_RE.fullmatch(installation_id):
+        raise SshDeployError("无效的安装标识")
+    if not _PINNED_IMAGE_RE.fullmatch(image_ref.strip()):
+        raise SshDeployError(
+            f"远端资格测试必须使用锁定 @sha256 的镜像引用：{image_ref!r}"
+        )
+    if not _IMAGE_ID_RE.fullmatch(image_id.strip()):
+        raise SshDeployError(f"远端资格测试缺少合法镜像 ID：{image_id!r}")
+    if not _GPU_UUID_RE.fullmatch(gpu_uuid.strip()):
+        raise SshDeployError(f"远端资格测试缺少合法物理 GPU UUID：{gpu_uuid!r}")
+    if not gpu_resource_id or not gpu_resource_id.strip():
+        raise SshDeployError("远端资格测试缺少预留 GPU 资源标识 gpu_resource_id")
+    cmd_parts = [
+        str(part) for part in qualification_command if isinstance(part, str) and part
+    ]
+    if not cmd_parts:
+        raise SshDeployError(
+            "远端 CUDA 镜像未声明 io.yoao.plugin.qualification-command，禁止跳过资格测试或降级为 CPU"
+        )
+
+    state_rel = f"$HOME/.local/state/yoao-remote-plugins/{installation_id}"
+    rc, dir_out, err = _exec_fixed(
+        client,
+        f"mkdir -p -m 0700 {state_rel}/data && realpath {state_rel}",
+        timeout=15,
+    )
+    if rc != 0 or not dir_out.strip():
+        raise SshDeployError(f"创建远端资格测试状态目录失败：{err.strip() or rc}")
+    abs_state_dir = dir_out.strip().splitlines()[-1].strip()
+    abs_data_dir = f"{abs_state_dir}/data"
+    work_dir = f"{abs_state_dir}/.qualify-{_secrets.token_hex(6)}"
+    output_dir = f"{work_dir}/output"
+    context_file = f"{work_dir}/context.json"
+    env_file = f"{work_dir}/qualify.env"
+    report_file = f"{output_dir}/report.json"
+
+    mk_rc, _, mk_err = _exec_fixed(
+        client,
+        f"mkdir -p -m 0700 {shlex.quote(output_dir)} && chmod 0700 {shlex.quote(work_dir)}",
+        timeout=15,
+    )
+    if mk_rc != 0:
+        raise SshDeployError(f"创建远端资格测试临时目录失败：{mk_err.strip() or mk_rc}")
+
+    pools_raw = getattr(manifest, "pools", None) or {}
+    pools_payload = {
+        name: (
+            pool.model_dump(mode="json") if hasattr(pool, "model_dump") else dict(pool)
+        )
+        for name, pool in pools_raw.items()
+    }
+    plugin_id = str(getattr(manifest, "plugin_id", ""))
+    plugin_version = str(getattr(manifest, "version", ""))
+    asset_sha = str(getattr(manifest, "asset_manifest_sha256", "") or "")
+    data_target = "/var/lib/yoao-plugin"
+    ctx_target = "/var/lib/yoao-qualification/context.json"
+    out_dir_target = "/var/lib/yoao-qualification/output"
+    out_file_target = f"{out_dir_target}/report.json"
+
+    context_payload = {
+        "schema_version": 1,
+        "plugin_id": plugin_id,
+        "plugin_version": plugin_version,
+        "artifact": image_ref.strip(),
+        "image_id": image_id.strip(),
+        "registry_id": str(registry_id),
+        "gpu_resource_id": gpu_resource_id.strip(),
+        "physical_gpu_uuid": gpu_uuid.strip(),
+        "logical_device": "cuda:0",
+        "asset_manifest_sha256": asset_sha,
+        "pools": pools_payload,
+        "data_dir": data_target,
+        "output_file": out_file_target,
+        "fixture_file": None,
+        "model_approval_ref": None,
+        "fixture_approval_ref": None,
+    }
+    env_map = {
+        "YOAO_PLUGIN_ID": plugin_id,
+        "YOAO_PLUGIN_VERSION": plugin_version,
+        "YOAO_PLUGIN_OCI_ARTIFACT": image_ref.strip(),
+        "YOAO_PLUGIN_IMAGE_ID": image_id.strip(),
+        "YOAO_PLUGIN_REGISTRY_ID": str(registry_id),
+        "YOAO_PLUGIN_GPU_RESOURCE_ID": gpu_resource_id.strip(),
+        "YOAO_PLUGIN_GPU_UUID": gpu_uuid.strip(),
+        "YOAO_PLUGIN_DEVICE": "cuda:0",
+        "YOAO_PLUGIN_ASSET_MANIFEST_SHA256": asset_sha,
+        "YOAO_PLUGIN_POOLS_JSON": json.dumps(
+            pools_payload, sort_keys=True, separators=(",", ":")
+        ),
+        "YOAO_PLUGIN_DATA_DIR": data_target,
+        "YOAO_QUALIFICATION_CONTEXT_FILE": ctx_target,
+        "YOAO_QUALIFICATION_OUTPUT_FILE": out_file_target,
+        "VALIDATION_IMAGE_ID": image_id.strip(),
+        "VALIDATION_GPU_UUID": gpu_uuid.strip(),
+    }
+    if any(
+        not isinstance(val, str) or any(ch in val for ch in "\n\r\x00")
+        for val in env_map.values()
+    ):
+        raise SshDeployError("远端资格测试环境变量包含非法控制字符")
+
+    try:
+        _write_remote_private_file(
+            client,
+            context_file,
+            json.dumps(context_payload, sort_keys=True, separators=(",", ":")).encode(
+                "utf-8"
+            ),
+            mode=0o600,
+        )
+        _write_remote_private_file(
+            client,
+            env_file,
+            "".join(f"{k}={v}\n" for k, v in sorted(env_map.items())).encode("utf-8"),
+            mode=0o600,
+        )
+
+        id_rc, id_out, _ = _exec_fixed(client, "id -u && id -g", timeout=10)
+        remote_user_spec: str | None = None
+        if id_rc == 0:
+            id_lines = [line.strip() for line in id_out.splitlines() if line.strip()]
+            if len(id_lines) >= 2 and id_lines[0].isdigit() and id_lines[1].isdigit():
+                remote_user_spec = f"{id_lines[0]}:{id_lines[1]}"
+
+        run_args = [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--gpus",
+            f"device={gpu_uuid.strip()}",
+            "--cpus",
+            str(float(cpus)),
+        ]
+        if remote_user_spec:
+            run_args.extend(["--user", remote_user_spec])
+        if memory_mb is not None and int(memory_mb) > 0:
+            run_args.extend(["--memory", f"{int(memory_mb)}m"])
+        run_args.extend(
+            [
+                "--env-file",
+                env_file,
+                "-v",
+                f"{context_file}:{ctx_target}:ro",
+                "-v",
+                f"{output_dir}:{out_dir_target}:rw",
+                "-v",
+                f"{abs_data_dir}:{data_target}:ro",
+                "--entrypoint",
+                cmd_parts[0],
+                (image_target or image_ref).strip(),
+                *cmd_parts[1:],
+            ]
+        )
+        q_rc, q_out, q_err = _exec_fixed(
+            client,
+            " ".join(shlex.quote(arg) for arg in run_args),
+            timeout=600,
+        )
+        if q_rc != 0:
+            raise SshDeployError(
+                f"远端隔离 GPU 生命周期资格测试失败（exit={q_rc}）：{(q_err or q_out).strip()[:400]}"
+            )
+
+        read_rc, read_out, read_err = _exec_fixed(
+            client,
+            f"test -f {shlex.quote(report_file)} && test ! -L {shlex.quote(report_file)} && cat {shlex.quote(report_file)}",
+            timeout=20,
+        )
+        if read_rc != 0 or not read_out.strip():
+            raise SshDeployError(
+                f"远端资格测试未输出合法报告 output/report.json：{read_err.strip() or read_rc}"
+            )
+        try:
+            report = json.loads(read_out)
+        except ValueError as exc:
+            raise SshDeployError(f"远端资格测试报告不是合法 JSON：{exc}") from None
+        if not isinstance(report, dict):
+            raise SshDeployError("远端资格测试报告必须为 JSON 对象")
+
+        try:
+            validated_report = validate_managed_lifecycle_evidence(report)
+        except (TypeError, ValueError) as exc:
+            raise SshDeployError(
+                f"远端 GPU 生命周期资格报告未通过协议校验：{exc}"
+            ) from None
+        if not validated_report.get("passed"):
+            raise SshDeployError("远端 GPU 生命周期资格测试报告 passed != true")
+
+        dep_obj = validated_report.get("deployment")
+        gpu_obj = validated_report.get("gpu")
+        rt_obj = (
+            dep_obj.get("runtime_versions") if isinstance(dep_obj, Mapping) else None
+        )
+        topo_obj = (
+            dep_obj.get("pool_topology") if isinstance(dep_obj, Mapping) else None
+        )
+        if (
+            not isinstance(dep_obj, Mapping)
+            or str(dep_obj.get("image_id") or "") != image_id.strip()
+        ):
+            raise SshDeployError(
+                f"远端资格报告 image_id（{dep_obj.get('image_id') if isinstance(dep_obj, Mapping) else None}）与实际镜像（{image_id}）不匹配"
+            )
+        if (
+            not isinstance(gpu_obj, Mapping)
+            or str(gpu_obj.get("uuid") or "") != gpu_uuid.strip()
+        ):
+            raise SshDeployError("远端资格报告 GPU UUID 与预留物理卡不匹配")
+        if not isinstance(rt_obj, Mapping) or not isinstance(topo_obj, Mapping):
+            raise SshDeployError(
+                "远端资格报告缺少 deployment.runtime_versions 或 pool_topology 身份绑定"
+            )
+        if (
+            str(validated_report.get("backend_name") or "") != plugin_id
+            or str(rt_obj.get("plugin_id") or "") != plugin_id
+            or str(rt_obj.get("plugin_version") or "") != plugin_version
+            or str(rt_obj.get("artifact") or "") != image_ref.strip()
+            or str(rt_obj.get("registry_id") or "") != str(registry_id)
+            or str(rt_obj.get("gpu_resource_id") or "") != gpu_resource_id.strip()
+            or str(topo_obj.get("registry_id") or "") != str(registry_id)
+            or str(topo_obj.get("gpu_resource_id") or "") != gpu_resource_id.strip()
+        ):
+            raise SshDeployError("远端资格报告与插件、镜像或预留登记身份不匹配")
+
+        canonical_raw = _canonical_bytes(validated_report)
+        digest = hashlib.sha256(canonical_raw).hexdigest()
+        persisted_path = f"{abs_state_dir}/qualification.json"
+        _write_remote_private_file(client, persisted_path, canonical_raw, mode=0o600)
+        return {
+            "report": validated_report,
+            "sha256": digest,
+            "image_id": image_id.strip(),
+            "gpu_uuid": gpu_uuid.strip(),
+            "registry_id": str(registry_id),
+            "artifact": image_ref.strip(),
+            "remote_qualification_path": persisted_path,
+        }
+    finally:
+        _exec_fixed(client, f"rm -rf {shlex.quote(work_dir)}", timeout=20)
+
+
 def deploy_remote_container(
     client: paramiko.SSHClient,
     *,
@@ -1012,6 +1300,8 @@ def deploy_remote_container(
     cpus: float = 2.0,
     memory_mb: int | None = None,
     image_hosts: Sequence[str] = (),
+    qualification_sha256: str | None = None,
+    qualification_report: Mapping[str, Any] | None = None,
     facts: RemoteHostFacts,
 ) -> dict[str, Any]:
     if not _SAFE_ID_RE.fullmatch(installation_id):
@@ -1059,6 +1349,29 @@ def deploy_remote_container(
             mode=0o600,
         )
 
+    abs_qual_path: str | None = None
+    if gpu_uuid:
+        if not qualification_sha256 or not isinstance(qualification_report, Mapping):
+            raise SshDeployError(
+                "远端 CUDA 容器缺少已校验的 GPU 生命周期资格报告，禁止跳过验证或降级为 CPU"
+            )
+        canonical_q = json.dumps(
+            dict(qualification_report),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("utf-8")
+        if hashlib.sha256(canonical_q).hexdigest() != qualification_sha256:
+            raise SshDeployError("远端 CUDA 容器资格报告摘要校验不匹配")
+        abs_qual_path = f"{abs_state_dir}/qualification.json"
+        _write_remote_private_file(
+            client,
+            abs_qual_path,
+            canonical_q,
+            mode=0o600,
+        )
+
     logical_device = "cuda:0" if gpu_uuid else "cpu"
     env_map = _build_remote_container_env(
         registry_id=registry_id,
@@ -1071,6 +1384,9 @@ def deploy_remote_container(
         manifest=manifest,
         image_hosts=image_hosts,
         has_auth_token=bool(auth_token),
+        image_ref=image_ref.strip(),
+        image_id=expected_image_id,
+        qualification_sha256=qualification_sha256 if gpu_uuid else None,
     )
     env_content = "".join(f"{k}={v}\n" for k, v in sorted(env_map.items()))
     env_file_path = f"{abs_state_dir}/container.env"
@@ -1124,6 +1440,13 @@ def deploy_remote_container(
         if not _GPU_UUID_RE.fullmatch(gpu_uuid):
             raise SshDeployError("无效的远端 GPU UUID")
         run_args.extend(["--gpus", f"device={gpu_uuid}"])
+        if abs_qual_path:
+            run_args.extend(
+                [
+                    "-v",
+                    f"{abs_qual_path}:/var/lib/yoao-plugin-qualification/report.json:ro",
+                ]
+            )
     chosen_image = (image_target or image_ref).strip()
     run_args.append(chosen_image)
     entrypoint = getattr(manifest, "entrypoint", None) if manifest is not None else None
@@ -1181,6 +1504,7 @@ def deploy_remote_container(
         "container_port": int(container_port),
         "gpu_uuid": gpu_uuid,
         "gpu_resource_id": gpu_resource_id,
+        "qualification_sha256": qualification_sha256 if gpu_uuid else None,
         "started_at": started_at,
         "host_boot_id": facts.host_boot_id,
     }
@@ -1234,6 +1558,105 @@ def _validate_remote_uv_entrypoint(
         if token.startswith("/") and not token.startswith(pkg_prefix):
             raise SshDeployError("远端 uv_venv 启动入口路径禁止指向包目录之外")
     return [str(arg) for arg in entrypoint]
+
+
+def stage_remote_uv_package_archive(
+    client: paramiko.SSHClient,
+    *,
+    archive_path: Path,
+    package_sha256: str,
+) -> str:
+    """Upload a verified official uv package archive via SFTP, verify remote sha256, safely extract, and return remote package dir."""
+    norm_sha = package_sha256.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", norm_sha):
+        raise SshDeployError("官方 uv 插件包 package_sha256 必须为 64 位小写十六进制")
+    if not archive_path.is_file():
+        raise SshDeployError(f"待上传的官方 uv 插件包归档不存在：{archive_path}")
+
+    rc_root, out_root, err_root = _exec_fixed(
+        client,
+        'mkdir -p -m 0700 "$HOME/.local/state/yoao-remote-plugins/packages" && '
+        'realpath "$HOME/.local/state/yoao-remote-plugins/packages"',
+        timeout=15,
+    )
+    if rc_root != 0 or not out_root.strip():
+        raise SshDeployError(f"创建远端 uv 插件包缓存目录失败：{err_root.strip()}")
+    remote_pkg_root = out_root.strip().splitlines()[-1].strip()
+    remote_archive = f"{remote_pkg_root}/{norm_sha}.archive"
+    remote_extract_dir = f"{remote_pkg_root}/{norm_sha}"
+
+    rc_hit, out_hit, _ = _exec_fixed(
+        client,
+        f"test -f {shlex.quote(remote_extract_dir + '/.verified_sha256')} && "
+        f"cat {shlex.quote(remote_extract_dir + '/.verified_sha256')}",
+        timeout=10,
+    )
+    if rc_hit == 0 and out_hit.strip().lower() == norm_sha:
+        rc_dir, out_dir, _ = _exec_fixed(
+            client,
+            f"cat {shlex.quote(remote_extract_dir + '/.package_dir')} 2>/dev/null || true",
+            timeout=10,
+        )
+        if rc_dir == 0 and out_dir.strip():
+            return out_dir.strip().splitlines()[-1].strip()
+
+    sftp = client.open_sftp()
+    try:
+        sftp.put(str(archive_path), f"{remote_archive}.part")
+    finally:
+        sftp.close()
+
+    py_extract = (
+        "import hashlib, os, pathlib, shutil, stat, sys, tarfile, zipfile\n"
+        f"part = pathlib.Path({remote_archive + '.part'!r})\n"
+        f"dest_arc = pathlib.Path({remote_archive!r})\n"
+        f"out_dir = pathlib.Path({remote_extract_dir!r})\n"
+        f"expected = {norm_sha!r}\n"
+        "h = hashlib.sha256()\n"
+        "with part.open('rb') as f:\n"
+        "    for chunk in iter(lambda: f.read(1024*1024), b''):\n"
+        "        h.update(chunk)\n"
+        "actual = h.hexdigest().lower()\n"
+        "if actual != expected:\n"
+        "    part.unlink(missing_ok=True)\n"
+        "    raise SystemExit(f'sha256 mismatch: {actual} != {expected}')\n"
+        "os.replace(part, dest_arc)\n"
+        "staging = out_dir.parent / (out_dir.name + '.staging')\n"
+        "if staging.exists(): shutil.rmtree(staging)\n"
+        "staging.mkdir(mode=0o700, parents=True)\n"
+        "if zipfile.is_zipfile(dest_arc):\n"
+        "    with zipfile.ZipFile(dest_arc, 'r') as zf:\n"
+        "        for info in zf.infolist():\n"
+        "            p = pathlib.PurePosixPath(info.filename)\n"
+        "            if p.is_absolute() or '..' in p.parts: raise SystemExit('unsafe zip member')\n"
+        "            if stat.S_ISLNK(info.external_attr >> 16): raise SystemExit('symlink forbidden')\n"
+        "            zf.extract(info, staging)\n"
+        "else:\n"
+        "    with tarfile.open(dest_arc, 'r:*') as tf:\n"
+        "        for m in tf.getmembers():\n"
+        "            p = pathlib.PurePosixPath(m.name)\n"
+        "            if p.is_absolute() or '..' in p.parts: raise SystemExit('unsafe tar member')\n"
+        "            if m.issym() or m.islnk() or m.isdev() or m.isfifo(): raise SystemExit('unsafe tar entry')\n"
+        "        tf.extractall(staging)\n"
+        "entries = [e for e in staging.iterdir() if not e.name.startswith('.')]\n"
+        "pkg_root = entries[0] if (len(entries) == 1 and entries[0].is_dir() and not (staging / 'yoao-plugin.json').exists()) else staging\n"
+        "if out_dir.exists(): shutil.rmtree(out_dir)\n"
+        "os.replace(staging, out_dir)\n"
+        "final_pkg = out_dir / pkg_root.name if pkg_root != staging else out_dir\n"
+        "(out_dir / '.package_dir').write_text(str(final_pkg), encoding='utf-8')\n"
+        "(out_dir / '.verified_sha256').write_text(expected, encoding='utf-8')\n"
+        "print(str(final_pkg))\n"
+    )
+    rc_ex, out_ex, err_ex = _exec_fixed(
+        client,
+        f"python3 -c {shlex.quote(py_extract)}",
+        timeout=120,
+    )
+    if rc_ex != 0 or not out_ex.strip():
+        raise SshDeployError(
+            f"远端校验并解压官方 uv 插件包失败：{err_ex.strip() or out_ex.strip()}"
+        )
+    return out_ex.strip().splitlines()[-1].strip()
 
 
 def inspect_remote_uv_package(
@@ -2007,6 +2430,29 @@ def reconcile_remote_launch(
             )
         if not running:
             raise SshDeployError("远端对账容器当前未处于运行态，请核查日志后再处理")
+        qual_sha = meta.get("qualification_sha256")
+        qual_report: dict[str, Any] | None = None
+        if isinstance(qual_sha, str) and qual_sha.strip():
+            q_rc, q_out, _ = _exec_fixed(
+                client,
+                f"test -f {state_rel}/qualification.json && test ! -L {state_rel}/qualification.json && cat {state_rel}/qualification.json",
+                timeout=15,
+            )
+            if q_rc == 0 and q_out.strip():
+                try:
+                    loaded_q = json.loads(q_out)
+                    if isinstance(loaded_q, dict):
+                        canon = json.dumps(
+                            loaded_q,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                            ensure_ascii=True,
+                            allow_nan=False,
+                        ).encode("utf-8")
+                        if hashlib.sha256(canon).hexdigest() == qual_sha.strip():
+                            qual_report = loaded_q
+                except ValueError:
+                    qual_report = None
         return {
             "verified": True,
             "runtime_mode": "container",
@@ -2016,6 +2462,8 @@ def reconcile_remote_launch(
             "container_id": cid,
             "image_id": img_id,
             "artifact": expected_artifact or meta.get("artifact"),
+            "qualification_sha256": qual_sha if isinstance(qual_sha, str) else None,
+            "qualification_report": qual_report,
         }
 
     if (
@@ -2374,6 +2822,8 @@ def manage_remote_instance(
             cpus=float(restart_spec.get("cpus") or 2.0),
             memory_mb=restart_spec.get("memory_mb"),
             image_hosts=list(restart_spec.get("image_hosts") or ()),
+            qualification_sha256=restart_spec.get("qualification_sha256"),
+            qualification_report=restart_spec.get("qualification_report"),
             facts=facts,
         )
         return {"operation": "restart", "ok": True, **launched}

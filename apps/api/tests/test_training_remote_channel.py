@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import http.server
 import io
+import os
 from pathlib import Path
 import socket
 import sys
@@ -673,6 +674,18 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
             json={"remote_bind_port": 19444, "ttl_seconds": 1800},
         )
         assert auth_ch.status_code == 200, auth_ch.text
+        res_before_connect = remote_channel.resolve_resource_transport(
+            remote_resource_id, store=channel_store
+        )
+        assert res_before_connect.mode == "blocked"
+        channel_store.update_forwarder_state(
+            "remote-ssh-1",
+            channel_epoch=int(auth_ch.json().get("channel_epoch") or 1),
+            state="connected",
+            forwarder_pid=os.getpid(),
+            consumer_probe_ok=True,
+            control_path_verified=True,
+        )
 
         run_ssh = await _enqueue_run("OutboundSshRemoteRun")
         ssh_claim = plugin_executor_claim(
@@ -949,3 +962,89 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
         assert expected_member_bytes not in after_disc.content
     finally:
         remote_channel.set_training_channel_store_override(None)
+
+
+def test_h3_control_channel_api_url_ttl_caps_and_data_only_rejection(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, "ml_backend_storage_host", "")
+    env_lines = node_registry_mod.build_slot_supervisor_env_lines(
+        node_id="remote-h3-node",
+        api_base_url="http://192.168.1.10:8000",
+        slot={
+            "slot_id": "gpu-0",
+            "purpose": "training",
+            "device_kind": "gpu",
+            "physical_gpu_uuid": REMOTE_GPU,
+            "state_dir": "/var/lib/yoao-training-executor/gpu-0",
+        },
+        token_file_path="/etc/yoao/training-slots/gpu-0.token",
+        control_channel_port=19444,
+    )
+    assert (
+        "TRAINING_API_URL=http://127.0.0.1:19444/api/v1/internal/training" in env_lines
+    )
+
+    store = remote_channel.TrainingRemoteChannelStore(tmp_path / "train-ch")
+    auth = store.authorize_channel(
+        "remote-h3-node", remote_bind_port=19444, ttl_seconds=900
+    )
+    assert auth["state"] == "authorized"
+    store.update_forwarder_state(
+        "remote-h3-node",
+        channel_epoch=auth["channel_epoch"],
+        state="connected",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+        control_path_verified=False,
+    )
+    res_data_only = remote_channel.resolve_resource_transport(
+        f"remote-h3-node/gpu:{REMOTE_GPU}", store=store
+    )
+    assert res_data_only.mode == "blocked"
+
+    store.update_forwarder_state(
+        "remote-h3-node",
+        channel_epoch=auth["channel_epoch"],
+        state="connected",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+        control_path_verified=True,
+    )
+    _tok_r, grant_r, _port = store.issue_grant(
+        direction="read",
+        purpose="training",
+        node_id="remote-h3-node",
+        resource_id=f"remote-h3-node/gpu:{REMOTE_GPU}",
+        project_id=uuid.uuid4(),
+        subject_id=uuid.uuid4(),
+        lease_fence_epoch=1,
+        owner_purpose="training-dataset",
+        owner_id=uuid.uuid4(),
+        artifact_name="dataset.zip",
+        bucket="training-bucket",
+        object_key="k/dataset.zip",
+        content_sha256="a" * 64,
+        size_bytes=128,
+        ttl_seconds=3600,
+    )
+    assert (grant_r.expires_at - grant_r.created_at).total_seconds() <= 600.5
+
+    _tok_p, grant_p, _port = store.issue_grant(
+        direction="write",
+        purpose="preview",
+        node_id="remote-h3-node",
+        resource_id="remote-h3-node/preview:cpu",
+        project_id=uuid.uuid4(),
+        subject_id=uuid.uuid4(),
+        lease_fence_epoch=1,
+        owner_purpose="training-preview",
+        owner_id=uuid.uuid4(),
+        artifact_name="preview-0.png",
+        bucket="training-bucket",
+        object_key="k/preview-0.png",
+        content_sha256="b" * 64,
+        size_bytes=64,
+        ttl_seconds=600,
+    )
+    assert (grant_p.expires_at - grant_p.created_at).total_seconds() <= 60.5

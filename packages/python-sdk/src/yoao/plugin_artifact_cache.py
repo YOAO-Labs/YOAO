@@ -1323,6 +1323,79 @@ class PluginArtifactCache:
             )
         return results
 
+    def ingest_verified_local_file(
+        self,
+        spec: WeightArtifactSpec,
+        source_file: Path,
+        *,
+        owner_ref: str,
+        plugin_id: str = "container",
+        plugin_version: str = "0.0.0",
+        caller_auth_scopes: Sequence[str] = (),
+        accepted_licenses: Sequence[str] = (),
+        enforce_license_acceptance: bool = False,
+    ) -> CachedWeightResult:
+        """Verify and ingest an existing local weight file (e.g. from inst-*/data) into the shared ref-counted cache."""
+        self.verify_weight_access(
+            spec,
+            caller_auth_scopes=caller_auth_scopes,
+            accepted_licenses=accepted_licenses,
+            require_redistribution=False,
+            enforce_license_acceptance=enforce_license_acceptance,
+        )
+        src = Path(source_file)
+        if not src.exists() and not src.is_symlink():
+            raise ArtifactOfflineMissError(f"待入库权重文件不存在：{src}")
+        st = src.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            raise ArtifactIntegrityError(
+                f"权重源文件必须为普通文件且禁止符号链接：{src}"
+            )
+        digest = normalize_sha256(spec.sha256, label=f"权重 {spec.path} sha256")
+        actual_sha, actual_size = _hash_file_streaming(src, chunk_size=self._chunk_size)
+        if actual_sha != digest:
+            raise ArtifactIntegrityError(
+                f"本地权重 {spec.path} 摘要校验失败：期望 {digest}，实际 {actual_sha}"
+            )
+        if spec.size_bytes is not None and actual_size != spec.size_bytes:
+            raise ArtifactIntegrityError(
+                f"本地权重 {spec.path} 大小校验失败：期望 {spec.size_bytes}，实际 {actual_size}"
+            )
+
+        with self._lock_digest(digest):
+            existing_size = self._verify_blob_on_disk(digest, expected_size=actual_size)
+            cache_hit = existing_size is not None
+            blob_target = self.blob_path(digest)
+            if not cache_hit:
+                self.blobs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                tmp_target = self.blobs_dir / f".ingest-{digest}-{os.getpid()}.tmp"
+                try:
+                    shutil.copy2(src, tmp_target)
+                    os.chmod(tmp_target, 0o600)
+                    os.replace(tmp_target, blob_target)
+                finally:
+                    tmp_target.unlink(missing_ok=True)
+            self._register_owner_ref(
+                owner_ref=owner_ref,
+                plugin_id=plugin_id,
+                plugin_version=plugin_version,
+                spec=spec,
+                actual_size=actual_size,
+            )
+            return CachedWeightResult(
+                weight_id=spec.id,
+                path=spec.path,
+                sha256=digest,
+                size_bytes=actual_size,
+                blob_path=blob_target,
+                cache_hit=cache_hit,
+                downloaded=False,
+                resumed_from_bytes=0,
+                license=spec.license,
+                redistributable=spec.redistributable,
+                auth_scope=spec.auth_scope,
+            )
+
     def resolve_cached_weight_for_bundle(
         self,
         spec: WeightArtifactSpec,
@@ -1336,7 +1409,7 @@ class PluginArtifactCache:
             caller_auth_scopes=caller_auth_scopes,
             accepted_licenses=accepted_licenses,
             require_redistribution=True,
-            enforce_license_acceptance=bool(accepted_licenses),
+            enforce_license_acceptance=True,
         )
         digest = normalize_sha256(spec.sha256, label=f"权重 {spec.path} sha256")
         with self._lock_digest(digest):

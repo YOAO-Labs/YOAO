@@ -742,6 +742,9 @@ async def activate(
             raise _conflict() from None
         await _audit(db, admin, request, "launch_recorded", reserved)
         await db.commit()
+        lifecycle = (
+            await topology.get_plugin_installation_evidence(installation_id) or {}
+        )
         saga_ctx = {
             launch_ctx_key: launch_ctx_val,
             "base_revision": data.expected_revision,
@@ -874,6 +877,17 @@ async def activate(
             control = _gpu_control_request(
                 reserved, active_receipt, evidence, "activate"
             )
+            from app.config import GPUArbiterMode, settings
+
+            if (
+                settings.gpu_arbiter_desired_mode(control.resource_id)
+                is not GPUArbiterMode.ENFORCE
+            ):
+                try:
+                    await backend_control_service(db).check_health(reserved.registry_id)
+                except (BackendControlOperationError, BackendControlUnavailable):
+                    pass
+                await db.commit()
             try:
                 reply = await gpu_authority_client().activate_installation(control)
             except GPUArbiterDispatchError as error:

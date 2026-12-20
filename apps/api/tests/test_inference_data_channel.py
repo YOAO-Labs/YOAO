@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 from pathlib import Path
 import socket
 import sys
@@ -223,7 +224,27 @@ def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
     assert "versionId=ver-1" in urlsplit(direct_path).query
 
     store.configure_direct_storage_host(reg_id, target_storage_host=None)
-    store.authorize_channel(reg_id, remote_bind_port=18940, ttl_seconds=600)
+    auth_rec = store.authorize_channel(reg_id, remote_bind_port=18940, ttl_seconds=600)
+    assert auth_rec["state"] == "authorized"
+    with pytest.raises(ModelExecutionError) as no_fwd_exc:
+        rewrite_operation_inputs_for_target(
+            base_op,
+            registry_id=reg_id,
+            endpoint_url="http://10.20.30.40:8003",
+            extra_params=None,
+            has_ssh_target=True,
+            store=store,
+            s3_client=fake_s3,
+        )
+    assert no_fwd_exc.value.failure.code == "remote_input_return_path_unavailable"
+
+    store.update_forwarder_state(
+        reg_id,
+        channel_epoch=auth_rec["channel_epoch"],
+        state="connected",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+    )
     rewritten_chan = rewrite_operation_inputs_for_target(
         base_op,
         registry_id=reg_id,
@@ -258,7 +279,28 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
     payload = b"immutable-input-content-v1"
     digest = hashlib.sha256(payload).hexdigest()
 
-    store.authorize_channel(reg_a, remote_bind_port=18941, ttl_seconds=300)
+    auth_a = store.authorize_channel(reg_a, remote_bind_port=18941, ttl_seconds=300)
+    with pytest.raises(DataChannelAccessError) as err_no_fwd:
+        store.issue_grant(
+            registry_id=reg_a,
+            project_id=project_id,
+            job_id=job_id,
+            task_id="t-1",
+            bucket="accepted-inputs",
+            object_key="k.jpg",
+            object_version="v1",
+            content_sha256=digest,
+            byte_size=len(payload),
+            ttl_seconds=120,
+        )
+    assert err_no_fwd.value.code == "data_channel_not_connected"
+    store.update_forwarder_state(
+        reg_a,
+        channel_epoch=auth_a["channel_epoch"],
+        state="connected",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+    )
     token, grant, _port = store.issue_grant(
         registry_id=reg_a,
         project_id=project_id,
@@ -533,8 +575,15 @@ async def test_admin_inference_data_channels_router_lifecycle(
             json={"remote_bind_port": 18945, "ttl_seconds": 1800},
         )
         assert authed.status_code == 200, authed.text
-        assert authed.json()["connection_state"] == "channel_ready"
+        assert authed.json()["connection_state"] == "channel_authorized"
         assert authed.json()["grant_expires_at"] is not None
+        store.update_forwarder_state(
+            reg.id,
+            channel_epoch=int(authed.json()["channel_epoch"]),
+            state="connected",
+            forwarder_pid=os.getpid(),
+            consumer_probe_ok=True,
+        )
 
         token, _grant, _ = store.issue_grant(
             registry_id=reg.id,
@@ -582,7 +631,14 @@ async def test_admin_inference_data_channels_router_lifecycle(
 def test_fail_closed_when_s3_version_id_is_missing_or_etag_changes(tmp_path):
     store = InferenceDataChannelStore(tmp_path / "channels")
     reg_id = uuid.uuid4()
-    store.authorize_channel(reg_id, remote_bind_port=18940, ttl_seconds=300)
+    auth_v = store.authorize_channel(reg_id, remote_bind_port=18940, ttl_seconds=300)
+    store.update_forwarder_state(
+        reg_id,
+        channel_epoch=auth_v["channel_epoch"],
+        state="connected",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+    )
     payload = b"versioned-payload-bytes"
     digest = hashlib.sha256(payload).hexdigest()
 
@@ -710,7 +766,16 @@ async def test_single_image_interactive_predict_multi_member_pool_idempotency_an
     assert urlsplit(bidir_op.task_inputs[0]["file_path"]).netloc == "10.55.1.1:9000"
 
     store.configure_direct_storage_host(reg2.id, target_storage_host=None)
-    store.authorize_channel(reg2.id, remote_bind_port=18960, ttl_seconds=600)
+    auth_reg2 = store.authorize_channel(
+        reg2.id, remote_bind_port=18960, ttl_seconds=600
+    )
+    store.update_forwarder_state(
+        reg2.id,
+        channel_epoch=auth_reg2["channel_epoch"],
+        state="connected",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+    )
     chan_op_once = prepare_bound_operation_for_backend(
         single_op, backend=selected_facts, store=store, s3_client=fake_s3
     )
@@ -799,3 +864,112 @@ async def test_loopback_and_private_probes_and_grant_fetch_bypass_ambient_http_p
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_connected_ssh_channel_overrides_global_storage_host_and_rewrites_lan_s3_urls(
+    tmp_path: Path, monkeypatch
+):
+    """Regression for live H2 bugs:
+    1) Connected per-backend ssh_data_channel takes precedence over global ML_BACKEND_STORAGE_HOST.
+    2) A failed return-path probe persists fail-closed blocked mode.
+    3) rewrite_operation_inputs_for_target rewrites LAN S3 URLs into channel grants when ssh_data_channel is active.
+    """
+    monkeypatch.setattr(settings, "ml_backend_storage_host", "172.26.1.23:42590")
+    store = InferenceDataChannelStore(tmp_path / "channels")
+    reg_id = uuid.uuid4()
+    backend_url = "http://172.26.1.17:42931"
+
+    from app.services.inference_data_channel import ReachabilitySplitReport
+
+    store.configure_direct_storage_host(reg_id, target_storage_host="172.26.1.23:42599")
+    store.record_probe(
+        reg_id,
+        ReachabilitySplitReport(
+            platform_to_model_ok=True,
+            platform_to_model_detail="ok",
+            model_to_input_ok=False,
+            target_storage_host="172.26.1.23:42599",
+            model_to_input_mode="blocked",
+            model_to_input_detail="unreachable return host",
+        ),
+    )
+    blocked_state, blocked_report = evaluate_backend_reachability(
+        endpoint_url=backend_url,
+        platform_to_model_ok=True,
+        platform_to_model_detail="ok",
+        channel_doc=store.get_channel(reg_id),
+    )
+    assert blocked_report.model_to_input_mode == "blocked"
+    assert blocked_report.model_to_input_ok is False
+    assert blocked_state in {"return_unreachable", "channel_disconnected"}
+
+    store.configure_direct_storage_host(reg_id, target_storage_host=None)
+    auth = store.authorize_channel(
+        registry_id=reg_id,
+        remote_bind_port=42935,
+        ttl_seconds=300,
+        ssh_host="172.26.1.17",
+        ssh_port=22,
+        ssh_username="tyjt",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+    )
+    store.update_forwarder_state(
+        reg_id,
+        channel_epoch=int(auth["channel_epoch"]),
+        state="connected",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+    )
+    chan_state, chan_report = evaluate_backend_reachability(
+        endpoint_url=backend_url,
+        platform_to_model_ok=True,
+        platform_to_model_detail="ok",
+        channel_doc=store.get_channel(reg_id),
+    )
+    assert chan_report.model_to_input_mode == "ssh_data_channel"
+    assert chan_state == "channel_connected"
+
+    bucket = (
+        settings.minio_bucket or settings.minio_datasets_bucket or "annotation-data"
+    )
+    fake_s3 = _FakeS3Client({(bucket, "images/sample.png", None): b"png-bytes"})
+    lan_s3_url = (
+        f"http://172.26.1.23:42590/{bucket}/images/sample.png"
+        "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef"
+    )
+    op = FrozenModelOperation(
+        request_id=uuid.uuid4(),
+        operation="batch_predict",
+        task_inputs=({"id": "t1", "file_path": lan_s3_url},),
+        context=None,
+        project_id=uuid.uuid4(),
+        requested_registry_id=reg_id,
+        requested_pool_id=None,
+        endpoint_registry_id=reg_id,
+        required_instance_id=None,
+        route_owner="test",
+        route_operation="predict_test",
+    )
+    rewritten = rewrite_operation_inputs_for_target(
+        op,
+        registry_id=reg_id,
+        endpoint_url=backend_url,
+        extra_params=None,
+        store=store,
+        s3_client=fake_s3,
+    )
+    rewritten_url = rewritten.task_inputs[0]["file_path"]
+    assert rewritten_url.startswith("http://127.0.0.1:42935/inference-inputs/")
+    assert len(store.active_grants_for_registry(reg_id)) == 1
+
+    rewritten_again = rewrite_operation_inputs_for_target(
+        rewritten,
+        registry_id=reg_id,
+        endpoint_url=backend_url,
+        extra_params=None,
+        store=store,
+        s3_client=fake_s3,
+    )
+    assert rewritten_again.task_inputs == rewritten.task_inputs
+    assert len(store.active_grants_for_registry(reg_id)) == 1

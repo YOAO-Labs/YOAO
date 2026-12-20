@@ -569,23 +569,69 @@ async def assignment(db, preview, *, stop=False, token: str | None = None):
         remote_channel.ensure_transport_reachable(resolution)
         fence_epoch = int(getattr(preview, "lease_fence_epoch", 0) or 0)
         await db.commit()
-        for source in preview.spec["sources"]:
-            urls[source["task_id"]] = await remote_channel.sign_executor_download_url(
-                db,
-                resolution=resolution,
-                purpose="preview",
-                project_id=preview.project_id,
-                subject_id=preview.id,
-                lease_fence_epoch=fence_epoch,
-                owner=owner,
-                owner_purpose="training-dataset",
-                owner_id=version.id,
-                artifact_name=source.get("image_path") or str(source["task_id"]),
-                object_key=source["media_key"],
-                sha256=source["sha256"],
-                size_bytes=source.get("size_bytes"),
-                expires_in=LIMITS["execution_seconds"],
-            )
+        try:
+            for source in preview.spec["sources"]:
+                urls[
+                    source["task_id"]
+                ] = await remote_channel.sign_executor_download_url(
+                    db,
+                    resolution=resolution,
+                    purpose="preview",
+                    project_id=preview.project_id,
+                    subject_id=preview.id,
+                    lease_fence_epoch=fence_epoch,
+                    owner=owner,
+                    owner_purpose="training-dataset",
+                    owner_id=version.id,
+                    artifact_name=source.get("image_path") or str(source["task_id"]),
+                    object_key=source["media_key"],
+                    sha256=source["sha256"],
+                    size_bytes=source.get("size_bytes"),
+                    expires_in=min(int(LIMITS["execution_seconds"]), 600),
+                )
+        except Exception as exc:
+            if (
+                preview.status == "running"
+                and preview.executor_id
+                and preview.boot_id is not None
+            ):
+                from types import SimpleNamespace
+
+                eff_token = (
+                    token if token is not None else token_for(preview, preview.claim_id)
+                )
+                err_msg = (
+                    f"预览材料签发或通道分发失败（已释放槽位，可按记录对账）：{exc}"
+                )
+                at_fail = now()
+                fail_digest = hashlib.sha256(
+                    f"preview_material_distribution_failed:{preview.id}:{err_msg}".encode(
+                        "utf-8"
+                    )
+                ).hexdigest()
+                fail_proof = SimpleNamespace(
+                    executor_id=preview.executor_id,
+                    boot_id=preview.boot_id,
+                    lease_token=eff_token,
+                    exited=True,
+                )
+                try:
+                    await db.rollback()
+                    await data.finish_executor(
+                        db,
+                        preview.id,
+                        fail_proof,
+                        "failed",
+                        at_fail,
+                        err_msg,
+                        fail_digest,
+                        {},
+                    )
+                    await _terminal_job(db, preview, "failed", at_fail, err_msg)
+                    await db.commit()
+                except Exception:
+                    await db.rollback()
+            raise
     issued_at = preview.started_at or now()
     return dict(
         preview_id=str(preview.id),

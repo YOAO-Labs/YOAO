@@ -54,15 +54,19 @@ from app.services.plugin_deploy_operations import plugin_deploy_operations_direc
 ChannelConnectionState = Literal[
     "colocated",
     "bidirectional",
+    "channel_authorized",
+    "channel_connecting",
     "channel_ready",
     "channel_connected",
     "channel_disconnected",
+    "channel_expired",
+    "channel_revoked",
     "return_unreachable",
 ]
 TransportMode = Literal["colocated", "direct_url", "ssh_data_channel", "blocked"]
 
-DEFAULT_GRANT_TTL_SECONDS = 900
-MAX_GRANT_TTL_SECONDS = 3600
+DEFAULT_GRANT_TTL_SECONDS = 300
+MAX_GRANT_TTL_SECONDS = 600
 DEFAULT_CHANNEL_TTL_SECONDS = 3600
 MAX_CHANNEL_TTL_SECONDS = 86400
 STREAM_CHUNK_BYTES = 64 * 1024
@@ -88,6 +92,53 @@ def _parse_iso(raw: Any) -> datetime | None:
 
 def _sha256_hex(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _channel_is_active_and_usable(
+    channel: Mapping[str, Any] | None,
+) -> tuple[bool, str]:
+    """Require an active runner forwarder and verified consumer-namespace byte probe."""
+    if not isinstance(channel, Mapping):
+        return False, "远端受限数据通道未建立。"
+    state = str(channel.get("state") or "")
+    if state == "revoked":
+        return False, "远端受限数据通道已被撤销。"
+    if state == "expired":
+        return False, "远端受限数据通道授权已过期。"
+    if state == "connecting":
+        return False, "远端受限数据通道正在建立并等待消费端字节探测。"
+    if state != "connected":
+        return (
+            False,
+            "受限数据通道仅已授权或已断开，尚无活跃转发进程，无法签发可用读取地址。",
+        )
+    pid = channel.get("forwarder_pid")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        return (
+            False,
+            "远端受限数据通道缺少活跃转发进程（forwarder_pid），无法签发可用读取地址。",
+        )
+    if channel.get("consumer_probe_ok") is not True:
+        return (
+            False,
+            "受限数据通道尚未在实际消费端网络命名空间完成授权字节探测，无法签发地址。",
+        )
+    exec_mode = str(channel.get("execution_mode") or "").strip().lower()
+    consumer_host = (
+        str(channel.get("consumer_access_host") or "127.0.0.1").strip().lower()
+    )
+    net_mode = str(channel.get("container_network_mode") or "bridge").strip().lower()
+    if (
+        exec_mode == "container"
+        and net_mode != "host"
+        and consumer_host in {"127.0.0.1", "localhost", "::1"}
+        and channel.get("consumer_probe_namespace") != "container"
+    ):
+        return (
+            False,
+            "桥接容器不能直接访问远端宿主 127.0.0.1，必须在容器网络命名空间内完成字节探测。",
+        )
+    return True, "ok"
 
 
 def data_channels_directory(base_dir: str | Path | None = None) -> Path:
@@ -352,6 +403,10 @@ class InferenceDataChannelStore:
         ssh_username: str | None = None,
         expected_host_key_fingerprint: str | None = None,
         forwarder_pid: int | None = None,
+        execution_mode: str | None = None,
+        consumer_access_host: str | None = None,
+        consumer_probe_ok: bool | None = None,
+        owner_runner_id: str | None = None,
         probe_report: ReachabilitySplitReport | None = None,
     ) -> dict[str, Any]:
         if (
@@ -371,13 +426,33 @@ class InferenceDataChannelStore:
         with self.lock():
             prev = self.get_channel(reg_key) or {}
             epoch = int(prev.get("channel_epoch") or 0) + 1
+            eff_mode = execution_mode or prev.get("execution_mode")
+            eff_consumer_host = (
+                (consumer_access_host or "").strip()
+                or prev.get("consumer_access_host")
+                or "127.0.0.1"
+            )
+            has_live_forwarder = isinstance(forwarder_pid, int) and forwarder_pid > 1
+            eff_probe_ok = (
+                bool(consumer_probe_ok)
+                if consumer_probe_ok is not None
+                else bool(has_live_forwarder)
+            )
+            initial_state = (
+                "connected" if (has_live_forwarder and eff_probe_ok) else "authorized"
+            )
             record: dict[str, Any] = {
                 "registry_id": reg_key,
                 "installation_id": installation_id or prev.get("installation_id"),
                 "channel_epoch": epoch,
-                "state": "connected" if forwarder_pid else "ready",
+                "state": initial_state,
+                "execution_mode": eff_mode,
                 "remote_bind_host": "127.0.0.1",
                 "remote_bind_port": remote_bind_port,
+                "consumer_access_host": eff_consumer_host,
+                "consumer_probe_ok": eff_probe_ok,
+                "consumer_probe_detail": None,
+                "owner_runner_id": owner_runner_id or prev.get("owner_runner_id"),
                 "target_storage_host": prev.get("target_storage_host"),
                 "ssh_host": ssh_host or prev.get("ssh_host"),
                 "ssh_port": ssh_port or prev.get("ssh_port"),
@@ -386,13 +461,14 @@ class InferenceDataChannelStore:
                     expected_host_key_fingerprint
                     or prev.get("expected_host_key_fingerprint")
                 ),
-                "forwarder_pid": forwarder_pid,
+                "forwarder_pid": forwarder_pid if has_live_forwarder else None,
                 "authorized_at": _iso(now),
                 "expires_at": _iso(expires_at),
                 "disconnected_at": None,
+                "disconnect_requested_at": None,
                 "disconnect_reason": None,
                 "updated_at": _iso(now),
-                "last_heartbeat_at": _iso(now) if forwarder_pid else None,
+                "last_heartbeat_at": _iso(now) if has_live_forwarder else None,
             }
             if probe_report is not None:
                 record["last_probe"] = probe_report.to_dict()
@@ -406,9 +482,13 @@ class InferenceDataChannelStore:
         registry_id: str | uuid.UUID,
         *,
         channel_epoch: int,
-        state: Literal["connected", "disconnected"],
+        state: Literal["connecting", "connected", "disconnected", "expired", "revoked"],
         forwarder_pid: int | None = None,
         reason: str | None = None,
+        consumer_probe_ok: bool | None = None,
+        consumer_probe_detail: str | None = None,
+        consumer_access_host: str | None = None,
+        owner_runner_id: str | None = None,
     ) -> dict[str, Any] | None:
         reg_key = str(uuid.UUID(str(registry_id)))
         now = _utc_now()
@@ -420,11 +500,26 @@ class InferenceDataChannelStore:
                 return current
             current["state"] = state
             current["updated_at"] = _iso(now)
+            if owner_runner_id:
+                current["owner_runner_id"] = owner_runner_id
+            if consumer_access_host:
+                current["consumer_access_host"] = consumer_access_host.strip()
+            if consumer_probe_detail is not None:
+                current["consumer_probe_detail"] = consumer_probe_detail
             if state == "connected":
                 current["forwarder_pid"] = forwarder_pid
                 current["last_heartbeat_at"] = _iso(now)
+                current["consumer_probe_ok"] = (
+                    bool(consumer_probe_ok)
+                    if consumer_probe_ok is not None
+                    else bool(isinstance(forwarder_pid, int) and forwarder_pid > 1)
+                )
+            elif state == "connecting":
+                current["forwarder_pid"] = forwarder_pid
+                current["consumer_probe_ok"] = False
             else:
                 current["forwarder_pid"] = None
+                current["consumer_probe_ok"] = False
                 current["disconnected_at"] = _iso(now)
                 current["disconnect_reason"] = reason or "forwarder_closed"
             self._write_atomic(self._channel_path(reg_key), current)
@@ -433,7 +528,7 @@ class InferenceDataChannelStore:
     def disconnect_channel(
         self, registry_id: str | uuid.UUID, *, reason: str = "operator_disconnected"
     ) -> dict[str, Any]:
-        """Disconnect the channel and revoke all active grants for this target."""
+        """Disconnect or revoke the channel and invalidate all active grants for this target."""
         reg_key = str(uuid.UUID(str(registry_id)))
         now = _utc_now()
         with self.lock():
@@ -441,11 +536,16 @@ class InferenceDataChannelStore:
                 "registry_id": reg_key,
                 "channel_epoch": 1,
             }
-            pid = current.get("forwarder_pid")
             current["channel_epoch"] = int(current.get("channel_epoch") or 0) + 1
-            current["state"] = "disconnected"
+            current["state"] = (
+                "revoked"
+                if reason in {"revoked", "operator_revoked"}
+                else "disconnected"
+            )
             current["forwarder_pid"] = None
+            current["consumer_probe_ok"] = False
             current["disconnected_at"] = _iso(now)
+            current["disconnect_requested_at"] = _iso(now)
             current["disconnect_reason"] = reason
             current["updated_at"] = _iso(now)
             self._write_atomic(self._channel_path(reg_key), current)
@@ -461,11 +561,6 @@ class InferenceDataChannelStore:
                         raw["revoked_at"] = _iso(now)
                         self._write_atomic(path, raw)
                         revoked += 1
-        if isinstance(pid, int) and pid > 1:
-            try:
-                os.kill(pid, 15)
-            except OSError:
-                pass
         return {**current, "revoked_grants": revoked}
 
     def record_probe(
@@ -516,7 +611,7 @@ class InferenceDataChannelStore:
         now = _utc_now()
         with self.lock():
             channel = self.get_channel(reg_key)
-            if channel is None or channel.get("state") not in {"ready", "connected"}:
+            if channel is None:
                 raise DataChannelAccessError(
                     "data_channel_disconnected",
                     "远端受限数据通道未连接或已断开，无法签发输入读取授权。",
@@ -529,6 +624,22 @@ class InferenceDataChannelStore:
                 raise DataChannelAccessError(
                     "data_channel_expired",
                     "远端受限数据通道授权已过期，请重新授权数据通道。",
+                    status_code=409,
+                )
+            usable, reason_msg = _channel_is_active_and_usable(channel)
+            if not usable:
+                err_code = (
+                    "data_channel_revoked"
+                    if channel.get("state") == "revoked"
+                    else (
+                        "data_channel_not_connected"
+                        if channel.get("state") in {"authorized", "connecting", "ready"}
+                        else "data_channel_disconnected"
+                    )
+                )
+                raise DataChannelAccessError(
+                    err_code,
+                    reason_msg,
                     status_code=409,
                 )
             remote_port = int(channel["remote_bind_port"])
@@ -645,14 +756,19 @@ class InferenceDataChannelStore:
                     status_code=403,
                 )
             channel = self.get_channel(grant.registry_id)
+            usable, _reason_msg = (
+                _channel_is_active_and_usable(channel)
+                if channel is not None
+                else (False, "")
+            )
             if (
                 channel is None
-                or channel.get("state") not in {"ready", "connected"}
+                or not usable
                 or int(channel.get("channel_epoch") or 0) != grant.channel_epoch
             ):
                 raise DataChannelAccessError(
                     "data_channel_disconnected",
-                    "远端受限数据通道已断开，输入授权立即失效。",
+                    "远端受限数据通道已断开或无活跃转发进程，输入授权立即失效。",
                     status_code=403,
                 )
             channel_exp = _parse_iso(channel.get("expires_at"))
@@ -687,13 +803,16 @@ class InferenceDataChannelStore:
 def resolve_effective_storage_host(
     channel_doc: Mapping[str, Any] | None,
     extra_params: Mapping[str, Any] | None = None,
+    *,
+    include_global: bool = True,
 ) -> str | None:
     """Choose a remote-reachable storage host (per-target first, then global setting)."""
-    candidates = [
+    candidates: list[Any] = [
         (channel_doc or {}).get("target_storage_host"),
         (extra_params or {}).get("ml_storage_host"),
-        settings.ml_backend_storage_host,
     ]
+    if include_global:
+        candidates.append(settings.ml_backend_storage_host)
     for candidate in candidates:
         if not isinstance(candidate, str) or not candidate.strip():
             continue
@@ -745,7 +864,44 @@ def evaluate_backend_reachability(
         )
 
     storage_host = resolve_effective_storage_host(channel_doc, extra_params)
-    if storage_host and remote_return_probe_ok is not False:
+    explicit_target_storage_host = resolve_effective_storage_host(
+        channel_doc, extra_params, include_global=False
+    )
+    effective_return_probe_ok = remote_return_probe_ok
+    if effective_return_probe_ok is None and storage_host and channel_doc is not None:
+        last_probe = channel_doc.get("last_probe")
+        if (
+            isinstance(last_probe, Mapping)
+            and last_probe.get("target_storage_host") == storage_host
+            and last_probe.get("model_to_input_ok") is False
+        ):
+            effective_return_probe_ok = False
+
+    if channel_doc is not None:
+        ch_exp = _parse_iso(channel_doc.get("expires_at"))
+        ch_port = channel_doc.get("remote_bind_port")
+        ch_usable, _ = _channel_is_active_and_usable(channel_doc)
+        if (
+            ch_usable
+            and ch_exp is not None
+            and ch_exp > now
+            and ch_port
+            and not (
+                explicit_target_storage_host and effective_return_probe_ok is not False
+            )
+        ):
+            consumer_host = str(channel_doc.get("consumer_access_host") or "127.0.0.1")
+            return "channel_connected", ReachabilitySplitReport(
+                platform_to_model_ok=platform_to_model_ok,
+                platform_to_model_detail=platform_to_model_detail,
+                model_to_input_ok=True,
+                model_to_input_mode="ssh_data_channel",
+                model_to_input_detail=(
+                    f"受限 SSH 数据转发通道已连通并通过消费端字节探测（{consumer_host}:{ch_port}，仅放行已授权输入对象）。"
+                ),
+            )
+
+    if storage_host and effective_return_probe_ok is not False:
         return "bidirectional", ReachabilitySplitReport(
             platform_to_model_ok=platform_to_model_ok,
             platform_to_model_detail=platform_to_model_detail,
@@ -759,20 +915,67 @@ def evaluate_backend_reachability(
         state = channel_doc.get("state")
         exp = _parse_iso(channel_doc.get("expires_at"))
         port = channel_doc.get("remote_bind_port")
-        if state in {"ready", "connected"} and exp is not None and exp > now and port:
-            conn_state: ChannelConnectionState = (
-                "channel_connected" if state == "connected" else "channel_ready"
+        usable, unusable_detail = _channel_is_active_and_usable(channel_doc)
+        if state == "revoked":
+            guidance = actionable_no_return_path_guidance(
+                endpoint_url, has_ssh_target=has_ssh_target
             )
-            return conn_state, ReachabilitySplitReport(
+            return "channel_revoked", ReachabilitySplitReport(
+                platform_to_model_ok=platform_to_model_ok,
+                platform_to_model_detail=platform_to_model_detail,
+                model_to_input_ok=False,
+                model_to_input_mode="blocked",
+                model_to_input_detail="受限数据转发通道已被撤销。",
+                actionable_guidance=guidance,
+            )
+        if state == "expired" or (exp is not None and exp <= now):
+            guidance = actionable_no_return_path_guidance(
+                endpoint_url, has_ssh_target=has_ssh_target
+            )
+            return "channel_expired", ReachabilitySplitReport(
+                platform_to_model_ok=platform_to_model_ok,
+                platform_to_model_detail=platform_to_model_detail,
+                model_to_input_ok=False,
+                model_to_input_mode="blocked",
+                model_to_input_detail="受限数据转发通道授权已过期。",
+                actionable_guidance=guidance,
+            )
+        if usable and exp is not None and exp > now and port:
+            consumer_host = str(channel_doc.get("consumer_access_host") or "127.0.0.1")
+            return "channel_connected", ReachabilitySplitReport(
                 platform_to_model_ok=platform_to_model_ok,
                 platform_to_model_detail=platform_to_model_detail,
                 model_to_input_ok=True,
                 model_to_input_mode="ssh_data_channel",
                 model_to_input_detail=(
-                    f"受限 SSH 数据转发通道可用（远端 127.0.0.1:{port}，仅放行已授权输入对象）。"
+                    f"受限 SSH 数据转发通道已连通并通过消费端字节探测（{consumer_host}:{port}，仅放行已授权输入对象）。"
                 ),
             )
-        if state in {"disconnected", "expired"} or (exp is not None and exp <= now):
+        if state == "connecting":
+            guidance = actionable_no_return_path_guidance(
+                endpoint_url, has_ssh_target=has_ssh_target
+            )
+            return "channel_connecting", ReachabilitySplitReport(
+                platform_to_model_ok=platform_to_model_ok,
+                platform_to_model_detail=platform_to_model_detail,
+                model_to_input_ok=False,
+                model_to_input_mode="blocked",
+                model_to_input_detail="受限数据转发通道正在建立并等待消费端字节探测。",
+                actionable_guidance=guidance,
+            )
+        if state in {"authorized", "ready"}:
+            guidance = actionable_no_return_path_guidance(
+                endpoint_url, has_ssh_target=has_ssh_target
+            )
+            return "channel_authorized", ReachabilitySplitReport(
+                platform_to_model_ok=platform_to_model_ok,
+                platform_to_model_detail=platform_to_model_detail,
+                model_to_input_ok=False,
+                model_to_input_mode="blocked",
+                model_to_input_detail=unusable_detail,
+                actionable_guidance=guidance,
+            )
+        if state == "disconnected":
             guidance = actionable_no_return_path_guidance(
                 endpoint_url, has_ssh_target=has_ssh_target
             )
@@ -781,7 +984,7 @@ def evaluate_backend_reachability(
                 platform_to_model_detail=platform_to_model_detail,
                 model_to_input_ok=False,
                 model_to_input_mode="blocked",
-                model_to_input_detail="受限数据转发通道已断开或已过期。",
+                model_to_input_detail="受限数据转发通道已断开。",
                 actionable_guidance=guidance,
             )
 
@@ -1127,14 +1330,20 @@ def rewrite_operation_inputs_for_target(
 
         def _transform_locator(locator: str) -> str:
             if active_channel_port is not None:
-                try:
-                    return check_remote_locator(
-                        locator,
-                        allow_channel=True,
-                        channel_port=active_channel_port,
-                    )
-                except LocatorRejected:
-                    pass
+                parsed_existing = urlsplit(locator)
+                if (
+                    parsed_existing.scheme == "http"
+                    and parsed_existing.port == active_channel_port
+                    and parsed_existing.path.startswith(CHANNEL_PATH_PREFIX)
+                ):
+                    try:
+                        return check_remote_locator(
+                            locator,
+                            allow_channel=True,
+                            channel_port=active_channel_port,
+                        )
+                    except LocatorRejected:
+                        pass
             parsed_s3 = _extract_s3_bucket_key_version(
                 locator, allowed_buckets=allowed_buckets
             )
@@ -1204,8 +1413,14 @@ def rewrite_operation_inputs_for_target(
                     )
                 except DataChannelAccessError as exc:
                     _fail_execution(exc.code, exc.message, status_code=exc.status_code)
+                consumer_host = (
+                    str(
+                        (channel_doc or {}).get("consumer_access_host") or "127.0.0.1"
+                    ).strip()
+                    or "127.0.0.1"
+                )
                 channel_url = (
-                    f"http://127.0.0.1:{remote_port}{CHANNEL_PATH_PREFIX}{token}"
+                    f"http://{consumer_host}:{remote_port}{CHANNEL_PATH_PREFIX}{token}"
                 )
                 return check_remote_locator(channel_url, allow_channel=True)
 

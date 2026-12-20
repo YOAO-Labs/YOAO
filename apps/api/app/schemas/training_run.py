@@ -362,6 +362,7 @@ class ExecutorHeartbeatResponse(BaseModel):
 
     stop: bool
     reason: str | None
+    acked_log_seq: int | None = None
 
 
 class ExecutorUploadGrant(BaseModel):

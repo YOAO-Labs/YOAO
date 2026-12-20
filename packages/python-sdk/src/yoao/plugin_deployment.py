@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import hashlib
 import json
@@ -1148,12 +1148,67 @@ class LocalPluginDeployment:
                 "Container process identity is not the recorded activation; unexpected exits or external restarts require owner recovery"
             )
 
-    def restart(self) -> PluginInstallationResponse:
+    def _verify_expected_operation_target(
+        self,
+        receipt: Mapping[str, Any],
+        result: PluginInstallationResponse,
+        *,
+        expected_revision: int | None = None,
+        expected_launch_identity: Mapping[str, Any] | None = None,
+    ) -> None:
+        if expected_revision is not None and result.installation.revision != int(
+            expected_revision
+        ):
+            raise SDKError(
+                f"Stale installation revision: expected={expected_revision}, actual={result.installation.revision}"
+            )
+        if (
+            not isinstance(expected_launch_identity, Mapping)
+            or not expected_launch_identity
+        ):
+            return
+        cur_launch = (
+            receipt.get("launch") if isinstance(receipt.get("launch"), Mapping) else {}
+        )
+        exp_cid = expected_launch_identity.get("container_id")
+        if exp_cid is not None and str(cur_launch.get("container_id") or "") != str(
+            exp_cid
+        ):
+            raise SDKError(
+                "Stale container launch identity (container_id mismatch); refusing to control newer process"
+            )
+        exp_img = expected_launch_identity.get("image_id")
+        if exp_img is not None and str(cur_launch.get("image_id") or "") != str(
+            exp_img
+        ):
+            raise SDKError(
+                "Stale container launch identity (image_id mismatch); refusing to control newer process"
+            )
+        exp_started = expected_launch_identity.get("started_at")
+        if exp_started is not None and str(receipt.get("started_at") or "") != str(
+            exp_started
+        ):
+            raise SDKError(
+                "Stale container launch identity (started_at mismatch); refusing to control newer process"
+            )
+
+    def restart(
+        self,
+        *,
+        expected_revision: int | None = None,
+        expected_launch_identity: Mapping[str, Any] | None = None,
+    ) -> PluginInstallationResponse:
         """Replace a proven-quiescent owned launch, retaining its data and history."""
         with self.store.locked():
             receipt = self._load()
             result = self.plugins.get(receipt["installation_id"])
             self._verify(receipt, result)
+            self._verify_expected_operation_target(
+                receipt,
+                result,
+                expected_revision=expected_revision,
+                expected_launch_identity=expected_launch_identity,
+            )
             candidate = receipt.get("restart_candidate")
             if result.installation.status == "active" and candidate:
                 container = self._candidate_container(receipt, result, candidate)
@@ -1409,11 +1464,22 @@ class LocalPluginDeployment:
             )
         return proof
 
-    def disable(self) -> PluginInstallationResponse:
+    def disable(
+        self,
+        *,
+        expected_revision: int | None = None,
+        expected_launch_identity: Mapping[str, Any] | None = None,
+    ) -> PluginInstallationResponse:
         with self.store.locked():
             receipt = self._load()
             result = self.plugins.get(receipt["installation_id"])
             self._verify(receipt, result)
+            self._verify_expected_operation_target(
+                receipt,
+                result,
+                expected_revision=expected_revision,
+                expected_launch_identity=expected_launch_identity,
+            )
             return self._disable(receipt, result)
 
     def _stop_verified_container_for_uninstall(
@@ -1443,11 +1509,22 @@ class LocalPluginDeployment:
             self.store.save(receipt)
             raise
 
-    def uninstall(self) -> PluginInstallationResponse:
+    def uninstall(
+        self,
+        *,
+        expected_revision: int | None = None,
+        expected_launch_identity: Mapping[str, Any] | None = None,
+    ) -> PluginInstallationResponse:
         with self.store.locked():
             receipt = self._load()
             result = self.plugins.get(receipt["installation_id"])
             self._verify(receipt, result)
+            self._verify_expected_operation_target(
+                receipt,
+                result,
+                expected_revision=expected_revision,
+                expected_launch_identity=expected_launch_identity,
+            )
             if receipt.get("restart_candidate") or receipt.get("restart_intent"):
                 raise SDKError(
                     "Finish the pending restart before disabling or uninstalling"

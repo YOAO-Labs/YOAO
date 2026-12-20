@@ -113,11 +113,13 @@ function renderVersionWithDigest(version?: string | null, digest?: string | null
 export interface InferenceUpdateSectionProps {
   installationId: string;
   isGpuInstance: boolean;
+  onSuperseded?: (newInstallationId: string) => void;
 }
 
 export function InferenceUpdateSection({
   installationId,
   isGpuInstance,
+  onSuperseded,
 }: InferenceUpdateSectionProps): ReactNode {
   const idPrefix = useId();
   const [status, setStatus] = useState<PluginInstallationUpdateStatusOut | null>(null);
@@ -157,7 +159,14 @@ export function InferenceUpdateSection({
       .getUpdateStatuses()
       .then((res) => {
         if (!active) return;
-        const found = res.items.find((item) => item.installation_id === installationId) ?? null;
+        const found =
+          res.items.find((item) => item.installation_id === installationId) ??
+          res.items.find((item) => item.supersedes_installation_id === installationId) ??
+          null;
+        if (found && found.installation_id !== installationId) {
+          setNotice("旧实例已完成切流并退役，已自动定位至新版本实例。");
+          onSuperseded?.(found.installation_id);
+        }
         setStatus(found);
       })
       .catch(() => {
@@ -171,12 +180,13 @@ export function InferenceUpdateSection({
     return () => {
       active = false;
     };
-  }, [installationId]);
+  }, [installationId, onSuperseded]);
 
   const isJobActive =
     status?.active_job?.status === "queued" || status?.active_job?.status === "running";
   const isJobPendingInspection = status?.active_job?.phase === "requires_inspection";
   const hasBlockingActiveJob = isJobActive || isJobPendingInspection;
+  const activeJobId = status?.active_job?.id ?? null;
 
   useEffect(() => {
     if (!isJobActive) return;
@@ -184,10 +194,77 @@ export function InferenceUpdateSection({
     const timer = window.setInterval(() => {
       void adminPluginDeploymentsApi
         .getUpdateStatuses()
-        .then((res) => {
+        .then(async (res) => {
           if (!active) return;
           const found = res.items.find((item) => item.installation_id === installationId) ?? null;
-          if (found) setStatus(found);
+          if (found) {
+            setStatus(found);
+            return;
+          }
+          const successor =
+            res.items.find((item) => item.supersedes_installation_id === installationId) ?? null;
+          if (successor) {
+            setStatus(successor);
+            setNotice("旧实例已完成切流并退役，已自动定位至新版本实例。");
+            onSuperseded?.(successor.installation_id);
+            return;
+          }
+          if (activeJobId) {
+            try {
+              const jobDetail = await adminPluginDeploymentsApi.readJob(activeJobId);
+              if (!active) return;
+              if (
+                jobDetail.status === "succeeded" ||
+                jobDetail.status === "failed" ||
+                jobDetail.status === "interrupted"
+              ) {
+                const jobRes = (jobDetail.result ?? {}) as Record<string, unknown>;
+                const nextInstId =
+                  (typeof jobRes.active_installation_id === "string" &&
+                    jobRes.active_installation_id) ||
+                  (typeof jobRes.candidate_installation_id === "string" &&
+                    jobRes.candidate_installation_id) ||
+                  null;
+                const matchedNext = nextInstId
+                  ? (res.items.find((item) => item.installation_id === nextInstId) ?? null)
+                  : null;
+                if (matchedNext) {
+                  setStatus(matchedNext);
+                  setNotice("旧实例已完成切流并退役，已自动定位至新版本实例。");
+                  onSuperseded?.(matchedNext.installation_id);
+                } else {
+                  setStatus((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          active_job: null,
+                          last_result: {
+                            job_id: jobDetail.id,
+                            status: jobDetail.status === "succeeded" ? "succeeded" : "failed",
+                            message:
+                              (typeof jobRes.message === "string" && jobRes.message) ||
+                              jobDetail.error ||
+                              "更新任务已结束。",
+                            trigger: prev.active_job?.trigger ?? "manual",
+                            at: jobDetail.updated_at || new Date().toISOString(),
+                            previous_installation_id:
+                              (typeof jobRes.previous_installation_id === "string" &&
+                                jobRes.previous_installation_id) ||
+                              prev.installation_id,
+                            candidate_installation_id:
+                              (typeof jobRes.candidate_installation_id === "string" &&
+                                jobRes.candidate_installation_id) ||
+                              null,
+                          },
+                        }
+                      : prev,
+                  );
+                }
+              }
+            } catch {
+              void 0;
+            }
+          }
         })
         .catch(() => undefined);
     }, POLL_INTERVAL_MS);
@@ -196,7 +273,7 @@ export function InferenceUpdateSection({
       active = false;
       window.clearInterval(timer);
     };
-  }, [installationId, isJobActive]);
+  }, [installationId, isJobActive, activeJobId, onSuperseded]);
 
   const handleCheck = async () => {
     setChecking(true);
@@ -399,10 +476,24 @@ export function InferenceUpdateSection({
           {status && (
             <Badge
               variant={
-                status.update_available ? (status.compatible ? "accent" : "warning") : "default"
+                status.offline || status.last_check_error || !status.target_supported
+                  ? "warning"
+                  : status.update_available
+                    ? status.compatible
+                      ? "accent"
+                      : "warning"
+                    : "default"
               }
             >
-              {CLASSIFICATION_LABEL[status.change_classification]}
+              {status.offline
+                ? "上游离线（缓存态）"
+                : !status.target_supported
+                  ? "当前机器不支持"
+                  : status.last_check_error
+                    ? "检查失败"
+                    : !status.last_successful_check_at && status.change_classification === "none"
+                      ? "尚未检查"
+                      : CLASSIFICATION_LABEL[status.change_classification]}
             </Badge>
           )}
         </div>

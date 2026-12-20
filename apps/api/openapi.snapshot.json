@@ -18994,6 +18994,31 @@
             ],
             "title": "Package Path"
           },
+          "package_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Sha256"
+          },
+          "package_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Url"
+          },
           "return_probe_url": {
             "anyOf": [
               {
@@ -19132,10 +19157,43 @@
             "type": "string"
           },
           "package_path": {
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Package Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Path"
+          },
+          "package_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Sha256"
+          },
+          "package_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Url"
           },
           "physical_gpu_uuid": {
             "anyOf": [
@@ -19162,7 +19220,6 @@
         },
         "required": [
           "name",
-          "package_path",
           "host_port"
         ],
         "title": "DeployInferenceUvPayload",
@@ -21430,6 +21487,17 @@
       "ExecutorHeartbeatResponse": {
         "additionalProperties": true,
         "properties": {
+          "acked_log_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acked Log Seq"
+          },
           "reason": {
             "anyOf": [
               {
@@ -21768,6 +21836,18 @@
             "title": "Lease Token",
             "type": "string"
           },
+          "log_start_seq": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Start Seq"
+          },
           "logs": {
             "items": {
               "type": "string"
@@ -21845,11 +21925,23 @@
             "title": "Lease Token",
             "type": "string"
           },
+          "log_start_seq": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Start Seq"
+          },
           "logs": {
             "items": {
               "type": "string"
             },
-            "maxItems": 100,
+            "maxItems": 500,
             "title": "Logs",
             "type": "array"
           },
@@ -27626,9 +27718,13 @@
             "enum": [
               "colocated",
               "bidirectional",
+              "channel_authorized",
+              "channel_connecting",
               "channel_ready",
               "channel_connected",
               "channel_disconnected",
+              "channel_expired",
+              "channel_revoked",
               "return_unreachable"
             ],
             "title": "Connection State",
@@ -31221,6 +31317,18 @@
       "ManageInferenceContainerPayload": {
         "additionalProperties": false,
         "properties": {
+          "expected_launch_identity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Launch Identity"
+          },
           "expected_revision": {
             "minimum": 1.0,
             "title": "Expected Revision",
@@ -31268,6 +31376,18 @@
             "minLength": 10,
             "title": "Expected Host Key Fingerprint",
             "type": "string"
+          },
+          "expected_launch_identity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Launch Identity"
           },
           "expected_revision": {
             "anyOf": [
@@ -44739,6 +44859,28 @@
             ],
             "title": "Running Version"
           },
+          "superseded_by_installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By Installation Id"
+          },
+          "supersedes_installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Installation Id"
+          },
           "supported_targets": {
             "items": {
               "additionalProperties": true,
@@ -45793,6 +45935,31 @@
               }
             ],
             "title": "Candidate Package Path"
+          },
+          "candidate_package_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Package Sha256"
+          },
+          "candidate_package_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Package Url"
           },
           "confirm_interruption": {
             "default": false,

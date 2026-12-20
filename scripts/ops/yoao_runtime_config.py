@@ -565,15 +565,12 @@ def apply_runner_runtime(config: RuntimeConfig) -> RuntimeConfig:
     os.environ[CONFIG_ENV_VAR] = str(config.path)
     os.environ["PLUGIN_DEPLOYER_API_URL"] = config.api_url
     _merge_no_proxy_env(config)
-    os.environ.setdefault("PLUGIN_DEPLOYER_STATE_ROOT", str(config.runner_state_root))
-    os.environ.setdefault(
-        "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS", str(config.runner_package_root)
-    )
-    os.environ.setdefault("PLUGIN_DEPLOYER_ALLOWED_PORTS", config.runner_allowed_ports)
-    os.environ.setdefault("PLUGIN_DEPLOYER_ENDPOINT_HOST", config.connect_host)
-    os.environ.setdefault(
-        "PLUGIN_DEPLOY_OPERATIONS_DIR",
-        str(config.data_dir / "plugin-deploy-operations"),
+    os.environ["PLUGIN_DEPLOYER_STATE_ROOT"] = str(config.runner_state_root)
+    os.environ["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = str(config.runner_package_root)
+    os.environ["PLUGIN_DEPLOYER_ALLOWED_PORTS"] = config.runner_allowed_ports
+    os.environ["PLUGIN_DEPLOYER_ENDPOINT_HOST"] = config.connect_host
+    os.environ["PLUGIN_DEPLOY_OPERATIONS_DIR"] = str(
+        config.data_dir / "plugin-deploy-operations"
     )
     os.environ["XDG_CACHE_HOME"] = str(config.cache_dir)
     os.environ.setdefault("PYTHONPYCACHEPREFIX", str(config.cache_dir / "pycache"))

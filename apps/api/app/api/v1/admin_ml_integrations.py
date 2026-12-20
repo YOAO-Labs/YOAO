@@ -581,6 +581,27 @@ def _static_target_identity_matches(
             "version"
         ) != inspected.get("version"):
             return False, None
+        recorded_asset_sha = manifest.get("asset_manifest_sha256")
+        live_asset_sha = inspected.get("asset_manifest_sha256")
+        if (recorded_asset_sha or live_asset_sha) and (
+            recorded_asset_sha != live_asset_sha
+        ):
+            return False, None
+        manifest_res = manifest.get("resource")
+        recorded_device = (
+            manifest_res.get("device") if isinstance(manifest_res, Mapping) else None
+        )
+        live_device = inspected.get("device")
+        if (
+            recorded_device
+            and live_device
+            and str(recorded_device).lower() != str(live_device).lower()
+        ):
+            return False, None
+        recorded_models = _observed_model_ids(manifest.get("models"))
+        live_models = _observed_model_ids(inspected.get("models"))
+        if recorded_models and live_models and recorded_models != live_models:
+            return False, None
         raw_inst_id = plugin_meta.get("installation_id")
         try:
             inst_id = UUID(str(raw_inst_id)) if raw_inst_id is not None else None
@@ -877,6 +898,12 @@ async def connect_inference_service(
             if hasattr(db, "scalar")
             else None
         )
+        static_same_target, static_inst_id = _static_target_identity_matches(
+            existing=existing,
+            inspected=inspected,
+            token=token,
+            require_name_match=False,
+        )
         matched, matched_inst_id = _static_target_identity_matches(
             existing=existing,
             inspected=inspected,
@@ -885,27 +912,34 @@ async def connect_inference_service(
             explicit_name=explicit_name,
             derived_name=derived_name,
         )
-        if matched and matched_inst_id is not None and hasattr(db, "scalar"):
+        probe_failed = False
+        probe_inst_id = matched_inst_id or static_inst_id
+        if static_same_target and probe_inst_id is not None and hasattr(db, "scalar"):
             from app.services.plugin_installation_observation import (
                 probe_plugin_installation,
             )
 
-            existing_inst = await topology.get_plugin_installation(matched_inst_id)
+            existing_inst = await topology.get_plugin_installation(probe_inst_id)
             if existing_inst is None:
                 matched = False
+                probe_failed = True
             else:
                 probed = await probe_plugin_installation(db, existing_inst)
                 if not (probed.healthy and probed.matches_manifest):
                     matched = False
+                    probe_failed = True
 
         if not matched:
-            can_bind_existing, _ = _static_target_identity_matches(
-                existing=existing,
-                inspected=inspected,
-                token=token,
-                require_name_match=False,
-            )
-            resumable = bool(can_bind_existing)
+            resumable = bool(static_same_target and not probe_failed)
+            if probe_failed:
+                conflict_reason = "probe_mismatch"
+                conflict_message = f"该地址对应的既有服务 ({existing.name}) 实时探活未通过或清单已变更，拒绝续绑。"
+            elif resumable:
+                conflict_reason = "name_conflict"
+                conflict_message = f"该地址已连接为同名/异名推理服务 ({existing.name})，经核验为同一实例，确认后可续绑到项目。"
+            else:
+                conflict_reason = "identity_mismatch"
+                conflict_message = f"该地址已连接为其他推理服务 ({existing.name})，目标身份、凭据或模型清单不一致，禁止覆盖或续绑。"
             conflict_next_step: ConnectNextStep | None = None
             if resumable:
                 conflict_next_step = (
@@ -917,7 +951,8 @@ async def connect_inference_service(
                 status_code=409,
                 detail={
                     "error_code": "ml_backend_url_conflict",
-                    "message": f"该地址已连接为推理服务 ({existing.name})",
+                    "conflict_reason": conflict_reason,
+                    "message": conflict_message,
                     "existing_registry_id": str(existing.id),
                     "existing_pool_id": (
                         str(existing_pool.id) if existing_pool is not None else None

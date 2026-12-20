@@ -299,6 +299,14 @@ def main(argv: list[str] | None = None) -> int:
                 program_dir=args.program_dir,
                 runtime_config=runtime_cfg,
             )
+            host_runner = result.get("host_runner")
+            runner_blockers: list[str] = []
+            if isinstance(host_runner, dict):
+                host_runner.setdefault(
+                    "config_ready", bool(host_runner.get("user_unit_path"))
+                )
+                host_runner.setdefault("service_installed", False)
+                host_runner.setdefault("runner_online", False)
             if args.enable_runner_service and not args.dry_run and result["ok"]:
                 import shutil
                 import subprocess
@@ -321,34 +329,90 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 result["runner_preflight"] = preflight
                 if not preflight["ok"]:
-                    raise CredentialInitError(
+                    runner_blockers.append(
                         f"Host plugin deployer preflight failed: {preflight['failed_components']}"
                     )
-                host_runner = result.get("host_runner")
-                if isinstance(host_runner, dict) and host_runner.get("user_unit_path"):
+                elif not (
+                    isinstance(host_runner, dict) and host_runner.get("user_unit_path")
+                ):
+                    runner_blockers.append(
+                        "未生成宿主机 Runner user systemd 单元文件（请检查 program_dir 与模板路径）。"
+                    )
+                else:
                     user_systemd_dir = Path.home() / ".config" / "systemd" / "user"
                     user_systemd_dir.mkdir(parents=True, exist_ok=True)
                     dest_unit = user_systemd_dir / "yoao-plugin-deployer.service"
                     shutil.copyfile(str(host_runner["user_unit_path"]), dest_unit)
-                    subprocess.run(
-                        ["systemctl", "--user", "daemon-reload"],
-                        check=True,
-                        capture_output=True,
-                        text=True,
-                    )
-                    subprocess.run(
-                        [
-                            "systemctl",
-                            "--user",
-                            "enable",
-                            "--now",
-                            "yoao-plugin-deployer.service",
-                        ],
-                        check=True,
-                        capture_output=True,
-                        text=True,
-                    )
-                    result["runner_service_enabled"] = str(dest_unit)
+                    host_runner["installed_unit_path"] = str(dest_unit)
+                    try:
+                        subprocess.run(
+                            ["systemctl", "--user", "daemon-reload"],
+                            check=True,
+                            capture_output=True,
+                            text=True,
+                        )
+                        subprocess.run(
+                            [
+                                "systemctl",
+                                "--user",
+                                "enable",
+                                "--now",
+                                "yoao-plugin-deployer.service",
+                            ],
+                            check=True,
+                            capture_output=True,
+                            text=True,
+                        )
+                        host_runner["service_installed"] = True
+                        result["runner_service_enabled"] = str(dest_unit)
+                        active_proc = subprocess.run(
+                            [
+                                "systemctl",
+                                "--user",
+                                "is-active",
+                                "yoao-plugin-deployer.service",
+                            ],
+                            check=False,
+                            capture_output=True,
+                            text=True,
+                        )
+                        host_runner["runner_online"] = (
+                            active_proc.returncode == 0
+                            and active_proc.stdout.strip() == "active"
+                        )
+                        if not host_runner["runner_online"]:
+                            runner_blockers.append(
+                                f"systemd 服务已安装但当前状态为 {active_proc.stdout.strip() or 'inactive'}，"
+                                "请查看 journalctl --user -u yoao-plugin-deployer.service。"
+                            )
+                    except FileNotFoundError:
+                        runner_blockers.append(
+                            "当前环境未安装 systemctl，无法启用宿主机 user systemd 服务；"
+                            "请手动运行 host_runner.exec_argv 启动宿主机 Runner。"
+                        )
+                    except subprocess.CalledProcessError as exc:
+                        stderr_msg = (exc.stderr or exc.stdout or str(exc)).strip()
+                        runner_blockers.append(
+                            f"systemctl --user 启用宿主机 Runner 服务失败：{stderr_msg}。"
+                            "（若处于无用户总线会话，请先配置 loginctl enable-linger 或手动执行 host_runner.exec_argv）"
+                        )
+                if runner_blockers:
+                    if isinstance(host_runner, dict):
+                        host_runner["blockers"] = runner_blockers
+                    result["runner_blockers"] = runner_blockers
+                    result["ok"] = False
+                    result["errors"] = [
+                        *(result.get("errors") or []),
+                        *runner_blockers,
+                    ]
+            elif isinstance(host_runner, dict):
+                host_runner.setdefault("blockers", [])
+                if host_runner.get("config_ready") and not host_runner.get(
+                    "service_installed"
+                ):
+                    host_runner["next_steps"] = [
+                        "配置已就绪但宿主机 Runner 尚未启动；请加 --enable-runner-service 启用 systemd 服务，或手动执行 host_runner.exec_argv。"
+                    ]
             exit_code = 0 if result["ok"] else 1
         elif args.command == "check":
             result = check_credentials(

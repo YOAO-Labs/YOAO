@@ -226,7 +226,8 @@ async def _assert_trial_slot_ownership(
 
 class ExecutorTrialHeartbeat(ExecutorFence):
     phase: str = Field(default="training", min_length=1, max_length=64)
-    logs: list[str] = Field(default_factory=list, max_length=100)
+    logs: list[str] = Field(default_factory=list, max_length=500)
+    log_start_seq: int | None = Field(default=None, ge=0)
 
 
 class ExecutorTrialFinish(ExecutorFence):
@@ -240,6 +241,7 @@ class ExecutorTrialFinish(ExecutorFence):
     error_code: str | None = Field(default=None, max_length=128)
     error_message: str | None = Field(default=None, max_length=1000)
     logs: list[str] = Field(default_factory=list, max_length=500)
+    log_start_seq: int | None = Field(default=None, ge=0)
 
 
 executor_router = APIRouter(prefix="/internal/training")

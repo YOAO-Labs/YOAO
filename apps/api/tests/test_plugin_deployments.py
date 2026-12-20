@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 import time
 from types import SimpleNamespace
+import uuid
 from uuid import uuid4
 
 import pytest
@@ -545,6 +546,7 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
         api_client=SimpleNamespace(),
         runtime=FakeRuntime(),
         deployment_factory=lambda sd: FakeDeployment(sd),
+        retirement_checker=lambda _id: None,
         runner_id="runner-unit",
     )
     runner.write_heartbeat()
@@ -566,7 +568,9 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
     )
     store.publish(j_dep["id"])
     done_dep = runner.poll_once()
-    assert done_dep is not None and done_dep["status"] == "succeeded"
+    assert done_dep is not None and done_dep["status"] == "succeeded", (
+        done_dep.get("error") if done_dep else None
+    )
     assert done_dep["result"]["installation_id"] == str(deployed_inst_id)
 
     assert str(deployed_inst_id) in store.heartbeat()["owned_installations"]
@@ -2168,6 +2172,7 @@ def test_p2a_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspectio
         endpoint_host="127.0.0.1",
         available_gpus=[],
         api_token="runner-api-secret-token",
+        retirement_checker=lambda _id: None,
     )
     runner.write_heartbeat()
 
@@ -2374,6 +2379,7 @@ def test_p2b_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch
         available_gpus=[],
         allowed_build_roots=[str(pkg_root)],
         api_client=SimpleNamespace(plugins=_FakePluginsClient()),
+        retirement_checker=lambda _id: None,
     )
     monkeypatch.setattr(
         runner, "_detect_execution_capabilities", lambda: (False, True, ["uv_venv"])
@@ -2417,7 +2423,9 @@ def test_p2b_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch
     )
     store.publish(j_dep["id"])
     done_dep = runner.poll_once()
-    assert done_dep is not None and done_dep["status"] == "succeeded"
+    assert done_dep is not None and done_dep["status"] == "succeeded", (
+        done_dep.get("error") if done_dep else None
+    )
     assert done_dep["result"]["execution_mode"] == "uv_venv"
     assert len(venv_builds) == 1
     inst_id = done_dep["result"]["installation_id"]
@@ -3651,6 +3659,7 @@ def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and
         docker_prober=lambda: False,
         uv_prober=lambda: True,
         port_prober=lambda _p: [],
+        retirement_checker=lambda _id: None,
     )
     monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *_a, **_kw: None)
     runner.write_heartbeat()
@@ -4133,3 +4142,438 @@ async def test_p2b_bo0569_postgres_typed_uv_process_identity_and_strict_64_hex_c
                     "proc": json.dumps(proc_gen1.model_dump(mode="json")),
                 },
             )
+
+
+def test_r3_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_container_and_pid_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R3: Stale queued stop/retire jobs from an older session cannot disable or signal a restarted process."""
+    import yoao._plugin_uv as uv_mod
+    from yoao.plugin_deployment import LocalPluginConfig, LocalPluginDeployment
+    from yoao_inference_contract.plugin import (
+        PluginInstallation,
+        PluginInstallationResponse,
+        PluginManifest,
+        PluginModelCapability,
+        PluginPoolTopology,
+        PluginProcessLaunchReceipt,
+        PluginQuiesceResponse,
+        PluginResourceBinding,
+        PluginResourceRequirements,
+    )
+
+    runner_mod = _load_runner_module()
+    ops_dir = tmp_path / "ops"
+    state_root = tmp_path / "state"
+    state_root.mkdir(mode=0o700, exist_ok=True)
+    pkg_root = tmp_path / "packages"
+    pkg_dir = pkg_root / "rapidocr-uv"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
+    (pkg_dir / "serve.py").write_text("print('ok')\n", encoding="utf-8")
+    manifest_uv = {
+        "plugin_id": "yoao.ocr.rapidocr",
+        "version": "1.2.0",
+        "publisher": "YOAO Official",
+        "license": "Apache-2.0",
+        "execution_mode": "uv_venv",
+        "entrypoint": ["python", "serve.py"],
+        "capabilities": ["inference"],
+        "pools": {"default": {"cap": 1}},
+        "resource": {"device": "cpu", "memory_mb": 512, "gpu_memory_mb": 0},
+        "models": [
+            {
+                "id": "rapidocr-v4",
+                "task": "ocr",
+                "is_interactive": False,
+                "supported_prompts": ["auto"],
+                "supported_inputs": ["image"],
+                "supported_geometric_outputs": ["bbox"],
+            }
+        ],
+    }
+    (pkg_dir / "yoao-plugin.json").write_text(json.dumps(manifest_uv), encoding="utf-8")
+
+    store = PluginDeployJobStore(ops_dir)
+    api_calls: list[tuple[str, int]] = []
+    stop_signals: list[dict] = []
+
+    class _StatefulPluginsClient:
+        def __init__(self) -> None:
+            self.by_id: dict[str, PluginInstallationResponse] = {}
+
+        def _make(
+            self, iid: uuid.UUID, manifest: PluginManifest, status: str, rev: int
+        ):
+            return PluginInstallationResponse(
+                registry_id=iid,
+                installation=PluginInstallation(
+                    installation_id=iid,
+                    execution_mode=manifest.execution_mode,
+                    status=status,  # type: ignore[arg-type]
+                    revision=rev,
+                    manifest=manifest,
+                    resource=PluginResourceBinding(logical_device="cpu"),
+                ),
+            )
+
+        def prepare(self, req):
+            iid = req.installation_id
+            resp = self._make(iid, req.manifest, "prepared", 1)
+            self.by_id[str(iid)] = resp
+            return resp
+
+        def record_launch(self, iid: str, req):
+            cur = self.by_id[iid]
+            assert req.expected_revision == cur.installation.revision
+            resp = self._make(
+                cur.installation.installation_id,
+                cur.installation.manifest,
+                cur.installation.status,
+                cur.installation.revision + 1,
+            )
+            self.by_id[iid] = resp
+            return resp
+
+        def activate(self, iid: str, req):
+            cur = self.by_id[iid]
+            assert req.expected_revision == cur.installation.revision
+            resp = self._make(
+                cur.installation.installation_id,
+                cur.installation.manifest,
+                "active",
+                cur.installation.revision + 1,
+            )
+            self.by_id[iid] = resp
+            return resp
+
+        def get(self, iid: str):
+            return self.by_id[iid]
+
+        def disable(self, iid: str, expected_revision: int):
+            api_calls.append(("disable", expected_revision))
+            cur = self.by_id[iid]
+            assert expected_revision == cur.installation.revision
+            resp = self._make(
+                cur.installation.installation_id,
+                cur.installation.manifest,
+                "disabled",
+                cur.installation.revision + 1,
+            )
+            self.by_id[iid] = resp
+            return resp
+
+        def quiesce(self, iid: str, expected_revision: int):
+            api_calls.append(("quiesce", expected_revision))
+            cur = self.by_id[iid]
+            assert expected_revision == cur.installation.revision
+            resp = self._make(
+                cur.installation.installation_id,
+                cur.installation.manifest,
+                cur.installation.status,
+                cur.installation.revision + 1,
+            )
+            self.by_id[iid] = resp
+            return PluginQuiesceResponse(
+                registry_id=resp.registry_id,
+                installation=resp.installation,
+                safe_to_stop=True,
+                launch=None,
+                process_launch=None,
+            )
+
+        def retire(self, iid: str, expected_revision: int):
+            api_calls.append(("retire", expected_revision))
+            cur = self.by_id[iid]
+            assert expected_revision == cur.installation.revision
+            resp = self._make(
+                cur.installation.installation_id,
+                cur.installation.manifest,
+                "retired",
+                cur.installation.revision + 1,
+            )
+            self.by_id[iid] = resp
+            return resp
+
+    plugins_api = _StatefulPluginsClient()
+    spawn_seq = {"n": 0}
+
+    def fake_ensure_venv(venv_dir: Path, *_a, **_k):
+        (venv_dir / "bin").mkdir(parents=True, exist_ok=True)
+        py = venv_dir / "bin" / "python"
+        py.write_text("#!/bin/sh\n", encoding="utf-8")
+        return py, False
+
+    def fake_spawn(**kw):
+        spawn_seq["n"] += 1
+        gen = int(kw.get("launch_generation") or spawn_seq["n"])
+        pid = 55100 + spawn_seq["n"] * 10
+        ticks = str(11111 * spawn_seq["n"])
+        return (
+            PluginProcessLaunchReceipt(
+                installation_id=kw["installation_id"],
+                registry_id=kw["registry_id"],
+                pid=pid,
+                pgid=pid,
+                start_ticks=ticks,
+                launch_generation=gen,
+                python_executable=str(kw["venv_dir"] / "bin" / "python"),
+                venv_path=str(kw["venv_dir"]),
+                entrypoint=list(kw["entrypoint"]),
+                lockfile_sha256=str(kw["lockfile_sha256"]),
+                entrypoint_sha256=str(kw["entrypoint_sha256"]),
+                resource=kw["resource"],
+            ),
+            "host-boot-r3-1",
+        )
+
+    def fake_stop(**kw):
+        stop_signals.append(dict(kw))
+        return "stopped"
+
+    monkeypatch.setattr(uv_mod, "ensure_isolated_venv", fake_ensure_venv)
+    monkeypatch.setattr(uv_mod, "spawn_uv_plugin_process", fake_spawn)
+    monkeypatch.setattr(uv_mod, "stop_uv_plugin_process", fake_stop)
+    monkeypatch.setattr(uv_mod, "prepare_uv_package_weights", lambda *a, **k: [])
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="r3-node",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18120, 18121],
+        allowed_build_roots=[str(pkg_root)],
+        api_client=SimpleNamespace(plugins=plugins_api),
+        docker_prober=lambda: True,
+        uv_prober=lambda: True,
+        port_prober=lambda _p: [],
+        retirement_checker=lambda _id: None,
+    )
+    monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *a, **k: None)
+    runner.write_heartbeat()
+
+    dep_job = store.reserve(
+        action="deploy_inference_uv",
+        payload={
+            "name": "rapidocr-uv-r3",
+            "package_path": str(pkg_dir),
+            "host_port": 18120,
+            "source_tier": "official",
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="r3-node",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(dep_job["id"])
+    done_dep = runner.poll_once()
+    assert done_dep is not None and done_dep["status"] == "succeeded", (
+        done_dep.get("error") if done_dep else None
+    )
+    uv_inst_id = done_dep["result"]["installation_id"]
+    rev_gen1 = plugins_api.get(uv_inst_id).installation.revision
+    assert rev_gen1 == 2
+    gen1_identity = {
+        "pid": 55110,
+        "pgid": 55110,
+        "start_ticks": "11111",
+        "launch_generation": 1,
+        "host_boot_id": "host-boot-r3-1",
+    }
+
+    restart_job = store.reserve(
+        action="start_inference_container",
+        payload={
+            "installation_id": uv_inst_id,
+            "expected_revision": rev_gen1,
+            "expected_launch_identity": gen1_identity,
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="r3-node",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(restart_job["id"])
+    done_restart = runner.poll_once()
+    assert done_restart is not None and done_restart["status"] == "succeeded"
+    assert done_restart["result"]["launch_generation"] == 2
+    rev_gen2 = plugins_api.get(uv_inst_id).installation.revision
+    assert rev_gen2 > rev_gen1
+
+    api_calls.clear()
+    stop_signals.clear()
+    for stale_action in ("stop_inference_container", "retire_inference_container"):
+        stale_job = store.reserve(
+            action=stale_action,
+            payload={
+                "installation_id": uv_inst_id,
+                "expected_revision": rev_gen1,
+                "expected_launch_identity": gen1_identity,
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="r3-node",
+            expected_runner_id=runner.runner_id,
+        )
+        store.publish(stale_job["id"])
+        stale_res = runner.poll_once()
+        assert stale_res is not None and stale_res["status"] == "failed"
+        assert api_calls == [], (
+            f"Stale {stale_action} must not disable/quiesce/retire newer gen"
+        )
+        assert stop_signals == [], f"Stale {stale_action} must not signal newer process"
+        assert plugins_api.get(uv_inst_id).installation.status == "active"
+
+    pid_reuse_job = store.reserve(
+        action="stop_inference_container",
+        payload={
+            "installation_id": uv_inst_id,
+            "expected_revision": rev_gen2,
+            "expected_launch_identity": {
+                "pid": 55120,
+                "pgid": 55120,
+                "start_ticks": "99999-reused",
+                "launch_generation": 2,
+                "host_boot_id": "host-boot-r3-1",
+            },
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="r3-node",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(pid_reuse_job["id"])
+    reuse_res = runner.poll_once()
+    assert reuse_res is not None and reuse_res["status"] == "failed"
+    assert "start_ticks" in (reuse_res.get("error") or "")
+    assert api_calls == [] and stop_signals == []
+    assert plugins_api.get(uv_inst_id).installation.status == "active"
+
+    ct_art = f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}"
+    ct_manifest = PluginManifest(
+        plugin_id="yoao.ocr.rapidocr",
+        version="1.2.0",
+        display_name="RapidOCR CT R3",
+        publisher="YOAO Official",
+        license="Apache-2.0",
+        execution_mode="container",
+        entrypoint=["python", "-m", "server"],
+        artifact=ct_art,
+        asset_manifest_sha256="0" * 64,
+        capabilities=["inference"],
+        pools={"default": PluginPoolTopology(cap=1)},
+        resource=PluginResourceRequirements(
+            device="cpu", memory_mb=512, gpu_memory_mb=0
+        ),
+        models=[
+            PluginModelCapability(
+                id="rapidocr-v4",
+                task="ocr",
+                is_interactive=False,
+                supported_prompts=["auto"],
+                supported_inputs=["image"],
+                supported_geometric_outputs=["bbox"],
+            )
+        ],
+    )
+    ct_live: dict[str, dict] = {}
+    ct_seq = {"n": 0}
+    ct_stopped: list[str] = []
+
+    class _FakeCtDocker:
+        def exists(self, container) -> bool:
+            return container.name in ct_live
+
+        def ensure_started(self, container) -> dict:
+            ct_seq["n"] += 1
+            rec = {
+                "id": f"{ct_seq['n']:064x}",
+                "image_id": f"sha256:{'1' * 64}",
+                "started_at": f"2026-12-19T01:00:0{ct_seq['n']}Z",
+            }
+            ct_live[container.name] = rec
+            return rec
+
+        def verify_running(self, container) -> dict:
+            return ct_live[container.name]
+
+        def wait_ready(self, container, container_id: str) -> None:
+            assert ct_live[container.name]["id"] == container_id
+
+        def stop_and_remove(
+            self, container, expected_id: str, expected_started_at: str | None
+        ) -> None:
+            ct_stopped.append(expected_id)
+            ct_live.pop(container.name, None)
+
+        def create_candidate(self, container) -> dict:
+            return self.ensure_started(container)
+
+        def start_candidate(
+            self, container, container_id: str, *, may_start: bool = True
+        ) -> dict:
+            return ct_live[container.name]
+
+    ct_docker = _FakeCtDocker()
+    ct_dir = state_root / "inst-ct-r3"
+    ct_dir.mkdir(mode=0o700, exist_ok=True)
+    ct_cfg = LocalPluginConfig(
+        name="rapidocr-ct-r3",
+        url="http://127.0.0.1:18121",
+        manifest=ct_manifest,
+        network="yoao-plugins",
+        host_port=18121,
+        container_port=8000,
+        cpus=1.0,
+        gpu_verify_keyring={},
+        image_hosts=["ghcr.io"],
+    )
+    ct_dep = LocalPluginDeployment(
+        plugins_api, "http://127.0.0.1:8000", ct_dir, docker=ct_docker
+    )
+    ct_dep.prepare(ct_cfg)
+    ct_active = ct_dep.install(qualify=False)
+    ct_inst_id = str(ct_active.installation.installation_id)
+    ct_receipt_v1 = ct_dep.store.load()
+    ct_v1_rev = ct_active.installation.revision
+    ct_v1_cid = ct_receipt_v1["launch"]["container_id"]
+    runner._deployment_factory = lambda sd: LocalPluginDeployment(
+        plugins_api, "http://127.0.0.1:8000", sd, docker=ct_docker
+    )
+    runner.write_heartbeat()
+
+    ct_receipt_v2 = dict(ct_receipt_v1)
+    ct_receipt_v2["launch"] = {**ct_receipt_v1["launch"], "container_id": "2" * 64}
+    ct_receipt_v2["started_at"] = "2026-12-19T02:00:00Z"
+    ct_dep.store.save(ct_receipt_v2)
+    ct_cur = plugins_api.get(ct_inst_id)
+    plugins_api.by_id[ct_inst_id] = plugins_api._make(
+        ct_cur.installation.installation_id,
+        ct_cur.installation.manifest,
+        "active",
+        ct_v1_rev + 3,
+    )
+
+    api_calls.clear()
+    ct_stopped.clear()
+    for stale_action in ("stop_inference_container", "retire_inference_container"):
+        stale_ct_job = store.reserve(
+            action=stale_action,
+            payload={
+                "installation_id": ct_inst_id,
+                "expected_revision": ct_v1_rev,
+                "expected_launch_identity": {"container_id": ct_v1_cid},
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="r3-node",
+            expected_runner_id=runner.runner_id,
+        )
+        store.publish(stale_ct_job["id"])
+        stale_ct_res = runner.poll_once()
+        assert stale_ct_res is not None and stale_ct_res["status"] == "failed"
+        assert api_calls == []
+        assert ct_stopped == []
+        assert plugins_api.get(ct_inst_id).installation.status == "active"

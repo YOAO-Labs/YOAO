@@ -390,6 +390,8 @@ def build_request_summary(
             "catalog_id",
             "name",
             "package_path",
+            "package_url",
+            "package_sha256",
             "host_port",
             "gpu_resource_id",
             "physical_gpu_uuid",
@@ -407,6 +409,8 @@ def build_request_summary(
             "runtime_mode",
             "image",
             "package_path",
+            "package_url",
+            "package_sha256",
             "host_port",
             "container_port",
             "cpus",
@@ -1441,9 +1445,29 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     "独立 uv 环境仅允许部署受信任的官方插件包"
                 )
-            allowed_roots = list(hb.get("allowed_build_roots") or [])
-            raw_pkg = str(payload.get("package_path") or "")
-            _validate_build_source_path(raw_pkg, allowed_roots)
+            raw_pkg = str(payload.get("package_path") or "").strip()
+            raw_pkg_url = str(payload.get("package_url") or "").strip()
+            raw_pkg_sha = str(payload.get("package_sha256") or "").strip().lower()
+            if raw_pkg_url:
+                parsed_pkg_url = urlparse(raw_pkg_url)
+                if (
+                    parsed_pkg_url.scheme not in {"http", "https"}
+                    or not (parsed_pkg_url.hostname or "").strip()
+                ):
+                    raise DeployerValidationError(
+                        "官方 uv 插件包 package_url 必须为合法的 http:// 或 https:// URL"
+                    )
+                if not re.fullmatch(r"[0-9a-f]{64}", raw_pkg_sha):
+                    raise DeployerValidationError(
+                        "通过 package_url 安装官方 uv 插件包必须提供 64 位小写十六进制 package_sha256"
+                    )
+            elif raw_pkg:
+                allowed_roots = list(hb.get("allowed_build_roots") or [])
+                _validate_build_source_path(raw_pkg, allowed_roots)
+            else:
+                raise DeployerValidationError(
+                    "独立 uv 环境部署必须提供官方 package_url+package_sha256 或受控本地 package_path"
+                )
             host_port = payload.get("host_port")
             allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
             if not isinstance(host_port, int) or host_port not in allowed_ports:
@@ -1526,13 +1550,31 @@ class PluginDeployJobStore:
                         raise DeployerValidationError(
                             "远程独立 uv 环境仅允许部署受信任的官方插件包"
                         )
-                    pkg = _normalize_absolute_posix(
-                        str(payload.get("package_path") or "")
+                    raw_ssh_pkg_url = str(payload.get("package_url") or "").strip()
+                    raw_ssh_pkg_sha = (
+                        str(payload.get("package_sha256") or "").strip().lower()
                     )
-                    if pkg is None:
-                        raise DeployerValidationError(
-                            "远程 uv 插件包路径必须为合法绝对路径且不能包含 .."
+                    if raw_ssh_pkg_url:
+                        parsed_ssh_url = urlparse(raw_ssh_pkg_url)
+                        if (
+                            parsed_ssh_url.scheme not in {"http", "https"}
+                            or not (parsed_ssh_url.hostname or "").strip()
+                        ):
+                            raise DeployerValidationError(
+                                "远程 uv 插件包 package_url 必须为合法的 http:// 或 https:// URL"
+                            )
+                        if not re.fullmatch(r"[0-9a-f]{64}", raw_ssh_pkg_sha):
+                            raise DeployerValidationError(
+                                "远程 uv 插件包使用 package_url 时必须提供 64 位小写十六进制 package_sha256"
+                            )
+                    else:
+                        pkg = _normalize_absolute_posix(
+                            str(payload.get("package_path") or "")
                         )
+                        if pkg is None:
+                            raise DeployerValidationError(
+                                "远程 uv 插件包必须提供官方 package_url+package_sha256 或合法绝对路径 package_path"
+                            )
                 gpu_uuid = payload.get("gpu_uuid")
                 if gpu_uuid is not None and str(gpu_uuid).strip():
                     if not _GPU_UUID_RE.fullmatch(str(gpu_uuid).strip()):
@@ -1663,6 +1705,17 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     f"目标推理容器收据不由部署节点 {hb['deployment']} 纳管"
                 )
+            if (
+                action != "logs_inference_container"
+                and payload.get("expected_revision") is not None
+            ):
+                raw_rev = payload.get("expected_revision")
+                if (
+                    isinstance(raw_rev, bool)
+                    or not isinstance(raw_rev, int)
+                    or raw_rev < 1
+                ):
+                    raise DeployerValidationError("expected_revision 须为正整数")
             if action == "logs_inference_container" and payload.get("tail") is not None:
                 raw_tail = payload.get("tail")
                 if (

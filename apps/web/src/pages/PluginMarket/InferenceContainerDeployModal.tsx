@@ -948,6 +948,8 @@ export function InferenceContainerDeployModal({
       }
       let finalSshImage: string | null = null;
       let finalSshPkg: string | null = null;
+      let finalSshPkgUrl: string | null = null;
+      let finalSshPkgSha: string | null = null;
       if (sshRuntimeMode === "container") {
         let candidate = image.trim();
         if (!candidate) {
@@ -966,11 +968,17 @@ export function InferenceContainerDeployModal({
           return;
         }
         const trimmedPkg = uvPackagePath.trim();
-        if (!trimmedPkg) {
-          setErrorMsg("请填写远端主机上受信任官方插件包的绝对路径。");
+        const resolvedUvUrl = resolvedTargetArtifact?.package_url?.trim() || null;
+        const resolvedUvSha = resolvedTargetArtifact?.package_sha256?.trim() || null;
+        if (trimmedPkg) {
+          finalSshPkg = trimmedPkg;
+        } else if (resolvedUvUrl && resolvedUvSha) {
+          finalSshPkgUrl = resolvedUvUrl;
+          finalSshPkgSha = resolvedUvSha;
+        } else {
+          setErrorMsg("请填写远端主机上受信任官方插件包的绝对路径，或选择含官方下载包的目录插件。");
           return;
         }
-        finalSshPkg = trimmedPkg;
       }
       setSubmitting(true);
       try {
@@ -992,6 +1000,8 @@ export function InferenceContainerDeployModal({
             runtime_mode: sshRuntimeMode,
             image: finalSshImage,
             package_path: finalSshPkg,
+            package_url: finalSshPkgUrl,
+            package_sha256: finalSshPkgSha,
             host_port: parsedTargetPort,
             gpu_uuid: sshGpuUuid.trim() || null,
             source_tier: effectiveSourceTier,
@@ -1017,7 +1027,11 @@ export function InferenceContainerDeployModal({
         setErrorMsg(noExecutionModeReason);
         return;
       }
-      if (uvRootsMissingReason) {
+      const resolvedUvUrl = resolvedTargetArtifact?.package_url?.trim() || null;
+      const resolvedUvSha = resolvedTargetArtifact?.package_sha256?.trim() || null;
+      const trimmedPkg = uvPackagePath.trim();
+      const usingOfficialPackageUrl = !trimmedPkg && Boolean(resolvedUvUrl && resolvedUvSha);
+      if (!usingOfficialPackageUrl && uvRootsMissingReason) {
         setErrorMsg(uvRootsMissingReason);
         return;
       }
@@ -1029,14 +1043,14 @@ export function InferenceContainerDeployModal({
         setErrorMsg("该插件需要 CUDA GPU，请选择可用 GPU 槽位（不会静默改为 CPU）。");
         return;
       }
-      const trimmedPkg = uvPackagePath.trim();
-      if (!trimmedPkg) {
+      if (!trimmedPkg && !usingOfficialPackageUrl) {
         setErrorMsg(
-          "请填写受信任官方插件包在目标机上的目录路径（含 uv.lock 与 yoao-plugin.json）。",
+          "请填写受信任官方插件包在目标机上的目录路径（含 uv.lock 与 yoao-plugin.json），或选择含官方下载包的目录插件。",
         );
         return;
       }
       if (
+        trimmedPkg &&
         Array.isArray(configuredBuildRoots) &&
         configuredBuildRoots.length > 0 &&
         (trimmedPkg.split("/").includes("..") ||
@@ -1072,7 +1086,9 @@ export function InferenceContainerDeployModal({
           deploy_uv: {
             catalog_id: prefill?.catalogId ?? null,
             name: trimmedName,
-            package_path: trimmedPkg,
+            package_path: trimmedPkg || null,
+            package_url: usingOfficialPackageUrl ? resolvedUvUrl : null,
+            package_sha256: usingOfficialPackageUrl ? resolvedUvSha : null,
             host_port: parsedPort,
             gpu_resource_id: selectedGpuSlot?.gpu_resource_id ?? null,
             physical_gpu_uuid: selectedGpuSlot?.physical_gpu_uuid ?? null,

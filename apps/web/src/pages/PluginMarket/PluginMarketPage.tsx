@@ -1768,7 +1768,7 @@ export function PluginMarketPage({
       return;
     }
     let reconcileJobId: string | null = null;
-    if (entry.rawStatus === "prepared") {
+    if (entry.rawStatus === "prepared" || entry.rawStatus === "disabled") {
       const lockedNodeJobs = (deployerStatusQ.data?.jobs ?? []).filter(
         (job) =>
           job.deployment === sshRecord.node.deployment &&

@@ -213,10 +213,13 @@ async def start_trainer_trial_onboarding(
         )
     else:
         raw_pkg = (body.package_path or "").strip()
-        if not raw_pkg and not plugin_id:
+        if not plugin_id:
             raise HTTPException(
                 status_code=422,
-                detail="本地可信包试训必须提供节点白名单包路径或插件标识",
+                detail={
+                    "error_code": "trainer_local_plugin_id_required",
+                    "message": "本地可信训练器试训必须指定已在训练执行器白名单（TRAINING_LOCAL_PLUGINS_FILE）中登记的 plugin_id，不能仅凭任意 Web 路径触发执行。",
+                },
             )
         if raw_pkg:
             if not raw_pkg.startswith("/") or ".." in raw_pkg.split("/"):
@@ -225,6 +228,20 @@ async def start_trainer_trial_onboarding(
                     detail="本地可信包路径必须为不含 .. 的节点绝对路径",
                 )
             package_path = raw_pkg
+        local_allowlisted = await _is_local_plugin_allowlisted_on_executors(
+            db, plugin_id
+        )
+        if not local_allowlisted:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "trainer_local_plugin_not_allowlisted",
+                    "message": (
+                        f"当前没有在线训练执行器在受控白名单（TRAINING_LOCAL_PLUGINS_FILE / local-plugins.json）中声明可信本地训练器 {plugin_id!r}，"
+                        "试训任务将无法被任何节点认领；请先在训练节点配置受控权限（0600/0644）的 local-plugins.json 并重启执行器后再试。"
+                    ),
+                },
+            )
         source_tier = "official"
 
     profile = _effective_security_profile()
@@ -369,11 +386,27 @@ async def retry_trainer_plugin_trial(
         if profile == "strict"
         else (False if body.auto_enable is False else bool(body.auto_enable or False))
     )
+    local_allowlisted = False
+    if target.execution_mode == "local_process":
+        local_allowlisted = await _is_local_plugin_allowlisted_on_executors(
+            db, target.plugin_id
+        )
+        if not local_allowlisted:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "trainer_local_plugin_not_allowlisted",
+                    "message": (
+                        f"当前没有在线训练执行器在白名单中声明本地训练器 {target.plugin_id!r}，"
+                        "拒绝将不可认领的本地试训任务写入队列。"
+                    ),
+                },
+            )
     source_tier = resolve_verified_trainer_source_tier(
         execution_mode=target.execution_mode,
         plugin_id=target.plugin_id,
         artifact=target.artifact,
-        local_allowlisted=(target.execution_mode == "local_process"),
+        local_allowlisted=local_allowlisted,
     )
 
     try:

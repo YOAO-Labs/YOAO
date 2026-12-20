@@ -315,16 +315,12 @@ def build_manifest_service_env(
             "ML_BACKEND_OPERATIONS_DIR",
             str(runtime_config.data_dir / "ml-backend-operations"),
         )
-        env.setdefault(
-            "PLUGIN_DEPLOY_OPERATIONS_DIR",
-            str(runtime_config.data_dir / "plugin-deploy-operations"),
+        env["PLUGIN_DEPLOY_OPERATIONS_DIR"] = str(
+            runtime_config.data_dir / "plugin-deploy-operations"
         )
-        env.setdefault(
-            "PLUGIN_DEPLOYER_STATE_ROOT", str(runtime_config.runner_state_root)
-        )
-        env.setdefault(
-            "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
-            str(runtime_config.runner_package_root),
+        env["PLUGIN_DEPLOYER_STATE_ROOT"] = str(runtime_config.runner_state_root)
+        env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = str(
+            runtime_config.runner_package_root
         )
         env["XDG_CACHE_HOME"] = str(runtime_config.cache_dir)
         env.setdefault("PYTHONPYCACHEPREFIX", str(runtime_config.cache_dir / "pycache"))
@@ -349,10 +345,8 @@ def build_manifest_service_env(
                 env[env_key] = endpoint_val
 
         env["PLUGIN_DEPLOYER_API_URL"] = runtime_config.api_url
-        env.setdefault("PLUGIN_DEPLOYER_ENDPOINT_HOST", runtime_config.connect_host)
-        env.setdefault(
-            "PLUGIN_DEPLOYER_ALLOWED_PORTS", runtime_config.runner_allowed_ports
-        )
+        env["PLUGIN_DEPLOYER_ENDPOINT_HOST"] = runtime_config.connect_host
+        env["PLUGIN_DEPLOYER_ALLOWED_PORTS"] = runtime_config.runner_allowed_ports
         bypass_hosts = ["127.0.0.1", "localhost", "::1", runtime_config.connect_host]
         if runtime_config.bind_host not in {"0.0.0.0", "::"}:
             bypass_hosts.append(runtime_config.bind_host)

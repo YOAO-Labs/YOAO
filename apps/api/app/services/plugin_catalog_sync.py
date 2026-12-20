@@ -1271,6 +1271,7 @@ async def _sync_single_plugin(
         target_artifacts: list[CatalogTargetArtifactOut] = []
         catalog_weights: list[CatalogWeightAssetOut] = []
         catalog_models: list[str] = []
+        aux_parse_warnings: list[str] = []
 
         docs_bytes, license_bytes = await _fetch_docs_and_license(
             raw_base=raw_base, rel_files=rel_files, bytes_fetcher=bytes_fetcher
@@ -1539,7 +1540,20 @@ async def _sync_single_plugin(
                     aux_doc = loads_strict_json(
                         aux_bytes, max_bytes=MAX_MANIFEST_BYTES, label=aux_name
                     )
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError) as exc:
+                    aux_parse_warnings.append(
+                        f"{repo_path}/{aux_name}: 清单 JSON 解析失败（{exc}），拒绝回退内置清单"
+                    )
+                    files.append(
+                        DetectedPluginFileOut(
+                            path=aux_name,
+                            role_label="制品与权重清单",
+                            required=False,
+                            status="invalid",
+                            size_bytes=len(aux_bytes),
+                            detail=f"JSON 解析失败：{exc}",
+                        )
+                    )
                     continue
                 hashed_files[aux_name] = aux_bytes
                 if (
@@ -1602,7 +1616,9 @@ async def _sync_single_plugin(
                                 update={"lockfile_sha256": t_sha}
                             )
 
-            builtin_fallback = get_builtin_official_catalog_item(slug)
+            builtin_fallback = (
+                None if aux_parse_warnings else get_builtin_official_catalog_item(slug)
+            )
             if builtin_fallback is not None:
                 if not target_artifacts:
                     target_artifacts = [
@@ -1694,7 +1710,7 @@ async def _sync_single_plugin(
                 theme_tokens=theme_tokens,
                 match_plugin_ids=match_plugin_ids,
             ),
-            None,
+            " ; ".join(aux_parse_warnings) if aux_parse_warnings else None,
         )
 
 

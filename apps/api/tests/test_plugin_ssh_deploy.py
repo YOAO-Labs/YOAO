@@ -2184,3 +2184,1355 @@ def test_ssh_update_carries_forward_identical_asset_approval(tmp_path: Path) -> 
     assert upd.descriptor.artifact == cand_art
     assert upd.descriptor.asset_manifest_sha256 == asset_sha
     assert upd.expected_installation_revision == 3
+
+
+def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R3: SSH receipt separates install_job_id vs pending_start_job_id; disabled instance reconciles by restart job ID; stale stops & mismatches are rejected without retaining secrets."""
+    ops_dir = tmp_path / "ops"
+    state_root = tmp_path / "state"
+    state_root.mkdir(mode=0o700, exist_ok=True)
+    store = PluginDeployJobStore(ops_dir)
+    plugins_api = _FakePluginsApi()
+    fp = f"SHA256:{'A' * 43}"
+    pinned_img = f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}"
+    img_id = f"sha256:{'1' * 64}"
+    cid_gen1 = "1" * 64
+    cid_gen2 = "2" * 64
+
+    remote_state: dict[str, object] = {
+        "cid": cid_gen1,
+        "last_job_id": None,
+        "stop_calls": [],
+    }
+    manifest = PluginManifest.model_validate(_sample_manifest_dict(artifact=pinned_img))
+    facts = plugin_ssh_deployer.RemoteHostFacts(
+        os_name="linux",
+        arch="x86_64",
+        docker_available=True,
+        nvidia_container_runtime_available=False,
+        uv_available=True,
+        free_disk_mb=40960,
+        gpus=[],
+        nvidia_driver_version=None,
+        port_in_use=False,
+        python_version="3.12.4",
+        host_boot_id="ssh-boot-r3-1",
+    )
+
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "inspect_remote_host", lambda *a, **k: facts
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "validate_remote_host_preflight", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "ensure_remote_image",
+        lambda *a, **k: plugin_ssh_deployer.ImageTransferReport(
+            strategy="reused_existing",
+            ssh_bytes_transferred=0,
+            verified_image_id=img_id,
+            verified_arch="amd64",
+            verified_digest="a" * 64,
+            image_target=pinned_img,
+        ),
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "inspect_remote_plugin_image",
+        lambda *a, **k: {
+            "manifest": manifest,
+            "image_id": img_id,
+            "qualification_command": None,
+        },
+    )
+
+    def _fake_deploy_remote(*a, **kw):
+        remote_state["cid"] = cid_gen1
+        remote_state["last_job_id"] = kw.get("job_id")
+        return {
+            "container_id": cid_gen1,
+            "image_id": img_id,
+            "host_boot_id": "ssh-boot-r3-1",
+        }
+
+    def _fake_manage_remote(client, *, operation: str, restart_spec=None, **kw):
+        if operation == "reauth_preflight":
+            return {"ok": True, "container_id": remote_state["cid"]}
+        if operation == "restart":
+            remote_state["cid"] = cid_gen2
+            remote_state["last_job_id"] = (restart_spec or {}).get("job_id")
+            return {
+                "container_id": cid_gen2,
+                "image_id": img_id,
+                "host_boot_id": "ssh-boot-r3-1",
+            }
+        if operation in {"stop", "uninstall"}:
+            remote_state["stop_calls"].append(
+                (operation, kw.get("expected_container_id"))
+            )  # type: ignore[union-attr]
+            return {"stopped": True}
+        return {"ok": True}
+
+    def _fake_reconcile(client, *, job_id: str, **kw):
+        if job_id != remote_state["last_job_id"]:
+            raise plugin_ssh_deployer.SshDeployError(
+                "remote launch-meta job_id mismatch"
+            )
+        return {
+            "container_id": str(remote_state["cid"]),
+            "image_id": img_id,
+            "host_boot_id": "ssh-boot-r3-1",
+        }
+
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "deploy_remote_container", _fake_deploy_remote
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "manage_remote_instance", _fake_manage_remote
+    )
+    monkeypatch.setattr(plugin_ssh_deployer, "reconcile_remote_launch", _fake_reconcile)
+
+    class _DummySsh:
+        def close(self) -> None:
+            return
+
+    creds_seen: list[dict] = []
+
+    def _open_ssh(**kw):
+        if kw.get("expected_fingerprint") != fp:
+            raise plugin_ssh_deployer.SshDeployError("SSH 主机指纹不匹配，拒绝接管")
+        return _DummySsh()
+
+    def _consume_cred(cid: str, **kw):
+        return {"auth_method": "password", "password": f"one-time-pw-{cid}"}
+
+    fail_next_activate = {"flag": False}
+    orig_activate = plugins_api.activate
+
+    def _flaky_activate(inst_id: str, req):
+        if fail_next_activate["flag"]:
+            fail_next_activate["flag"] = False
+            raise RuntimeError("network dropped before activate receipt")
+        return orig_activate(inst_id, req)
+
+    plugins_api.activate = _flaky_activate  # type: ignore[method-assign]
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="ssh-r3",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18220],
+        api_client=SimpleNamespace(plugins=plugins_api),
+        runtime=SimpleNamespace(),
+        ssh_credential_consumer=_consume_cred,
+        ssh_client_factory=_open_ssh,
+        remote_endpoint_prober=lambda h, p, tok: ({"ready": True, "device": "cpu"}, {}),
+        retirement_checker=lambda _id: None,
+        runner_id="runner-ssh-r3",
+    )
+    runner.write_heartbeat()
+    orig_open_pinned = runner._open_pinned_ssh_client
+
+    def _spy_open_pinned(**kw):
+        creds_seen.append(kw["cred"])
+        return orig_open_pinned(**kw)
+
+    monkeypatch.setattr(runner, "_open_pinned_ssh_client", _spy_open_pinned)
+
+    deploy_job = store.reserve(
+        action="deploy_inference_ssh",
+        payload={
+            "name": "rapidocr-ssh-r3",
+            "image": pinned_img,
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-deploy-1",
+            "runtime_mode": "container",
+            "host_port": 18220,
+            "cpus": 2,
+            "source_tier": "official",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r3",
+        expected_runner_id="runner-ssh-r3",
+    )
+    store.publish(deploy_job["id"])
+    dep_done = runner.poll_once()
+    assert dep_done is not None and dep_done["status"] == "succeeded"
+    inst_id = dep_done["result"]["installation_id"]
+    rev_v1 = plugins_api.get(inst_id).installation.revision
+
+    fail_next_activate["flag"] = True
+    restart_job = store.reserve(
+        action="manage_inference_ssh",
+        payload={
+            "installation_id": inst_id,
+            "expected_revision": rev_v1,
+            "expected_launch_identity": {"container_id": cid_gen1},
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-restart-1",
+            "runtime_mode": "container",
+            "operation": "restart",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r3",
+        expected_runner_id="runner-ssh-r3",
+    )
+    store.publish(restart_job["id"])
+    restart_done = runner.poll_once()
+    assert restart_done is not None and restart_done["status"] == "failed"
+    assert restart_done["requires_inspection"] is True
+    assert plugins_api.get(inst_id).installation.status == "disabled"
+
+    receipt_after_drop = json.loads(
+        (state_root / inst_id / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt_after_drop["install_job_id"] == deploy_job["id"]
+    assert receipt_after_drop["pending_start_job_id"] == restart_job["id"]
+    assert receipt_after_drop["requires_inspection"] is True
+
+    bad_fp_job = store.reserve(
+        action="manage_inference_ssh",
+        payload={
+            "installation_id": inst_id,
+            "reconcile_job_id": restart_job["id"],
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": f"SHA256:{'Z' * 43}",
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-bad-fp",
+            "runtime_mode": "container",
+            "operation": "reauth_preflight",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r3",
+        expected_runner_id="runner-ssh-r3",
+    )
+    store.publish(bad_fp_job["id"])
+    bad_fp_done = runner.poll_once()
+    assert bad_fp_done is not None and bad_fp_done["status"] == "failed"
+    assert creds_seen[-1] == {}
+    for p in state_root.rglob("*"):
+        if p.is_file():
+            assert "one-time-pw-" not in p.read_text(encoding="utf-8", errors="ignore")
+
+    rec_job = store.reserve(
+        action="manage_inference_ssh",
+        payload={
+            "installation_id": inst_id,
+            "reconcile_job_id": restart_job["id"],
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-reconcile-ok",
+            "runtime_mode": "container",
+            "operation": "reauth_preflight",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r3",
+        expected_runner_id="runner-ssh-r3",
+    )
+    store.publish(rec_job["id"])
+    rec_done = runner.poll_once()
+    assert rec_done is not None and rec_done["status"] == "succeeded"
+    assert plugins_api.get(inst_id).installation.status == "active"
+    receipt_recovered = json.loads(
+        (state_root / inst_id / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt_recovered["install_job_id"] == deploy_job["id"]
+    assert "pending_start_job_id" not in receipt_recovered
+    assert receipt_recovered["launch"]["container_id"] == cid_gen2
+
+    plugins_api.calls.clear()
+    for stale_op in ("stop", "uninstall"):
+        stale_ssh = store.reserve(
+            action="manage_inference_ssh",
+            payload={
+                "installation_id": inst_id,
+                "expected_revision": rev_v1,
+                "expected_launch_identity": {"container_id": cid_gen1},
+                "ssh_host": "10.20.0.88",
+                "ssh_port": 22,
+                "ssh_username": "yoao",
+                "expected_host_key_fingerprint": fp,
+                "auth_method": "password",
+                "ephemeral_credential_id": f"cred-stale-{stale_op}",
+                "runtime_mode": "container",
+                "operation": stale_op,
+            },
+            requested_by_id=str(uuid.uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="ssh-r3",
+            expected_runner_id="runner-ssh-r3",
+        )
+        store.publish(stale_ssh["id"])
+        stale_res = runner.poll_once()
+        assert stale_res is not None and stale_res["status"] == "failed"
+        assert remote_state["stop_calls"] == []
+        assert not any(
+            c[0] in {"disable", "quiesce", "retire"} for c in plugins_api.calls
+        )
+        assert plugins_api.get(inst_id).installation.status == "active"
+
+
+def _build_valid_cuda_lifecycle_report(
+    *,
+    manifest: PluginManifest,
+    image_id: str,
+    registry_id: str,
+    gpu_resource_id: str,
+    gpu_uuid: str,
+) -> tuple[dict, str]:
+    from yoao_lifecycle_contract import (
+        EVIDENCE_SCHEMA_VERSION,
+        memory_cycle_evidence,
+        validate_managed_lifecycle_evidence,
+    )
+
+    pools_dict = {
+        name: pool.model_dump(mode="json") for name, pool in manifest.pools.items()
+    }
+    versions = {
+        "revision": "1",
+        "libreyolo": "1.6.0",
+        "torch": "2.14.1+cu132",
+        "torchvision": "0.29.1+cu132",
+        "device": "cuda",
+        "cuda_build": "13.2",
+        "precision": "fp32",
+        "half": "false",
+        "amp": "false",
+        "tf32": "false",
+        "plugin_id": manifest.plugin_id,
+        "plugin_version": manifest.version,
+        "artifact": manifest.artifact,
+        "asset_manifest_sha256": manifest.asset_manifest_sha256,
+        "registry_id": registry_id,
+        "gpu_resource_id": gpu_resource_id,
+        "driver_version": "580.65",
+    }
+    cycles = [
+        memory_cycle_evidence(
+            cycle=i,
+            generation=str(i * 2),
+            context_samples_mb=[100] * 5,
+            loaded_samples_mb=[1100] * 3,
+            unloaded_samples_mb=[120] * 5,
+        )
+        for i in (1, 2)
+    ]
+    report = validate_managed_lifecycle_evidence(
+        {
+            "schema_version": EVIDENCE_SCHEMA_VERSION,
+            "backend_name": manifest.plugin_id,
+            "generated_at": "2026-12-19T00:00:00Z",
+            "passed": True,
+            "blockers": [],
+            "deployment": {
+                "git_commit": "a" * 40,
+                "image_id": image_id,
+                "runtime_versions": versions,
+                "pool_topology": {
+                    "registry_id": registry_id,
+                    "gpu_resource_id": gpu_resource_id,
+                    "pools": pools_dict,
+                },
+            },
+            "artifacts": [
+                {
+                    "kind": kind,
+                    "name": kind,
+                    "size_bytes": 1,
+                    "sha256": "a" * 64,
+                    "approval_ref": "通过",
+                }
+                for kind in ("weight", "fixture")
+            ],
+            "gpu": {
+                "uuid": gpu_uuid,
+                "total_memory_mb": 24576,
+                "driver_version": "580.65",
+                "runtime_version": "13.2",
+                "visible_device_count": 1,
+            },
+            "cycles": cycles,
+            "contract_checks": dict.fromkeys(
+                (
+                    "managed_lifecycle_advertised",
+                    "real_inference",
+                    "provider_or_device_gpu",
+                    "busy_unload_rejected",
+                    "cancel_accounting",
+                    "stale_generation_rejected",
+                    "token_replay_rejected",
+                    "partial_headers_rejected",
+                    "full_cleanup",
+                ),
+                True,
+            ),
+            "final_residency": {
+                "state": "unloaded",
+                "gpu_loaded": False,
+                "evictable": False,
+                "draining": False,
+                "active_requests": 0,
+                "builders": 0,
+                "borrowers": 0,
+                "generation": "1",
+                "boot_id": "ssh-boot-1",
+                "lifecycle_gate": "enforce",
+                "control_epoch": "1",
+                "identity": {
+                    "audience": "aap-gpu-lifecycle",
+                    "backend_registry_id": registry_id,
+                    "gpu_resource_id": gpu_resource_id,
+                },
+                "pools": {
+                    name: {
+                        "resident": False,
+                        "device": "cuda:0",
+                        "provider": "CUDAExecutionProvider",
+                    }
+                    for name in pools_dict
+                },
+            },
+            "runtime_ephemera_clean": True,
+        }
+    )
+    canon = json.dumps(
+        report,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("utf-8")
+    return report, hashlib.sha256(canon).hexdigest()
+
+
+def test_r4_remote_cuda_qualification_protocol_and_real_platform_activation_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R4: Remote CUDA containers run isolated qualification and pass/fail real platform verify_qualification checks."""
+    from app.services.plugin_installation_observation import (
+        PluginObservationRejected,
+        verify_qualification,
+    )
+    from yoao_inference_contract.plugin import (
+        PluginInstallation,
+        PluginInstallationResponse,
+        PluginLaunchReceipt,
+        PluginLifecycleQualification,
+        PluginResourceBinding,
+    )
+    from yoao_protocol_v2.lifecycle import (
+        BackendResidency,
+        BoundLifecycleIdentity,
+        LifecycleGate,
+        LifecycleState,
+        PoolResidency,
+    )
+
+    ssh_mod = plugin_ssh_deployer
+    inst_uuid = uuid.uuid4()
+    reg_uuid = uuid.uuid4()
+    gpu_uuid = "GPU-11111111-2222-3333-4444-555555555555"
+    gpu_res_id = f"ssh:10.20.0.88/{gpu_uuid}"
+    pinned_img = f"ghcr.io/yoao-labs/libreyolo-cuda@sha256:{'c' * 64}"
+    img_id = f"sha256:{'d' * 64}"
+    manifest_dict = _sample_manifest_dict(artifact=pinned_img)
+    manifest_dict["resource"] = {
+        "device": "cuda",
+        "memory_mb": 2048,
+        "gpu_memory_mb": 1024,
+    }
+    manifest = PluginManifest.model_validate(manifest_dict)
+
+    valid_report, valid_sha = _build_valid_cuda_lifecycle_report(
+        manifest=manifest,
+        image_id=img_id,
+        registry_id=str(reg_uuid),
+        gpu_resource_id=gpu_res_id,
+        gpu_uuid=gpu_uuid,
+    )
+
+    seen_cmds: list[str] = []
+    written_files: dict[str, bytes] = {}
+
+    def fake_exec(client, cmd: str, *, timeout: float = 30.0):
+        seen_cmds.append(cmd)
+        if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
+            return 0, f"/home/yoao/.local/state/yoao-remote-plugins/{inst_uuid}\n", ""
+        if cmd == "id -u && id -g":
+            return 0, "1000\n1000\n", ""
+        if "docker run --rm --network none" in cmd:
+            assert f"--gpus device={gpu_uuid}" in cmd
+            assert "--cap-drop ALL" in cmd
+            assert "--security-opt no-new-privileges:true" in cmd
+            return 0, "qualification ok\n", ""
+        if "report.json" in cmd and "cat " in cmd:
+            return 0, json.dumps(valid_report), ""
+        if "docker inspect --format '{{.Id}}'" in cmd:
+            return 1, "", "No such container"
+        if "docker run -d" in cmd:
+            assert f"--gpus device={gpu_uuid}" in cmd
+            assert "/var/lib/yoao-plugin-qualification/report.json:ro" in cmd
+            return 0, "e" * 64 + "\n", ""
+        if (
+            "docker inspect --format '{{.Id}}|{{.Image}}|{{.State.Running}}|{{.State.StartedAt}}'"
+            in cmd
+        ):
+            return 0, f"{'e' * 64}|{img_id}|true|2026-12-19T00:00:00Z\n", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(ssh_mod, "_exec_fixed", fake_exec)
+    monkeypatch.setattr(
+        ssh_mod,
+        "_write_remote_private_file",
+        lambda _c, path, content, mode=0o600: written_files.__setitem__(path, content),
+    )
+
+    q_out = ssh_mod.run_remote_qualification(
+        object(),
+        installation_id=str(inst_uuid),
+        registry_id=str(reg_uuid),
+        image_ref=pinned_img,
+        image_id=img_id,
+        qualification_command=["python", "-m", "plugin.qualify"],
+        gpu_uuid=gpu_uuid,
+        gpu_resource_id=gpu_res_id,
+        manifest=manifest,
+        cpus=2.0,
+        memory_mb=2048,
+    )
+    assert q_out["sha256"] == valid_sha
+    assert any(p.endswith("/qualification.json") for p in written_files)
+
+    facts = ssh_mod.RemoteHostFacts(
+        os_name="linux",
+        arch="x86_64",
+        docker_available=True,
+        nvidia_container_runtime_available=True,
+        uv_available=True,
+        free_disk_mb=50000,
+        gpus=[{"physical_gpu_uuid": gpu_uuid, "name": "RTX", "memory_mb": 24576}],
+        nvidia_driver_version="580.65",
+        port_in_use=False,
+        host_boot_id="ssh-gpu-boot-1",
+    )
+    with pytest.raises(ssh_mod.SshDeployError, match="资格报告"):
+        ssh_mod.deploy_remote_container(
+            object(),
+            installation_id=str(inst_uuid),
+            image_ref=pinned_img,
+            expected_image_id=img_id,
+            host_port=18910,
+            gpu_uuid=gpu_uuid,
+            gpu_resource_id=gpu_res_id,
+            manifest=manifest,
+            facts=facts,
+        )
+
+    launched = ssh_mod.deploy_remote_container(
+        object(),
+        installation_id=str(inst_uuid),
+        image_ref=pinned_img,
+        expected_image_id=img_id,
+        host_port=18910,
+        gpu_uuid=gpu_uuid,
+        gpu_resource_id=gpu_res_id,
+        manifest=manifest,
+        qualification_sha256=q_out["sha256"],
+        qualification_report=q_out["report"],
+        facts=facts,
+    )
+    assert launched["container_id"] == "e" * 64
+    meta_bytes = next(
+        v for k, v in written_files.items() if k.endswith("/launch-meta.json")
+    )
+    assert json.loads(meta_bytes.decode("utf-8"))["qualification_sha256"] == valid_sha
+
+    binding = PluginResourceBinding(
+        gpu_resource_id=gpu_res_id,
+        physical_gpu_uuid=gpu_uuid,
+        logical_device="cuda:0",
+    )
+    inst_resp = PluginInstallationResponse(
+        registry_id=reg_uuid,
+        installation=PluginInstallation(
+            installation_id=inst_uuid,
+            execution_mode="container",
+            status="prepared",
+            revision=1,
+            manifest=manifest,
+            resource=binding,
+        ),
+    )
+    receipt = PluginLaunchReceipt(
+        installation_id=inst_uuid,
+        registry_id=reg_uuid,
+        artifact=pinned_img,
+        image_id=img_id,
+        container_id="e" * 64,
+        resource=binding,
+    )
+    health = {
+        "gpu_info": {
+            "uuid": gpu_uuid,
+            "driver_version": "580.65",
+            "total_memory_mb": 24576,
+        }
+    }
+    setup = {
+        "runtime_info": {
+            "driver_version": "580.65",
+            "total_memory_mb": 24576,
+            "cuda_build": "13.2",
+            "runtime_versions": valid_report["deployment"]["runtime_versions"],
+        }
+    }
+    residency = BackendResidency(
+        state=LifecycleState.UNLOADED,
+        gpu_loaded=False,
+        active_requests=0,
+        builders=0,
+        borrowers=0,
+        draining=False,
+        evictable=False,
+        generation="1",
+        pools={
+            name: PoolResidency(
+                resident=False, device="cuda:0", provider="CUDAExecutionProvider"
+            )
+            for name in manifest.pools
+        },
+        boot_id="ssh-boot-1",
+        lifecycle_gate=LifecycleGate.ENFORCE,
+        control_epoch="1",
+        identity=BoundLifecycleIdentity(
+            backend_registry_id=str(reg_uuid),
+            gpu_resource_id=gpu_res_id,
+        ),
+    )
+    good_qual = PluginLifecycleQualification(
+        report=q_out["report"], sha256=q_out["sha256"]
+    )
+
+    verify_qualification(inst_resp, receipt, good_qual, health, setup, residency)
+
+    with pytest.raises(PluginObservationRejected, match="required"):
+        verify_qualification(inst_resp, receipt, None, health, setup, residency)
+
+    with pytest.raises(ValueError, match="digest mismatch"):
+        PluginLifecycleQualification(report=q_out["report"], sha256="0" * 64)
+    bad_sha_qual = PluginLifecycleQualification.model_construct(
+        report=q_out["report"], sha256="0" * 64
+    )
+    with pytest.raises(PluginObservationRejected):
+        verify_qualification(inst_resp, receipt, bad_sha_qual, health, setup, residency)
+
+    wrong_gpu_report, wrong_gpu_sha = _build_valid_cuda_lifecycle_report(
+        manifest=manifest,
+        image_id=img_id,
+        registry_id=str(reg_uuid),
+        gpu_resource_id=gpu_res_id,
+        gpu_uuid="GPU-99999999-2222-3333-4444-555555555555",
+    )
+    with pytest.raises(PluginObservationRejected):
+        verify_qualification(
+            inst_resp,
+            receipt,
+            PluginLifecycleQualification(report=wrong_gpu_report, sha256=wrong_gpu_sha),
+            health,
+            setup,
+            residency,
+        )
+
+    swapped_img_report, swapped_img_sha = _build_valid_cuda_lifecycle_report(
+        manifest=manifest,
+        image_id=f"sha256:{'f' * 64}",
+        registry_id=str(reg_uuid),
+        gpu_resource_id=gpu_res_id,
+        gpu_uuid=gpu_uuid,
+    )
+    with pytest.raises(PluginObservationRejected):
+        verify_qualification(
+            inst_resp,
+            receipt,
+            PluginLifecycleQualification(
+                report=swapped_img_report, sha256=swapped_img_sha
+            ),
+            health,
+            setup,
+            residency,
+        )
+
+    replayed_report, replayed_sha = _build_valid_cuda_lifecycle_report(
+        manifest=manifest,
+        image_id=img_id,
+        registry_id=str(uuid.uuid4()),
+        gpu_resource_id=gpu_res_id,
+        gpu_uuid=gpu_uuid,
+    )
+    with pytest.raises(PluginObservationRejected):
+        verify_qualification(
+            inst_resp,
+            receipt,
+            PluginLifecycleQualification(report=replayed_report, sha256=replayed_sha),
+            health,
+            setup,
+            residency,
+        )
+
+
+def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R4: Runner executes remote CUDA qualification on install, reuses matching evidence on restart/reconcile, and never activates CUDA without qualification."""
+    ops_dir = tmp_path / "ops"
+    state_root = tmp_path / "state"
+    state_root.mkdir(mode=0o700, exist_ok=True)
+    store = PluginDeployJobStore(ops_dir)
+    plugins_api = _FakePluginsApi()
+    fp = f"SHA256:{'B' * 43}"
+    gpu_uuid = "GPU-11111111-2222-3333-4444-555555555555"
+    pinned_img = f"ghcr.io/yoao-labs/libreyolo-cuda@sha256:{'c' * 64}"
+    img_id = f"sha256:{'d' * 64}"
+    manifest_dict = _sample_manifest_dict(artifact=pinned_img)
+    manifest_dict["resource"] = {
+        "device": "cuda",
+        "memory_mb": 2048,
+        "gpu_memory_mb": 1024,
+    }
+    manifest = PluginManifest.model_validate(manifest_dict)
+
+    facts = plugin_ssh_deployer.RemoteHostFacts(
+        os_name="linux",
+        arch="x86_64",
+        docker_available=True,
+        nvidia_container_runtime_available=True,
+        uv_available=True,
+        free_disk_mb=50000,
+        gpus=[{"physical_gpu_uuid": gpu_uuid, "name": "RTX", "memory_mb": 24576}],
+        nvidia_driver_version="580.65",
+        port_in_use=False,
+        host_boot_id="ssh-gpu-boot-2",
+    )
+
+    qual_runs: list[str] = []
+    activated_quals: list[object] = []
+    deploy_quals: list[str | None] = []
+
+    def _fake_run_qual(
+        client,
+        *,
+        installation_id,
+        registry_id,
+        image_ref,
+        image_id,
+        gpu_uuid,
+        gpu_resource_id,
+        manifest,
+        **kw,
+    ):
+        qual_runs.append(installation_id)
+        rep, sha = _build_valid_cuda_lifecycle_report(
+            manifest=manifest,
+            image_id=image_id,
+            registry_id=registry_id,
+            gpu_resource_id=gpu_resource_id,
+            gpu_uuid=gpu_uuid,
+        )
+        return {
+            "report": rep,
+            "sha256": sha,
+            "image_id": image_id,
+            "gpu_uuid": gpu_uuid,
+            "registry_id": registry_id,
+            "artifact": image_ref,
+            "remote_qualification_path": f"/home/yoao/.local/state/yoao-remote-plugins/{installation_id}/qualification.json",
+        }
+
+    def _fake_deploy_remote(*a, **kw):
+        deploy_quals.append(kw.get("qualification_sha256"))
+        assert kw.get("qualification_sha256") is not None
+        assert kw.get("qualification_report") is not None
+        return {
+            "container_id": "1" * 64,
+            "image_id": img_id,
+            "host_boot_id": "ssh-gpu-boot-2",
+        }
+
+    def _fake_manage_remote(client, *, operation: str, restart_spec=None, **kw):
+        if operation == "reauth_preflight":
+            return {"ok": True, "container_id": "1" * 64}
+        if operation == "restart":
+            assert restart_spec is not None and restart_spec.get("qualification_sha256")
+            return {
+                "container_id": "2" * 64,
+                "image_id": img_id,
+                "host_boot_id": "ssh-gpu-boot-2",
+            }
+        return {"ok": True}
+
+    orig_activate = plugins_api.activate
+
+    def _checking_activate(inst_id: str, req):
+        assert req.qualification is not None, (
+            "CUDA container activate must carry qualification"
+        )
+        activated_quals.append(req.qualification.sha256)
+        return orig_activate(inst_id, req)
+
+    plugins_api.activate = _checking_activate  # type: ignore[method-assign]
+
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "inspect_remote_host", lambda *a, **k: facts
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "validate_remote_host_preflight", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "ensure_remote_image",
+        lambda *a, **k: plugin_ssh_deployer.ImageTransferReport(
+            strategy="reused_existing",
+            ssh_bytes_transferred=0,
+            verified_image_id=img_id,
+            verified_arch="amd64",
+            verified_digest="c" * 64,
+            image_target=pinned_img,
+        ),
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "inspect_remote_plugin_image",
+        lambda *a, **k: {
+            "manifest": manifest,
+            "image_id": img_id,
+            "qualification_command": ["python", "-m", "plugin.qualify"],
+        },
+    )
+    monkeypatch.setattr(plugin_ssh_deployer, "run_remote_qualification", _fake_run_qual)
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "deploy_remote_container", _fake_deploy_remote
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "manage_remote_instance", _fake_manage_remote
+    )
+
+    class _DummySsh:
+        def close(self) -> None:
+            return
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="ssh-r4",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18230],
+        api_client=SimpleNamespace(plugins=plugins_api),
+        runtime=SimpleNamespace(),
+        ssh_credential_consumer=lambda cid, **kw: {
+            "auth_method": "password",
+            "password": f"pw-{cid}",
+        },
+        ssh_client_factory=lambda **kw: _DummySsh(),
+        remote_endpoint_prober=lambda h, p, tok: (
+            {"ready": True, "device": "cuda", "gpu_info": {"device_uuid": gpu_uuid}},
+            {},
+        ),
+        retirement_checker=lambda _id: None,
+        runner_id="runner-ssh-r4",
+    )
+    runner.write_heartbeat()
+
+    j_install = store.reserve(
+        action="deploy_inference_ssh",
+        payload={
+            "name": "libreyolo-ssh-cuda",
+            "image": pinned_img,
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-r4-1",
+            "runtime_mode": "container",
+            "host_port": 18230,
+            "cpus": 2,
+            "gpu_uuid": gpu_uuid,
+            "source_tier": "official",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r4",
+        expected_runner_id="runner-ssh-r4",
+    )
+    store.publish(j_install["id"])
+    res_install = runner.poll_once()
+    assert res_install is not None and res_install["status"] == "succeeded", (
+        res_install.get("error") if res_install else None
+    )
+    inst_id = res_install["result"]["installation_id"]
+    assert len(qual_runs) == 1
+    assert len(activated_quals) == 1
+    assert (state_root / inst_id / "qualification.json").is_file()
+
+    j_restart = store.reserve(
+        action="manage_inference_ssh",
+        payload={
+            "installation_id": inst_id,
+            "expected_revision": plugins_api.get(inst_id).installation.revision,
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-r4-2",
+            "runtime_mode": "container",
+            "operation": "restart",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r4",
+        expected_runner_id="runner-ssh-r4",
+    )
+    store.publish(j_restart["id"])
+    res_restart = runner.poll_once()
+    assert res_restart is not None and res_restart["status"] == "succeeded", (
+        res_restart.get("error") if res_restart else None
+    )
+    assert len(qual_runs) == 1, (
+        "Restart with matching identity should reuse persisted qualification"
+    )
+    assert len(activated_quals) == 2 and activated_quals[0] == activated_quals[1]
+
+    def _set_status(target_id: str, new_status: str) -> None:
+        cur = plugins_api.records[target_id]
+        plugins_api.records[target_id] = cur.model_copy(
+            update={
+                "installation": cur.installation.model_copy(
+                    update={"status": new_status}
+                )
+            }
+        )
+
+    _set_status(inst_id, "prepared")
+    reconcile_job_id = j_install["id"]
+    good_report = json.loads(
+        (state_root / inst_id / "qualification.json").read_text(encoding="utf-8")
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "reconcile_remote_launch",
+        lambda *a, **k: {
+            "verified": True,
+            "runtime_mode": "container",
+            "job_id": reconcile_job_id,
+            "installation_id": inst_id,
+            "registry_id": str(plugins_api.get(inst_id).registry_id),
+            "container_id": "3" * 64,
+            "image_id": img_id,
+            "artifact": pinned_img,
+            "qualification_sha256": activated_quals[0],
+            "qualification_report": good_report,
+        },
+    )
+    j_reconcile_ok = store.reserve(
+        action="manage_inference_ssh",
+        payload={
+            "installation_id": inst_id,
+            "expected_revision": plugins_api.get(inst_id).installation.revision,
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-r4-3",
+            "runtime_mode": "container",
+            "operation": "reauth_preflight",
+            "reconcile_job_id": reconcile_job_id,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r4",
+        expected_runner_id="runner-ssh-r4",
+    )
+    store.publish(j_reconcile_ok["id"])
+    res_rec_ok = runner.poll_once()
+    assert res_rec_ok is not None and res_rec_ok["status"] == "succeeded", (
+        res_rec_ok.get("error") if res_rec_ok else None
+    )
+    assert len(activated_quals) == 3
+
+    _set_status(inst_id, "prepared")
+    (state_root / inst_id / "qualification.json").unlink()
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "reconcile_remote_launch",
+        lambda *a, **k: {
+            "verified": True,
+            "runtime_mode": "container",
+            "job_id": reconcile_job_id,
+            "installation_id": inst_id,
+            "registry_id": str(plugins_api.get(inst_id).registry_id),
+            "container_id": "3" * 64,
+            "image_id": img_id,
+            "artifact": pinned_img,
+            "qualification_sha256": None,
+            "qualification_report": None,
+        },
+    )
+    j_reconcile_fail = store.reserve(
+        action="manage_inference_ssh",
+        payload={
+            "installation_id": inst_id,
+            "expected_revision": plugins_api.get(inst_id).installation.revision,
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-r4-4",
+            "runtime_mode": "container",
+            "operation": "reauth_preflight",
+            "reconcile_job_id": reconcile_job_id,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r4",
+        expected_runner_id="runner-ssh-r4",
+    )
+    store.publish(j_reconcile_fail["id"])
+    res_rec_fail = runner.poll_once()
+    assert res_rec_fail is not None and res_rec_fail["status"] == "failed"
+    assert "资格报告" in (res_rec_fail.get("error") or "")
+    assert len(activated_quals) == 3, (
+        "Failed reconcile must never activate CUDA without qualification"
+    )
+
+    (state_root / inst_id / "qualification.json").write_text(
+        json.dumps(good_report), encoding="utf-8"
+    )
+    _set_status(inst_id, "active")
+    cand_img = f"ghcr.io/yoao-labs/libreyolo-cuda@sha256:{'e' * 64}"
+    cand_img_id = f"sha256:{'f' * 64}"
+    cand_manifest_dict = _sample_manifest_dict(artifact=cand_img)
+    cand_manifest_dict["version"] = "1.0.1"
+    cand_manifest_dict["resource"] = {
+        "device": "cuda",
+        "memory_mb": 2048,
+        "gpu_memory_mb": 1024,
+    }
+    cand_manifest = PluginManifest.model_validate(cand_manifest_dict)
+
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "ensure_remote_image",
+        lambda *a, **k: plugin_ssh_deployer.ImageTransferReport(
+            strategy="reused_existing",
+            ssh_bytes_transferred=0,
+            verified_image_id=cand_img_id,
+            verified_arch="amd64",
+            verified_digest="e" * 64,
+            image_target=cand_img,
+        ),
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "inspect_remote_plugin_image",
+        lambda *a, **k: {
+            "manifest": cand_manifest,
+            "image_id": cand_img_id,
+            "qualification_command": ["python", "-m", "plugin.qualify"],
+        },
+    )
+
+    monkeypatch.setattr(
+        runner.transport,
+        "check_retirement_eligibility",
+        lambda *a, **kw: {
+            "eligible": True,
+            "installation_id": a[0] if a else kw.get("installation_id"),
+        },
+    )
+    monkeypatch.setattr(
+        runner.transport,
+        "check_installation_in_flight",
+        lambda *a, **kw: {
+            "idle": True,
+            "in_flight_jobs": 0,
+            "installation_id": a[0] if a else kw.get("installation_id"),
+        },
+    )
+    monkeypatch.setattr(
+        runner.transport,
+        "run_candidate_fixed_sample_smoke",
+        lambda *a, **kw: {"ok": True, "liveness_ok": True, "fixed_sample_ok": True},
+    )
+    monkeypatch.setattr(
+        runner.transport,
+        "cutover_plugin_installation",
+        lambda *a, **kw: {
+            "committed": True,
+            "already_committed": False,
+            "job_id": kw.get("job_id"),
+            "previous_status": "disabled",
+            "previous_retired": False,
+        },
+    )
+    monkeypatch.setattr(
+        runner.transport,
+        "get_cutover_status",
+        lambda *a, **kw: {"committed": True, "evidence_consistent": True},
+    )
+    j_update = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": inst_id,
+            "expected_revision": plugins_api.get(inst_id).installation.revision,
+            "candidate_image": cand_img,
+            "target_version": "1.0.1",
+            "update_strategy": "drain_and_replace",
+            "confirm_interruption": True,
+            "ssh_host": "10.20.0.88",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": fp,
+            "auth_method": "password",
+            "ephemeral_credential_id": "cred-r4-5",
+            "runtime_mode": "container",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="ssh-r4",
+        expected_runner_id="runner-ssh-r4",
+    )
+    store.publish(j_update["id"])
+    res_update = runner.poll_once()
+    assert res_update is not None and res_update["status"] == "succeeded", (
+        res_update.get("error") if res_update else None
+    )
+    assert len(qual_runs) == 2, (
+        "Candidate update must run fresh qualification for new image/registry"
+    )
+    assert len(activated_quals) == 4
+    assert activated_quals[3] != activated_quals[0], (
+        "Candidate qualification must be freshly bound, not replayed"
+    )
+
+
+def test_remote_gpu_qualification_overrides_container_entrypoint_with_command_head(
+    monkeypatch,
+) -> None:
+    """Regression for live R4 bug: remote GPU qualification must pass --entrypoint <cmd[0]>
+    so container images with a fixed ENTRYPOINT do not invoke the server instead of the check command.
+    """
+    captured_cmds: list[str] = []
+
+    def _handler(cmd: str, _client: _FakeSshClient) -> tuple[int, str, str]:
+        captured_cmds.append(cmd)
+        if "realpath" in cmd:
+            return 0, "/home/tyjt/.local/state/yoao-remote-plugins/inst-r4\n", ""
+        if "id -u" in cmd:
+            return 0, "1000\n1000\n", ""
+        if "docker run" in cmd:
+            return 1, "", "stop_after_capturing_command"
+        return 0, "", ""
+
+    client = _FakeSshClient(_handler)
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "_write_remote_private_file", lambda *_a, **_kw: None
+    )
+    with pytest.raises(plugin_ssh_deployer.SshDeployError):
+        plugin_ssh_deployer.run_remote_qualification(
+            client,
+            installation_id="inst-r4",
+            registry_id=str(uuid.uuid4()),
+            image_ref=f"127.0.0.1:42550/yoao/live-gpu-plugin@sha256:{'a' * 64}",
+            image_id=f"sha256:{'b' * 64}",
+            qualification_command=["python3", "/app/qualify.py"],
+            gpu_uuid="GPU-58863733-f399-e302-3980-de3a0ead6df1",
+            gpu_resource_id="ssh:172.26.1.17/GPU-58863733-f399-e302-3980-de3a0ead6df1",
+            manifest=SimpleNamespace(
+                plugin_id="live-gpu",
+                version="1.0.0",
+                asset_manifest_sha256="c" * 64,
+                pools={},
+            ),
+        )
+    docker_runs = [c for c in captured_cmds if "docker run" in c]
+    assert len(docker_runs) == 1
+    assert "--entrypoint python3" in docker_runs[0]
+    assert "/app/qualify.py" in docker_runs[0]
+    assert "--network none" in docker_runs[0]
+
+
+def test_runner_open_channels_use_canonical_api_helpers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Regression for live H2/H3 runner bugs:
+    1) _open_inference_data_channel delegates to plugin_data_channel.fetch_granted_input_from_api.
+    2) _open_training_data_channel delegates to training_data_channel.forward_restricted_training_request_to_api.
+    """
+    import plugin_data_channel
+    import training_data_channel
+
+    store = PluginDeployJobStore(tmp_path / "queue")
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="ssh-chan",
+        api_url="http://127.0.0.1:42810",
+        api_token="runner-secret-tok",
+        store=store,
+        state_root=tmp_path / "state",
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18240],
+        api_client=SimpleNamespace(plugins=_FakePluginsApi()),
+        runtime=SimpleNamespace(),
+        ssh_credential_consumer=lambda _cid, **_kw: {
+            "host": "172.26.1.17",
+            "port": 22,
+            "username": "tyjt",
+            "auth_method": "private_key",
+            "ssh_private_key": "FAKE-KEY",
+        },
+        runner_id="runner-chan-test",
+    )
+
+    captured_infer_fetcher: dict[str, object] = {}
+    captured_train_forwarder: dict[str, object] = {}
+
+    class _FakeInferSession:
+        def __init__(
+            self, *, registry_id, remote_bind_port, expires_at_monotonic, fetcher
+        ):
+            self._client = None
+            captured_infer_fetcher["fetcher"] = fetcher
+
+        def open_ssh(self, **_kw):
+            return None
+
+        def close(self, **_kw):
+            return None
+
+    class _FakeTrainSession:
+        def __init__(
+            self,
+            *,
+            node_id,
+            remote_bind_port,
+            expires_at_monotonic,
+            forwarder,
+            allowed_purpose,
+            expected_token_sha256,
+        ):
+            self._client = None
+            captured_train_forwarder["forwarder"] = forwarder
+
+        def open_ssh(self, **_kw):
+            return None
+
+        def close(self, **_kw):
+            return None
+
+    infer_calls: list[dict] = []
+    train_calls: list[dict] = []
+
+    def _fake_fetch_granted(**kw):
+        infer_calls.append(kw)
+        return plugin_data_channel.UpstreamInputFetchResult(
+            status_code=200, content_type="image/png", body=b"ok"
+        )
+
+    def _fake_forward_training(**kw):
+        train_calls.append(kw)
+        return training_data_channel.UpstreamForwardResult(
+            status_code=200,
+            headers={"Content-Type": "application/json"},
+            body=b"{}",
+        )
+
+    monkeypatch.setattr(
+        plugin_data_channel, "RestrictedSshDataChannelSession", _FakeInferSession
+    )
+    monkeypatch.setattr(
+        plugin_data_channel, "fetch_granted_input_from_api", _fake_fetch_granted
+    )
+    monkeypatch.setattr(
+        training_data_channel, "RestrictedSshTrainingChannelSession", _FakeTrainSession
+    )
+    monkeypatch.setattr(
+        training_data_channel,
+        "forward_restricted_training_request_to_api",
+        _fake_forward_training,
+    )
+
+    class _DummyReporter:
+        def event(self, *_a, **_kw):
+            return None
+
+    reg_id = str(uuid.uuid4())
+    res_inf = runner._open_inference_data_channel(
+        {
+            "payload": {
+                "registry_id": reg_id,
+                "remote_bind_port": 42935,
+                "channel_epoch": 1,
+                "ssh_ephemeral_cred_id": "cred-1",
+            }
+        },
+        _DummyReporter(),
+    )
+    assert res_inf["state"] == "connected"
+    fetched = captured_infer_fetcher["fetcher"]("grant-tok-123")
+    assert fetched.status_code == 200
+    assert infer_calls and infer_calls[0]["registry_id"] == reg_id
+    assert infer_calls[0]["grant_token"] == "grant-tok-123"
+    assert infer_calls[0]["runner_token"] == "runner-secret-tok"
+
+    res_trn = runner._open_training_data_channel(
+        {
+            "payload": {
+                "node_id": "node-gpu-17",
+                "remote_bind_port": 42945,
+                "channel_epoch": 1,
+                "ssh_ephemeral_cred_id": "cred-2",
+            }
+        },
+        _DummyReporter(),
+    )
+    assert res_trn["state"] == "connected"
+    parsed_req = training_data_channel.ParsedRestrictedTrainingRequest(
+        kind="control",
+        method="POST",
+        upstream_path="/api/v1/internal/training/claim",
+        content_length=2,
+        executor_token="slot-tok",
+    )
+    fwd_res = captured_train_forwarder["forwarder"](parsed_req, b"{}")
+    assert fwd_res.status_code == 200
+    assert train_calls and train_calls[0]["parsed"] is parsed_req
+    assert train_calls[0]["api_base_url"] == "http://127.0.0.1:42810"

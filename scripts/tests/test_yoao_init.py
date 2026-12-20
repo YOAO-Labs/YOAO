@@ -800,6 +800,167 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         )
         self.assertEqual(token_before, token_after)
 
+    def test_r8_compose_init_without_program_dir_renders_units_reports_blockers_and_compose_shares_policy_state(
+        self,
+    ) -> None:
+        """R8: Default compose init without --program-dir renders systemd units from inferred program_dir, distinguishes config_ready/service_installed/runner_online, reports systemctl failure blockers, and Compose shares plugin control state without exposing runner tokens to workers."""
+        import yaml
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(OPS_DIR / "yoao-init.py"),
+                "init",
+                "--mode",
+                "compose",
+                "--env-file",
+                str(self.env_file),
+                "--secrets-dir",
+                str(self.secrets_dir),
+                "--allow-no-docker",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        doc = json.loads(proc.stdout)
+        self.assertTrue(doc["ok"], doc)
+        hr = doc["host_runner"]
+        self.assertTrue(hr["config_ready"])
+        self.assertFalse(hr["service_installed"])
+        self.assertFalse(hr["runner_online"])
+        self.assertTrue(Path(hr["user_unit_path"]).is_file())
+        self.assertTrue(Path(hr["system_unit_path"]).is_file())
+        unit_text = Path(hr["user_unit_path"]).read_text(encoding="utf-8")
+        self.assertIn(str(OPS_DIR / "plugin-deployer-runner.py"), unit_text)
+
+        relocated = self.root / "relocated-yoao"
+        (relocated / "infra" / "systemd").mkdir(parents=True)
+        (relocated / "scripts" / "ops").mkdir(parents=True)
+        (
+            relocated / "infra" / "systemd" / "yoao-plugin-deployer.service.in"
+        ).write_text(
+            (ROOT / "infra" / "systemd" / "yoao-plugin-deployer.service.in").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+        (relocated / "apps" / "api" / "app" / "assembly").mkdir(parents=True)
+        (
+            relocated / "apps" / "api" / "app" / "assembly" / "runtime_manifest.py"
+        ).write_text(
+            (
+                ROOT / "apps" / "api" / "app" / "assembly" / "runtime_manifest.py"
+            ).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        (relocated / "scripts" / "ops" / "plugin-deployer-runner.py").write_text(
+            "# stub\n", encoding="utf-8"
+        )
+        rel_env = self.root / "rel.env"
+        rel_sec = self.root / "rel-secrets"
+        rel_res = initialize_credentials(
+            env_file=rel_env,
+            secrets_dir=rel_sec,
+            mode="compose",
+            allow_no_docker=True,
+            program_dir=relocated,
+        )
+        self.assertTrue(rel_res["ok"], rel_res)
+        rel_unit = Path(rel_res["host_runner"]["user_unit_path"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            str(relocated / "scripts" / "ops" / "plugin-deployer-runner.py"), rel_unit
+        )
+
+        fake_bin = self.root / "fake-bin"
+        fake_bin.mkdir()
+        fake_systemctl = fake_bin / "systemctl"
+        fake_systemctl.write_text(
+            "#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n",
+            encoding="utf-8",
+        )
+        fake_systemctl.chmod(0o755)
+        fake_home = self.root / "fake-home"
+        fake_home.mkdir()
+        env_with_fake = {
+            **os.environ,
+            "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+            "HOME": str(fake_home),
+        }
+        fail_proc = subprocess.run(
+            [
+                sys.executable,
+                str(OPS_DIR / "yoao-init.py"),
+                "init",
+                "--mode",
+                "compose",
+                "--env-file",
+                str(self.env_file),
+                "--secrets-dir",
+                str(self.secrets_dir),
+                "--allow-no-docker",
+                "--enable-runner-service",
+                "--json",
+            ],
+            env=env_with_fake,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(fail_proc.returncode, 0)
+        fail_doc = json.loads(fail_proc.stdout)
+        self.assertFalse(fail_doc["ok"])
+        self.assertTrue(fail_doc["host_runner"]["config_ready"])
+        self.assertFalse(fail_doc["host_runner"]["service_installed"])
+        self.assertFalse(fail_doc["host_runner"]["runner_online"])
+        self.assertTrue(fail_doc["runner_blockers"])
+        self.assertIn("systemctl", fail_doc["runner_blockers"][0])
+
+        for compose_rel in (
+            "docker-compose.lan-prod.yml",
+            "infra/compose/docker-compose.plugin-deployer.yml",
+        ):
+            compose_doc = yaml.safe_load(
+                (ROOT / compose_rel).read_text(encoding="utf-8")
+            )
+            self.assertIn("plugin_control_state", compose_doc.get("volumes") or {})
+            services = compose_doc["services"]
+            for svc_name in (
+                "api",
+                "celery-worker",
+                "celery-worker-maintenance",
+                "celery-worker-gpu",
+                "celery-worker-cpu",
+                "celery-beat",
+            ):
+                svc = services[svc_name]
+                vols = svc.get("volumes") or []
+                vol_strs = [
+                    v if isinstance(v, str) else f"{v.get('source')}:{v.get('target')}"
+                    for v in vols
+                ]
+                self.assertTrue(
+                    any(
+                        "plugin_control_state:/var/lib/yoao-plugin-control" in s
+                        for s in vol_strs
+                    ),
+                    f"{compose_rel}:{svc_name} missing shared plugin_control_state mount",
+                )
+                self.assertFalse(
+                    any("docker.sock" in s for s in vol_strs),
+                    f"{compose_rel}:{svc_name} must never mount docker.sock",
+                )
+                if svc_name != "api":
+                    env_block = svc.get("environment") or {}
+                    self.assertEqual(
+                        env_block.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", ""), ""
+                    )
+                    self.assertEqual(
+                        env_block.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", ""), ""
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

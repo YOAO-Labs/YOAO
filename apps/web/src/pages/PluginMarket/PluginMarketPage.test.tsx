@@ -3702,4 +3702,194 @@ describe("PluginMarketPage", () => {
     expect(storedDraft).not.toContain("ssh_password");
     expect(storedDraft).not.toContain("ssh_private_key");
   });
+
+  it("populates reconcile_job_id for disabled SSH instances with pending restart under inspection", async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState({
+      user: {
+        id: "u-admin",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+
+    const disabledInstId = "77777777-3434-4567-89ab-cdef01234567";
+    const pendingRestartJobId = "88888888-1212-4567-89ab-cdef01234567";
+    const pinnedFp = `SHA256:${"E".repeat(43)}`;
+
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([
+      {
+        registry_id: disabledInstId,
+        installation: {
+          installation_id: disabledInstId,
+          execution_mode: "container",
+          source_tier: "official",
+          status: "disabled",
+          revision: 4,
+          manifest: {
+            plugin_id: "yoao.ocr.rapidocr",
+            version: "1.2.0",
+            display_name: "RapidOCR 重启失联实例",
+            publisher: "YOAO Official",
+            license: "Apache-2.0",
+            execution_mode: "container",
+            artifact: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"b".repeat(64)}`,
+            capabilities: ["inference", "ocr"],
+            models: [
+              {
+                id: "rapidocr-ppv4",
+                task: "ocr",
+                is_interactive: false,
+                supported_prompts: ["auto"],
+                supported_inputs: ["image"],
+                supported_geometric_outputs: ["bbox"],
+              },
+            ],
+            pools: { ocr: { cap: 2 } },
+            resource: { device: "cpu", memory_mb: 1024, gpu_memory_mb: 0 },
+            allowed_asset_sources: [],
+            managed_model_compatibility: [],
+          },
+          resource: {
+            gpu_resource_id: null,
+            physical_gpu_uuid: null,
+            logical_device: "cpu",
+          },
+        },
+        summary: {
+          extension_point: "inference",
+          plugin_id: "yoao.ocr.rapidocr",
+          version: "1.2.0",
+          display_name: "RapidOCR 重启失联实例",
+          source_tier: "official",
+          execution_mode: "container",
+          status: "disabled",
+          device: "cpu",
+          locally_arbitrated_gpu: false,
+        },
+      } as never,
+    ]);
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: false,
+      deployment: "local",
+      runner_id: "runner-r3-ui",
+      endpoint_host: "127.0.0.1",
+      allowed_image_hosts: ["ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18220],
+      available_gpus: [],
+      owned_installations: [disabledInstId],
+      ssh_targets: [
+        {
+          installation_id: disabledInstId,
+          deployment: "local",
+          ssh_host: "192.168.10.99",
+          ssh_port: 22,
+          ssh_username: "deployer",
+          expected_host_key_fingerprint: pinnedFp,
+          auth_method: "password",
+          runtime_mode: "container",
+          host_port: 18220,
+        },
+      ],
+      requires_inspection: true,
+      nodes: [
+        {
+          deployment: "local",
+          runner_id: "runner-r3-ui",
+          endpoint_host: "127.0.0.1",
+          hostname: "local",
+          transport: "http",
+          online: true,
+          available: false,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18220],
+          occupied_ports: [],
+          free_ports: [18220],
+          available_gpus: [],
+          owned_installations: [disabledInstId],
+          ssh_targets: [
+            {
+              installation_id: disabledInstId,
+              deployment: "local",
+              ssh_host: "192.168.10.99",
+              ssh_port: 22,
+              ssh_username: "deployer",
+              expected_host_key_fingerprint: pinnedFp,
+              auth_method: "password",
+              runtime_mode: "container",
+              host_port: 18220,
+            },
+          ],
+          requires_inspection: true,
+          last_seen_at: new Date().toISOString(),
+        },
+      ],
+      jobs: [
+        {
+          id: pendingRestartJobId,
+          deployment: "local",
+          action: "manage_inference_ssh",
+          status: "failed",
+          phase: "activating",
+          requires_inspection: true,
+          created_at: "2026-12-19T00:00:00Z",
+          updated_at: "2026-12-19T00:00:05Z",
+          request_summary: {
+            installation_id: disabledInstId,
+            ssh_host: "192.168.10.99",
+            host_port: 18220,
+            operation: "restart",
+          },
+          events: [],
+        },
+      ],
+    } as never);
+    const completedJob = {
+      id: "new-reconcile-job-1",
+      deployment: "local",
+      action: "manage_inference_ssh",
+      status: "succeeded",
+      phase: "complete",
+      created_at: "2026-12-19T00:01:00Z",
+      updated_at: "2026-12-19T00:01:00Z",
+      events: [],
+      requires_inspection: false,
+    };
+    const submitSpy = vi
+      .spyOn(adminPluginDeploymentsApi, "submitJob")
+      .mockResolvedValue(completedJob as never);
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue(completedJob as never);
+
+    renderMarket("/plugins?tab=governance");
+    expect(await screen.findByText("RapidOCR 重启失联实例")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "更多操作：RapidOCR 重启失联实例" }));
+    await user.click(screen.getByRole("menuitem", { name: "卸载远程实例（SSH 重新授权）" }));
+
+    const pwInput = await screen.findByLabelText("临时 SSH 密码");
+    fireEvent.change(pwInput, { target: { value: "ReconcileDisabledRestartPw!" } });
+    const submitBtn = screen.getByRole("button", { name: "授权并卸载远端实例" });
+    expect(submitBtn).not.toBeDisabled();
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "manage_inference_ssh",
+          expected_deployment: "local",
+          manage_ssh: expect.objectContaining({
+            installation_id: disabledInstId,
+            reconcile_job_id: pendingRestartJobId,
+            operation: "uninstall",
+          }),
+        }),
+      );
+    });
+  });
 });

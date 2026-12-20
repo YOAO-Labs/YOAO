@@ -98,12 +98,25 @@ def verify_upload(transport, key, *, bucket):
 
 def sign_download(transport, key, **options):
     if isinstance(transport, TrainingSavedIO):
+        raw_expires = int(options.get("expires_in", 600))
+        bounded_expires = max(1, min(raw_expires, 600))
         return transport.sign_download(
             key,
-            expires_in=options.get("expires_in", 3600),
+            expires_in=bounded_expires,
             download_name=options.get("download_name"),
         )
     return transport.generate_download_url(key, **options)
+
+
+def download_bytes(transport, bucket: str, key: str) -> bytes:
+    """Read object bytes from either TrainingSavedIO or legacy S3 transport."""
+    resp = get_object(transport, bucket, key)
+    body = resp["Body"]
+    try:
+        return body.read()
+    finally:
+        if hasattr(body, "close"):
+            body.close()
 
 
 def sign_upload(

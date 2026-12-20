@@ -28,8 +28,12 @@ const CHANNEL_STATE_META: Record<
   colocated: { label: "本机直连", variant: "outline" },
   bidirectional: { label: "双向可达", variant: "success" },
   channel_connected: { label: "受限通道已连接", variant: "success" },
+  channel_connecting: { label: "受限通道连接中", variant: "ai" },
+  channel_authorized: { label: "已授权待建立通道", variant: "ai" },
   channel_ready: { label: "受限通道已授权", variant: "ai" },
   channel_disconnected: { label: "通道已断开", variant: "warning" },
+  channel_expired: { label: "通道授权已过期", variant: "warning" },
+  channel_revoked: { label: "通道已撤销", variant: "danger" },
   return_unreachable: { label: "无输入回程", variant: "danger" },
 };
 
