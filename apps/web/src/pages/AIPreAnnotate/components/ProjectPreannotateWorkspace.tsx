@@ -140,6 +140,7 @@ export interface ProjectPreannotateWorkspaceProps {
   projectId: string;
   section?: string;
   initialCatalogModelId?: string | null;
+  initialBackendId?: string | null;
   initialPipelineModalMode?: "create" | "edit";
   initialPipelineModalId?: string;
   initialPipelineFromId?: string | null;
@@ -162,6 +163,7 @@ export function ProjectPreannotateWorkspace({
   projectId,
   section,
   initialCatalogModelId,
+  initialBackendId,
   initialPipelineModalMode,
   initialPipelineModalId,
   initialPipelineFromId,
@@ -278,9 +280,66 @@ export function ProjectPreannotateWorkspace({
   const enabledBackendIds = useMemo(() => new Set(backends.map((b) => b.id)), [backends]);
   const backendNameById = useMemo(() => new Map(backends.map((b) => [b.id, b.name])), [backends]);
 
-  const [selectedBackendId, setSelectedBackendId] = useState<string | null>(null);
-  const firstBackendId = backends[0]?.id ?? null;
+  const trialBackendParam = searchParams.get("trial_backend")?.trim() || null;
+  const [storedTrialBackendId, setStoredTrialBackendId] = useState<string | null>(() => {
+    if (initialBackendId || trialBackendParam) return null;
+    if (typeof sessionStorage === "undefined") return null;
+    try {
+      return sessionStorage.getItem(`yoao:preannotate-trial-backend:${projectId}`) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [trialOverrideDismissed, setTrialOverrideDismissed] = useState(false);
+
   useEffect(() => {
+    setTrialOverrideDismissed(false);
+    if (initialBackendId || trialBackendParam) {
+      setStoredTrialBackendId(null);
+      return;
+    }
+    if (typeof sessionStorage === "undefined") {
+      setStoredTrialBackendId(null);
+      return;
+    }
+    try {
+      setStoredTrialBackendId(
+        sessionStorage.getItem(`yoao:preannotate-trial-backend:${projectId}`) || null,
+      );
+    } catch {
+      setStoredTrialBackendId(null);
+    }
+  }, [projectId, initialBackendId, trialBackendParam]);
+
+  const trialBackendId = trialOverrideDismissed
+    ? null
+    : (initialBackendId ?? trialBackendParam ?? storedTrialBackendId);
+
+  const [selectedBackendId, setSelectedBackendId] = useState<string | null>(trialBackendId);
+  const firstBackendId = backends[0]?.id ?? null;
+
+  useEffect(() => {
+    if (backendsQ.isLoading || (!backendsQ.isFetched && backends.length === 0)) {
+      if (trialBackendId) {
+        setSelectedBackendId(trialBackendId);
+      }
+      return;
+    }
+    if (trialBackendId) {
+      if (backends.some((b) => b.id === trialBackendId)) {
+        setSelectedBackendId(trialBackendId);
+        if (typeof sessionStorage !== "undefined") {
+          try {
+            sessionStorage.removeItem(`yoao:preannotate-trial-backend:${projectId}`);
+          } catch {
+            void 0;
+          }
+        }
+      } else {
+        setSelectedBackendId(null);
+      }
+      return;
+    }
     setSelectedBackendId((prev) => {
       if (prev && backends.some((b) => b.id === prev)) return prev;
       if (
@@ -291,7 +350,38 @@ export function ProjectPreannotateWorkspace({
       }
       return firstBackendId;
     });
-  }, [projectId, project?.ml_backend_id, firstBackendId, backends]);
+  }, [
+    projectId,
+    project?.ml_backend_id,
+    firstBackendId,
+    backends,
+    backendsQ.isLoading,
+    backendsQ.isFetched,
+    trialBackendId,
+  ]);
+  const trialBackendMissing = Boolean(
+    trialBackendId &&
+    !backendsQ.isLoading &&
+    backendsQ.isFetched &&
+    !backends.some((b) => b.id === trialBackendId),
+  );
+  const handleSelectBackend = useCallback(
+    (nextId: string | null) => {
+      if (trialBackendId && nextId !== trialBackendId) {
+        setTrialOverrideDismissed(true);
+        setStoredTrialBackendId(null);
+        if (typeof sessionStorage !== "undefined") {
+          try {
+            sessionStorage.removeItem(`yoao:preannotate-trial-backend:${projectId}`);
+          } catch {
+            void 0;
+          }
+        }
+      }
+      setSelectedBackendId(nextId);
+    },
+    [projectId, trialBackendId],
+  );
   const selectedBackend = backends.find((b) => b.id === selectedBackendId) ?? null;
 
   const savedPipelineMissingBackendCount = useMemo(() => {
@@ -301,7 +391,7 @@ export function ProjectPreannotateWorkspace({
 
   const cfg = usePreannotateConfig({
     projectId,
-    backendId: selectedBackendId,
+    backendId: selectedBackend?.id ?? null,
     executionUnit: isVideo ? executionUnit : undefined,
     skipBackendDiscovery: activeTab !== "run",
   });
@@ -366,7 +456,7 @@ export function ProjectPreannotateWorkspace({
   const hasSavedPipeline = activeSavedStageCount > 0 && !(isVideo && activeSavedStageCount > 1);
 
   useEffect(() => {
-    if (catalogParam) {
+    if (catalogParam || trialBackendId) {
       setRunPlanMode("single_model");
       return;
     }
@@ -375,7 +465,7 @@ export function ProjectPreannotateWorkspace({
     } else {
       setRunPlanMode("single_model");
     }
-  }, [hasSavedPipeline, catalogParam]);
+  }, [hasSavedPipeline, catalogParam, trialBackendId]);
 
   useEffect(() => {
     if (
@@ -1187,11 +1277,19 @@ export function ProjectPreannotateWorkspace({
                     </div>
                   ) : (
                     <div className="flex flex-col gap-4">
+                      {trialBackendMissing && (
+                        <p
+                          role="alert"
+                          className="rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution"
+                        >
+                          指定试用的推理后端当前未在项目中启用或已被移除，不会自动回退到其他默认服务；请重新选择可用后端后再执行试跑。
+                        </p>
+                      )}
                       <PreannotateConfigForm
                         cfg={cfg}
                         backends={backends}
                         selectedBackendId={selectedBackendId}
-                        onSelectBackend={setSelectedBackendId}
+                        onSelectBackend={handleSelectBackend}
                         projectMlBackendId={project?.ml_backend_id}
                         layout="workspace"
                         classMatchByIndex={classMappingSummary?.byModelIndex}

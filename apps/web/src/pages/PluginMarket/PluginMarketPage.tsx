@@ -14,6 +14,8 @@ import {
   resolveDeployerNodes,
   type PluginDeployerNodeOut,
   type PluginDeployJobOut,
+  type PluginSshTargetOut,
+  type SshManageOperation,
 } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { authApi, type CustomThemePluginPreference, type UserPreferences } from "@/api/auth";
@@ -75,10 +77,14 @@ import {
   type PluginInferenceRuntimeContext,
   type PluginPowerSwitchState,
 } from "./PluginDetailView";
-import { DirectInferenceConnectModal } from "./DirectInferenceConnectModal";
+import { ConnectInferenceServiceModal } from "./ConnectInferenceServiceModal";
 import { FormatAdapterConnectModal } from "./FormatAdapterConnectModal";
 import { userPreferencesQueryKey } from "@/pages/Workbench/state/useUserPreferences";
-import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
+import {
+  InferenceContainerDeployModal,
+  type SshManageTargetPrefill,
+} from "./InferenceContainerDeployModal";
+import { InferenceDataChannelPanel } from "./InferenceDataChannelPanel";
 import { NotificationChannelConnectModal } from "./NotificationChannelConnectModal";
 import { NotificationChannelDeployModal } from "./NotificationChannelDeployModal";
 import {
@@ -354,6 +360,7 @@ export function PluginMarketPage({
   const [deployModalState, setDeployModalState] = useState<PluginDeployModalState>({
     kind: "closed",
   });
+  const [sshManageTarget, setSshManageTarget] = useState<SshManageTargetPrefill | null>(null);
   const [approvedAssetIds, setApprovedAssetIds] = useState<ReadonlySet<string>>(() => new Set());
   const [quiescedRevisions, setQuiescedRevisions] = useState<Record<string, number>>({});
   const [probingUid, setProbingUid] = useState<string | null>(null);
@@ -1476,7 +1483,14 @@ export function PluginMarketPage({
       if (!url.retired && entry.lifecycleGroup === "retired") return false;
       if (url.ext !== "all" && entry.extensionPoint !== url.ext) return false;
       if (url.tier !== "all" && entry.sourceTier !== url.tier) return false;
-      if (url.mode !== "all" && entry.runtimeKind !== url.mode) return false;
+      if (
+        url.mode !== "all" &&
+        (url.mode === "local_process"
+          ? entry.runtimeKind !== "local_process" && entry.runtimeKind !== "uv_venv"
+          : entry.runtimeKind !== url.mode)
+      ) {
+        return false;
+      }
       if (url.status !== "all" && entry.lifecycleGroup !== url.status) return false;
       if (query) {
         const hay = [
@@ -1733,6 +1747,70 @@ export function PluginMarketPage({
     [ownedContainerNodeMap],
   );
 
+  const sshTargetMap = useMemo(() => {
+    const map = new Map<string, { target: PluginSshTargetOut; node: PluginDeployerNodeOut }>();
+    for (const node of deployerNodes) {
+      if (!node.online) continue;
+      for (const target of node.ssh_targets ?? []) {
+        map.set(target.installation_id, { target, node });
+      }
+    }
+    return map;
+  }, [deployerNodes]);
+
+  const openSshManageModal = (entry: InstalledPluginEntry, operation: SshManageOperation) => {
+    const sshRecord = sshTargetMap.get(entry.primaryId);
+    if (!sshRecord) {
+      pushToast({
+        msg: "未找到该 SSH 远端受管实例的部署节点定位信息，请刷新部署器状态后重试。",
+        kind: "error",
+      });
+      return;
+    }
+    let reconcileJobId: string | null = null;
+    if (entry.rawStatus === "prepared" || entry.rawStatus === "disabled") {
+      const lockedNodeJobs = (deployerStatusQ.data?.jobs ?? []).filter(
+        (job) =>
+          job.deployment === sshRecord.node.deployment &&
+          job.requires_inspection &&
+          (job.action === "deploy_inference_ssh" || job.action === "manage_inference_ssh"),
+      );
+      const exactMatch = lockedNodeJobs.find((job) => {
+        const summary = job.request_summary ?? {};
+        if (
+          typeof summary.installation_id === "string" &&
+          summary.installation_id === entry.primaryId
+        ) {
+          return true;
+        }
+        return (
+          summary.ssh_host === sshRecord.target.ssh_host &&
+          summary.host_port === sshRecord.target.host_port
+        );
+      });
+      reconcileJobId = (exactMatch ?? lockedNodeJobs[0])?.id ?? null;
+    }
+    setDeployModalState({ kind: "closed" });
+    setSshManageTarget({
+      installationId: entry.primaryId,
+      displayName: entry.displayName,
+      expectedRevision: entry.revision,
+      deployment: sshRecord.node.deployment,
+      sshHost: sshRecord.target.ssh_host,
+      sshPort: sshRecord.target.ssh_port || 22,
+      sshUsername: sshRecord.target.ssh_username,
+      expectedHostKeyFingerprint: sshRecord.target.expected_host_key_fingerprint,
+      authMethod: sshRecord.target.auth_method ?? "password",
+      runtimeMode:
+        sshRecord.target.runtime_mode === "uv_venv" || entry.runtimeKind === "uv_venv"
+          ? "uv_venv"
+          : "container",
+      hostPort: sshRecord.target.host_port,
+      operation,
+      reconcileJobId,
+    });
+  };
+
   const openDeployModal = (target: PluginContainerDeployTarget) => {
     if (target.kind === "inference") {
       const { kind: _kind, ...prefill } = target;
@@ -1799,15 +1877,87 @@ export function PluginMarketPage({
   };
 
   const handleRetryDeployJob = (job: PluginDeployJobOut) => {
+    const targetNode = deployerNodes.find((n) => n.deployment === job.deployment);
+    if (job.requires_inspection || targetNode?.requires_inspection) {
+      pushToast({
+        msg: "该中断任务存在待核查的宿主机或远端实例状态，请先完成对账或受管卸载解除锁定后再重试。",
+        kind: "error",
+      });
+      return;
+    }
     const summary = job.request_summary ?? {};
-    if (job.action === "deploy_inference_container") {
+    if (
+      job.action === "deploy_inference_container" ||
+      job.action === "deploy_inference_uv" ||
+      job.action === "deploy_inference_ssh"
+    ) {
+      const catId =
+        typeof summary.catalog_id === "string" ? summary.catalog_id : selectedPluginItem?.catalogId;
+      if (job.action === "deploy_inference_ssh") {
+        try {
+          window.sessionStorage.setItem(
+            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
+            JSON.stringify({
+              deployment: job.deployment,
+              name: typeof summary.name === "string" ? summary.name : "",
+              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
+              installLocation: "ssh",
+              sshHost: typeof summary.ssh_host === "string" ? summary.ssh_host : "",
+              sshPort: typeof summary.ssh_port === "number" ? String(summary.ssh_port) : "22",
+              sshUsername: typeof summary.ssh_username === "string" ? summary.ssh_username : "",
+              sshAuthMethod: summary.auth_method === "private_key" ? "private_key" : "password",
+              sshRuntimeMode: summary.runtime_mode === "uv_venv" ? "uv_venv" : "container",
+              sshTargetPort:
+                typeof summary.host_port === "number" ? String(summary.host_port) : "8005",
+              sshGpuUuid: typeof summary.gpu_uuid === "string" ? summary.gpu_uuid : "",
+              expectedHostKeyFingerprint:
+                typeof summary.expected_host_key_fingerprint === "string"
+                  ? summary.expected_host_key_fingerprint
+                  : "",
+              uvPackagePath: typeof summary.package_path === "string" ? summary.package_path : "",
+            }),
+          );
+        } catch {
+          void 0;
+        }
+      } else if (job.action === "deploy_inference_uv") {
+        try {
+          window.sessionStorage.setItem(
+            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
+            JSON.stringify({
+              deployment: job.deployment,
+              name: typeof summary.name === "string" ? summary.name : "",
+              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
+              gpuChoice:
+                typeof summary.gpu_resource_id === "string" ? summary.gpu_resource_id : "cpu",
+              installLocation: "local",
+              installRuntimeMode: "uv_venv",
+              uvPackagePath: typeof summary.package_path === "string" ? summary.package_path : "",
+            }),
+          );
+        } catch {
+          void 0;
+        }
+      } else {
+        try {
+          window.sessionStorage.setItem(
+            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
+            JSON.stringify({
+              deployment: job.deployment,
+              name: typeof summary.name === "string" ? summary.name : "",
+              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
+              installLocation: "local",
+              installRuntimeMode: "container",
+            }),
+          );
+        } catch {
+          void 0;
+        }
+      }
       setDeployModalState({
         kind: "inference",
         prefill: {
-          catalogId:
-            typeof summary.catalog_id === "string"
-              ? summary.catalog_id
-              : selectedPluginItem?.catalogId,
+          catalogId: catId,
           displayName: selectedPluginItem?.displayName,
           name: typeof summary.name === "string" ? summary.name : undefined,
           image: typeof summary.image === "string" ? summary.image : undefined,
@@ -1822,7 +1972,9 @@ export function PluginMarketPage({
           sourceTier:
             summary.source_tier === "official" || summary.source_tier === "third_party"
               ? summary.source_tier
-              : undefined,
+              : job.action === "deploy_inference_uv" || summary.runtime_mode === "uv_venv"
+                ? "official"
+                : undefined,
           isRetry: true,
         },
       });
@@ -1983,6 +2135,7 @@ export function PluginMarketPage({
       | "start_inference_container"
       | "stop_inference_container"
       | "retire_inference_container"
+      | "logs_inference_container"
       | "start_notification_channel_container"
       | "stop_notification_channel_container"
       | "retire_notification_channel_container",
@@ -1995,23 +2148,39 @@ export function PluginMarketPage({
         msg:
           ownerNode?.reason ??
           status?.reason ??
-          "纳管该容器的部署节点当前不可用，请检查 Runner 状态。",
+          "纳管该受管实例的部署节点当前不可用，请检查 Runner 状态。",
         kind: "error",
       });
       return;
     }
+    const isUvManaged = entry.runtimeKind === "uv_venv";
+    const entryIsActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
     const actionLabel =
       action === "start_inference_container"
-        ? "启动推理容器"
+        ? isUvManaged
+          ? entryIsActive
+            ? "重启受管推理进程"
+            : "启动受管推理进程"
+          : entryIsActive
+            ? "重启推理容器"
+            : "启动推理容器"
         : action === "stop_inference_container"
-          ? "停止推理容器"
+          ? isUvManaged
+            ? "停止受管推理进程"
+            : "停止推理容器"
           : action === "retire_inference_container"
-            ? "退役推理容器"
-            : action === "start_notification_channel_container"
-              ? "启动通知渠道容器"
-              : action === "stop_notification_channel_container"
-                ? "停止通知渠道容器"
-                : "退役通知渠道容器";
+            ? isUvManaged
+              ? "卸载受管推理实例"
+              : "卸载推理容器"
+            : action === "logs_inference_container"
+              ? isUvManaged
+                ? "查看受管进程日志"
+                : "查看容器日志"
+              : action === "start_notification_channel_container"
+                ? "启动通知渠道容器"
+                : action === "stop_notification_channel_container"
+                  ? "停止通知渠道容器"
+                  : "退役通知渠道容器";
     try {
       const created = await adminPluginDeploymentsApi.submitJob({
         action,
@@ -2028,6 +2197,7 @@ export function PluginMarketPage({
               manage_inference: {
                 installation_id: entry.primaryId,
                 expected_revision: entry.revision,
+                ...(action === "logs_inference_container" ? { tail: 120 } : {}),
               },
             }),
       });
@@ -2061,7 +2231,8 @@ export function PluginMarketPage({
 
   const handleToggleAdminEntry = (entry: InstalledPluginEntry, nextChecked: boolean) => {
     const isInfContainer =
-      entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+      entry.extensionPoint === "inference" &&
+      (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv");
     const isNotifContainer =
       entry.extensionPoint === "notification_channel" && entry.runtimeKind === "container";
     const runnerOwnsInf =
@@ -2072,14 +2243,21 @@ export function PluginMarketPage({
       isNotifContainer &&
       Boolean(deployerStatusQ.data?.available) &&
       ownedContainerIds.has(entry.uid);
+    const sshOwned = sshTargetMap.get(entry.primaryId);
     if (nextChecked) {
-      if (isInfContainer && runnerOwnsInf) {
+      if (isInfContainer && sshOwned) {
+        openSshManageModal(entry, "restart");
+      } else if (isInfContainer && runnerOwnsInf) {
         void handleManagedContainerAction(entry, "start_inference_container");
       } else if (isNotifContainer && runnerOwnsNotif) {
         void handleManagedContainerAction(entry, "start_notification_channel_container");
       } else {
         void mutateEntryStatus(entry, "enable");
       }
+      return;
+    }
+    if (isInfContainer && sshOwned) {
+      openSshManageModal(entry, "stop");
       return;
     }
     if (isInfContainer && runnerOwnsInf) {
@@ -2135,9 +2313,14 @@ export function PluginMarketPage({
       action === "onboard_trainer_container";
     const isInferenceAction = (action: PluginDeployJobOut["action"]) =>
       action === "deploy_inference_container" ||
+      action === "deploy_inference_uv" ||
+      action === "deploy_inference_ssh" ||
+      action === "manage_inference_ssh" ||
+      action === "update_inference_plugin" ||
       action === "start_inference_container" ||
       action === "stop_inference_container" ||
-      action === "retire_inference_container";
+      action === "retire_inference_container" ||
+      action === "logs_inference_container";
     const isNotifAction = (action: PluginDeployJobOut["action"]) =>
       action === "deploy_notification_channel_container" ||
       action === "start_notification_channel_container" ||
@@ -2203,6 +2386,7 @@ export function PluginMarketPage({
         matchesTokenText(summary.name) ||
         matchesTokenText(summary.image_repo) ||
         matchesTokenText(summary.image) ||
+        matchesTokenText(summary.package_path) ||
         matchesTokenText(summary.source_path) ||
         matchesTokenText(result.image)
       );
@@ -2300,7 +2484,9 @@ export function PluginMarketPage({
       }
       const isActive = targetEntry.rawStatus === "active" || targetEntry.rawStatus === "enabled";
       const isInfContainer =
-        targetEntry.extensionPoint === "inference" && targetEntry.runtimeKind === "container";
+        targetEntry.extensionPoint === "inference" &&
+        (targetEntry.runtimeKind === "container" || targetEntry.runtimeKind === "uv_venv");
+      const isUvTarget = targetEntry.runtimeKind === "uv_venv";
       const runnerOwns =
         isInfContainer &&
         Boolean(deployerStatusQ.data?.available) &&
@@ -2322,7 +2508,9 @@ export function PluginMarketPage({
           disabled,
           label: "已开启",
           title: disabled
-            ? "宿主机部署器未在线，请连接部署器或使用 CLI 停止该容器"
+            ? isUvTarget
+              ? "宿主机部署器未在线，请连接部署器停止该受管推理进程"
+              : "宿主机部署器未在线，请连接部署器或使用 CLI 停止该容器"
             : `关闭：${item.displayName}`,
           onToggle: (next) => {
             if (!next) handleToggleAdminEntry(targetEntry, false);
@@ -2340,17 +2528,21 @@ export function PluginMarketPage({
         };
       }
       if (isInfContainer) {
-        const canStart =
-          targetEntry.rawStatus === "disabled" && targetEntry.assetApproved && runnerOwns;
+        const assetReady = isUvTarget || Boolean(targetEntry.assetApproved);
+        const canStart = targetEntry.rawStatus === "disabled" && assetReady && runnerOwns;
         return {
           checked: false,
           disabled: !canStart,
           label: "已关闭",
           title: canStart
-            ? `开启推理容器：${item.displayName}`
-            : !targetEntry.assetApproved
+            ? isUvTarget
+              ? `开启受管推理进程：${item.displayName}`
+              : `开启推理容器：${item.displayName}`
+            : !assetReady
               ? "需先审批模型权重资产清单"
-              : "宿主机部署器未在线或未纳管该推理容器",
+              : isUvTarget
+                ? "宿主机部署器未在线或未纳管该受管推理进程"
+                : "宿主机部署器未在线或未纳管该推理容器",
           onToggle: (next) => {
             if (next && canStart) handleToggleAdminEntry(targetEntry, true);
           },
@@ -2820,6 +3012,7 @@ export function PluginMarketPage({
           )}
         </div>
       )}
+      {isSuperAdmin && <InferenceDataChannelPanel />}
     </div>
   );
 
@@ -3263,19 +3456,27 @@ export function PluginMarketPage({
                         <GovernanceTableRow
                           key={entry.uid}
                           entry={entry}
+                          sshTarget={sshTargetMap.get(entry.primaryId)?.target ?? null}
                           runnerOwnsContainer={
-                            Boolean(deployerStatusQ.data?.available) &&
-                            entry.runtimeKind === "container" &&
-                            ((entry.extensionPoint === "inference" &&
-                              ownedContainerIds.has(entry.primaryId)) ||
-                              (entry.extensionPoint === "notification_channel" &&
-                                ownedContainerIds.has(entry.uid)))
+                            (entry.extensionPoint === "inference" &&
+                              (entry.runtimeKind === "container" ||
+                                entry.runtimeKind === "uv_venv") &&
+                              sshTargetMap.has(entry.primaryId)) ||
+                            (Boolean(deployerStatusQ.data?.available) &&
+                              ((entry.extensionPoint === "inference" &&
+                                (entry.runtimeKind === "container" ||
+                                  entry.runtimeKind === "uv_venv") &&
+                                ownedContainerIds.has(entry.primaryId)) ||
+                                (entry.extensionPoint === "notification_channel" &&
+                                  entry.runtimeKind === "container" &&
+                                  ownedContainerIds.has(entry.uid))))
                           }
                           onOpenDetail={() => patchUrl({ detail: entry.uid })}
                           onToggle={(checked) => handleToggleAdminEntry(entry, checked)}
                           onContainerAction={(action) =>
                             void handleManagedContainerAction(entry, action)
                           }
+                          onSshManageAction={(op) => openSshManageModal(entry, op)}
                           onRequestConfirm={(kind) => setConfirmState({ entry, kind })}
                           onQuiesce={() => {
                             void (async () => {
@@ -3335,38 +3536,19 @@ export function PluginMarketPage({
         onEnableRecommended={(id) => void handleEnableRecommendedChannelEvents(id)}
       />
 
-      <DirectInferenceConnectModal
+      <ConnectInferenceServiceModal
         open={url.register === "inference"}
         prefill={registerPrefill?.extensionPoint === "inference" ? registerPrefill : null}
-        showInitialValidationDemo={showValidationDemoInRegister}
+        defaultProjectId={
+          new URLSearchParams(search).get("project_id") ??
+          new URLSearchParams(search).get("project")
+        }
         onClose={() => {
           setRegisterPrefill(null);
           patchUrl({ register: "" });
         }}
-        onSubmit={async (created) => {
-          await adminInferencePluginsApi.registerDirect({
-            name: created.name,
-            url: created.endpointUrl,
-            auth_token: created.authToken,
-            source_tier: created.sourceTier,
-            display_name: created.displayName,
-            description: created.description,
-            homepage: created.homepage,
-            publisher: created.publisher,
-            license: created.license,
-            asset_manifest_sha256: created.assetManifestSha256,
-            approved_managed_model_compatibility: created.approvedManagedModelCompatibility,
-            approved_managed_evaluation: created.approvedManagedEvaluation,
-          });
-          await queryClient.invalidateQueries({
-            queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
-          });
-          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-          setRegisterPrefill(null);
-          patchUrl({ register: "" });
-          const msg = `已接入${EXTENSION_POINT_LABELS.inference}插件「${created.displayName}」`;
-          setPoliteNotice(msg);
-          pushToast({ msg, kind: "success" });
+        onConnected={(connected) => {
+          setPoliteNotice(`已连接推理服务「${connected.name}」`);
         }}
       />
 
@@ -3632,15 +3814,19 @@ export function PluginMarketPage({
       {isSuperAdmin && (
         <>
           <InferenceContainerDeployModal
-            open={deployModalState.kind === "inference"}
+            open={deployModalState.kind === "inference" || sshManageTarget !== null}
             prefill={deployModalState.kind === "inference" ? deployModalState.prefill : null}
+            sshManageTarget={sshManageTarget}
             deployerStatus={deployerStatusQ.data ?? null}
             statusLoading={deployerStatusQ.isPending}
             onRefreshStatus={() => void deployerStatusQ.refetch()}
-            onClose={() => setDeployModalState({ kind: "closed" })}
+            onClose={() => {
+              setSshManageTarget(null);
+              setDeployModalState({ kind: "closed" });
+            }}
             onJobCompleted={() => {
               refreshGovernance();
-              setPoliteNotice("推理容器部署任务已完成，插件状态已同步刷新");
+              setPoliteNotice("推理容器部署或远程受管任务已完成，插件状态已同步刷新");
             }}
             onOpenInstallationDetail={(installationId) =>
               patchUrl({ tab: "governance", detail: `inference:${installationId}` })
@@ -3732,14 +3918,17 @@ export function PluginMarketPage({
 
 function GovernanceTableRow({
   entry,
+  sshTarget,
   runnerOwnsContainer,
   onOpenDetail,
   onToggle,
   onContainerAction,
+  onSshManageAction,
   onRequestConfirm,
   onQuiesce,
 }: {
   entry: InstalledPluginEntry;
+  sshTarget: PluginSshTargetOut | null;
   runnerOwnsContainer: boolean;
   onOpenDetail: () => void;
   onToggle: (checked: boolean) => void;
@@ -3748,10 +3937,12 @@ function GovernanceTableRow({
       | "start_inference_container"
       | "stop_inference_container"
       | "retire_inference_container"
+      | "logs_inference_container"
       | "start_notification_channel_container"
       | "stop_notification_channel_container"
       | "retire_notification_channel_container",
   ) => void;
+  onSshManageAction: (operation: SshManageOperation) => void;
   onRequestConfirm: (kind: GovernanceConfirmKind) => void;
   onQuiesce: () => void;
 }): ReactNode {
@@ -3759,7 +3950,9 @@ function GovernanceTableRow({
   const isRetired = entry.rawStatus === "retired";
   const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
   const isInferenceContainer =
-    entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+    entry.extensionPoint === "inference" &&
+    (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv");
+  const isUvManaged = entry.runtimeKind === "uv_venv";
   const isBuiltinFormat =
     entry.extensionPoint === "format_adapter" && entry.runtimeKind === "builtin";
   const blockedByRequiredDep =
@@ -3773,11 +3966,16 @@ function GovernanceTableRow({
       entry.rawStatus === "qualified" ||
       entry.rawStatus === "disabled");
 
+  const assetGateReady =
+    isUvManaged || (entry.extensionPoint === "inference" && Boolean(entry.assetApproved));
+
   const canEnableContainer =
+    isInferenceContainer && runnerOwnsContainer && entry.rawStatus === "disabled" && assetGateReady;
+
+  const canRestartManaged =
     isInferenceContainer &&
     runnerOwnsContainer &&
-    entry.rawStatus === "disabled" &&
-    entry.assetApproved;
+    (isActive || (entry.rawStatus === "disabled" && assetGateReady));
 
   const canTurnOff =
     isActive && !blockedByRequiredDep && (!isInferenceContainer || runnerOwnsContainer);
@@ -3791,14 +3989,18 @@ function GovernanceTableRow({
         ? (entry.disableBlockerReason ?? "平台能力依赖此格式，不可停用")
         : canTurnOff
           ? `关闭：${entry.displayName}`
-          : "请连接宿主机部署器或使用 CLI 停止该推理容器"
+          : isUvManaged
+            ? "请连接宿主机部署器停止该受管推理进程"
+            : "请连接宿主机部署器或使用 CLI 停止该推理容器"
       : canTurnOn
         ? `开启：${entry.displayName}`
         : entry.extensionPoint === "trainer" && entry.rawStatus === "registered"
           ? "需先提交隔离冒烟资格核验报告（qualify）"
-          : isInferenceContainer && !entry.assetApproved
+          : isInferenceContainer && !assetGateReady
             ? "需先审批模型权重资产清单"
-            : "宿主机部署器未在线或未纳管该推理容器";
+            : isUvManaged
+              ? "宿主机部署器未在线或未纳管该受管推理进程"
+              : "宿主机部署器未在线或未纳管该推理容器";
 
   const needsTrainerQualify =
     entry.extensionPoint === "trainer" && entry.rawStatus === "registered";
@@ -3839,11 +4041,19 @@ function GovernanceTableRow({
       </TableCell>
 
       <TableCell>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant={entry.sourceTier === "official" ? "accent" : "outline"}>
-            {formatSourceTierBadgeLabel(entry.sourceTier)}
-          </Badge>
-          <Badge variant="default">{RUNTIME_KIND_LABELS[entry.runtimeKind]}</Badge>
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={entry.sourceTier === "official" ? "accent" : "outline"}>
+              {formatSourceTierBadgeLabel(entry.sourceTier)}
+            </Badge>
+            <Badge variant="default">{RUNTIME_KIND_LABELS[entry.runtimeKind]}</Badge>
+            {sshTarget && <Badge variant="outline">SSH 远程受管</Badge>}
+          </div>
+          {sshTarget && (
+            <span className="font-mono text-xs text-muted-foreground">
+              {sshTarget.ssh_host}:{sshTarget.host_port}
+            </span>
+          )}
         </div>
       </TableCell>
 
@@ -3929,25 +4139,70 @@ function GovernanceTableRow({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={onOpenDetail}>查看清单与只读探活</DropdownMenuItem>
+                {isInferenceContainer && runnerOwnsContainer && sshTarget ? (
+                  <>
+                    <DropdownMenuItem onClick={() => onSshManageAction("logs")}>
+                      查看日志（SSH 重新授权）
+                    </DropdownMenuItem>
+                    {canRestartManaged && (
+                      <DropdownMenuItem onClick={() => onSshManageAction("restart")}>
+                        {isActive ? "重启远程实例（SSH 重新授权）" : "启动远程实例（SSH 重新授权）"}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onClick={() => onSshManageAction("reauth_preflight")}>
+                      更新预授权核验（SSH 重新授权）
+                    </DropdownMenuItem>
+                  </>
+                ) : (
+                  <>
+                    {isInferenceContainer && runnerOwnsContainer && (
+                      <DropdownMenuItem
+                        onClick={() => onContainerAction("logs_inference_container")}
+                      >
+                        {isUvManaged ? "查看运行日志" : "查看容器日志"}
+                      </DropdownMenuItem>
+                    )}
+                    {canRestartManaged && (
+                      <DropdownMenuItem
+                        onClick={() => onContainerAction("start_inference_container")}
+                      >
+                        {isActive
+                          ? isUvManaged
+                            ? "重启受管进程"
+                            : "重启受管容器"
+                          : isUvManaged
+                            ? "启动受管进程"
+                            : "启动受管容器"}
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                )}
                 {entry.extensionPoint === "inference" &&
                   entry.runtimeKind === "direct" &&
                   entry.rawStatus === "disabled" && (
                     <DropdownMenuItem onClick={onQuiesce}>执行在途请求排空</DropdownMenuItem>
                   )}
                 <DropdownMenuSeparator />
-                {entry.rawStatus === "prepared" ? (
+                {isInferenceContainer && runnerOwnsContainer && sshTarget ? (
+                  <DropdownMenuItem
+                    className="text-status-danger"
+                    onClick={() => onSshManageAction("uninstall")}
+                  >
+                    卸载远程实例（SSH 重新授权）
+                  </DropdownMenuItem>
+                ) : entry.rawStatus === "prepared" ? (
                   <DropdownMenuItem
                     className="text-status-danger"
                     onClick={() => onRequestConfirm("cancel_prepared")}
                   >
                     取消预留占位
                   </DropdownMenuItem>
-                ) : !isActive && isInferenceContainer && runnerOwnsContainer ? (
+                ) : isInferenceContainer && runnerOwnsContainer ? (
                   <DropdownMenuItem
                     className="text-status-danger"
                     onClick={() => onContainerAction("retire_inference_container")}
                   >
-                    退役并清理容器
+                    {isUvManaged ? "卸载并清理受管实例" : "卸载并清理容器"}
                   </DropdownMenuItem>
                 ) : !isActive &&
                   entry.extensionPoint === "notification_channel" &&

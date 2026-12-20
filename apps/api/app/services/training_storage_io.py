@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from botocore.exceptions import ClientError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.services import storage_access
+from app.services import storage_access, storage_presigning
 from app.services import storage_migration_artifact_reads as artifact_reads
 from app.services import training_dataset_storage as owners
 from app.services.content_snapshot import ContentError
@@ -27,7 +27,7 @@ async def prepare(db, owner, *, require_enabled=True):
 
 class _Storage(StorageService):
     def generate_download_url(self, *args, **kwargs):
-        if not self._legacy:
+        if not self._legacy and kwargs.get("audience", "browser") == "browser":
             kwargs["audience"] = "internal"
         return super().generate_download_url(*args, **kwargs)
 
@@ -47,6 +47,9 @@ def service(target, *, accounting=None):
 
 
 def _bound(client, bucket, *, legacy, accounting=None):
+    events = getattr(getattr(client, "meta", None), "events", None)
+    if events is not None and hasattr(events, "register"):
+        storage_presigning.install(client)
     bound = object.__new__(_Storage)
     bound.__dict__.update(
         (name, value)
@@ -95,27 +98,51 @@ def verify_upload(transport, key, *, bucket):
 
 def sign_download(transport, key, **options):
     if isinstance(transport, TrainingSavedIO):
+        raw_expires = int(options.get("expires_in", 600))
+        bounded_expires = max(1, min(raw_expires, 600))
         return transport.sign_download(
             key,
-            expires_in=options.get("expires_in", 3600),
+            expires_in=bounded_expires,
             download_name=options.get("download_name"),
         )
     return transport.generate_download_url(key, **options)
 
 
-def sign_upload(transport, bucket, key, *, size, metadata, expires_in):
+def download_bytes(transport, bucket: str, key: str) -> bytes:
+    """Read object bytes from either TrainingSavedIO or legacy S3 transport."""
+    resp = get_object(transport, bucket, key)
+    body = resp["Body"]
+    try:
+        return body.read()
+    finally:
+        if hasattr(body, "close"):
+            body.close()
+
+
+def sign_upload(
+    transport,
+    bucket,
+    key,
+    *,
+    size,
+    metadata,
+    expires_in,
+    audience: storage_presigning.Audience = "internal",
+):
     if isinstance(transport, TrainingSavedIO):
         return transport.sign_upload(key, expires_in=expires_in)
     return {
-        "url": transport.client.generate_presigned_url(
+        "url": storage_presigning.generate_url(
+            transport.client,
             "put_object",
-            Params={
+            params={
                 "Bucket": bucket,
                 "Key": key,
                 "ContentLength": size,
                 "Metadata": metadata,
             },
-            ExpiresIn=expires_in,
+            expires_in=expires_in,
+            audience=audience,
         ),
         "headers": {"x-amz-meta-" + name: value for name, value in metadata.items()},
     }

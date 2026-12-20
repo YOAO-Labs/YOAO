@@ -28,11 +28,26 @@ class Response:
 
 class AsyncClient:
     calls = []
+    init_options = []
     value = {"name": "backend", "supported_prompts": ["none"]}
     error = None
 
-    def __init__(self, *, timeout):
+    def __init__(
+        self,
+        *,
+        timeout,
+        trust_env=False,
+        follow_redirects=False,
+        transport=None,
+    ):
         self.timeout = timeout
+        type(self).init_options.append(
+            {
+                "trust_env": trust_env,
+                "follow_redirects": follow_redirects,
+                "has_transport": transport is not None,
+            }
+        )
         if type(self).error is not None:
             raise type(self).error
 
@@ -52,6 +67,7 @@ class AsyncClient:
 @pytest.fixture
 def setup_client(monkeypatch):
     AsyncClient.calls = []
+    AsyncClient.init_options = []
     AsyncClient.value = {"name": "backend", "supported_prompts": ["none"]}
     AsyncClient.error = None
     monkeypatch.setattr(httpx, "AsyncClient", AsyncClient)
@@ -99,6 +115,26 @@ async def test_setup_probe_omits_auth_for_non_token_methods(setup_client):
         "Content-Type": "application/json",
         "Cache-Control": "no-cache",
     }
+    assert AsyncClient.init_options == [
+        {"trust_env": False, "follow_redirects": False, "has_transport": True}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_setup_probe_fails_closed_when_token_auth_missing_credential(
+    setup_client,
+):
+    for missing in (None, "", "   "):
+        locator = BackendSetupLocator(
+            id=uuid.uuid4(),
+            url="http://backend",
+            auth_method="token",
+            auth_token=missing,
+        )
+        with pytest.raises(ValueError, match="backend authentication token is missing"):
+            await fetch_backend_setup(locator, timeout=3.0)
+        assert await probe_backend_capabilities(locator, timeout=3.0) is None
+    assert AsyncClient.calls == []
 
 
 @pytest.mark.asyncio

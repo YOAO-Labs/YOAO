@@ -1,9 +1,13 @@
+import hmac
+import inspect
 import uuid
 from typing import AsyncGenerator, Callable
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
+from app.config import settings
+from app.db.enums import UserRole
 from app.modules.identity.contract import Principal
 from app.db.base import async_session
 from app.db.models.project import Project
@@ -33,6 +37,7 @@ from app.application.async_job_contracts import (
 )
 
 bearer_scheme = HTTPBearer()
+bearer_scheme_optional = HTTPBearer(auto_error=False)
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
@@ -204,6 +209,65 @@ async def get_current_user_id(
 ) -> uuid.UUID:
     """Return the authenticated account ID from the shared request resolution."""
     return current_user.id
+
+
+PLUGIN_DEPLOYER_ACTOR_ID = uuid.UUID("00000000-0000-0000-0000-00000000d910")
+PLUGIN_DEPLOYER_ROLE = "plugin_deployer"
+
+
+def _is_valid_plugin_deployer_token(token: str) -> bool:
+    configured = (settings.plugin_deployer_runner_token or "").strip()
+    if not configured or not token:
+        return False
+    return hmac.compare_digest(token, configured)
+
+
+async def require_plugin_deployer_auth(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme_optional),
+    db: AsyncSession = Depends(get_db),
+    identity: IdentityGateway = Depends(get_identity_gateway),
+) -> IdentityActorFacts:
+    token = credentials.credentials if credentials is not None else ""
+    if _is_valid_plugin_deployer_token(token):
+        return IdentityActorFacts(
+            id=PLUGIN_DEPLOYER_ACTOR_ID,
+            name="plugin-deployer",
+            email="plugin-deployer@local",
+            role=PLUGIN_DEPLOYER_ROLE,
+            is_active=True,
+        )
+    override = request.app.dependency_overrides.get(get_current_user)
+    if override is not None:
+        resolved = override()
+        actor = await resolved if inspect.isawaitable(resolved) else resolved
+    else:
+        if credentials is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="无效的认证凭据",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        principal = await get_current_principal(
+            request=request,
+            credentials=credentials,
+            db=db,
+            identity=identity,
+        )
+        actor = await get_current_user(
+            request=request,
+            principal=principal,
+            db=db,
+            identity=identity,
+        )
+    principal = getattr(request.state, "identity_principal", None)
+    role = principal.role if principal is not None else actor.role
+    if role != UserRole.SUPER_ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"需要角色权限: {UserRole.SUPER_ADMIN}",
+        )
+    return actor
 
 
 def require_roles(*roles: str) -> Callable:

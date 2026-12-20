@@ -482,7 +482,9 @@ GRANT EXECUTE ON FUNCTION
     yoao_inference_topology_v1.registry_url_owner(text),
     yoao_inference_topology_v1.remove_member(uuid,uuid,text),
     yoao_inference_topology_v1.resume_member(uuid,uuid),
+    yoao_inference_topology_v1.rotate_plugin_auth_token(uuid,integer,text,text),
     yoao_inference_topology_v1.seed_registry_by_url(text),
+    yoao_inference_topology_v1.set_plugin_scope_project(uuid,uuid),
     yoao_inference_topology_v1.set_plugin_asset_approval(uuid,integer,text),
     yoao_inference_topology_v1.set_project_pool_enablement(uuid,uuid,boolean,text),
     yoao_inference_topology_v1.set_project_registry_enablement(uuid,uuid,boolean,text),
@@ -1838,6 +1840,31 @@ GRANT EXECUTE ON FUNCTION
 GRANT USAGE ON SCHEMA yoao_jobs_v1 TO :"application_role";
 GRANT EXECUTE ON FUNCTION
     yoao_jobs_v1.expired_media_backfill_job_ids(timestamptz,integer)
+    TO :"application_role";
+
+GRANT USAGE ON SCHEMA yoao_learning_v1 TO :"application_role";
+GRANT EXECUTE ON FUNCTION
+    yoao_learning_v1.get_trainer_plugin_candidate(text),
+    yoao_learning_v1.clear_trainer_plugin_candidate(text),
+    yoao_learning_v1.enqueue_trainer_trial_job(jsonb),
+    yoao_learning_v1.get_trainer_trial_job(uuid),
+    yoao_learning_v1.list_trainer_trial_jobs(text,integer),
+    yoao_learning_v1.cancel_trainer_trial_job(uuid),
+    yoao_learning_v1.claim_trainer_trial_job(jsonb),
+    yoao_learning_v1.heartbeat_trainer_trial_job(jsonb),
+    yoao_learning_v1.finish_trainer_trial_job(jsonb),
+    yoao_learning_v1.recover_trainer_trial_job(jsonb),
+    yoao_learning_v1.count_blocking_runs_for_trainer(text,text)
+    TO :"application_role";
+
+GRANT USAGE ON SCHEMA yoao_inference_topology_v1 TO :"application_role";
+GRANT EXECUTE ON FUNCTION
+    yoao_inference_topology_v1.migrate_plugin_project_pool_bindings(uuid,uuid)
+    TO :"application_role";
+
+GRANT USAGE ON SCHEMA yoao_workspace_v1 TO :"application_role";
+GRANT EXECUTE ON FUNCTION
+    yoao_workspace_v1.replace_primary_backend_bindings(uuid,uuid)
     TO :"application_role";
 
 GRANT SELECT, INSERT, UPDATE ON TABLE public.audit_logs TO :"application_role";

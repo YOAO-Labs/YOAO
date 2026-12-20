@@ -1,0 +1,19 @@
+[Unit]
+Description=YOAO Host Training Executor Supervisor (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_ROOT@/apps/training-executor
+Environment=TRAINING_STATE_DIR=@STATE_ROOT@/%i
+Environment=TRAINING_ENABLE_EMBEDDED_PREVIEW=0
+EnvironmentFile=@SLOT_ENV_DIR@/%i.env
+ExecStart=@TRAINING_EXECUTOR_PYTHON@ -m training_executor.worker
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=95
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

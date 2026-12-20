@@ -20,9 +20,14 @@ import uuid
 
 DeployAction = Literal[
     "deploy_inference_container",
+    "deploy_inference_uv",
+    "deploy_inference_ssh",
+    "manage_inference_ssh",
+    "update_inference_plugin",
     "start_inference_container",
     "stop_inference_container",
     "retire_inference_container",
+    "logs_inference_container",
     "onboard_trainer_container",
     "build_plugin_image",
     "deploy_notification_channel_container",
@@ -51,9 +56,14 @@ LogStream = Literal["stdout", "stderr", "system"]
 DEPLOY_ACTIONS: frozenset[str] = frozenset(
     {
         "deploy_inference_container",
+        "deploy_inference_uv",
+        "deploy_inference_ssh",
+        "manage_inference_ssh",
+        "update_inference_plugin",
         "start_inference_container",
         "stop_inference_container",
         "retire_inference_container",
+        "logs_inference_container",
         "onboard_trainer_container",
         "build_plugin_image",
         "deploy_notification_channel_container",
@@ -97,6 +107,15 @@ _IMAGE_REPO_RE = re.compile(
 _IMAGE_TAG_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$")
 _GIT_REF_RE = re.compile(r"^[a-zA-Z0-9._/@-]{1,128}$")
 _DIGEST_ONLY_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_SSH_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,253}$")
+_SSH_USER_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$")
+_SSH_FINGERPRINT_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
+_FORBIDDEN_PERSISTED_SSH_KEYS = frozenset(
+    {"ssh_password", "ssh_private_key", "ssh_passphrase"}
+)
+_ALLOWED_SSH_MANAGE_OPERATIONS = frozenset(
+    {"logs", "restart", "stop", "uninstall", "reauth_preflight"}
+)
 HEARTBEAT_TTL_SECONDS = 30.0
 MAX_JOB_EVENTS = 60
 MAX_JOB_LOG_LINES = 400
@@ -179,12 +198,21 @@ def _normalize_absolute_posix(raw: str) -> PurePosixPath | None:
 
 def _validate_build_source_path(raw_path: str, allowed_roots: Sequence[str]) -> str:
     target = _normalize_absolute_posix(raw_path)
-    if target is None:
-        raise DeployerValidationError("源码目录必须为合法绝对路径且不能包含 ..")
+    if target is None or target.as_posix() == "/":
+        raise DeployerValidationError(
+            "源码目录必须为合法绝对路径且不能为根目录或包含 .."
+        )
+    valid_roots: list[PurePosixPath] = []
     for root in allowed_roots:
         root_path = _normalize_absolute_posix(root)
-        if root_path is None:
+        if root_path is None or root_path.as_posix() == "/":
             continue
+        valid_roots.append(root_path)
+    if not valid_roots:
+        raise DeployerValidationError(
+            "目标部署节点未配置受控本地包目录（--allowed-build-roots），拒绝在未授权目录执行"
+        )
+    for root_path in valid_roots:
         if target == root_path or root_path in target.parents:
             return target.as_posix()
     raise DeployerValidationError(
@@ -272,6 +300,74 @@ def _validate_catalog_images(raw_items: Any) -> list[dict[str, Any]]:
     return result
 
 
+def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, list):
+        return []
+    result: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in raw_items[:512]:
+        if not isinstance(item, Mapping):
+            continue
+        if any(item.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS):
+            continue
+        raw_inst_id = item.get("installation_id")
+        if not isinstance(raw_inst_id, str) or not raw_inst_id.strip():
+            continue
+        try:
+            normalized_id = str(uuid.UUID(raw_inst_id.strip()))
+        except ValueError:
+            continue
+        if normalized_id in seen_ids:
+            continue
+        ssh_host = item.get("ssh_host")
+        ssh_port = item.get("ssh_port", 22)
+        ssh_username = item.get("ssh_username")
+        fingerprint = item.get("expected_host_key_fingerprint")
+        runtime_mode = item.get("runtime_mode", "container")
+        host_port = item.get("host_port")
+        if (
+            not isinstance(ssh_host, str)
+            or not _SSH_HOST_RE.fullmatch(ssh_host.strip())
+            or isinstance(ssh_port, bool)
+            or not isinstance(ssh_port, int)
+            or not (1 <= ssh_port <= 65535)
+            or not isinstance(ssh_username, str)
+            or not _SSH_USER_RE.fullmatch(ssh_username.strip())
+            or not isinstance(fingerprint, str)
+            or not _SSH_FINGERPRINT_RE.fullmatch(fingerprint.strip())
+            or runtime_mode not in {"container", "uv_venv"}
+            or isinstance(host_port, bool)
+            or not isinstance(host_port, int)
+            or not (1 <= host_port <= 65535)
+        ):
+            continue
+        auth_method = item.get("auth_method")
+        normalized_auth = (
+            auth_method if auth_method in {"password", "private_key"} else "password"
+        )
+        last_verified_at = (
+            str(item["last_verified_at"]).strip()
+            if isinstance(item.get("last_verified_at"), str)
+            and item["last_verified_at"].strip()
+            else None
+        )
+        seen_ids.add(normalized_id)
+        result.append(
+            {
+                "installation_id": normalized_id,
+                "ssh_host": ssh_host.strip(),
+                "ssh_port": int(ssh_port),
+                "ssh_username": ssh_username.strip(),
+                "expected_host_key_fingerprint": fingerprint.strip(),
+                "auth_method": normalized_auth,
+                "runtime_mode": runtime_mode,
+                "host_port": int(host_port),
+                "last_verified_at": last_verified_at,
+            }
+        )
+    return result
+
+
 def build_request_summary(
     action: DeployAction, payload: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -289,8 +385,79 @@ def build_request_summary(
             "run_qualify",
             "source_tier",
         )
+    elif action == "deploy_inference_uv":
+        keys = (
+            "catalog_id",
+            "name",
+            "package_path",
+            "package_url",
+            "package_sha256",
+            "host_port",
+            "gpu_resource_id",
+            "physical_gpu_uuid",
+            "source_tier",
+        )
+    elif action == "deploy_inference_ssh":
+        keys = (
+            "catalog_id",
+            "name",
+            "ssh_host",
+            "ssh_port",
+            "ssh_username",
+            "expected_host_key_fingerprint",
+            "auth_method",
+            "runtime_mode",
+            "image",
+            "package_path",
+            "package_url",
+            "package_sha256",
+            "host_port",
+            "container_port",
+            "cpus",
+            "gpu_resource_id",
+            "gpu_uuid",
+            "return_probe_url",
+            "source_tier",
+        )
+    elif action == "manage_inference_ssh":
+        keys = (
+            "installation_id",
+            "expected_revision",
+            "reconcile_job_id",
+            "ssh_host",
+            "ssh_port",
+            "ssh_username",
+            "expected_host_key_fingerprint",
+            "auth_method",
+            "runtime_mode",
+            "operation",
+            "tail",
+        )
+    elif action == "update_inference_plugin":
+        keys = (
+            "installation_id",
+            "expected_revision",
+            "candidate_image",
+            "candidate_package_path",
+            "candidate_version",
+            "cutover_strategy",
+            "candidate_host_port",
+            "confirm_interruption",
+            "confirm_permission_expansion",
+            "allow_incompatible",
+            "confirm_strict_approval",
+            "defer_when_busy",
+            "trigger",
+            "is_ssh_managed",
+            "ssh_host",
+            "ssh_port",
+            "ssh_username",
+            "expected_host_key_fingerprint",
+            "auth_method",
+            "runtime_mode",
+        )
     elif action == "onboard_trainer_container":
-        keys = ("image", "source_tier", "auto_enable")
+        keys = ("execution_mode", "image", "package_path", "source_tier", "auto_enable")
     elif action == "build_plugin_image":
         keys = (
             "catalog_id",
@@ -339,6 +506,8 @@ def build_request_summary(
         "retire_notification_channel_container",
     }:
         keys = ("channel_id", "expected_revision")
+    elif action == "logs_inference_container":
+        keys = ("installation_id", "expected_revision", "tail")
     else:
         keys = ("installation_id", "expected_revision")
     return {k: payload[k] for k in keys if k in payload}
@@ -457,14 +626,13 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         else []
     )
 
-    build_enabled = bool(hb.get("build_enabled", False))
     build_roots_raw = hb.get("allowed_build_roots")
     allowed_build_roots: list[str] = []
     if isinstance(build_roots_raw, list):
         for item in build_roots_raw[:32]:
             if isinstance(item, str):
                 normalized = _normalize_absolute_posix(item)
-                if normalized is not None:
+                if normalized is not None and normalized.as_posix() != "/":
                     allowed_build_roots.append(normalized.as_posix())
 
     git_hosts_raw = hb.get("allowed_git_hosts")
@@ -493,7 +661,33 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         else []
     )
 
+    docker_available = bool(hb.get("docker_available", True))
+    uv_available = bool(hb.get("uv_available", False))
+    build_enabled = bool(docker_available and hb.get("build_enabled", False))
+    raw_modes = hb.get("execution_modes")
+    if isinstance(raw_modes, list):
+        execution_modes = list(
+            dict.fromkeys(
+                m
+                for m in raw_modes
+                if isinstance(m, str)
+                and (
+                    (m == "container" and docker_available)
+                    or (m == "uv_venv" and uv_available)
+                )
+            )
+        )
+    else:
+        execution_modes = []
+        if docker_available:
+            execution_modes.append("container")
+        if uv_available:
+            execution_modes.append("uv_venv")
+
     catalog_images = _validate_catalog_images(hb.get("catalog_images"))
+    ssh_targets = _validate_ssh_targets(hb.get("ssh_targets"))
+    for target_entry in ssh_targets:
+        owned.append(target_entry["installation_id"])
 
     return {
         "timestamp": float(timestamp),
@@ -508,7 +702,11 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         "occupied_ports": sorted(set(occupied_ports)),
         "available_gpus": gpus,
         "owned_installations": sorted(set(owned)),
+        "ssh_targets": ssh_targets,
         "docker_insecure_registries": insecure_registries,
+        "docker_available": docker_available,
+        "uv_available": uv_available,
+        "execution_modes": execution_modes,
         "build_enabled": build_enabled,
         "allowed_build_roots": sorted(set(allowed_build_roots)),
         "allowed_git_hosts": allowed_git_hosts,
@@ -780,6 +978,16 @@ class PluginDeployJobStore:
                 return node
         return None
 
+    def ssh_target_for_installation(
+        self, installation_id: str
+    ) -> dict[str, Any] | None:
+        normalized = str(installation_id)
+        for node in self.online_nodes():
+            for item in node.get("ssh_targets") or []:
+                if item.get("installation_id") == normalized:
+                    return {**item, "deployment": node["deployment"]}
+        return None
+
     def record_node_heartbeat(
         self,
         heartbeat: Mapping[str, Any],
@@ -828,17 +1036,25 @@ class PluginDeployJobStore:
             if hb is None or hb["runner_id"] != runner_id:
                 raise DeployerTargetChanged()
             node_jobs = [j for j in self.jobs() if j["deployment"] == deployment]
-            if any(
-                j["status"] == "running" or j.get("requires_inspection")
-                for j in node_jobs
-            ):
+            if any(j["status"] == "running" for j in node_jobs):
                 return None
+            locked_ids = {j["id"] for j in node_jobs if j.get("requires_inspection")}
             queued = [
                 j
                 for j in node_jobs
                 if j["status"] == "queued"
                 and j.get("submitted")
                 and j["runner_id"] == runner_id
+                and (
+                    not locked_ids
+                    or (
+                        j.get("action") == "manage_inference_ssh"
+                        and {
+                            str((j.get("payload") or {}).get("reconcile_job_id") or "")
+                        }
+                        == locked_ids
+                    )
+                )
             ]
             if not queued:
                 return None
@@ -1022,6 +1238,7 @@ class PluginDeployJobStore:
                 "allowed_ports": [],
                 "available_gpus": [],
                 "owned_installations": [],
+                "ssh_targets": [],
                 "requires_inspection": True,
                 "nodes": [],
                 "jobs": [],
@@ -1040,12 +1257,15 @@ class PluginDeployJobStore:
             )
             if not online and uncertain is None and active is None:
                 continue
+            node_modes = list(hb.get("execution_modes") or [])
             node_reason: str | None = None
             if not online:
                 node_reason = f"部署节点 {deployment} 离线或心跳已过期。"
+            elif not node_modes:
+                node_reason = f"部署节点 {deployment} 未检测到可用运行环境（Docker 与 uv 均不可用）。"
             elif uncertain is not None:
                 node_reason = (
-                    "存在待核查的中断部署任务，请在核实宿主机容器状态后执行恢复确认。"
+                    "存在待核查的中断部署任务，请在核实宿主机实例状态后执行恢复确认。"
                 )
             elif active is not None:
                 node_reason = "该节点已有插件部署或启停任务正在执行。"
@@ -1064,7 +1284,7 @@ class PluginDeployJobStore:
                     "hostname": hb.get("hostname"),
                     "transport": hb.get("transport", "local"),
                     "online": online,
-                    "available": online and uncertain is None,
+                    "available": online and uncertain is None and len(node_modes) > 0,
                     "reason": node_reason,
                     "allowed_image_hosts": list(hb["allowed_image_hosts"]),
                     "docker_network": hb["docker_network"],
@@ -1073,9 +1293,13 @@ class PluginDeployJobStore:
                     "free_ports": free_ports,
                     "available_gpus": list(hb["available_gpus"]),
                     "owned_installations": list(hb["owned_installations"]),
+                    "ssh_targets": list(hb.get("ssh_targets") or []),
                     "docker_insecure_registries": list(
                         hb.get("docker_insecure_registries") or []
                     ),
+                    "docker_available": bool(hb.get("docker_available", False)),
+                    "uv_available": bool(hb.get("uv_available", False)),
+                    "execution_modes": node_modes,
                     "build_enabled": bool(hb.get("build_enabled", False)),
                     "allowed_build_roots": list(hb.get("allowed_build_roots") or []),
                     "allowed_git_hosts": list(hb.get("allowed_git_hosts") or []),
@@ -1115,6 +1339,14 @@ class PluginDeployJobStore:
         all_owned = sorted(
             {inst for node in online_views for inst in node["owned_installations"]}
         )
+        all_ssh_targets: list[dict[str, Any]] = []
+        seen_ssh_ids: set[str] = set()
+        for node in online_views:
+            for item in node.get("ssh_targets") or []:
+                inst_key = str(item.get("installation_id") or "")
+                if inst_key and inst_key not in seen_ssh_ids:
+                    seen_ssh_ids.add(inst_key)
+                    all_ssh_targets.append({**item, "deployment": node["deployment"]})
 
         sanitized_jobs: list[dict[str, Any]] = []
         for raw_job in jobs[:30]:
@@ -1124,7 +1356,15 @@ class PluginDeployJobStore:
                 public_job["payload"] = {
                     k: v
                     for k, v in raw_payload.items()
-                    if k not in {"encrypted_secrets", "secret_values"}
+                    if k
+                    not in {
+                        "encrypted_secrets",
+                        "secret_values",
+                        "ephemeral_credential_id",
+                        "ssh_password",
+                        "ssh_private_key",
+                        "ssh_passphrase",
+                    }
                 }
             sanitized_jobs.append(public_job)
 
@@ -1141,6 +1381,13 @@ class PluginDeployJobStore:
             "allowed_ports": list(primary["allowed_ports"]) if primary else [],
             "available_gpus": list(primary["available_gpus"]) if primary else [],
             "owned_installations": all_owned,
+            "ssh_targets": all_ssh_targets,
+            "docker_available": bool(primary["docker_available"]) if primary else False,
+            "uv_available": bool(primary["uv_available"]) if primary else False,
+            "execution_modes": list(primary["execution_modes"]) if primary else [],
+            "allowed_build_roots": list(primary["allowed_build_roots"])
+            if primary
+            else [],
             "requires_inspection": any_uncertain,
             "nodes": node_views,
             "jobs": sanitized_jobs,
@@ -1150,6 +1397,12 @@ class PluginDeployJobStore:
         self, action: DeployAction, payload: Mapping[str, Any], hb: Mapping[str, Any]
     ) -> None:
         if action == "deploy_inference_container":
+            if not bool(hb.get("docker_available", True)) or "container" not in (
+                hb.get("execution_modes") or []
+            ):
+                raise DeployerValidationError(
+                    f"部署节点 {hb['deployment']} 未检测到可用 Docker 环境，请改用独立 uv 环境模式部署"
+                )
             image = str(payload.get("image") or "")
             try:
                 validate_digest_pinned_image(image, hb["allowed_image_hosts"])
@@ -1181,10 +1434,270 @@ class PluginDeployJobStore:
                     raise DeployerValidationError(
                         f"所选 GPU 槽位不在部署节点 {hb['deployment']} 上报的可用 GPU 列表中"
                     )
+        elif action == "deploy_inference_uv":
+            if not bool(hb.get("uv_available", False)) or "uv_venv" not in (
+                hb.get("execution_modes") or []
+            ):
+                raise DeployerValidationError(
+                    f"部署节点 {hb['deployment']} 未安装 uv 或未启用独立 uv 环境模式"
+                )
+            if str(payload.get("source_tier") or "third_party") != "official":
+                raise DeployerValidationError(
+                    "独立 uv 环境仅允许部署受信任的官方插件包"
+                )
+            raw_pkg = str(payload.get("package_path") or "").strip()
+            raw_pkg_url = str(payload.get("package_url") or "").strip()
+            raw_pkg_sha = str(payload.get("package_sha256") or "").strip().lower()
+            if raw_pkg_url:
+                parsed_pkg_url = urlparse(raw_pkg_url)
+                if (
+                    parsed_pkg_url.scheme not in {"http", "https"}
+                    or not (parsed_pkg_url.hostname or "").strip()
+                ):
+                    raise DeployerValidationError(
+                        "官方 uv 插件包 package_url 必须为合法的 http:// 或 https:// URL"
+                    )
+                if not re.fullmatch(r"[0-9a-f]{64}", raw_pkg_sha):
+                    raise DeployerValidationError(
+                        "通过 package_url 安装官方 uv 插件包必须提供 64 位小写十六进制 package_sha256"
+                    )
+            elif raw_pkg:
+                allowed_roots = list(hb.get("allowed_build_roots") or [])
+                _validate_build_source_path(raw_pkg, allowed_roots)
+            else:
+                raise DeployerValidationError(
+                    "独立 uv 环境部署必须提供官方 package_url+package_sha256 或受控本地 package_path"
+                )
+            host_port = payload.get("host_port")
+            allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
+            if not isinstance(host_port, int) or host_port not in allowed_ports:
+                raise DeployerValidationError(
+                    f"宿主端口 {host_port} 不在部署节点 {hb['deployment']} 允许的端口白名单内"
+                )
+            gpu_id = payload.get("gpu_resource_id")
+            gpu_uuid = payload.get("physical_gpu_uuid")
+            if gpu_id or gpu_uuid:
+                if not gpu_id or not gpu_uuid:
+                    raise DeployerValidationError(
+                        "GPU 部署必须同时提供 gpu_resource_id 与 physical_gpu_uuid"
+                    )
+                if not _GPU_UUID_RE.fullmatch(str(gpu_uuid)):
+                    raise DeployerValidationError("无效的物理 GPU UUID 格式")
+                slots = hb.get("available_gpus") or []
+                matched = any(
+                    isinstance(slot, Mapping)
+                    and slot.get("gpu_resource_id") == gpu_id
+                    and slot.get("physical_gpu_uuid") == gpu_uuid
+                    for slot in slots
+                )
+                if not matched:
+                    raise DeployerValidationError(
+                        f"所选 GPU 槽位不在部署节点 {hb['deployment']} 上报的可用 GPU 列表中"
+                    )
+        elif action in {"deploy_inference_ssh", "manage_inference_ssh"}:
+            if any(
+                payload.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS
+            ):
+                raise DeployerValidationError(
+                    "临时 SSH 密码或私钥禁止写入持久化任务队列"
+                )
+            cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
+            if not cred_id:
+                raise DeployerValidationError("缺少一次性 SSH 凭据引用")
+            ssh_host = str(payload.get("ssh_host") or "").strip()
+            if not _SSH_HOST_RE.fullmatch(ssh_host):
+                raise DeployerValidationError("无效的远程 SSH 主机地址")
+            ssh_port = payload.get("ssh_port")
+            if (
+                isinstance(ssh_port, bool)
+                or not isinstance(ssh_port, int)
+                or not (1 <= ssh_port <= 65535)
+            ):
+                raise DeployerValidationError("远程 SSH 端口必须为 1..65535 之间的整数")
+            ssh_user = str(payload.get("ssh_username") or "").strip()
+            if not _SSH_USER_RE.fullmatch(ssh_user):
+                raise DeployerValidationError("无效的远程 SSH 登录账号")
+            fingerprint = str(
+                payload.get("expected_host_key_fingerprint") or ""
+            ).strip()
+            if not _SSH_FINGERPRINT_RE.fullmatch(fingerprint):
+                raise DeployerValidationError(
+                    "必须先核对并固定远程主机的 SHA256 SSH 主机指纹"
+                )
+            if payload.get("auth_method") not in {"password", "private_key"}:
+                raise DeployerValidationError("不支持的 SSH 认证方式")
+            runtime_mode = str(payload.get("runtime_mode") or "container")
+            if runtime_mode not in {"container", "uv_venv"}:
+                raise DeployerValidationError("不支持的远程运行方式")
+            if action == "deploy_inference_ssh":
+                host_port = payload.get("host_port")
+                if (
+                    isinstance(host_port, bool)
+                    or not isinstance(host_port, int)
+                    or not (1 <= host_port <= 65535)
+                ):
+                    raise DeployerValidationError(
+                        "远程推理服务端口必须为 1..65535 之间的整数"
+                    )
+                if runtime_mode == "container":
+                    image = str(payload.get("image") or "")
+                    try:
+                        validate_digest_pinned_image(image, hb["allowed_image_hosts"])
+                    except ValueError as exc:
+                        raise DeployerValidationError(str(exc)) from None
+                else:
+                    if str(payload.get("source_tier") or "third_party") != "official":
+                        raise DeployerValidationError(
+                            "远程独立 uv 环境仅允许部署受信任的官方插件包"
+                        )
+                    raw_ssh_pkg_url = str(payload.get("package_url") or "").strip()
+                    raw_ssh_pkg_sha = (
+                        str(payload.get("package_sha256") or "").strip().lower()
+                    )
+                    if raw_ssh_pkg_url:
+                        parsed_ssh_url = urlparse(raw_ssh_pkg_url)
+                        if (
+                            parsed_ssh_url.scheme not in {"http", "https"}
+                            or not (parsed_ssh_url.hostname or "").strip()
+                        ):
+                            raise DeployerValidationError(
+                                "远程 uv 插件包 package_url 必须为合法的 http:// 或 https:// URL"
+                            )
+                        if not re.fullmatch(r"[0-9a-f]{64}", raw_ssh_pkg_sha):
+                            raise DeployerValidationError(
+                                "远程 uv 插件包使用 package_url 时必须提供 64 位小写十六进制 package_sha256"
+                            )
+                    else:
+                        pkg = _normalize_absolute_posix(
+                            str(payload.get("package_path") or "")
+                        )
+                        if pkg is None:
+                            raise DeployerValidationError(
+                                "远程 uv 插件包必须提供官方 package_url+package_sha256 或合法绝对路径 package_path"
+                            )
+                gpu_uuid = payload.get("gpu_uuid")
+                if gpu_uuid is not None and str(gpu_uuid).strip():
+                    if not _GPU_UUID_RE.fullmatch(str(gpu_uuid).strip()):
+                        raise DeployerValidationError("无效的远程 GPU UUID 格式")
+                raw_cpus = payload.get("cpus")
+                if raw_cpus is not None:
+                    if (
+                        isinstance(raw_cpus, bool)
+                        or not isinstance(raw_cpus, (int, float))
+                        or not (0 < float(raw_cpus) <= 256)
+                    ):
+                        raise DeployerValidationError("CPU 核数必须位于 (0, 256] 区间")
+                return_probe_url = payload.get("return_probe_url")
+                if return_probe_url is not None and str(return_probe_url).strip():
+                    parsed_return = urlparse(str(return_probe_url).strip())
+                    if (
+                        parsed_return.scheme not in {"http", "https"}
+                        or not (parsed_return.hostname or "").strip()
+                    ):
+                        raise DeployerValidationError(
+                            "数据回程探测地址必须为合法的 http:// 或 https:// URL"
+                        )
+            else:
+                raw_inst_id = str(payload.get("installation_id") or "").strip()
+                if not raw_inst_id:
+                    raise DeployerValidationError("缺少远程实例标识")
+                try:
+                    inst_id = str(uuid.UUID(raw_inst_id))
+                except ValueError:
+                    raise DeployerValidationError(
+                        "远程实例标识必须为平台预留的受管 installation_id UUID，禁止使用伪造标识"
+                    ) from None
+                reconcile_raw = payload.get("reconcile_job_id")
+                reconcile_job_id: str | None = None
+                if reconcile_raw is not None and str(reconcile_raw).strip():
+                    try:
+                        reconcile_job_id = str(uuid.UUID(str(reconcile_raw).strip()))
+                    except ValueError:
+                        raise DeployerValidationError("无效的待补录任务 ID") from None
+                owned = {str(x) for x in hb.get("owned_installations") or []}
+                ssh_owned = {
+                    str(item.get("installation_id"))
+                    for item in (hb.get("ssh_targets") or [])
+                    if isinstance(item, Mapping)
+                }
+                if reconcile_job_id is None and inst_id not in (owned | ssh_owned):
+                    raise DeployerValidationError(
+                        f"目标远程实例不由部署节点 {hb['deployment']} 纳管，拒绝越权操作"
+                    )
+                expected_rev = payload.get("expected_revision")
+                if expected_rev is not None and (
+                    isinstance(expected_rev, bool)
+                    or not isinstance(expected_rev, int)
+                    or expected_rev < 1
+                ):
+                    raise DeployerValidationError("expected_revision 必须为正整数")
+                if payload.get("operation") not in _ALLOWED_SSH_MANAGE_OPERATIONS:
+                    raise DeployerValidationError("不支持的远程实例管理操作")
+        elif action == "update_inference_plugin":
+            if any(
+                payload.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS
+            ):
+                raise DeployerValidationError(
+                    "临时 SSH 密码或私钥禁止写入持久化任务队列"
+                )
+            inst_id = str(payload.get("installation_id") or "").strip()
+            owned = {str(x) for x in hb.get("owned_installations") or []}
+            ssh_owned = {
+                str(item.get("installation_id"))
+                for item in (hb.get("ssh_targets") or [])
+                if isinstance(item, Mapping) and item.get("installation_id")
+            }
+            if not inst_id or inst_id not in (owned | ssh_owned):
+                raise DeployerValidationError(
+                    f"目标推理实例不由部署节点 {hb['deployment']} 纳管"
+                )
+            if inst_id in ssh_owned or bool(payload.get("is_ssh_managed")):
+                cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
+                if not cred_id:
+                    raise DeployerValidationError(
+                        "SSH 远端实例升级缺少一次性重新授权凭据"
+                    )
+            candidate_image = str(payload.get("candidate_image") or "").strip()
+            if candidate_image:
+                try:
+                    validate_digest_pinned_image(
+                        candidate_image, hb["allowed_image_hosts"]
+                    )
+                except ValueError as exc:
+                    raise DeployerValidationError(str(exc)) from None
+            candidate_pkg = str(payload.get("candidate_package_path") or "").strip()
+            if candidate_pkg:
+                if inst_id in ssh_owned or bool(payload.get("is_ssh_managed")):
+                    if _normalize_absolute_posix(candidate_pkg) is None:
+                        raise DeployerValidationError(
+                            "远程 uv 升级插件包路径必须为合法绝对路径且不能包含 .."
+                        )
+                else:
+                    _validate_build_source_path(
+                        candidate_pkg, list(hb.get("allowed_build_roots") or [])
+                    )
+            strategy = str(payload.get("cutover_strategy") or "blue_green")
+            if strategy not in {"blue_green", "drain_and_replace"}:
+                raise DeployerValidationError("不支持的升级切换策略")
+            cand_port = payload.get("candidate_host_port")
+            if cand_port is not None:
+                if (
+                    isinstance(cand_port, bool)
+                    or not isinstance(cand_port, int)
+                    or not (1 <= cand_port <= 65535)
+                ):
+                    raise DeployerValidationError("候选实例宿主端口必须为合法端口整数")
+                if not (inst_id in ssh_owned or bool(payload.get("is_ssh_managed"))):
+                    allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
+                    if cand_port not in allowed_ports:
+                        raise DeployerValidationError(
+                            f"候选宿主端口 {cand_port} 不在部署节点 {hb['deployment']} 允许的端口白名单内"
+                        )
         elif action in {
             "start_inference_container",
             "stop_inference_container",
             "retire_inference_container",
+            "logs_inference_container",
         }:
             inst_id = str(payload.get("installation_id") or "")
             owned = {str(x) for x in hb.get("owned_installations") or []}
@@ -1192,12 +1705,29 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     f"目标推理容器收据不由部署节点 {hb['deployment']} 纳管"
                 )
+            if (
+                action != "logs_inference_container"
+                and payload.get("expected_revision") is not None
+            ):
+                raw_rev = payload.get("expected_revision")
+                if (
+                    isinstance(raw_rev, bool)
+                    or not isinstance(raw_rev, int)
+                    or raw_rev < 1
+                ):
+                    raise DeployerValidationError("expected_revision 须为正整数")
+            if action == "logs_inference_container" and payload.get("tail") is not None:
+                raw_tail = payload.get("tail")
+                if (
+                    isinstance(raw_tail, bool)
+                    or not isinstance(raw_tail, int)
+                    or not (1 <= raw_tail <= 500)
+                ):
+                    raise DeployerValidationError("日志行数须为 1..500 之间的整数")
         elif action == "onboard_trainer_container":
-            image = str(payload.get("image") or "")
-            try:
-                validate_digest_pinned_image(image, hb["allowed_image_hosts"])
-            except ValueError as exc:
-                raise DeployerValidationError(str(exc)) from None
+            raise DeployerValidationError(
+                "训练器接入已统一迁移至训练执行器试训接口（/api/v1/admin/trainer-plugins/trials）"
+            )
         elif action == "build_plugin_image":
             if not bool(hb.get("build_enabled", False)):
                 raise DeployerValidationError(
@@ -1364,11 +1894,18 @@ class PluginDeployJobStore:
             )
             if hb is None or hb["runner_id"] != expected_runner_id:
                 raise DeployerTargetChanged()
+            reconcile_target = (
+                str(payload.get("reconcile_job_id") or "").strip()
+                if action == "manage_inference_ssh"
+                else ""
+            )
             for existing in self.jobs():
                 if existing["deployment"] != hb["deployment"]:
                     continue
-                if existing["status"] not in TERMINAL_STATUSES or existing.get(
-                    "requires_inspection"
+                if existing["status"] not in TERMINAL_STATUSES:
+                    raise DeployerConflict(existing["id"])
+                if existing.get("requires_inspection") and (
+                    not reconcile_target or existing["id"] != reconcile_target
                 ):
                     raise DeployerConflict(existing["id"])
             self._validate_against_heartbeat(action, payload, hb)
@@ -1442,6 +1979,71 @@ class PluginDeployJobStore:
                 return
             if not job.get("submitted"):
                 (self.directory / f"{job['id']}.json").unlink(missing_ok=True)
+
+    def pending_inspection_jobs(self, *, deployment: str) -> list[dict[str, Any]]:
+        if not _DEPLOYMENT_NAME_RE.fullmatch(deployment):
+            raise DeployerValidationError("无效的部署节点标识")
+        with self.lock():
+            matched = [
+                j
+                for j in self.jobs()
+                if j["deployment"] == deployment and j.get("requires_inspection")
+            ]
+        matched.sort(key=lambda item: item["created_at"])
+        return matched
+
+    def reconcile_job(
+        self,
+        *,
+        job_id: str,
+        deployment: str,
+        runner_id: str,
+        message: str,
+        verified_clean: bool,
+        result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if not _DEPLOYMENT_NAME_RE.fullmatch(deployment):
+            raise DeployerValidationError("无效的部署节点标识")
+        normalized = str(uuid.UUID(job_id))
+        with self.lock():
+            hb = self.heartbeat(deployment)
+            if hb is None or hb["runner_id"] != runner_id:
+                raise DeployerTargetChanged()
+            job = self.read(f"{normalized}.json")
+            self.validate_job(job, normalized)
+            if job["deployment"] != deployment:
+                raise DeployerTargetChanged()
+            now_iso = utc_now_iso()
+            job["requires_inspection"] = not verified_clean
+            job["updated_at"] = now_iso
+            kind: Literal["info", "success", "error"] = (
+                "info" if verified_clean else "error"
+            )
+            job["events"] = [
+                *job["events"][-(MAX_JOB_EVENTS - 1) :],
+                {
+                    "at": now_iso,
+                    "phase": job["phase"],
+                    "message": message,
+                    "kind": kind,
+                },
+            ]
+            self._append_logs_to_job(
+                job,
+                [
+                    {
+                        "at": now_iso,
+                        "phase": job["phase"],
+                        "stream": "system" if verified_clean else "stderr",
+                        "line": message,
+                    }
+                ],
+                job["phase"],
+            )
+            if result is not None:
+                job["result"] = result
+            self.write(f"{normalized}.json", job)
+            return job
 
     def acknowledge(self, job_id: str) -> dict[str, Any]:
         with self.lock():

@@ -312,6 +312,45 @@ def make_backend_endpoint_subject(
     )
 
 
+class BackendTerminalEndpointRequest(_EndpointModel):
+    """Typed terminal-drain endpoint request accepting strict 64-hex container_id XOR process_identity."""
+
+    registry_id: uuid.UUID
+    resource_id: StrictStr = Field(min_length=1, max_length=256)
+    endpoint: StrictStr = Field(min_length=1, max_length=2048)
+    boot_id: StrictStr = Field(min_length=1, max_length=128)
+    operation_id: uuid.UUID
+    container_id: StrictStr | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    process_identity: dict[str, object] | None = None
+    pool_ids: list[StrictStr] = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_process_identity_model(cls, data: object) -> object:
+        if isinstance(data, Mapping) and isinstance(
+            data.get("process_identity"), BaseModel
+        ):
+            return {
+                **data,
+                "process_identity": data["process_identity"].model_dump(mode="python"),
+            }
+        return data
+
+    @model_validator(mode="after")
+    def _validate_terminal_identity(self) -> BackendTerminalEndpointRequest:
+        from .gpu import GPUProcessLaunchIdentity
+
+        if (self.container_id is None) == (self.process_identity is None):
+            raise ValueError(
+                "Terminal endpoint request requires exactly one of container_id or process_identity"
+            )
+        if self.process_identity is not None:
+            GPUProcessLaunchIdentity.model_validate(self.process_identity)
+        if self.pool_ids != sorted(set(self.pool_ids)):
+            raise ValueError("Terminal endpoint pool_ids must be unique and ordered")
+        return self
+
+
 __all__ = [
     "BACKEND_ENDPOINT_MAX_BYTES",
     "BACKEND_ENDPOINT_NATIVE_FUNCTIONS",
@@ -322,6 +361,7 @@ __all__ = [
     "BackendEndpointBinding",
     "BackendEndpointPurpose",
     "BackendEndpointSubject",
+    "BackendTerminalEndpointRequest",
     "backend_endpoint_policy_ready",
     "backend_endpoint_subject_bytes",
     "decode_backend_endpoint_subject",

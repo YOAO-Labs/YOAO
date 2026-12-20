@@ -40,6 +40,14 @@
 
 ### Added
 
+- 重构插件安装、部署、上游更新与宿主机运行闭环（前向 Alembic 迁移 `bo0567`、`bo0568`、`bo0569`，覆盖地址直连、本机一键 Docker / 独立 uv 环境、免预装远端 Runner 的按需 SSH 安装、手动与离线交付包、上游更新与失败自动回滚、训练节点自动配置、训练器真实试训核验及宿主机自定义目录/端口与受限远端数据通道）：
+  - **地址直连与真实 LAN 档位**：合并旧直连弹窗为统一 `ConnectInferenceServiceModal`，新增 `POST /api/v1/admin/ml-integrations/connect/inspect`、`POST /api/v1/admin/ml-integrations/connect` 与 `POST /api/v1/admin/ml-integrations/registry/{id}/disconnect` 及前向迁移 `bo0567` / `bo0569`，支持输入 `IP:端口` 自动识别协议与能力、按需认证（插件 `401/403` 不登出平台会话、不降级匿名）、中断续办项目绑定、试跑直达 `/projects/:id/preannotate` 与无侵入解除连接；新增 `PLUGIN_SECURITY_PROFILE=lan` 与 `PLUGIN_LAN_POLICY_ENABLED` 真实档位语义（升级默认保留原严格策略），模型市场收口为仅编辑既有实例。
+  - **本机一键容器与独立 uv 环境**：引入受限部署器凭据 `PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE`（隔离给 API 与 `plugin-deployer`，普通 Celery Worker 不可读取），实现非 root Runner 预检、自动空闲端口/GPU 选择、CUDA 无卡拒绝不静默降级 CPU、卸载后残留核查与脱敏日志查看；前向迁移 `bo0568` / `bo0569` 与 `yoao._plugin_uv` 新增 `uv_venv` 模式，持久化类型化 OS 进程身份（`pid`/`pgid`/`start_ticks`/`launch_generation`/`lockfile_sha256`）并在依赖锁未变时跳过重建、拒绝旧代停止指令并完整释放 GPU 显存。
+  - **按需 SSH 安装与离线交付**：新增 `POST /api/v1/admin/plugin-deployments/ssh/fingerprint`、内存单次 TTL 凭据库与固定动作 SSH 部署器（优先按摘要或远端镜像 ID 零字节复用已有镜像，其次远端直拉，否则流式 `docker save | docker load`，支持非交互式 `uv` 路径探测、非 root 容器用户映射与分方向连通性报错，安装完成后立断 SSH）；新增 `POST /api/v1/admin/plugin-bundles/manual-plan` 与 Runner 组装的 `/api/v1/admin/plugin-bundles/exports`（支持容器与 `uv_venv` 断网启动、受限权重未确认阻断与非完整标注、完整 `SHA256SUMS` 校验且不含平台凭据）。
+  - **上游跟踪与回滚安全更新**：新增 `/api/v1/admin/plugin-deployments/updates/{status,check,{id}/policy,{id}/apply}` 与实例详情更新分区，分开展示上游可用、已安装与实际运行版本及摘要，支持 `notify_only` / `auto_compatible_idle` / `follow_dev` / `pinned` / `external_manual` 策略；兼容更新自动沿用同摘要已审批权重清单，候选实例经固定样本真实推理验证后执行单次切流与项目服务池迁移（`bo0569`），试跑失败自动回滚保留原项目流量、同摘要自动跳过不重复传输（覆盖本机与远端 SSH 容器/`uv_venv`）。
+  - **训练节点自动配置与真实试训核验**：新增 `/api/v1/admin/training/nodes/{,provision,{id}/revoke}`，支持本机、手动与非 root 远端用户 SSH 自动探测安装，按节点、用途（`training` / `preview`）与物理设备槽位签发受限令牌（强制拦截跨槽领取与撤权令牌、保证每节点唯一 CPU 预览与独立状态目录、租约签发密钥留在平台）；容器与可信本地包（`local_process`）训练器接入统一复用 `yoao-trainer/v1` 执行 `validate-config` 与禁网只读固定样本真实 `train`（`bo0569` 统一函数归属与升级保留，试训零可发布产物、失败可原地重试），训练产物支持候选试用、授权发布与安全退役，切版与退役均检查在途训练任务。
+  - **宿主机可移植运行、权重缓存复用与受限 SSH 数据通道**：`scripts/ops/yoao-host.py` 支持非仓库目录、非 root 普通用户与自定义端口启停重启并保持数据连续性；新增 `PluginArtifactCache` 跨兼容版本共享权重、离线重启复用与引用计数安全回收；新增面向仅出站 SSH 节点的受限推理与训练数据转发通道（仅暴露目标输入并阻断越权路径与额外 LAN 端口，支持冻结清单零重复传输缓存命中、`Range`/`Upload-Offset` 断线续传及超租约停工后的检查点断点续训）。
+
 - Python SDK 与 CLI 补齐推理就绪清单、GPU 账本重置与数据集媒体回填状态查询接口：`client.ml_diagnostics.inference_readiness()`（`yoao ml-diagnostics inference-readiness`）、`client.ml_diagnostics.reset_gpu_arbiter_ledger()`（`yoao ml-diagnostics reset-gpu-ledger`）以及 `client.datasets.get_backfill_media_status()`（`yoao datasets backfill-media-status`），同步更新 `packages/python-sdk/api-coverage.toml` 与离线操作目录。
 
 - 升级「执行预标」页与 `predict-test` 单任务实时试跑闭环：
@@ -234,6 +242,12 @@
 - 移除了旧版内置训练器和 `TRAINING_CATALOG_JSON` 配置。升级后须安装并启用对应的训练器插件，才能继续使用 Ultralytics 或 LibreYOLO 训练。
 
 ### Fixed
+
+- 加固插件安装、升级切流、跨机 SSH 受限通道与训练器试训链路可靠性（前向迁移 `bo0571`）：
+  - 移除本地部署队列的固定成功桩实现，补齐原子切流事务锁（`pg_try_advisory_xact_lock`）、丢失响应对账、提交时修订与进程身份核验、`drain_and_replace` 独立候选端口分配及官方 `uv_venv` 离线包/权重引用复用。
+  - 修复远端隔离 CUDA 容器资格测试缺失 `--entrypoint` 覆盖与非 `enforce` 模式下 GPU 激活前未落盘健康观测的问题；修复直连推理试跑跳转未等待项目后端列表导致的默认实例回退。
+  - 修复推理与训练受限 SSH 数据通道在 Runner 侧的凭据领取、接口转发及回程失败探测/通道优先级判定，确保仅出站 SSH 环境下真实图片读取、训练分片续传与超租约断网断点续训正常收口。
+  - 补齐训练器试训日志按序号分批上报与 422 恢复记录保留，并在 `bo0571` 与官方权限 SQL 中收口受限角色对 `public.scene_tracks.owner_sensor_role`、训练完成清标函数（`yoao_jobs_v1.clear_training_execution_lost`）及 `0569` 相关函数的最小权限授权。
 
 - 预标注编辑或复制编排时保留模型的类别筛选。清空或手选范围后，先前的批量选择不会覆盖新范围。“创建并去执行预标”会选中新建的编排。
 - 视频预标注按每个视频的源帧率计算采样步长，并在任务受理时保存。重试沿用原采样计划。部署时请先应用迁移 `bo0561`，再同步更新 API、媒体服务和任务执行进程。

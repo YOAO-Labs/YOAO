@@ -96,6 +96,12 @@ x-private-env: &private-env
   ASSETS_IMAGES_NATIVE_STORAGE_TOKEN_FILE: ""
   CONNECTOR_ENCRYPTION_KEY: ""
   CONNECTOR_ENCRYPTION_KEY_FILE: ""
+  FORMAT_ADAPTER_ENCRYPTION_KEY: ""
+  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ""
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ""
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ""
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ""
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ""
   ASSETS_SOURCE_URL: ""
   ASSETS_SOURCE_DATABASE_URL: ""
   ASSETS_SOURCE_DATABASE_URL_FILE: ""
@@ -140,6 +146,8 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_DATABASE_URL_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_CONTROL_TOKEN_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
 
 x-jobs-publication-env: &jobs-publication-env
   JOBS_PUBLICATION_DATABASE_URL: ${JOBS_PUBLICATION_DATABASE_URL:-}
@@ -188,6 +196,42 @@ x-prod-infra-env: &prod-infra-env
   MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?.env.production 必须设置 MINIO_ACCESS_KEY}
   MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?.env.production 必须设置 MINIO_SECRET_KEY}
 
+x-format-adapter-key-env: &format-adapter-key-env
+  FORMAT_ADAPTER_ENCRYPTION_KEY: ${FORMAT_ADAPTER_ENCRYPTION_KEY:-}
+  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:+/run/secrets/format_adapter_encryption_key}
+
+x-format-adapter-key-secret: &format-adapter-key-secret
+  type: bind
+  source: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/format_adapter_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-notification-channel-key-env: &notification-channel-key-env
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY:-}
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:+/run/secrets/notification_channel_encryption_key}
+
+x-notification-channel-key-secret: &notification-channel-key-secret
+  type: bind
+  source: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/notification_channel_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-inference-plugin-key-env: &inference-plugin-key-env
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
+
+x-inference-plugin-key-secret: &inference-plugin-key-secret
+  type: bind
+  source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/inference_plugin_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
 x-notification-publication-secret: &notification-publication-secret
   type: bind
   source: ${NOTIFICATION_PUBLICATION_TOKEN_FILE:-/dev/null}
@@ -220,6 +264,9 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
+          *notification-channel-key-env,
+          *inference-plugin-key-env,
           *private-env,
         ]
       ASSETS_SOURCE_CONNECTIONS_TOKEN_FILE: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:+/run/secrets/assets_source_connections_token}
@@ -235,11 +282,16 @@ services:
       IDENTITY_RECOVERY_MAIL_KEY_FILE: ${IDENTITY_RECOVERY_MAIL_KEY_FILE:+/run/secrets/identity_recovery_mail_key}
       GPU_LIFECYCLE_SIGNING_KEYS_FILE: /run/secrets/gpu_lifecycle_signing_keys
       GPU_LIFECYCLE_ACTIVE_SIGNING_KID: ${GPU_LIFECYCLE_ACTIVE_SIGNING_KID:-}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
       ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://yolo-backend:8003","onnxtools":"http://onnxtools-backend:8004","rapidocr":"http://rapidocr-backend:8005"}}'
       ML_MANAGED_AUTH_DIR: /run/aap-inference-auth
       ML_BACKEND_OPERATIONS_DIR: /run/aap-backend-manager
     volumes:
       - *notification-publication-secret
+      - *format-adapter-key-secret
+      - *notification-channel-key-secret
+      - *inference-plugin-key-secret
       - type: bind
         source: ${ASSETS_SOURCE_CLIENT_READ_TOKEN_FILE:-/dev/null}
         target: /run/secrets/assets_source_saved_io_read_token
@@ -294,6 +346,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
+        target: /run/secrets/plugin_deployer_runner_token
+        read_only: true
+        bind:
+          create_host_path: false
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - type: bind
         source: ${ML_BACKEND_OPERATIONS_DIR:-./data/backend-manager}
@@ -313,6 +371,8 @@ services:
           create_host_path: false
     ports:
       - "${PROXY_BIND_HOST:-127.0.0.1}:8080:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -369,6 +429,9 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
+          *notification-channel-key-env,
+          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
@@ -393,7 +456,9 @@ services:
     env_file:
       - .env.production
     environment:
-      <<: *prod-infra-env
+      <<: [*inference-plugin-key-env, *prod-infra-env]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   celery-worker-gpu:
     env_file:
@@ -406,12 +471,15 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       ASSETS_MASK_CLEANUP_URL: ""
       ASSETS_MASK_CLEANUP_TOKEN: ""
       ASSETS_MASK_CLEANUP_TOKEN_FILE: ""
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   celery-worker-cpu:
     env_file:
@@ -424,9 +492,12 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   celery-worker-export:
     env_file:
@@ -439,6 +510,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
           *prod-infra-env,
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url

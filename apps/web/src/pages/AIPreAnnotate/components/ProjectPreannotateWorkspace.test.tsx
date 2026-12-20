@@ -13,6 +13,10 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 import { ProjectPreannotatePage } from "../ProjectPreannotatePage";
 import { ProjectPreannotateWorkspace } from "./ProjectPreannotateWorkspace";
 
+vi.mock("@/hooks/useReconnectingWebSocket", () => ({
+  useReconnectingWebSocket: () => ({ state: "closed", retries: 0 }),
+}));
+
 const BACKEND_DET = "11111111-1111-4111-8111-111111111111";
 const BACKEND_OCR = "22222222-2222-4222-8222-222222222222";
 
@@ -1003,7 +1007,7 @@ describe("ProjectPreannotateWorkspace 项目预标工作区", () => {
     );
 
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("编辑编排：通用目标检测公共模板")).toBeVisible();
+    expect(await within(dialog).findByText("编辑编排：通用目标检测公共模板")).toBeVisible();
     expect(within(dialog).getByText(/此编排为只读共享模板/)).toBeVisible();
     expect(within(dialog).queryByText("未保存")).not.toBeInTheDocument();
 
@@ -1021,6 +1025,96 @@ describe("ProjectPreannotateWorkspace 项目预标工作区", () => {
       is_default: true,
       stages: [{ model_id: "yolo-custom", model_variants: { size: "large" }, class_filter: [1] }],
     });
+  });
+
+  it("R9: keeps trial_backend pinned when projectQ resolves before backendsQ, and warns instead of falling back to default backend A when missing", async () => {
+    const projectId = "proj-r9-trial";
+    installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "object_detection",
+      savedPipelines: [],
+    });
+
+    let releaseBackends!: () => void;
+    const backendsGate = new Promise<void>((resolve) => {
+      releaseBackends = resolve;
+    });
+
+    const requestedBackendCaps: string[] = [];
+    server.use(
+      http.get(`*/api/v1/projects/${projectId}/ml-backends`, async () => {
+        await backendsGate;
+        return HttpResponse.json([
+          { id: BACKEND_DET, name: "YOLO 服务" },
+          { id: BACKEND_OCR, name: "OCR 服务" },
+        ]);
+      }),
+      http.get(`*/api/v1/projects/${projectId}/ml-backends/:bid/capabilities`, ({ params }) => {
+        requestedBackendCaps.push(String(params.bid));
+        return HttpResponse.json({
+          models: [
+            {
+              id: params.bid === BACKEND_OCR ? "ocr-trial-model" : "yolo11m",
+              display_name: params.bid === BACKEND_OCR ? "OCR 试用模型" : "YOLO11m",
+              task: "detect",
+              is_interactive: false,
+              supported_inputs: ["full_image"],
+              supported_prompts: ["none"],
+              supported_geometric_outputs: ["bbox"],
+              classes: [{ index: 0, name: "car" }],
+            },
+          ],
+        });
+      }),
+    );
+
+    const firstRender = renderWithProviders(
+      <Routes>
+        <Route path="/projects/:id/preannotate" element={<ProjectPreannotatePage />} />
+      </Routes>,
+      {
+        initialEntries: [`/projects/${projectId}/preannotate?trial_backend=${BACKEND_OCR}`],
+      },
+    );
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      releaseBackends();
+    });
+
+    const matchedOcr = await screen.findAllByText("OCR 服务");
+    expect(matchedOcr.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/指定试用的推理后端当前未在项目中启用/)).toBeNull();
+    await waitFor(() => {
+      expect(requestedBackendCaps).toContain(BACKEND_OCR);
+    });
+    expect(requestedBackendCaps).not.toContain(BACKEND_DET);
+    firstRender.unmount();
+  });
+
+  it("R9: warns instead of falling back to default backend A when trial_backend is missing or revoked", async () => {
+    const projectId = "proj-r9-trial-missing";
+    installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "object_detection",
+      savedPipelines: [],
+    });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/projects/:id/preannotate" element={<ProjectPreannotatePage />} />
+      </Routes>,
+      {
+        initialEntries: [`/projects/${projectId}/preannotate?trial_backend=backend-revoked-c`],
+      },
+    );
+
+    const cautionAlert = await screen.findByText(/指定试用的推理后端当前未在项目中启用或已被移除/);
+    expect(cautionAlert).toBeVisible();
+    const backendSelect = screen.getByLabelText(/推理服务|模型服务/) as HTMLSelectElement;
+    expect(backendSelect.value).toBe("");
   });
 
   it("执行工作区将写入策略整合至右侧实时预览栏，并默认折叠空白类别筛选", async () => {

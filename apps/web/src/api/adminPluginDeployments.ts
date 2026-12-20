@@ -2,9 +2,14 @@ import { apiClient } from "./client";
 
 export type PluginDeployAction =
   | "deploy_inference_container"
+  | "deploy_inference_uv"
+  | "deploy_inference_ssh"
+  | "manage_inference_ssh"
+  | "update_inference_plugin"
   | "start_inference_container"
   | "stop_inference_container"
   | "retire_inference_container"
+  | "logs_inference_container"
   | "onboard_trainer_container"
   | "build_plugin_image"
   | "deploy_notification_channel_container"
@@ -27,6 +32,21 @@ export type PluginDeployPhase =
   | "complete";
 
 export type PluginDeployLogStream = "stdout" | "stderr" | "system";
+
+export type SshManageOperation = "logs" | "restart" | "stop" | "uninstall" | "reauth_preflight";
+
+export interface PluginSshTargetOut {
+  installation_id: string;
+  deployment?: string | null;
+  ssh_host: string;
+  ssh_port: number;
+  ssh_username: string;
+  expected_host_key_fingerprint: string;
+  auth_method?: "password" | "private_key";
+  runtime_mode: "container" | "uv_venv";
+  host_port: number;
+  last_verified_at?: string | null;
+}
 
 export interface PluginDeployEventOut {
   at: string;
@@ -92,6 +112,9 @@ export interface PluginDeployerNodeOut {
   runner_id: string;
   endpoint_host?: string | null;
   hostname?: string | null;
+  host_os?: string | null;
+  host_arch?: string | null;
+  python_version?: string | null;
   transport: "local" | "http";
   online: boolean;
   available: boolean;
@@ -103,7 +126,11 @@ export interface PluginDeployerNodeOut {
   free_ports?: number[];
   available_gpus: PluginDeployGpuSlotOut[];
   owned_installations: string[];
+  ssh_targets?: PluginSshTargetOut[];
   docker_insecure_registries?: string[];
+  docker_available?: boolean;
+  uv_available?: boolean;
+  execution_modes?: Array<"container" | "uv_venv">;
   build_enabled?: boolean;
   allowed_build_roots?: string[];
   allowed_git_hosts?: string[];
@@ -125,6 +152,11 @@ export interface PluginDeployerStatusOut {
   allowed_ports: number[];
   available_gpus: PluginDeployGpuSlotOut[];
   owned_installations: string[];
+  ssh_targets?: PluginSshTargetOut[];
+  docker_available?: boolean;
+  uv_available?: boolean;
+  execution_modes?: Array<"container" | "uv_venv">;
+  allowed_build_roots?: string[];
   requires_inspection: boolean;
   nodes?: PluginDeployerNodeOut[];
   jobs: PluginDeployJobOut[];
@@ -143,15 +175,193 @@ export interface DeployInferenceContainerPayload {
   source_tier?: "official" | "third_party";
 }
 
+export interface DeployInferenceUvPayload {
+  catalog_id?: string | null;
+  name: string;
+  package_path?: string | null;
+  package_url?: string | null;
+  package_sha256?: string | null;
+  host_port: number;
+  gpu_resource_id?: string | null;
+  physical_gpu_uuid?: string | null;
+  source_tier?: "official" | "third_party";
+}
+
+export interface DeployInferenceSshPayload {
+  catalog_id?: string | null;
+  name: string;
+  ssh_host: string;
+  ssh_port?: number;
+  ssh_username: string;
+  expected_host_key_fingerprint: string;
+  auth_method: "password" | "private_key";
+  ssh_password?: string | null;
+  ssh_private_key?: string | null;
+  ssh_passphrase?: string | null;
+  runtime_mode?: "container" | "uv_venv";
+  image?: string | null;
+  package_path?: string | null;
+  package_url?: string | null;
+  package_sha256?: string | null;
+  host_port: number;
+  container_port?: number;
+  cpus?: number;
+  gpu_resource_id?: string | null;
+  gpu_uuid?: string | null;
+  return_probe_url?: string | null;
+  source_tier?: "official" | "third_party";
+}
+
+export interface ManageInferenceSshPayload {
+  installation_id: string;
+  expected_revision?: number | null;
+  reconcile_job_id?: string | null;
+  ssh_host: string;
+  ssh_port?: number;
+  ssh_username: string;
+  expected_host_key_fingerprint: string;
+  auth_method: "password" | "private_key";
+  ssh_password?: string | null;
+  ssh_private_key?: string | null;
+  ssh_passphrase?: string | null;
+  runtime_mode?: "container" | "uv_venv";
+  operation: SshManageOperation;
+  tail?: number;
+}
+
+export interface SshFingerprintProbeIn {
+  host: string;
+  port?: number;
+}
+
+export interface SshFingerprintProbeOut {
+  host: string;
+  port: number;
+  key_type: string;
+  fingerprint: string;
+}
+
+export type PluginUpdatePolicy =
+  | "notify_only"
+  | "auto_compatible_idle"
+  | "follow_dev"
+  | "pinned"
+  | "external_manual";
+
+export type PluginUpdateCutoverStrategy = "blue_green" | "drain_and_replace";
+
+export interface PluginUpdateActiveJobOut {
+  id: string;
+  status: PluginDeployJobOut["status"];
+  phase: string;
+  trigger: "manual" | "scheduled";
+  created_at: string;
+}
+
+export type PluginUpdateResultStatus =
+  | "succeeded"
+  | "no_change"
+  | "deferred_busy"
+  | "rolled_back"
+  | "rollback_failed_halted"
+  | "failed";
+
+export interface PluginUpdateLastResultOut {
+  job_id: string;
+  status: PluginUpdateResultStatus;
+  message: string;
+  at: string;
+  trigger: "manual" | "scheduled";
+  previous_installation_id: string;
+  candidate_installation_id: string | null;
+}
+
+export interface PluginUpdateSshReauthIn {
+  auth_method: "password" | "private_key";
+  ssh_password?: string;
+  ssh_private_key?: string;
+  ssh_passphrase?: string;
+}
+
+export interface PluginInstallationUpdateStatusOut {
+  installation_id: string;
+  plugin_id: string;
+  execution_mode: string;
+  policy: PluginUpdatePolicy;
+  installed_version?: string | null;
+  installed_digest?: string | null;
+  running_version?: string | null;
+  running_digest?: string | null;
+  upstream_available_version?: string | null;
+  upstream_digest?: string | null;
+  tracked_image_ref?: string | null;
+  update_available: boolean;
+  change_classification:
+    | "none"
+    | "metadata_only"
+    | "new_version"
+    | "tag_digest_drift"
+    | "incompatible";
+  compatible: boolean;
+  incompatibility_reason?: string | null;
+  requires_reconfirmation: boolean;
+  reconfirmation_reasons: string[];
+  requires_approval: boolean;
+  requires_reauth: boolean;
+  can_platform_update: boolean;
+  can_auto_execute: boolean;
+  offline: boolean;
+  last_checked_at?: string | null;
+  last_successful_check_at?: string | null;
+  last_check_error?: string | null;
+  is_ssh_managed: boolean;
+  recommended_strategy: PluginUpdateCutoverStrategy;
+  interruption_expected: boolean;
+  candidate_artifact: string | null;
+  blocked_reasons: string[];
+  traffic_halted: boolean;
+  active_job: PluginUpdateActiveJobOut | null;
+  last_result: PluginUpdateLastResultOut | null;
+  target_supported?: boolean;
+  target_unsupported_reason?: string | null;
+  supported_targets?: Array<Record<string, unknown>>;
+  superseded_by_installation_id?: string | null;
+  supersedes_installation_id?: string | null;
+}
+
+export interface PluginUpdatesStatusListOut {
+  items: PluginInstallationUpdateStatusOut[];
+  checked_at?: string | null;
+}
+
+export interface PluginUpdatesCheckIn {
+  installation_id?: string | null;
+  sync_catalog?: boolean;
+}
+
+export interface PluginUpdatePolicyIn {
+  policy: PluginUpdatePolicy;
+  tracked_image_ref?: string | null;
+}
+
+export interface PluginUpdateApplyIn {
+  candidate_image?: string | null;
+  candidate_package_path?: string | null;
+  candidate_package_url?: string | null;
+  candidate_package_sha256?: string | null;
+  cutover_strategy?: PluginUpdateCutoverStrategy | null;
+  confirm_interruption?: boolean;
+  confirm_permission_expansion?: boolean;
+  allow_incompatible?: boolean;
+  confirm_strict_approval?: boolean;
+  defer_when_busy?: boolean;
+  ssh_reauth?: PluginUpdateSshReauthIn | null;
+}
+
 export interface ManageInferenceContainerPayload {
   installation_id: string;
   expected_revision: number;
-}
-
-export interface OnboardTrainerContainerPayload {
-  image: string;
-  source_tier?: "official" | "third_party";
-  auto_enable?: boolean;
+  tail?: number | null;
 }
 
 export interface BuildPluginImagePayload {
@@ -196,8 +406,10 @@ export interface PluginDeployJobSubmission {
   expected_deployment: string;
   expected_runner_id: string;
   deploy_inference?: DeployInferenceContainerPayload;
+  deploy_uv?: DeployInferenceUvPayload;
+  deploy_ssh?: DeployInferenceSshPayload;
+  manage_ssh?: ManageInferenceSshPayload;
   manage_inference?: ManageInferenceContainerPayload;
-  onboard_trainer?: OnboardTrainerContainerPayload;
   build_image?: BuildPluginImagePayload;
   deploy_notification_channel?: DeployNotificationChannelContainerPayload;
   manage_notification_channel?: ManageNotificationChannelContainerPayload;
@@ -206,6 +418,9 @@ export interface PluginDeployJobSubmission {
 export interface ResolvePluginImageIn {
   image_ref: string;
   deployment?: string | null;
+  target_os?: string | null;
+  target_arch?: string | null;
+  target_device?: string | null;
 }
 
 export interface ResolvePluginImageOut {
@@ -214,6 +429,10 @@ export interface ResolvePluginImageOut {
   registry_host: string;
   repository: string;
   tag?: string | null;
+  target_os?: string | null;
+  target_arch?: string | null;
+  verified_architecture?: string | null;
+  supported_targets?: Array<Record<string, unknown>>;
   source: "registry" | "runner_cache";
   plugin_id?: string | null;
   version?: string | null;
@@ -225,6 +444,56 @@ export interface ResolvePluginImageOut {
   has_prepare_assets: boolean;
   has_qualification: boolean;
   asset_manifest_sha256?: string | null;
+}
+
+export interface ResolvePluginTargetIn {
+  plugin_id: string;
+  deployment?: string | null;
+  execution_mode?: "container" | "uv_venv";
+  device?: string;
+  target_os?: string | null;
+  target_arch?: string | null;
+  python_version?: string | null;
+  image_ref?: string | null;
+}
+
+export interface ResolvePluginTargetOut {
+  plugin_id: string;
+  version?: string | null;
+  license: string;
+  repo_path?: string | null;
+  target: {
+    os: string;
+    arch: string;
+    device: string;
+    python_version?: string | null;
+    execution_mode?: string | null;
+  };
+  execution_mode: "container" | "uv_venv";
+  supported_targets: Array<{
+    os?: string;
+    arch?: string;
+    device?: string;
+    execution_mode?: string;
+    python_version?: string | null;
+  }>;
+  resolved_image?: string | null;
+  digest?: string | null;
+  package_url?: string | null;
+  package_sha256?: string | null;
+  lockfile?: string | null;
+  lockfile_sha256?: string | null;
+  python_version?: string | null;
+  entrypoint?: string[] | null;
+  weights: Array<{
+    id?: string;
+    path: string;
+    size_bytes?: number | null;
+    sha256?: string | null;
+    license?: string;
+    redistributable?: boolean;
+    auth_scope?: string | null;
+  }>;
 }
 
 export interface NodeReadinessCheckItemOut {
@@ -279,7 +548,7 @@ export function resolveDeployerNodes(
   if (Array.isArray(status.nodes) && status.nodes.length > 0) {
     return status.nodes;
   }
-  if (status.deployment && status.runner_id && status.docker_network) {
+  if (status.deployment && status.runner_id) {
     return [
       {
         deployment: status.deployment,
@@ -291,15 +560,19 @@ export function resolveDeployerNodes(
         available: status.available,
         reason: status.reason ?? null,
         allowed_image_hosts: status.allowed_image_hosts,
-        docker_network: status.docker_network,
+        docker_network: status.docker_network ?? "yoao-plugins",
         allowed_ports: status.allowed_ports,
         occupied_ports: [],
         free_ports: status.allowed_ports,
         available_gpus: status.available_gpus,
         owned_installations: status.owned_installations,
+        ssh_targets: status.ssh_targets ?? [],
         docker_insecure_registries: [],
+        docker_available: status.docker_available,
+        uv_available: status.uv_available,
+        execution_modes: status.execution_modes,
         build_enabled: false,
-        allowed_build_roots: [],
+        allowed_build_roots: status.allowed_build_roots ?? [],
         allowed_git_hosts: [],
         build_push_registries: [],
         catalog_images: [],
@@ -335,6 +608,27 @@ export const adminPluginDeploymentsApi = {
     apiClient.silentPost<PluginDeployJobsPruneOut>("/admin/plugin-deployments/jobs/prune", body),
   resolveImage: (body: ResolvePluginImageIn) =>
     apiClient.silentPost<ResolvePluginImageOut>("/admin/plugin-deployments/resolve-image", body),
+  resolveTarget: (body: ResolvePluginTargetIn) =>
+    apiClient.silentPost<ResolvePluginTargetOut>("/admin/plugin-deployments/resolve-target", body),
+  probeSshFingerprint: (body: SshFingerprintProbeIn) =>
+    apiClient.silentPost<SshFingerprintProbeOut>("/admin/plugin-deployments/ssh/fingerprint", body),
+  getUpdateStatuses: () =>
+    apiClient.get<PluginUpdatesStatusListOut>("/admin/plugin-deployments/updates/status"),
+  checkUpstreamUpdates: (body: PluginUpdatesCheckIn = {}) =>
+    apiClient.silentPost<PluginUpdatesStatusListOut>(
+      "/admin/plugin-deployments/updates/check",
+      body,
+    ),
+  setUpdatePolicy: (installationId: string, body: PluginUpdatePolicyIn) =>
+    apiClient.put<PluginInstallationUpdateStatusOut>(
+      `/admin/plugin-deployments/updates/${encodeURIComponent(installationId)}/policy`,
+      body,
+    ),
+  applyUpdate: (installationId: string, body: PluginUpdateApplyIn = {}) =>
+    apiClient.silentPost<PluginDeployJobOut>(
+      `/admin/plugin-deployments/updates/${encodeURIComponent(installationId)}/apply`,
+      body,
+    ),
   checkNode: (deployment: string) =>
     apiClient.silentPost<NodeReadinessCheckOut>(
       `/admin/plugin-deployments/nodes/${encodeURIComponent(deployment)}/check`,

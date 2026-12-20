@@ -79,8 +79,7 @@ async def quiesce_gpu_installation(
     Native durable intent and ledger owner to resume with the same generation.
     """
     request_id = uuid.uuid4()
-    document = request.model_dump(mode="json", exclude={"protocol"})
-    document["pool_ids"] = sorted(document["pool_ids"])
+    document = request.to_native_request_dict()
     if len(set(document["pool_ids"])) != len(document["pool_ids"]):
         raise ValueError("duplicate GPU installation pool")
     owner = f"installation:{request.operation_id}"
@@ -215,6 +214,7 @@ async def quiesce_gpu_installation(
                 generation=generation,
                 operation_id=request.operation_id,
                 container_id=request.container_id,
+                process_identity=request.process_identity,
                 unloaded=True,
             )
         if prepared["settled"] is not False:
@@ -445,6 +445,7 @@ async def quiesce_gpu_installation(
             generation=generation,
             operation_id=request.operation_id,
             container_id=request.container_id,
+            process_identity=request.process_identity,
             unloaded=True,
         )
     except GPUAuthorityUnavailable as error:

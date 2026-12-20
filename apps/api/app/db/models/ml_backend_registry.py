@@ -9,6 +9,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
@@ -81,7 +82,7 @@ class MLBackendRegistry(Base):
     state: Mapped[str] = mapped_column(String(30), default="disconnected")
     is_interactive: Mapped[bool] = mapped_column(Boolean, default=False)
     auth_method: Mapped[str] = mapped_column(String(20), default="none")
-    auth_token: Mapped[str | None] = mapped_column(String(500))
+    auth_token: Mapped[str | None] = mapped_column(Text)
     auth_revision: Mapped[int] = mapped_column(
         BigInteger, nullable=False, default=0, server_default="0"
     )

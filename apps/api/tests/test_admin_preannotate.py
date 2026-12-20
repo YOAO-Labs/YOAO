@@ -682,3 +682,63 @@ async def test_preannotate_summary_keeps_latest_batch_time_and_project_order(
     assert [
         datetime.fromisoformat(r["last_job_at"].replace("Z", "+00:00")) for r in rows
     ] == [times[1], times[2]]
+
+
+@pytest.mark.asyncio
+async def test_preannotate_remote_backend_rejects_missing_return_path_without_leaking_local_locator(
+    db_session, super_admin, tmp_path, monkeypatch
+):
+    from yoao_inference_contract.execution import (
+        FrozenModelOperation,
+        ModelExecutionError,
+    )
+    from app.config import settings
+    from app.services.inference_data_channel import (
+        InferenceDataChannelStore,
+        TargetAwareModelExecutionPort,
+    )
+    from tests.conftest import create_registry_with_pool
+
+    monkeypatch.setattr(settings, "ml_backend_storage_host", "")
+
+    actor, _token = super_admin
+    project = await create_project(db_session, owner_id=actor.id, name="Remote D0c")
+    reg, _pool = await create_registry_with_pool(
+        db_session,
+        name="remote-no-return",
+        url=f"http://10.99.88.{uuid.uuid4().int % 200 + 10}:18101",
+    )
+    store = InferenceDataChannelStore(tmp_path / "d0c-channels")
+    dispatched = False
+
+    class _NeverReachedPort:
+        async def execute(self, request, *, before_dispatch=None):
+            nonlocal dispatched
+            dispatched = True
+            raise AssertionError("Remote backend must not receive 127.0.0.1 input")
+
+    port = TargetAwareModelExecutionPort(db_session, _NeverReachedPort(), store=store)
+    op = FrozenModelOperation(
+        request_id=uuid.uuid4(),
+        operation="batch_predict",
+        task_inputs=(
+            {
+                "id": str(uuid.uuid4()),
+                "file_path": "http://127.0.0.1:9000/datasets/sample.jpg?Signature=s",
+            },
+        ),
+        context=None,
+        project_id=project.id,
+        requested_registry_id=reg.id,
+        requested_pool_id=None,
+        endpoint_registry_id=None,
+        required_instance_id=None,
+        route_owner="batch:d0c-test:stage:0",
+        route_operation="batch_predict",
+    )
+
+    with pytest.raises(ModelExecutionError) as exc_info:
+        await port.execute(op)
+    assert dispatched is False
+    assert exc_info.value.failure.code == "remote_input_return_path_unavailable"
+    assert "127.0.0.1" in exc_info.value.failure.detail["message"]

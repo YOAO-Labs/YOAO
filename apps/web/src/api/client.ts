@@ -4,6 +4,28 @@ import { translateInferenceErrorMessage } from "../utils/inferenceErrorCopy";
 
 const BASE = "/api/v1";
 
+const UPSTREAM_SERVICE_AUTH_ERROR_CODES = new Set([
+  "inference_auth_required",
+  "inference_auth_failed",
+  "strict_mode_requires_auth",
+  "backend_auth_failed",
+  "plugin_auth_required",
+  "plugin_auth_failed",
+  "plugin_endpoint_auth_failed",
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isUpstreamServiceAuthError(rawDetail: unknown): boolean {
+  if (!isPlainRecord(rawDetail)) return false;
+  const candidates = [rawDetail.error_code, rawDetail.code, rawDetail.reason];
+  return candidates.some(
+    (item) => typeof item === "string" && UPSTREAM_SERVICE_AUTH_ERROR_CODES.has(item),
+  );
+}
+
 class ApiError extends Error {
   detailRaw?: unknown;
   headers?: Record<string, string>;
@@ -29,15 +51,21 @@ class ApiError extends Error {
   }
 
   get code(): string | undefined {
-    if (!this.detailRaw || typeof this.detailRaw !== "object") return undefined;
-    const raw = (this.detailRaw as { code?: unknown }).code;
+    if (!isPlainRecord(this.detailRaw)) return undefined;
+    const errorCode = this.detailRaw.error_code;
+    if (typeof errorCode === "string" && errorCode.length > 0) return errorCode;
+    const raw = this.detailRaw.code;
     return typeof raw === "string" && raw.length > 0 ? raw : undefined;
   }
 
   get reason(): string | undefined {
-    if (!this.detailRaw || typeof this.detailRaw !== "object") return undefined;
-    const raw = (this.detailRaw as { reason?: unknown }).reason;
+    if (!isPlainRecord(this.detailRaw)) return undefined;
+    const raw = this.detailRaw.reason;
     return typeof raw === "string" && raw.length > 0 ? raw : undefined;
+  }
+
+  get isServiceAuthError(): boolean {
+    return isUpstreamServiceAuthError(this.detailRaw);
   }
 }
 
@@ -63,11 +91,10 @@ export function apiErrorDetailMessage(rawDetail: unknown): string | undefined {
   if (Array.isArray(rawDetail)) {
     return rawDetail.map(validationIssueMessage).find(Boolean);
   }
-  if (rawDetail && typeof rawDetail === "object") {
-    const record = rawDetail as { message?: unknown; error_code?: unknown };
-    const code = typeof record.error_code === "string" ? record.error_code : undefined;
+  if (isPlainRecord(rawDetail)) {
+    const code = typeof rawDetail.error_code === "string" ? rawDetail.error_code : undefined;
     const message =
-      "message" in record && record.message != null ? String(record.message) : undefined;
+      "message" in rawDetail && rawDetail.message != null ? String(rawDetail.message) : undefined;
     return translateInferenceErrorMessage(message || undefined, code) ?? message ?? code;
   }
   return undefined;
@@ -112,11 +139,12 @@ async function request<T>(
   if (metrics && metrics === getTabMetrics()) metrics.recordApiRequest(startedAt);
 
   if (!res.ok && !(opts?.responseType === "response" && res.status === 304)) {
-    const body = await res.json().catch(() => ({}));
-    const rawDetail: unknown = (body as { detail?: unknown })?.detail;
+    const body: unknown = await res.json().catch(() => ({}));
+    const rawDetail: unknown = isPlainRecord(body) ? body.detail : undefined;
     const detail = apiErrorDetailMessage(rawDetail);
+    const serviceAuthError = isUpstreamServiceAuthError(rawDetail);
 
-    if (res.status === 401 && !opts?.anonymous && !opts?.bearerToken) {
+    if (res.status === 401 && !opts?.anonymous && !opts?.bearerToken && !serviceAuthError) {
       const { useAuthStore } = await import("../stores/authStore");
       const current = useAuthStore.getState();
       if (
@@ -133,7 +161,9 @@ async function request<T>(
         throw new DOMException("登录会话已变更", "AbortError");
       if (res.status === 403) {
         useToastStore.getState().push({
-          msg: detail || "没有权限执行该操作",
+          msg:
+            detail ||
+            (serviceAuthError ? "推理服务拒绝访问，请检查服务认证令牌" : "没有权限执行该操作"),
           kind: "warning",
         });
       } else {
@@ -197,6 +227,12 @@ export const apiClient = {
       path,
       { method: "POST", body: JSON.stringify(body ?? {}), ...extra },
       { silent: true },
+    ),
+  postBlob: (path: string, body?: unknown, extra?: RequestInit) =>
+    request<Blob>(
+      path,
+      { method: "POST", body: JSON.stringify(body ?? {}), ...extra },
+      { responseType: "blob", silent: true },
     ),
   put: <T>(path: string, body?: unknown, extra?: RequestInit) =>
     request<T>(path, { method: "PUT", body: JSON.stringify(body ?? {}), ...extra }),

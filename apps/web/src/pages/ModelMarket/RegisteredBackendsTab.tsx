@@ -1,5 +1,5 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
 
 import { useQuery } from "@tanstack/react-query";
@@ -29,7 +29,6 @@ import {
   type RegistryView,
 } from "./marketUrlState";
 import { collectDiagnostics, mergeTopologyAndSnapshot } from "./runtimeTopology";
-import { GlobalBackendFormModal } from "./GlobalBackendFormModal";
 import { ServicePoolsSection } from "./registry/ServicePoolsSection";
 import { GPUResourcesSection } from "./registry/GPUResourcesSection";
 import { ProjectBindingsSection } from "./registry/ProjectBindingsSection";
@@ -64,7 +63,6 @@ export function RegisteredBackendsTab(): ReactNode {
     codec: registryUrlCodec,
     defaults: REGISTRY_URL_DEFAULTS,
   });
-  const [registerOpen, setRegisterOpen] = useState(false);
 
   useEffect(() => {
     const invalidView = urlIssues.some((issue) => issue.key === MARKET_URL_KEYS.registryView);
@@ -244,7 +242,6 @@ export function RegisteredBackendsTab(): ReactNode {
       url={url}
       patchUrl={patchUrl}
       urlIssues={urlIssues}
-      onOpenRegister={isSuperAdmin ? () => setRegisterOpen(true) : undefined}
     />
   );
 
@@ -417,12 +414,6 @@ export function RegisteredBackendsTab(): ReactNode {
         ) : (
           poolsSection
         )}
-
-        <GlobalBackendFormModal
-          open={registerOpen}
-          backend={null}
-          onClose={() => setRegisterOpen(false)}
-        />
       </div>
     </TooltipProvider>
   );

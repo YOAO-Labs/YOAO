@@ -1,6 +1,5 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
-from urllib.parse import urlparse
 from uuid import UUID
 
 from yoao_protocol_v2.lifecycle import (
@@ -8,13 +7,13 @@ from yoao_protocol_v2.lifecycle import (
     canonical_managed_lifecycle_capabilities,
 )
 from yoao_inference import ModelCapability
+from yoao_inference.host_guard import InferenceHostDenied, normalize_inference_address
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from yoao_task_contract import normalize_modality_fields
 
 from app.utils.gpu_resource import validate_gpu_resource_id
 
 
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
 _POSTGRES_INT_MIN = -(2**31)
 _POSTGRES_INT_MAX = 2**31 - 1
 
@@ -33,20 +32,15 @@ EvictionPriority = Annotated[
 
 
 def _validate_ml_backend_url(v: str) -> str:
-    """拒绝 loopback host. 容器内无法访问宿主机 localhost,
-    跑预标会直接 connection refused. 提示用 docker bridge IP / service DNS.
+    """Normalize and validate an HTTP(S) inference base URL.
 
-    与前端 placeholder (runtime-hints.ml_backend_default_url) 配套。
+    Loopback and private-network policy is enforced by host_guard according to
+    the effective deployment security profile rather than a hardcoded ban here.
     """
-    parsed = urlparse(v)
-    host = (parsed.hostname or "").lower()
-    if host in _LOOPBACK_HOSTS:
-        raise ValueError(
-            "URL 不能用 loopback host (localhost / 127.0.0.1); "
-            "容器内访问宿主机请用 docker bridge IP (如 172.17.0.1) 或 service DNS. "
-            "默认值参考 GET /runtime-hints.ml_backend_default_url"
-        )
-    return v
+    try:
+        return normalize_inference_address(v)
+    except InferenceHostDenied as exc:
+        raise ValueError(str(exc)) from None
 
 
 def _validate_gpu_resource_id(value: str) -> str:

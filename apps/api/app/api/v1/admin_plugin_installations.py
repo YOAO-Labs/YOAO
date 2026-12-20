@@ -12,8 +12,8 @@ from yoao_inference.gpu.contracts import GPUArbiterDispatchError
 from yoao_inference.host_guard import (
     InferenceAllowlistInvalid,
     InferenceHostDenied,
+    normalize_inference_address,
     resolve_pinned_inference_ips,
-    validate_inference_plugin_url,
 )
 from yoao_inference_contract.gpu import GPUInstallationControlRequest
 from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
@@ -25,6 +25,7 @@ from yoao_inference_contract.plugin import (
     PluginInstallationCommand,
     PluginInstallationResponse,
     PluginLaunchReceipt,
+    PluginProcessLaunchReceipt,
     PluginQuiesceResponse,
     PreparePluginInstallation,
     RegisterDirectPluginRequest,
@@ -34,7 +35,7 @@ from yoao_inference_contract.plugin_assets import (
     PluginAssetApprovalUpdate,
 )
 from app.db.enums import UserRole
-from app.deps import get_db, require_roles
+from app.deps import get_db, require_plugin_deployer_auth, require_roles
 from app.schemas.ml_backend import _validate_ml_backend_url
 from app.services.audit import AuditService
 from app.services.identity_contracts import IdentityActorFacts
@@ -46,7 +47,10 @@ from app.services.inference_gpu import gpu_authority_client
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
 from app.services.ml_routing.contracts import MLBackendQuiescenceError
-from app.services.plugin_egress_settings import get_inference_plugin_allowlists
+from app.services.plugin_egress_settings import (
+    get_effective_inference_security_profile,
+    get_inference_plugin_allowlists,
+)
 from app.services.plugin_installation_observation import (
     PluginLocalGPUCollision,
     PluginObservationRejected,
@@ -89,6 +93,23 @@ def _operation_id(
 
 
 def _gpu_control_request(installation, launch, evidence, action):
+    if isinstance(launch, PluginProcessLaunchReceipt):
+        proc_identity = launch.to_gpu_process_identity()
+        return GPUInstallationControlRequest(
+            registry_id=installation.registry_id,
+            resource_id=installation.installation.resource.gpu_resource_id,
+            endpoint=evidence["endpoint"],
+            boot_id=evidence["boot_id"],
+            operation_id=_operation_id(
+                installation.installation.installation_id,
+                proc_identity.control_operation_token(),
+                evidence["boot_id"],
+                action,
+            ),
+            container_id=None,
+            process_identity=proc_identity,
+            pool_ids=sorted(installation.installation.manifest.pools),
+        )
     return GPUInstallationControlRequest(
         registry_id=installation.registry_id,
         resource_id=installation.installation.resource.gpu_resource_id,
@@ -101,6 +122,7 @@ def _gpu_control_request(installation, launch, evidence, action):
             action,
         ),
         container_id=launch.container_id,
+        process_identity=None,
         pool_ids=sorted(installation.installation.manifest.pools),
     )
 
@@ -254,14 +276,26 @@ async def register_direct(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
+    if (
+        data.approved_managed_evaluation
+        and not data.approved_managed_model_compatibility
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_evaluation_requires_compatibility",
+                "message": "Approved managed evaluation requires at least one approved managed model compatibility entry.",
+            },
+        )
+    effective_profile = get_effective_inference_security_profile()
     private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
     try:
-        normalized_url = validate_inference_plugin_url(data.url)
+        normalized_url = normalize_inference_address(data.url)
         resolve_pinned_inference_ips(
             normalized_url,
             private_host_allowlist=private_allowlist,
             loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=True,
+            enforce_private_and_loopback=(effective_profile == "strict"),
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
         raise HTTPException(
@@ -368,7 +402,7 @@ async def prepare(
     data: PreparePluginInstallation,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     data = data.model_copy(update={"url": data.url.rstrip("/")})
     try:
@@ -411,7 +445,7 @@ async def list_installations(
 async def get_installation(
     installation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     return await _installation(db, installation_id)
 
@@ -449,7 +483,7 @@ async def probe_installation(
 async def get_asset_approval(
     installation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     result = await InferenceTopologyData(db).get_plugin_asset_approval(installation_id)
     if result is None:
@@ -467,7 +501,7 @@ async def set_asset_approval(
     data: PluginAssetApprovalUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
     installation = await _installation(db, installation_id)
@@ -613,12 +647,16 @@ async def activate(
     data: PluginActivateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
     existing = await _installation(db, installation_id)
     if existing.installation.execution_mode == "direct":
-        if data.receipt is not None or data.qualification is not None:
+        if (
+            data.receipt is not None
+            or data.process_receipt is not None
+            or data.qualification is not None
+        ):
             raise HTTPException(
                 status_code=422,
                 detail={"error_code": "plugin_direct_receipt_unexpected"},
@@ -632,18 +670,46 @@ async def activate(
             existing=existing,
         )
 
-    if data.receipt is None:
+    is_uv_venv = existing.installation.execution_mode == "uv_venv"
+    active_receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt | None = (
+        data.process_receipt if is_uv_venv else data.receipt
+    )
+    if (
+        active_receipt is None
+        or (is_uv_venv and data.receipt is not None)
+        or (not is_uv_venv and data.process_receipt is not None)
+    ):
         raise HTTPException(
             status_code=422,
-            detail={"error_code": "plugin_launch_receipt_required"},
+            detail={
+                "error_code": (
+                    "plugin_process_launch_receipt_required"
+                    if is_uv_venv
+                    else "plugin_launch_receipt_required"
+                )
+            },
         )
+    if isinstance(active_receipt, PluginProcessLaunchReceipt):
+        if list(active_receipt.entrypoint) != list(
+            existing.installation.manifest.entrypoint or []
+        ):
+            raise _conflict()
+        typed_proc_identity = active_receipt.to_gpu_process_identity()
+        launch_ctx_key = "process_identity"
+        launch_ctx_val: object = typed_proc_identity.model_dump(mode="json")
+        routing_op_token = typed_proc_identity.control_operation_token()
+    else:
+        typed_proc_identity = None
+        launch_ctx_key = "container_id"
+        launch_ctx_val = active_receipt.container_id
+        routing_op_token = active_receipt.container_id
     lifecycle = await topology.get_plugin_installation_evidence(installation_id) or {}
     saga_ctx = (
         dict(lifecycle.get("activation_context"))
         if isinstance(lifecycle.get("activation_context"), dict)
         else {}
     )
-    receipt_dict = data.receipt.model_dump(mode="json")
+    receipt_dict = active_receipt.model_dump(mode="json")
     base_revision = saga_ctx.get("base_revision")
 
     if (
@@ -659,13 +725,13 @@ async def activate(
         and data.expected_revision in {existing.installation.revision, base_revision}
     ):
         try:
-            verify_launch_receipt(existing, data.receipt)
+            verify_launch_receipt(existing, active_receipt)
         except PluginObservationRejected:
             raise _conflict() from None
         reserved = existing
     else:
         try:
-            verify_launch_receipt(existing, data.receipt)
+            verify_launch_receipt(existing, active_receipt)
             reserved = await topology.command_plugin_installation(
                 installation_id,
                 data.expected_revision,
@@ -676,14 +742,17 @@ async def activate(
             raise _conflict() from None
         await _audit(db, admin, request, "launch_recorded", reserved)
         await db.commit()
+        lifecycle = (
+            await topology.get_plugin_installation_evidence(installation_id) or {}
+        )
         saga_ctx = {
-            "container_id": data.receipt.container_id,
+            launch_ctx_key: launch_ctx_val,
             "base_revision": data.expected_revision,
         }
 
     try:
         evidence = await observe_plugin_endpoint(
-            db, reserved, data.receipt, data.qualification
+            db, reserved, active_receipt, data.qualification
         )
     except PluginObservationRejected:
         raise HTTPException(
@@ -691,6 +760,22 @@ async def activate(
             detail={
                 "error_code": "plugin_endpoint_mismatch",
                 "message": "Authenticated endpoint facts do not match the installation.",
+            },
+        ) from None
+    except (InferenceHostDenied, RuntimeError) as exc:
+        if is_host_denied_error(exc):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_installation_host_denied",
+                    "message": str(exc),
+                },
+            ) from None
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_endpoint_unavailable",
+                "message": str(exc),
             },
         ) from None
     try:
@@ -701,7 +786,7 @@ async def activate(
             {
                 "phase": "endpoint_observed",
                 "context": {
-                    "container_id": data.receipt.container_id,
+                    launch_ctx_key: launch_ctx_val,
                     "boot_id": evidence["boot_id"],
                     "endpoint": evidence["endpoint"],
                 },
@@ -726,21 +811,23 @@ async def activate(
     await db.commit()
 
     routing_id = _operation_id(
-        installation_id, data.receipt.container_id, evidence["boot_id"], "bind-routing"
+        installation_id, routing_op_token, evidence["boot_id"], "bind-routing"
     )
     routing_id_str = str(routing_id)
 
-    if (
-        _is_local_gpu(reserved)
-        and saga_ctx.get("routing_authorized_id") != routing_id_str
-    ):
+    if saga_ctx.get("routing_authorized_id") != routing_id_str:
         try:
             await topology.authorize_plugin_routing_replacement(
                 installation_id,
                 reserved.installation.revision,
                 routing_id,
                 endpoint=evidence["endpoint"],
-                container_id=data.receipt.container_id,
+                container_id=(
+                    None
+                    if typed_proc_identity is not None
+                    else active_receipt.container_id
+                ),
+                process_identity=typed_proc_identity,
                 boot_id=evidence["boot_id"],
             )
             await topology.command_plugin_installation(
@@ -787,7 +874,20 @@ async def activate(
         ):
             evidence["control_epoch"] = saga_ctx["control_epoch"]
         else:
-            control = _gpu_control_request(reserved, data.receipt, evidence, "activate")
+            control = _gpu_control_request(
+                reserved, active_receipt, evidence, "activate"
+            )
+            from app.config import GPUArbiterMode, settings
+
+            if (
+                settings.gpu_arbiter_desired_mode(control.resource_id)
+                is not GPUArbiterMode.ENFORCE
+            ):
+                try:
+                    await backend_control_service(db).check_health(reserved.registry_id)
+                except (BackendControlOperationError, BackendControlUnavailable):
+                    pass
+                await db.commit()
             try:
                 reply = await gpu_authority_client().activate_installation(control)
             except GPUArbiterDispatchError as error:
@@ -841,7 +941,7 @@ async def disable(
     data: PluginInstallationCommand,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     await _installation(db, installation_id)
     try:
@@ -863,7 +963,7 @@ async def quiesce(
     data: PluginInstallationCommand,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
     installation = await _installation(db, installation_id)
@@ -1063,10 +1163,12 @@ async def quiesce(
         )
     except ValueError:
         raise _conflict() from None
+    is_uv_venv = installation.installation.execution_mode == "uv_venv"
+    launch_model = PluginProcessLaunchReceipt if is_uv_venv else PluginLaunchReceipt
     prior = lifecycle.get("proof")
     if isinstance(prior, dict) and prior.get("revision") == data.expected_revision:
         try:
-            launch = PluginLaunchReceipt.model_validate(lifecycle["launch"])
+            launch = launch_model.model_validate(lifecycle["launch"])
             if {k: prior.get(k) for k in launch.model_fields} != launch.model_dump(
                 mode="json"
             ):
@@ -1075,7 +1177,10 @@ async def quiesce(
             raise _conflict() from None
         await db.commit()
         return PluginQuiesceResponse(
-            **installation.model_dump(), safe_to_stop=True, launch=launch
+            **installation.model_dump(),
+            safe_to_stop=True,
+            launch=None if is_uv_venv else launch,
+            process_launch=launch if is_uv_venv else None,
         )
     await db.commit()
     pool = await topology.pool_for_registry(installation.registry_id)
@@ -1095,7 +1200,7 @@ async def quiesce(
         )
         await db.commit()
     try:
-        launch = PluginLaunchReceipt.model_validate(lifecycle["launch"])
+        launch = launch_model.model_validate(lifecycle["launch"])
         evidence = await observe_plugin_endpoint(
             db, installation, launch, for_drain=True
         )
@@ -1103,9 +1208,30 @@ async def quiesce(
         raise HTTPException(
             status_code=409, detail={"error_code": "plugin_endpoint_mismatch"}
         ) from None
+    except (InferenceHostDenied, RuntimeError) as exc:
+        if is_host_denied_error(exc):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_installation_host_denied",
+                    "message": str(exc),
+                },
+            ) from None
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_endpoint_unavailable",
+                "message": str(exc),
+            },
+        ) from None
     await db.commit()
+    quiesce_op_token = (
+        launch.control_operation_token()
+        if isinstance(launch, PluginProcessLaunchReceipt)
+        else launch.container_id
+    )
     operation_id = _operation_id(
-        installation_id, launch.container_id, evidence["boot_id"], "quiesce"
+        installation_id, quiesce_op_token, evidence["boot_id"], "quiesce"
     )
     if _is_local_gpu(installation):
         control = _gpu_control_request(installation, launch, evidence, "quiesce")
@@ -1120,6 +1246,7 @@ async def quiesce(
             or reply.boot_id != control.boot_id
             or reply.operation_id != control.operation_id
             or reply.container_id != control.container_id
+            or reply.process_identity != control.process_identity
             or list(reply.pool_ids) != control.pool_ids
             or reply.unloaded is not True
         ):
@@ -1198,7 +1325,10 @@ async def quiesce(
     await _audit(db, admin, request, "quiesced", finalized)
     await db.commit()
     return PluginQuiesceResponse(
-        **finalized.model_dump(), safe_to_stop=True, launch=launch
+        **finalized.model_dump(),
+        safe_to_stop=True,
+        launch=None if is_uv_venv else launch,
+        process_launch=launch if is_uv_venv else None,
     )
 
 
@@ -1210,7 +1340,7 @@ async def retire(
     data: PluginInstallationCommand,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     from app.services import learning_registry_usage
 
@@ -1251,7 +1381,7 @@ async def cancel_prepared(
     data: PluginInstallationCommand,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     from app.services import learning_registry_usage
 

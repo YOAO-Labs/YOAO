@@ -1,0 +1,9 @@
+services:
+  celery-worker:
+    command: celery -A app.workers.celery_app worker -l info -Q default,media,cleanup,audit --concurrency=${CELERY_COMPACT_DEFAULT_CONCURRENCY:-2}
+
+  celery-worker-cpu:
+    command: celery -A app.workers.celery_app worker -l info -Q ml.cpu --concurrency=${CELERY_COMPACT_CPU_CONCURRENCY:-2}
+
+  celery-worker-export:
+    command: celery -A app.workers.celery_app worker -l info -Q export --concurrency=${CELERY_COMPACT_EXPORT_CONCURRENCY:-1}

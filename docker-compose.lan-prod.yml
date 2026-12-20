@@ -104,6 +104,12 @@ x-private-env: &private-env
   ASSETS_IMAGES_NATIVE_STORAGE_TOKEN_FILE: ""
   CONNECTOR_ENCRYPTION_KEY: ""
   CONNECTOR_ENCRYPTION_KEY_FILE: ""
+  FORMAT_ADAPTER_ENCRYPTION_KEY: ""
+  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ""
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ""
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ""
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ""
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ""
   ASSETS_SOURCE_URL: ""
   ASSETS_SOURCE_DATABASE_URL: ""
   ASSETS_SOURCE_DATABASE_URL_FILE: ""
@@ -148,6 +154,9 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_DATABASE_URL_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_CONTROL_TOKEN_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
+  PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
+  PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
 
 x-broker-env: &broker-env
   REDIS_URL: ${REDIS_URL:-redis://redis-production:6379/0}
@@ -260,6 +269,42 @@ x-jobs-publication-secret: &jobs-publication-secret
   bind:
     create_host_path: false
 
+x-format-adapter-key-env: &format-adapter-key-env
+  FORMAT_ADAPTER_ENCRYPTION_KEY: ${FORMAT_ADAPTER_ENCRYPTION_KEY:-}
+  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:+/run/secrets/format_adapter_encryption_key}
+
+x-format-adapter-key-secret: &format-adapter-key-secret
+  type: bind
+  source: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/format_adapter_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-notification-channel-key-env: &notification-channel-key-env
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY:-}
+  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:+/run/secrets/notification_channel_encryption_key}
+
+x-notification-channel-key-secret: &notification-channel-key-secret
+  type: bind
+  source: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/notification_channel_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-inference-plugin-key-env: &inference-plugin-key-env
+  INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
+  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
+
+x-inference-plugin-key-secret: &inference-plugin-key-secret
+  type: bind
+  source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
+  target: /run/secrets/inference_plugin_encryption_key
+  read_only: true
+  bind:
+    create_host_path: false
+
 x-export-execution-secret: &export-execution-secret
   type: bind
   source: ${EXPORT_EXECUTION_DATABASE_URL_FILE:-/dev/null}
@@ -274,6 +319,8 @@ x-process: &process
   init: true
   logging: *logging
   networks: [production, shared]
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   depends_on:
     redis-production:
       condition: service_healthy
@@ -302,6 +349,8 @@ services:
       context: .
       dockerfile: infra/docker/Dockerfile.api
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*
+    ports:
+      - "127.0.0.1:18080:8000"
     environment:
       <<:
         [
@@ -311,6 +360,9 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
+          *notification-channel-key-env,
+          *inference-plugin-key-env,
           *runtime-env,
         ]
       ASSETS_SOURCE_CONNECTIONS_TOKEN_FILE: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:+/run/secrets/assets_source_connections_token}
@@ -320,6 +372,8 @@ services:
       IDENTITY_EMBEDDED_SIGNING_SECRET_FILE: ${IDENTITY_EMBEDDED_SIGNING_SECRET_FILE:+/run/secrets/identity_embedded_signing_secret}
       IDENTITY_RECOVERY_MAIL_KEY: ${IDENTITY_RECOVERY_MAIL_KEY:-}
       IDENTITY_RECOVERY_MAIL_KEY_FILE: ${IDENTITY_RECOVERY_MAIL_KEY_FILE:+/run/secrets/identity_recovery_mail_key}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
+      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -327,6 +381,9 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *format-adapter-key-secret
+      - *notification-channel-key-secret
+      - *inference-plugin-key-secret
       - type: bind
         source: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:-/dev/null}
         target: /run/secrets/assets_source_connections_token
@@ -351,7 +408,14 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
+        target: /run/secrets/plugin_deployer_runner_token
+        read_only: true
+        bind:
+          create_host_path: false
       - duckdb:/var/lib/duckdb:ro
+      - plugin_control_state:/var/lib/yoao-plugin-control
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -445,6 +509,9 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
+          *notification-channel-key-env,
+          *inference-plugin-key-env,
           *runtime-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
@@ -460,6 +527,9 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *format-adapter-key-secret
+      - *notification-channel-key-secret
+      - *inference-plugin-key-secret
       - type: bind
         source: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:-/dev/null}
         target: /run/secrets/notification_publish_database_url
@@ -473,6 +543,7 @@ services:
         bind:
           create_host_path: false
       - duckdb:/var/lib/duckdb
+      - plugin_control_state:/var/lib/yoao-plugin-control
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -489,6 +560,7 @@ services:
     volumes:
       - *assets-source-read-secret
       - *assets-source-write-secret
+      - plugin_control_state:/var/lib/yoao-plugin-control
       - type: bind
         source: ${INSIGHTS_REFRESH_DATABASE_URL_FILE:?Set the maintenance-only Insights refresh DSN file}
         target: /run/secrets/insights_refresh_database_url
@@ -507,6 +579,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
           *runtime-env,
         ]
       ASSETS_MASK_CONTENT_URL: ${ASSETS_MASK_CONTENT_URL:-}
@@ -521,6 +594,8 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *inference-plugin-key-secret
+      - plugin_control_state:/var/lib/yoao-plugin-control
 
   celery-worker-cpu:
     <<: *worker
@@ -533,6 +608,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *inference-plugin-key-env,
           *runtime-env,
         ]
     volumes:
@@ -542,6 +618,8 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *inference-plugin-key-secret
+      - plugin_control_state:/var/lib/yoao-plugin-control
 
   celery-worker-export:
     <<: *worker
@@ -554,6 +632,7 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
+          *format-adapter-key-env,
           *runtime-env,
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url
@@ -564,6 +643,7 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - *format-adapter-key-secret
 
   celery-worker-image-pyramid:
     <<: *worker
@@ -582,6 +662,10 @@ services:
   celery-worker-gpu-control:
     <<: *worker
     command: celery -A app.workers.celery_app worker -l info -Q gpu.control --concurrency=1 --prefetch-multiplier=1
+    environment:
+      <<: [*inference-plugin-key-env, *runtime-env]
+    volumes:
+      - *inference-plugin-key-secret
 
   celery-worker-jobs-recovery:
     <<: *process
@@ -618,6 +702,7 @@ services:
       NOTIFICATION_PUBLICATION_URL: ${NOTIFICATION_PUBLICATION_URL:-}
     volumes:
       - beat_data:/var/lib/celery
+      - plugin_control_state:/var/lib/yoao-plugin-control
     depends_on:
       redis-production:
         condition: service_healthy
@@ -634,6 +719,7 @@ volumes:
   redis_data:
   duckdb:
   beat_data:
+  plugin_control_state:
   caddy_data:
   caddy_config:
 

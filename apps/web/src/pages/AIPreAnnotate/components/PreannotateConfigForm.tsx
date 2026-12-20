@@ -161,6 +161,7 @@ export function PreannotateConfigForm({
           onSelectBackend(e.target.value || null);
         }}
       >
+        {!selectedBackendId && <option value="" disabled hidden />}
         {backends.map((b) => (
           <option key={b.id} value={b.id}>
             {b.name}

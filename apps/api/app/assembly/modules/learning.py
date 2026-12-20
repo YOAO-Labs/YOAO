@@ -7,7 +7,6 @@ from datetime import timedelta
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
-    ComposeOverlaySpec,
     CronSpec,
     MigrationSurface,
     RouterMount,
@@ -150,11 +149,5 @@ MANIFEST = BuiltinModuleManifest(
         ),
         native_managed_tables=(("yoao_learning_v1", "trainer_plugins"),),
     ),
-    compose_overlays=(
-        ComposeOverlaySpec(
-            file="infra/compose/docker-compose.training.yml",
-            tier="optional_split",
-            services=("training-executor",),
-        ),
-    ),
+    compose_overlays=(),
 )

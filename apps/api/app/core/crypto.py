@@ -19,9 +19,10 @@ from yoao_storage_gateway.connectors.crypto import (
     ConnectorCryptoNotConfigured as PortableConnectorCryptoNotConfigured,
     decrypt_secret as _decrypt_secret,
     encrypt_secret as _encrypt_secret,
+    reencrypt_secret as _reencrypt_secret,
 )
 
-from app.config import settings
+from app.config import resolve_optional_secret, settings
 
 
 class ConnectorCryptoNotConfigured(RuntimeError):
@@ -33,12 +34,27 @@ class ConnectorCryptoError(RuntimeError):
 
 
 def _key() -> str:
-    key = settings.connector_encryption_key
+    try:
+        key = resolve_optional_secret(
+            settings.connector_encryption_key,
+            settings.connector_encryption_key_file,
+            "CONNECTOR_ENCRYPTION_KEY",
+        )
+    except ValueError as exc:
+        raise ConnectorCryptoNotConfigured(str(exc)) from exc
     if not key:
         raise ConnectorCryptoNotConfigured(
             "CONNECTOR_ENCRYPTION_KEY 未配置，无法加解密连接器凭据"
         )
     return key
+
+
+def connector_encryption_key_configured() -> bool:
+    try:
+        _key()
+        return True
+    except ConnectorCryptoNotConfigured:
+        return False
 
 
 def encrypt_secret(secret: dict) -> bytes:
@@ -49,6 +65,17 @@ def encrypt_secret(secret: dict) -> bytes:
         raise ConnectorCryptoNotConfigured(str(exc)) from exc
     except PortableConnectorCryptoError as exc:
         raise ConnectorCryptoError(str(exc)) from exc
+
+
+def reencrypt_secret(token: bytes) -> bytes:
+    try:
+        return _reencrypt_secret(token, _key())
+    except PortableConnectorCryptoNotConfigured as exc:
+        raise ConnectorCryptoNotConfigured(str(exc)) from exc
+    except PortableConnectorCryptoError as exc:
+        raise ConnectorCryptoError(
+            "连接器凭据重加密失败（密文损坏或密钥不匹配）"
+        ) from exc
 
 
 def decrypt_secret(token: bytes) -> dict:

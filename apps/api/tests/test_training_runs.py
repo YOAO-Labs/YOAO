@@ -309,7 +309,12 @@ async def test_executor_http_responses_match_worker_contract(
         json=ExecutorHeartbeat(**executor_fence).model_dump(mode="json"),
     )
     assert heartbeat.status_code == 200
-    assert heartbeat.json() == {"stop": False, "reason": None}
+    assert heartbeat.json() == {
+        "stop": False,
+        "reason": None,
+        "lease_ttl_seconds": assignment["lease_ttl_seconds"],
+        "acked_log_seq": None,
+    }
 
     monkeypatch.setattr(
         service.storage.client,
@@ -579,7 +584,11 @@ async def test_lost_heartbeat_does_not_release_gpu_or_allow_new_claim(
         ),
         training_authority=bind_training_authority(db_session),
     )
-    assert result == {"stop": True, "reason": "heartbeat_expired"}
+    assert result == {
+        "stop": True,
+        "reason": "heartbeat_expired",
+        "lease_ttl_seconds": assignment["lease_ttl_seconds"],
+    }
     await db_session.refresh(run)
     assert run.status == "lost"
     assert run.metrics["epoch"] == 1
@@ -868,3 +877,279 @@ async def test_libreyolo_catalog_freezes_native_options_and_return_capability(
         retained.json()["registration_eligibility"]["qualification"]["model_family"]
         == "yolo9"
     )
+
+
+async def test_inflight_and_resumable_runs_block_trainer_switch_and_stay_pinned_to_v1_artifact(
+    db_session, super_admin, httpx_client, training_config
+):
+    from app.schemas.trainer_plugin import TrainerPluginRecord
+    from app.services.trainer_plugins import build_verified_qualification_report
+    from tests.trainer_plugin_fixtures import (
+        ULTRALYTICS_VERSION,
+        ultralytics_plugin_capabilities,
+        ultralytics_plugin_manifest,
+    )
+
+    owner, token = super_admin
+    auth = {"Authorization": f"Bearer {token}"}
+    project, dataset = await ready_dataset(db_session, owner)
+    run, claim, assignment = await claimed_run(
+        db_session, httpx_client, token, project, dataset
+    )
+    pinned_plugin = dict(run.config["trainer_plugin"])
+    assert pinned_plugin["plugin_id"] == "yoao.trainer.ultralytics"
+    assert pinned_plugin["artifact"].endswith(IMAGE)
+
+    v2_artifact = "ghcr.io/yoao-labs/trainer-ultralytics@sha256:" + "7" * 64
+    v2_manifest = ultralytics_plugin_manifest(
+        plugin_id="yoao.trainer.ultralytics-v2",
+        version="2.0.0",
+        framework_version=ULTRALYTICS_VERSION,
+    )
+    v2_caps = ultralytics_plugin_capabilities(
+        framework_version=ULTRALYTICS_VERSION,
+        base_models={
+            "yolo11n": {"sha256": "2" * 64, "filename": "yolo11n.pt"},
+            "yolo11n-seg": {
+                "sha256": "55ed65c56c91713d23e8402371c6c49a6fd84f257f7dce452e8d70e41dcbe152",
+                "filename": "yolo11n-seg.pt",
+            },
+        },
+    )
+    reg_res = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins",
+        headers=auth,
+        json={
+            "execution_mode": "container",
+            "source_tier": "official",
+            "artifact": v2_artifact,
+            "manifest": v2_manifest,
+            "capabilities_snapshot": v2_caps.model_dump(mode="json"),
+        },
+    )
+    assert reg_res.status_code == 201, reg_res.text
+    v2_record = TrainerPluginRecord.model_validate(reg_res.json())
+    v2_report, v2_sha = build_verified_qualification_report(
+        v2_record,
+        trial_evidence={
+            "validate_config_ok": True,
+            "real_train_ok": True,
+            "exit_code": 0,
+            "events_count": 4,
+            "events_sha256": "a" * 64,
+            "result_sha256": "b" * 64,
+            "trial_published": False,
+            "weights": [
+                {
+                    "role": "weights",
+                    "path": "weights/best.pt",
+                    "sha256": "8" * 64,
+                    "size_bytes": 128,
+                }
+            ],
+            "loaded_members": ["img_0001", "img_0002"],
+        },
+    )
+    qual_res = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics-v2/qualify",
+        headers=auth,
+        json={
+            "expected_revision": v2_record.revision,
+            "qualification_report_sha256": v2_sha,
+            "qualification_report": v2_report,
+        },
+    )
+    assert qual_res.status_code == 200, qual_res.text
+    v2_qualified = qual_res.json()
+
+    switch_inflight = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics-v2/enable",
+        headers=auth,
+        json={"expected_revision": v2_qualified["revision"]},
+    )
+    assert switch_inflight.status_code == 409
+    assert (
+        switch_inflight.json()["detail"]["error_code"]
+        == "trainer_plugin_update_deferred_inflight"
+    )
+
+    v1_get = await httpx_client.get(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics",
+        headers=auth,
+    )
+    assert v1_get.status_code == 200
+    retire_inflight = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics/retire",
+        headers=auth,
+        json={"expected_revision": v1_get.json()["revision"]},
+    )
+    assert retire_inflight.status_code == 409
+    assert (
+        retire_inflight.json()["detail"]["error_code"]
+        == "trainer_plugin_retire_blocked_inflight"
+    )
+
+    attempt_uuid = uuid.UUID(assignment["attempt_id"])
+    await service.finish(
+        db_session,
+        attempt_uuid,
+        ExecutorFinish(
+            **fence(claim, assignment), status="failed", process_exited=True
+        ),
+        training_authority=bind_training_authority(db_session),
+    )
+    attempt_row = await db_session.get(TrainingAttempt, attempt_uuid)
+    assert attempt_row is not None
+    attempt_row.artifacts = {
+        "checkpoint": {
+            "role": "checkpoint",
+            "key": "owned/checkpoint.pt",
+            "sha256": "9" * 64,
+            "size_bytes": 64,
+            "epoch": 1,
+        }
+    }
+    await db_session.flush()
+
+    switch_resumable = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics-v2/enable",
+        headers=auth,
+        json={"expected_revision": v2_qualified["revision"]},
+    )
+    assert switch_resumable.status_code == 409
+    assert (
+        switch_resumable.json()["detail"]["error_code"]
+        == "trainer_plugin_update_deferred_inflight"
+    )
+
+    attempt_row.artifacts = {}
+    await db_session.flush()
+
+    disable_v1 = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics/disable",
+        headers=auth,
+        json={"expected_revision": v1_get.json()["revision"]},
+    )
+    assert disable_v1.status_code == 200, disable_v1.text
+
+    enable_v2 = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics-v2/enable",
+        headers=auth,
+        json={"expected_revision": v2_qualified["revision"]},
+    )
+    assert enable_v2.status_code == 200, enable_v2.text
+    assert enable_v2.json()["status"] == "enabled"
+
+    retire_v1 = await httpx_client.post(
+        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics/retire",
+        headers=auth,
+        json={"expected_revision": disable_v1.json()["revision"]},
+    )
+    assert retire_v1.status_code == 200, retire_v1.text
+
+    historical = await httpx_client.get(
+        f"/api/v1/projects/{project.id}/training-runs/{run.id}",
+        headers=auth,
+    )
+    assert historical.status_code == 200
+    assert historical.json()["run"]["config"]["trainer_plugin"] == pinned_plugin
+
+
+async def test_d0d_assignment_emits_bounded_lease_ttl_and_recovers_confirmed_mid_run_checkpoint(
+    db_session,
+    super_admin,
+    httpx_client,
+    training_config,
+    monkeypatch,
+    tmp_path,
+):
+    from app.services import training_remote_channel as remote_channel
+    from app.services.storage import storage_service
+
+    owner, token = super_admin
+    store = remote_channel.TrainingRemoteChannelStore(tmp_path / "d0d-channels")
+    remote_channel.set_training_channel_store_override(store)
+    stored_objects: dict[tuple[str, str], tuple[bytes, dict[str, str]]] = {}
+
+    def _fake_verify_artifact(key, spec, attempt_id, *, bucket=None, transport=None):
+        _ = transport
+        raw, meta = stored_objects[(bucket or storage_service.training_bucket, key)]
+        assert len(raw) == spec["size_bytes"]
+        assert hashlib.sha256(raw).hexdigest() == spec["sha256"]
+        assert meta.get("attempt-id") == str(attempt_id)
+
+    def _fake_head_object(**kwargs):
+        raw, meta = stored_objects[(kwargs["Bucket"], kwargs["Key"])]
+        return {"ContentLength": len(raw), "Metadata": dict(meta)}
+
+    monkeypatch.setattr(service, "verify_artifact", _fake_verify_artifact)
+    monkeypatch.setattr(service.storage.client, "head_object", _fake_head_object)
+    try:
+        project, dataset = await ready_dataset(db_session, owner)
+        run, claim, assignment = await claimed_run(
+            db_session, httpx_client, token, project, dataset
+        )
+        assert 5 <= assignment["lease_ttl_seconds"] <= 300
+        assert assignment["dataset_ownership"]["project_id"] == str(project.id)
+        assert assignment["dataset_ownership"]["dataset_id"] == str(dataset.id)
+
+        attempt_id = uuid.UUID(assignment["attempt_id"])
+        cp_bytes = b"confirmed-epoch-1-checkpoint"
+        cp_sha = hashlib.sha256(cp_bytes).hexdigest()
+        cp_urls = await service.authorize_checkpoint_upload(
+            db_session,
+            attempt_id,
+            ExecutorUpload(
+                **fence(claim, assignment),
+                artifacts=[
+                    {
+                        "name": "checkpoint-0001.pt",
+                        "role": "checkpoint",
+                        "sha256": cp_sha,
+                        "size_bytes": len(cp_bytes),
+                        "epoch": 1,
+                    }
+                ],
+            ),
+        )
+        assert "checkpoint-0001.pt" in cp_urls
+        attempt_row = await db_session.get(TrainingAttempt, attempt_id)
+        assert attempt_row is not None
+        run_owner = service.attempt_storage_owner(run, attempt_row)
+        cp_key = service.artifact_key(run_owner, attempt_id, "checkpoint-0001.pt")
+        stored_objects[(run_owner.bucket, cp_key)] = (
+            cp_bytes,
+            {"sha256": cp_sha, "attempt-id": str(attempt_id)},
+        )
+
+        await service.recover(
+            db_session,
+            attempt_id,
+            ExecutorRecovery(
+                **fence(claim, assignment),
+                new_boot_id=uuid.uuid4(),
+                exclusive_resource_lock=True,
+                process_exited=True,
+            ),
+        )
+        await db_session.commit()
+        await db_session.refresh(attempt_row)
+        assert attempt_row.status == "failed"
+        assert "checkpoint-0001.pt" in attempt_row.artifacts
+        assert attempt_row.artifacts["checkpoint-0001.pt"]["sha256"] == cp_sha
+
+        resumed = await httpx_client.post(
+            f"/api/v1/projects/{project.id}/training-runs/{run.id}/resume",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resumed.status_code == 202, resumed.text
+        claim2 = executor_claim()
+        assignment2 = await service.claim(
+            db_session, claim2, training_authority=bind_training_authority(db_session)
+        )
+        assert assignment2 is not None
+        assert assignment2["attempt_id"] != str(attempt_id)
+        assert assignment2["resume"]["sha256"] == cp_sha
+        assert assignment2["resume"]["epoch"] == 1
+    finally:
+        remote_channel.set_training_channel_store_override(None)

@@ -107,4 +107,32 @@ describe("PluginSecuritySettingsSection", () => {
     expect(await screen.findByText(/不允许放行回环地址/)).toBeTruthy();
     expect(updateSpy).not.toHaveBeenCalled();
   });
+
+  it("distinguishes effective LAN mode from legacy display-only lan profile", async () => {
+    vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
+      ...MOCK_SETTINGS,
+      readiness: {
+        ...MOCK_SETTINGS.readiness,
+        plugin_security_profile: "lan",
+        plugin_lan_policy_enabled: false,
+        effective_inference_security_profile: "strict",
+      },
+    });
+    renderSection();
+    expect(await screen.findByText("推理出网档位 旧版 lan 标识 · 按严格模式执行")).toBeTruthy();
+    expect(screen.getByText(/PLUGIN_LAN_POLICY_ENABLED=true/)).toBeTruthy();
+
+    cleanup();
+    vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
+      ...MOCK_SETTINGS,
+      readiness: {
+        ...MOCK_SETTINGS.readiness,
+        plugin_security_profile: "lan",
+        plugin_lan_policy_enabled: true,
+        effective_inference_security_profile: "lan",
+      },
+    });
+    renderSection();
+    expect(await screen.findByText("推理出网档位 局域网 (lan) · 已生效")).toBeTruthy();
+  });
 });

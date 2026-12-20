@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import hashlib
 import json
@@ -1148,12 +1148,67 @@ class LocalPluginDeployment:
                 "Container process identity is not the recorded activation; unexpected exits or external restarts require owner recovery"
             )
 
-    def restart(self) -> PluginInstallationResponse:
+    def _verify_expected_operation_target(
+        self,
+        receipt: Mapping[str, Any],
+        result: PluginInstallationResponse,
+        *,
+        expected_revision: int | None = None,
+        expected_launch_identity: Mapping[str, Any] | None = None,
+    ) -> None:
+        if expected_revision is not None and result.installation.revision != int(
+            expected_revision
+        ):
+            raise SDKError(
+                f"Stale installation revision: expected={expected_revision}, actual={result.installation.revision}"
+            )
+        if (
+            not isinstance(expected_launch_identity, Mapping)
+            or not expected_launch_identity
+        ):
+            return
+        cur_launch = (
+            receipt.get("launch") if isinstance(receipt.get("launch"), Mapping) else {}
+        )
+        exp_cid = expected_launch_identity.get("container_id")
+        if exp_cid is not None and str(cur_launch.get("container_id") or "") != str(
+            exp_cid
+        ):
+            raise SDKError(
+                "Stale container launch identity (container_id mismatch); refusing to control newer process"
+            )
+        exp_img = expected_launch_identity.get("image_id")
+        if exp_img is not None and str(cur_launch.get("image_id") or "") != str(
+            exp_img
+        ):
+            raise SDKError(
+                "Stale container launch identity (image_id mismatch); refusing to control newer process"
+            )
+        exp_started = expected_launch_identity.get("started_at")
+        if exp_started is not None and str(receipt.get("started_at") or "") != str(
+            exp_started
+        ):
+            raise SDKError(
+                "Stale container launch identity (started_at mismatch); refusing to control newer process"
+            )
+
+    def restart(
+        self,
+        *,
+        expected_revision: int | None = None,
+        expected_launch_identity: Mapping[str, Any] | None = None,
+    ) -> PluginInstallationResponse:
         """Replace a proven-quiescent owned launch, retaining its data and history."""
         with self.store.locked():
             receipt = self._load()
             result = self.plugins.get(receipt["installation_id"])
             self._verify(receipt, result)
+            self._verify_expected_operation_target(
+                receipt,
+                result,
+                expected_revision=expected_revision,
+                expected_launch_identity=expected_launch_identity,
+            )
             candidate = receipt.get("restart_candidate")
             if result.installation.status == "active" and candidate:
                 container = self._candidate_container(receipt, result, candidate)
@@ -1401,23 +1456,86 @@ class LocalPluginDeployment:
         self.docker.stop_and_remove(
             container, proof.launch.container_id, receipt["quiescence"]["started_at"]
         )
+        if self.docker.exists(container):
+            receipt["requires_inspection"] = True
+            self.store.save(receipt)
+            raise SDKError(
+                "Owned container still exists after stop_and_remove; inspect host state"
+            )
         return proof
 
-    def disable(self) -> PluginInstallationResponse:
+    def disable(
+        self,
+        *,
+        expected_revision: int | None = None,
+        expected_launch_identity: Mapping[str, Any] | None = None,
+    ) -> PluginInstallationResponse:
         with self.store.locked():
             receipt = self._load()
             result = self.plugins.get(receipt["installation_id"])
             self._verify(receipt, result)
+            self._verify_expected_operation_target(
+                receipt,
+                result,
+                expected_revision=expected_revision,
+                expected_launch_identity=expected_launch_identity,
+            )
             return self._disable(receipt, result)
 
-    def uninstall(self) -> PluginInstallationResponse:
+    def _stop_verified_container_for_uninstall(
+        self,
+        receipt: dict,
+        container: ContainerConfig,
+        saved_quiescence: dict | None,
+    ) -> None:
+        if not saved_quiescence or not isinstance(saved_quiescence.get("launch"), dict):
+            if self.docker.exists(container):
+                receipt["requires_inspection"] = True
+                self.store.save(receipt)
+                raise SDKError("No matching quiescence proof for the local container")
+            return
+        try:
+            self.docker.stop_and_remove(
+                container,
+                saved_quiescence["launch"]["container_id"],
+                saved_quiescence.get("started_at", receipt.get("started_at")),
+            )
+            if self.docker.exists(container):
+                raise SDKError(
+                    "Owned container still exists after stop_and_remove; inspect host state"
+                )
+        except Exception:
+            receipt["requires_inspection"] = True
+            self.store.save(receipt)
+            raise
+
+    def uninstall(
+        self,
+        *,
+        expected_revision: int | None = None,
+        expected_launch_identity: Mapping[str, Any] | None = None,
+    ) -> PluginInstallationResponse:
         with self.store.locked():
             receipt = self._load()
             result = self.plugins.get(receipt["installation_id"])
             self._verify(receipt, result)
+            self._verify_expected_operation_target(
+                receipt,
+                result,
+                expected_revision=expected_revision,
+                expected_launch_identity=expected_launch_identity,
+            )
             if receipt.get("restart_candidate") or receipt.get("restart_intent"):
                 raise SDKError(
                     "Finish the pending restart before disabling or uninstalling"
+                )
+            verify_retire_ready = getattr(self.plugins, "verify_retire_ready", None)
+            if (
+                callable(verify_retire_ready)
+                and result.installation.status != "retired"
+            ):
+                verify_retire_ready(
+                    receipt["installation_id"], result.installation.revision
                 )
             if result.installation.status == "active":
                 self._bind_active_process(receipt, result)
@@ -1425,59 +1543,85 @@ class LocalPluginDeployment:
                     receipt["installation_id"], result.installation.revision
                 )
                 self._verify(receipt, result)
+            container = self._container(receipt, result, provision=False)
             if result.installation.status != "retired":
-                try:
-                    proof = self.plugins.quiesce(
-                        receipt["installation_id"], result.installation.revision
-                    )
-                except APIStatusError as exc:
-                    if (
-                        result.installation.status != "prepared"
-                        or exc.status_code != 409
-                        or not isinstance(exc.detail, dict)
-                        or exc.detail.get("error_code") != "plugin_launch_unrecorded"
-                    ):
-                        raise
-                    container_exists = self.docker.exists(
-                        self._container(receipt, result, provision=False)
-                    )
-                    if container_exists:
-                        raise SDKError(
-                            "Unrecorded local launch prevents cancellation"
-                        ) from exc
-                    if receipt.get("launch_attempted") or receipt.get("launch"):
-                        receipt.pop("launch_attempted", None)
-                        receipt.pop("launch", None)
-                        receipt.pop("started_at", None)
-                        receipt["phase"] = "prepared"
-                        self.store.save(receipt)
-                    result = self.plugins.cancel_prepared(
+                saved = receipt.get("quiescence")
+                already_stopped_with_proof = (
+                    isinstance(saved, dict)
+                    and saved.get("revision") == result.installation.revision
+                    and not self.docker.exists(container)
+                )
+                if already_stopped_with_proof:
+                    result = self.plugins.retire(
                         receipt["installation_id"], result.installation.revision
                     )
                     self._verify(receipt, result)
                 else:
-                    self._save_proof(receipt, proof)
-                    result = self.plugins.retire(
-                        receipt["installation_id"], proof.installation.revision
+                    try:
+                        proof = self.plugins.quiesce(
+                            receipt["installation_id"], result.installation.revision
+                        )
+                    except APIStatusError as exc:
+                        if (
+                            result.installation.status != "prepared"
+                            or exc.status_code != 409
+                            or not isinstance(exc.detail, dict)
+                            or exc.detail.get("error_code")
+                            != "plugin_launch_unrecorded"
+                        ):
+                            raise
+                        if self.docker.exists(container):
+                            receipt["requires_inspection"] = True
+                            self.store.save(receipt)
+                            raise SDKError(
+                                "Unrecorded local launch prevents cancellation"
+                            ) from exc
+                        if receipt.get("launch_attempted") or receipt.get("launch"):
+                            receipt.pop("launch_attempted", None)
+                            receipt.pop("launch", None)
+                            receipt.pop("started_at", None)
+                            receipt["phase"] = "prepared"
+                            self.store.save(receipt)
+                        result = self.plugins.cancel_prepared(
+                            receipt["installation_id"], result.installation.revision
+                        )
+                        self._verify(receipt, result)
+                    else:
+                        self._save_proof(receipt, proof)
+                        if callable(verify_retire_ready):
+                            verify_retire_ready(
+                                receipt["installation_id"],
+                                proof.installation.revision,
+                            )
+                        container = self._container(receipt, proof, provision=False)
+                        self._stop_verified_container_for_uninstall(
+                            receipt, container, receipt.get("quiescence")
+                        )
+                        result = self.plugins.retire(
+                            receipt["installation_id"], proof.installation.revision
+                        )
+                        self._verify(receipt, result)
+            else:
+                saved = receipt.get("quiescence")
+                if self.docker.exists(container):
+                    matching_saved = (
+                        saved
+                        if isinstance(saved, dict)
+                        and saved.get("revision", -2) + 1
+                        == result.installation.revision
+                        else None
                     )
-                    self._verify(receipt, result)
+                    self._stop_verified_container_for_uninstall(
+                        receipt, container, matching_saved
+                    )
             if result.installation.status != "retired":
                 raise SDKError("Registry did not prove retirement")
-            container = self._container(receipt, result, provision=False)
-            saved = receipt.get("quiescence")
-            if saved and saved["revision"] + 1 == result.installation.revision:
-                self.docker.stop_and_remove(
-                    container,
-                    saved["launch"]["container_id"],
-                    saved.get("started_at", receipt.get("started_at")),
-                )
-            elif self.docker.exists(container):
-                raise SDKError("No matching quiescence proof for the local container")
             token_file = self.store.directory / "data" / "token"
             if token_file.exists():
                 _check_private(token_file, directory=False)
                 token_file.unlink()
             receipt.pop("token", None)
+            receipt.pop("requires_inspection", None)
             receipt["phase"] = "retired"
             self.store.save(receipt)
             return result

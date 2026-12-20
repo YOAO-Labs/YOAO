@@ -93,13 +93,17 @@ def _connector_encryption_key(environment: Mapping[str, str]) -> str:
     value = _optional_secret(environment, "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY")
     if not value:
         return ""
+    parts = [item.strip() for item in value.split(",") if item.strip()]
+    if not parts:
+        raise ConfigurationError("ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY is invalid")
     try:
-        Fernet(value.encode("ascii"))
+        for part in parts:
+            Fernet(part.encode("ascii"))
     except (ValueError, TypeError, UnicodeEncodeError) as exc:
         raise ConfigurationError(
             "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY is invalid"
         ) from exc
-    return value
+    return ",".join(parts)
 
 
 def _connector_host_allowlist(environment: Mapping[str, str]) -> tuple[str, ...]:

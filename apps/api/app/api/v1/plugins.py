@@ -94,7 +94,9 @@ class ManageablePluginInstanceOut(BaseModel):
     description: str | None = None
     homepage: str | None = None
     source_tier: Literal["builtin", "official", "third_party"] = "third_party"
-    execution_mode: Literal["direct", "container", "local_process", "builtin"]
+    execution_mode: Literal[
+        "direct", "container", "uv_venv", "local_process", "builtin"
+    ]
     status: Literal[
         "prepared",
         "registered",
@@ -479,10 +481,12 @@ async def list_manageable_plugin_instances(
                 continue
             manifest = inst.manifest
             inst_id = str(inst.installation_id)
-            exec_mode: Literal["direct", "container"] = (
-                "direct" if inst.execution_mode == "direct" else "container"
+            exec_mode: Literal["direct", "container", "uv_venv"] = (
+                "direct"
+                if inst.execution_mode == "direct"
+                else ("uv_venv" if inst.execution_mode == "uv_venv" else "container")
             )
-            requires_runner = exec_mode == "container"
+            requires_runner = exec_mode in {"container", "uv_venv"}
             runner_owns = runner_online and inst_id in owned_installations
             can_start = False
             blocker: str | None = None
@@ -537,18 +541,40 @@ async def list_manageable_plugin_instances(
         log.warning("Failed to list manageable inference plugins", exc_info=True)
 
     try:
+        from app.services.plugin_egress_settings import (
+            get_effective_inference_security_profile,
+        )
+        from app.services.trainer_plugins import verify_record_qualification_evidence
+
+        strict_profile = get_effective_inference_security_profile() == "strict"
         trainers = await TrainerPluginsPostgresData(db).list_plugins(
             include_retired=False
         )
         for trainer in trainers:
             if trainer.status == "retired":
                 continue
-            can_start = trainer.status in ("qualified", "disabled")
-            blocker = (
-                "等待超级管理员完成断网冒烟资格核验（qualify）"
-                if trainer.status == "registered"
-                else None
-            )
+            can_start = False
+            blocker: str | None = None
+            if trainer.status == "registered":
+                blocker = "等待执行器完成试训资格核验（qualify）"
+            elif trainer.status in ("qualified", "disabled"):
+                has_valid_evidence = True
+                if hasattr(trainer, "qualification_report"):
+                    try:
+                        verify_record_qualification_evidence(trainer)
+                    except ValueError:
+                        has_valid_evidence = False
+                if not has_valid_evidence:
+                    blocker = "缺少与当前版本、能力及制品匹配的有效试训证据，请先重新发起试训（qualify）"
+                elif (
+                    strict_profile
+                    and _actor.role != UserRole.SUPER_ADMIN
+                    and getattr(trainer, "source_tier", "third_party") != "official"
+                    and getattr(trainer, "enabled_at", None) is None
+                ):
+                    blocker = "严格安全档（strict）需超级管理员审批启用"
+                else:
+                    can_start = True
             items.append(
                 ManageablePluginInstanceOut(
                     extension_point="trainer",
@@ -699,34 +725,28 @@ async def start_manageable_plugin_instance(
 ) -> PluginInstanceStartResponse:
     """Start an already-deployed and vetted plugin instance (project_admin or super_admin)."""
     if extension_point == "trainer":
+        from app.schemas.trainer_plugin import TrainerPluginRecord
+        from app.services.trainer_plugins import ensure_trainer_can_enable
+
         store = TrainerPluginsPostgresData(db)
         existing = await store.get_plugin(instance_id)
-        if existing is None:
-            raise HTTPException(status_code=404, detail="trainer plugin not found")
-        if existing.status == "registered":
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "trainer_plugin_not_qualified",
-                    "message": "训练器尚未完成超级管理员资格核验（qualify），无法启动。",
-                },
-            )
-        if existing.status == "retired":
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "plugin_instance_retired",
-                    "message": "已退役的训练器插件不可启动。",
-                },
-            )
-        if existing.status == "enabled":
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "plugin_instance_already_active",
-                    "message": "训练器插件已处于启用状态。",
-                },
-            )
+        candidate = None
+        if (
+            existing is not None
+            and getattr(existing, "status", None) == "enabled"
+            and hasattr(store, "get_plugin_candidate")
+        ):
+            cand = await store.get_plugin_candidate(instance_id)
+            if isinstance(cand, TrainerPluginRecord):
+                candidate = cand
+        await ensure_trainer_can_enable(
+            db,
+            existing,
+            actor=actor,
+            candidate=candidate,
+            store=store,
+        )
+        assert existing is not None
         try:
             record = await store.transition_plugin(
                 {

@@ -1,0 +1,509 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  adminPluginDeploymentsApi,
+  type PluginDeployJobOut,
+  type PluginInstallationUpdateStatusOut,
+} from "@/api/adminPluginDeployments";
+import { InferenceUpdateSection } from "./InferenceUpdateSection";
+
+vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/adminPluginDeployments")>();
+  return {
+    ...actual,
+    adminPluginDeploymentsApi: {
+      ...actual.adminPluginDeploymentsApi,
+      getUpdateStatuses: vi.fn(),
+      checkUpstreamUpdates: vi.fn(),
+      setUpdatePolicy: vi.fn(),
+      applyUpdate: vi.fn(),
+    },
+  };
+});
+
+function buildStatus(
+  overrides: Partial<PluginInstallationUpdateStatusOut> = {},
+): PluginInstallationUpdateStatusOut {
+  return {
+    installation_id: "inst-1111",
+    plugin_id: "rapidocr",
+    execution_mode: "container",
+    policy: "notify_only",
+    installed_version: "1.0.0",
+    installed_digest: `sha256:${"a".repeat(64)}`,
+    running_version: "0.9.5",
+    running_digest: `sha256:${"c".repeat(64)}`,
+    upstream_available_version: "1.1.0",
+    upstream_digest: `sha256:${"b".repeat(64)}`,
+    tracked_image_ref: "ghcr.io/yoao-labs/rapidocr-cpu:v1",
+    update_available: true,
+    change_classification: "new_version",
+    compatible: true,
+    requires_reconfirmation: false,
+    reconfirmation_reasons: [],
+    requires_approval: false,
+    requires_reauth: false,
+    can_platform_update: true,
+    can_auto_execute: false,
+    offline: false,
+    last_checked_at: "2026-12-18T10:00:00Z",
+    last_successful_check_at: "2026-12-18T09:55:00Z",
+    last_check_error: null,
+    is_ssh_managed: false,
+    recommended_strategy: "blue_green",
+    interruption_expected: false,
+    candidate_artifact: "ghcr.io/yoao-labs/rapidocr-cpu:1.1.0",
+    blocked_reasons: [],
+    traffic_halted: false,
+    active_job: null,
+    last_result: null,
+    ...overrides,
+  };
+}
+
+function buildJob(overrides: Partial<PluginDeployJobOut> = {}): PluginDeployJobOut {
+  return {
+    id: "55555555-5555-5555-5555-555555555555",
+    action: "update_inference_plugin",
+    status: "queued",
+    phase: "queued",
+    created_at: "2026-12-18T10:05:00Z",
+    updated_at: "2026-12-18T10:05:00Z",
+    deployment: "local",
+    events: [],
+    logs: [],
+    requires_inspection: false,
+    ...overrides,
+  };
+}
+
+describe("InferenceUpdateSection", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("renders upstream, installed, running versions and last successful check time as four separate facts plus offline error", async () => {
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          offline: true,
+          last_check_error: "registry timeout",
+        }),
+      ],
+      checked_at: "2026-12-18T10:00:00Z",
+    });
+
+    const { container } = render(
+      <InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("1.1.0")).toBeTruthy();
+    });
+
+    const terms = Array.from(container.querySelectorAll("dl dt")).map((el) => el.textContent);
+    expect(terms).toEqual(["上游可用版本", "已安装版本", "实际运行版本", "上次成功检查"]);
+
+    expect(screen.getByText("1.1.0")).toBeTruthy();
+    expect(screen.getByText("1.0.0")).toBeTruthy();
+    expect(screen.getByText("0.9.5")).toBeTruthy();
+    expect(screen.getByText("2026-12-18T09:55:00Z")).toBeTruthy();
+    expect(screen.getByText(/当前处于离线或上游不可达状态（registry timeout）/)).toBeTruthy();
+  });
+
+  it("binds policy Select to label above and aria-describedby hint below with concise option labels and blocked_reasons", async () => {
+    const user = userEvent.setup();
+    const initial = buildStatus({
+      policy: "notify_only",
+      blocked_reasons: ["当前策略为仅通知，不会自动执行升级", "严格安全档要求人工审批"],
+    });
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [initial],
+      checked_at: "2026-12-18T10:00:00Z",
+    });
+    vi.mocked(adminPluginDeploymentsApi.setUpdatePolicy).mockResolvedValueOnce(
+      buildStatus({
+        policy: "follow_dev",
+        blocked_reasons: ["开发版跟踪策略不自动执行更新"],
+      }),
+    );
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+
+    const policyTrigger = await screen.findByRole("combobox", { name: "更新策略" });
+    const hintId = policyTrigger.getAttribute("aria-describedby");
+    expect(hintId).toBeTruthy();
+    const hintEl = document.getElementById(hintId!);
+    expect(hintEl?.textContent).toContain("默认仅检查并提示上游新版本");
+
+    expect(screen.getByText("当前策略为仅通知，不会自动执行升级")).toBeTruthy();
+    expect(screen.getByText("严格安全档要求人工审批")).toBeTruthy();
+
+    await user.click(policyTrigger);
+    const options = screen.getAllByRole("option");
+    const optionTexts = options.map((opt) => opt.textContent?.trim() ?? "");
+    expect(optionTexts).toEqual(["仅通知", "空闲兼容时自动", "跟随开发版", "固定版本", "外部手动"]);
+    for (const label of optionTexts) {
+      expect(label).not.toMatch(/[（()）]/);
+      expect(label).not.toContain("默认");
+    }
+
+    await user.click(screen.getByRole("option", { name: "跟随开发版" }));
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.setUpdatePolicy).toHaveBeenCalledWith("inst-1111", {
+        policy: "follow_dev",
+      });
+    });
+    expect(document.getElementById(hintId!)?.textContent).toContain("不自动执行升级");
+    expect(screen.getByText("开发版跟踪策略不自动执行更新")).toBeTruthy();
+  });
+
+  it("gates apply behind interruption, permission, incompatibility, and strict approval confirmations", async () => {
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          recommended_strategy: "drain_and_replace",
+          interruption_expected: true,
+          requires_reconfirmation: true,
+          reconfirmation_reasons: ["新增权限范围：gpu_exec"],
+          compatible: false,
+          incompatibility_reason: "主版本 v2 接口变更",
+          requires_approval: true,
+        }),
+      ],
+      checked_at: "2026-12-18T10:00:00Z",
+    });
+    vi.mocked(adminPluginDeploymentsApi.applyUpdate).mockResolvedValueOnce(buildJob());
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance />);
+
+    const applyBtn = (await screen.findByRole("button", {
+      name: /一键更新/,
+    })) as HTMLButtonElement;
+    expect(screen.getByText(/单卡显存或端口资源无法并行双实例时/)).toBeTruthy();
+    expect(applyBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /确认已知悉切流期间存在短暂推理中断/ }));
+    expect(applyBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /确认权限或来源范围变更/ }));
+    expect(applyBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /主版本 v2 接口变更/ }));
+    expect(applyBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /确认通过严格安全档人工审批/ }));
+    expect(applyBtn.disabled).toBe(false);
+
+    fireEvent.click(applyBtn);
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.applyUpdate).toHaveBeenCalledWith("inst-1111", {
+        cutover_strategy: "drain_and_replace",
+        confirm_interruption: true,
+        confirm_permission_expansion: true,
+        allow_incompatible: true,
+        confirm_strict_approval: true,
+        defer_when_busy: true,
+      });
+    });
+  });
+
+  it("collects SSH re-auth credentials for ssh-managed installations and sends ssh_reauth payload", async () => {
+    const user = userEvent.setup();
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          is_ssh_managed: true,
+          requires_reauth: true,
+          recommended_strategy: "blue_green",
+          interruption_expected: false,
+        }),
+      ],
+      checked_at: "2026-12-18T10:00:00Z",
+    });
+    vi.mocked(adminPluginDeploymentsApi.applyUpdate).mockResolvedValueOnce(
+      buildJob({ status: "succeeded", phase: "complete" }),
+    );
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+
+    const applyBtn = (await screen.findByRole("button", {
+      name: /一键更新/,
+    })) as HTMLButtonElement;
+    expect(applyBtn.disabled).toBe(true);
+
+    const authTrigger = screen.getByRole("combobox", { name: "SSH 认证方式" });
+    await user.click(authTrigger);
+    await user.click(screen.getByRole("option", { name: "私钥认证" }));
+
+    fireEvent.change(screen.getByLabelText("SSH 私钥"), {
+      target: { value: "-----BEGIN OPENSSH PRIVATE KEY-----\ntest-key" },
+    });
+    fireEvent.change(screen.getByLabelText("私钥口令（可选）"), {
+      target: { value: "secret-passphrase" },
+    });
+
+    expect(applyBtn.disabled).toBe(false);
+    fireEvent.click(applyBtn);
+
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.applyUpdate).toHaveBeenCalledWith("inst-1111", {
+        cutover_strategy: "blue_green",
+        confirm_interruption: false,
+        confirm_permission_expansion: false,
+        allow_incompatible: false,
+        confirm_strict_approval: false,
+        defer_when_busy: true,
+        ssh_reauth: {
+          auth_method: "private_key",
+          ssh_private_key: "-----BEGIN OPENSSH PRIVATE KEY-----\ntest-key",
+          ssh_passphrase: "secret-passphrase",
+        },
+      });
+    });
+  });
+
+  it("recovers active_job after refresh and polls getUpdateStatuses while queued or running", async () => {
+    vi.useFakeTimers();
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            active_job: {
+              id: "job-active-1",
+              status: "running",
+              phase: "qualifying",
+              trigger: "scheduled",
+              created_at: "2026-12-18T11:00:00Z",
+            },
+          }),
+        ],
+        checked_at: "2026-12-18T11:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installed_version: "1.1.0",
+            running_version: "1.1.0",
+            update_available: false,
+            change_classification: "none",
+            active_job: null,
+            last_result: {
+              job_id: "job-active-1",
+              status: "succeeded",
+              message: "候选实例探活与试跑通过，已完成切流。",
+              at: "2026-12-18T11:00:04Z",
+              trigger: "scheduled",
+              previous_installation_id: "inst-1111",
+              candidate_installation_id: "inst-1111",
+            },
+          }),
+        ],
+        checked_at: "2026-12-18T11:00:04Z",
+      });
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("更新任务执行中")).toBeTruthy();
+    expect(screen.getByText("qualifying")).toBeTruthy();
+    expect(screen.getByText("定时自动触发")).toBeTruthy();
+    expect(screen.getByText("job-active-1")).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+
+    expect(adminPluginDeploymentsApi.getUpdateStatuses).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("上次更新已完成")).toBeTruthy();
+    expect(screen.queryByText("更新任务执行中")).toBeNull();
+  });
+
+  it("renders rollback_failed_halted as a danger alert and rolled_back / deferred_busy with warning and info tokens", async () => {
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            traffic_halted: true,
+            last_result: {
+              job_id: "job-halt-9",
+              status: "rollback_failed_halted",
+              message: "旧实例恢复失败，已紧急熔断停流。",
+              at: "2026-12-18T12:00:00Z",
+              trigger: "manual",
+              previous_installation_id: "inst-1111",
+              candidate_installation_id: "inst-2222",
+            },
+          }),
+        ],
+        checked_at: "2026-12-18T12:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installation_id: "inst-rolled-back",
+            last_result: {
+              job_id: "job-rb-1",
+              status: "rolled_back",
+              message: "试跑校验失败，已回退至旧实例。",
+              at: "2026-12-18T12:10:00Z",
+              trigger: "manual",
+              previous_installation_id: "inst-rolled-back",
+              candidate_installation_id: null,
+            },
+          }),
+        ],
+        checked_at: "2026-12-18T12:10:00Z",
+      })
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installation_id: "inst-deferred",
+            last_result: {
+              job_id: "job-def-1",
+              status: "deferred_busy",
+              message: "存在在途推理请求，已延后等待下次空闲窗口。",
+              at: "2026-12-18T12:20:00Z",
+              trigger: "scheduled",
+              previous_installation_id: "inst-deferred",
+              candidate_installation_id: null,
+            },
+          }),
+        ],
+        checked_at: "2026-12-18T12:20:00Z",
+      });
+
+    const { rerender } = render(
+      <InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />,
+    );
+
+    const dangerAlert = await screen.findByRole("alert");
+    expect(dangerAlert.className).toContain("text-status-danger");
+    expect(dangerAlert.className).toContain("bg-status-danger-soft");
+    expect(dangerAlert.textContent).toContain("回滚失败，实例流量已熔断暂停");
+    expect(dangerAlert.textContent).toContain("旧实例恢复失败，已紧急熔断停流。");
+    expect(dangerAlert.textContent).toContain("推理流量已阻断");
+
+    rerender(<InferenceUpdateSection installationId="inst-rolled-back" isGpuInstance={false} />);
+    const warningTitle = await screen.findByText("候选版本未通过验证，已自动回滚");
+    const warningBanner = warningTitle.closest('[role="status"]');
+    expect(warningBanner).not.toBeNull();
+    expect(warningBanner!.className).toContain("text-status-caution");
+    expect(warningBanner!.className).toContain("bg-status-caution-soft");
+
+    rerender(<InferenceUpdateSection installationId="inst-deferred" isGpuInstance={false} />);
+    const infoTitle = await screen.findByText("实例繁忙，自动更新已延后");
+    const infoBanner = infoTitle.closest('[role="status"]');
+    expect(infoBanner).not.toBeNull();
+    expect(infoBanner!.className).toContain("text-status-info");
+    expect(infoBanner!.className).toContain("bg-status-info-soft");
+  });
+
+  it("blocks apply and renders caution alert when active_job requires_inspection", async () => {
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          active_job: {
+            id: "job-interrupted-inspect-1",
+            status: "interrupted",
+            phase: "requires_inspection",
+            trigger: "manual",
+            created_at: "2026-12-18T12:30:00Z",
+          },
+        }),
+      ],
+      checked_at: "2026-12-18T12:30:00Z",
+    });
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+
+    const inspectAlert = await screen.findByRole("alert");
+    expect(inspectAlert.className).toContain("bg-status-caution-soft");
+    expect(inspectAlert.className).toContain("text-status-caution");
+    expect(inspectAlert.textContent).toContain("更新任务中断待核查");
+    expect(inspectAlert.textContent).toContain("requires_inspection");
+    expect(inspectAlert.textContent).toContain("job-interrupted-inspect-1");
+
+    const applyBtn = screen.getByRole("button", { name: /原更新任务待核查/ }) as HTMLButtonElement;
+    expect(applyBtn.disabled).toBe(true);
+  });
+
+  it("never renders '已是最新' when check failed, offline, or target is unsupported", async () => {
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installation_id: "inst-offline-1",
+            update_available: false,
+            change_classification: "none",
+            offline: true,
+            last_check_error: "目录同步超时",
+          }),
+        ],
+        checked_at: "2026-12-18T12:30:00Z",
+      })
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installation_id: "inst-unsup-2",
+            update_available: false,
+            change_classification: "none",
+            offline: false,
+            target_supported: false,
+            target_unsupported_reason: "仅支持 linux/amd64",
+            last_check_error: "仅支持 linux/amd64",
+          }),
+        ],
+        checked_at: "2026-12-18T12:31:00Z",
+      });
+
+    const { rerender } = render(
+      <InferenceUpdateSection installationId="inst-offline-1" isGpuInstance={false} />,
+    );
+    expect(await screen.findByText("上游离线（缓存态）")).toBeTruthy();
+    expect(screen.queryByText("已是最新")).toBeNull();
+
+    rerender(<InferenceUpdateSection installationId="inst-unsup-2" isGpuInstance={false} />);
+    expect(await screen.findByText("当前机器不支持")).toBeTruthy();
+    expect(screen.queryByText("已是最新")).toBeNull();
+  });
+
+  it("R7: recovers and switches to successor installation when old installation retires after cutover", async () => {
+    const onSuperseded = vi.fn();
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          installation_id: "inst-new-2222",
+          supersedes_installation_id: "inst-old-1111",
+          installed_version: "1.1.0",
+          running_version: "1.1.0",
+          upstream_available_version: "1.1.0",
+          update_available: false,
+          change_classification: "none",
+          active_job: null,
+        }),
+      ],
+      checked_at: "2026-12-19T10:00:00Z",
+    });
+
+    render(
+      <InferenceUpdateSection
+        installationId="inst-old-1111"
+        isGpuInstance={false}
+        onSuperseded={onSuperseded}
+      />,
+    );
+
+    expect(await screen.findByText(/旧实例已完成切流并退役，已自动定位至新版本实例/)).toBeTruthy();
+    expect(onSuperseded).toHaveBeenCalledWith("inst-new-2222");
+  });
+});

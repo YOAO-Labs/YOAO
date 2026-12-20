@@ -408,6 +408,36 @@ export function PluginSecuritySettingsSection({
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
                     variant={
+                      data.readiness.effective_inference_security_profile === "lan"
+                        ? "success"
+                        : data.readiness.plugin_security_profile === "lan"
+                          ? "warning"
+                          : "outline"
+                    }
+                    dot
+                  >
+                    推理出网档位{" "}
+                    {data.readiness.effective_inference_security_profile === "lan"
+                      ? "局域网 (lan) · 已生效"
+                      : data.readiness.plugin_security_profile === "lan"
+                        ? "旧版 lan 标识 · 按严格模式执行"
+                        : "严格 (strict)"}
+                  </Badge>
+                  <Badge
+                    variant={
+                      data.readiness.inference_plugin_encryption_key_configured
+                        ? "success"
+                        : "warning"
+                    }
+                    dot
+                  >
+                    推理插件密钥{" "}
+                    {data.readiness.inference_plugin_encryption_key_configured
+                      ? "已配置"
+                      : "未配置"}
+                  </Badge>
+                  <Badge
+                    variant={
                       data.readiness.format_adapter_encryption_key_configured
                         ? "success"
                         : "warning"
@@ -445,6 +475,20 @@ export function PluginSecuritySettingsSection({
                     秒
                   </span>
                 </div>
+                {data.readiness.effective_inference_security_profile === "lan" ? (
+                  <p className="m-0 text-xs text-muted-foreground">
+                    局域网模式已生效：超管连接私网和本机 HTTP
+                    推理服务免配白名单，仍硬拒绝云元数据、链路本地地址与重定向绕过；格式适配器、通知、个人
+                    Webhook 与目录源不随之放宽。
+                  </p>
+                ) : data.readiness.plugin_security_profile === "lan" ? (
+                  <p className="m-0 text-xs text-status-caution">
+                    当前环境保留了旧版{" "}
+                    <span className="font-mono">PLUGIN_SECURITY_PROFILE=lan</span>{" "}
+                    展示标识，有效推理出网策略仍为严格模式。如需启用局域网推理直连放宽策略，请在部署环境中显式设置{" "}
+                    <span className="font-mono">PLUGIN_LAN_POLICY_ENABLED=true</span> 并重启服务。
+                  </p>
+                ) : null}
                 {(!data.readiness.format_adapter_encryption_key_configured ||
                   !data.readiness.notification_channel_encryption_key_configured) && (
                   <p className="m-0 text-xs text-status-caution">
@@ -471,7 +515,7 @@ export function PluginSecuritySettingsSection({
                   ))}
                 </SegmentedControl>
                 <span className="text-xs text-muted-foreground">
-                  链路本地（169.254.0.0/16）、多播与保留网段始终硬阻断
+                  链路本地（169.254.0.0/16、fe80::/10）、云元数据（100.100.100.200）、0.0.0.0/8、多播与保留网段始终硬阻断
                 </span>
               </div>
 

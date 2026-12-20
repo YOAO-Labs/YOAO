@@ -25,6 +25,7 @@ from yoao_inference_contract.plugin import (
     PluginManifest,
     PluginModelCapability,
     PluginPoolTopology,
+    PluginProcessLaunchReceipt,
     PluginResourceBinding,
     PluginResourceRequirements,
     RegisterDirectPluginRequest,
@@ -168,11 +169,25 @@ def _parse_residency(value: object) -> BackendResidency:
 
 
 def verify_launch_receipt(
-    installation: PluginInstallationResponse, receipt: PluginLaunchReceipt
+    installation: PluginInstallationResponse,
+    receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt,
 ) -> None:
     reserved = installation.installation
+    if isinstance(receipt, PluginProcessLaunchReceipt):
+        if (
+            reserved.execution_mode != "uv_venv"
+            or receipt.installation_id != reserved.installation_id
+            or receipt.registry_id != installation.registry_id
+            or receipt.lockfile_sha256 != reserved.manifest.lockfile_sha256
+            or receipt.resource != reserved.resource
+        ):
+            raise PluginObservationRejected(
+                "process launch receipt differs from reserved uv_venv installation"
+            )
+        return
     if (
-        receipt.installation_id != reserved.installation_id
+        reserved.execution_mode != "container"
+        or receipt.installation_id != reserved.installation_id
         or receipt.registry_id != installation.registry_id
         or receipt.artifact != reserved.manifest.artifact
         or receipt.resource != reserved.resource
@@ -184,7 +199,7 @@ def verify_launch_receipt(
 
 def verify_endpoint_observation(
     installation: PluginInstallationResponse,
-    receipt: PluginLaunchReceipt,
+    receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt,
     *,
     endpoint: str,
     challenge: str,
@@ -319,9 +334,10 @@ def verify_endpoint_observation(
     ):
         raise PluginObservationRejected("lifecycle identity differs from reservation")
     if manifest.resource.device == "cuda" and not for_drain:
-        verify_qualification(
-            installation, receipt, qualification, health, setup, residency
-        )
+        if isinstance(receipt, PluginLaunchReceipt) or qualification is not None:
+            verify_qualification(
+                installation, receipt, qualification, health, setup, residency
+            )
     elif qualification is not None:
         raise PluginObservationRejected(
             "GPU qualification is not applicable to CPU installations"
@@ -366,7 +382,10 @@ def verify_qualification(
     gpu_info = health["gpu_info"]
     if (
         report["backend_name"] != item.manifest.plugin_id
-        or deployment["image_id"] != receipt.image_id
+        or (
+            isinstance(receipt, PluginLaunchReceipt)
+            and deployment["image_id"] != receipt.image_id
+        )
         or gpu["uuid"] != resource.physical_gpu_uuid
         or gpu["driver_version"] != gpu_info.get("driver_version")
         or gpu["driver_version"] != runtime.get("driver_version")
@@ -537,7 +556,7 @@ def verify_qualification(
 async def observe_plugin_endpoint(
     db,
     installation: PluginInstallationResponse,
-    receipt: PluginLaunchReceipt,
+    receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt,
     qualification: PluginLifecycleQualification | None = None,
     *,
     for_drain: bool = False,
@@ -985,6 +1004,431 @@ async def observe_direct_plugin_registration(
         health=health,
         setup=setup,
     )
+
+
+def _infer_external_device(
+    health: dict[str, Any], setup: dict[str, Any]
+) -> tuple[str, str]:
+    runtime = setup.get("runtime_info")
+    compute = health.get("compute")
+    if isinstance(runtime, dict) and runtime.get("device") in {"cpu", "cuda"}:
+        device = str(runtime["device"])
+        logical = (
+            str(compute.get("configured_device"))
+            if isinstance(compute, dict)
+            and isinstance(compute.get("configured_device"), str)
+            else device
+        )
+        return device, logical
+    if isinstance(compute, dict):
+        eff = compute.get("effective_device") or compute.get("configured_device")
+        if isinstance(eff, str) and eff.strip():
+            lowered = eff.strip().lower()
+            if (
+                lowered == "cuda"
+                or lowered.startswith("cuda:")
+                or lowered.startswith("gpu")
+            ):
+                return "cuda", eff.strip()
+            return "cpu", eff.strip()
+    if isinstance(health.get("gpu_info"), dict) and health["gpu_info"]:
+        return "cuda", "cuda"
+    return "cpu", "cpu"
+
+
+def _derive_suggested_name(
+    normalized_url: str, setup: dict[str, Any], models: list[dict[str, Any]]
+) -> str:
+    identity = setup.get("plugin_identity")
+    if isinstance(identity, dict) and isinstance(identity.get("plugin_id"), str):
+        pid = identity["plugin_id"].strip()
+        if pid:
+            return pid[:120]
+    for key in ("display_name", "name", "backend_name", "service_name"):
+        val = setup.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()[:120]
+    if models:
+        first_id = models[0].get("display_name") or models[0].get("id")
+        if isinstance(first_id, str) and first_id.strip():
+            return first_id.strip()[:120]
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(normalized_url)
+    host = parsed.hostname or "inference"
+    return f"{host}:{parsed.port}" if parsed.port else host
+
+
+def _check_external_gpu_boundary(
+    *,
+    device: str,
+    health: dict[str, Any],
+    gpu_config: GPUAuthoritySettings,
+) -> None:
+    if device != "cuda":
+        return
+    if gpu_config.gpu_arbiter_resources:
+        if direct_remote_gpu_collides_with_local(health, config=gpu_config):
+            raise PluginLocalGPUCollision(
+                "external GPU service collides with a locally managed GPU arbiter resource or unverifiable index:* host GPU config"
+            )
+        if not observed_gpu_device_uuids(health):
+            raise PluginLocalGPUCollision(
+                "external GPU service must report gpu_info.device_uuid when local GPU arbiter resources are configured"
+            )
+
+
+async def inspect_inference_address(
+    *,
+    raw_address: str,
+    auth_token: str | None = None,
+    private_host_allowlist: list[str] | tuple[str, ...] = (),
+    loopback_host_allowlist: list[str] | tuple[str, ...] = (),
+    effective_security_profile: str = "strict",
+    timeout_seconds: float = 10.0,
+    gpu_config: GPUAuthoritySettings | None = None,
+) -> dict[str, Any]:
+    """Normalize, guard, and live-inspect an inference service via /health and /setup.
+
+    Never falls back to anonymous requests if auth_token is provided and rejected.
+    """
+    import time
+    import httpx
+    from yoao_inference.capabilities import extract_capabilities
+    from yoao_inference.host_guard import (
+        InferenceAllowlistInvalid,
+        InferenceHostDenied,
+        build_pinned_http_transport,
+        is_loopback_url,
+        is_running_in_container,
+        normalize_inference_address,
+        resolve_pinned_inference_ips,
+    )
+    from yoao_protocol_v2.lifecycle import (
+        GPU_HEALTH_CHALLENGE_HEADER,
+        GPU_HEALTH_CHALLENGE_QUERY_PARAM,
+    )
+
+    normalized_url = normalize_inference_address(raw_address)
+    enforce_allowlists = effective_security_profile == "strict"
+    resolve_pinned_inference_ips(
+        normalized_url,
+        private_host_allowlist=private_host_allowlist,
+        loopback_host_allowlist=loopback_host_allowlist,
+        enforce_private_and_loopback=enforce_allowlists,
+    )
+
+    token = (
+        auth_token.strip()
+        if isinstance(auth_token, str) and auth_token.strip()
+        else None
+    )
+    headers: dict[str, str] = {"Cache-Control": "no-cache"}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+
+    transport = build_pinned_http_transport(
+        private_host_allowlist=private_host_allowlist,
+        loopback_host_allowlist=loopback_host_allowlist,
+        enforce_private_and_loopback=enforce_allowlists,
+    )
+    challenge = secrets.token_hex(32)
+    started = time.monotonic()
+
+    def _base(
+        *,
+        status: str,
+        message: str | None = None,
+        status_code: int | None = None,
+        missing_capabilities: list[str] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "status": status,
+            "normalized_url": normalized_url,
+            "latency_ms": max(0, int((time.monotonic() - started) * 1000)),
+            "status_code": status_code,
+            "message": message,
+            "registration_mode": None,
+            "requires_auth": token is not None
+            or status in {"auth_required", "auth_failed"},
+            "strict_auth_required": effective_security_profile == "strict"
+            and token is None,
+            "effective_security_profile": effective_security_profile,
+            "suggested_name": None,
+            "plugin_id": None,
+            "version": None,
+            "device": None,
+            "logical_device": None,
+            "is_interactive": False,
+            "models": [],
+            "capabilities": None,
+            "managed_model_compatibility": [],
+            "managed_evaluation_supported": False,
+            "asset_manifest_sha256": None,
+            "missing_capabilities": missing_capabilities or [],
+        }
+
+    try:
+        async with httpx.AsyncClient(
+            transport=transport,
+            timeout=timeout_seconds,
+            trust_env=False,
+            follow_redirects=False,
+        ) as client:
+            health_headers = {**headers, GPU_HEALTH_CHALLENGE_HEADER: challenge}
+            health_resp = await client.get(
+                f"{normalized_url}/health",
+                params={GPU_HEALTH_CHALLENGE_QUERY_PARAM: challenge},
+                headers=health_headers,
+            )
+            response_challenge: str | None = challenge
+            if health_resp.status_code in {400, 422}:
+                health_resp = await client.get(
+                    f"{normalized_url}/health",
+                    headers=headers,
+                )
+                response_challenge = None
+            if health_resp.status_code in {401, 403}:
+                if token is not None:
+                    return _base(
+                        status="auth_failed",
+                        status_code=health_resp.status_code,
+                        message="访问令牌认证失败，不会降级为匿名连接，请核对 Token。",
+                    )
+                return _base(
+                    status="auth_required",
+                    status_code=health_resp.status_code,
+                    message="该服务需要认证凭据，请提供 Bearer Token 后重新检测。",
+                )
+            if 300 <= health_resp.status_code < 400:
+                return _base(
+                    status="unreachable",
+                    status_code=health_resp.status_code,
+                    message="目标服务返回重定向，已按安全策略拒绝跟随重定向。",
+                )
+            if health_resp.status_code != 200:
+                return _base(
+                    status="unreachable",
+                    status_code=health_resp.status_code,
+                    message=f"健康检查失败 (HTTP {health_resp.status_code})。",
+                )
+            try:
+                health = health_resp.json()
+            except (ValueError, UnicodeError):
+                return _base(
+                    status="incompatible",
+                    status_code=health_resp.status_code,
+                    message="目标服务 /health 未返回合法 JSON。",
+                    missing_capabilities=["/health 必须返回 JSON 对象"],
+                )
+            if not isinstance(health, dict):
+                return _base(
+                    status="incompatible",
+                    status_code=health_resp.status_code,
+                    message="目标服务 /health 响应格式无效。",
+                    missing_capabilities=["/health 必须返回 JSON 对象"],
+                )
+            echoed = (
+                health_resp.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
+                if response_challenge is not None
+                else None
+            )
+            if echoed and echoed == response_challenge:
+                health = {**health, GPU_HEALTH_CHALLENGE_ECHO_MARKER: echoed}
+
+            setup_resp = await client.get(f"{normalized_url}/setup", headers=headers)
+            if setup_resp.status_code in {401, 403}:
+                if token is not None:
+                    return _base(
+                        status="auth_failed",
+                        status_code=setup_resp.status_code,
+                        message="访问 /setup 凭据认证失败，不会降级为匿名连接。",
+                    )
+                return _base(
+                    status="auth_required",
+                    status_code=setup_resp.status_code,
+                    message="服务能力接口 /setup 需要认证凭据，请提供 Bearer Token 后重新检测。",
+                )
+            if 300 <= setup_resp.status_code < 400:
+                return _base(
+                    status="unreachable",
+                    status_code=setup_resp.status_code,
+                    message="/setup 返回重定向，已按安全策略拒绝跟随重定向。",
+                )
+            if setup_resp.status_code != 200:
+                return _base(
+                    status="incompatible",
+                    status_code=setup_resp.status_code,
+                    message=f"服务缺少兼容的 /setup 能力接口 (HTTP {setup_resp.status_code})。",
+                    missing_capabilities=[
+                        f"/setup 端点不可用 (HTTP {setup_resp.status_code})"
+                    ],
+                )
+            try:
+                setup = setup_resp.json()
+            except (ValueError, UnicodeError):
+                return _base(
+                    status="incompatible",
+                    status_code=setup_resp.status_code,
+                    message="目标服务 /setup 未返回合法 JSON。",
+                    missing_capabilities=["/setup 必须返回 JSON 对象"],
+                )
+            if not isinstance(setup, dict):
+                return _base(
+                    status="incompatible",
+                    status_code=setup_resp.status_code,
+                    message="目标服务 /setup 响应格式无效。",
+                    missing_capabilities=["/setup 必须返回 JSON 对象"],
+                )
+    except (InferenceHostDenied, InferenceAllowlistInvalid):
+        raise
+    except httpx.TimeoutException:
+        return _base(
+            status="unreachable",
+            message="连接服务超时，请确认服务已启动且网络可达。",
+        )
+    except httpx.ConnectError:
+        if is_loopback_url(normalized_url) and is_running_in_container():
+            return _base(
+                status="unreachable",
+                message="当前平台运行在容器内，回环地址指向容器自身而非宿主机；如服务运行在宿主机，请填写宿主机局域网 IP 或 Docker 桥接地址。",
+            )
+        return _base(
+            status="unreachable",
+            message="无法连接到目标服务，请检查地址、端口及服务运行状态。",
+        )
+    except httpx.RequestError:
+        return _base(
+            status="unreachable",
+            message="网络请求失败，请检查目标地址连通性。",
+        )
+
+    missing_capabilities: list[str] = []
+    if health.get("ok") is False or health.get("ready") is False:
+        missing_capabilities.append("/health 报告服务尚未就绪")
+
+    raw_models = setup.get("models")
+    has_explicit_models = isinstance(raw_models, list) and len(raw_models) > 0
+    caps = extract_capabilities(setup)
+    has_legacy_caps = any(
+        (
+            bool(setup.get("is_interactive")),
+            bool(setup.get("supported_prompts")),
+            bool(setup.get("supported_trackers")),
+            bool(setup.get("supported_geometric_outputs")),
+            bool(setup.get("supported_text_outputs")),
+            bool(setup.get("model_version")),
+        )
+    )
+    if not has_explicit_models and not has_legacy_caps:
+        missing_capabilities.append(
+            "/setup 未声明任何可用模型 (models) 或推理能力，不注册空实例"
+        )
+    if missing_capabilities:
+        return _base(
+            status="incompatible",
+            status_code=200,
+            message="服务协议不兼容或缺少必要能力，无法注册。",
+            missing_capabilities=missing_capabilities,
+        )
+
+    device, logical_device = _infer_external_device(health, setup)
+    effective_gpu_config = gpu_config or _direct_gpu_settings()
+
+    registration_mode = "external_backend"
+    plugin_id: str | None = None
+    version: str | None = (
+        str(health.get("model_version"))
+        if isinstance(health.get("model_version"), str) and health.get("model_version")
+        else None
+    )
+    observed_compat: list[dict[str, Any]] = []
+    managed_eval_supported = setup.get("managed_evaluation") is True
+    asset_sha = (
+        setup.get("asset_manifest_sha256")
+        if isinstance(setup.get("asset_manifest_sha256"), str)
+        else None
+    )
+    try:
+        parsed_compat = _parse_observed_compatibility(
+            setup.get("managed_model_compatibility")
+        )
+        observed_compat = [entry.model_dump(mode="json") for entry in parsed_compat]
+    except PluginObservationRejected:
+        observed_compat = []
+
+    identity = setup.get("plugin_identity")
+    if isinstance(identity, dict):
+        if isinstance(identity.get("plugin_id"), str):
+            plugin_id = identity["plugin_id"]
+        if isinstance(identity.get("version"), str):
+            version = identity["version"]
+
+    if token is not None and len(token) >= 32 and isinstance(identity, dict):
+        try:
+            probe_request = RegisterDirectPluginRequest(
+                name="inspect",
+                url=normalized_url,
+                auth_token=token,
+            )
+            observed = derive_direct_plugin_observation(
+                probe_request,
+                endpoint=normalized_url,
+                challenge=challenge,
+                healthy=True,
+                health=health,
+                setup=setup,
+                gpu_config=effective_gpu_config,
+            )
+            registration_mode = "direct_plugin"
+            plugin_id = observed["manifest"]["plugin_id"]
+            version = observed["manifest"]["version"]
+            device = observed["manifest"]["resource"]["device"]
+            logical_device = observed["resource"]["logical_device"]
+        except PluginLocalGPUCollision as exc:
+            return _base(
+                status="gpu_collision",
+                status_code=409,
+                message=str(exc),
+            )
+        except PluginObservationRejected:
+            registration_mode = "external_backend"
+
+    if registration_mode == "external_backend":
+        try:
+            _check_external_gpu_boundary(
+                device=device,
+                health=health,
+                gpu_config=effective_gpu_config,
+            )
+        except PluginLocalGPUCollision as exc:
+            return _base(
+                status="gpu_collision",
+                status_code=409,
+                message=str(exc),
+            )
+
+    models_list = list(caps.get("models") or [])
+    result = _base(status="ready", status_code=200)
+    result.update(
+        {
+            "registration_mode": registration_mode,
+            "suggested_name": _derive_suggested_name(
+                normalized_url, setup, models_list
+            ),
+            "plugin_id": plugin_id,
+            "version": version,
+            "device": device,
+            "logical_device": logical_device,
+            "is_interactive": bool(caps.get("is_interactive")),
+            "models": models_list,
+            "capabilities": caps,
+            "managed_model_compatibility": observed_compat,
+            "managed_evaluation_supported": managed_eval_supported,
+            "asset_manifest_sha256": asset_sha,
+        }
+    )
+    return result
 
 
 async def observe_direct_plugin_endpoint(

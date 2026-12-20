@@ -1,0 +1,20 @@
+[Unit]
+Description=YOAO Bare-Metal Singleton Celery Beat
+After=yoao-host-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=@DATA_DIR@
+EnvironmentFile=@ENV_FILE@
+Environment=ALEMBIC_AUTO_UPGRADE=false
+Environment=YOAO_DISABLE_DOTENV=1
+Environment=YOAO_RUNTIME_CONFIG=@RUNTIME_CONFIG@
+UnsetEnvironment=@UNSET_ENV@
+ExecStart=@PYTHON_BIN@ @OPS_DIR@/yoao-host.py --config @RUNTIME_CONFIG@ run-service celery-beat
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=yoao-host.target

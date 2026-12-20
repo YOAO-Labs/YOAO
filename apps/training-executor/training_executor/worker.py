@@ -32,23 +32,42 @@ from training_contract.observability import (
 )
 from training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
+    TrainerCapabilitiesV1,
     TrainEventV1,
     TrainReceiptV1,
     TrainSpecV1,
     atomic_write_json,
     canonical_json_digest,
+    trainer_entrypoint_digest,
+)
+from yoao._trainer_trial import (
+    TrainerTrialError,
+    build_trial_train_spec,
+    parse_validate_config_stdout,
+    set_tree_readonly,
+    verify_trial_output_directory,
+    write_fixed_trial_fixture,
 )
 from yoao.container_runtime import ContainerRuntimePort
 
+from .dataset_cache import sync_frozen_dataset
 from .files import (
     atomic_json,
     digest_file,
-    extract_dataset_archive,
     immutable_copy,
+    resumable_download,
+    resumable_upload,
+    should_trust_proxy_env,
+)
+from .process_identity import (
+    capture_process_identity,
+    terminate_verified_process,
+    verify_physical_process,
 )
 from .plugin_runner import (
     JobHandle,
     LeaseRetainedError,
+    build_oneshot_trainer_container_spec,
     build_train_container_spec,
     launch_container_job,
     launch_local_process,
@@ -58,9 +77,11 @@ from .plugin_runner import (
     reconcile_orphan_containers,
     resolve_container_runtime,
     resolve_local_plugin_entrypoint,
+    resolve_local_plugin_package_dir,
     stop_process_group,
     trainer_container_labels,
     trainer_container_name,
+    validate_plugin_entrypoint,
 )
 
 _UNSET = object()
@@ -122,36 +143,32 @@ def _parse_image_reference(raw: str, *, required: bool) -> str | None:
 
 def _probe_nvidia_gpu(configured_gpu_uuid: str) -> tuple[str | None, str | None]:
     try:
-        raw_uuids = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], text=True
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(
-            "Executor must expose exactly the configured physical GPU"
-        ) from exc
-    devices = [line.strip() for line in raw_uuids.strip().splitlines() if line.strip()]
-    if devices != [configured_gpu_uuid]:
-        raise RuntimeError("Executor must expose exactly the configured physical GPU")
-    gpu_name: str | None = None
-    driver_version: str | None = None
-    try:
-        raw_meta = subprocess.check_output(
+        raw_rows = subprocess.check_output(
             [
                 "nvidia-smi",
-                "--query-gpu=name,driver_version",
+                "--query-gpu=uuid,name,driver_version",
                 "--format=csv,noheader",
             ],
             text=True,
-        ).strip()
-        lines = [line.strip() for line in raw_meta.splitlines() if line.strip()]
-        if len(lines) == 1 and "," in lines[0]:
-            parts = [item.strip() for item in lines[0].split(",", 1)]
-            if len(parts) == 2:
-                gpu_name = parts[0] or None
-                driver_version = parts[1] or None
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return gpu_name, driver_version
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            "Executor could not query physical GPUs via nvidia-smi"
+        ) from exc
+    matches: list[tuple[str | None, str | None]] = []
+    for line in raw_rows.strip().splitlines():
+        parts = [item.strip() for item in line.split(",")]
+        if not parts or not parts[0]:
+            continue
+        if parts[0] == configured_gpu_uuid:
+            gpu_name = parts[1] if len(parts) > 1 and parts[1] else None
+            driver_version = parts[2] if len(parts) > 2 and parts[2] else None
+            matches.append((gpu_name, driver_version))
+    if len(matches) != 1:
+        raise RuntimeError(
+            "Executor must match exactly one physical GPU for configured UUID"
+        )
+    return matches[0]
 
 
 def _cpu_slot() -> str:
@@ -165,6 +182,7 @@ def runtime_identity(
     *,
     container_runtime_available: bool | None = None,
     local_plugins: Mapping[str, Any] | None = None,
+    force_cpu: bool = False,
 ):
     from training_contract.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
     from training_contract.input_membership import POLICY_DIGEST as INPUT_POLICY_DIGEST
@@ -173,8 +191,10 @@ def runtime_identity(
     device_env = os.environ.get("TRAINING_DEVICE_KIND", "").strip().lower()
     if device_env not in {"", "gpu", "cpu"}:
         raise ValueError(f"Unsupported TRAINING_DEVICE_KIND: {device_env}")
+    if force_cpu and device_env == "gpu":
+        raise ValueError("Preview-only supervisor requires TRAINING_DEVICE_KIND=cpu")
     models_dir = os.environ.get("TRAINING_MODELS_DIR", "/models")
-    device_kind = "cpu" if device_env == "cpu" else "gpu"
+    device_kind = "cpu" if (force_cpu or device_env == "cpu") else "gpu"
     if device_kind == "gpu":
         gpu_uuid: str | None = os.environ["TRAINING_GPU_UUID"]
         gpu_name, driver_version = _probe_nvidia_gpu(gpu_uuid)
@@ -388,13 +408,34 @@ def _project_plugin_failure(
     )
 
 
+def _slot_state_dirname(resource: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", resource).strip("._")
+    return slug or "slot"
+
+
 class Supervisor:
     def __init__(
-        self, *, container_runtime: ContainerRuntimePort | None | object = _UNSET
+        self,
+        *,
+        container_runtime: ContainerRuntimePort | None | object = _UNSET,
+        role: str | None = None,
     ):
-        self.state = Path(os.environ.get("TRAINING_STATE_DIR", "/state"))
-        self.state.mkdir(parents=True, exist_ok=True)
-        self.state.chmod(0o700)
+        raw_role = (
+            role
+            if role is not None
+            else os.environ.get("TRAINING_EXECUTOR_ROLE", "training")
+        )
+        cleaned_role = raw_role.strip().lower() or "training"
+        if cleaned_role not in {"training", "preview"}:
+            raise ValueError(f"Unsupported TRAINING_EXECUTOR_ROLE: {cleaned_role}")
+        if (
+            cleaned_role == "preview"
+            and os.environ.get("TRAINING_DEVICE_KIND", "").strip().lower() == "gpu"
+        ):
+            raise ValueError(
+                "Preview-only supervisor requires TRAINING_DEVICE_KIND=cpu"
+            )
+        self.role = cleaned_role
         self.models = Path(os.environ.get("TRAINING_MODELS_DIR", "/models"))
         self.boot = str(uuid.uuid4())
         self.container_runtime: ContainerRuntimePort | None = (
@@ -406,16 +447,52 @@ class Supervisor:
         self.runtime = runtime_identity(
             container_runtime_available=self.container_runtime is not None,
             local_plugins=self.local_plugins,
+            force_cpu=self.role == "preview",
         )
-        identity_path = self.state / "executor.json"
-        if not identity_path.exists():
-            atomic_json(identity_path, {"id": "executor-" + uuid.uuid4().hex})
-        self.executor_id = json.loads(identity_path.read_text())["id"]
-        node_id = os.environ.get("TRAINING_NODE_ID", "local")
-        if self.runtime.get("device_kind") == "cpu":
+        node_id = os.environ.get("TRAINING_NODE_ID", "local").strip() or "local"
+        if self.role == "preview":
+            self.resource = f"{node_id}/augmentation-preview/cpu-0"
+        elif self.runtime.get("device_kind") == "cpu":
             self.resource = f"{node_id}/cpu-{_cpu_slot()}"
         else:
             self.resource = f"{node_id}/{self.runtime['gpu_uuid']}"
+        explicit_state_dir = (os.environ.get("TRAINING_STATE_DIR") or "").strip()
+        if explicit_state_dir:
+            self.state = Path(explicit_state_dir)
+        else:
+            state_root = Path(os.environ.get("TRAINING_STATE_ROOT", "/state"))
+            self.state = state_root / _slot_state_dirname(self.resource)
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.state.chmod(0o700)
+        self._state_lock_file = (self.state / ".slot.lock").open("a+", encoding="utf-8")
+        try:
+            fcntl.flock(self._state_lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            self._state_lock_file.close()
+            self._state_lock_file = None
+            raise RuntimeError(
+                f"Training state directory {self.state} is already locked by another live supervisor"
+            ) from exc
+        identity_path = self.state / "executor.json"
+        if not identity_path.exists():
+            atomic_json(
+                identity_path,
+                {"id": "executor-" + uuid.uuid4().hex, "resource": self.resource},
+            )
+            identity_payload = json.loads(identity_path.read_text(encoding="utf-8"))
+        else:
+            identity_payload = json.loads(identity_path.read_text(encoding="utf-8"))
+            stored_resource = identity_payload.get("resource")
+            if stored_resource and stored_resource != self.resource:
+                self.close()
+                raise RuntimeError(
+                    f"Training state directory {self.state} belongs to resource {stored_resource!r}, "
+                    f"refusing to share with {self.resource!r}"
+                )
+            if not stored_resource:
+                identity_payload["resource"] = self.resource
+                atomic_json(identity_path, identity_payload)
+        self.executor_id = identity_payload["id"]
         token_file = os.environ.get("TRAINING_EXECUTOR_TOKEN_FILE")
         token = (
             Path(token_file).read_text().strip()
@@ -423,28 +500,56 @@ class Supervisor:
             else os.environ["TRAINING_EXECUTOR_TOKEN"]
         )
         if len(token) < 32:
+            self.close()
             raise ValueError("Executor authentication token is too short")
         self.redaction_secrets = (token,)
+        api_base_url = os.environ["TRAINING_API_URL"].rstrip("/") + "/"
+        self.executor_token = token
         self.client = httpx.Client(
-            base_url=os.environ["TRAINING_API_URL"].rstrip("/") + "/",
+            base_url=api_base_url,
             headers={"X-Training-Executor-Token": token},
             timeout=15,
-            trust_env=False,
+            trust_env=should_trust_proxy_env(api_base_url),
         )
         self.journal_path = self.state / "assignment.json"
+        self.dataset_cache_dir = self.state / "dataset_cache"
         self.shutdown = threading.Event()
         self.stop_training = threading.Event()
         self.heartbeat_done = threading.Event()
         self.heartbeat_thread = None
         self.stop_reason = None
+        self._lease_lock = threading.Lock()
+        self._lease_deadline_monotonic: float | None = None
         self.lock = None
         self.active_process = None
         self.active_budget = None
         self.active_capture = None
         self.retiring_observation = None
 
-    def api(self, endpoint, payload):
-        response = self.client.post(endpoint, json=payload)
+    def close(self) -> None:
+        lock_file = getattr(self, "_state_lock_file", None)
+        if lock_file is not None:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                lock_file.close()
+            except OSError:
+                pass
+            self._state_lock_file = None
+        client = getattr(self, "client", None)
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    def api(self, endpoint, payload, *, timeout: float | None = None):
+        req_kwargs: dict[str, Any] = {"json": payload}
+        if timeout is not None:
+            req_kwargs["timeout"] = timeout
+        response = self.client.post(endpoint, **req_kwargs)
         if response.status_code in {404, 409}:
             detail = response.json().get("detail")
             if response.status_code == 404 or (
@@ -472,13 +577,32 @@ class Supervisor:
         return "attempts/" + journal["assignment"]["attempt_id"] + "/" + suffix
 
     def claim(self, journal):
-        result = self.api("claim", journal["claim"])["assignment"]
+        body = self.api("claim", journal["claim"])
+        result = body.get("assignment")
         if result:
             journal["assignment"] = result
             journal["phase"] = "preparing"
             journal["stage"] = "Claimed"
             self.save(journal)
-        return result
+            return result
+        trial = body.get("trial_assignment")
+        if trial:
+            journal["trial_assignment"] = trial
+            journal["phase"] = "preparing"
+            journal["stage"] = "Claimed"
+            self.save(journal)
+            return trial
+        return None
+
+    def trial_fence(self, journal):
+        return {
+            "executor_id": journal["claim"]["executor_id"],
+            "boot_id": journal["claim"]["boot_id"],
+            "lease_token": journal["trial_assignment"]["lease_token"],
+        }
+
+    def trial_endpoint(self, journal, suffix):
+        return "trials/" + journal["trial_assignment"]["trial_id"] + "/" + suffix
 
     def events(self, directory):
         plugin_path = directory / "output" / "events.jsonl"
@@ -486,18 +610,101 @@ class Supervisor:
             return []
         return _translate_plugin_events(plugin_path)
 
+    @staticmethod
+    def _bounded_lease_ttl(raw_ttl: Any, *, default: float = 30.0) -> float:
+        try:
+            val = float(raw_ttl)
+            if math.isfinite(val) and val > 0:
+                return max(1.0, min(val, 300.0))
+        except (TypeError, ValueError):
+            pass
+        return default
+
+    def _renew_lease_deadline(self, ttl_seconds: float) -> float:
+        bounded = self._bounded_lease_ttl(ttl_seconds)
+        deadline = time.monotonic() + bounded
+        lock = getattr(self, "_lease_lock", None)
+        if lock is not None:
+            with lock:
+                self._lease_deadline_monotonic = deadline
+        else:
+            self._lease_deadline_monotonic = deadline
+        return deadline
+
+    def _clear_lease_deadline(self) -> None:
+        lock = getattr(self, "_lease_lock", None)
+        if lock is not None:
+            with lock:
+                self._lease_deadline_monotonic = None
+        else:
+            self._lease_deadline_monotonic = None
+
+    def _lease_expired(self) -> bool:
+        lock = getattr(self, "_lease_lock", None)
+        if lock is not None:
+            with lock:
+                deadline = getattr(self, "_lease_deadline_monotonic", None)
+        else:
+            deadline = getattr(self, "_lease_deadline_monotonic", None)
+        return deadline is not None and time.monotonic() >= deadline
+
+    def _remaining_lease_seconds(self) -> float | None:
+        lock = getattr(self, "_lease_lock", None)
+        if lock is not None:
+            with lock:
+                deadline = getattr(self, "_lease_deadline_monotonic", None)
+        else:
+            deadline = getattr(self, "_lease_deadline_monotonic", None)
+        if deadline is None:
+            return None
+        return max(0.0, deadline - time.monotonic())
+
+    def _verify_reconnect_identity(self, journal: Mapping[str, Any]) -> str:
+        assignment = journal.get("assignment")
+        if not isinstance(assignment, Mapping) or not assignment.get("attempt_id"):
+            raise InputMismatchError("Reconnect journal is missing original attempt_id")
+        attempt_id = str(assignment["attempt_id"])
+        spawned_id = journal.get("spawned_attempt_id")
+        if isinstance(spawned_id, str) and spawned_id and spawned_id != attempt_id:
+            raise InputMismatchError(
+                "Reconnect journal attempt_id differs from spawned_attempt_id"
+            )
+        proc_state = verify_physical_process(
+            journal.get("process"), expected_attempt_id=attempt_id
+        )
+        if proc_state == "attempt_mismatch":
+            raise InputMismatchError(
+                "Recorded physical OS process belongs to a different attempt_id"
+            )
+        return proc_state
+
     def heartbeat(self, journal, directory):
         acknowledged = 0
-        last_success = time.monotonic()
+        assignment = journal.get("assignment") or {}
+        lease_ttl = self._bounded_lease_ttl(
+            assignment.get("lease_ttl_seconds"), default=30.0
+        )
+        self._renew_lease_deadline(lease_ttl)
+        was_disconnected = False
+        base_url_str = str(self.client.base_url)
         with httpx.Client(
             base_url=self.client.base_url,
             headers=self.client.headers,
-            timeout=10,
-            trust_env=False,
+            timeout=min(10.0, max(2.0, lease_ttl * 0.5)),
+            trust_env=should_trust_proxy_env(base_url_str),
         ) as transport:
             while not self.heartbeat_done.is_set():
                 events = []
                 try:
+                    if was_disconnected:
+                        proc_state = self._verify_reconnect_identity(journal)
+                        if (
+                            journal.get("stage") == "Running"
+                            and isinstance(journal.get("process"), Mapping)
+                            and "pid" in journal["process"]
+                            and proc_state != "alive_same_process"
+                        ):
+                            return
                     events = self.events(directory)[acknowledged : acknowledged + 100]
                     response = transport.post(
                         self.endpoint(journal, "heartbeat"),
@@ -507,46 +714,66 @@ class Supervisor:
                         self.stop_reason = "executor_authority_lost"
                         self.stop_training.set()
                         return
+                    if response.status_code == 409:
+                        try:
+                            detail = response.json().get("detail")
+                        except ValueError:
+                            detail = None
+                        if (
+                            isinstance(detail, Mapping)
+                            and detail.get("code") == "stale_attempt"
+                        ):
+                            self.stop_reason = "stale_attempt"
+                            self.stop_training.set()
+                            return
                     response.raise_for_status()
-                    if response.json()["stop"]:
-                        self.stop_reason = (
-                            response.json().get("reason") or "cancel_requested"
+                    payload = response.json()
+                    if payload["stop"]:
+                        self.stop_reason = payload.get("reason") or "cancel_requested"
+                        self.stop_training.set()
+                    else:
+                        lease_ttl = self._bounded_lease_ttl(
+                            payload.get("lease_ttl_seconds"), default=lease_ttl
                         )
-                        self.stop_training.set()
+                        self._renew_lease_deadline(lease_ttl)
                     acknowledged += len(events)
-                    last_success = time.monotonic()
+                    was_disconnected = False
+                except InputMismatchError:
+                    self.stop_reason = "reconnect_identity_mismatch"
+                    self.stop_training.set()
+                    return
                 except Exception:
-                    if time.monotonic() - last_success > 30:
-                        self.stop_reason = "heartbeat_unavailable"
+                    was_disconnected = True
+                    if self._lease_expired():
+                        self.stop_reason = "lease_expired_offline"
                         self.stop_training.set()
-                self.heartbeat_done.wait(0.2 if len(events) == 100 else 5)
+                        return
+                wait_slice = (
+                    0.2 if len(events) == 100 else min(5.0, max(0.25, lease_ttl * 0.25))
+                )
+                self.heartbeat_done.wait(wait_slice)
+
+    def _abort_if_stopped(self) -> None:
+        if self._lease_expired():
+            self.stop_reason = self.stop_reason or "lease_expired_offline"
+            self.stop_training.set()
+        if self.shutdown.is_set() or self.stop_training.is_set():
+            raise StopTraining()
 
     def download(self, url, path, expected_sha, maximum, *, exact_size=None):
-        temporary = path.with_suffix(".download")
-        digest = hashlib.sha256()
-        size = 0
-        with (
-            httpx.stream("GET", url, timeout=60, trust_env=False) as response,
-            temporary.open("wb") as target,
-        ):
-            response.raise_for_status()
-            for chunk in response.iter_bytes(1024 * 1024):
-                if self.shutdown.is_set() or self.stop_training.is_set():
-                    raise StopTraining()
-                size += len(chunk)
-                if size > maximum:
-                    raise InputMismatchError("Downloaded input exceeds its limit")
-                target.write(chunk)
-                digest.update(chunk)
-            target.flush()
-            os.fsync(target.fileno())
-        if digest.hexdigest() != expected_sha or (
-            exact_size is not None and size != exact_size
-        ):
-            raise InputMismatchError(
-                "Downloaded input digest or size differs from the frozen configuration"
-            )
-        os.replace(temporary, path)
+        token = getattr(self, "executor_token", None)
+        if not token:
+            secrets = getattr(self, "redaction_secrets", ())
+            token = secrets[0] if secrets else None
+        return resumable_download(
+            url,
+            path,
+            expected_sha,
+            maximum,
+            exact_size=exact_size,
+            executor_token=token,
+            on_abort_check=self._abort_if_stopped,
+        )
 
     def _stage_plugin_receipt(
         self, journal, directory: Path, output_dir: Path, *, config_digest: str, secrets
@@ -596,12 +823,12 @@ class Supervisor:
                     receipt, config_digest, secrets
                 )
                 immutable_copy(receipt_path, directory / "result.json")
-                self._stage_committed_checkpoint(output_dir, directory)
+                self._stage_committed_checkpoint(output_dir, directory, journal=journal)
                 return
             if receipt.status == "cancelled":
                 journal["outcome"] = "cancelled"
                 immutable_copy(receipt_path, directory / "result.json")
-                self._stage_committed_checkpoint(output_dir, directory)
+                self._stage_committed_checkpoint(output_dir, directory, journal=journal)
                 return
             resolved_output = output_dir.resolve()
             staged: list[dict[str, Any]] = []
@@ -695,21 +922,26 @@ class Supervisor:
                     )
             except (ValueError, OSError):
                 pass
-        self._stage_committed_checkpoint(output_dir, directory)
+        self._stage_committed_checkpoint(output_dir, directory, journal=journal)
 
     @staticmethod
-    def _stage_committed_checkpoint(output_dir: Path, directory: Path) -> None:
+    def _stage_committed_checkpoint(
+        output_dir: Path,
+        directory: Path,
+        *,
+        journal: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         pointer_path = output_dir / "checkpoint.json"
         if (
             pointer_path.is_symlink()
             or not pointer_path.is_file()
             or pointer_path.stat().st_size > 64 * 1024
         ):
-            return
+            return None
         try:
-            pointer = json.loads(pointer_path.read_text())
+            pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
             if not isinstance(pointer, dict):
-                return
+                return None
             name = pointer.get("name")
             epoch = pointer.get("epoch")
             sha256 = pointer.get("sha256")
@@ -724,7 +956,29 @@ class Supervisor:
                 or type(size_bytes) is not int
                 or not 0 < size_bytes <= _MAX_CHECKPOINT_BYTES
             ):
-                return
+                return None
+            existing_cp_path = directory / "checkpoint.json"
+            if existing_cp_path.is_file() and not existing_cp_path.is_symlink():
+                try:
+                    existing_cp = json.loads(
+                        existing_cp_path.read_text(encoding="utf-8")
+                    )
+                    if (
+                        isinstance(existing_cp, dict)
+                        and existing_cp.get("name") == name
+                        and existing_cp.get("sha256") == sha256
+                        and existing_cp.get("size_bytes") == size_bytes
+                        and (directory / name).is_file()
+                    ):
+                        return None
+                    if (
+                        isinstance(existing_cp, dict)
+                        and type(existing_cp.get("epoch")) is int
+                        and epoch < existing_cp["epoch"]
+                    ):
+                        return None
+                except (OSError, ValueError):
+                    pass
             src = output_dir / name
             resolved_output = output_dir.resolve()
             if (
@@ -734,12 +988,100 @@ class Supervisor:
                 or src.stat().st_size != size_bytes
                 or digest_file(src) != sha256
             ):
-                return
+                return None
             copied = immutable_copy(src, directory / name)
             copied.update(role="checkpoint", epoch=epoch)
             atomic_json(directory / "checkpoint.json", copied)
+            if isinstance(journal, dict):
+                journal["confirmed_checkpoint"] = dict(copied)
+            return copied
         except (ValueError, OSError):
-            return
+            return None
+
+    def _upload_confirmed_checkpoint(
+        self,
+        journal: dict[str, Any],
+        directory: Path,
+        checkpoint: Mapping[str, Any],
+    ) -> bool:
+        if (
+            self.stop_training.is_set()
+            or self.shutdown.is_set()
+            or self._lease_expired()
+        ):
+            self._abort_if_stopped_or_record()
+            return False
+        cp_name = str(checkpoint["name"])
+        cp_sha = str(checkpoint["sha256"])
+        cp_size = int(checkpoint["size_bytes"])
+        uploaded_map = journal.setdefault("uploaded_artifacts", {})
+        prev = uploaded_map.get(cp_name)
+        if (
+            isinstance(prev, Mapping)
+            and prev.get("sha256") == cp_sha
+            and prev.get("size_bytes") == cp_size
+        ):
+            return True
+        path = directory / cp_name
+        if not path.is_file():
+            return False
+        remaining = self._remaining_lease_seconds()
+        if remaining is not None and remaining <= 0.0:
+            self._abort_if_stopped_or_record()
+            return False
+        auth_timeout = min(10.0, max(1.0, remaining)) if remaining is not None else 10.0
+        token = getattr(self, "executor_token", None)
+        try:
+            urls = self.api(
+                self.endpoint(journal, "checkpoints"),
+                {**self.fence(journal), "artifacts": [dict(checkpoint)]},
+                timeout=auth_timeout,
+            )
+            if (
+                self.stop_training.is_set()
+                or self.shutdown.is_set()
+                or self._lease_expired()
+            ):
+                self._abort_if_stopped_or_record()
+                return False
+            remaining_after_auth = self._remaining_lease_seconds()
+            if remaining_after_auth is not None and remaining_after_auth <= 0.0:
+                self._abort_if_stopped_or_record()
+                return False
+            upload_timeout = (
+                min(10.0, max(1.0, remaining_after_auth))
+                if remaining_after_auth is not None
+                else 10.0
+            )
+            target = urls[cp_name]
+            resp, _ = resumable_upload(
+                path,
+                checkpoint,
+                target,
+                executor_token=token,
+                timeout=upload_timeout,
+                max_retries=1,
+                on_abort_check=self._abort_if_stopped,
+            )
+            require_upload_response(resp, target)
+            uploaded_map[cp_name] = {
+                "sha256": cp_sha,
+                "size_bytes": cp_size,
+                "confirmed": True,
+            }
+            self.save(journal)
+            return True
+        except RetiredAttempt:
+            self.stop_reason = "stale_attempt"
+            self.stop_training.set()
+            return False
+        except Exception:
+            return False
+
+    def _abort_if_stopped_or_record(self) -> None:
+        if self._lease_expired():
+            self.stop_reason = self.stop_reason or "lease_expired_offline"
+            self.stop_training.set()
 
     def _build_train_spec(
         self,
@@ -959,10 +1301,26 @@ class Supervisor:
         journal["stage"] = "Finishing"
         self.save(journal)
 
+    def _ensure_process_exited_before_publish(self, journal: Mapping[str, Any]) -> None:
+        proc_state = self._verify_reconnect_identity(journal)
+        if proc_state == "alive_same_process":
+            if not terminate_verified_process(
+                journal.get("process"),
+                expected_attempt_id=str(journal["assignment"]["attempt_id"]),
+            ):
+                raise LeaseRetainedError(
+                    "Physical training process is still alive before publication; retaining lease"
+                )
+
     def upload_and_finish(self, journal, directory):
+        token = getattr(self, "executor_token", None)
+        if not token:
+            secrets = getattr(self, "redaction_secrets", ())
+            token = secrets[0] if secrets else None
         while not self.shutdown.is_set():
             stage = "finish" if "finish_body" in journal else "inventory"
             try:
+                self._ensure_process_exited_before_publish(journal)
                 if "finish_body" in journal:
                     self.save(journal)
                     self.api(self.endpoint(journal, "finish"), journal["finish_body"])
@@ -988,27 +1346,39 @@ class Supervisor:
                     self.endpoint(journal, "uploads"),
                     {**self.fence(journal), "artifacts": journal["artifacts"]},
                 )
+                uploaded_map = journal.setdefault("uploaded_artifacts", {})
                 for spec in journal["artifacts"]:
                     if self.shutdown.is_set():
                         return False
                     stage = "artifact"
-                    path = directory / spec["name"]
+                    name = spec["name"]
+                    prev = uploaded_map.get(name)
+                    if (
+                        isinstance(prev, Mapping)
+                        and prev.get("confirmed") is True
+                        and prev.get("sha256") == spec["sha256"]
+                        and prev.get("size_bytes") == spec["size_bytes"]
+                    ):
+                        continue
+                    path = directory / name
                     if digest_file(path) != spec["sha256"]:
                         raise ValueError("Local immutable artifact changed")
-                    target = urls[spec["name"]]
-                    with path.open("rb") as source:
-                        stage = "storage"
-                        response = httpx.put(
-                            target["url"],
-                            content=source,
-                            headers={
-                                **target["headers"],
-                                "Content-Length": str(spec["size_bytes"]),
-                            },
-                            timeout=120,
-                            trust_env=False,
-                        )
+                    target = urls[name]
+                    stage = "storage"
+                    response, _ = resumable_upload(
+                        path,
+                        spec,
+                        target,
+                        executor_token=token,
+                        timeout=120.0,
+                    )
                     require_upload_response(response, target)
+                    uploaded_map[name] = {
+                        "sha256": spec["sha256"],
+                        "size_bytes": spec["size_bytes"],
+                        "confirmed": True,
+                    }
+                    self.save(journal)
                 journal["finish_body"] = self.finish_body(journal)
                 journal["stage"] = "Finishing"
                 self.save(journal)
@@ -1017,12 +1387,26 @@ class Supervisor:
                 return True
             except RetiredAttempt:
                 return True
+            except LeaseRetainedError:
+                raise
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
                 transient = retryable_publication_response(
                     exc.response, storage=stage == "storage"
                 )
                 if 400 <= status < 500 and not transient:
+                    if (
+                        stage == "finish"
+                        and status == 422
+                        and journal.get("uploaded_artifacts")
+                        and "finish_reupload_attempted" not in journal
+                    ):
+                        journal.pop("finish_body", None)
+                        journal.pop("uploaded_artifacts", None)
+                        journal["finish_reupload_attempted"] = True
+                        journal["stage"] = "Uploading"
+                        self.save(journal)
+                        continue
                     if stage == "finish" and "publication_rejection" in journal:
                         journal["stage"] = "PublicationBlocked"
                         journal["publication_blocked"] = True
@@ -1143,20 +1527,20 @@ class Supervisor:
                 raise InputMismatchError(
                     "Controlled base weights are missing or changed"
                 ) from exc
-        self.download(
-            assignment["dataset_url"],
-            directory / "dataset.zip",
-            config["dataset_sha256"],
-            24 * 1024**3,
+        cache_dir = getattr(self, "dataset_cache_dir", None)
+        if cache_dir is None:
+            state_dir = getattr(self, "state", directory.parent)
+            cache_dir = Path(state_dir) / "dataset_cache"
+        sync_stats = sync_frozen_dataset(
+            cache_root=cache_dir,
+            assignment=assignment,
+            config=config,
+            destination=input_dir / "dataset",
+            downloader=lambda url, dst, sha, limit, exact: self.download(
+                url, dst, sha, limit, exact_size=exact
+            ),
         )
-        try:
-            extract_dataset_archive(
-                directory / "dataset.zip",
-                input_dir / "dataset",
-                require_data_yaml=False,
-            )
-        except ValueError as exc:
-            raise InputMismatchError(str(exc)) from exc
+        journal["dataset_sync_stats"] = sync_stats.to_dict()
         resume_path: Path | None = None
         initialization_path: Path | None = None
         if assignment.get("resume"):
@@ -1267,10 +1651,16 @@ class Supervisor:
                 live=None,
                 on_deadline=self.budget_deadline,
             )
+        if journal.get("attempt_executed_once"):
+            raise RuntimeError(
+                "Refusing duplicate execution of already-spawned attempt"
+            )
         journal["phase"] = "training"
         journal["stage"] = "Spawning"
         journal["execution_mode"] = execution_mode
         journal["spawn_intent"] = True
+        journal["attempt_executed_once"] = True
+        journal["spawned_attempt_id"] = str(assignment["attempt_id"])
         if execution_mode == "container":
             journal["container_name"] = trainer_container_name(
                 self.resource, str(assignment["attempt_id"])
@@ -1312,29 +1702,39 @@ class Supervisor:
         if execution_mode == "container":
             journal["container_id"] = handle.container_id
             journal["process"] = {
+                "attempt_id": str(assignment["attempt_id"]),
                 "container_id": handle.container_id,
                 "container_name": handle.name,
             }
         else:
-            try:
-                started_at = psutil.Process(handle.pid).create_time()
-            except psutil.NoSuchProcess:
-                started_at = time.time()
-            journal["process"] = {
-                "pid": handle.pid,
-                "started_at": started_at,
-            }
+            proc_identity = capture_process_identity(
+                handle.pid, attempt_id=str(assignment["attempt_id"])
+            )
+            journal["process"] = proc_identity
             if observation:
-                observation.sampler.attach(handle.pid, started_at)
+                observation.sampler.attach(handle.pid, proc_identity["started_at"])
         journal["stage"] = "Running"
         self.save(journal)
+        last_cp_poll = time.monotonic()
         while handle.poll() is None:
+            if self._lease_expired():
+                self.stop_reason = self.stop_reason or "lease_expired_offline"
+                self.stop_training.set()
             if self.stop_training.is_set() or self.shutdown.is_set():
                 self.terminate_process(
                     handle,
                     "shutdown" if self.shutdown.is_set() else "cancel",
                 )
                 break
+            now_mono = time.monotonic()
+            if now_mono - last_cp_poll >= 0.25:
+                last_cp_poll = now_mono
+                staged_cp = self._stage_committed_checkpoint(
+                    output_dir, directory, journal=journal
+                )
+                if staged_cp is not None and not self.stop_training.is_set():
+                    self.save(journal)
+                    self._upload_confirmed_checkpoint(journal, directory, staged_cp)
             time.sleep(0.05)
         if handle.is_alive():
             self.terminate_process(handle)
@@ -1344,7 +1744,10 @@ class Supervisor:
         interrupted = self.stop_reason in {
             "heartbeat_expired",
             "heartbeat_unavailable",
+            "lease_expired_offline",
             "executor_authority_lost",
+            "stale_attempt",
+            "reconnect_identity_mismatch",
         }
         journal["outcome"] = (
             "failed"
@@ -1381,11 +1784,861 @@ class Supervisor:
                 code, "execution", config_digest, journal["error"], secrets=secrets
             )
 
+    def _trial_heartbeat_loop(self, journal, state_box: dict[str, Any]):
+        sent_logs = int(state_box.get("acked_log_seq", 0))
+        last_success = time.monotonic()
+        with httpx.Client(
+            base_url=self.client.base_url,
+            headers=self.client.headers,
+            timeout=10,
+            trust_env=False,
+        ) as transport:
+            while not self.heartbeat_done.is_set():
+                try:
+                    all_logs = list(state_box.get("logs", ()))
+                    batch = all_logs[sent_logs : sent_logs + 100]
+                    response = transport.post(
+                        self.trial_endpoint(journal, "heartbeat"),
+                        json={
+                            **self.trial_fence(journal),
+                            "phase": state_box.get("phase", "preparing"),
+                            "log_start_seq": sent_logs,
+                            "logs": batch,
+                        },
+                    )
+                    if response.status_code in {403, 404}:
+                        self.stop_reason = "executor_authority_lost"
+                        self.stop_training.set()
+                        return
+                    response.raise_for_status()
+                    payload = response.json()
+                    if payload.get("stop"):
+                        self.stop_reason = payload.get("reason") or "cancel_requested"
+                        self.stop_training.set()
+                    raw_acked = payload.get("acked_log_seq")
+                    if isinstance(raw_acked, int) and raw_acked >= sent_logs:
+                        sent_logs = raw_acked
+                    else:
+                        sent_logs += len(batch)
+                    state_box["acked_log_seq"] = sent_logs
+                    last_success = time.monotonic()
+                except Exception:
+                    if time.monotonic() - last_success > 30:
+                        self.stop_reason = "heartbeat_unavailable"
+                        self.stop_training.set()
+                self.heartbeat_done.wait(2.0)
+
+    def _flush_trial_logs_chunked(
+        self,
+        journal: dict[str, Any],
+        state_box: dict[str, Any],
+        *,
+        max_batch: int = 500,
+    ) -> tuple[int, list[str]]:
+        """Flush all unacked trial logs in <=max_batch chunks via heartbeat so finish never exceeds 500 lines or duplicates acked logs."""
+        all_logs = list(state_box.get("logs", ()))
+        acked = max(
+            int(state_box.get("acked_log_seq", 0)),
+            int(journal.get("trial_acked_log_seq", 0)),
+        )
+        while len(all_logs) - acked > max_batch and not self.shutdown.is_set():
+            chunk = all_logs[acked : acked + max_batch]
+            try:
+                resp = self.api(
+                    self.trial_endpoint(journal, "heartbeat"),
+                    {
+                        **self.trial_fence(journal),
+                        "phase": state_box.get("phase", "finishing"),
+                        "log_start_seq": acked,
+                        "logs": chunk,
+                    },
+                )
+            except RetiredAttempt:
+                break
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if 400 <= status < 500 and status not in {408, 425, 429}:
+                    raise
+                self.shutdown.wait(2)
+                continue
+            except Exception:
+                self.shutdown.wait(2)
+                continue
+            raw_acked = resp.get("acked_log_seq") if isinstance(resp, dict) else None
+            if isinstance(raw_acked, int) and raw_acked > acked:
+                acked = raw_acked
+            else:
+                acked += len(chunk)
+            state_box["acked_log_seq"] = acked
+            journal["trial_acked_log_seq"] = acked
+            self.save(journal)
+        tail = all_logs[acked : acked + max_batch]
+        return acked, tail
+
+    def _run_local_oneshot_checked(
+        self,
+        *,
+        plugin_id: str,
+        allowlist: Mapping[str, Mapping[str, Any]],
+        entrypoint: list[str] | tuple[str, ...],
+        args: list[str],
+        cwd: Path | None,
+        memory_mb: int | None,
+        timeout_seconds: float,
+    ) -> str:
+        handle = launch_local_process(
+            plugin_id=plugin_id,
+            allowlist=allowlist,
+            requested_entrypoint=entrypoint,
+            args=args,
+            cwd=cwd,
+            memory_mb=memory_mb,
+            grace_seconds=(1.0, 2.0, 2.0),
+        )
+        chunks: list[str] = []
+
+        def _drain() -> None:
+            if handle.stdout is None:
+                return
+            while True:
+                raw = handle.stdout.read(65536)
+                if not raw:
+                    break
+                text_chunk = (
+                    raw.decode("utf-8", errors="replace")
+                    if isinstance(raw, (bytes, bytearray))
+                    else str(raw)
+                )
+                chunks.append(text_chunk)
+
+        reader = threading.Thread(target=_drain, daemon=True)
+        reader.start()
+        deadline = time.monotonic() + timeout_seconds
+        try:
+            while handle.poll() is None:
+                if self.stop_training.is_set() or self.shutdown.is_set():
+                    handle.stop()
+                    raise StopTraining()
+                if time.monotonic() > deadline:
+                    handle.stop()
+                    raise TrainerTrialError(
+                        f"本地训练器命令 {' '.join(args[:2])} 超时，进程树已终止"
+                    )
+                time.sleep(0.03)
+            if handle.is_alive():
+                handle.stop()
+            rc = handle.wait(timeout=5.0)
+            reader.join(timeout=2.0)
+        finally:
+            if handle.is_alive():
+                handle.stop()
+        out_text = "".join(chunks)
+        if rc in (137, -9):
+            raise RuntimeError("trial_oom:137")
+        if rc != 0:
+            raise TrainerTrialError(
+                f"命令 {args[0]} 执行失败（退出码 {rc}）：{out_text.strip()[:500]}"
+            )
+        return out_text
+
+    def execute_trial(self, journal, *, recovery=False):
+        import shutil
+
+        trial = journal["trial_assignment"]
+        trial_id = str(trial["trial_id"])
+        directory = self.state / "trials" / trial_id
+        directory.mkdir(parents=True, exist_ok=True)
+        raw_secrets = list(getattr(self, "redaction_secrets", ()))
+        if trial.get("lease_token"):
+            raw_secrets.append(str(trial["lease_token"]))
+        secrets = tuple(raw_secrets)
+
+        self.stop_training.clear()
+        self.stop_reason = None
+        self.heartbeat_done.clear()
+        state_box: dict[str, Any] = {
+            "phase": "preparing",
+            "logs": [],
+            "acked_log_seq": int(journal.get("trial_acked_log_seq", 0)),
+        }
+
+        def _append_log(msg: str) -> None:
+            cleaned = redact_text(msg, secrets)[:1000]
+            state_box["logs"].append(cleaned)
+
+        if recovery:
+            container_id = journal.get("container_id")
+            container_name = journal.get("container_name")
+            if container_id or container_name:
+                container_runtime = getattr(self, "container_runtime", None)
+                if container_runtime is None:
+                    raise LeaseRetainedError(
+                        "Container runtime unavailable during trial recovery; retaining lease"
+                    )
+                reconcile_container_by_id_or_name(
+                    container_runtime,
+                    container_id=container_id,
+                    name=container_name,
+                )
+            else:
+                previous = journal.get("process")
+                if (
+                    previous
+                    and "pid" in previous
+                    and journal["claim"]["boot_id"] == self.boot
+                    and live_group(previous["pid"])
+                ):
+                    raise LeaseRetainedError(
+                        "Previous trial process group is still alive; retaining lease"
+                    )
+            if "trial_finish_body" not in journal:
+                while not self.shutdown.is_set():
+                    try:
+                        self.api(
+                            self.trial_endpoint(journal, "recover"),
+                            {
+                                **self.trial_fence(journal),
+                                "new_boot_id": self.boot,
+                                "exclusive_resource_lock": True,
+                                "process_exited": True,
+                            },
+                        )
+                        shutil.rmtree(directory, ignore_errors=True)
+                        self.journal_path.unlink(missing_ok=True)
+                        return
+                    except RetiredAttempt:
+                        shutil.rmtree(directory, ignore_errors=True)
+                        self.journal_path.unlink(missing_ok=True)
+                        return
+                    except Exception:
+                        self.shutdown.wait(5)
+                return
+
+        if "trial_finish_body" not in journal:
+            self.heartbeat_thread = threading.Thread(
+                target=self._trial_heartbeat_loop,
+                args=(journal, state_box),
+                daemon=True,
+            )
+            self.heartbeat_thread.start()
+        else:
+            self.heartbeat_thread = None
+
+        input_dir = directory / "input"
+        output_dir = directory / "output"
+        input_dir.mkdir(parents=True, exist_ok=True)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        finish_payload: dict[str, Any]
+        try:
+            if "trial_finish_body" not in journal:
+                execution_mode = str(trial.get("execution_mode") or "container")
+                timeout_seconds = float(trial.get("timeout_seconds") or 180.0)
+                container_runtime = getattr(self, "container_runtime", None)
+                local_allowlist = getattr(self, "local_plugins", None)
+                if local_allowlist is None:
+                    local_allowlist = load_local_plugins_allowlist()
+
+                manifest: dict[str, Any] | None = (
+                    dict(trial["manifest"])
+                    if isinstance(trial.get("manifest"), Mapping)
+                    else None
+                )
+                image = (
+                    str(trial["image"]).strip()
+                    if isinstance(trial.get("image"), str) and trial["image"].strip()
+                    else None
+                )
+                image_id: str | None = None
+                package_dir: Path | None = None
+                plugin_id = (
+                    str(trial["plugin_id"]).strip()
+                    if isinstance(trial.get("plugin_id"), str)
+                    and trial["plugin_id"].strip()
+                    else None
+                )
+
+                state_box["phase"] = "describing"
+                try:
+                    if execution_mode == "container":
+                        if container_runtime is None:
+                            raise InputMismatchError(
+                                "当前训练节点未启用容器运行时，无法执行容器试训"
+                            )
+                        if not image:
+                            raise InputMismatchError("容器试训缺少摘要锁定镜像地址")
+                        _append_log(f"正在核验训练器镜像摘要：{image}")
+                        try:
+                            image_info = container_runtime.inspect_image(image)
+                        except Exception:
+                            pull_fn = getattr(container_runtime, "pull_image", None)
+                            if callable(pull_fn):
+                                pull_fn(image)
+                            elif hasattr(container_runtime, "executable"):
+                                subprocess.run(
+                                    [container_runtime.executable, "pull", image],
+                                    check=True,
+                                    capture_output=True,
+                                    text=True,
+                                    timeout=300,
+                                )
+                            image_info = container_runtime.inspect_image(image)
+                        image_id = image_info.image_id
+                        if manifest is None:
+                            raw_label = image_info.labels.get(
+                                "io.yoao.plugin.manifest"
+                            ) or image_info.labels.get("org.yoao.plugin.manifest")
+                            if not raw_label:
+                                raise InputMismatchError(
+                                    "训练器镜像缺少 OCI 标签 io.yoao.plugin.manifest"
+                                )
+                            manifest = json.loads(raw_label)
+                        if not isinstance(manifest, dict):
+                            raise InputMismatchError("训练器清单必须为 JSON 对象")
+                        manifest = dict(manifest)
+                        manifest.pop("artifact", None)
+                        entrypoint = list(
+                            validate_plugin_entrypoint(manifest.get("entrypoint") or ())
+                        )
+                        plugin_id = str(manifest.get("plugin_id") or plugin_id or "")
+                        resource_cfg = (
+                            dict(manifest["resource"])
+                            if isinstance(manifest.get("resource"), Mapping)
+                            else {"memory_mb": 1024, "cpus": 1.0, "pids_limit": 128}
+                        )
+                        if isinstance(trial.get("capabilities_snapshot"), Mapping):
+                            capabilities = TrainerCapabilitiesV1.model_validate(
+                                trial["capabilities_snapshot"]
+                            )
+                        else:
+                            describe_spec = build_oneshot_trainer_container_spec(
+                                image=image,
+                                entrypoint=entrypoint,
+                                args=("describe",),
+                                resource=resource_cfg,
+                                requires_gpu=False,
+                            )
+                            describe_out = container_runtime.run_oneshot(describe_spec)
+                            capabilities = TrainerCapabilitiesV1.model_validate(
+                                json.loads(describe_out)
+                            )
+                    elif execution_mode == "local_process":
+                        req_pkg = trial.get("package_path")
+                        if not plugin_id and req_pkg:
+                            target_resolved = Path(str(req_pkg).strip()).resolve()
+                            for cand_id in local_allowlist:
+                                cand_dir = resolve_local_plugin_package_dir(
+                                    cand_id, local_allowlist
+                                )
+                                if cand_dir == target_resolved:
+                                    plugin_id = cand_id
+                                    break
+                        if not plugin_id:
+                            raise InputMismatchError(
+                                "本地训练器包不在训练节点 TRAINING_LOCAL_PLUGINS 白名单内"
+                            )
+                        package_dir = resolve_local_plugin_package_dir(
+                            plugin_id,
+                            local_allowlist,
+                            requested_package_dir=req_pkg,
+                        )
+                        if manifest is None:
+                            if package_dir is None:
+                                raise InputMismatchError(
+                                    f"本地训练器 {plugin_id!r} 未配置可信包目录"
+                                )
+                            manifest_file = package_dir / "yoao-plugin.json"
+                            if (
+                                not manifest_file.is_file()
+                                or manifest_file.is_symlink()
+                            ):
+                                raise InputMismatchError(
+                                    f"本地训练器包缺少合法的 yoao-plugin.json：{manifest_file}"
+                                )
+                            manifest = json.loads(
+                                manifest_file.read_text(encoding="utf-8")
+                            )
+                        if not isinstance(manifest, dict):
+                            raise InputMismatchError("训练器清单必须为 JSON 对象")
+                        manifest = dict(manifest)
+                        manifest.pop("artifact", None)
+                        if (
+                            manifest.get("plugin_id")
+                            and manifest["plugin_id"] != plugin_id
+                        ):
+                            raise InputMismatchError(
+                                "yoao-plugin.json 的 plugin_id 与节点白名单标识不匹配"
+                            )
+                        entrypoint = list(
+                            resolve_local_plugin_entrypoint(
+                                plugin_id,
+                                local_allowlist,
+                                requested_entrypoint=manifest.get("entrypoint"),
+                            )
+                        )
+                        manifest["entrypoint"] = entrypoint
+                        resource_cfg = (
+                            dict(manifest["resource"])
+                            if isinstance(manifest.get("resource"), Mapping)
+                            else {}
+                        )
+                        mem_mb = (
+                            int(resource_cfg["memory_mb"])
+                            if isinstance(resource_cfg.get("memory_mb"), int)
+                            else 1024
+                        )
+                        if isinstance(trial.get("capabilities_snapshot"), Mapping):
+                            capabilities = TrainerCapabilitiesV1.model_validate(
+                                trial["capabilities_snapshot"]
+                            )
+                        else:
+                            describe_out = self._run_local_oneshot_checked(
+                                plugin_id=plugin_id,
+                                allowlist=local_allowlist,
+                                entrypoint=entrypoint,
+                                args=["describe"],
+                                cwd=package_dir,
+                                memory_mb=mem_mb,
+                                timeout_seconds=30.0,
+                            )
+                            capabilities = TrainerCapabilitiesV1.model_validate(
+                                json.loads(describe_out)
+                            )
+                    else:
+                        raise InputMismatchError(
+                            f"不支持的训练器运行方式：{execution_mode}"
+                        )
+
+                    first_arch = capabilities.architectures[0]
+                    trial_arch = first_arch.id
+                    trial_task = first_arch.tasks[0]
+                    trial_contract = capabilities.supported_dataset_contracts[0]
+                    trial_attempt_id = str(uuid.uuid4())
+                    fixture = write_fixed_trial_fixture(
+                        input_dir,
+                        framework_id=capabilities.framework_id,
+                        architecture=trial_arch,
+                        task=trial_task,
+                        dataset_contract=trial_contract,
+                        run_id=trial_id,
+                        attempt_id=trial_attempt_id,
+                    )
+
+                    state_box["phase"] = "validating_config"
+                    _append_log(
+                        f"正在执行 yoao-trainer/v1 validate-config（arch={trial_arch}, task={trial_task}）"
+                    )
+                    if execution_mode == "container":
+                        assert container_runtime is not None and image is not None
+                        val_spec = build_oneshot_trainer_container_spec(
+                            image=image,
+                            entrypoint=entrypoint,
+                            args=(
+                                "validate-config",
+                                "--config",
+                                "/work/input/validate-config.json",
+                            ),
+                            input_dir=input_dir,
+                            resource=resource_cfg,
+                            requires_gpu=False,
+                        )
+                        val_out = container_runtime.run_oneshot(val_spec)
+                    else:
+                        assert plugin_id is not None
+                        mem_mb = (
+                            int(resource_cfg["memory_mb"])
+                            if isinstance(resource_cfg.get("memory_mb"), int)
+                            else 1024
+                        )
+                        val_out = self._run_local_oneshot_checked(
+                            plugin_id=plugin_id,
+                            allowlist=local_allowlist,
+                            entrypoint=entrypoint,
+                            args=[
+                                "validate-config",
+                                "--config",
+                                str(fixture.validate_config_path),
+                            ],
+                            cwd=package_dir,
+                            memory_mb=mem_mb,
+                            timeout_seconds=min(timeout_seconds, 30.0),
+                        )
+                    validated_cfg = parse_validate_config_stdout(val_out)
+
+                    state_box["phase"] = "training"
+                    train_spec = build_trial_train_spec(
+                        fixture,
+                        execution_mode=(
+                            "container"
+                            if execution_mode == "container"
+                            else "local_process"
+                        ),
+                        validated_config=validated_cfg,
+                    )
+                    if execution_mode == "local_process":
+                        set_tree_readonly(input_dir, readonly=True)
+
+                    slot_gpu_uuid = getattr(self, "runtime", {}).get("gpu_uuid")
+                    ext_cfg = (
+                        manifest.get("extension")
+                        if isinstance(manifest.get("extension"), Mapping)
+                        else {}
+                    )
+                    requires_gpu = bool(
+                        ext_cfg.get("requires_gpu", False) and slot_gpu_uuid
+                    )
+
+                    journal["phase"] = "training"
+                    journal["stage"] = "Spawning"
+                    journal["execution_mode"] = execution_mode
+                    journal["spawn_intent"] = True
+                    container_spec = None
+                    if execution_mode == "container":
+                        assert container_runtime is not None and image is not None
+                        container_spec = build_train_container_spec(
+                            resource_id=self.resource,
+                            attempt_id=trial_attempt_id,
+                            run_id=trial_id,
+                            plugin_id=plugin_id or "trial",
+                            image=image,
+                            entrypoint=entrypoint,
+                            input_dir=input_dir,
+                            output_dir=output_dir,
+                            models_dir=self.models,
+                            resource=resource_cfg,
+                            requires_gpu=requires_gpu,
+                            slot_gpu_uuid=slot_gpu_uuid,
+                        )
+                        journal["container_name"] = container_spec.name
+                        journal["container_labels"] = dict(container_spec.labels)
+                    self.save(journal)
+                    if self.stop_training.is_set() or self.shutdown.is_set():
+                        raise StopTraining()
+
+                    _append_log(
+                        "正在启动 yoao-trainer/v1 小型固定样本试训（train --spec ... --output ...，禁止发布）"
+                    )
+                    if execution_mode == "container":
+                        assert (
+                            container_runtime is not None and container_spec is not None
+                        )
+                        handle: JobHandle = launch_container_job(
+                            container_runtime, container_spec
+                        )
+                    else:
+                        assert plugin_id is not None
+                        lock_fd = self.lock.fileno() if self.lock is not None else None
+                        mem_mb = (
+                            int(resource_cfg["memory_mb"])
+                            if isinstance(resource_cfg.get("memory_mb"), int)
+                            else 1024
+                        )
+                        handle = launch_local_process(
+                            plugin_id=plugin_id,
+                            allowlist=local_allowlist,
+                            requested_entrypoint=entrypoint,
+                            args=[
+                                "train",
+                                "--spec",
+                                str((input_dir / "spec.json").resolve()),
+                                "--output",
+                                str(output_dir.resolve()),
+                            ],
+                            requires_gpu=requires_gpu,
+                            gpu_uuid=slot_gpu_uuid,
+                            lock_fd=lock_fd,
+                            cwd=package_dir,
+                            memory_mb=mem_mb,
+                        )
+                    self.active_process = handle
+                    log_reader: threading.Thread | None = None
+                    if handle.stdout is not None:
+
+                        def _capture_trial_stdout(stream: Any) -> None:
+                            for raw_line in iter(stream.readline, b""):
+                                if not raw_line:
+                                    break
+                                line_str = (
+                                    raw_line.decode("utf-8", errors="replace")
+                                    if isinstance(raw_line, (bytes, bytearray))
+                                    else str(raw_line)
+                                ).rstrip("\r\n")
+                                if line_str:
+                                    _append_log(line_str)
+
+                        log_reader = threading.Thread(
+                            target=_capture_trial_stdout,
+                            args=(handle.stdout,),
+                            daemon=True,
+                        )
+                        log_reader.start()
+
+                    if execution_mode == "container":
+                        cid = getattr(handle, "container_id", "")
+                        journal["container_id"] = cid
+                        journal["process"] = {
+                            "container_id": cid,
+                            "container_name": getattr(handle, "name", ""),
+                        }
+                    else:
+                        try:
+                            started_at = psutil.Process(int(handle.pid)).create_time()
+                        except Exception:
+                            started_at = time.time()
+                        journal["process"] = {
+                            "pid": handle.pid,
+                            "started_at": started_at,
+                        }
+                    journal["stage"] = "Running"
+                    self.save(journal)
+
+                    timed_out = False
+                    deadline = time.monotonic() + timeout_seconds
+                    while handle.poll() is None:
+                        if self.stop_training.is_set() or self.shutdown.is_set():
+                            self.terminate_process(
+                                handle,
+                                "shutdown" if self.shutdown.is_set() else "cancel",
+                            )
+                            break
+                        if time.monotonic() > deadline:
+                            timed_out = True
+                            self.terminate_process(handle, "timeout")
+                            break
+                        time.sleep(0.05)
+                    if handle.is_alive():
+                        self.terminate_process(handle)
+                    exit_code = handle.wait()
+                    self.active_process = None
+                    if log_reader is not None:
+                        log_reader.join(timeout=2.0)
+
+                    if self.stop_training.is_set():
+                        raise StopTraining()
+                    if timed_out:
+                        raise TrainerTrialError(
+                            "试训执行超时，训练进程已强制终止并回收"
+                        )
+                    if exit_code in (137, -9):
+                        raise RuntimeError("trial_oom:137")
+                    if exit_code != 0:
+                        receipt_path = output_dir / "result.json"
+                        detail_msg = f"试训进程退出码 {exit_code}"
+                        if receipt_path.is_file() and not receipt_path.is_symlink():
+                            try:
+                                r_doc = TrainReceiptV1.model_validate(
+                                    json.loads(receipt_path.read_text(encoding="utf-8"))
+                                )
+                                if r_doc.failure_message or r_doc.failure_code:
+                                    detail_msg = (
+                                        f"{detail_msg}：{r_doc.failure_code or ''} "
+                                        f"{r_doc.failure_message or ''}"
+                                    ).strip()
+                            except Exception:
+                                pass
+                        raise TrainerTrialError(detail_msg)
+
+                    state_box["phase"] = "verifying"
+                    evidence = verify_trial_output_directory(
+                        output_dir,
+                        trial_config=fixture.trial_config,
+                        run_id=fixture.run_id,
+                        attempt_id=fixture.attempt_id,
+                    )
+                    evidence["schema_id"] = train_spec.schema_id
+                    evidence["schema_digest"] = train_spec.schema_digest
+                    evidence["network_mode"] = (
+                        "none"
+                        if execution_mode == "container"
+                        else "local_isolated_process"
+                    )
+                    evidence["input_readonly"] = True
+                    evidence["entrypoint_digest"] = trainer_entrypoint_digest(
+                        entrypoint
+                    )
+                    _append_log(
+                        f"试训产物核验通过：events={evidence['events_count']}, "
+                        f"weights={len(evidence['weights'])}, trial_published=False"
+                    )
+                    finish_payload = {
+                        **self.trial_fence(journal),
+                        "status": "succeeded",
+                        "exit_code": 0,
+                        "process_exited": True,
+                        "manifest": manifest,
+                        "capabilities_snapshot": capabilities.model_dump(mode="json"),
+                        "image_id": image_id,
+                        "trial_evidence": evidence,
+                        "logs": list(state_box["logs"]),
+                    }
+                except StopTraining:
+                    finish_payload = {
+                        **self.trial_fence(journal),
+                        "status": "cancelled",
+                        "exit_code": 130,
+                        "process_exited": True,
+                        "error_code": "trial_cancelled",
+                        "error_message": "试训任务已取消，执行环境已清理",
+                        "logs": list(state_box["logs"]),
+                    }
+                except LeaseRetainedError:
+                    raise
+                except RuntimeError as exc:
+                    if str(exc).startswith("trial_oom:"):
+                        finish_payload = {
+                            **self.trial_fence(journal),
+                            "status": "failed",
+                            "exit_code": 137,
+                            "process_exited": True,
+                            "error_code": "trial_oom",
+                            "error_message": "试训进程因内存不足（OOM / 退出码 137）终止",
+                            "logs": list(state_box["logs"]),
+                        }
+                    else:
+                        finish_payload = {
+                            **self.trial_fence(journal),
+                            "status": "failed",
+                            "exit_code": 1,
+                            "process_exited": True,
+                            "error_code": "trial_execution_failed",
+                            "error_message": redact_text(str(exc), secrets)[:1000],
+                            "logs": list(state_box["logs"]),
+                        }
+                except Exception as exc:
+                    if getattr(self, "active_process", None) is not None:
+                        self.terminate_process(self.active_process)
+                        self.active_process = None
+                    elif journal.get("execution_mode") == "container" and (
+                        journal.get("spawn_intent")
+                        or journal.get("container_id")
+                        or journal.get("container_name")
+                    ):
+                        if container_runtime is None:
+                            raise LeaseRetainedError(
+                                "Container runtime unavailable after trial spawn intent; retaining lease"
+                            ) from exc
+                        reconcile_container_by_id_or_name(
+                            container_runtime,
+                            container_id=journal.get("container_id"),
+                            name=journal.get("container_name"),
+                        )
+                    err_code = (
+                        "trial_input_mismatch"
+                        if isinstance(exc, InputMismatchError)
+                        else "trial_verification_failed"
+                        if isinstance(exc, TrainerTrialError)
+                        else "trial_execution_failed"
+                    )
+                    finish_payload = {
+                        **self.trial_fence(journal),
+                        "status": "failed",
+                        "exit_code": 1,
+                        "process_exited": True,
+                        "error_code": err_code,
+                        "error_message": redact_text(str(exc), secrets)[:1000],
+                        "logs": list(state_box["logs"]),
+                    }
+                finally:
+                    set_tree_readonly(input_dir, readonly=False)
+
+                self.heartbeat_done.set()
+                if self.heartbeat_thread is not None:
+                    self.heartbeat_thread.join(timeout=10)
+                    self.heartbeat_thread = None
+
+                tail_start_seq, tail_logs = self._flush_trial_logs_chunked(
+                    journal, state_box, max_batch=500
+                )
+                finish_payload["log_start_seq"] = tail_start_seq
+                finish_payload["logs"] = tail_logs
+                journal["trial_acked_log_seq"] = tail_start_seq
+                journal["trial_finish_body"] = finish_payload
+                journal["stage"] = "Finishing"
+                self.save(journal)
+            else:
+                finish_payload = journal["trial_finish_body"]
+
+            finished = False
+            while not self.shutdown.is_set():
+                try:
+                    self.api(
+                        self.trial_endpoint(journal, "finish"),
+                        finish_payload,
+                    )
+                    finished = True
+                    break
+                except RetiredAttempt:
+                    finished = True
+                    break
+                except httpx.HTTPStatusError as exc:
+                    status = exc.response.status_code
+                    if 400 <= status < 500 and status not in {408, 425, 429}:
+                        journal["stage"] = "PublicationBlocked"
+                        journal["publication_blocked"] = True
+                        journal["trial_finish_blocked"] = True
+                        journal["blocked_status_code"] = status
+                        self.save(journal)
+                        print(
+                            f"Trial finish rejected (HTTP {status}); retaining journal and slot for operator inspection.",
+                            flush=True,
+                        )
+                        self.shutdown.set()
+                        finished = False
+                        break
+                    self.shutdown.wait(3)
+                except Exception:
+                    self.shutdown.wait(3)
+        finally:
+            self.heartbeat_done.set()
+            if self.heartbeat_thread is not None:
+                self.heartbeat_thread.join(timeout=10)
+            set_tree_readonly(input_dir, readonly=False)
+
+        if finished:
+            shutil.rmtree(directory, ignore_errors=True)
+            self.journal_path.unlink(missing_ok=True)
+
+    def _reconcile_process_on_reconnect(self, journal: Mapping[str, Any]) -> None:
+        proc_state = self._verify_reconnect_identity(journal)
+        container_id = journal.get("container_id")
+        container_name = journal.get("container_name")
+        if container_id or container_name:
+            container_runtime = getattr(self, "container_runtime", None)
+            if container_runtime is None:
+                raise LeaseRetainedError(
+                    "Container runtime unavailable during recovery; retaining lease"
+                )
+            reconcile_container_by_id_or_name(
+                container_runtime,
+                container_id=container_id,
+                name=container_name,
+            )
+            return
+        previous = journal.get("process")
+        if isinstance(previous, Mapping) and "pid" in previous:
+            if proc_state == "alive_same_process":
+                exited = terminate_verified_process(
+                    previous,
+                    expected_attempt_id=str(journal["assignment"]["attempt_id"]),
+                )
+                if not exited:
+                    raise LeaseRetainedError(
+                        "Previous training process (pid, start_ticks) is still alive; retaining its lease"
+                    )
+
     def execute(self, journal, *, recovery=False):
         from .log_capture import LogCapture
         from .observability import ObservationSession
 
         assignment = journal["assignment"]
+        effective_recovery = bool(
+            recovery
+            or journal.get("attempt_executed_once")
+            or journal.get("spawn_intent")
+            or "outcome" in journal
+            or "artifacts" in journal
+            or "finish_body" in journal
+        )
         directory = self.state / "attempts" / assignment["attempt_id"]
         directory.mkdir(parents=True, exist_ok=True)
         config_digest = assignment.get("config_digest", "")
@@ -1407,6 +2660,9 @@ class Supervisor:
             self.active_process = None
         self.stop_training.clear()
         self.stop_reason = None
+        self._renew_lease_deadline(
+            self._bounded_lease_ttl(assignment.get("lease_ttl_seconds"), default=30.0)
+        )
         self.heartbeat_done.clear()
         self.heartbeat_thread = threading.Thread(
             target=self.heartbeat, args=(journal, directory), daemon=True
@@ -1422,31 +2678,11 @@ class Supervisor:
                     if observation:
                         self.retire_observation(observation)
                     observation = None
-                if recovery:
-                    container_id = journal.get("container_id")
-                    container_name = journal.get("container_name")
-                    if container_id or container_name:
-                        container_runtime = getattr(self, "container_runtime", None)
-                        if container_runtime is None:
-                            raise LeaseRetainedError(
-                                "Container runtime unavailable during recovery; retaining lease"
-                            )
-                        reconcile_container_by_id_or_name(
-                            container_runtime,
-                            container_id=container_id,
-                            name=container_name,
-                        )
-                    else:
-                        previous = journal.get("process")
-                        if (
-                            previous
-                            and "pid" in previous
-                            and journal["claim"]["boot_id"] == self.boot
-                            and live_group(previous["pid"])
-                        ):
-                            raise LeaseRetainedError(
-                                "Previous training group is still alive; retaining its lease"
-                            )
+                if effective_recovery:
+                    self._reconcile_process_on_reconnect(journal)
+                    self._stage_committed_checkpoint(
+                        directory / "output", directory, journal=journal
+                    )
                     if "outcome" not in journal:
                         journal["outcome"] = "failed"
                         journal["error"] = (
@@ -1495,7 +2731,34 @@ class Supervisor:
                 ):
                     journal["outcome"] = "failed"
             except StopTraining:
-                journal["outcome"] = "cancelled"
+                self._stage_committed_checkpoint(
+                    directory / "output", directory, journal=journal
+                )
+                if self.stop_reason in {
+                    "heartbeat_expired",
+                    "heartbeat_unavailable",
+                    "lease_expired_offline",
+                    "executor_authority_lost",
+                    "stale_attempt",
+                }:
+                    journal["outcome"] = "failed"
+                    journal["error"] = (
+                        "执行器控制失联或租约已到期，已按围栏规则停止执行并保留检查点"
+                    )
+                    code = (
+                        "authority_lost"
+                        if self.stop_reason == "executor_authority_lost"
+                        else "execution_lost"
+                    )
+                    journal["failure"] = failure_receipt(
+                        code,
+                        "execution",
+                        config_digest,
+                        journal["error"],
+                        secrets=secrets,
+                    )
+                else:
+                    journal["outcome"] = "cancelled"
             except LeaseRetainedError:
                 raise
             except Exception as exc:
@@ -1522,14 +2785,20 @@ class Supervisor:
                         name=journal.get("container_name"),
                     )
                 if (
-                    recovery
-                    and journal.get("process")
+                    effective_recovery
+                    and isinstance(journal.get("process"), Mapping)
                     and "pid" in journal["process"]
-                    and journal["claim"]["boot_id"] == self.boot
-                    and live_group(journal["process"]["pid"])
+                    and verify_physical_process(
+                        journal["process"],
+                        expected_attempt_id=str(assignment["attempt_id"]),
+                    )
+                    == "alive_same_process"
                 ):
                     raise
                 self.active_process = None
+                self._stage_committed_checkpoint(
+                    directory / "output", directory, journal=journal
+                )
                 journal["outcome"] = "failed"
                 journal["error"] = f"训练准备失败：{type(exc).__name__}"
                 journal["failure"] = failure_receipt(
@@ -1557,6 +2826,7 @@ class Supervisor:
             self.save(journal)
             published = self.upload_and_finish(journal, directory)
         finally:
+            self._clear_lease_deadline()
             self.heartbeat_done.set()
             self.heartbeat_thread.join(timeout=20)
             if observation:
@@ -1571,20 +2841,37 @@ class Supervisor:
     def run(self):
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda signum, frame: self.shutdown.set())
-        from .preview_worker import PreviewSupervisor
+        if self.role == "preview":
+            from .preview_worker import PreviewSupervisor
 
-        preview = PreviewSupervisor(self)
-        thread = threading.Thread(target=preview.run, name="native-preview-cpu")
-        thread.start()
+            preview = PreviewSupervisor(self)
+            try:
+                preview.run()
+            finally:
+                self.shutdown.set()
+                self.close()
+            return
+        embedded_preview = os.environ.get(
+            "TRAINING_ENABLE_EMBEDDED_PREVIEW", "1"
+        ).strip().lower() not in {"0", "false", "no", "off"}
+        thread: threading.Thread | None = None
+        if embedded_preview:
+            from .preview_worker import PreviewSupervisor
+
+            preview = PreviewSupervisor(self)
+            thread = threading.Thread(target=preview.run, name="native-preview-cpu")
+            thread.start()
         try:
             self.run_training()
         finally:
             self.shutdown.set()
-            thread.join(timeout=90)
-            if thread.is_alive():
-                raise RuntimeError(
-                    "CPU preview is still stopping; its lease remains held"
-                )
+            if thread is not None:
+                thread.join(timeout=90)
+                if thread.is_alive():
+                    raise RuntimeError(
+                        "CPU preview is still stopping; its lease remains held"
+                    )
+            self.close()
 
     def run_training(self):
         lock_path = self.state / (
@@ -1609,16 +2896,22 @@ class Supervisor:
 
                 journal = normalize_journal(json.loads(self.journal_path.read_text()))
                 try:
-                    if "assignment" not in journal:
+                    if (
+                        "assignment" not in journal
+                        and "trial_assignment" not in journal
+                    ):
                         journal["claim"]["recover_only"] = True
                         if not self.claim(journal):
                             self.journal_path.unlink()
                             continue
-                    self.execute(
-                        journal,
-                        recovery=journal["claim"]["boot_id"] != self.boot
-                        or journal["phase"] != "preparing",
+                    is_recovery = (
+                        journal["claim"]["boot_id"] != self.boot
+                        or journal["phase"] != "preparing"
                     )
+                    if "trial_assignment" in journal:
+                        self.execute_trial(journal, recovery=is_recovery)
+                    else:
+                        self.execute(journal, recovery=is_recovery)
                 except Exception:
                     self.shutdown.wait(5)
                 continue
@@ -1635,7 +2928,10 @@ class Supervisor:
             self.save(journal)
             try:
                 if self.claim(journal):
-                    self.execute(journal)
+                    if "trial_assignment" in journal:
+                        self.execute_trial(journal)
+                    else:
+                        self.execute(journal)
                 else:
                     self.journal_path.unlink(missing_ok=True)
                     self.shutdown.wait(5)
@@ -1643,8 +2939,20 @@ class Supervisor:
                 self.shutdown.wait(5)
 
 
-def main():
-    Supervisor().run()
+def main(argv: list[str] | None = None):
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="YOAO training/preview slot supervisor"
+    )
+    parser.add_argument(
+        "--role",
+        choices=("training", "preview"),
+        default=None,
+        help="Supervisor purpose; defaults to TRAINING_EXECUTOR_ROLE or training",
+    )
+    args = parser.parse_args(argv)
+    Supervisor(role=args.role).run()
 
 
 if __name__ == "__main__":

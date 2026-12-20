@@ -15,7 +15,6 @@ from typing import Any
 import uuid
 
 import httpx
-import psutil
 from training_contract.observability import redact_text
 from training_contract.preview import LIMITS
 from training_contract.trainer_plugin import (
@@ -26,7 +25,20 @@ from training_contract.trainer_plugin import (
     atomic_write_json,
 )
 
-from .files import atomic_json, digest_file, immutable_copy
+from .dataset_cache import sync_preview_sources
+from .files import (
+    atomic_json,
+    digest_file,
+    immutable_copy,
+    resumable_download,
+    resumable_upload,
+    should_trust_proxy_env,
+)
+from .process_identity import (
+    capture_process_identity,
+    terminate_verified_process,
+    verify_physical_process,
+)
 from .plugin_runner import (
     JobHandle,
     LeaseRetainedError,
@@ -141,19 +153,24 @@ class PreviewSupervisor:
         self.container_runtime = getattr(training, "container_runtime", None)
         self.local_plugins = getattr(training, "local_plugins", None)
         self.executor_id, self.boot = training.executor_id, training.boot
-        self.resource = (
-            os.environ.get("TRAINING_NODE_ID", "local") + "/augmentation-preview/cpu-0"
+        node_id = os.environ.get("TRAINING_NODE_ID", "local").strip() or "local"
+        self.resource = f"{node_id}/augmentation-preview/cpu-0"
+        self.redaction_secrets = getattr(training, "redaction_secrets", ())
+        self.executor_token = getattr(training, "executor_token", None)
+        self.dataset_cache_dir = getattr(
+            training, "dataset_cache_dir", self.state / "dataset_cache"
         )
         self.shutdown = training.shutdown
         self.stop_training = threading.Event()
         self.heartbeat_done = threading.Event()
         self.stop_reason = None
         self.journal_path = self.state / "preview-assignment.json"
+        base_url_str = str(training.client.base_url)
         self.client = httpx.Client(
             base_url=training.client.base_url,
             headers=training.client.headers,
             timeout=15,
-            trust_env=False,
+            trust_env=should_trust_proxy_env(base_url_str),
         )
         self.lock = None
         self.process = None
@@ -196,12 +213,17 @@ class PreviewSupervisor:
         return assignment
 
     def heartbeat(self, journal):
-        last_success = time.monotonic()
+        assignment = journal.get("assignment") or {}
+        lease_ttl = Supervisor._bounded_lease_ttl(
+            assignment.get("lease_ttl_seconds"), default=15.0
+        )
+        lease_deadline = time.monotonic() + lease_ttl
+        base_url_str = str(self.client.base_url)
         with httpx.Client(
             base_url=self.client.base_url,
             headers=self.client.headers,
-            timeout=10,
-            trust_env=False,
+            timeout=min(10.0, max(2.0, lease_ttl * 0.5)),
+            trust_env=should_trust_proxy_env(base_url_str),
         ) as client:
             while not self.heartbeat_done.is_set():
                 try:
@@ -213,18 +235,34 @@ class PreviewSupervisor:
                         self.stop_reason = "原生预览执行权限已失效"
                         self.stop_training.set()
                         return
+                    if response.status_code == 409:
+                        try:
+                            detail = response.json().get("detail")
+                        except ValueError:
+                            detail = None
+                        if (
+                            isinstance(detail, Mapping)
+                            and detail.get("code") == "stale_preview"
+                        ):
+                            self.stop_reason = "CPU 预览租约已变化，已停止执行"
+                            self.stop_training.set()
+                            return
                     response.raise_for_status()
-                    if response.json()["stop"]:
-                        self.stop_reason = (
-                            response.json().get("reason") or "已请求取消原生预览"
-                        )
+                    payload = response.json()
+                    if payload["stop"]:
+                        self.stop_reason = payload.get("reason") or "已请求取消原生预览"
                         self.stop_training.set()
-                    last_success = time.monotonic()
+                    else:
+                        lease_ttl = Supervisor._bounded_lease_ttl(
+                            payload.get("lease_ttl_seconds"), default=lease_ttl
+                        )
+                        lease_deadline = time.monotonic() + lease_ttl
                 except Exception:
-                    if time.monotonic() - last_success > 15:
+                    if time.monotonic() >= lease_deadline:
                         self.stop_reason = "CPU 预览心跳不可用，已停止执行"
                         self.stop_training.set()
-                self.heartbeat_done.wait(2)
+                        return
+                self.heartbeat_done.wait(min(2.0, max(0.25, lease_ttl * 0.25)))
 
     def inventory(self, journal, directory):
         names = [
@@ -292,27 +330,43 @@ class PreviewSupervisor:
                         self.endpoint(journal, "uploads"),
                         {**self.fence(journal), "artifacts": journal["artifacts"]},
                     )
+                    uploaded_map = journal.setdefault("uploaded_artifacts", {})
+                    token = getattr(self, "executor_token", None)
+                    if not token:
+                        secrets = getattr(self, "redaction_secrets", ())
+                        token = secrets[0] if secrets else None
                     for artifact in journal["artifacts"]:
                         if self.stop_training.is_set() or self.shutdown.is_set():
                             raise StopTraining()
                         stage = "artifact"
-                        path = directory / artifact["name"]
+                        name = artifact["name"]
+                        prev = uploaded_map.get(name)
+                        if (
+                            isinstance(prev, Mapping)
+                            and prev.get("confirmed") is True
+                            and prev.get("sha256") == artifact["sha256"]
+                            and prev.get("size_bytes") == artifact["size_bytes"]
+                        ):
+                            continue
+                        path = directory / name
                         if digest_file(path) != artifact["sha256"]:
                             raise ValueError("Local preview output changed")
-                        target = urls[artifact["name"]]
-                        with path.open("rb") as source:
-                            stage = "storage"
-                            response = httpx.put(
-                                target["url"],
-                                content=source,
-                                headers={
-                                    **target["headers"],
-                                    "Content-Length": str(artifact["size_bytes"]),
-                                },
-                                timeout=15,
-                                trust_env=False,
-                            )
+                        target = urls[name]
+                        stage = "storage"
+                        response, _ = resumable_upload(
+                            path,
+                            artifact,
+                            target,
+                            executor_token=token,
+                            timeout=15.0,
+                        )
                         require_upload_response(response, target)
+                        uploaded_map[name] = {
+                            "sha256": artifact["sha256"],
+                            "size_bytes": artifact["size_bytes"],
+                            "confirmed": True,
+                        }
+                        self.save(journal)
                 journal["finish_body"] = self.finish_body(journal)
                 self.save(journal)
                 stage = "finish"
@@ -401,7 +455,14 @@ class PreviewSupervisor:
 
     def execute(self, journal, *, recovery=False):
         self.confirm_exit()
-        if recovery:
+        effective_recovery = bool(
+            recovery
+            or journal.get("preview_executed_once")
+            or "outcome" in journal
+            or "artifacts" in journal
+            or "finish_body" in journal
+        )
+        if effective_recovery:
             container_id = journal.get("container_id")
             container_name = journal.get("container_name")
             if container_id or container_name:
@@ -416,14 +477,26 @@ class PreviewSupervisor:
                     name=container_name,
                 )
             elif (
-                journal["claim"]["boot_id"] == self.boot
-                and journal.get("process")
+                isinstance(journal.get("process"), Mapping)
                 and "pid" in journal["process"]
-                and live_group(journal["process"]["pid"])
             ):
-                raise LeaseRetainedError(
-                    "Previous CPU preview group is alive; retaining lease"
+                expected_preview = str(
+                    (journal.get("assignment") or {}).get("preview_id") or ""
                 )
+                if (
+                    verify_physical_process(
+                        journal["process"],
+                        expected_attempt_id=expected_preview or None,
+                    )
+                    == "alive_same_process"
+                ):
+                    if not terminate_verified_process(
+                        journal["process"],
+                        expected_attempt_id=expected_preview or None,
+                    ):
+                        raise LeaseRetainedError(
+                            "Previous CPU preview group is alive; retaining lease"
+                        )
         assignment = journal["assignment"]
         directory = self.state / "previews" / assignment["preview_id"]
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -435,7 +508,7 @@ class PreviewSupervisor:
         )
         heartbeat.start()
         try:
-            self.execute_owned(journal, directory, recovery=recovery)
+            self.execute_owned(journal, directory, recovery=effective_recovery)
         finally:
             self.heartbeat_done.set()
             heartbeat.join(timeout=15)
@@ -469,54 +542,37 @@ class PreviewSupervisor:
             )
         input_dir = directory / "input"
         output_dir = directory / "output"
-        input_dir.mkdir(parents=True, exist_ok=True)
         output_dir.mkdir(parents=True, exist_ok=True)
-        preview_sources: list[PreviewSourceV1] = []
-        for member in spec["sources"]:
-            image_rel = member.get("image_path") or member["filename"]
-            image_dst = input_dir / image_rel
-            if not image_dst.resolve().is_relative_to(input_dir.resolve()):
-                raise ValueError("Preview input path escapes its owner")
-            image_dst.parent.mkdir(parents=True, exist_ok=True)
-            Supervisor.download(
-                self,
-                assignment["source_urls"][member["task_id"]],
-                image_dst,
-                member["sha256"],
-                LIMITS["source_bytes"],
-                exact_size=member["size_bytes"],
-            )
-            label_path = member.get("label_path")
-            label_sha256 = member.get("label_sha256")
-            if label_path is not None:
-                label_dst = input_dir / label_path
-                if not label_dst.resolve().is_relative_to(input_dir.resolve()):
-                    raise ValueError("Preview label path escapes its owner")
-                label_dst.parent.mkdir(parents=True, exist_ok=True)
-                label_text = member.get("labels", "")
-                label_dst.write_text(label_text)
-                if label_sha256 is not None and digest_file(label_dst) != label_sha256:
-                    raise ValueError("Preview source label digest mismatch")
-                box_count = (
-                    member["box_count"]
-                    if "box_count" in member
-                    else len([line for line in label_text.splitlines() if line.strip()])
-                )
-            else:
-                box_count = member.get("box_count", 0)
-            preview_sources.append(
-                PreviewSourceV1(
-                    task_id=str(member["task_id"]),
-                    filename=image_rel,
-                    sha256=member["sha256"],
-                    width=member["width"],
-                    height=member["height"],
-                    size_bytes=member["size_bytes"],
-                    box_count=box_count,
-                    label_path=label_path,
-                    label_sha256=label_sha256,
-                )
-            )
+        token = getattr(self, "executor_token", None)
+        if not token:
+            secrets = getattr(self, "redaction_secrets", ())
+            token = secrets[0] if secrets else None
+        cache_dir = getattr(self, "dataset_cache_dir", self.state / "dataset_cache")
+
+        def _abort_check() -> None:
+            if self.shutdown.is_set() or self.stop_training.is_set():
+                raise StopTraining()
+
+        raw_sources, sync_stats = sync_preview_sources(
+            cache_root=Path(cache_dir),
+            assignment=assignment,
+            spec=spec,
+            input_dir=input_dir,
+            max_source_bytes=LIMITS["source_bytes"],
+            downloader=lambda url, dst, sha, limit, exact: resumable_download(
+                url,
+                dst,
+                sha,
+                limit,
+                exact_size=exact,
+                executor_token=token,
+                on_abort_check=_abort_check,
+            ),
+        )
+        journal["dataset_sync_stats"] = sync_stats.to_dict()
+        preview_sources: list[PreviewSourceV1] = [
+            PreviewSourceV1(**item) for item in raw_sources
+        ]
         config = spec.get("config") or {}
         base_model = config.get("base_model")
         architecture_id = (
@@ -569,6 +625,7 @@ class PreviewSupervisor:
             )
         journal["phase"] = "transforming"
         journal["execution_mode"] = execution_mode
+        journal["preview_executed_once"] = True
         if execution_mode == "container":
             journal["container_name"] = preview_container_name(
                 self.resource, str(assignment["preview_id"])
@@ -649,14 +706,9 @@ class PreviewSupervisor:
                 except Exception:
                     self.process_exited = True
                     raise
-                try:
-                    started_at = psutil.Process(handle.pid).create_time()
-                except psutil.NoSuchProcess:
-                    started_at = time.time()
-                journal["process"] = {
-                    "pid": handle.pid,
-                    "started_at": started_at,
-                }
+                journal["process"] = capture_process_identity(
+                    handle.pid, attempt_id=str(assignment["preview_id"])
+                )
                 self.save(journal)
                 while handle.poll() is None:
                     if (
@@ -697,7 +749,8 @@ class PreviewSupervisor:
         if report.status != "succeeded":
             journal["outcome"] = "failed"
             journal["error"] = redact_text(
-                report.failure_message or report.failure_code or "插件预览失败"
+                report.failure_message or report.failure_code or "插件预览失败",
+                getattr(self, "redaction_secrets", ()),
             )[:1000]
             return
         if report.cuda_initialized is not False:
@@ -863,3 +916,11 @@ class PreviewSupervisor:
                 except Exception:
                     self.shutdown.wait(2)
         self.client.close()
+
+
+def main() -> None:
+    Supervisor(role="preview").run()
+
+
+if __name__ == "__main__":
+    main()

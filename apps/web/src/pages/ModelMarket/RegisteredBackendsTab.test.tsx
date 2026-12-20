@@ -574,4 +574,25 @@ describe("RegisteredBackendsTab consolidated view", () => {
     expect(yoloRow).not.toBeNull();
     expect(await within(yoloRow!).findByText("2")).toBeVisible();
   });
+
+  it("does not expose raw instance creation in Model Market and points super_admin to Plugin Market", async () => {
+    seedAuthUser(createTestUser({ role: "super_admin" }));
+    registerRegistryHandlers({
+      topology: makeTopology({ pools: [] }),
+      backends: [],
+      overview: makeOverview({ projects: [], total_backends: 0, connected_backends: 0 }),
+    });
+
+    renderWithProviders(<RegisteredBackendsTab />, {
+      initialEntries: ["/model-market?tab=registry"],
+    });
+
+    const summary = await screen.findByTestId("registry-summary");
+    const pluginMarketLink = within(summary).getByRole("link", {
+      name: /前往插件市场管理推理实例与就绪检查/,
+    });
+    expect(pluginMarketLink).toHaveAttribute("href", "/plugins?tab=governance");
+    expect(screen.queryByRole("button", { name: /注册实例/ })).not.toBeInTheDocument();
+    expect(await screen.findByText(/请前往「插件市场」安装或连接推理服务/)).toBeVisible();
+  });
 });

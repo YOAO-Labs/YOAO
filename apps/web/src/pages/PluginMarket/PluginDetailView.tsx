@@ -37,6 +37,7 @@ import {
   extractNotificationConfigFieldsFromManifest,
 } from "./NotificationChannelDeployModal";
 import { PluginInferenceRuntimeSection } from "./PluginInferenceRuntimeSection";
+import { ManualAndOfflineInstallPanel } from "./ManualAndOfflineInstallPanel";
 import { NotificationChannelSubscriptionPanel } from "./NotificationChannelSubscriptionPanel";
 import {
   EXTENSION_POINT_LABELS,
@@ -1672,6 +1673,15 @@ export function PluginDetailView({
                         </>
                       )}
                     </div>
+                    {item.category === "inference" && (
+                      <ManualAndOfflineInstallPanel
+                        pluginId={item.catalogId}
+                        imageRef={item.defaultArtifact ?? null}
+                        onOpenConnectExisting={() =>
+                          onOpenRegister(buildRegisterPrefillFromCatalogItem(item))
+                        }
+                      />
+                    )}
                   </section>
                 )}
 

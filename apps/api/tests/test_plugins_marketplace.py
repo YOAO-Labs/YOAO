@@ -1119,7 +1119,13 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert yolo_item.license == "AGPL-3.0-only"
     assert yolo_item.publisher == "YOAO Official"
     assert yolo_item.raw_manifest_json is None
-    assert yolo_item.match_plugin_ids == ["yolo", "yoao.yolo"]
+    assert yolo_item.match_plugin_ids == [
+        "yolo",
+        "yoao.yolo",
+        "yolo-backend",
+        "ultralytics-inference",
+        "yoao-yolo-plugin",
+    ]
     assert any(
         f.path == "pyproject.toml"
         and f.role_label == "Python 项目清单"

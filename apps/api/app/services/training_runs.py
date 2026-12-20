@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from fastapi import HTTPException
 from training_contract.validation import CANONICAL
@@ -707,7 +708,14 @@ async def fenced(db, attempt_id, fence: ExecutorFence, *, allow_terminal=False):
         or not await data.attempt_matches(db, attempt.id, fence)
         or (
             not allow_terminal
-            and (lease.attempt_id != attempt.id or attempt.status in TERMINAL)
+            and (
+                lease.attempt_id != attempt.id
+                or attempt.status in TERMINAL
+                or (
+                    attempt.lease_fence_epoch is not None
+                    and int(lease.fence_epoch or 0) != int(attempt.lease_fence_epoch)
+                )
+            )
         )
     ):
         raise HTTPException(
@@ -732,15 +740,123 @@ def internal_download(key, *, bucket=None, audience="internal", transport=None):
     )
 
 
-def claim_token(attempt, claim_id):
+def claim_token(
+    attempt,
+    claim_id,
+    *,
+    resource_id: str | None = None,
+    fence_epoch: int | None = None,
+):
+    from app.config import resolve_optional_secret
+    from app.services.training_lease_tokens import issue_versioned_lease_token
+
+    lease_key = resolve_optional_secret(
+        settings.training_lease_signing_key,
+        settings.training_lease_signing_key_file,
+        "TRAINING_LEASE_SIGNING_KEY",
+    )
+    resolved_resource = str(
+        resource_id
+        if resource_id is not None
+        else (getattr(attempt, "resource_id", "") or "")
+    )
+    resolved_fence = (
+        int(fence_epoch)
+        if fence_epoch is not None
+        else int(getattr(attempt, "lease_fence_epoch", 0) or 0)
+    )
+    if lease_key:
+        return issue_versioned_lease_token(
+            domain="training",
+            resource_id=resolved_resource,
+            subject_id=str(attempt.id),
+            claim_id=str(claim_id),
+            fence_token=resolved_fence,
+            keyring_raw=lease_key,
+        )
+    fallback_secret = (
+        settings.training_executor_token.encode()
+        if settings.training_executor_token
+        else f"yoao-training-lease:{settings.secret_key}".encode()
+    )
     return hmac.new(
-        settings.training_executor_token.encode(),
+        fallback_secret,
         f"{attempt.id}:{claim_id}".encode(),
         hashlib.sha256,
     ).hexdigest()
 
 
+def candidate_claim_tokens(
+    attempt,
+    claim_id,
+    *,
+    resource_id: str | None = None,
+    fence_epoch: int | None = None,
+) -> list[str]:
+    from app.config import resolve_optional_secret
+    from app.services.training_lease_tokens import candidate_versioned_lease_tokens
+
+    lease_key = resolve_optional_secret(
+        settings.training_lease_signing_key,
+        settings.training_lease_signing_key_file,
+        "TRAINING_LEASE_SIGNING_KEY",
+    )
+    resolved_resource = str(
+        resource_id
+        if resource_id is not None
+        else (getattr(attempt, "resource_id", "") or "")
+    )
+    resolved_fence = (
+        int(fence_epoch)
+        if fence_epoch is not None
+        else int(getattr(attempt, "lease_fence_epoch", 0) or 0)
+    )
+    candidates: list[str] = []
+    if lease_key:
+        candidates.extend(
+            candidate_versioned_lease_tokens(
+                domain="training",
+                resource_id=resolved_resource,
+                subject_id=str(attempt.id),
+                claim_id=str(claim_id),
+                fence_token=resolved_fence,
+                keyring_raw=lease_key,
+            )
+        )
+    if settings.training_executor_token:
+        legacy = hmac.new(
+            settings.training_executor_token.encode(),
+            f"{attempt.id}:{claim_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if legacy not in candidates:
+            candidates.append(legacy)
+    elif not lease_key:
+        fallback = hmac.new(
+            f"yoao-training-lease:{settings.secret_key}".encode(),
+            f"{attempt.id}:{claim_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if fallback not in candidates:
+            candidates.append(fallback)
+    return candidates
+
+
+async def _lease_ttl_seconds(db) -> int:
+    if db is not None and hasattr(db, "scalar"):
+        try:
+            raw = await SystemSettingsService.get(
+                db, "training_heartbeat_timeout_seconds"
+            )
+            return max(5, min(int(raw), 300))
+        except Exception:
+            pass
+    return 45
+
+
 async def assignment(db, run, attempt, token):
+    from app.services import training_remote_channel as remote_channel
+
     run_owner = attempt_storage_owner(run, attempt)
     dataset = await datasets.read_version_facts(
         db, run.dataset_id, project_id=run.project_id
@@ -759,10 +875,14 @@ async def assignment(db, run, attempt, token):
             status_code=exc.status_code,
             detail={"code": exc.code, "message": str(exc)},
         ) from None
+    lease_ttl = await _lease_ttl_seconds(db)
+    issued_at = attempt.started_at or now()
     result = {
         "run_id": str(run.id),
         "attempt_id": str(attempt.id),
         "lease_token": token,
+        "lease_ttl_seconds": lease_ttl,
+        "lease_expires_at": (issued_at + timedelta(seconds=lease_ttl)).isoformat(),
         "config": run.config,
         "config_digest": run.config_digest,
         "resume": None,
@@ -801,50 +921,181 @@ async def assignment(db, run, attempt, token):
             **pin["artifact"],
             "source_digest": pin["source_digest"],
         }
-    await db.commit()
-    result["dataset_url"] = await storage_io.read(
-        db,
-        owner,
-        "training_assignment",
-        lambda transport: internal_download(
-            dataset.package_key, bucket=owner.bucket, transport=transport
-        ),
-        object_key=dataset.package_key,
-        sha256=dataset.package_sha256,
-        size_bytes=dataset.size_bytes,
+    fence_epoch = int(getattr(attempt, "lease_fence_epoch", 0) or 0)
+    dataset_resolution = remote_channel.resolve_resource_transport(
+        attempt.resource_id,
+        owner_endpoint_url=owner.ref.get("endpoint_url"),
     )
+    remote_channel.ensure_transport_reachable(dataset_resolution)
+    sync_dataset = dataset
+    if (
+        dataset_resolution.mode != "colocated"
+        and (
+            "samples" not in (dataset.manifest or {})
+            or "samples" not in (dataset.snapshot or {})
+        )
+        and db is not None
+        and hasattr(db, "execute")
+    ):
+        loaded_full = await datasets.read_version(
+            db, run.dataset_id, project_id=run.project_id
+        )
+        if loaded_full is not None:
+            sync_dataset = loaded_full
+    run_resolution = None
     if result["resume"] is not None:
-        result["resume"]["url"] = await storage_io.read(
-            db,
-            run_owner,
-            "training_assignment",
-            lambda transport: internal_download(
-                checkpoint["key"], bucket=run_owner.bucket, transport=transport
-            ),
-            object_key=checkpoint["key"],
-            sha256=checkpoint.get("sha256"),
-            size_bytes=checkpoint.get("size_bytes"),
+        run_resolution = remote_channel.resolve_resource_transport(
+            attempt.resource_id,
+            owner_endpoint_url=run_owner.ref.get("endpoint_url"),
         )
-    elif "initialization" in result:
-        result["initialization"]["url"] = await storage_io.read(
-            db,
-            source_owner,
-            "training_assignment",
-            lambda transport: internal_download(
-                pin["artifact"]["key"], bucket=source_owner.bucket, transport=transport
-            ),
-            object_key=pin["artifact"]["key"],
-            sha256=pin["artifact"]["sha256"],
-            size_bytes=pin["artifact"]["size_bytes"],
+        remote_channel.ensure_transport_reachable(run_resolution)
+    init_resolution = None
+    if "initialization" in result:
+        init_resolution = remote_channel.resolve_resource_transport(
+            attempt.resource_id,
+            owner_endpoint_url=source_owner.ref.get("endpoint_url"),
         )
+        remote_channel.ensure_transport_reachable(init_resolution)
+    await db.commit()
+    try:
+        result["dataset_url"] = await remote_channel.sign_executor_download_url(
+            db,
+            resolution=dataset_resolution,
+            purpose="training",
+            project_id=run.project_id,
+            subject_id=attempt.id,
+            lease_fence_epoch=fence_epoch,
+            owner=owner,
+            owner_purpose="training-dataset",
+            owner_id=dataset.id,
+            artifact_name="dataset.zip",
+            object_key=dataset.package_key,
+            sha256=dataset.package_sha256,
+            size_bytes=dataset.size_bytes,
+            expires_in=600,
+            colocated_signer=lambda transport: internal_download(
+                dataset.package_key, bucket=owner.bucket, transport=transport
+            ),
+        )
+        ownership, sync_manifest = await remote_channel.build_dataset_sync_descriptor(
+            db,
+            run=run,
+            attempt=attempt,
+            dataset=sync_dataset,
+            owner=owner,
+            resolution=dataset_resolution,
+            lease_fence_epoch=fence_epoch,
+            colocated_signer=lambda key, transport: internal_download(
+                key, bucket=owner.bucket, transport=transport
+            ),
+        )
+        result["dataset_ownership"] = ownership
+        if sync_manifest is not None:
+            result["dataset_sync"] = sync_manifest
+        if result["resume"] is not None and run_resolution is not None:
+            result["resume"]["url"] = await remote_channel.sign_executor_download_url(
+                db,
+                resolution=run_resolution,
+                purpose="training",
+                project_id=run.project_id,
+                subject_id=attempt.id,
+                lease_fence_epoch=fence_epoch,
+                owner=run_owner,
+                owner_purpose="training-run",
+                owner_id=run.id,
+                artifact_name=checkpoint.get("name") or "resume.pt",
+                object_key=checkpoint["key"],
+                sha256=checkpoint["sha256"],
+                size_bytes=checkpoint.get("size_bytes"),
+                expires_in=600,
+                colocated_signer=lambda transport: internal_download(
+                    checkpoint["key"], bucket=run_owner.bucket, transport=transport
+                ),
+            )
+        elif "initialization" in result and init_resolution is not None:
+            source_run_id = uuid.UUID(str(pin["run_id"]))
+            result["initialization"][
+                "url"
+            ] = await remote_channel.sign_executor_download_url(
+                db,
+                resolution=init_resolution,
+                purpose="training",
+                project_id=run.project_id,
+                subject_id=attempt.id,
+                lease_fence_epoch=fence_epoch,
+                owner=source_owner,
+                owner_purpose="training-run",
+                owner_id=source_run_id,
+                artifact_name="initialization.pt",
+                object_key=pin["artifact"]["key"],
+                sha256=pin["artifact"]["sha256"],
+                size_bytes=pin["artifact"]["size_bytes"],
+                expires_in=600,
+                colocated_signer=lambda transport: internal_download(
+                    pin["artifact"]["key"],
+                    bucket=source_owner.bucket,
+                    transport=transport,
+                ),
+            )
+    except Exception as exc:
+        if (
+            attempt.status == "preparing"
+            and attempt.executor_id
+            and attempt.boot_id is not None
+        ):
+            from types import SimpleNamespace
+
+            err_msg = (
+                f"训练材料签发或通道分发失败（已释放槽位，可按尝试记录对账）：{exc}"
+            )
+            at_fail = now()
+            fail_digest = hashlib.sha256(
+                f"material_distribution_failed:{attempt.id}:{err_msg}".encode("utf-8")
+            ).hexdigest()
+            fail_proof = SimpleNamespace(
+                executor_id=attempt.executor_id,
+                boot_id=attempt.boot_id,
+                lease_token=token,
+                exited=True,
+            )
+            fail_receipt = failure_receipt(
+                "material_distribution_failed",
+                "distribution",
+                run.config_digest,
+                err_msg,
+            )
+            try:
+                await db.rollback()
+                await data.finish_executor_attempt(
+                    db,
+                    run.id,
+                    attempt.id,
+                    fail_proof,
+                    "failed",
+                    at_fail,
+                    err_msg,
+                    failure=fail_receipt,
+                    finish_digest=fail_digest,
+                    artifacts={},
+                )
+                await jobs.mark_failed(db, run.async_job_id, error=err_msg)
+                await db.commit()
+            except Exception:
+                await db.rollback()
+        raise
     return result
 
 
 async def claim(db, body, *, training_authority: TrainingAuthorityPort):
-    slots = {slot["resource_id"]: slot for slot in configured_resource_slots()}
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    slots = {
+        slot["resource_id"]: slot
+        for slot in configured_resource_slots(include_draining=True)
+    }
     slot = slots.get(body.resource_id)
     if (
-        not training_executor_configured()
+        not training_executor_configured(include_draining=True)
         or slot is None
         or (
             slot["device_kind"] == "gpu"
@@ -863,11 +1114,27 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             and attempt.boot_id == body.boot_id
             and attempt.claim_id == body.claim_id
         ):
-            token = claim_token(attempt, body.claim_id)
-            proof = ExecutorFence(
-                executor_id=body.executor_id, boot_id=body.boot_id, lease_token=token
+            replay_fence = (
+                attempt.lease_fence_epoch
+                if attempt.lease_fence_epoch is not None
+                else int(lease.fence_epoch or 0)
             )
-            if not await data.attempt_matches(db, attempt.id, proof):
+            matched_token: str | None = None
+            for candidate in candidate_claim_tokens(
+                attempt,
+                body.claim_id,
+                resource_id=attempt.resource_id or body.resource_id,
+                fence_epoch=replay_fence,
+            ):
+                proof = ExecutorFence(
+                    executor_id=body.executor_id,
+                    boot_id=body.boot_id,
+                    lease_token=candidate,
+                )
+                if await data.attempt_matches(db, attempt.id, proof):
+                    matched_token = candidate
+                    break
+            if matched_token is None:
                 raise HTTPException(
                     status_code=409, detail="执行器密钥已变更，请先协调旧租约"
                 )
@@ -876,10 +1143,29 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 raise HTTPException(
                     status_code=409, detail="执行器不支持冻结的训练输入合同"
                 )
-            return await assignment(db, run, attempt, token)
+            return await assignment(db, run, attempt, matched_token)
         return None
-    if body.recover_only:
+    if (
+        body.recover_only
+        or slot.get("draining")
+        or TrainingNodeRegistry().is_resource_draining(body.resource_id)
+    ):
         return None
+    if db is not None and hasattr(db, "scalar"):
+        running_trials = await TrainerPluginsPostgresData(db).claim_trial_job(
+            {
+                "resource_id": body.resource_id,
+                "executor_id": body.executor_id,
+                "boot_id": str(body.boot_id),
+                "claim_id": str(body.claim_id),
+                "lease_token_sha256": "0" * 64,
+                "recover_only": True,
+                "execution_modes": [],
+                "allowed_local_plugins": [],
+            }
+        )
+        if running_trials.get("busy") or running_trials.get("job") is not None:
+            return None
     candidates = await data.gpu_queue(db)
     for run in candidates:
         config = run.config
@@ -898,8 +1184,6 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         if attempt is None or attempt.run_id != run.id:
             raise HTTPException(status_code=409, detail="执行尝试不属于当前训练实验")
         if db is not None and hasattr(db, "scalar"):
-            from app.services.trainer_plugins_data import TrainerPluginsPostgresData
-
             plugin_id = plugin_cfg.get("plugin_id")
             current_plugin = (
                 await TrainerPluginsPostgresData(db).get_plugin(plugin_id)
@@ -1025,17 +1309,34 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     ),
                 )
                 continue
+        from app.services import training_remote_channel as remote_channel
+
+        claim_run_owner = attempt_storage_owner(run, attempt)
+        remote_channel.ensure_transport_reachable(
+            remote_channel.resolve_resource_transport(
+                body.resource_id,
+                owner_endpoint_url=claim_run_owner.ref.get("endpoint_url"),
+            )
+        )
+        next_fence_epoch = int(lease.fence_epoch or 0) + 1
         attempt.claim_id = body.claim_id
-        token = claim_token(attempt, body.claim_id)
+        attempt.resource_id = body.resource_id
+        attempt.lease_fence_epoch = next_fence_epoch
+        token = claim_token(
+            attempt,
+            body.claim_id,
+            resource_id=body.resource_id,
+            fence_epoch=next_fence_epoch,
+        )
         attempt.executor_id = body.executor_id
         attempt.boot_id = body.boot_id
         at = now()
         await data.claim_attempt(db, run.id, attempt.id, body, token, at)
-        attempt.resource_id = body.resource_id
         attempt.runtime = body.runtime
         attempt.started_at = attempt.heartbeat_at = at
         attempt.status = run.status = "preparing"
         lease.attempt_id = attempt.id
+        lease.fence_epoch = next_fence_epoch
         await jobs.mark_running(db, run.async_job_id)
         return await assignment(db, run, attempt, token)
     return None
@@ -1112,11 +1413,14 @@ async def heartbeat(db, attempt_id, body, *, training_authority: TrainingAuthori
     return {
         "stop": lost or run.status == "cancelling",
         "reason": "heartbeat_expired" if lost else run.error_message,
+        "lease_ttl_seconds": await _lease_ttl_seconds(db),
     }
 
 
 async def authorize_upload(db, attempt_id, body):
-    _, run, attempt = await fenced(db, attempt_id, body)
+    from app.services import training_remote_channel as remote_channel
+
+    lease, run, attempt = await fenced(db, attempt_id, body)
     owner = attempt_storage_owner(run, attempt)
     if len({item.name for item in body.artifacts}) != len(body.artifacts):
         raise HTTPException(status_code=422, detail="产物名称不能重复")
@@ -1125,19 +1429,87 @@ async def authorize_upload(db, attempt_id, body):
         raise HTTPException(status_code=422, detail="单次产物超过大小限制")
     if attempt.upload_inventory and attempt.upload_inventory != inventory:
         raise HTTPException(status_code=409, detail="已授权产物不能改写")
+    resolution = remote_channel.resolve_resource_transport(
+        attempt.resource_id,
+        owner_endpoint_url=owner.ref.get("endpoint_url"),
+    )
+    remote_channel.ensure_transport_reachable(resolution)
     await data.authorize_attempt_upload(db, run.id, attempt.id, body, inventory)
     if run.status not in {"lost", "cancelling"}:
         run.status = attempt.status = "uploading"
         await jobs.update_progress(
             db, run.async_job_id, 95, extra_payload={"stage": "uploading"}
         )
+    fence_epoch = int(attempt.lease_fence_epoch or lease.fence_epoch or 0)
+    entries = [
+        {
+            "name": name,
+            "key": artifact_key(owner, attempt.id, name),
+            "sha256": spec["sha256"],
+            "size_bytes": spec["size_bytes"],
+            "metadata": {"sha256": spec["sha256"], "attempt-id": str(attempt.id)},
+        }
+        for name, spec in inventory.items()
+    ]
     await db.commit()
-    return await storage_io.run(
+    return await remote_channel.sign_executor_upload_urls(
         db,
-        owner,
-        "training_upload_urls",
-        lambda transport: _upload_urls(transport, owner, attempt, inventory),
-        source_boot=body.boot_id,
+        resolution=resolution,
+        purpose="training",
+        project_id=run.project_id,
+        subject_id=attempt.id,
+        lease_fence_epoch=fence_epoch,
+        boot_id=body.boot_id,
+        owner=owner,
+        owner_purpose="training-run",
+        owner_id=run.id,
+        entries=entries,
+        expires_in=600,
+    )
+
+
+async def authorize_checkpoint_upload(db, attempt_id, body):
+    from app.services import training_remote_channel as remote_channel
+
+    lease, run, attempt = await fenced(db, attempt_id, body)
+    owner = attempt_storage_owner(run, attempt)
+    if len(body.artifacts) != 1 or body.artifacts[0].role != "checkpoint":
+        raise HTTPException(
+            status_code=422, detail="渐进式检查点上传每次仅允许提交单个 checkpoint 产物"
+        )
+    spec = body.artifacts[0].model_dump()
+    key = artifact_key(owner, attempt.id, spec["name"])
+    resolution = remote_channel.resolve_resource_transport(
+        attempt.resource_id,
+        owner_endpoint_url=owner.ref.get("endpoint_url"),
+    )
+    remote_channel.ensure_transport_reachable(resolution)
+    fence_epoch = int(attempt.lease_fence_epoch or lease.fence_epoch or 0)
+    remote_channel.get_training_channel_store().record_attempt_checkpoint(
+        attempt.id, spec
+    )
+    await db.commit()
+    return await remote_channel.sign_executor_upload_urls(
+        db,
+        resolution=resolution,
+        purpose="training",
+        project_id=run.project_id,
+        subject_id=attempt.id,
+        lease_fence_epoch=fence_epoch,
+        boot_id=body.boot_id,
+        owner=owner,
+        owner_purpose="training-run",
+        owner_id=run.id,
+        entries=[
+            {
+                "name": spec["name"],
+                "key": key,
+                "sha256": spec["sha256"],
+                "size_bytes": spec["size_bytes"],
+                "metadata": {"sha256": spec["sha256"], "attempt-id": str(attempt.id)},
+            }
+        ],
+        expires_in=600,
     )
 
 
@@ -1707,28 +2079,371 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
     if body.new_boot_id == body.boot_id:
         raise HTTPException(status_code=422, detail="恢复需要新的执行器启动身份")
     lease, run, attempt = await fenced(db, attempt_id, body, allow_terminal=True)
-    if attempt.status not in TERMINAL:
-        if lease.attempt_id != attempt.id:
-            raise HTTPException(status_code=409, detail="GPU 租约已变化")
-        status = "cancelled" if run.status == "cancelling" else "failed"
-        error = "执行器重启，已通过独占资源锁确认旧进程退出"
-        at = now()
-        failure = failure_receipt(
-            "execution_lost",
-            "execution",
-            run.config_digest,
-            error,
-            source="platform",
+    if attempt.status in TERMINAL:
+        if attempt.finish_request_digest is not None or (
+            attempt.lease_fence_epoch is not None
+            and int(lease.fence_epoch or 0) != int(attempt.lease_fence_epoch)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "stale_attempt",
+                    "message": "执行尝试或租约已变化，拒绝迟到恢复回报",
+                },
+            )
+        return
+    if lease.attempt_id != attempt.id:
+        raise HTTPException(status_code=409, detail="GPU 租约已变化")
+    from app.services import training_remote_channel as remote_channel
+
+    recovered_artifacts: dict | None = None
+    recorded_checkpoints = (
+        remote_channel.get_training_channel_store().list_attempt_checkpoints(attempt.id)
+    )
+    if recorded_checkpoints and getattr(run, "storage_ref", None) is not None:
+        try:
+            owner = attempt_storage_owner(run, attempt)
+        except HTTPException:
+            owner = None
+        if owner is not None:
+            await db.commit()
+            for cp_spec in recorded_checkpoints:
+                try:
+                    cp_key = artifact_key(owner, attempt.id, cp_spec["name"])
+                    await storage_io.run(
+                        db,
+                        owner,
+                        "training_artifact_verify",
+                        lambda transport, k=cp_key, s=cp_spec: verify_artifact(
+                            k, s, attempt.id, bucket=owner.bucket, transport=transport
+                        ),
+                        source_boot=body.boot_id,
+                    )
+                    recovered_artifacts = {cp_spec["name"]: {**cp_spec, "key": cp_key}}
+                    break
+                except Exception:
+                    continue
+            lease, run, attempt = await fenced(
+                db, attempt_id, body, allow_terminal=True
+            )
+            if attempt.status in TERMINAL:
+                return
+            if lease.attempt_id != attempt.id:
+                raise HTTPException(status_code=409, detail="GPU 租约已变化")
+    status = "cancelled" if run.status == "cancelling" else "failed"
+    error = "执行器重启，已通过独占资源锁确认旧进程退出"
+    at = now()
+    failure = failure_receipt(
+        "execution_lost",
+        "execution",
+        run.config_digest,
+        error,
+        source="platform",
+    )
+    await data.finish_executor_attempt(
+        db,
+        run.id,
+        attempt.id,
+        body,
+        status,
+        at,
+        error,
+        failure=failure,
+        artifacts=recovered_artifacts,
+        recovery_boot=body.new_boot_id,
+    )
+    if recovered_artifacts is not None:
+        attempt.artifacts = recovered_artifacts
+    await _terminal_job(db, run, attempt, status, at, error)
+
+
+def trial_lease_token(resource_id: str, boot_id: uuid.UUID, claim_id: uuid.UUID) -> str:
+    secret = (
+        settings.training_executor_token.encode("utf-8")
+        if settings.training_executor_token
+        else f"yoao-training-trial:{settings.secret_key}".encode("utf-8")
+    )
+    return hmac.new(
+        secret,
+        f"trial:{resource_id}:{boot_id}:{claim_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+async def claim_trial_for_executor(db, body) -> dict | None:
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    if db is None or not hasattr(db, "scalar"):
+        return None
+    slots = {
+        slot["resource_id"]: slot
+        for slot in configured_resource_slots(include_draining=True)
+    }
+    slot = slots.get(body.resource_id)
+    if slot is None:
+        return None
+    lease = await lock_resource(db, body.resource_id)
+    if lease.attempt_id is not None:
+        return None
+    draining = bool(
+        slot.get("draining")
+        or TrainingNodeRegistry().is_resource_draining(body.resource_id)
+    )
+    token = trial_lease_token(body.resource_id, body.boot_id, body.claim_id)
+    token_sha = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    runtime = body.runtime if isinstance(body.runtime, dict) else {}
+    modes = [
+        str(m) for m in (runtime.get("execution_modes") or []) if isinstance(m, str)
+    ]
+    allowed_local = [
+        str(p)
+        for p in (runtime.get("allowed_local_plugins") or [])
+        if isinstance(p, str)
+    ]
+    outcome = await TrainerPluginsPostgresData(db).claim_trial_job(
+        {
+            "resource_id": body.resource_id,
+            "executor_id": body.executor_id,
+            "boot_id": str(body.boot_id),
+            "claim_id": str(body.claim_id),
+            "lease_token_sha256": token_sha,
+            "recover_only": bool(body.recover_only or draining),
+            "execution_modes": modes,
+            "allowed_local_plugins": allowed_local,
+        }
+    )
+    job = outcome.get("job")
+    if not isinstance(job, dict):
+        return None
+    return {
+        "trial_id": str(job["id"]),
+        "lease_token": token,
+        "execution_mode": job["execution_mode"],
+        "plugin_id": job.get("plugin_id"),
+        "image": job.get("artifact"),
+        "package_path": job.get("package_path"),
+        "manifest": job.get("manifest"),
+        "capabilities_snapshot": job.get("capabilities_snapshot"),
+        "timeout_seconds": 180.0,
+    }
+
+
+async def heartbeat_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
+    from app.services.trainer_plugins_data import TrainerPluginStoreError
+
+    token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
+    cleaned_logs = [
+        redact_text(str(item), (settings.training_executor_token, body.lease_token))[
+            :1000
+        ]
+        for item in (body.logs or [])
+    ]
+    try:
+        hb_payload: dict[str, Any] = {
+            "trial_id": str(trial_id),
+            "executor_id": body.executor_id,
+            "boot_id": str(body.boot_id),
+            "lease_token_sha256": token_sha,
+            "phase": body.phase,
+            "logs": cleaned_logs,
+        }
+        if getattr(body, "log_start_seq", None) is not None:
+            hb_payload["log_start_seq"] = int(body.log_start_seq)
+        return await TrainerPluginsPostgresData(db).heartbeat_trial_job(hb_payload)
+    except TrainerPluginStoreError as exc:
+        if exc.reason == "stale_trial_attempt":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "stale_attempt", "message": "试训尝试已过期或已终结"},
+            ) from None
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+
+
+async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
+    from training_contract.trainer_plugin import TrainerCapabilitiesV1
+    from app.schemas.trainer_plugin import RegisterTrainerPluginRequest
+    from app.services.trainer_plugins import (
+        build_verified_qualification_report,
+        count_inflight_runs_for_trainer,
+        validate_registration_payload,
+    )
+    from app.services.trainer_plugins_data import TrainerPluginStoreError
+
+    store = TrainerPluginsPostgresData(db)
+    existing = await store.get_trial_job(trial_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="试训任务不存在")
+    token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
+    cleaned_logs = [
+        redact_text(str(item), (settings.training_executor_token, body.lease_token))[
+            :1000
+        ]
+        for item in (body.logs or [])
+    ]
+
+    final_status = body.status
+    if existing.get("cancel_requested") and final_status == "succeeded":
+        final_status = "cancelled"
+
+    plugin_id: str | None = existing.get("plugin_id")
+    report: dict | None = None
+    report_sha: str | None = None
+    result_plugin_json: dict | None = None
+    err_code = body.error_code
+    err_msg = (
+        redact_text(
+            body.error_message,
+            (settings.training_executor_token, body.lease_token),
+        )[:1000]
+        if body.error_message
+        else None
+    )
+
+    if final_status == "succeeded" and existing["status"] == "running":
+        try:
+            raw_manifest = body.manifest or existing.get("manifest")
+            raw_caps = body.capabilities_snapshot or existing.get(
+                "capabilities_snapshot"
+            )
+            trial_evidence = body.trial_evidence
+            if not isinstance(raw_manifest, dict) or not isinstance(raw_caps, dict):
+                raise ValueError("试训回执缺少插件 manifest 或 capabilities_snapshot")
+            if not isinstance(trial_evidence, dict):
+                raise ValueError("试训回执缺少 trial_evidence")
+            clean_manifest = dict(raw_manifest)
+            clean_manifest.pop("artifact", None)
+            caps_model = TrainerCapabilitiesV1.model_validate(raw_caps)
+            exec_mode = existing["execution_mode"]
+            reg_payload = validate_registration_payload(
+                RegisterTrainerPluginRequest(
+                    manifest=clean_manifest,
+                    capabilities_snapshot=caps_model,
+                    execution_mode=exec_mode,
+                    source_tier=existing["source_tier"],
+                    artifact=existing.get("artifact"),
+                ),
+                enforce_catalog_source_tier=True,
+                local_allowlisted=(exec_mode == "local_process"),
+            )
+            plugin_id = reg_payload["plugin_id"]
+            registered = await store.register_plugin(reg_payload)
+            report, report_sha = build_verified_qualification_report(
+                registered,
+                trial_evidence=trial_evidence,
+                image_id=body.image_id,
+            )
+            qualified = await store.qualify_plugin(
+                {
+                    "plugin_id": registered.plugin_id,
+                    "expected_revision": registered.revision,
+                    "qualification_report_sha256": report_sha,
+                    "qualification_report": report,
+                }
+            )
+            final_record = qualified
+            should_auto_enable = (
+                bool(existing.get("auto_enable"))
+                and existing.get("security_profile") == "lan"
+            )
+            if should_auto_enable:
+                current_enabled = await store.get_enabled_by_framework(
+                    qualified.framework_id
+                )
+                active_pid = (
+                    current_enabled.plugin_id
+                    if current_enabled is not None
+                    else qualified.plugin_id
+                )
+                inflight = await count_inflight_runs_for_trainer(
+                    db,
+                    plugin_id=active_pid,
+                    framework_id=qualified.framework_id,
+                )
+                if inflight == 0:
+                    final_record = await store.transition_plugin(
+                        {
+                            "plugin_id": qualified.plugin_id,
+                            "expected_revision": qualified.revision,
+                            "target_status": "enabled",
+                        }
+                    )
+            result_plugin_json = final_record.model_dump(mode="json")
+        except (ValueError, TrainerPluginStoreError) as exc:
+            final_status = "failed"
+            err_code = "trial_qualification_rejected"
+            err_msg = str(exc)[:1000]
+            if plugin_id:
+                live = await store.get_plugin(plugin_id)
+                if live is not None and live.status == "enabled":
+                    await store.clear_plugin_candidate(plugin_id)
+    elif final_status in {"failed", "cancelled"} and plugin_id:
+        live = await store.get_plugin(plugin_id)
+        if live is not None and live.status == "enabled":
+            await store.clear_plugin_candidate(plugin_id)
+
+    try:
+        return await store.finish_trial_job(
+            {
+                "trial_id": str(trial_id),
+                "executor_id": body.executor_id,
+                "boot_id": str(body.boot_id),
+                "lease_token_sha256": token_sha,
+                "status": final_status,
+                "exit_code": body.exit_code,
+                "plugin_id": plugin_id,
+                "manifest": body.manifest,
+                "capabilities_snapshot": body.capabilities_snapshot,
+                "trial_evidence": body.trial_evidence,
+                "qualification_report": report,
+                "qualification_report_sha256": report_sha,
+                "result_plugin": result_plugin_json,
+                "error_code": err_code,
+                "error_message": err_msg,
+                "logs": cleaned_logs,
+                **(
+                    {"log_start_seq": int(body.log_start_seq)}
+                    if getattr(body, "log_start_seq", None) is not None
+                    else {}
+                ),
+            }
         )
-        await data.finish_executor_attempt(
-            db,
-            run.id,
-            attempt.id,
-            body,
-            status,
-            at,
-            error,
-            failure=failure,
-            recovery_boot=body.new_boot_id,
+    except TrainerPluginStoreError as exc:
+        if exc.reason == "stale_trial_attempt":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "stale_attempt", "message": "试训尝试已过期或已终结"},
+            ) from None
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+
+
+async def recover_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
+    from app.services.trainer_plugins_data import TrainerPluginStoreError
+
+    store = TrainerPluginsPostgresData(db)
+    existing = await store.get_trial_job(trial_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="试训任务不存在")
+    token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
+    try:
+        recovered = await store.recover_trial_job(
+            {
+                "trial_id": str(trial_id),
+                "executor_id": body.executor_id,
+                "boot_id": str(body.boot_id),
+                "new_boot_id": str(body.new_boot_id),
+                "lease_token_sha256": token_sha,
+            }
         )
-        await _terminal_job(db, run, attempt, status, at, error)
+    except TrainerPluginStoreError as exc:
+        if exc.reason == "stale_trial_attempt":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "stale_attempt", "message": "试训尝试已过期或已终结"},
+            ) from None
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+    plugin_id = existing.get("plugin_id")
+    if isinstance(plugin_id, str) and plugin_id:
+        live = await store.get_plugin(plugin_id)
+        if live is not None and live.status == "enabled":
+            await store.clear_plugin_candidate(plugin_id)
+    return recovered

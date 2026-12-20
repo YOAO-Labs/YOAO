@@ -255,14 +255,15 @@ async def video_input_gateway(*, session_factory=None):
                 return
         source = image_storage(control=not local_execution)
         resources.push_async_callback(source.close)
+        from app.services.storage_presigning import current_ml_storage_host
+
         scheme = "https" if settings.minio_use_ssl else "http"
+        ml_host = current_ml_storage_host()
         config = replace(
             source.config,
             inputs_bucket=settings.minio_inputs_bucket,
             public_endpoint=(
-                f"{scheme}://{settings.ml_backend_storage_host}"
-                if settings.ml_backend_storage_host
-                else source.config.public_endpoint
+                f"{scheme}://{ml_host}" if ml_host else source.config.public_endpoint
             ),
         )
         storage = S3VideoInputStorage(config, source_storage=VideoSourceStorage(source))

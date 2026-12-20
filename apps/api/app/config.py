@@ -52,6 +52,28 @@ _ASSETS_SOURCE_TOKEN_ATTRIBUTES = {
 }
 
 
+def resolve_optional_secret(value: str, file_path: str, name: str) -> str:
+    direct_value = value.strip() if value else ""
+    path_value = file_path.strip() if file_path else ""
+    if direct_value and path_value:
+        raise ValueError(f"Set only one of {name} and {name}_FILE")
+    if direct_value:
+        return direct_value
+    if not path_value:
+        return ""
+    try:
+        with Path(path_value).open("rb") as stream:
+            raw = stream.read(8193)
+        if len(raw) > 8192:
+            raise ValueError(f"{name}_FILE exceeds maximum size")
+        resolved = raw.decode("utf-8").strip()
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"Cannot read {name}_FILE") from exc
+    if not resolved:
+        raise ValueError(f"{name}_FILE must not be empty")
+    return resolved
+
+
 def assets_source_scoped_token(access: str) -> str:
     tokens = {}
     for scope, name in _ASSETS_SOURCE_TOKEN_ATTRIBUTES.items():
@@ -190,7 +212,8 @@ class Settings(BaseSettings):
     secret_key: str = "dev-secret-change-in-production"
     access_token_expire_minutes: int = 60 * 24
 
-    connector_encryption_key: str = ""
+    connector_encryption_key: str = Field(default="", repr=False)
+    connector_encryption_key_file: str = ""
     connector_host_allowlist: Annotated[list[str], NoDecode] = []
     connector_deployment_sftp_host: str = ""
     storage_maintenance_protocol_enabled: bool = False
@@ -275,6 +298,11 @@ class Settings(BaseSettings):
     minio_inputs_bucket: str = "accepted-inputs"
     training_enabled: bool = False
     training_executor_token: str = Field(default="", repr=False)
+    training_executor_token_file: str = ""
+    training_lease_signing_key: str = Field(default="", repr=False)
+    training_lease_signing_key_file: str = ""
+    training_preview_lease_signing_key: str = Field(default="", repr=False)
+    training_preview_lease_signing_key_file: str = ""
     training_node_id: str = "local"
     training_gpu_uuid: str = ""
     training_gpu_uuids: str = ""
@@ -319,6 +347,10 @@ class Settings(BaseSettings):
     notification_channel_sweep_interval_seconds: int = Field(default=10, ge=2, le=300)
     format_adapter_encryption_key: str = Field(default="", repr=False)
     format_adapter_encryption_key_file: str = ""
+    inference_plugin_encryption_key: str = Field(default="", repr=False)
+    inference_plugin_encryption_key_file: str = ""
+    plugin_security_profile: Literal["strict", "lan"] = "strict"
+    plugin_lan_policy_enabled: bool = False
     format_adapter_host_allowlist: Annotated[list[str], NoDecode] = []
     format_adapter_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
     inference_plugin_private_host_allowlist: Annotated[list[str], NoDecode] = []
@@ -559,6 +591,8 @@ class Settings(BaseSettings):
         if len(_PARENTS) > 3
         else Path("/run/aap-plugin-deployer")
     )
+    plugin_deployer_runner_token: str = Field(default="", repr=False)
+    plugin_deployer_runner_token_file: str = ""
     plugin_official_catalog_repo: str = "YOAO-Labs/YOAO-Plugins"
     plugin_official_catalog_ref: str = "main"
     plugin_catalog_github_token: str | None = Field(default=None, repr=False)
@@ -749,6 +783,20 @@ class Settings(BaseSettings):
     login_captcha_threshold: int = 5
     login_failed_window_seconds: int = 3600
 
+    @model_validator(mode="after")
+    def _resolve_training_executor_token(self):
+        self.training_executor_token = resolve_optional_secret(
+            self.training_executor_token,
+            self.training_executor_token_file,
+            "TRAINING_EXECUTOR_TOKEN",
+        )
+        self.plugin_deployer_runner_token = resolve_optional_secret(
+            self.plugin_deployer_runner_token,
+            self.plugin_deployer_runner_token_file,
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN",
+        )
+        return self
+
     @property
     def effective_celery_broker(self) -> str:
         return self.celery_broker_url or self.redis_url
@@ -777,7 +825,17 @@ class Settings(BaseSettings):
         dotenv_settings,
         file_secret_settings,
     ):
+        disable_dotenv = str(
+            env_settings.env_vars.get(
+                "yoao_disable_dotenv",
+                os.environ.get("YOAO_DISABLE_DOTENV", ""),
+            )
+            or ""
+        ).strip().lower() in {"1", "true", "yes", "on"}
+
         def configured(key):
+            if disable_dotenv:
+                return env_settings.env_vars.get(key)
             return env_settings.env_vars.get(key, dotenv_settings.env_vars.get(key))
 
         for key in _RETIRED_HOST_BINDINGS:
@@ -796,6 +854,8 @@ class Settings(BaseSettings):
             "f",
         }:
             raise RuntimeError("JOBS_DISPATCH_RELAY_ENABLED selects a retired service")
+        if disable_dotenv:
+            return init_settings, env_settings, file_secret_settings
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
     class Config:

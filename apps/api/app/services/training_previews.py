@@ -12,6 +12,7 @@ import tempfile
 from collections import Counter
 from datetime import timedelta
 from pathlib import PurePosixPath
+from typing import Any
 
 from fastapi import HTTPException
 from PIL import Image
@@ -54,6 +55,22 @@ def resource_id():
     return settings.training_node_id + "/augmentation-preview/cpu-0"
 
 
+def configured_preview_resource_ids(
+    *, include_draining: bool = False
+) -> tuple[str, ...]:
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    result: list[str] = [resource_id()]
+    seen: set[str] = set(result)
+    for res_id in TrainingNodeRegistry().active_preview_resource_ids(
+        include_draining=include_draining
+    ):
+        if res_id not in seen:
+            seen.add(res_id)
+            result.append(res_id)
+    return tuple(result)
+
+
 def _effective_values(config):
     return dict(
         (config.get("configuration") or {}).get("effective_values")
@@ -77,10 +94,19 @@ def _preview_runtime_config(config):
 
 
 def qualified_runtime(runtime):
+    from app.services.training_node_registry import TrainingNodeRegistry
+
     protocols = runtime.get("trainer_protocols", [])
     modes = runtime.get("execution_modes", [])
+    executor_ready = bool(
+        settings.training_enabled
+        and (
+            adapters.training_executor_configured(include_draining=True)
+            or TrainingNodeRegistry().has_active_preview_slots(include_draining=True)
+        )
+    )
     return bool(
-        adapters.training_executor_configured()
+        executor_ready
         and runtime.get("executor_protocol") == 3
         and runtime.get("preview_protocol") == 1
         and runtime.get("preview_policy_digest") == POLICY_DIGEST
@@ -91,22 +117,56 @@ def qualified_runtime(runtime):
     )
 
 
+async def _select_preview_lease(db, *, runtime_config: dict | None = None):
+    candidates: list[tuple[str, Any]] = []
+    for res_id in configured_preview_resource_ids(include_draining=False):
+        lease = await data.get_lease(db, res_id)
+        candidates.append((res_id, lease))
+    for res_id, lease in candidates:
+        caps = _capabilities(lease, target_resource_id=res_id)
+        if not caps["online"] or caps["busy"]:
+            continue
+        if runtime_config is not None and not training.runtime_compatible(
+            runtime_config, lease.runtime
+        ):
+            continue
+        return res_id, lease
+    for res_id, lease in candidates:
+        caps = _capabilities(lease, target_resource_id=res_id)
+        if not caps["online"]:
+            continue
+        if runtime_config is not None and not training.runtime_compatible(
+            runtime_config, lease.runtime
+        ):
+            continue
+        return res_id, lease
+    if candidates:
+        return candidates[0]
+    return resource_id(), await data.get_lease(db, resource_id())
+
+
 async def capabilities(db):
-    return _capabilities(await data.get_lease(db, resource_id()))
+    res_id, lease = await _select_preview_lease(db)
+    return _capabilities(lease, target_resource_id=res_id)
 
 
-def _capabilities(lease):
+def _capabilities(lease, *, target_resource_id: str | None = None):
     qualified = bool(lease and qualified_runtime(lease.runtime))
     online = bool(
         qualified
         and lease.last_seen_at
         and lease.last_seen_at > now() - timedelta(seconds=30)
     )
+    resolved_res = (
+        target_resource_id
+        or (getattr(lease, "resource_id", None) if lease is not None else None)
+        or resource_id()
+    )
     return dict(
         qualified=qualified,
         online=online,
         busy=bool(lease and lease.preview_id),
-        resource_id=resource_id(),
+        resource_id=resolved_res,
         policy=POLICY,
         policy_digest=POLICY_DIGEST,
         reason=None if online else "受控执行器尚未上报已验证的原生 CPU 预览能力",
@@ -247,10 +307,13 @@ async def create(db, project, user, body, api_key_id):
         sources, summary = select_sources(version, body.seed)
     except (ValueError, TrainingDatasetError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    lease = await data.get_lease(db, resource_id())
-    caps = _capabilities(lease)
+    preview_cfg = _preview_runtime_config(config)
+    selected_resource_id, lease = await _select_preview_lease(
+        db, runtime_config=preview_cfg
+    )
+    caps = _capabilities(lease, target_resource_id=selected_resource_id)
     if not caps["online"] or not training.runtime_compatible(
-        _preview_runtime_config(config), lease.runtime
+        preview_cfg, lease.runtime
     ):
         raise HTTPException(
             status_code=409, detail=caps["reason"] or "预览镜像与当前训练配置不一致"
@@ -283,7 +346,7 @@ async def create(db, project, user, body, api_key_id):
         input_digest=input_digest(spec),
         spec=spec,
         authorization={"api_key_id": str(api_key_id) if api_key_id else None},
-        resource_id=resource_id(),
+        resource_id=selected_resource_id,
         expires_at=now() + timedelta(seconds=LIMITS["ttl_seconds"]),
     )
     try:
@@ -310,16 +373,110 @@ async def create(db, project, user, body, api_key_id):
     return preview
 
 
-async def lock_resource(db):
-    return await data.get_lease(db, resource_id(), lock=True)
+async def lock_resource(db, target_resource_id: str | None = None):
+    return await data.get_lease(db, target_resource_id or resource_id(), lock=True)
 
 
-def token_for(preview, claim_id):
+def token_for(
+    preview,
+    claim_id,
+    *,
+    resource_id_override: str | None = None,
+    fence_epoch: int | None = None,
+):
+    from app.config import resolve_optional_secret
+    from app.services.training_lease_tokens import issue_versioned_lease_token
+
+    lease_key = resolve_optional_secret(
+        settings.training_preview_lease_signing_key,
+        settings.training_preview_lease_signing_key_file,
+        "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
+    )
+    resolved_resource = str(
+        resource_id_override
+        if resource_id_override is not None
+        else (getattr(preview, "resource_id", "") or resource_id())
+    )
+    resolved_fence = (
+        int(fence_epoch)
+        if fence_epoch is not None
+        else int(getattr(preview, "lease_fence_epoch", 0) or 0)
+    )
+    if lease_key:
+        return issue_versioned_lease_token(
+            domain="preview",
+            resource_id=resolved_resource,
+            subject_id=str(preview.id),
+            claim_id=str(claim_id),
+            fence_token=resolved_fence,
+            keyring_raw=lease_key,
+        )
+    fallback_secret = (
+        settings.training_executor_token.encode()
+        if settings.training_executor_token
+        else f"yoao-preview-lease:{settings.secret_key}".encode()
+    )
     return hmac.new(
-        settings.training_executor_token.encode(),
+        fallback_secret,
         f"preview:{preview.id}:{claim_id}".encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+def candidate_preview_tokens(
+    preview,
+    claim_id,
+    *,
+    resource_id_override: str | None = None,
+    fence_epoch: int | None = None,
+) -> list[str]:
+    from app.config import resolve_optional_secret
+    from app.services.training_lease_tokens import candidate_versioned_lease_tokens
+
+    lease_key = resolve_optional_secret(
+        settings.training_preview_lease_signing_key,
+        settings.training_preview_lease_signing_key_file,
+        "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
+    )
+    resolved_resource = str(
+        resource_id_override
+        if resource_id_override is not None
+        else (getattr(preview, "resource_id", "") or resource_id())
+    )
+    resolved_fence = (
+        int(fence_epoch)
+        if fence_epoch is not None
+        else int(getattr(preview, "lease_fence_epoch", 0) or 0)
+    )
+    candidates: list[str] = []
+    if lease_key:
+        candidates.extend(
+            candidate_versioned_lease_tokens(
+                domain="preview",
+                resource_id=resolved_resource,
+                subject_id=str(preview.id),
+                claim_id=str(claim_id),
+                fence_token=resolved_fence,
+                keyring_raw=lease_key,
+            )
+        )
+    if settings.training_executor_token:
+        legacy = hmac.new(
+            settings.training_executor_token.encode(),
+            f"preview:{preview.id}:{claim_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if legacy not in candidates:
+            candidates.append(legacy)
+    elif not lease_key:
+        fallback = hmac.new(
+            f"yoao-preview-lease:{settings.secret_key}".encode(),
+            f"preview:{preview.id}:{claim_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if fallback not in candidates:
+            candidates.append(fallback)
+    return candidates
 
 
 async def terminal(db, preview, status, error=None):
@@ -363,8 +520,22 @@ def due_to_stop(preview):
     return None
 
 
-async def assignment(db, preview, *, stop=False):
+async def assignment(db, preview, *, stop=False, token: str | None = None):
+    from app.services import training_remote_channel as remote_channel
+
     urls = {}
+    ownership = {
+        "tenant_id": "default",
+        "project_id": str(preview.project_id),
+        "dataset_id": str(preview.dataset_id),
+        "snapshot_digest": str(preview.spec.get("dataset_snapshot_digest") or ""),
+        "manifest_digest": str(
+            (preview.spec.get("config") or {}).get("dataset_digest") or ""
+        ),
+        "package_sha256": str(
+            (preview.spec.get("config") or {}).get("dataset_sha256") or ""
+        ),
+    }
     if not stop:
         storage_owner(preview)
         version = await datasets.read_version_facts(
@@ -391,28 +562,86 @@ async def assignment(db, preview, *, stop=False):
                 status_code=exc.status_code,
                 detail={"code": exc.code, "message": str(exc)},
             ) from None
+        resolution = remote_channel.resolve_resource_transport(
+            preview.resource_id or resource_id(),
+            owner_endpoint_url=owner.ref.get("endpoint_url"),
+        )
+        remote_channel.ensure_transport_reachable(resolution)
+        fence_epoch = int(getattr(preview, "lease_fence_epoch", 0) or 0)
         await db.commit()
-        for source in preview.spec["sources"]:
-            urls[source["task_id"]] = await storage_io.read(
-                db,
-                owner,
-                "training_preview_assignment",
-                lambda transport: storage_io.sign_download(
-                    transport,
-                    source["media_key"],
-                    bucket=owner.bucket,
-                    expires_in=LIMITS["execution_seconds"],
-                    align=False,
-                    audience="internal",
-                ),
-                object_key=source["media_key"],
-                sha256=source.get("sha256"),
-                size_bytes=source.get("size_bytes"),
-            )
+        try:
+            for source in preview.spec["sources"]:
+                urls[
+                    source["task_id"]
+                ] = await remote_channel.sign_executor_download_url(
+                    db,
+                    resolution=resolution,
+                    purpose="preview",
+                    project_id=preview.project_id,
+                    subject_id=preview.id,
+                    lease_fence_epoch=fence_epoch,
+                    owner=owner,
+                    owner_purpose="training-dataset",
+                    owner_id=version.id,
+                    artifact_name=source.get("image_path") or str(source["task_id"]),
+                    object_key=source["media_key"],
+                    sha256=source["sha256"],
+                    size_bytes=source.get("size_bytes"),
+                    expires_in=min(int(LIMITS["execution_seconds"]), 600),
+                )
+        except Exception as exc:
+            if (
+                preview.status == "running"
+                and preview.executor_id
+                and preview.boot_id is not None
+            ):
+                from types import SimpleNamespace
+
+                eff_token = (
+                    token if token is not None else token_for(preview, preview.claim_id)
+                )
+                err_msg = (
+                    f"预览材料签发或通道分发失败（已释放槽位，可按记录对账）：{exc}"
+                )
+                at_fail = now()
+                fail_digest = hashlib.sha256(
+                    f"preview_material_distribution_failed:{preview.id}:{err_msg}".encode(
+                        "utf-8"
+                    )
+                ).hexdigest()
+                fail_proof = SimpleNamespace(
+                    executor_id=preview.executor_id,
+                    boot_id=preview.boot_id,
+                    lease_token=eff_token,
+                    exited=True,
+                )
+                try:
+                    await db.rollback()
+                    await data.finish_executor(
+                        db,
+                        preview.id,
+                        fail_proof,
+                        "failed",
+                        at_fail,
+                        err_msg,
+                        fail_digest,
+                        {},
+                    )
+                    await _terminal_job(db, preview, "failed", at_fail, err_msg)
+                    await db.commit()
+                except Exception:
+                    await db.rollback()
+            raise
+    issued_at = preview.started_at or now()
     return dict(
         preview_id=str(preview.id),
-        lease_token=token_for(preview, preview.claim_id),
+        lease_token=token
+        if token is not None
+        else token_for(preview, preview.claim_id),
+        lease_ttl_seconds=30,
+        lease_expires_at=(issued_at + timedelta(seconds=30)).isoformat(),
         input_digest=preview.input_digest,
+        dataset_ownership=ownership,
         spec=preview.spec,
         source_urls=urls,
         stop=stop,
@@ -420,9 +649,14 @@ async def assignment(db, preview, *, stop=False):
 
 
 async def claim(db, body, *, training_authority: TrainingAuthorityPort):
-    if body.resource_id != resource_id():
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    allowed_preview_resources = set(
+        configured_preview_resource_ids(include_draining=True)
+    )
+    if body.resource_id not in allowed_preview_resources:
         raise HTTPException(status_code=409, detail="CPU 预览资源不属于当前节点")
-    lease = await lock_resource(db)
+    lease = await lock_resource(db, body.resource_id)
     if lease.preview_id:
         preview = await data.executor_preview(db, lease.preview_id)
         if (preview.executor_id, preview.boot_id, preview.claim_id) == (
@@ -430,11 +664,27 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             body.boot_id,
             body.claim_id,
         ):
-            token = token_for(preview, body.claim_id)
-            proof = ExecutorFence(
-                executor_id=body.executor_id, boot_id=body.boot_id, lease_token=token
+            replay_fence = (
+                preview.lease_fence_epoch
+                if preview.lease_fence_epoch is not None
+                else int(lease.fence_epoch or 0)
             )
-            if not await data.preview_matches(db, preview.id, proof):
+            matched_token: str | None = None
+            for candidate in candidate_preview_tokens(
+                preview,
+                body.claim_id,
+                resource_id_override=preview.resource_id or body.resource_id,
+                fence_epoch=replay_fence,
+            ):
+                proof = ExecutorFence(
+                    executor_id=body.executor_id,
+                    boot_id=body.boot_id,
+                    lease_token=candidate,
+                )
+                if await data.preview_matches(db, preview.id, proof):
+                    matched_token = candidate
+                    break
+            if matched_token is None:
                 raise HTTPException(
                     status_code=409, detail="执行器密钥变化，CPU 租约需要协调"
                 )
@@ -457,7 +707,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     if exc.status_code != 409:
                         raise
                     stop = True
-            return await assignment(db, preview, stop=stop)
+            return await assignment(db, preview, stop=stop, token=matched_token)
         return None
     if body.recover_only:
         return None
@@ -466,6 +716,8 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             status_code=409, detail="执行器未通过当前 CPU 预览协议与镜像验证"
         )
     await data.observe_executor(db, body, now())
+    if TrainingNodeRegistry().is_resource_draining(body.resource_id):
+        return None
     candidates = await data.queue(db, body.resource_id)
     for preview in candidates:
         if preview.expires_at <= now():
@@ -504,27 +756,44 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         ):
             await terminal(db, preview, "failed", "冻结数据身份发生变化")
             continue
+        from app.services import training_remote_channel as remote_channel
+
+        claim_preview_owner = storage_owner(preview)
+        remote_channel.ensure_transport_reachable(
+            remote_channel.resolve_resource_transport(
+                body.resource_id,
+                owner_endpoint_url=claim_preview_owner.ref.get("endpoint_url"),
+            )
+        )
+        next_fence_epoch = int(lease.fence_epoch or 0) + 1
         preview.executor_id, preview.boot_id, preview.claim_id = (
             body.executor_id,
             body.boot_id,
             body.claim_id,
         )
-        at = now()
-        await data.claim_preview(
-            db, preview.id, body, token_for(preview, body.claim_id), at
+        preview.resource_id = body.resource_id
+        preview.lease_fence_epoch = next_fence_epoch
+        token = token_for(
+            preview,
+            body.claim_id,
+            resource_id_override=body.resource_id,
+            fence_epoch=next_fence_epoch,
         )
+        at = now()
+        await data.claim_preview(db, preview.id, body, token, at)
+        lease.fence_epoch = next_fence_epoch
         preview.runtime, preview.status = body.runtime, "running"
         preview.started_at = preview.heartbeat_at = at
         await jobs.mark_running(db, preview.async_job_id)
-        return await assignment(db, preview)
+        return await assignment(db, preview, token=token)
     return None
 
 
 async def fenced(db, preview_id, body, *, allow_terminal=False):
-    lease = await lock_resource(db)
     preliminary = await data.executor_preview(db, preview_id)
     if preliminary is None:
         raise HTTPException(status_code=404, detail="原生预览不存在")
+    lease = await lock_resource(db, preliminary.resource_id or resource_id())
     from app.services.project_write_guard import lock_actor_project_authority
 
     if preliminary.creator_id:
@@ -537,7 +806,14 @@ async def fenced(db, preview_id, body, *, allow_terminal=False):
         or not await data.preview_matches(db, preview.id, body)
         or (
             not allow_terminal
-            and (lease.preview_id != preview.id or preview.status in TERMINAL)
+            and (
+                lease.preview_id != preview.id
+                or preview.status in TERMINAL
+                or (
+                    preview.lease_fence_epoch is not None
+                    and int(lease.fence_epoch or 0) != int(preview.lease_fence_epoch)
+                )
+            )
         )
     ):
         raise HTTPException(
@@ -581,7 +857,7 @@ async def heartbeat(db, preview_id, body, *, training_authority: TrainingAuthori
     elif preview.status == "lost":
         preview.status = "running"
     preview.heartbeat_at = at
-    return dict(stop=bool(stop), reason=stop)
+    return dict(stop=bool(stop), reason=stop, lease_ttl_seconds=30)
 
 
 def prefix(preview):
@@ -612,7 +888,9 @@ def artifact_key(owner, name, key=_GENERATE_KEY):
 
 
 async def uploads(db, preview_id, body, *, training_authority: TrainingAuthorityPort):
-    _, preview = await fenced(db, preview_id, body)
+    from app.services import training_remote_channel as remote_channel
+
+    lease, preview = await fenced(db, preview_id, body)
     await training.authority(
         training_authority,
         project_id=preview.project_id,
@@ -636,6 +914,11 @@ async def uploads(db, preview_id, body, *, training_authority: TrainingAuthority
         raise HTTPException(status_code=422, detail="预览产物清单不完整或超过上限")
     if preview.upload_inventory and preview.upload_inventory != inventory:
         raise HTTPException(status_code=409, detail="已授权的预览产物不能改写")
+    resolution = remote_channel.resolve_resource_transport(
+        preview.resource_id or resource_id(),
+        owner_endpoint_url=owner.ref.get("endpoint_url"),
+    )
+    remote_channel.ensure_transport_reachable(resolution)
     await data.authorize_uploads(
         db,
         preview.id,
@@ -643,13 +926,35 @@ async def uploads(db, preview_id, body, *, training_authority: TrainingAuthority
         inventory,
         now() + timedelta(seconds=LIMITS["put_seconds"]),
     )
+    fence_epoch = int(preview.lease_fence_epoch or lease.fence_epoch or 0)
+    entries = [
+        {
+            "name": name,
+            "key": artifact_key(owner, name),
+            "sha256": spec["sha256"],
+            "size_bytes": spec["size_bytes"],
+            "metadata": {
+                "preview-id": str(preview.id),
+                "input-digest": preview.input_digest,
+                "sha256": spec["sha256"],
+            },
+        }
+        for name, spec in inventory.items()
+    ]
     await db.commit()
-    return await storage_io.run(
+    return await remote_channel.sign_executor_upload_urls(
         db,
-        owner,
-        "training_preview_upload_urls",
-        lambda transport: _upload_urls(transport, owner, preview, inventory),
-        source_boot=body.boot_id,
+        resolution=resolution,
+        purpose="preview",
+        project_id=preview.project_id,
+        subject_id=preview.id,
+        lease_fence_epoch=fence_epoch,
+        boot_id=body.boot_id,
+        owner=owner,
+        owner_purpose="training-preview",
+        owner_id=preview.id,
+        entries=entries,
+        expires_in=LIMITS["put_seconds"],
     )
 
 
@@ -898,6 +1203,17 @@ async def recover(db, preview_id, body):
     """Release a crashed boot's CPU preview lease after confirmed process exit."""
     lease, preview = await fenced(db, preview_id, body, allow_terminal=True)
     if preview.status in TERMINAL:
+        if preview.finish_digest is not None or (
+            preview.lease_fence_epoch is not None
+            and int(lease.fence_epoch or 0) != int(preview.lease_fence_epoch)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "stale_preview",
+                    "message": "CPU 预览租约已变化，拒绝迟到恢复回报",
+                },
+            )
         return preview
     if lease.preview_id != preview.id:
         raise HTTPException(
@@ -1065,32 +1381,33 @@ async def output(preview, *, include_report=True, db):
 
 
 async def cleanup(db):
-    lease = await lock_resource(db)
     stopping = 0
-    if lease.preview_id:
-        active = await data.executor_preview(db, lease.preview_id, lock=True)
-        cutoff = now() - timedelta(seconds=30)
-        if (
-            active
-            and active.status == "running"
-            and active.heartbeat_at
-            and active.heartbeat_at < cutoff
-        ):
-            active.status, active.error_message = (
-                "lost",
-                "执行器心跳失联；CPU 租约保留，等待确认进程退出",
-            )
-            await data.declare_lost(db, active.id, cutoff, active.error_message)
-        if active and active.expires_at <= now() and active.status == "running":
-            active.status, active.error_message = (
-                "cancelling",
-                "原生预览已过期，等待确认进程退出",
-            )
-            await data.cancel(db, active.id, active.error_message)
-            await jobs.request_cancel(db, active.async_job_id)
-            stopping += 1
-        elif active and active.expires_at <= now() and active.status == "lost":
-            await jobs.request_cancel(db, active.async_job_id)
+    for preview_res_id in configured_preview_resource_ids(include_draining=True):
+        lease = await lock_resource(db, preview_res_id)
+        if lease.preview_id:
+            active = await data.executor_preview(db, lease.preview_id, lock=True)
+            cutoff = now() - timedelta(seconds=30)
+            if (
+                active
+                and active.status == "running"
+                and active.heartbeat_at
+                and active.heartbeat_at < cutoff
+            ):
+                active.status, active.error_message = (
+                    "lost",
+                    "执行器心跳失联；CPU 租约保留，等待确认进程退出",
+                )
+                await data.declare_lost(db, active.id, cutoff, active.error_message)
+            if active and active.expires_at <= now() and active.status == "running":
+                active.status, active.error_message = (
+                    "cancelling",
+                    "原生预览已过期，等待确认进程退出",
+                )
+                await data.cancel(db, active.id, active.error_message)
+                await jobs.request_cancel(db, active.async_job_id)
+                stopping += 1
+            elif active and active.expires_at <= now() and active.status == "lost":
+                await jobs.request_cancel(db, active.async_job_id)
     await db.commit()
     rows = await data.cleanup_queue(db, now())
     removed = 0

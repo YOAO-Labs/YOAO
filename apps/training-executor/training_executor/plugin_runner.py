@@ -9,8 +9,10 @@ import math
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import signal
+import stat
 import subprocess
 import threading
 import time
@@ -24,6 +26,7 @@ from yoao.container_runtime import (
     ContainerRuntimePort,
     DetachedContainerSpec,
     LocalDockerRuntime,
+    OneShotContainerSpec,
 )
 from yoao.errors import SDKError
 from yoao_inference_contract.plugin import validate_oci_digest_reference
@@ -265,6 +268,73 @@ def _parse_local_plugins_payload(raw_text: str) -> dict[str, dict[str, Any]]:
     return allowlist
 
 
+def _verify_local_plugins_file_security(path: Path) -> None:
+    """Enforce symlink, regular-file, ownership, and non-group/world-writable checks on TRAINING_LOCAL_PLUGINS_FILE."""
+    if path.is_symlink():
+        raise ValueError(f"TRAINING_LOCAL_PLUGINS_FILE must not be a symlink: {path}")
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"TRAINING_LOCAL_PLUGINS_FILE must be a regular file: {path}")
+    if os.name == "posix":
+        euid = os.geteuid()
+        if st.st_uid not in {euid, 0}:
+            raise ValueError(
+                f"TRAINING_LOCAL_PLUGINS_FILE owner uid={st.st_uid} does not match executor uid={euid} or root"
+            )
+        if st.st_mode & 0o022:
+            raise ValueError(
+                f"TRAINING_LOCAL_PLUGINS_FILE must not be group/world writable (mode={oct(st.st_mode & 0o777)}): {path}"
+            )
+
+
+def _verify_allowlist_entry_digests(plugin_id: str, entry: Mapping[str, Any]) -> None:
+    """Verify optional entrypoint_sha256 / lockfile_sha256 digests declared in a trusted local plugin entry."""
+    pkg_raw = entry.get("package_dir") or entry.get("cwd")
+    pkg_dir = (
+        Path(str(pkg_raw)).resolve()
+        if isinstance(pkg_raw, str) and pkg_raw.strip()
+        else None
+    )
+
+    for field_name, default_rel in (
+        ("lockfile_sha256", "uv.lock"),
+        ("entrypoint_sha256", None),
+    ):
+        expected = entry.get(field_name)
+        if expected is None:
+            continue
+        if not isinstance(expected, str) or len(expected.strip()) != 64:
+            raise ValueError(
+                f"Local plugin {plugin_id!r} {field_name} must be 64-hex sha256"
+            )
+        norm_expected = expected.strip().lower()
+        target_path: Path | None = None
+        if field_name == "lockfile_sha256":
+            lock_rel = str(entry.get("lockfile") or default_rel)
+            if pkg_dir is not None:
+                target_path = pkg_dir / lock_rel
+        else:
+            ep_file = entry.get("entrypoint_file")
+            if isinstance(ep_file, str) and ep_file.strip():
+                p = Path(ep_file.strip())
+                target_path = (
+                    p
+                    if p.is_absolute()
+                    else (pkg_dir / p if pkg_dir is not None else p)
+                )
+        if target_path is None:
+            continue
+        if target_path.is_symlink() or not target_path.is_file():
+            raise ValueError(
+                f"Local plugin {plugin_id!r} {field_name} target missing or symlink: {target_path}"
+            )
+        actual = hashlib.sha256(target_path.read_bytes()).hexdigest().lower()
+        if actual != norm_expected:
+            raise ValueError(
+                f"Local plugin {plugin_id!r} {field_name} mismatch: expected {norm_expected}, got {actual}"
+            )
+
+
 def load_local_plugins_allowlist(
     env: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
@@ -272,10 +342,18 @@ def load_local_plugins_allowlist(
     allowlist: dict[str, dict[str, Any]] = {}
     file_path = source.get("TRAINING_LOCAL_PLUGINS_FILE", "").strip()
     if file_path:
-        allowlist.update(_parse_local_plugins_payload(Path(file_path).read_text()))
+        path = Path(file_path)
+        _verify_local_plugins_file_security(path)
+        parsed = _parse_local_plugins_payload(path.read_text(encoding="utf-8"))
+        for pid, entry in parsed.items():
+            _verify_allowlist_entry_digests(pid, entry)
+        allowlist.update(parsed)
     inline = source.get("TRAINING_LOCAL_PLUGINS_JSON", "").strip()
     if inline:
-        allowlist.update(_parse_local_plugins_payload(inline))
+        parsed_inline = _parse_local_plugins_payload(inline)
+        for pid, entry in parsed_inline.items():
+            _verify_allowlist_entry_digests(pid, entry)
+        allowlist.update(parsed_inline)
     return allowlist
 
 
@@ -302,19 +380,78 @@ def resolve_local_plugin_entrypoint(
     return allowed
 
 
+def resolve_local_plugin_package_dir(
+    plugin_id: str,
+    allowlist: Mapping[str, Mapping[str, Any]],
+    *,
+    requested_package_dir: str | Path | None = None,
+) -> Path | None:
+    entry = allowlist.get(plugin_id)
+    if entry is None:
+        raise InputMismatchError(
+            f"Local plugin {plugin_id!r} is not present in the host allowlist"
+        )
+    raw_allowed_dir = entry.get("package_dir") or entry.get("cwd")
+    allowed_dir: Path | None = None
+    if isinstance(raw_allowed_dir, str) and raw_allowed_dir.strip():
+        candidate = Path(raw_allowed_dir.strip())
+        if candidate.is_symlink():
+            raise InputMismatchError(
+                f"Local plugin {plugin_id!r} package_dir must not be a symlink"
+            )
+        allowed_dir = candidate.resolve()
+        if not allowed_dir.is_dir():
+            raise InputMismatchError(
+                f"Local plugin {plugin_id!r} package_dir does not exist"
+            )
+    if requested_package_dir is not None and str(requested_package_dir).strip():
+        req_raw = Path(str(requested_package_dir).strip())
+        if req_raw.is_symlink():
+            raise InputMismatchError(
+                f"Requested local plugin {plugin_id!r} package_dir must not be a symlink"
+            )
+        req_resolved = req_raw.resolve()
+        if allowed_dir is None or req_resolved != allowed_dir:
+            raise InputMismatchError(
+                f"Local plugin {plugin_id!r} package_dir differs from the host allowlist"
+            )
+    return allowed_dir
+
+
+_REMOTE_DOCKER_HOST_PREFIXES = ("tcp://", "ssh://", "http://", "https://")
+
+
 def resolve_container_runtime(
     env: Mapping[str, str] | None = None,
 ) -> ContainerRuntimePort | None:
     source = os.environ if env is None else env
     raw = source.get("TRAINING_CONTAINER_RUNTIME")
-    if raw is None or not raw.strip():
+    cleaned = raw.strip() if raw is not None else ""
+    if cleaned.lower() == "none":
+        return None
+    docker_host = source.get("DOCKER_HOST", "").strip().lower()
+    if any(docker_host.startswith(prefix) for prefix in _REMOTE_DOCKER_HOST_PREFIXES):
+        raise InputMismatchError(
+            "Remote DOCKER_HOST is forbidden for host training container mounts"
+        )
+    if not cleaned:
         return (
             LocalDockerRuntime(executable="docker") if shutil.which("docker") else None
         )
-    cleaned = raw.strip()
-    if cleaned.lower() == "none":
-        return None
     return LocalDockerRuntime(executable=cleaned)
+
+
+_FORBIDDEN_CHILD_ENV_PREFIXES = (
+    "SECRET_KEY",
+    "DATABASE_URL",
+    "TRAINING_EXECUTOR_TOKEN",
+    "TRAINING_LEASE_SIGNING_KEY",
+    "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
+    "YOAO_NODE_",
+    "YOAO_API_KEY",
+    "AWS_SECRET_",
+    "MINIO_ROOT_",
+)
 
 
 def scrubbed_local_env(
@@ -333,7 +470,13 @@ def scrubbed_local_env(
         env["CUDA_VISIBLE_DEVICES"] = ""
         env["NVIDIA_VISIBLE_DEVICES"] = "void"
     if extra:
-        env.update(extra)
+        for key, value in extra.items():
+            upper = key.upper()
+            if any(
+                upper.startswith(prefix) for prefix in _FORBIDDEN_CHILD_ENV_PREFIXES
+            ):
+                continue
+            env[key] = value
     return env
 
 
@@ -487,6 +630,66 @@ def build_train_container_spec(
             "--output",
             "/work/output",
         ),
+        pids_limit=_bounded_positive_int(
+            resource,
+            "pids_limit",
+            DEFAULT_PIDS_LIMIT,
+            minimum=MIN_PIDS_LIMIT,
+            maximum=MAX_PIDS_LIMIT,
+        ),
+        shm_size_mb=_bounded_positive_int(
+            resource,
+            "shm_size_mb",
+            DEFAULT_SHM_SIZE_MB,
+            minimum=MIN_SHM_SIZE_MB,
+            maximum=MAX_SHM_SIZE_MB,
+        ),
+    )
+    spec.validate()
+    return spec
+
+
+def build_oneshot_trainer_container_spec(
+    *,
+    image: str,
+    entrypoint: Sequence[str],
+    args: Sequence[str],
+    input_dir: Path | None = None,
+    resource: Mapping[str, Any] | None = None,
+    requires_gpu: bool = False,
+    slot_gpu_uuid: str | None = None,
+) -> OneShotContainerSpec:
+    try:
+        validate_oci_digest_reference(image)
+    except ValueError as exc:
+        raise InputMismatchError(
+            "Plugin container image must be pinned to a sha256 digest"
+        ) from exc
+    validated_entrypoint = validate_plugin_entrypoint(
+        entrypoint, allow_absolute_head=True
+    )
+    if requires_gpu and not slot_gpu_uuid:
+        raise InputMismatchError(
+            "Plugin requires a GPU slot but executor has no physical GPU"
+        )
+    mounts: list[ContainerMount] = []
+    if input_dir is not None:
+        mounts.append(ContainerMount(input_dir.resolve(), "/work/input", readonly=True))
+    env = (
+        ()
+        if requires_gpu
+        else (("NVIDIA_VISIBLE_DEVICES", "void"), ("CUDA_VISIBLE_DEVICES", ""))
+    )
+    spec = OneShotContainerSpec(
+        image=image,
+        command=(*validated_entrypoint, *(str(a) for a in args)),
+        network="none",
+        memory_mb=_bounded_memory_mb(resource),
+        cpus=_bounded_cpus(resource),
+        user=_current_uid_gid(),
+        gpu_uuid=slot_gpu_uuid if requires_gpu else None,
+        env=env,
+        mounts=tuple(mounts),
         pids_limit=_bounded_positive_int(
             resource,
             "pids_limit",
@@ -725,6 +928,8 @@ def launch_local_process(
     requires_gpu: bool = False,
     gpu_uuid: str | None = None,
     lock_fd: int | None = None,
+    cwd: Path | None = None,
+    memory_mb: int | None = None,
     stdout: Any = subprocess.PIPE,
     env_overrides: Mapping[str, str] | None = None,
     grace_seconds: tuple[float, float, float] = (10.0, 10.0, 10.0),
@@ -732,6 +937,7 @@ def launch_local_process(
     entrypoint = resolve_local_plugin_entrypoint(
         plugin_id, allowlist, requested_entrypoint=requested_entrypoint
     )
+    resolved_cwd = cwd or resolve_local_plugin_package_dir(plugin_id, allowlist)
     if requires_gpu and not gpu_uuid:
         raise InputMismatchError(
             "Plugin requires a GPU slot but executor has no physical GPU"
@@ -740,12 +946,25 @@ def launch_local_process(
         requires_gpu=requires_gpu, gpu_uuid=gpu_uuid, extra=env_overrides
     )
     pass_fds = (lock_fd,) if lock_fd is not None else ()
+
+    def _preexec() -> None:
+        if memory_mb is not None and memory_mb >= MIN_MEMORY_MB:
+            limit_bytes = max(int(memory_mb) * 8, 2048) * 1024 * 1024
+            try:
+                _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+                if hard == resource.RLIM_INFINITY or limit_bytes <= hard:
+                    resource.setrlimit(resource.RLIMIT_AS, (limit_bytes, hard))
+            except (OSError, ValueError):
+                pass
+
     process = subprocess.Popen(
         [*entrypoint, *args],
+        cwd=str(resolved_cwd) if resolved_cwd is not None else None,
         stdout=stdout,
         stderr=subprocess.STDOUT,
         start_new_session=True,
         pass_fds=pass_fds,
+        preexec_fn=_preexec if (os.name == "posix" and memory_mb is not None) else None,
         env=env,
     )
     return LocalProcessJobHandle(process, grace_seconds=grace_seconds)

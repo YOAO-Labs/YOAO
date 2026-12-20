@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   adminPluginDeploymentsApi,
@@ -8,6 +8,7 @@ import {
   type PluginDeployJobOut,
   type ResolvePluginImageOut,
 } from "@/api/adminPluginDeployments";
+import { adminTrainerPluginsApi, type TrainerTrialJobOut } from "@/api/adminTrainerPlugins";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
@@ -16,13 +17,51 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 
-import {
-  DeployerStatusBanner,
-  DeployJobProgressPanel,
-  type TrainerContainerOnboardPrefill,
-} from "./PluginDeployJobViews";
-import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
+import type { TrainerContainerOnboardPrefill } from "./PluginDeployJobViews";
 import { OCI_DIGEST_RE } from "./pluginRegisterFormHelpers";
+import { TrainingNodeSetupPanel } from "./TrainingNodeSetupPanel";
+
+const TRIAL_PHASE_LABELS: Record<string, string> = {
+  queued: "等待训练执行器领单",
+  preparing: "准备隔离试训目录",
+  describing: "提取能力快照",
+  validating_config: "校验训练配置契约",
+  training: "执行固定样本试训",
+  verifying: "核验事件、权重与成员回执",
+  completed: "试训核验通过",
+  failed: "试训未通过",
+  cancelled: "试训已取消",
+};
+
+function toSyntheticCompletedJob(trial: TrainerTrialJobOut): PluginDeployJobOut {
+  const phase: PluginDeployJobOut["phase"] =
+    trial.status === "succeeded" ? "complete" : "qualifying";
+  return {
+    id: trial.id,
+    action: "onboard_trainer_container",
+    deployment: trial.resource_id ?? "training-executor",
+    status: trial.status === "succeeded" ? "succeeded" : "failed",
+    phase,
+    created_at: trial.created_at,
+    updated_at: trial.updated_at,
+    request_summary: {
+      execution_mode: trial.execution_mode,
+      image: trial.artifact,
+      package_path: trial.package_path,
+      source_tier: trial.source_tier,
+      auto_enable: trial.auto_enable,
+    },
+    events: [],
+    logs: [],
+    error: trial.error_message,
+    result: {
+      plugin_id: trial.result_plugin?.plugin_id ?? trial.plugin_id,
+      status: trial.result_plugin?.status ?? null,
+      trial_published: false,
+    },
+    requires_inspection: false,
+  };
+}
 
 export interface TrainerContainerOnboardModalProps {
   open: boolean;
@@ -38,48 +77,76 @@ export function TrainerContainerOnboardModal({
   open,
   prefill,
   deployerStatus,
-  statusLoading,
   onRefreshStatus,
   onClose,
   onJobCompleted,
 }: TrainerContainerOnboardModalProps): ReactNode {
   const idPrefix = useId();
+  const notifiedTrialIdRef = useRef<string | null>(null);
 
-  const [selectedDeployment, setSelectedDeployment] = useState<string>("");
+  const [executionMode, setExecutionMode] = useState<"container" | "local_process">("container");
   const [image, setImage] = useState("");
-  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
-  const [autoEnable, setAutoEnable] = useState(false);
+  const [packagePath, setPackagePath] = useState("");
+  const [autoEnable, setAutoEnable] = useState(true);
   const [resolvingImage, setResolvingImage] = useState(false);
   const [resolvedMeta, setResolvedMeta] = useState<ResolvePluginImageOut | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [activeTrial, setActiveTrial] = useState<TrainerTrialJobOut | null>(null);
 
   const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
+  const selectedNode = useMemo(
+    () =>
+      (prefill?.deployment ? nodes.find((n) => n.deployment === prefill.deployment) : null) ??
+      nodes.find((n) => n.available) ??
+      nodes[0] ??
+      null,
+    [nodes, prefill?.deployment],
+  );
 
   useEffect(() => {
     if (!open) return;
+    notifiedTrialIdRef.current = null;
     setErrorMsg(null);
     setSubmitting(false);
-    setActiveJobId(null);
+    setCancelling(false);
+    setActiveTrial(null);
     setResolvedMeta(null);
+    setExecutionMode("container");
     setImage(prefill?.image ?? "");
-    setSourceTier(prefill?.sourceTier ?? "third_party");
-    setAutoEnable(prefill?.autoEnable ?? false);
-    setSelectedDeployment(prefill?.deployment ?? "");
+    setPackagePath("");
+    setAutoEnable(prefill?.autoEnable ?? true);
   }, [open, prefill]);
 
-  const selectedNode = useMemo(() => {
-    if (selectedDeployment) {
-      const match = nodes.find((n) => n.deployment === selectedDeployment);
-      if (match) return match;
+  useEffect(() => {
+    if (!open || !activeTrial) return;
+    if (
+      activeTrial.status === "succeeded" ||
+      activeTrial.status === "failed" ||
+      activeTrial.status === "cancelled"
+    ) {
+      if (activeTrial.status === "succeeded" && notifiedTrialIdRef.current !== activeTrial.id) {
+        notifiedTrialIdRef.current = activeTrial.id;
+        onJobCompleted(toSyntheticCompletedJob(activeTrial));
+      }
+      return;
     }
-    if (prefill?.deployment) {
-      const prefillMatch = nodes.find((n) => n.deployment === prefill.deployment);
-      if (prefillMatch) return prefillMatch;
-    }
-    return nodes.find((n) => n.available) ?? nodes[0] ?? null;
-  }, [nodes, selectedDeployment, prefill?.deployment]);
+
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void adminTrainerPluginsApi
+        .getTrial(activeTrial.id)
+        .then((latest) => {
+          if (!cancelled) setActiveTrial(latest);
+        })
+        .catch(() => undefined);
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, activeTrial, onJobCompleted]);
 
   const trainerCatalogImages = useMemo(() => {
     const raw = selectedNode?.catalog_images ?? [];
@@ -91,7 +158,7 @@ export function TrainerContainerOnboardModal({
   const handleResolveImage = async (): Promise<string | null> => {
     const raw = image.trim();
     if (!raw) {
-      setErrorMsg("请先输入训练器镜像地址（支持 repo:tag 或 repo@sha256:...）。");
+      setErrorMsg("请先输入训练器镜像地址。");
       return null;
     }
     setErrorMsg(null);
@@ -117,101 +184,274 @@ export function TrainerContainerOnboardModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
-    if (!selectedNode?.available) {
-      setErrorMsg(
-        selectedNode?.reason ?? "所选部署节点当前不可用，请切换在线节点或刷新状态后重试。",
-      );
-      return;
-    }
-    let finalImage = image.trim();
-    if (!finalImage) {
-      setErrorMsg("请填写或选择训练器容器镜像。");
-      return;
-    }
-    if (!OCI_DIGEST_RE.test(finalImage)) {
-      const resolved = await handleResolveImage();
-      if (!resolved) return;
-      finalImage = resolved;
+
+    let finalImage: string | null = null;
+    let finalPackagePath: string | null = null;
+    if (executionMode === "container") {
+      let candidate = image.trim();
+      if (!candidate) {
+        setErrorMsg("请填写或选择训练器容器镜像。");
+        return;
+      }
+      if (!OCI_DIGEST_RE.test(candidate) && selectedNode?.available) {
+        const resolved = await handleResolveImage();
+        if (!resolved) return;
+        candidate = resolved;
+      }
+      finalImage = candidate;
+    } else {
+      const trimmedPkg = packagePath.trim();
+      if (!trimmedPkg) {
+        setErrorMsg("请填写可信训练器包在训练节点上的绝对目录路径。");
+        return;
+      }
+      finalPackagePath = trimmedPkg;
     }
 
     setSubmitting(true);
     try {
-      const created = await adminPluginDeploymentsApi.submitJob({
-        action: "onboard_trainer_container",
-        expected_deployment: selectedNode.deployment,
-        expected_runner_id: selectedNode.runner_id,
-        onboard_trainer: {
-          image: finalImage,
-          source_tier: sourceTier,
-          auto_enable: autoEnable,
-        },
+      const created = await adminTrainerPluginsApi.startTrial({
+        execution_mode: executionMode,
+        image: finalImage,
+        package_path: finalPackagePath,
+        plugin_id: resolvedMeta?.plugin_id ?? null,
+        catalog_id: prefill?.catalogId ?? null,
+        auto_enable: autoEnable,
       });
-      setActiveJobId(created.id);
+      notifiedTrialIdRef.current = null;
+      setActiveTrial(created);
       onRefreshStatus();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "提交训练器容器接入任务失败，请检查参数后重试。",
+        err instanceof Error ? err.message : "提交执行器试训任务失败，请检查参数后重试。",
       );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleRetryFailedJob = (job: PluginDeployJobOut) => {
-    const summary = job.request_summary;
-    if (summary) {
-      if (typeof summary.image === "string") setImage(summary.image);
-      if (summary.source_tier === "official" || summary.source_tier === "third_party") {
-        setSourceTier(summary.source_tier);
-      }
-      if (typeof summary.auto_enable === "boolean") setAutoEnable(summary.auto_enable);
+  const handleCancelTrial = async () => {
+    if (!activeTrial) return;
+    setCancelling(true);
+    try {
+      const updated = await adminTrainerPluginsApi.cancelTrial(activeTrial.id);
+      setActiveTrial(updated);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "取消试训任务失败");
+    } finally {
+      setCancelling(false);
     }
-    setSelectedDeployment(job.deployment);
-    setActiveJobId(null);
+  };
+
+  const handleRetryInPlace = () => {
+    if (activeTrial) {
+      setExecutionMode(activeTrial.execution_mode);
+      if (activeTrial.artifact) setImage(activeTrial.artifact);
+      if (activeTrial.package_path) setPackagePath(activeTrial.package_path);
+      setAutoEnable(activeTrial.auto_enable);
+    }
+    notifiedTrialIdRef.current = null;
+    setActiveTrial(null);
     setErrorMsg(null);
   };
 
+  const modeSelectId = `${idPrefix}-mode`;
+  const modeHintId = `${idPrefix}-mode-hint`;
+  const catalogImgSelectId = `${idPrefix}-cat-img`;
+  const catalogImgHintId = `${idPrefix}-cat-img-hint`;
   const imageId = `${idPrefix}-image`;
   const imageHintId = `${idPrefix}-image-hint`;
+  const pkgPathId = `${idPrefix}-pkg-path`;
+  const pkgHintId = `${idPrefix}-pkg-hint`;
 
-  const modalTitle = activeJobId
-    ? "训练器自动接入进度与日志"
+  const modalTitle = activeTrial
+    ? "训练执行器试训进度与结果"
     : prefill?.displayName
-      ? `训练器容器自动接入 · ${prefill.displayName}`
-      : "训练器容器自动接入";
+      ? `训练器试训接入 · ${prefill.displayName}`
+      : "训练器试训接入";
+
+  const trialTerminal =
+    activeTrial?.status === "succeeded" ||
+    activeTrial?.status === "failed" ||
+    activeTrial?.status === "cancelled";
 
   return (
     <Modal open={open} onClose={onClose} title={modalTitle} width={760}>
       <div className="flex flex-col gap-4">
-        <DeployerStatusBanner
-          deployerStatus={deployerStatus}
-          statusLoading={statusLoading}
-          showOfflineGuide={!activeJobId}
-          selectedDeployment={selectedNode?.deployment ?? null}
-          onSelectDeployment={activeJobId ? undefined : setSelectedDeployment}
-          showRemoteGuide={!activeJobId}
-          onRefreshStatus={onRefreshStatus}
-        />
+        {activeTrial ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    activeTrial.status === "succeeded"
+                      ? "success"
+                      : activeTrial.status === "failed"
+                        ? "danger"
+                        : activeTrial.status === "cancelled"
+                          ? "warning"
+                          : "accent"
+                  }
+                  dot
+                >
+                  {TRIAL_PHASE_LABELS[activeTrial.phase] ?? activeTrial.phase}
+                </Badge>
+                <Badge variant={activeTrial.source_tier === "official" ? "accent" : "outline"}>
+                  {activeTrial.source_tier === "official" ? "目录已核验官方源" : "第三方来源"}
+                </Badge>
+                {activeTrial.resource_id && (
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {activeTrial.resource_id}
+                  </span>
+                )}
+              </div>
+              {!trialTerminal && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={cancelling || activeTrial.cancel_requested}
+                  onClick={() => void handleCancelTrial()}
+                >
+                  {activeTrial.cancel_requested ? "正在取消…" : "取消试训"}
+                </Button>
+              )}
+            </div>
 
-        {activeJobId ? (
-          <DeployJobProgressPanel
-            open={open}
-            jobId={activeJobId}
-            onClose={onClose}
-            onJobCompleted={onJobCompleted}
-            onRetryJob={handleRetryFailedJob}
-          />
+            {activeTrial.trial_evidence && (
+              <dl className="m-0 grid grid-cols-3 gap-3 border-t border-border pt-3 text-xs max-sm:grid-cols-1">
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-muted-foreground">协议与事件数</dt>
+                  <dd className="m-0 font-sans tabular-nums text-foreground">
+                    <span className="font-mono">yoao-trainer/v1</span> ·{" "}
+                    {activeTrial.trial_evidence.events_count} 条事件
+                  </dd>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-muted-foreground">已核验权重产物</dt>
+                  <dd className="m-0 font-sans tabular-nums text-foreground">
+                    {activeTrial.trial_evidence.weights.length} 项（摘要与字节数已校验）
+                  </dd>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-muted-foreground">发布隔离门禁</dt>
+                  <dd className="m-0 text-status-success">试训产物未发布至模型列表</dd>
+                </div>
+              </dl>
+            )}
+
+            {activeTrial.result_plugin && (
+              <p className="m-0 border-t border-border pt-3 text-xs text-muted-foreground">
+                训练器{" "}
+                <span className="font-mono text-foreground">
+                  {activeTrial.result_plugin.plugin_id}
+                </span>{" "}
+                当前状态：
+                <span className="font-medium text-foreground">
+                  {activeTrial.result_plugin.status === "enabled"
+                    ? "已自动启用"
+                    : "已通过试训待超级管理员审批启用"}
+                </span>
+              </p>
+            )}
+
+            {activeTrial.error_message && (
+              <div
+                role="alert"
+                className="rounded-md bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                {activeTrial.error_message}
+              </div>
+            )}
+
+            {activeTrial.logs.length > 0 && (
+              <pre className="m-0 max-h-48 overflow-auto border-t border-border pt-2 font-mono text-xs text-muted-foreground">
+                {activeTrial.logs.join("\n")}
+              </pre>
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+              {(activeTrial.status === "failed" || activeTrial.status === "cancelled") && (
+                <Button type="button" size="sm" variant="primary" onClick={handleRetryInPlace}>
+                  原地重试试训
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant={activeTrial.status === "succeeded" ? "primary" : "ghost"}
+                onClick={onClose}
+              >
+                {activeTrial.status === "succeeded" ? "完成" : "关闭"}
+              </Button>
+            </div>
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-            {trainerCatalogImages.length > 0 && (
+            <TrainingNodeSetupPanel selectedDeployerNode={selectedNode} />
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor={modeSelectId} className="text-xs font-medium text-foreground">
+                训练器交付方式
+              </label>
+              <Select
+                id={modeSelectId}
+                label="训练器交付方式"
+                className="w-full"
+                value={executionMode}
+                aria-describedby={modeHintId}
+                onValueChange={(next) => {
+                  const mode = next === "local_process" ? "local_process" : "container";
+                  setExecutionMode(mode);
+                  setErrorMsg(null);
+                }}
+                items={[
+                  { value: "container", label: "容器镜像" },
+                  { value: "local_process", label: "可信本地包" },
+                ]}
+              />
+              <span id={modeHintId} className="text-xs text-muted-foreground">
+                试训由在线训练执行器统一领取并运行{" "}
+                <span className="font-mono">yoao-trainer/v1</span> 标准协议（
+                <span className="font-mono">validate-config</span> 与{" "}
+                <span className="font-mono">train --spec --output</span>
+                ）。来源信任由已验证官方目录与节点白名单决定，无需手工填写来源或资格报告。
+              </span>
+            </div>
+
+            {executionMode === "local_process" && (
               <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-foreground">
-                  快速选择节点已有训练器镜像
+                <label htmlFor={pkgPathId} className="text-xs font-medium text-foreground">
+                  可信训练器包目录
+                </label>
+                <Input
+                  id={pkgPathId}
+                  value={packagePath}
+                  onChange={(e) => setPackagePath(e.target.value)}
+                  placeholder="/opt/yoao-trainers/libreyolo"
+                  aria-describedby={pkgHintId}
+                  className="font-mono"
+                  required
+                />
+                <span id={pkgHintId} className="text-xs text-muted-foreground">
+                  须位于训练执行器宿主机的白名单目录内；执行器将校验{" "}
+                  <span className="font-mono">yoao-plugin.json</span>{" "}
+                  入口并在受限进程组中完成单次试训与完整进程树回收。
                 </span>
+              </div>
+            )}
+
+            {executionMode === "container" && trainerCatalogImages.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor={catalogImgSelectId} className="text-xs font-medium text-foreground">
+                  已有训练器镜像
+                </label>
                 <Select
-                  label="快速选择节点已有训练器镜像"
+                  id={catalogImgSelectId}
+                  label="已有训练器镜像"
                   className="w-full"
-                  placeholder="从私有仓库或本地缓存选择训练器镜像…"
+                  placeholder="选择本地已缓存的训练器镜像"
+                  aria-describedby={catalogImgHintId}
                   value={trainerCatalogImages.some((o) => o.image === image) ? image : null}
                   onValueChange={(next) => {
                     setImage(next);
@@ -219,98 +459,84 @@ export function TrainerContainerOnboardModal({
                   }}
                   items={trainerCatalogImages.map((item) => ({
                     value: item.image,
-                    label: `${item.repo_tag ?? item.repository} · ${item.digest.slice(0, 14)}`,
+                    label: item.repo_tag ?? item.repository,
                   }))}
                 />
+                <span id={catalogImgHintId} className="text-xs text-muted-foreground">
+                  选择后将自动填入不可变摘要引用。
+                </span>
               </div>
             )}
 
-            <div className="flex flex-col gap-1">
-              <label htmlFor={imageId} className="text-xs font-medium text-foreground">
-                训练器镜像（支持 <span className="font-mono">repo:tag</span> 自动解析为{" "}
-                <span className="font-mono">@sha256</span>）
-              </label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id={imageId}
-                  value={image}
-                  onChange={(e) => {
-                    setImage(e.target.value);
-                    setResolvedMeta(null);
-                  }}
-                  placeholder="ghcr.io/yoao-labs/trainer-libreyolo:latest 或 @sha256:..."
-                  aria-describedby={imageHintId}
-                  className="min-w-0 flex-1 font-mono"
-                  required
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  disabled={resolvingImage || !image.trim()}
-                  onClick={() => void handleResolveImage()}
-                >
-                  {resolvingImage ? <Spinner className="size-3.5" /> : <Search size={13} />}
-                  {resolvingImage ? "解析中…" : "解析 @sha256"}
-                </Button>
+            {executionMode === "container" && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor={imageId} className="text-xs font-medium text-foreground">
+                  训练器镜像引用
+                </label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={imageId}
+                    value={image}
+                    onChange={(e) => {
+                      setImage(e.target.value);
+                      setResolvedMeta(null);
+                    }}
+                    placeholder="ghcr.io/yoao-labs/trainer-libreyolo@sha256:..."
+                    aria-describedby={imageHintId}
+                    className="min-w-0 flex-1 font-mono"
+                    required
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    disabled={resolvingImage || !image.trim()}
+                    onClick={() => void handleResolveImage()}
+                  >
+                    {resolvingImage ? <Spinner className="size-3.5" /> : <Search size={13} />}
+                    {resolvingImage ? "解析中…" : "解析摘要"}
+                  </Button>
+                </div>
+                <span id={imageHintId} className="text-xs text-muted-foreground">
+                  支持输入标签自动锁定 <span className="font-mono">@sha256</span>{" "}
+                  不可变摘要；试训全程强制 <span className="font-mono">--network=none</span>{" "}
+                  断网与只读样本挂载。
+                </span>
               </div>
-              <span id={imageHintId} className="text-xs text-muted-foreground">
-                输入标签后点击「解析 @sha256」或直接提交将自动锁定不可变摘要。当前节点允许仓库：
-                {selectedNode?.allowed_image_hosts.length ? (
-                  <span className="font-mono">{selectedNode.allowed_image_hosts.join(", ")}</span>
-                ) : (
-                  <span>未检测到在线部署节点</span>
-                )}
-              </span>
-            </div>
+            )}
 
-            {resolvedMeta && (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
+            {executionMode === "container" && resolvedMeta && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs">
                 <Badge variant="success" dot>
                   摘要已锁定
                 </Badge>
                 {resolvedMeta.plugin_id && (
                   <span className="font-mono font-medium text-foreground">
                     {resolvedMeta.plugin_id}
-                    {resolvedMeta.version ? ` v${resolvedMeta.version}` : ""}
                   </span>
                 )}
                 <span className="font-mono text-muted-foreground">
-                  {resolvedMeta.digest.slice(0, 20)}…
+                  {resolvedMeta.digest.slice(0, 20)}...
                 </span>
               </div>
             )}
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-1.5 border-t border-border pt-3">
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
                 <Checkbox checked={autoEnable} onCheckedChange={(v) => setAutoEnable(Boolean(v))} />
-                <span>断网冒烟资格核验通过后自动启用（默认停留在已核验态待确认）</span>
+                <span>试训通过后自动启用（LAN 策略生效；严格档仍需超级管理员显式批准）</span>
               </label>
               <p className="m-0 text-xs text-muted-foreground">
-                Runner 将自动拉取摘要镜像、在 <span className="font-mono">--network=none</span>{" "}
-                容器中执行 <span className="font-mono">describe</span>
-                、向平台登记清单并完成离线冒烟核验。
+                每次接入最多运行 1 次试训，校验 <span className="font-mono">TrainEventV1</span>、
+                <span className="font-mono">TrainReceiptV1</span>{" "}
+                与权重/检查点摘要；试训产物绝不进入正式模型列表。
               </p>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-foreground">来源层级</span>
-              <Select
-                label="来源层级"
-                className="w-full"
-                value={sourceTier}
-                onValueChange={(next) => setSourceTier(next as ExternalPluginSourceTier)}
-                items={[
-                  { value: "official", label: "官方认证" },
-                  { value: "third_party", label: "第三方 / 自建" },
-                ]}
-              />
             </div>
 
             {errorMsg && (
               <div
                 role="alert"
-                className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+                className="rounded-md bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
               >
                 {errorMsg}
               </div>
@@ -324,9 +550,9 @@ export function TrainerContainerOnboardModal({
                 type="submit"
                 size="sm"
                 variant="primary"
-                disabled={submitting || resolvingImage || !selectedNode?.available}
+                disabled={submitting || resolvingImage}
               >
-                {submitting ? "提交中…" : "提交训练器自动接入"}
+                {submitting ? "提交中…" : "发起执行器试训接入"}
               </Button>
             </div>
           </form>

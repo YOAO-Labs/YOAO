@@ -99,7 +99,7 @@ async def bootstrap_gpu_installation(
     Native serializes resource and membership state, control epoch and token
     horizons. The HTTP route carries only signed control, never a workload permit.
     """
-    document = request.model_dump(mode="json", exclude={"protocol"})
+    document = request.to_native_request_dict()
     request_id = uuid.uuid4()
     endpoint = await endpoint_source.open_owned(
         request.registry_id,

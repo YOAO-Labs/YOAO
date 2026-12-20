@@ -37,7 +37,7 @@ PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL = "io.yoao.plugin.qualification-command"
 EXTENSION_MANIFEST_SCHEMA = "yoao-extension-manifest/v1"
 INFERENCE_PROTOCOL_VERSION = "yoao-inference/v2"
 INFERENCE_WIRE_PROTOCOL_VERSION = "2.0"
-INFERENCE_EXECUTION_MODES = ("container", "direct")
+INFERENCE_EXECUTION_MODES = ("container", "direct", "uv_venv")
 PLUGIN_SOURCE_TIERS = ("official", "third_party")
 INFERENCE_TASK_VALUES = (
     "detect",
@@ -65,7 +65,7 @@ INFERENCE_CAPABILITIES = (
     "managed_evaluation",
 )
 
-InferenceExecutionMode = Literal["container", "direct"]
+InferenceExecutionMode = Literal["container", "direct", "uv_venv"]
 PluginSourceTier = Literal["official", "third_party"]
 InferenceCapability = Literal[
     "inference",
@@ -569,6 +569,7 @@ class PluginImageManifest(BaseModel):
     pools: dict[str, PluginPoolTopology] = Field(min_length=1, max_length=128)
     resource: PluginResourceRequirements
     asset_manifest_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    lockfile_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     managed_model_compatibility: list[ManagedModelCompatibility] = Field(
         default_factory=list
     )
@@ -619,6 +620,19 @@ class PluginImageManifest(BaseModel):
                 )
             if self.asset_manifest_sha256 is None:
                 raise ValueError("container manifest requires asset_manifest_sha256")
+            if self.lockfile_sha256 is not None:
+                raise ValueError("container manifest must not declare lockfile_sha256")
+        elif self.execution_mode == "uv_venv":
+            if not self.entrypoint:
+                raise ValueError("uv_venv manifest requires entrypoint")
+            if self.lockfile_sha256 is None:
+                raise ValueError("uv_venv manifest requires lockfile_sha256")
+            if self.resource.device == "cuda" and self.resource.gpu_memory_mb <= 0:
+                raise ValueError(
+                    "CUDA requires a GPU memory budget; CPU must not have one"
+                )
+        elif self.lockfile_sha256 is not None:
+            raise ValueError("direct manifest must not declare lockfile_sha256")
         if self.entrypoint is not None and (
             not self.entrypoint
             or any(not item or not item.strip() for item in self.entrypoint)
@@ -657,6 +671,8 @@ class PluginImageManifest(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize_compat(self, handler):
         data = handler(self)
+        if self.lockfile_sha256 is None:
+            data.pop("lockfile_sha256", None)
         if (
             self.manifest_schema is None
             and self.execution_mode == "container"
@@ -670,8 +686,8 @@ class PluginImageManifest(BaseModel):
         return data
 
     def bind_artifact(self, artifact: str) -> PluginManifest:
-        if self.execution_mode == "direct":
-            raise ValueError("direct manifest cannot bind an OCI artifact")
+        if self.execution_mode != "container":
+            raise ValueError("non-container manifest cannot bind an OCI artifact")
         validated = validate_oci_digest_reference(artifact)
         return PluginManifest.model_validate(
             {**self.model_dump(mode="python"), "artifact": validated}
@@ -688,7 +704,9 @@ class PluginManifest(PluginImageManifest):
                 raise ValueError("container manifest requires a digest-pinned artifact")
             validate_oci_digest_reference(self.artifact)
         elif self.artifact is not None:
-            raise ValueError("direct manifest must not declare an OCI artifact")
+            raise ValueError(
+                f"{self.execution_mode} manifest must not declare an OCI artifact"
+            )
         return self
 
 
@@ -825,7 +843,7 @@ class PluginInstallation(BaseModel):
         resource = self.resource
         if self.manifest.resource.device == "cuda":
             locally_arbitrated = (
-                self.execution_mode == "container"
+                self.execution_mode in {"container", "uv_venv"}
                 or resource.gpu_resource_id is not None
                 or resource.physical_gpu_uuid is not None
             )
@@ -879,9 +897,9 @@ class PreparePluginInstallation(BaseModel):
 
     @model_validator(mode="after")
     def validate_resource(self):
-        if self.manifest.execution_mode != "container":
+        if self.manifest.execution_mode not in {"container", "uv_venv"}:
             raise ValueError(
-                "PreparePluginInstallation only supports container execution_mode"
+                "PreparePluginInstallation only supports container or uv_venv execution_mode"
             )
         PluginInstallation(
             installation_id=self.installation_id,
@@ -889,7 +907,7 @@ class PreparePluginInstallation(BaseModel):
             status="prepared",
             revision=1,
             resource=self.resource,
-            execution_mode="container",
+            execution_mode=self.manifest.execution_mode,
         )
         return self
 
@@ -911,6 +929,63 @@ class PluginLaunchReceipt(BaseModel):
     image_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     container_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     resource: PluginResourceBinding
+
+
+class PluginProcessLaunchReceipt(BaseModel):
+    """Real OS process identity and locked dependency evidence for uv_venv plugins."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    installation_id: UUID
+    registry_id: UUID
+    pid: StrictInt = Field(ge=1)
+    pgid: StrictInt | None = Field(default=None, ge=1)
+    start_ticks: StrictStr | None = Field(
+        default=None, pattern=r"^[0-9]+$", max_length=64
+    )
+    launch_generation: StrictInt = Field(default=1, ge=1)
+    python_executable: StrictStr = Field(min_length=1, max_length=512)
+    venv_path: StrictStr = Field(min_length=1, max_length=512)
+    entrypoint: list[StrictStr] = Field(min_length=1, max_length=64)
+    lockfile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    entrypoint_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    resource: PluginResourceBinding
+
+    @field_validator("entrypoint")
+    @classmethod
+    def _validate_receipt_entrypoint(cls, value: list[str]) -> list[str]:
+        return _validate_non_shell_entrypoint(value)
+
+    @model_validator(mode="after")
+    def _validate_paths(self) -> PluginProcessLaunchReceipt:
+        if (
+            self.python_executable.strip() != self.python_executable
+            or self.venv_path.strip() != self.venv_path
+            or any(ch in self.python_executable for ch in "\x00\r\n")
+            or any(ch in self.venv_path for ch in "\x00\r\n")
+        ):
+            raise ValueError(
+                "process launch paths must be canonical single-line strings"
+            )
+        return self
+
+    def to_gpu_process_identity(self):
+        from .gpu import GPUProcessLaunchIdentity
+
+        return GPUProcessLaunchIdentity(
+            pid=self.pid,
+            pgid=self.pgid,
+            start_ticks=self.start_ticks,
+            launch_generation=self.launch_generation,
+            python_executable=self.python_executable,
+            venv_path=self.venv_path,
+            entrypoint=list(self.entrypoint),
+            lockfile_sha256=self.lockfile_sha256,
+            entrypoint_sha256=self.entrypoint_sha256,
+        )
+
+    def control_operation_token(self) -> str:
+        return self.to_gpu_process_identity().control_operation_token()
 
 
 class PluginLifecycleQualification(BaseModel):
@@ -1013,7 +1088,14 @@ class RegisterDirectPluginRequest(BaseModel):
 
 class PluginActivateRequest(PluginInstallationCommand):
     receipt: PluginLaunchReceipt | None = None
+    process_receipt: PluginProcessLaunchReceipt | None = None
     qualification: PluginLifecycleQualification | None = None
+
+    @model_validator(mode="after")
+    def _validate_receipt_exclusivity(self) -> PluginActivateRequest:
+        if self.receipt is not None and self.process_receipt is not None:
+            raise ValueError("Specify at most one of receipt or process_receipt")
+        return self
 
 
 class InferencePluginSummary(BaseModel):
@@ -1070,6 +1152,7 @@ class PluginInstallationResponse(BaseModel):
 class PluginQuiesceResponse(PluginInstallationResponse):
     safe_to_stop: bool
     launch: PluginLaunchReceipt | None = None
+    process_launch: PluginProcessLaunchReceipt | None = None
 
 
 class DirectPluginProbeResponse(BaseModel):

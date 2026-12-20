@@ -54,6 +54,7 @@ export type PluginRuntimeKind =
   | "frontend"
   | "direct"
   | "container"
+  | "uv_venv"
   | "local_process"
   | "builtin_personal"
   | "builtin";
@@ -612,6 +613,7 @@ export type PlatformPluginRegistrationPayload =
       assetManifestSha256?: string;
       approvedManagedModelCompatibility: ManagedModelCompatibility[];
       approvedManagedEvaluation: boolean;
+      observationToken?: string;
     }
   | {
       extensionPoint: "trainer";
@@ -695,7 +697,12 @@ export function normalizeInstalledPlugins(input: {
   for (const item of input.inference) {
     const summary = resolveInferencePluginSummary(item);
     const inst = item.installation;
-    const isContainer = summary.execution_mode === "container";
+    const runtimeKind: PluginRuntimeKind =
+      summary.execution_mode === "direct"
+        ? "direct"
+        : summary.execution_mode === "uv_venv"
+          ? "uv_venv"
+          : "container";
     const requiresAssetApproval = Boolean(inst.manifest.asset_manifest_sha256);
     const assetApproved = requiresAssetApproval
       ? summary.status === "active" ||
@@ -717,7 +724,7 @@ export function normalizeInstalledPlugins(input: {
       publisher: inst.manifest.publisher,
       license: inst.manifest.license,
       sourceTier: summary.source_tier,
-      runtimeKind: isContainer ? "container" : "direct",
+      runtimeKind,
       rawStatus: summary.status,
       lifecycleGroup: toLifecycleGroup(summary.status),
       revision: inst.revision,

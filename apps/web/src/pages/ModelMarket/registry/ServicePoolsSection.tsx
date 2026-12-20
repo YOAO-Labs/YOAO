@@ -169,7 +169,6 @@ const POOL_HEALTH_OPTIONS: FilterComboboxOption[] = [
 export interface ServicePoolsSectionProps extends RegistrySectionProps {
   consolidatedModel: ConsolidatedRegistryModel;
   primaryPoolProjectCountsLoading: boolean;
-  onOpenRegister?: () => void;
 }
 
 export function ServicePoolsSection({
@@ -179,7 +178,6 @@ export function ServicePoolsSection({
   url,
   patchUrl,
   urlIssues,
-  onOpenRegister,
 }: ServicePoolsSectionProps): ReactNode {
   const { isSuperAdmin, vm } = scope;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -390,12 +388,6 @@ export function ServicePoolsSection({
             className="w-full"
           />
         </FilterPanel>
-        {isSuperAdmin && onOpenRegister && (
-          <Button size="sm" variant="default" onClick={onOpenRegister} title="注册新的推理实例">
-            <Icon name="plus" size={11} />
-            注册实例
-          </Button>
-        )}
         {isSuperAdmin && (
           <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
             <Icon name="plus" size={11} />
@@ -463,8 +455,12 @@ export function ServicePoolsSection({
         {toolbar}
         <EmptyState
           icon="layers"
-          message="尚无服务池或注册实例"
-          hint={isSuperAdmin ? "点击「注册实例」或「新建服务池」开始接入推理服务。" : undefined}
+          message="尚无服务池或已登记实例"
+          hint={
+            isSuperAdmin
+              ? "请前往「插件市场」安装或连接推理服务，或点击「新建服务池」编排既有实例。"
+              : undefined
+          }
         />
         <CreatePoolDialog
           open={createOpen}

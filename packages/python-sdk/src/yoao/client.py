@@ -1588,6 +1588,44 @@ class MLRegistry:
         )
         return MLBackendUnloadResult.model_validate(resp.json())
 
+    def inspect_connect(
+        self, *, address: str, auth_token: str | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"address": address}
+        if auth_token is not None:
+            payload["auth_token"] = auth_token
+        resp = self._http.request(
+            "POST", "/admin/ml-integrations/connect/inspect", json=payload, timeout=60
+        )
+        return dict(resp.json())
+
+    def connect(
+        self,
+        *,
+        address: str,
+        auth_token: str | None = None,
+        name: str | None = None,
+        project_id: IdLike | None = None,
+        **fields: Any,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"address": address, **fields}
+        if auth_token is not None:
+            payload["auth_token"] = auth_token
+        if name is not None:
+            payload["name"] = name
+        if project_id is not None:
+            payload["project_id"] = str(project_id)
+        resp = self._http.request(
+            "POST", "/admin/ml-integrations/connect", json=payload, timeout=180
+        )
+        return dict(resp.json())
+
+    def disconnect(self, registry_id: IdLike) -> dict[str, Any]:
+        resp = self._http.request(
+            "POST", f"/admin/ml-integrations/registry/{registry_id}/disconnect"
+        )
+        return dict(resp.json())
+
 
 class ServicePools:
     """逻辑服务池与成员路由管理（super-admin）。"""

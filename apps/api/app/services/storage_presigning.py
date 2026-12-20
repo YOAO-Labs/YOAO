@@ -11,6 +11,30 @@ Audience = Literal["browser", "internal", "ml"]
 _target: ContextVar[tuple[object, str] | None] = ContextVar(
     "storage_presigning_target", default=None
 )
+_ml_storage_host: ContextVar[str | None] = ContextVar(
+    "ml_storage_host_override", default=None
+)
+
+
+def current_ml_storage_host() -> str:
+    """Return the active target-specific ML storage host, or the global setting."""
+    override = _ml_storage_host.get()
+    return settings.ml_backend_storage_host if override is None else override
+
+
+class ml_storage_host_scope:
+    """Scope ``audience='ml'`` signing to a host verified reachable from the target."""
+
+    def __init__(self, host: str | None) -> None:
+        self._host = host
+        self._token = None
+
+    def __enter__(self) -> None:
+        self._token = _ml_storage_host.set(self._host)
+
+    def __exit__(self, *_exc) -> None:
+        if self._token is not None:
+            _ml_storage_host.reset(self._token)
 
 
 def install(client):
@@ -81,9 +105,10 @@ def generate_url(client, operation, *, params, expires_in, audience: Audience):
             origin = urlunsplit((route.scheme, route.netloc, "", "", ""))
             prefix = route.path
     elif audience == "ml":
-        if settings.ml_backend_storage_host:
+        ml_host = current_ml_storage_host()
+        if ml_host:
             internal = _absolute(client.meta.endpoint_url)
-            route = _absolute(f"{internal.scheme}://{settings.ml_backend_storage_host}")
+            route = _absolute(f"{internal.scheme}://{ml_host}")
             if route.path not in {"", "/"}:
                 raise ValueError("ML storage host must contain only host and port")
             origin = urlunsplit((route.scheme, route.netloc, "", "", ""))

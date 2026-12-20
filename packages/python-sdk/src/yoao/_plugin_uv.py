@@ -1,0 +1,1216 @@
+"""Isolated uv virtual-environment inference plugin lifecycle and OS process guards."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import time
+from typing import Any
+from uuid import UUID
+
+from yoao.plugin_artifact_cache import (
+    CleanupReport,
+    DownloadOpener,
+    MaterializedWeight,
+    PluginArtifactCache,
+    TargetArtifactSpec,
+    TargetMachineSpec,
+    UnsupportedTargetError,
+    WeightArtifactSpec,
+    python_version_satisfies,
+    select_target_artifact,
+)
+from yoao_inference_contract.plugin import (
+    PluginImageManifest,
+    PluginManifest,
+    PluginProcessLaunchReceipt,
+    PluginResourceBinding,
+)
+
+_SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
+_LOCK_MARKER_FILENAME = ".yoao-lock-sha256"
+_VENV_META_FILENAME = ".yoao-venv-meta.json"
+_LOG_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(postgresql(?:\+\w+)?://[^:\s]+:)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (re.compile(r"(redis://:?)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (
+        re.compile(
+            r"((?:AUTH_TOKEN|API_KEY|SECRET_KEY|PASSWORD)\s*=\s*)[^\s\"']+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+)
+
+
+class UvPluginError(RuntimeError):
+    pass
+
+
+class UvProcessIdentityMismatch(UvPluginError):
+    pass
+
+
+class UvEntrypointDriftError(UvPluginError):
+    pass
+
+
+@dataclass(frozen=True)
+class ValidatedUvPackage:
+    package_dir: Path
+    manifest: PluginManifest
+    lockfile_path: Path
+    lockfile_sha256: str
+    entrypoint_sha256: str
+    weights: tuple[WeightArtifactSpec, ...] = ()
+    selected_target: TargetArtifactSpec | None = None
+    python_requirement: str | None = None
+
+
+@dataclass(frozen=True)
+class UvProcessIdentity:
+    pid: int
+    pgid: int | None
+    start_ticks: str | None
+    host_boot_id: str | None
+    python_executable: str
+    venv_path: str
+    launch_generation: int = 1
+
+
+def read_host_boot_id() -> str | None:
+    boot_id_path = Path("/proc/sys/kernel/random/boot_id")
+    if not boot_id_path.is_file():
+        return None
+    try:
+        text = boot_id_path.read_text(encoding="utf-8").strip()
+        return text or None
+    except OSError:
+        return None
+
+
+def _reap_zombie_child(pid: int) -> None:
+    if pid < 1:
+        return
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except (ChildProcessError, PermissionError, OSError):
+        pass
+
+
+def read_proc_start_ticks(pid: int) -> str | None:
+    """Read Linux /proc/<pid>/stat starttime clock ticks; return None when unavailable."""
+    if pid < 1:
+        return None
+    _reap_zombie_child(pid)
+    stat_path = Path(f"/proc/{pid}/stat")
+    if not stat_path.is_file():
+        return None
+    try:
+        content = stat_path.read_text(encoding="utf-8")
+        rparen = content.rfind(")")
+        if rparen == -1:
+            return None
+        fields = content[rparen + 2 :].split()
+        if not fields or fields[0] == "Z":
+            return None
+        if len(fields) > 19 and fields[19].isascii() and fields[19].isdigit():
+            return fields[19]
+    except OSError:
+        return None
+    return None
+
+
+def is_pid_alive(pid: int) -> bool:
+    """Check whether pid currently refers to a live, non-zombie OS process."""
+    if pid < 1:
+        return False
+    _reap_zombie_child(pid)
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        stat_path = proc_root / str(pid) / "stat"
+        if not stat_path.is_file():
+            return False
+        try:
+            content = stat_path.read_text(encoding="utf-8")
+            rparen = content.rfind(")")
+            if rparen == -1:
+                return False
+            fields = content[rparen + 2 :].split()
+            return bool(fields and fields[0] != "Z")
+        except OSError:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def read_proc_cmdline(pid: int) -> list[str]:
+    cmdline_path = Path(f"/proc/{pid}/cmdline")
+    if not cmdline_path.is_file():
+        return []
+    try:
+        raw = cmdline_path.read_bytes()
+        return [
+            part.decode("utf-8", errors="replace")
+            for part in raw.split(b"\x00")
+            if part
+        ]
+    except OSError:
+        return []
+
+
+def _scan_proc_table() -> list[tuple[int, int, int]]:
+    """Return active (pid, ppid, pgrp) tuples from /proc excluding zombies."""
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return []
+    rows: list[tuple[int, int, int]] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        _reap_zombie_child(pid)
+        try:
+            content = (entry / "stat").read_text(encoding="utf-8")
+            rparen = content.rfind(")")
+            if rparen == -1:
+                continue
+            fields = content[rparen + 2 :].split()
+            if len(fields) > 2 and fields[0] != "Z":
+                ppid = int(fields[1])
+                pgrp = int(fields[2])
+                rows.append((pid, ppid, pgrp))
+        except (OSError, ValueError):
+            continue
+    return rows
+
+
+def find_process_group_members(pgid: int) -> list[int]:
+    if pgid < 1:
+        return []
+    return sorted(pid for pid, _ppid, pgrp in _scan_proc_table() if pgrp == pgid)
+
+
+def find_process_tree_members(root_pid: int, pgid: int | None = None) -> list[int]:
+    """Find all live processes in pgid plus transitive descendants of root_pid/pgid."""
+    rows = _scan_proc_table()
+    if not rows:
+        if root_pid >= 1 and not Path("/proc").is_dir() and is_pid_alive(root_pid):
+            return [root_pid]
+        return []
+    children_by_ppid: dict[int, list[int]] = {}
+    active_pids: set[int] = set()
+    seeds: set[int] = set()
+    for pid, ppid, pgrp in rows:
+        active_pids.add(pid)
+        children_by_ppid.setdefault(ppid, []).append(pid)
+        if pgid is not None and pgid >= 1 and pgrp == pgid:
+            seeds.add(pid)
+    if root_pid >= 1:
+        if root_pid in active_pids:
+            seeds.add(root_pid)
+        for direct_child in children_by_ppid.get(root_pid, ()):
+            seeds.add(direct_child)
+    visited: set[int] = set()
+    queue = list(seeds)
+    while queue:
+        cur = queue.pop()
+        if cur in visited:
+            continue
+        visited.add(cur)
+        for child in children_by_ppid.get(cur, ()):
+            if child not in visited:
+                queue.append(child)
+    return sorted(pid for pid in visited if pid in active_pids)
+
+
+def _check_non_root_runtime() -> None:
+    if os.geteuid() == 0:
+        raise UvPluginError("uv_venv 插件必须以非 root 受限用户身份运行")
+
+
+def validate_package_within_allowed_roots(
+    package_dir: Path,
+    allowed_roots: Sequence[str | Path],
+) -> Path:
+    """Validate package_dir is a non-symlink directory strictly inside non-empty allowed_roots."""
+    normalized_inputs: list[Path] = []
+    for raw in allowed_roots:
+        if isinstance(raw, Path):
+            text = str(raw).strip()
+        elif isinstance(raw, str):
+            text = raw.strip()
+        else:
+            continue
+        if text:
+            normalized_inputs.append(Path(text).expanduser())
+    if not normalized_inputs:
+        raise UvPluginError(
+            "未配置受控插件包根目录 allowed_build_roots，禁止任意磁盘路径执行"
+        )
+
+    abs_dir = package_dir.expanduser().absolute()
+    try:
+        pkg_st = abs_dir.lstat()
+    except OSError as exc:
+        raise UvPluginError(f"插件包目录不存在：{abs_dir}") from exc
+    if stat.S_ISLNK(pkg_st.st_mode) or not stat.S_ISDIR(pkg_st.st_mode):
+        raise UvPluginError(f"插件包路径必须为非符号链接目录：{abs_dir}")
+
+    valid_roots: list[tuple[Path, Path]] = []
+    for root_candidate in normalized_inputs:
+        if not root_candidate.is_absolute():
+            raise UvPluginError(f"受控插件包根目录必须为绝对路径：{root_candidate}")
+        if root_candidate == Path("/"):
+            raise UvPluginError("受控插件包根目录禁止配置为文件系统根目录 /")
+        if root_candidate.exists():
+            try:
+                rst = root_candidate.lstat()
+            except OSError as exc:
+                raise UvPluginError(
+                    f"无法检查受控插件包根目录：{root_candidate}"
+                ) from exc
+            if stat.S_ISLNK(rst.st_mode) or not stat.S_ISDIR(rst.st_mode):
+                raise UvPluginError(
+                    f"受控插件包根目录必须为真实目录（非符号链接）：{root_candidate}"
+                )
+        resolved_root = root_candidate.resolve()
+        if resolved_root == Path("/"):
+            raise UvPluginError("受控插件包根目录解析后禁止为文件系统根目录 /")
+        valid_roots.append((root_candidate.absolute(), resolved_root))
+
+    resolved_pkg = abs_dir.resolve()
+    for root_abs, resolved_root in valid_roots:
+        if resolved_pkg != resolved_root and resolved_root not in resolved_pkg.parents:
+            continue
+        cursor = abs_dir
+        symlink_escaped = False
+        while True:
+            try:
+                cst = cursor.lstat()
+            except OSError:
+                symlink_escaped = True
+                break
+            if stat.S_ISLNK(cst.st_mode):
+                symlink_escaped = True
+                break
+            if cursor == root_abs or cursor.resolve() == resolved_root:
+                break
+            if cursor.parent == cursor:
+                break
+            cursor = cursor.parent
+        if not symlink_escaped:
+            return resolved_pkg
+
+    roots_display = ", ".join(str(r[1]) for r in valid_roots)
+    raise UvPluginError(
+        f"插件包目录 {abs_dir} 不在受控包根目录白名单内（允许根目录：{roots_display}）"
+    )
+
+
+def _compute_entrypoint_sha256(package_dir: Path, entrypoint: Sequence[str]) -> str:
+    hasher = hashlib.sha256()
+    hasher.update(json.dumps(list(entrypoint), separators=(",", ":")).encode("utf-8"))
+    resolved_root = package_dir.resolve()
+    for token in entrypoint:
+        if token.startswith("-"):
+            continue
+        candidate = (resolved_root / token).resolve()
+        if candidate.is_file() and (
+            candidate == resolved_root or resolved_root in candidate.parents
+        ):
+            hasher.update(b"\x00")
+            hasher.update(str(candidate.relative_to(resolved_root)).encode("utf-8"))
+            hasher.update(b"\x00")
+            hasher.update(candidate.read_bytes())
+    return hasher.hexdigest()
+
+
+def _validate_entrypoint_argv(package_dir: Path, entrypoint: Sequence[str]) -> None:
+    if not entrypoint:
+        raise UvPluginError("uv_venv 插件必须声明非空启动入口 entrypoint")
+    exe = Path(entrypoint[0]).name.lower()
+    if exe in _SHELL_EXECUTABLES:
+        raise UvPluginError(f"uv_venv 启动入口禁止使用 shell：{entrypoint[0]}")
+    if any(arg in {"-c", "-e", "--eval"} for arg in entrypoint[1:]):
+        raise UvPluginError("uv_venv 启动入口禁止内联脚本执行参数")
+    resolved_root = package_dir.resolve()
+    for token in entrypoint:
+        if "\x00" in token or "\n" in token or "\r" in token:
+            raise UvPluginError("uv_venv 启动入口包含非法控制字符")
+        if token.startswith("/") and not token.startswith(f"{resolved_root}/"):
+            raise UvPluginError("uv_venv 启动入口路径禁止指向包目录之外的绝对路径")
+        if ".." in Path(token).parts:
+            raise UvPluginError("uv_venv 启动入口禁止包含父目录遍历 ..")
+        if not token.startswith("-"):
+            raw_target = package_dir / token
+            if raw_target.exists() or raw_target.is_symlink():
+                if raw_target.is_symlink():
+                    raise UvPluginError(
+                        f"uv_venv 启动入口禁止引用符号链接文件：{token}"
+                    )
+                resolved_target = raw_target.resolve()
+                if (
+                    resolved_target != resolved_root
+                    and resolved_root not in resolved_target.parents
+                ):
+                    raise UvPluginError(f"uv_venv 启动入口文件超出包目录边界：{token}")
+
+
+def _extract_uv_manifest_weights(
+    raw_manifest: Mapping[str, Any],
+    selected_target: TargetArtifactSpec | None = None,
+) -> tuple[WeightArtifactSpec, ...]:
+    if selected_target is not None and selected_target.weights:
+        return selected_target.weights
+    extension = (
+        raw_manifest.get("extension")
+        if isinstance(raw_manifest.get("extension"), Mapping)
+        else {}
+    )
+    assets_obj = (
+        raw_manifest.get("assets")
+        if isinstance(raw_manifest.get("assets"), Mapping)
+        else {}
+    )
+    raw_weights = (
+        raw_manifest.get("weights")
+        or extension.get("weights")
+        or assets_obj.get("weights")
+        or assets_obj.get("files")
+        or ()
+    )
+    parsed: list[WeightArtifactSpec] = []
+    if isinstance(raw_weights, Sequence) and not isinstance(raw_weights, (str, bytes)):
+        for item in raw_weights:
+            if isinstance(item, Mapping) and item.get("sha256"):
+                parsed.append(WeightArtifactSpec.from_mapping(item))
+    return tuple(parsed)
+
+
+def validate_uv_package_source(
+    package_dir: Path,
+    *,
+    source_tier: str,
+    allowed_roots: Sequence[str | Path] | None = None,
+    target: TargetMachineSpec | None = None,
+) -> ValidatedUvPackage:
+    if source_tier != "official":
+        raise UvPluginError(
+            "uv 独立环境仅隔离依赖而不隔离不可信代码，仅允许安装受信任的官方插件包"
+        )
+    abs_dir = package_dir.expanduser().absolute()
+    try:
+        st = abs_dir.lstat()
+    except OSError as exc:
+        raise UvPluginError(f"插件包目录不存在：{abs_dir}") from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise UvPluginError(f"插件包路径必须为非符号链接目录：{abs_dir}")
+    if allowed_roots is not None:
+        validate_package_within_allowed_roots(abs_dir, allowed_roots)
+
+    manifest_path: Path | None = None
+    for candidate_name in ("yoao-plugin.json", "plugin-manifest.json"):
+        candidate = abs_dir / candidate_name
+        if candidate.exists() or candidate.is_symlink():
+            mst = candidate.lstat()
+            if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):
+                raise UvPluginError(f"插件清单文件必须为普通文件：{candidate}")
+            manifest_path = candidate
+            break
+    if manifest_path is None:
+        raise UvPluginError("插件包缺少清单文件（需要 yoao-plugin.json）")
+    try:
+        raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise UvPluginError(f"无法解析插件清单 JSON：{exc}") from exc
+    if not isinstance(raw_manifest, dict):
+        raise UvPluginError("插件清单必须为 JSON 对象")
+
+    extension = (
+        raw_manifest.get("extension")
+        if isinstance(raw_manifest.get("extension"), Mapping)
+        else {}
+    )
+    plugin_id_hint = str(
+        raw_manifest.get("plugin_id") or raw_manifest.get("id") or abs_dir.name
+    ).strip()
+    raw_targets = raw_manifest.get("target_artifacts") or extension.get(
+        "target_artifacts"
+    )
+    python_req_raw = (
+        raw_manifest.get("requires_python")
+        or raw_manifest.get("python_version")
+        or extension.get("requires_python")
+        or extension.get("python_version")
+    )
+    python_requirement = (
+        str(python_req_raw).strip()
+        if isinstance(python_req_raw, str) and python_req_raw.strip()
+        else None
+    )
+
+    selected_target: TargetArtifactSpec | None = None
+    if target is not None:
+        effective_target = TargetMachineSpec(
+            os=target.os,
+            arch=target.arch,
+            device=target.device,
+            python_version=target.python_version,
+            execution_mode=target.execution_mode or "uv_venv",
+        ).normalized()
+        if (
+            isinstance(raw_targets, Sequence)
+            and not isinstance(raw_targets, (str, bytes))
+            and raw_targets
+        ):
+            selected_target = select_target_artifact(
+                raw_targets,
+                effective_target,
+                plugin_id=plugin_id_hint,
+            )
+            if selected_target.python_version:
+                python_requirement = selected_target.python_version
+        elif python_requirement and not python_version_satisfies(
+            effective_target.python_version, python_requirement
+        ):
+            raise UnsupportedTargetError(
+                f"插件 {plugin_id_hint} 要求目标机 Python {python_requirement}，当前目标机为 {effective_target.python_version}。",
+                plugin_id=plugin_id_hint,
+                target=effective_target,
+                supported_targets=[
+                    {
+                        "os": effective_target.os,
+                        "arch": effective_target.arch,
+                        "device": effective_target.device,
+                        "execution_mode": "uv_venv",
+                        "python_version": python_requirement,
+                    }
+                ],
+                reason="unsupported_python_version",
+            )
+
+    lockfile_candidates: list[str] = []
+    if selected_target is not None and selected_target.lockfile:
+        lockfile_candidates.append(selected_target.lockfile)
+    for default_lock in ("uv.lock", "requirements.lock"):
+        if default_lock not in lockfile_candidates:
+            lockfile_candidates.append(default_lock)
+
+    lockfile_path: Path | None = None
+    for candidate_name in lockfile_candidates:
+        candidate = (abs_dir / candidate_name).absolute()
+        if candidate.exists() or candidate.is_symlink():
+            cst = candidate.lstat()
+            if stat.S_ISLNK(cst.st_mode) or not stat.S_ISREG(cst.st_mode):
+                raise UvPluginError(f"依赖锁文件必须为普通文件：{candidate}")
+            resolved_lock = candidate.resolve()
+            resolved_pkg = abs_dir.resolve()
+            if (
+                resolved_lock != resolved_pkg
+                and resolved_pkg not in resolved_lock.parents
+            ):
+                raise UvPluginError(f"依赖锁文件超出包目录边界：{candidate_name}")
+            lockfile_path = candidate
+            break
+    if lockfile_path is None:
+        raise UvPluginError(
+            "插件包缺少锁定依赖文件（需要 uv.lock 或 requirements.lock）"
+        )
+    lockfile_sha256 = hashlib.sha256(lockfile_path.read_bytes()).hexdigest()
+    if (
+        selected_target is not None
+        and selected_target.lockfile_sha256
+        and selected_target.lockfile_sha256 != lockfile_sha256
+    ):
+        raise UvPluginError(
+            f"目标依赖锁文件 {lockfile_path.name} SHA-256 与目录发布摘要不匹配"
+            f"（期望 {selected_target.lockfile_sha256[:12]}，实际 {lockfile_sha256[:12]}）"
+        )
+
+    manifest_payload = {
+        **raw_manifest,
+        "execution_mode": "uv_venv",
+        "lockfile_sha256": lockfile_sha256,
+    }
+    if selected_target is not None and selected_target.entrypoint:
+        manifest_payload["entrypoint"] = list(selected_target.entrypoint)
+    for extra_key in (
+        "artifact",
+        "requires_python",
+        "python_version",
+        "target_artifacts",
+        "weights",
+        "extension",
+        "assets",
+    ):
+        manifest_payload.pop(extra_key, None)
+    try:
+        image_manifest = PluginImageManifest.model_validate(manifest_payload)
+        manifest = PluginManifest.model_validate(
+            {**image_manifest.model_dump(mode="python"), "artifact": None}
+        )
+    except Exception as exc:
+        raise UvPluginError(f"uv_venv 插件清单校验失败：{exc}") from exc
+
+    assert manifest.entrypoint is not None
+    _validate_entrypoint_argv(abs_dir, manifest.entrypoint)
+    entrypoint_sha256 = _compute_entrypoint_sha256(abs_dir, manifest.entrypoint)
+    weights = _extract_uv_manifest_weights(raw_manifest, selected_target)
+    return ValidatedUvPackage(
+        package_dir=abs_dir,
+        manifest=manifest,
+        lockfile_path=lockfile_path,
+        lockfile_sha256=lockfile_sha256,
+        entrypoint_sha256=entrypoint_sha256,
+        weights=weights,
+        selected_target=selected_target,
+        python_requirement=python_requirement,
+    )
+
+
+def verify_entrypoint_unchanged(
+    package_dir: Path,
+    entrypoint: Sequence[str],
+    expected_sha256: str,
+) -> None:
+    _validate_entrypoint_argv(package_dir, entrypoint)
+    actual = _compute_entrypoint_sha256(package_dir, entrypoint)
+    if actual != expected_sha256:
+        raise UvEntrypointDriftError(
+            f"uv_venv 启动入口已漂移（期望 {expected_sha256[:12]}，实际 {actual[:12]}），拒绝启动"
+        )
+
+
+def venv_python_path(venv_dir: Path) -> Path:
+    return venv_dir / "bin" / "python"
+
+
+def _read_pyvenv_fingerprint(target_dir: Path) -> dict[str, str | None]:
+    py_exe = venv_python_path(target_dir)
+    base_python = str(py_exe.resolve()) if py_exe.is_symlink() else "<embedded>"
+    pyvenv_home: str | None = None
+    pyvenv_version: str | None = None
+    cfg_path = target_dir / "pyvenv.cfg"
+    if cfg_path.is_file() and not cfg_path.is_symlink():
+        try:
+            for line in cfg_path.read_text(encoding="utf-8").splitlines():
+                if "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                key = k.strip().lower()
+                val = v.strip()
+                if key == "home":
+                    pyvenv_home = val
+                elif key in {"version_info", "version"} and pyvenv_version is None:
+                    pyvenv_version = val
+        except OSError:
+            pass
+    return {
+        "base_python": base_python,
+        "pyvenv_home": pyvenv_home,
+        "pyvenv_version": pyvenv_version,
+    }
+
+
+def _can_reuse_existing_venv(
+    venv_dir: Path,
+    *,
+    lockfile_sha256: str,
+    python_preference: str | None,
+) -> bool:
+    if not venv_dir.is_dir() or venv_dir.is_symlink():
+        return False
+    py_exe = venv_python_path(venv_dir)
+    if not py_exe.is_file():
+        return False
+    marker = venv_dir / _LOCK_MARKER_FILENAME
+    if not marker.is_file() or marker.is_symlink():
+        return False
+    try:
+        if marker.read_text(encoding="utf-8").strip() != lockfile_sha256:
+            return False
+    except OSError:
+        return False
+
+    normalized_pref = (
+        str(Path(python_preference).expanduser().resolve())
+        if python_preference and Path(python_preference).expanduser().is_absolute()
+        else (python_preference.strip() if python_preference else None)
+    )
+    current_fp = _read_pyvenv_fingerprint(venv_dir)
+    if current_fp["pyvenv_home"] and not Path(current_fp["pyvenv_home"]).is_dir():
+        return False
+
+    meta_path = venv_dir / _VENV_META_FILENAME
+    if meta_path.is_file() and not meta_path.is_symlink():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(meta, dict):
+            return False
+        if meta.get("lockfile_sha256") != lockfile_sha256:
+            return False
+        if meta.get("python_preference") != normalized_pref:
+            return False
+        if meta.get("base_python") != current_fp["base_python"]:
+            return False
+        if meta.get("pyvenv_home") != current_fp["pyvenv_home"]:
+            return False
+        if meta.get("pyvenv_version") != current_fp["pyvenv_version"]:
+            return False
+        return True
+
+    return normalized_pref is None
+
+
+def ensure_isolated_venv(
+    venv_dir: Path,
+    package_dir: Path,
+    lockfile_path: Path,
+    lockfile_sha256: str,
+    *,
+    uv_bin: str | None = None,
+    python_preference: str | None = None,
+    run_fn: Any = subprocess.run,
+) -> tuple[Path, bool]:
+    _check_non_root_runtime()
+    py_exe = venv_python_path(venv_dir)
+    if _can_reuse_existing_venv(
+        venv_dir,
+        lockfile_sha256=lockfile_sha256,
+        python_preference=python_preference,
+    ):
+        return py_exe, False
+
+    resolved_uv = uv_bin or shutil.which("uv")
+    if not resolved_uv:
+        raise UvPluginError("当前主机未安装 uv，无法创建独立 Python 虚拟环境")
+
+    normalized_pref = (
+        str(Path(python_preference).expanduser().resolve())
+        if python_preference and Path(python_preference).expanduser().is_absolute()
+        else (python_preference.strip() if python_preference else None)
+    )
+    staging_dir = venv_dir.parent / f".{venv_dir.name}.staging-{os.getpid()}"
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir, ignore_errors=True)
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "CONDA_PREFIX"}
+    }
+    clean_env["UV_PROJECT_ENVIRONMENT"] = str(staging_dir)
+
+    venv_cmd = [resolved_uv, "venv", "--no-project", "--relocatable"]
+    if normalized_pref:
+        venv_cmd.extend(["--python", normalized_pref])
+    venv_cmd.append(str(staging_dir))
+
+    try:
+        create_proc = run_fn(
+            venv_cmd,
+            capture_output=True,
+            text=True,
+            env=clean_env,
+            timeout=120,
+            check=False,
+        )
+        if create_proc.returncode != 0:
+            raise UvPluginError(
+                f"创建独立 uv 虚拟环境失败：{(create_proc.stderr or create_proc.stdout or '').strip()[-300:]}"
+            )
+
+        staging_python = venv_python_path(staging_dir)
+        if (
+            lockfile_path.name == "uv.lock"
+            and (package_dir / "pyproject.toml").is_file()
+        ):
+            install_cmd = [
+                resolved_uv,
+                "sync",
+                "--frozen",
+                "--no-dev",
+                "--project",
+                str(package_dir),
+            ]
+        else:
+            install_cmd = [
+                resolved_uv,
+                "pip",
+                "install",
+                "--python",
+                str(staging_python),
+                "-r",
+                str(lockfile_path),
+            ]
+        install_proc = run_fn(
+            install_cmd,
+            cwd=str(package_dir),
+            capture_output=True,
+            text=True,
+            env=clean_env,
+            timeout=600,
+            check=False,
+        )
+        if install_proc.returncode != 0:
+            raise UvPluginError(
+                f"安装锁定依赖失败：{(install_proc.stderr or install_proc.stdout or '').strip()[-400:]}"
+            )
+
+        fp = _read_pyvenv_fingerprint(staging_dir)
+        (staging_dir / _LOCK_MARKER_FILENAME).write_text(
+            lockfile_sha256 + "\n", encoding="utf-8"
+        )
+        (staging_dir / _VENV_META_FILENAME).write_text(
+            json.dumps(
+                {
+                    "lockfile_sha256": lockfile_sha256,
+                    "python_preference": normalized_pref,
+                    **fp,
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        if venv_dir.exists():
+            backup_dir = venv_dir.parent / f".{venv_dir.name}.old-{os.getpid()}"
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            os.replace(venv_dir, backup_dir)
+            try:
+                os.replace(staging_dir, venv_dir)
+            except OSError:
+                os.replace(backup_dir, venv_dir)
+                raise
+            shutil.rmtree(backup_dir, ignore_errors=True)
+        else:
+            os.replace(staging_dir, venv_dir)
+    except Exception:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+
+    return venv_python_path(venv_dir), True
+
+
+def _build_command_for_venv(
+    py_exe: Path,
+    venv_dir: Path,
+    entrypoint: Sequence[str],
+    *,
+    host_port: int,
+) -> list[str]:
+    first = entrypoint[0]
+    rest = list(entrypoint[1:])
+    if first in {"python", "python3"}:
+        argv = [str(py_exe), *rest]
+    else:
+        venv_bin = venv_dir / "bin" / first
+        argv = [str(venv_bin) if venv_bin.is_file() else first, *rest]
+    if "--port" not in argv:
+        argv.extend(["--port", str(host_port)])
+    return argv
+
+
+def spawn_uv_plugin_process(
+    *,
+    installation_id: UUID,
+    registry_id: UUID,
+    package_dir: Path,
+    venv_dir: Path,
+    state_dir: Path,
+    entrypoint: Sequence[str],
+    lockfile_sha256: str,
+    entrypoint_sha256: str,
+    host_port: int,
+    auth_token: str,
+    resource: PluginResourceBinding,
+    gpu_verify_keyring: Mapping[str, str] | None = None,
+    launch_generation: int = 1,
+    plugin_id: str | None = None,
+    plugin_version: str | None = None,
+    popen_fn: Any = subprocess.Popen,
+) -> tuple[PluginProcessLaunchReceipt, str | None]:
+    _check_non_root_runtime()
+    if launch_generation < 1:
+        raise UvPluginError("launch_generation 必须为正整数")
+    verify_entrypoint_unchanged(package_dir, entrypoint, entrypoint_sha256)
+    py_exe = venv_python_path(venv_dir)
+    if not py_exe.is_file():
+        raise UvPluginError(f"独立虚拟环境缺少 Python 解释器：{py_exe}")
+
+    data_dir = state_dir / "data"
+    logs_dir = state_dir / "logs"
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    token_file = data_dir / "token"
+    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(auth_token)
+
+    env: dict[str, str] = {
+        "PATH": f"{venv_dir / 'bin'}:/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(data_dir),
+        "VIRTUAL_ENV": str(venv_dir),
+        "PYTHONNOUSERSITE": "1",
+        "YOAO_PLUGIN_DATA_DIR": str(data_dir),
+        "YOAO_PLUGIN_AUTH_TOKEN_FILE": str(token_file),
+        "YOAO_PLUGIN_TOKEN_FILE": str(token_file),
+        "ROUTE_CONTROL_TOKEN_FILE": str(token_file),
+        "YOAO_PLUGIN_DEVICE": resource.logical_device,
+        "YOAO_PLUGIN_REGISTRY_ID": str(registry_id),
+        "ROUTE_REGISTRY_ID": str(registry_id),
+        "YOAO_PLUGIN_INSTALLATION_ID": str(installation_id),
+        "YOAO_PLUGIN_HOST": "127.0.0.1",
+        "YOAO_PLUGIN_PORT": str(host_port),
+    }
+    if plugin_id:
+        env["YOAO_PLUGIN_ID"] = plugin_id
+    if plugin_version:
+        env["YOAO_PLUGIN_VERSION"] = plugin_version
+    if resource.physical_gpu_uuid:
+        env["CUDA_VISIBLE_DEVICES"] = resource.physical_gpu_uuid
+        env["YOAO_GPU_RESOURCE_ID"] = resource.gpu_resource_id or ""
+        env["YOAO_PLUGIN_GPU_RESOURCE_ID"] = resource.gpu_resource_id or ""
+        env["YOAO_PHYSICAL_GPU_UUID"] = resource.physical_gpu_uuid
+        env["YOAO_PLUGIN_GPU_UUID"] = resource.physical_gpu_uuid
+        if gpu_verify_keyring:
+            kr_path = data_dir / "gpu-keyring.json"
+            kfd = os.open(kr_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(kfd, "w", encoding="utf-8") as kh:
+                json.dump(dict(gpu_verify_keyring), kh)
+            env["YOAO_GPU_VERIFY_KEYRING_FILE"] = str(kr_path)
+            env["YOAO_PLUGIN_GPU_KEYRING_FILE"] = str(kr_path)
+    else:
+        env["NVIDIA_VISIBLE_DEVICES"] = "void"
+        env["CUDA_VISIBLE_DEVICES"] = ""
+
+    argv = _build_command_for_venv(py_exe, venv_dir, entrypoint, host_port=host_port)
+    log_path = logs_dir / "plugin.log"
+    log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        log_handle = os.fdopen(log_fd, "ab")
+    except Exception:
+        os.close(log_fd)
+        raise
+
+    try:
+        proc = popen_fn(
+            argv,
+            cwd=str(package_dir),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+    finally:
+        log_handle.close()
+
+    pid = int(proc.pid)
+    pgid: int | None
+    try:
+        pgid = os.getpgid(pid)
+    except OSError:
+        pgid = None
+
+    start_ticks = read_proc_start_ticks(pid)
+    if Path("/proc").is_dir():
+        if start_ticks is None:
+            raise UvPluginError("uv_venv 插件进程启动后立即退出，无法记录进程身份")
+    elif not is_pid_alive(pid):
+        raise UvPluginError("uv_venv 插件进程启动后立即退出，无法记录进程身份")
+
+    receipt = PluginProcessLaunchReceipt(
+        installation_id=installation_id,
+        registry_id=registry_id,
+        pid=pid,
+        pgid=pgid,
+        start_ticks=start_ticks,
+        launch_generation=launch_generation,
+        python_executable=str(py_exe),
+        venv_path=str(venv_dir),
+        entrypoint=list(entrypoint),
+        lockfile_sha256=lockfile_sha256,
+        entrypoint_sha256=entrypoint_sha256,
+        resource=resource,
+    )
+    return receipt, read_host_boot_id()
+
+
+def verify_process_identity(
+    *,
+    pid: int,
+    pgid: int | None,
+    expected_start_ticks: str | None,
+    expected_venv_path: str,
+    expected_host_boot_id: str | None = None,
+    expected_launch_generation: int | None = None,
+    active_launch_generation: int | None = None,
+) -> tuple[bool, str]:
+    if (
+        expected_launch_generation is not None
+        and active_launch_generation is not None
+        and expected_launch_generation != active_launch_generation
+    ):
+        return False, "stale_generation"
+    current_boot = read_host_boot_id()
+    if expected_host_boot_id and current_boot and expected_host_boot_id != current_boot:
+        return False, "host_rebooted"
+    if Path("/proc").is_dir():
+        if (
+            not expected_start_ticks
+            or not expected_start_ticks.isascii()
+            or not expected_start_ticks.isdigit()
+        ):
+            return False, "missing_start_ticks"
+        actual_ticks = read_proc_start_ticks(pid)
+        if actual_ticks is None:
+            return False, "exited"
+        if actual_ticks != expected_start_ticks:
+            return False, "pid_reused"
+    else:
+        if expected_start_ticks is not None and (
+            not expected_start_ticks.isascii() or not expected_start_ticks.isdigit()
+        ):
+            return False, "invalid_start_ticks"
+        if not is_pid_alive(pid):
+            return False, "exited"
+    if pgid is not None:
+        try:
+            actual_pgid = os.getpgid(pid)
+        except ProcessLookupError:
+            return False, "exited"
+        except PermissionError:
+            return False, "permission_denied"
+        if actual_pgid != pgid:
+            return False, "pgid_mismatch"
+    cmdline = read_proc_cmdline(pid)
+    if cmdline and expected_venv_path:
+        joined = " ".join(cmdline)
+        if expected_venv_path not in joined:
+            return False, "cmdline_mismatch"
+    return True, "running"
+
+
+def _leader_matches_expected(pid: int, expected_start_ticks: str | None) -> bool:
+    if Path("/proc").is_dir():
+        return (
+            expected_start_ticks is not None
+            and read_proc_start_ticks(pid) == expected_start_ticks
+        )
+    return is_pid_alive(pid)
+
+
+def stop_uv_plugin_process(
+    *,
+    pid: int,
+    pgid: int | None,
+    expected_start_ticks: str | None,
+    expected_venv_path: str,
+    expected_host_boot_id: str | None = None,
+    expected_launch_generation: int | None = None,
+    active_launch_generation: int | None = None,
+    timeout: float = 10.0,
+) -> str:
+    alive, reason = verify_process_identity(
+        pid=pid,
+        pgid=pgid,
+        expected_start_ticks=expected_start_ticks,
+        expected_venv_path=expected_venv_path,
+        expected_host_boot_id=expected_host_boot_id,
+        expected_launch_generation=expected_launch_generation,
+        active_launch_generation=active_launch_generation,
+    )
+    if not alive:
+        if reason == "host_rebooted":
+            return "host_rebooted"
+        if reason == "exited":
+            lingering_group = (
+                find_process_group_members(pgid)
+                if pgid is not None and pgid >= 1
+                else []
+            )
+            if not lingering_group:
+                return "exited"
+        else:
+            raise UvProcessIdentityMismatch(
+                f"受管进程身份核验失败（{reason}），已拒绝向 PID={pid}/PGID={pgid} 发送信号以免误杀无关程序"
+            )
+
+    tracked_pids = set(find_process_tree_members(pid, pgid))
+    if pgid is not None and pgid >= 1:
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError as exc:
+            raise UvPluginError(f"权限不足，无法终止进程组 PGID={pgid}") from exc
+    else:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return "exited"
+        except PermissionError as exc:
+            raise UvPluginError(f"权限不足，无法终止进程 PID={pid}") from exc
+
+    for member_pid in list(tracked_pids):
+        if member_pid == pid and pgid is not None:
+            continue
+        try:
+            member_pgid = os.getpgid(member_pid)
+        except OSError:
+            continue
+        if pgid is None or member_pgid != pgid:
+            try:
+                os.kill(member_pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+    deadline = time.monotonic() + max(timeout, 0.2)
+    while time.monotonic() < deadline:
+        for member_pid in (pid, *tracked_pids):
+            _reap_zombie_child(member_pid)
+        current_tree = find_process_tree_members(pid, pgid)
+        tracked_pids.update(current_tree)
+        still_tracked = [p for p in tracked_pids if is_pid_alive(p)]
+        if (
+            not current_tree
+            and not still_tracked
+            and not _leader_matches_expected(pid, expected_start_ticks)
+        ):
+            return "stopped"
+        time.sleep(0.05)
+
+    tracked_pids.update(find_process_tree_members(pid, pgid))
+    if pgid is not None and pgid >= 1:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError as exc:
+            raise UvPluginError(
+                f"权限不足，无法强制结束残留进程组 PGID={pgid}"
+            ) from exc
+    for member_pid in list(tracked_pids):
+        if is_pid_alive(member_pid):
+            try:
+                os.kill(member_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError as exc:
+                raise UvPluginError(
+                    f"权限不足，无法强制结束残留子进程 PID={member_pid}"
+                ) from exc
+
+    kill_deadline = time.monotonic() + 3.0
+    while time.monotonic() < kill_deadline:
+        for member_pid in (pid, *tracked_pids):
+            _reap_zombie_child(member_pid)
+        current_tree = find_process_tree_members(pid, pgid)
+        still_tracked = [p for p in tracked_pids if is_pid_alive(p)]
+        if (
+            not current_tree
+            and not still_tracked
+            and not _leader_matches_expected(pid, expected_start_ticks)
+        ):
+            return "killed"
+        time.sleep(0.05)
+
+    lingering = sorted(
+        {
+            *find_process_tree_members(pid, pgid),
+            *(p for p in tracked_pids if is_pid_alive(p)),
+        }
+    )
+    if lingering:
+        raise UvPluginError(
+            f"进程组 PGID={pgid} 仍有残留子进程 {lingering}，请人工核查"
+        )
+    return "killed"
+
+
+def read_uv_plugin_logs(
+    state_dir: Path,
+    *,
+    tail: int = 120,
+    secret_tokens: Sequence[str] = (),
+) -> list[str]:
+    log_path = state_dir / "logs" / "plugin.log"
+    if not log_path.is_file():
+        return []
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    result: list[str] = []
+    for line in lines[-tail:]:
+        if not line.strip():
+            continue
+        cleaned = line
+        for token in secret_tokens:
+            if token and len(token) >= 6:
+                cleaned = cleaned.replace(token, "[REDACTED]")
+        for pattern, repl in _LOG_REDACT_PATTERNS:
+            cleaned = pattern.sub(repl, cleaned)
+        result.append(cleaned)
+    return result
+
+
+def prepare_uv_package_weights(
+    validated: ValidatedUvPackage,
+    *,
+    state_dir: Path,
+    owner_ref: str,
+    cache: PluginArtifactCache,
+    weights: Sequence[WeightArtifactSpec] | None = None,
+    caller_auth_scopes: Sequence[str] = (),
+    accepted_licenses: Sequence[str] = (),
+    downloader: DownloadOpener | None = None,
+    cancel_check: Any = None,
+    enforce_license_acceptance: bool = False,
+    offline: bool = False,
+) -> list[MaterializedWeight]:
+    """Ensure and materialize verified shared weights for a uv_venv plugin installation."""
+    effective_weights = tuple(weights) if weights is not None else validated.weights
+    if not effective_weights:
+        return []
+    return cache.materialize_weights_for_owner(
+        effective_weights,
+        target_data_dir=state_dir / "data",
+        owner_ref=owner_ref,
+        plugin_id=validated.manifest.plugin_id,
+        plugin_version=validated.manifest.version,
+        caller_auth_scopes=caller_auth_scopes,
+        accepted_licenses=accepted_licenses,
+        downloader=downloader,
+        cancel_check=cancel_check,
+        enforce_license_acceptance=enforce_license_acceptance,
+        offline=offline,
+    )
+
+
+def release_uv_package_weights(
+    cache: PluginArtifactCache,
+    *,
+    owner_ref: str,
+    gc: bool = True,
+) -> CleanupReport:
+    """Release weight ref-counts owned by a retired uv_venv installation without deleting in-use weights."""
+    return cache.release_owner_refs(owner_ref, gc=gc)

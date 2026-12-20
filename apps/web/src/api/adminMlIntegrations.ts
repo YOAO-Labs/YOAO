@@ -211,9 +211,9 @@ export type MLBackendAuthMethod =
   | "token"
   | `managed:${"gsam2" | "sam3" | "yolo" | "onnxtools" | "rapidocr"}`;
 
-export interface MLBackendRegistryCreatePayload {
-  name: string;
-  url: string;
+export interface MLBackendRegistryUpdatePayload {
+  name?: string;
+  url?: string;
   is_interactive?: boolean;
   auth_method?: MLBackendAuthMethod;
   auth_token?: string | null;
@@ -222,8 +222,6 @@ export interface MLBackendRegistryCreatePayload {
   vram_budget_mb?: number | null;
   eviction_priority?: number;
 }
-
-export type MLBackendRegistryUpdatePayload = Partial<MLBackendRegistryCreatePayload>;
 
 export interface RegistryHealthResponse {
   status: "ok" | "error";
@@ -318,10 +316,121 @@ export interface GPUArbiterLedgerResetResponse {
   message: string;
 }
 
+export interface InferenceConnectInspectRequest {
+  address: string;
+  auth_token?: string | null;
+}
+
+export interface InferenceConnectInspectResponse {
+  status:
+    | "ready"
+    | "auth_required"
+    | "auth_failed"
+    | "unreachable"
+    | "incompatible"
+    | "gpu_collision";
+  normalized_url: string;
+  latency_ms: number;
+  status_code?: number | null;
+  message?: string | null;
+  registration_mode?: "external_backend" | "direct_plugin" | null;
+  requires_auth: boolean;
+  strict_auth_required: boolean;
+  effective_security_profile: "strict" | "lan";
+  suggested_name?: string | null;
+  plugin_id?: string | null;
+  version?: string | null;
+  device?: string | null;
+  logical_device?: string | null;
+  is_interactive: boolean;
+  models: Array<Record<string, unknown>>;
+  capabilities?: Record<string, unknown> | null;
+  managed_model_compatibility: Array<{
+    framework: string;
+    format?: string | null;
+    runtime_device: "cpu" | "cuda";
+  }>;
+  managed_evaluation_supported: boolean;
+  asset_manifest_sha256?: string | null;
+  missing_capabilities: string[];
+  existing_backend_id?: string | null;
+  existing_backend_name?: string | null;
+  existing_pool_id?: string | null;
+  existing_pool_enabled?: boolean;
+  existing_resumable?: boolean;
+}
+
+export interface InferenceConnectRequest {
+  address: string;
+  auth_token?: string | null;
+  name?: string | null;
+  project_id?: string | null;
+  resume_registry_id?: string | null;
+  source_tier?: "third_party";
+  display_name?: string | null;
+  description?: string | null;
+  homepage?: string | null;
+  publisher?: string | null;
+  license?: string | null;
+  asset_manifest_sha256?: string | null;
+  approved_managed_model_compatibility?: Array<{
+    framework: string;
+    format?: string | null;
+    runtime_device: "cpu" | "cuda";
+  }>;
+  approved_managed_evaluation?: boolean;
+  gpu_resource_id?: string | null;
+  vram_budget_mb?: number | null;
+  eviction_priority?: number;
+  max_concurrency?: number | null;
+}
+
+export type InferenceConnectNextStep =
+  | "ready"
+  | "bind_project"
+  | "check_health_then_bind"
+  | "check_health";
+
+export interface InferenceConnectResponse {
+  registry_id: string;
+  pool_id?: string | null;
+  installation_id?: string | null;
+  registration_mode: "external_backend" | "direct_plugin";
+  name: string;
+  normalized_url: string;
+  state: string;
+  version?: string | null;
+  device?: string | null;
+  models: Array<Record<string, unknown>>;
+  is_interactive: boolean;
+  project_id?: string | null;
+  project_enabled: boolean;
+  reused_existing?: boolean;
+  next_step?: InferenceConnectNextStep;
+  bind_error?: string | null;
+}
+
+export interface RegistryDisconnectResponse {
+  registry_id: string;
+  pool_id?: string | null;
+  disconnected: boolean;
+  traffic_state?: string | null;
+  pool_enabled?: boolean | null;
+}
+
 export const adminMlIntegrationsApi = {
   overview: () => apiClient.get<MLIntegrationsOverview>("/admin/ml-integrations/overview"),
   probe: (payload: ProbeRequest) =>
     apiClient.post<ProbeResponse>("/admin/ml-integrations/probe", payload),
+  inspectConnect: (payload: InferenceConnectInspectRequest) =>
+    apiClient.silentPost<InferenceConnectInspectResponse>(
+      "/admin/ml-integrations/connect/inspect",
+      payload,
+    ),
+  connectService: (payload: InferenceConnectRequest) =>
+    apiClient.silentPost<InferenceConnectResponse>("/admin/ml-integrations/connect", payload),
+  disconnectRegistry: (id: string) =>
+    apiClient.post<RegistryDisconnectResponse>(`/admin/ml-integrations/registry/${id}/disconnect`),
   runtimeHints: () => apiClient.get<RuntimeHints>("/admin/ml-integrations/runtime-hints"),
   listAll: () => apiClient.get<GlobalBackendListResponse>("/admin/ml-integrations/all"),
   gpuResources: () =>
@@ -336,8 +445,6 @@ export const adminMlIntegrationsApi = {
   observe: () => apiClient.get<ObserveResponse>("/admin/ml-integrations/observe"),
   observeSmokeTest: (payload: SmokeTestRequest) =>
     apiClient.post<SmokeTestResponse>("/admin/ml-integrations/observe/smoke-test", payload),
-  createRegistry: (payload: MLBackendRegistryCreatePayload) =>
-    apiClient.post<MLBackendOut>("/admin/ml-integrations/registry", payload),
   updateRegistry: (id: string, payload: MLBackendRegistryUpdatePayload) =>
     apiClient.put<MLBackendOut>(`/admin/ml-integrations/registry/${id}`, payload),
   deleteRegistry: (id: string) => apiClient.delete<void>(`/admin/ml-integrations/registry/${id}`),

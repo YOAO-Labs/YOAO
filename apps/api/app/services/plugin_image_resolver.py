@@ -22,6 +22,15 @@ from app.services.plugin_egress_settings import (
     normalize_plugin_allowlist,
 )
 from app.services.system_settings_service import SystemSettingsService
+from yoao.plugin_artifact_cache import (
+    TargetArtifactSpec,
+    TargetMachineSpec,
+    UnsupportedTargetError,
+    normalize_target_arch,
+    normalize_target_device,
+    normalize_target_os,
+    select_target_artifact,
+)
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _TAG_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$")
@@ -42,6 +51,41 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 class ImageResolveError(ValueError):
     """Raised when an OCI image reference cannot be parsed, allowed, or resolved."""
+
+
+class TargetUnsupportedImageError(ImageResolveError):
+    """Structured error raised when no published artifact supports the target machine."""
+
+    error_code = "plugin_target_unsupported"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        plugin_id: str | None = None,
+        target: Mapping[str, Any] | TargetMachineSpec | None = None,
+        supported_targets: Sequence[Mapping[str, Any]] = (),
+        reason: str = "unsupported_target",
+    ) -> None:
+        super().__init__(message)
+        self.plugin_id = plugin_id
+        self.target = (
+            target.to_dict()
+            if isinstance(target, TargetMachineSpec)
+            else (dict(target) if isinstance(target, Mapping) else {})
+        )
+        self.supported_targets = [dict(item) for item in supported_targets]
+        self.reason = reason
+
+    def to_detail(self) -> dict[str, Any]:
+        return {
+            "error_code": self.error_code,
+            "plugin_id": self.plugin_id,
+            "reason": self.reason,
+            "target": dict(self.target),
+            "supported_targets": list(self.supported_targets),
+            "message": str(self),
+        }
 
 
 @dataclass(frozen=True)
@@ -258,6 +302,21 @@ def extract_plugin_metadata_from_labels(
                 if isinstance(model_label, str) and model_label.strip():
                     models.append(model_label.strip())
 
+    raw_caps = (
+        manifest.get("capabilities")
+        if isinstance(manifest.get("capabilities"), list)
+        else (
+            extension.get("capabilities")
+            if isinstance(extension.get("capabilities"), list)
+            else []
+        )
+    )
+    permissions = [
+        str(item).strip()
+        for item in raw_caps[:32]
+        if isinstance(item, str) and item.strip()
+    ]
+
     asset_sha = (
         extension.get("asset_manifest_sha256")
         or assets.get("manifest_sha256")
@@ -279,6 +338,7 @@ def extract_plugin_metadata_from_labels(
         "memory_mb": memory_mb,
         "gpu_memory_mb": gpu_memory_mb,
         "models": models,
+        "permissions": permissions,
         "has_prepare_assets": bool(labels.get("io.yoao.plugin.prepare-assets-command")),
         "has_qualification": bool(labels.get("io.yoao.plugin.qualification-command")),
         "asset_manifest_sha256": str(asset_sha).strip()
@@ -337,30 +397,76 @@ async def _registry_get(
     return response, auth_token
 
 
-def _pick_child_manifest_digest(manifests: Sequence[Mapping[str, Any]]) -> str | None:
+def _list_manifest_platforms(
+    manifests: Sequence[Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    platforms: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     for item in manifests:
-        platform = item.get("platform")
-        if (
-            isinstance(platform, Mapping)
-            and platform.get("os") == "linux"
-            and platform.get("architecture") == "amd64"
-            and isinstance(item.get("digest"), str)
-        ):
-            return item["digest"]
-    for item in manifests:
+        if not isinstance(item, Mapping):
+            continue
         annotations = item.get("annotations")
         if (
             isinstance(annotations, Mapping)
             and annotations.get("vnd.docker.reference.type") == "attestation-manifest"
         ):
             continue
-        if isinstance(item.get("digest"), str):
-            return item["digest"]
+        platform = item.get("platform")
+        if not isinstance(platform, Mapping):
+            continue
+        raw_os = str(platform.get("os") or "").strip().lower()
+        raw_arch = str(platform.get("architecture") or "").strip().lower()
+        if not raw_os or not raw_arch or raw_os == "unknown" or raw_arch == "unknown":
+            continue
+        norm_os = normalize_target_os(raw_os)
+        norm_arch = normalize_target_arch(raw_arch)
+        key = (norm_os, norm_arch)
+        if key not in seen:
+            seen.add(key)
+            platforms.append({"os": norm_os, "arch": norm_arch})
+    return platforms
+
+
+def _pick_child_manifest_digest(
+    manifests: Sequence[Mapping[str, Any]],
+    *,
+    target_os: str = "linux",
+    target_arch: str = "amd64",
+) -> str | None:
+    wanted_os = normalize_target_os(target_os)
+    wanted_arch = normalize_target_arch(target_arch)
+    for item in manifests:
+        if not isinstance(item, Mapping):
+            continue
+        annotations = item.get("annotations")
+        if (
+            isinstance(annotations, Mapping)
+            and annotations.get("vnd.docker.reference.type") == "attestation-manifest"
+        ):
+            continue
+        platform = item.get("platform")
+        if not isinstance(platform, Mapping):
+            continue
+        item_os = normalize_target_os(str(platform.get("os") or ""))
+        item_arch = normalize_target_arch(str(platform.get("architecture") or ""))
+        digest = item.get("digest")
+        if (
+            item_os == wanted_os
+            and item_arch == wanted_arch
+            and isinstance(digest, str)
+            and _DIGEST_RE.fullmatch(digest.strip())
+        ):
+            return digest.strip()
     return None
 
 
 def _match_cached_image(
-    parsed: ParsedOciReference, cached_images: Sequence[Mapping[str, Any]]
+    parsed: ParsedOciReference,
+    cached_images: Sequence[Mapping[str, Any]],
+    *,
+    target_os: str = "linux",
+    target_arch: str | None = None,
+    target_device: str | None = None,
 ) -> dict[str, Any] | None:
     expected_tag = (
         f"{parsed.registry_host}/{parsed.repository}:{parsed.tag}"
@@ -372,13 +478,78 @@ def _match_cached_image(
         if parsed.digest
         else None
     )
+    wanted_os = normalize_target_os(target_os)
+    wanted_arch = normalize_target_arch(target_arch) if target_arch else None
+    wanted_device = normalize_target_device(target_device) if target_device else None
     for item in cached_images:
         if not isinstance(item, Mapping):
             continue
-        if expected_digest_ref and item.get("image") == expected_digest_ref:
-            return dict(item)
-        if expected_tag and item.get("repo_tag") == expected_tag:
-            return dict(item)
+        matched = (
+            expected_digest_ref and item.get("image") == expected_digest_ref
+        ) or (expected_tag and item.get("repo_tag") == expected_tag)
+        if not matched:
+            continue
+        raw_os = item.get("os") or item.get("target_os")
+        if isinstance(raw_os, str) and raw_os.strip():
+            cached_os = normalize_target_os(raw_os)
+            if cached_os != wanted_os:
+                raise TargetUnsupportedImageError(
+                    f"缓存镜像操作系统为 {cached_os}，与目标机操作系统 {wanted_os} 不匹配。",
+                    target={
+                        "os": wanted_os,
+                        "arch": wanted_arch or "amd64",
+                        "device": wanted_device or "cpu",
+                    },
+                    supported_targets=[
+                        {
+                            "os": cached_os,
+                            "arch": str(
+                                item.get("architecture")
+                                or item.get("target_arch")
+                                or "amd64"
+                            ),
+                        }
+                    ],
+                    reason="unsupported_os",
+                )
+        raw_arch = item.get("architecture") or item.get("target_arch")
+        if wanted_arch and isinstance(raw_arch, str) and raw_arch.strip():
+            cached_arch = normalize_target_arch(raw_arch)
+            if cached_arch != "unknown" and cached_arch != wanted_arch:
+                raise TargetUnsupportedImageError(
+                    f"缓存镜像架构为 {cached_arch}，与目标机架构 {wanted_arch} 不匹配。",
+                    target={
+                        "os": wanted_os,
+                        "arch": wanted_arch,
+                        "device": wanted_device or "cpu",
+                    },
+                    supported_targets=[{"os": wanted_os, "arch": cached_arch}],
+                    reason="unsupported_arch",
+                )
+        raw_dev = item.get("device")
+        if wanted_device and isinstance(raw_dev, str) and raw_dev.strip():
+            cached_dev = normalize_target_device(raw_dev)
+            if (
+                cached_dev in {"cpu", "cuda", "mps", "rocm"}
+                and cached_dev != wanted_device
+            ):
+                raise TargetUnsupportedImageError(
+                    f"缓存镜像运行设备为 {cached_dev}，与目标机设备 {wanted_device} 不匹配。",
+                    target={
+                        "os": wanted_os,
+                        "arch": wanted_arch or "amd64",
+                        "device": wanted_device,
+                    },
+                    supported_targets=[
+                        {
+                            "os": wanted_os,
+                            "arch": wanted_arch or "amd64",
+                            "device": cached_dev,
+                        }
+                    ],
+                    reason="unsupported_device",
+                )
+        return dict(item)
     return None
 
 
@@ -387,22 +558,25 @@ async def resolve_oci_image_reference(
     *,
     allowed_image_hosts: Sequence[str],
     cached_images: Sequence[Mapping[str, Any]] = (),
+    target_os: str = "linux",
+    target_arch: str | None = None,
+    target_device: str | None = None,
     timeout_seconds: float = 12.0,
+    http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    """Resolve an OCI image tag or digest to its immutable @sha256 digest and plugin labels."""
+    """Resolve an OCI image tag or digest strictly for target (os, arch, device) to @sha256."""
     parsed = parse_oci_image_reference(
         image_ref, allowed_image_hosts=allowed_image_hosts
     )
+    effective_os = normalize_target_os(target_os)
+    effective_arch = normalize_target_arch(target_arch) if target_arch else "amd64"
+    effective_device = normalize_target_device(target_device) if target_device else None
     api_host = _registry_api_host(parsed.registry_host)
     private_registry = _is_private_or_loopback_host(parsed.registry_host)
     schemes = ("http", "https") if private_registry else ("https",)
 
-    last_error: str | None = None
-    async with httpx.AsyncClient(
-        timeout=timeout_seconds,
-        follow_redirects=True,
-        trust_env=not private_registry,
-    ) as client:
+    async def _query(client: httpx.AsyncClient) -> dict[str, Any]:
+        last_error: str | None = None
         for scheme in schemes:
             base = f"{scheme}://{api_host}/v2/{parsed.repository}"
             try:
@@ -439,22 +613,57 @@ async def resolve_oci_image_reference(
             except ValueError as exc:
                 raise ImageResolveError(f"镜像清单 JSON 解析失败: {exc}") from None
 
+            supported_platforms: list[dict[str, str]] = []
             if isinstance(manifest_doc.get("manifests"), list):
-                child_digest = _pick_child_manifest_digest(manifest_doc["manifests"])
-                if child_digest:
-                    child_resp, token = await _registry_get(
-                        client,
-                        f"{base}/manifests/{child_digest}",
-                        headers={"Accept": _OCI_MANIFEST_ACCEPT},
-                        auth_token=token,
+                supported_platforms = _list_manifest_platforms(
+                    manifest_doc["manifests"]
+                )
+                child_digest = _pick_child_manifest_digest(
+                    manifest_doc["manifests"],
+                    target_os=effective_os,
+                    target_arch=effective_arch,
+                )
+                if child_digest is None:
+                    avail_str = (
+                        "、".join(f"{p['os']}/{p['arch']}" for p in supported_platforms)
+                        or "无"
                     )
-                    if child_resp.status_code == 200:
-                        try:
-                            manifest_doc = child_resp.json()
-                        except ValueError:
-                            manifest_doc = {}
+                    raise TargetUnsupportedImageError(
+                        f"镜像 {parsed.registry_host}/{parsed.repository}:{parsed.reference} "
+                        f"不支持目标机器平台 {effective_os}/{effective_arch}（已发布平台：{avail_str}）。",
+                        target={
+                            "os": effective_os,
+                            "arch": effective_arch,
+                            "device": effective_device or "cpu",
+                            "execution_mode": "container",
+                        },
+                        supported_targets=[
+                            {**p, "execution_mode": "container"}
+                            for p in supported_platforms
+                        ],
+                        reason="unsupported_arch",
+                    )
+                child_resp, token = await _registry_get(
+                    client,
+                    f"{base}/manifests/{child_digest}",
+                    headers={"Accept": _OCI_MANIFEST_ACCEPT},
+                    auth_token=token,
+                )
+                if child_resp.status_code != 200:
+                    raise ImageResolveError(
+                        f"拉取目标架构 {effective_os}/{effective_arch} 子清单失败（HTTP {child_resp.status_code}）"
+                    )
+                try:
+                    manifest_doc = child_resp.json()
+                except ValueError as exc:
+                    raise ImageResolveError(
+                        f"子镜像清单 JSON 解析失败: {exc}"
+                    ) from None
+                resolved_digest = child_digest
 
             labels: Mapping[str, Any] = {}
+            config_os: str | None = None
+            config_arch: str | None = None
             config_obj = manifest_doc.get("config")
             config_digest = (
                 config_obj.get("digest") if isinstance(config_obj, Mapping) else None
@@ -469,49 +678,322 @@ async def resolve_oci_image_reference(
                 if blob_resp.status_code == 200:
                     try:
                         config_doc = blob_resp.json()
+                    except ValueError:
+                        config_doc = {}
+                    if isinstance(config_doc, Mapping):
+                        raw_cfg_os = config_doc.get("os")
+                        if isinstance(raw_cfg_os, str) and raw_cfg_os.strip():
+                            config_os = normalize_target_os(raw_cfg_os)
+                            if config_os != effective_os:
+                                raise TargetUnsupportedImageError(
+                                    f"镜像操作系统为 {raw_cfg_os!r}，与目标机 {effective_os!r} 不匹配。",
+                                    target={
+                                        "os": effective_os,
+                                        "arch": effective_arch,
+                                        "device": effective_device or "cpu",
+                                        "execution_mode": "container",
+                                    },
+                                    supported_targets=[
+                                        {
+                                            "os": config_os,
+                                            "arch": normalize_target_arch(
+                                                str(
+                                                    config_doc.get("architecture")
+                                                    or effective_arch
+                                                )
+                                            ),
+                                            "execution_mode": "container",
+                                        }
+                                    ],
+                                    reason="unsupported_os",
+                                )
+                        raw_cfg_arch = config_doc.get("architecture")
+                        if isinstance(raw_cfg_arch, str) and raw_cfg_arch.strip():
+                            config_arch = normalize_target_arch(raw_cfg_arch)
+                            if (
+                                target_arch is not None
+                                and config_arch != "unknown"
+                                and config_arch != effective_arch
+                            ):
+                                raise TargetUnsupportedImageError(
+                                    f"镜像实际架构为 {raw_cfg_arch!r}，与目标机架构 {effective_arch!r} 不匹配。",
+                                    target={
+                                        "os": effective_os,
+                                        "arch": effective_arch,
+                                        "device": effective_device or "cpu",
+                                        "execution_mode": "container",
+                                    },
+                                    supported_targets=[
+                                        {
+                                            "os": config_os or effective_os,
+                                            "arch": config_arch,
+                                            "execution_mode": "container",
+                                        }
+                                    ],
+                                    reason="unsupported_arch",
+                                )
                         cfg = config_doc.get("config")
                         if isinstance(cfg, Mapping) and isinstance(
                             cfg.get("Labels"), Mapping
                         ):
                             labels = cfg["Labels"]
-                    except ValueError:
-                        labels = {}
 
             meta = extract_plugin_metadata_from_labels(labels)
+            img_device = meta.get("device")
+            if (
+                effective_device is not None
+                and isinstance(img_device, str)
+                and img_device in {"cpu", "cuda", "mps", "rocm"}
+                and img_device != effective_device
+            ):
+                raise TargetUnsupportedImageError(
+                    f"镜像声明运行设备为 {img_device}，与目标机设备 {effective_device} 不匹配。",
+                    plugin_id=meta.get("plugin_id"),
+                    target={
+                        "os": effective_os,
+                        "arch": effective_arch,
+                        "device": effective_device,
+                        "execution_mode": "container",
+                    },
+                    supported_targets=[
+                        {
+                            "os": config_os or effective_os,
+                            "arch": config_arch or effective_arch,
+                            "device": img_device,
+                            "execution_mode": "container",
+                        }
+                    ],
+                    reason="unsupported_device",
+                )
             return {
                 "resolved_image": f"{parsed.registry_host}/{parsed.repository}@{resolved_digest}",
                 "digest": resolved_digest,
                 "registry_host": parsed.registry_host,
                 "repository": parsed.repository,
                 "tag": parsed.tag,
+                "target_os": config_os or effective_os,
+                "target_arch": config_arch or effective_arch,
+                "verified_architecture": config_arch or effective_arch,
+                "supported_targets": supported_platforms
+                or [
+                    {
+                        "os": config_os or effective_os,
+                        "arch": config_arch or effective_arch,
+                    }
+                ],
                 "source": "registry",
+                "labels": dict(labels),
                 **meta,
             }
 
-    cached = _match_cached_image(parsed, cached_images)
-    if cached is not None:
-        return {
-            "resolved_image": cached["image"],
-            "digest": cached["digest"],
-            "registry_host": cached["registry_host"],
-            "repository": cached["repository"],
-            "tag": cached.get("tag") or parsed.tag,
-            "source": "runner_cache",
-            "plugin_id": cached.get("plugin_id"),
-            "version": cached.get("version"),
-            "display_name": cached.get("display_name"),
-            "device": cached.get("device"),
-            "memory_mb": cached.get("memory_mb"),
-            "gpu_memory_mb": cached.get("gpu_memory_mb"),
-            "models": list(cached.get("models") or []),
-            "has_prepare_assets": bool(cached.get("has_prepare_assets", False)),
-            "has_qualification": bool(cached.get("has_qualification", False)),
-            "asset_manifest_sha256": cached.get("asset_manifest_sha256"),
-        }
+        cached = _match_cached_image(
+            parsed,
+            cached_images,
+            target_os=effective_os,
+            target_arch=target_arch,
+            target_device=effective_device,
+        )
+        if cached is not None:
+            return {
+                "resolved_image": cached["image"],
+                "digest": cached["digest"],
+                "registry_host": cached["registry_host"],
+                "repository": cached["repository"],
+                "tag": cached.get("tag") or parsed.tag,
+                "target_os": effective_os,
+                "target_arch": effective_arch,
+                "verified_architecture": effective_arch,
+                "supported_targets": [{"os": effective_os, "arch": effective_arch}],
+                "source": "runner_cache",
+                "plugin_id": cached.get("plugin_id"),
+                "version": cached.get("version"),
+                "display_name": cached.get("display_name"),
+                "device": cached.get("device"),
+                "memory_mb": cached.get("memory_mb"),
+                "gpu_memory_mb": cached.get("gpu_memory_mb"),
+                "models": list(cached.get("models") or []),
+                "has_prepare_assets": bool(cached.get("has_prepare_assets", False)),
+                "has_qualification": bool(cached.get("has_qualification", False)),
+                "asset_manifest_sha256": cached.get("asset_manifest_sha256"),
+            }
 
-    raise ImageResolveError(
-        last_error or f"无法连接到镜像仓库 {parsed.registry_host} 解析镜像摘要"
+        raise ImageResolveError(
+            last_error or f"无法连接到镜像仓库 {parsed.registry_host} 解析镜像摘要"
+        )
+
+    if http_client is not None:
+        return await _query(http_client)
+
+    async with httpx.AsyncClient(
+        timeout=timeout_seconds,
+        follow_redirects=True,
+        trust_env=not private_registry,
+    ) as client:
+        return await _query(client)
+
+
+async def resolve_plugin_target_artifact(
+    *,
+    plugin_id: str,
+    target: TargetMachineSpec,
+    image_ref: str | None = None,
+    allowed_image_hosts: Sequence[str] = (),
+    cached_images: Sequence[Mapping[str, Any]] = (),
+    catalog_item: Any = None,
+    catalog_cache_dir: Any = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Single target-machine artifact resolver shared by local, SSH, offline, and update flows."""
+    from pathlib import Path
+    from app.services.plugin_catalog_sync import get_official_catalog_item
+
+    norm_target = target.normalized()
+    item = catalog_item
+    if item is None:
+        item = get_official_catalog_item(
+            plugin_id,
+            catalog_cache_dir=(
+                Path(catalog_cache_dir) if catalog_cache_dir is not None else None
+            ),
+        )
+
+    raw_targets: list[dict[str, Any]] = []
+    item_weights: list[dict[str, Any]] = []
+    item_version: str | None = None
+    item_license: str = "Apache-2.0"
+    item_repo_path: str | None = None
+    item_entrypoint: list[str] | None = None
+    item_lockfile: str | None = None
+    item_lockfile_sha256: str | None = None
+    item_python_version: str | None = None
+    item_artifact: str | None = None
+
+    if item is not None:
+        dump = (
+            item.model_dump(mode="json") if hasattr(item, "model_dump") else dict(item)
+        )
+        raw_targets = list(dump.get("target_artifacts") or [])
+        item_weights = list(dump.get("weights") or [])
+        item_version = dump.get("version")
+        item_license = str(dump.get("license") or "Apache-2.0")
+        item_repo_path = dump.get("repo_path")
+        item_entrypoint = dump.get("entrypoint")
+        item_lockfile = dump.get("lockfile")
+        item_lockfile_sha256 = dump.get("lockfile_sha256")
+        item_python_version = dump.get("python_version")
+        item_artifact = dump.get("artifact")
+
+    selected_spec: TargetArtifactSpec | None = None
+    supported_targets: list[dict[str, Any]] = []
+    if raw_targets:
+        try:
+            selected_spec = select_target_artifact(
+                raw_targets, norm_target, plugin_id=plugin_id
+            )
+        except UnsupportedTargetError as exc:
+            raise TargetUnsupportedImageError(
+                str(exc),
+                plugin_id=plugin_id,
+                target=exc.target,
+                supported_targets=exc.supported_targets,
+                reason=exc.reason,
+            ) from None
+        supported_targets = [
+            TargetArtifactSpec.from_mapping(entry).summary_dict()
+            for entry in raw_targets
+        ]
+
+    effective_mode = norm_target.execution_mode or (
+        selected_spec.execution_mode if selected_spec is not None else "container"
     )
+    effective_image = (
+        image_ref.strip()
+        if isinstance(image_ref, str) and image_ref.strip()
+        else (
+            selected_spec.artifact
+            if selected_spec is not None and selected_spec.artifact
+            else item_artifact
+        )
+    )
+    effective_weights = (
+        [w.to_dict() for w in selected_spec.weights]
+        if selected_spec is not None and selected_spec.weights
+        else item_weights
+    )
+    effective_entrypoint = (
+        list(selected_spec.entrypoint)
+        if selected_spec is not None and selected_spec.entrypoint
+        else item_entrypoint
+    )
+    effective_lockfile = (
+        selected_spec.lockfile
+        if selected_spec is not None and selected_spec.lockfile
+        else item_lockfile
+    )
+    effective_lockfile_sha256 = (
+        selected_spec.lockfile_sha256
+        if selected_spec is not None and selected_spec.lockfile_sha256
+        else item_lockfile_sha256
+    )
+    effective_python_version = (
+        selected_spec.python_version
+        if selected_spec is not None and selected_spec.python_version
+        else item_python_version
+    )
+
+    resolved_oci: dict[str, Any] | None = None
+    if effective_mode == "container" and effective_image:
+        if (
+            "@sha256:" in effective_image
+            and not allowed_image_hosts
+            and http_client is None
+        ):
+            resolved_oci = {
+                "resolved_image": effective_image,
+                "digest": "sha256:" + effective_image.split("@sha256:", 1)[1],
+                "target_os": norm_target.os,
+                "target_arch": norm_target.arch,
+                "verified_architecture": norm_target.arch,
+                "source": "pinned",
+            }
+        elif allowed_image_hosts:
+            resolved_oci = await resolve_oci_image_reference(
+                effective_image,
+                allowed_image_hosts=allowed_image_hosts,
+                cached_images=cached_images,
+                target_os=norm_target.os,
+                target_arch=norm_target.arch,
+                target_device=norm_target.device,
+                http_client=http_client,
+            )
+
+    return {
+        "plugin_id": plugin_id,
+        "version": (resolved_oci or {}).get("version") or item_version,
+        "license": item_license,
+        "repo_path": item_repo_path,
+        "target": norm_target.to_dict(),
+        "execution_mode": effective_mode,
+        "supported_targets": supported_targets
+        or (resolved_oci or {}).get("supported_targets")
+        or [norm_target.to_dict()],
+        "resolved_image": (
+            resolved_oci["resolved_image"]
+            if resolved_oci is not None
+            else (effective_image if effective_mode == "container" else None)
+        ),
+        "digest": (resolved_oci or {}).get("digest"),
+        "package_url": selected_spec.package_url if selected_spec is not None else None,
+        "package_sha256": (
+            selected_spec.package_sha256 if selected_spec is not None else None
+        ),
+        "lockfile": effective_lockfile,
+        "lockfile_sha256": effective_lockfile_sha256,
+        "python_version": effective_python_version,
+        "entrypoint": effective_entrypoint,
+        "weights": effective_weights,
+        "oci_resolution": resolved_oci,
+    }
 
 
 async def collect_active_registry_ports_by_host(
@@ -555,15 +1037,52 @@ def node_active_db_ports(
     return sorted(ports)
 
 
+def _merge_ssh_target_platform(
+    item: Mapping[str, Any],
+    platform_store: NodeTargetPlatformStore | None,
+) -> dict[str, Any]:
+    merged = dict(item)
+    inst_id = merged.get("installation_id")
+    if platform_store is not None and isinstance(inst_id, str) and inst_id.strip():
+        plat = platform_store.read_ssh_target_platform(inst_id.strip())
+        if plat:
+            if not merged.get("host_os") and plat.get("host_os"):
+                merged["host_os"] = plat["host_os"]
+            if not merged.get("host_arch") and plat.get("host_arch"):
+                merged["host_arch"] = plat["host_arch"]
+            if not merged.get("python_version") and plat.get("python_version"):
+                merged["python_version"] = plat["python_version"]
+    return merged
+
+
 def enrich_deployer_status_with_db_ports(
     status_payload: dict[str, Any],
     active_ports_by_host: Mapping[str, set[int]],
+    *,
+    platform_store_dir: Any = None,
 ) -> dict[str, Any]:
-    """Merge active DB endpoint ports into each node's occupied_ports and free_ports."""
+    """Merge active DB endpoint ports and node target platform facts into deployer status."""
     enriched = dict(status_payload)
+    platform_store = (
+        NodeTargetPlatformStore(platform_store_dir)
+        if platform_store_dir is not None
+        else None
+    )
     nodes: list[dict[str, Any]] = []
     for raw_node in status_payload.get("nodes") or []:
         node = dict(raw_node)
+        if platform_store is not None and node.get("deployment"):
+            plat = platform_store.read(str(node["deployment"]))
+            if plat:
+                node.setdefault("host_os", plat.get("host_os"))
+                node.setdefault("host_arch", plat.get("host_arch"))
+                node.setdefault("python_version", plat.get("python_version"))
+        if isinstance(node.get("ssh_targets"), list):
+            node["ssh_targets"] = [
+                _merge_ssh_target_platform(item, platform_store)
+                for item in node["ssh_targets"]
+                if isinstance(item, Mapping)
+            ]
         allowed = [int(p) for p in node.get("allowed_ports") or []]
         runner_occupied = {int(p) for p in node.get("occupied_ports") or []}
         db_occupied = set(node_active_db_ports(node, active_ports_by_host))
@@ -573,7 +1092,142 @@ def enrich_deployer_status_with_db_ports(
         node["free_ports"] = free
         nodes.append(node)
     enriched["nodes"] = nodes
+    if isinstance(enriched.get("ssh_targets"), list):
+        enriched["ssh_targets"] = [
+            _merge_ssh_target_platform(item, platform_store)
+            for item in enriched["ssh_targets"]
+            if isinstance(item, Mapping)
+        ]
     return enriched
+
+
+class NodeTargetPlatformStore:
+    """Atomic JSON sidecar persisting each deployer node and SSH target's (host_os, host_arch, python_version)."""
+
+    def __init__(self, base_dir: Any) -> None:
+        from pathlib import Path
+
+        self.directory = Path(base_dir) / "node-platforms"
+
+    def _path(self, deployment: str) -> Any:
+        safe = "".join(c for c in deployment if c.isalnum() or c in "-_.")
+        if not safe or safe in {".", ".."}:
+            raise ValueError(f"invalid deployment: {deployment!r}")
+        return self.directory / f"{safe}.json"
+
+    def _ssh_path(self, installation_id: str) -> Any:
+        safe = "".join(c for c in installation_id if c.isalnum() or c in "-_.")
+        if not safe or safe in {".", ".."}:
+            raise ValueError(f"invalid installation_id: {installation_id!r}")
+        return self.directory / f"ssh-{safe}.json"
+
+    def _atomic_write_json(self, target: Any, payload: Mapping[str, Any]) -> None:
+        import os
+        import tempfile
+
+        self.directory.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.directory, prefix=".node-plat-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(dict(payload), handle, indent=2, ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    def write(
+        self,
+        deployment: str,
+        *,
+        host_os: str | None = None,
+        host_arch: str | None = None,
+        python_version: str | None = None,
+    ) -> dict[str, Any]:
+        if not any((host_os, host_arch, python_version)):
+            return {}
+        target = self._path(deployment)
+        payload = {
+            "deployment": deployment,
+            "host_os": normalize_target_os(host_os) if host_os else None,
+            "host_arch": normalize_target_arch(host_arch) if host_arch else None,
+            "python_version": python_version.strip()
+            if isinstance(python_version, str) and python_version.strip()
+            else None,
+        }
+        self._atomic_write_json(target, payload)
+        return payload
+
+    def read(self, deployment: str) -> dict[str, Any]:
+        try:
+            target = self._path(deployment)
+        except ValueError:
+            return {}
+        if not target.is_file():
+            return {}
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return dict(raw) if isinstance(raw, Mapping) else {}
+
+    def write_ssh_target_platform(
+        self,
+        installation_id: str,
+        *,
+        host_os: str | None = None,
+        host_arch: str | None = None,
+        python_version: str | None = None,
+    ) -> dict[str, Any]:
+        if not any((host_os, host_arch, python_version)):
+            return {}
+        target = self._ssh_path(installation_id)
+        payload = {
+            "installation_id": installation_id,
+            "host_os": normalize_target_os(host_os) if host_os else None,
+            "host_arch": normalize_target_arch(host_arch) if host_arch else None,
+            "python_version": python_version.strip()
+            if isinstance(python_version, str) and python_version.strip()
+            else None,
+        }
+        self._atomic_write_json(target, payload)
+        return payload
+
+    def read_ssh_target_platform(self, installation_id: str) -> dict[str, Any]:
+        try:
+            target = self._ssh_path(installation_id)
+        except ValueError:
+            return {}
+        if not target.is_file():
+            return {}
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return dict(raw) if isinstance(raw, Mapping) else {}
+
+
+def attach_node_target_platform(
+    node: Mapping[str, Any] | None, base_dir: Any
+) -> dict[str, Any] | None:
+    if node is None:
+        return None
+    merged = dict(node)
+    dep = merged.get("deployment")
+    if base_dir is not None and isinstance(dep, str) and dep.strip():
+        plat = NodeTargetPlatformStore(base_dir).read(dep.strip())
+        if plat:
+            if not merged.get("host_os") and plat.get("host_os"):
+                merged["host_os"] = plat["host_os"]
+            if not merged.get("host_arch") and plat.get("host_arch"):
+                merged["host_arch"] = plat["host_arch"]
+            if not merged.get("python_version") and plat.get("python_version"):
+                merged["python_version"] = plat["python_version"]
+    return merged
 
 
 def _host_matches_allowlist(host: str, entries: Sequence[str]) -> bool:

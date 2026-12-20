@@ -54,6 +54,11 @@ _LOCK_PLUGIN_REGISTRY = text(
 _PREPARE_PLUGIN = text(
     f"SELECT {_SCHEMA}.prepare_plugin_installation(CAST(:intent AS text))"
 )
+_ROTATE_PLUGIN_AUTH_TOKEN = text(
+    f"SELECT {_SCHEMA}.rotate_plugin_auth_token("
+    "CAST(:id AS uuid),CAST(:expected_revision AS integer),"
+    "CAST(:new_auth_token AS text),CAST(:new_auth_token_sha256 AS text))"
+)
 _GET_PLUGIN = text(f"SELECT {_SCHEMA}.plugin_installation(CAST(:id AS uuid))")
 _LIST_PLUGINS = text(f"SELECT {_SCHEMA}.plugin_installations()")
 _PLUGIN_EVIDENCE = text(
@@ -422,6 +427,31 @@ class InferenceTopologyData:
                 raise ValueError(_primary_message(error)) from error
             raise
 
+    def _prepare_plugin_auth_token(self, plaintext: str) -> tuple[str, str]:
+        from app.config import resolve_optional_secret, settings
+        from yoao_inference.plugin_credential_crypto import (
+            encrypt_plugin_token,
+            plugin_token_sha256,
+            resolve_runtime_inference_plugin_key,
+        )
+
+        digest = plugin_token_sha256(plaintext)
+        key = (
+            resolve_optional_secret(
+                settings.inference_plugin_encryption_key,
+                settings.inference_plugin_encryption_key_file,
+                "INFERENCE_PLUGIN_ENCRYPTION_KEY",
+            )
+            or resolve_runtime_inference_plugin_key()
+        )
+        if key:
+            return encrypt_plugin_token(plaintext, key), digest
+        if settings.environment == "production":
+            raise ValueError(
+                "INFERENCE_PLUGIN_ENCRYPTION_KEY is required to store inference plugin credentials in production"
+            )
+        return plaintext, digest
+
     async def prepare_plugin_installation(
         self, payload: PreparePluginInstallation
     ) -> PluginInstallationResponse:
@@ -439,9 +469,11 @@ class InferenceTopologyData:
             payload.manifest.resource.gpu_memory_mb or None,
             config=settings,
         )
-        row = await self._plugin_scalar(
-            _PREPARE_PLUGIN, {"intent": payload.model_dump_json()}
-        )
+        stored_token, token_sha256 = self._prepare_plugin_auth_token(payload.auth_token)
+        intent = payload.model_dump(mode="json")
+        intent["auth_token"] = stored_token
+        intent["auth_token_sha256"] = token_sha256
+        row = await self._plugin_scalar(_PREPARE_PLUGIN, {"intent": _json(intent)})
         response = PluginInstallationResponse.model_validate(_object(row))
         await BackendTopologyCoordinator(self).ensure_singleton_pool(
             response.registry_id
@@ -496,11 +528,13 @@ class InferenceTopologyData:
             physical_gpu_uuid=None,
             logical_device="cpu",
         )
+        stored_token, token_sha256 = self._prepare_plugin_auth_token(payload.auth_token)
         intent = {
             "installation_id": str(installation_id),
             "name": payload.name,
             "url": normalized_url,
-            "auth_token": payload.auth_token,
+            "auth_token": stored_token,
+            "auth_token_sha256": token_sha256,
             "manifest": provisional_manifest.model_dump(mode="json"),
             "resource": resource.model_dump(mode="json"),
             "execution_mode": "direct",
@@ -512,6 +546,29 @@ class InferenceTopologyData:
             response.registry_id
         )
         return response
+
+    async def rotate_plugin_auth_token(
+        self,
+        installation_id: UUID,
+        *,
+        expected_revision: int,
+        new_auth_token: str,
+    ) -> PluginInstallationResponse:
+        if len(new_auth_token) < 32:
+            raise ValueError(
+                "inference plugin auth_token must be at least 32 characters"
+            )
+        stored_token, token_sha256 = self._prepare_plugin_auth_token(new_auth_token)
+        row = await self._plugin_scalar(
+            _ROTATE_PLUGIN_AUTH_TOKEN,
+            {
+                "id": installation_id,
+                "expected_revision": expected_revision,
+                "new_auth_token": stored_token,
+                "new_auth_token_sha256": token_sha256,
+            },
+        )
+        return PluginInstallationResponse.model_validate(_object(row))
 
     async def get_plugin_installation(
         self, installation_id: UUID
@@ -596,9 +653,30 @@ class InferenceTopologyData:
         control_id: UUID,
         *,
         endpoint: str,
-        container_id: str,
         boot_id: str,
+        container_id: str | None = None,
+        process_identity: Mapping[str, Any] | Any | None = None,
     ) -> None:
+        import re
+        from yoao_inference_contract.gpu import GPUProcessLaunchIdentity
+
+        if (container_id is None) == (process_identity is None):
+            raise ValueError("invalid_identity")
+        if container_id is not None:
+            if container_id != "direct" and (
+                not isinstance(container_id, str)
+                or re.fullmatch(r"^[0-9a-f]{64}$", container_id) is None
+            ):
+                raise ValueError("invalid_identity")
+            serialized_identity = container_id
+        else:
+            typed_proc = (
+                process_identity
+                if isinstance(process_identity, GPUProcessLaunchIdentity)
+                else GPUProcessLaunchIdentity.model_validate(process_identity)
+            )
+            serialized_identity = _json(typed_proc.model_dump(mode="json"))
+
         result = _object(
             await self._plugin_scalar(
                 _AUTHORIZE_PLUGIN_ROUTING_REPLACEMENT,
@@ -607,7 +685,7 @@ class InferenceTopologyData:
                     "revision": expected_revision,
                     "control_id": control_id,
                     "endpoint": endpoint,
-                    "container_id": container_id,
+                    "container_id": serialized_identity,
                     "boot_id": boot_id,
                 },
             )
