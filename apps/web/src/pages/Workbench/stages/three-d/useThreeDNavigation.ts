@@ -11,6 +11,7 @@ import {
 import type { AnnotationPayload, AnnotationUpdatePayload } from "@/api/tasks";
 import type { AnnotationResponse } from "@/types";
 import type { CuboidFitMode } from "../../engine-gpu/cuboidFitCompute";
+import { listenForWorkbenchFocusLoss } from "../../state/useWorkbenchFocusLoss";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
 import {
   createAoiBoxAroundSelection,
@@ -124,7 +125,7 @@ export function useThreeDNavigation({
   useEffect(() => {
     if (!keyboardEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isWorkbenchInteractionBlocked(e)) return;
+      if (e.isComposing || e.keyCode === 229 || isWorkbenchInteractionBlocked(e)) return;
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const key = e.key.toLowerCase();
       if (key !== "a" && key !== "v") return;
@@ -195,7 +196,7 @@ export function useThreeDNavigation({
   useEffect(() => {
     if (!keyboardEnabled || !selectedId || !selectedBox || !selectedPsrEditable) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isWorkbenchInteractionBlocked(e)) return;
+      if (e.isComposing || e.keyCode === 229 || isWorkbenchInteractionBlocked(e)) return;
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
@@ -300,7 +301,7 @@ export function useThreeDNavigation({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isWorkbenchInteractionBlocked(e)) return;
+      if (e.isComposing || e.keyCode === 229 || isWorkbenchInteractionBlocked(e)) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
 
@@ -322,7 +323,7 @@ export function useThreeDNavigation({
         else fit.size_and_bottom();
         return;
       }
-      if (e.altKey) return;
+      if (e.altKey || e.repeat) return;
       keys.boost = e.shiftKey;
       if (k === "w") keys.forward = true;
       else if (k === "s") keys.backward = true;
@@ -348,14 +349,14 @@ export function useThreeDNavigation({
 
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", resetKeys);
+    const removeFocusListener = listenForWorkbenchFocusLoss(resetKeys);
     return () => {
       resetKeys();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", resetKeys);
+      removeFocusListener();
     };
-  }, [keyboardEnabled, sceneRef]);
+  }, [keyboardEnabled, sceneRef, taskId]);
 
   const lastFollowedTargetRef = useRef<{
     trackKey: string;

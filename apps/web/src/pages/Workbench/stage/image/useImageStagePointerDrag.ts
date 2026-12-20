@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { Annotation, Geometry, Keypoint, RotatedBboxGeometry } from "@/types";
 import type { Tool } from "../../state/useWorkbenchState";
+import { useWorkbenchFocusLoss } from "../../state/useWorkbenchFocusLoss";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
 import type { Viewport } from "../../state/useViewportTransform";
 import {
@@ -138,6 +139,11 @@ export function useImageStagePointerDrag({
     setDragState(next);
   }, []);
   const { schedule, flush, cancel } = useRafThrottle();
+  useWorkbenchFocusLoss(() => {
+    if (dragRef.current?.kind !== "pan") return;
+    cancel();
+    setDrag(null);
+  });
 
   useEffect(() => {
     const cancelDrawing = (event: KeyboardEvent) => {

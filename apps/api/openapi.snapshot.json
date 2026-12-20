@@ -61630,7 +61630,7 @@
       },
       "ShortcutBinding": {
         "additionalProperties": false,
-        "description": "单条结构化快捷键绑定。\n\n``key`` 是规范化的 ``KeyboardEvent.key``：单个字符（任意字符，如 ``/``）或\n小写命名键（如 ``arrowright``）。``modifiers`` 是显式修饰键集合，匹配时要求\n完全一致（``mod`` = 平台主修饰键，Ctrl/⌘）。",
+        "description": "单条结构化快捷键绑定。\n\n``key`` 是规范化的字符或物理位置对应的美式键值：单个字符（任意字符，如 ``/``）或\n小写命名键（如 ``arrowright``）。``modifiers`` 是显式修饰键集合，匹配时要求\n完全一致（``mod`` = 平台主修饰键，Ctrl/⌘）。",
         "properties": {
           "key": {
             "maxLength": 32,
@@ -85511,6 +85511,15 @@
             },
             "title": "Image",
             "type": "object"
+          },
+          "matchMode": {
+            "default": "character",
+            "enum": [
+              "character",
+              "physical"
+            ],
+            "title": "Matchmode",
+            "type": "string"
           },
           "schemaVersion": {
             "const": 1,

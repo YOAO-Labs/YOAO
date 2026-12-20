@@ -145,7 +145,10 @@ export interface ShortcutBindingPayload {
 
 export type ShortcutOverrideBucket = Record<string, ShortcutBindingPayload[] | null>;
 
+export type ShortcutMatchMode = "character" | "physical";
+
 export interface WorkbenchShortcutPreferences {
+  matchMode?: ShortcutMatchMode;
   schemaVersion: 1;
   common?: ShortcutOverrideBucket;
   image?: ShortcutOverrideBucket;

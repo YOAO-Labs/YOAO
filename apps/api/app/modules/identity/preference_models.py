@@ -24,7 +24,7 @@ _SHORTCUT_MODIFIER_KEY_NAMES = frozenset(
 class ShortcutBinding(BaseModel):
     """单条结构化快捷键绑定。
 
-    ``key`` 是规范化的 ``KeyboardEvent.key``：单个字符（任意字符，如 ``/``）或
+    ``key`` 是规范化的字符或物理位置对应的美式键值：单个字符（任意字符，如 ``/``）或
     小写命名键（如 ``arrowright``）。``modifiers`` 是显式修饰键集合，匹配时要求
     完全一致（``mod`` = 平台主修饰键，Ctrl/⌘）。
     """
@@ -111,6 +111,7 @@ class WorkbenchShortcutPreferences(BaseModel):
     model_config = {"extra": "forbid"}
 
     schemaVersion: Literal[1] = 1
+    matchMode: Literal["character", "physical"] = "character"
     common: _ShortcutOverrideBucket = Field(default_factory=dict)
     image: _ShortcutOverrideBucket = Field(default_factory=dict)
     video: _ShortcutOverrideBucket = Field(default_factory=dict)

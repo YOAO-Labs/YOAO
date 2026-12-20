@@ -1,5 +1,6 @@
 import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
 import { expect, test, type SeedAPI } from "../fixtures/seed";
+import { switchAwayAndBack } from "../helpers/window-focus";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const pageErrors = new WeakMap<Page, string[]>();
@@ -862,4 +863,40 @@ test("切到视频退出连续模式，审核入口无法开启", async ({ page,
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   await expect(page.getByTestId("continuous-creation-controls")).toBeHidden();
   expect(await saved(request, data)).toHaveLength(0);
+});
+
+test("图片方向键微调在失焦时仅保存一次，恢复后一次撤销", async ({ page, seed, request }) => {
+  const data = await prepare(request, seed);
+  const box = await seed.createTaskAnnotation(data.task_ids[0], data.annotator_email, {
+    annotation_type: "bbox",
+    tool_unit_id: "bbox",
+    class_name: "car",
+    geometry: { type: "bbox", x: 0.3, y: 0.3, w: 0.3, h: 0.3 },
+  });
+  const [original] = await saved(request, data);
+  expect(original.id).toBe(box.id);
+  await open(page, seed, data);
+  const stage = page.getByTestId("workbench-stage");
+  await page.getByTestId(`box-list-item-${box.id}`).click();
+  await stage.focus();
+  await expect(stage).toHaveAttribute("data-selected-box-count", "1");
+
+  const writes: number[] = [];
+  page.on("response", (response) => {
+    if (
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname.endsWith(`/annotations/${original.id}`)
+    )
+      writes.push(response.status());
+  });
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("ArrowRight");
+  await switchAwayAndBack(page);
+  await expect.poll(() => writes).toEqual([200]);
+  await page.keyboard.up("ArrowRight");
+  const geometry = async () => (await saved(request, data))[0]?.geometry;
+  expect(Number((await geometry()).x)).toBeGreaterThan(Number(original.geometry.x));
+  await page.keyboard.press("Control+z");
+  await expect.poll(geometry).toEqual(original.geometry);
+  await expect.poll(() => writes).toEqual([200, 200]);
 });

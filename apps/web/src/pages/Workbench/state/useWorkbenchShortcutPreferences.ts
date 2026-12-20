@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useReducer } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { authApi, type UserPreferences, type UserPreferencesPatch } from "@/api/auth";
-import { isCurrentAuthOwner } from "@/stores/authStore";
+import {
+  authApi,
+  type ShortcutMatchMode,
+  type UserPreferences,
+  type UserPreferencesPatch,
+} from "@/api/auth";
+import { shortcutMode } from "./shortcutMode";
+import { authSessionToken, useAuthStore } from "@/stores/authStore";
 import {
   parseStoredShortcutOverrides,
   resolveEffectiveCommands,
@@ -19,15 +25,20 @@ export interface ShortcutWriteRequest {
 const writeKey = (req: Pick<ShortcutWriteRequest, "domain" | "commandId">) =>
   `${req.domain}:${req.commandId}`;
 
+type WriteRequest = ShortcutWriteRequest | { matchMode: ShortcutMatchMode };
+const modeKey = "matchMode";
+
 export interface ShortcutSaveFailure {
-  request: ShortcutWriteRequest;
+  request: WriteRequest;
 }
 
 const writeChains = new WeakMap<QueryClient, Map<string, Promise<void>>>();
 
 export function useWorkbenchShortcutPreferences() {
   const { prefs, loaded, error, refetch, userId } = useUserPreferences();
+  const sessionId = useAuthStore((state) => state.sessionId);
   const queryClient = useQueryClient();
+  const matchMode = shortcutMode(prefs?.workbench?.shortcuts);
   const [revision, refresh] = useReducer((value: number) => value + 1, 0);
 
   const parsed = useMemo(() => parseStoredShortcutOverrides(prefs?.workbench?.shortcuts), [prefs]);
@@ -36,13 +47,13 @@ export function useWorkbenchShortcutPreferences() {
 
   const session = useMemo(
     () => ({
-      userId,
+      owner: userId && sessionId ? { userId, sessionId } : null,
       active: true,
-      latest: new Map<string, ShortcutWriteRequest>(),
+      latest: new Map<string, WriteRequest>(),
       pending: new Set<string>(),
       failures: new Map<string, ShortcutSaveFailure>(),
     }),
-    [userId],
+    [userId, sessionId],
   );
 
   useEffect(() => {
@@ -55,31 +66,51 @@ export function useWorkbenchShortcutPreferences() {
     };
   }, [session]);
 
-  const ownsSession = useCallback(
-    () => session.active && !!session.userId && isCurrentAuthOwner(session.userId),
+  const sameAccount = useCallback(
+    () => !!session.owner && !!authSessionToken(session.owner),
     [session],
   );
 
+  const ownsSession = useCallback(() => session.active && sameAccount(), [session, sameAccount]);
+
   const runWrite = useCallback(
-    async (request: ShortcutWriteRequest) => {
-      if (!ownsSession() || !session.userId) return;
+    async (request: WriteRequest) => {
+      if (!ownsSession() || !session.owner) return;
       const payload: UserPreferencesPatch = {
         workbench: {
-          shortcuts: {
-            [request.domain]: { [request.commandId]: request.bindings },
-          },
+          shortcuts:
+            "matchMode" in request
+              ? { matchMode: request.matchMode }
+              : {
+                  [request.domain]: { [request.commandId]: request.bindings },
+                },
         },
       };
-      const response = await authApi.updatePreferences(payload);
-      if (!isCurrentAuthOwner(session.userId)) return;
-      const queryKey = userPreferencesQueryKey(session.userId);
+      const response = await authApi.updatePreferences(payload, session.owner);
+      if (!sameAccount()) return;
+      const returned = response.workbench.shortcuts;
+      if (
+        "matchMode" in request &&
+        (returned?.schemaVersion !== 1 || returned.matchMode !== request.matchMode)
+      ) {
+        throw new Error("Shortcut mode was not confirmed");
+      }
+      const queryKey = userPreferencesQueryKey(session.owner.userId);
       await queryClient.cancelQueries({ queryKey, exact: true });
-      if (!isCurrentAuthOwner(session.userId)) return;
+      if (!sameAccount()) return;
       queryClient.setQueryData<UserPreferences>(queryKey, (previous) => {
         if (!previous) return response;
-        const returned = response.workbench.shortcuts;
         const shortcuts = previous.workbench.shortcuts ?? returned;
         if (!shortcuts) return previous;
+        if ("matchMode" in request) {
+          return {
+            ...previous,
+            workbench: {
+              ...previous.workbench,
+              shortcuts: { ...shortcuts, matchMode: request.matchMode },
+            },
+          };
+        }
         const bucket = { ...shortcuts[request.domain] };
         const saved = returned?.[request.domain]?.[request.commandId];
         if (saved === undefined) delete bucket[request.commandId];
@@ -93,21 +124,24 @@ export function useWorkbenchShortcutPreferences() {
         };
       });
     },
-    [ownsSession, queryClient, session],
+    [ownsSession, sameAccount, queryClient, session],
   );
 
-  const saveCommand = useCallback(
-    (input: ShortcutWriteRequest) => {
+  const enqueue = useCallback(
+    (input: WriteRequest) => {
       if (!loaded || loadFailed || !ownsSession()) return;
-      const request = {
-        ...input,
-        bindings:
-          input.bindings?.map((binding) => ({
-            ...binding,
-            modifiers: [...binding.modifiers],
-          })) ?? null,
-      };
-      const key = writeKey(request);
+      const request =
+        "matchMode" in input
+          ? input
+          : {
+              ...input,
+              bindings:
+                input.bindings?.map((binding) => ({
+                  ...binding,
+                  modifiers: [...binding.modifiers],
+                })) ?? null,
+            };
+      const key = "matchMode" in request ? modeKey : writeKey(request);
       session.latest.set(key, request);
       session.failures.delete(key);
       session.pending.add(key);
@@ -117,7 +151,7 @@ export function useWorkbenchShortcutPreferences() {
         chains = new Map();
         writeChains.set(queryClient, chains);
       }
-      const chainKey = `${session.userId}:${key}`;
+      const chainKey = `${session.owner?.userId}:${key}`;
       const previous = chains.get(chainKey) ?? Promise.resolve();
       const chain = previous
         .then(async () => {
@@ -143,18 +177,25 @@ export function useWorkbenchShortcutPreferences() {
     [loaded, loadFailed, ownsSession, queryClient, runWrite, session],
   );
 
+  const saveCommand = useCallback((input: ShortcutWriteRequest) => enqueue(input), [enqueue]);
+  const saveMode = useCallback(
+    (next: ShortcutMatchMode) => {
+      if (!parsed.opaque) enqueue({ matchMode: next });
+    },
+    [enqueue, parsed.opaque],
+  );
+
   const retrySave = useCallback(
     (domain: ShortcutDomain, commandId: string) => {
       const failure = session.failures.get(writeKey({ domain, commandId }));
-      if (failure) saveCommand(failure.request);
+      if (failure) enqueue(failure.request);
     },
-    [session, saveCommand],
+    [session, enqueue],
   );
 
-  const discardPending = useCallback(
-    (domain: ShortcutDomain, commandId: string) => {
+  const discard = useCallback(
+    (key: string) => {
       if (!ownsSession()) return;
-      const key = writeKey({ domain, commandId });
       session.latest.delete(key);
       session.pending.delete(key);
       session.failures.delete(key);
@@ -170,7 +211,7 @@ export function useWorkbenchShortcutPreferences() {
       video: { ...parsed.overrides.video },
     };
     for (const request of session.latest.values()) {
-      overrides[request.domain][request.commandId] = request.bindings;
+      if ("domain" in request) overrides[request.domain][request.commandId] = request.bindings;
     }
     return {
       previewEffective: resolveEffectiveCommands(overrides),
@@ -180,7 +221,13 @@ export function useWorkbenchShortcutPreferences() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parsed.overrides, session, revision]);
 
+  const modeFailure = failedMap.get(modeKey)?.request;
   return {
+    matchMode,
+    saveMode,
+    modePending: pendingKeys.has(modeKey),
+    failedMode: modeFailure && "matchMode" in modeFailure ? modeFailure.matchMode : undefined,
+    discardMode: () => discard(modeKey),
     overrides: parsed.overrides,
     issues: parsed.issues,
     opaque: parsed.opaque,
@@ -192,7 +239,8 @@ export function useWorkbenchShortcutPreferences() {
     userId,
     saveCommand,
     retrySave,
-    discardPending,
+    discardPending: (domain: ShortcutDomain, commandId: string) =>
+      discard(writeKey({ domain, commandId })),
     pendingKeys,
     failedMap,
   };

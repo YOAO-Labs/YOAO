@@ -1,8 +1,10 @@
+import { matchesKeyboardEvent } from "@tanstack/hotkeys";
 import { describe, expect, it } from "vitest";
 import {
   EDITABLE_SHORTCUT_COMMANDS,
   FIXED_SHORTCUTS,
   bindingToken,
+  eventMatchesBinding,
   createCommandEventMatcher,
   findBindingConflicts,
   getEditableCommand,
@@ -12,7 +14,7 @@ import {
   whenOverlaps,
   type ShortcutBinding,
 } from "./hotkeyBindings";
-import { HOTKEYS } from "./hotkeys";
+import { HOTKEYS, dispatchKey } from "./hotkeys";
 
 function ev(init: Partial<KeyboardEvent> & { key?: string; code?: string }): KeyboardEvent {
   return new KeyboardEvent("keydown", init as KeyboardEventInit);
@@ -395,4 +397,190 @@ it("rejects the browser devtools key without modifiers", () => {
   expect(normalizeRecordedEvent(new KeyboardEvent("keydown", { key: "F12" })).reason).toBe(
     "browser",
   );
+});
+
+describe("selection shortcuts at the boundary between layouts and tools", () => {
+  const command = "image.tool.select";
+  function action(event: KeyboardEvent, override?: ShortcutBinding[], pendingActive = false) {
+    const effective = resolveEffectiveCommands({
+      common: {},
+      video: {},
+      image: override ? { [command]: override } : {},
+    });
+    const matcher = createCommandEventMatcher(event, effective, "image");
+    return dispatchKey(event, {
+      isInputFocused: false,
+      hasSelection: false,
+      pendingActive,
+      matchCommand: matcher.match,
+      commandBindingConflict: matcher.conflict,
+    });
+  }
+
+  it("checks every editable default against exact logical keys and explicit modifiers", () => {
+    const shifted: Record<string, string> = {
+      "1": "!",
+      "2": "@",
+      "3": "#",
+      "4": "$",
+      ",": "<",
+      ".": ">",
+      "/": "?",
+    };
+    for (const { bindings } of EDITABLE_SHORTCUT_COMMANDS) {
+      for (const binding of bindings) {
+        for (let mask = 0; mask < 16; mask++) {
+          const key = mask & 4 ? (shifted[binding.key] ?? binding.key.toUpperCase()) : binding.key;
+          const event = ev({
+            key,
+            ctrlKey: !!(mask & 1),
+            metaKey: !!(mask & 2),
+            shiftKey: !!(mask & 4),
+            altKey: !!(mask & 8),
+          });
+          const token = [mask & 8 && "alt", mask & 3 && "mod", mask & 4 && "shift"]
+            .filter(Boolean)
+            .join("+");
+          expect(eventMatchesBinding(event, binding)).toBe(
+            bindingToken(binding) === token + "+" + key.toLowerCase(),
+          );
+        }
+      }
+    }
+  });
+
+  it("retains the two defaults, picker exception, overrides and explicit disable", () => {
+    const v = ev({ key: "v", code: "KeyV" });
+    const alt4 = ev({ key: "4", code: "Digit4", altKey: true });
+    const select = { type: "setTool", tool: "select" };
+    expect(action(v)).toEqual(select);
+    expect(action(v, undefined, true)).toBeNull();
+    expect(action(alt4, undefined, true)).toEqual(select);
+    expect(action(v, [])).toBeNull();
+    expect(action(alt4, [])).toBeNull();
+    const custom = [bind("g", "shift")];
+    expect(action(v, custom)).toBeNull();
+    expect(action(ev({ key: "G", shiftKey: true }), custom)).toEqual(select);
+    expect(action(ev({ key: "v", isComposing: true }))).toBeNull();
+  });
+
+  it("does not broaden selection to non-Latin or shifted digit-row positions", () => {
+    for (const init of [
+      { key: "м", code: "KeyV" },
+      { key: "'", code: "Digit4", altKey: true },
+    ]) {
+      const event = ev(init);
+      // Re-evaluate the stop decision on a library upgrade. Only dispatchKey executes.
+      expect(matchesKeyboardEvent(event, init.altKey ? "Alt+4" : "V", "windows")).toBe(true);
+      expect(action(event)).not.toEqual({ type: "setTool", tool: "select" });
+    }
+  });
+});
+
+describe("explicit layout mode", () => {
+  const defaults = resolveEffectiveCommands({ common: {}, image: {}, video: {} });
+  const hit = (
+    event: KeyboardEvent,
+    mode: "physical" | "character",
+    stage: "image" | "video" = "image",
+  ) => createCommandEventMatcher(event, defaults, stage, mode).match;
+
+  it.each([
+    ["м", "KeyV", "v"],
+    ["'", "Digit4", "4"],
+    ["z", "KeyW", "w"],
+    ["ж", "Semicolon", ";"],
+    ["ю", "Period", "."],
+    ["б", "Comma", ","],
+    ["-", "Slash", "/"],
+    ["ArrowRight", "ArrowRight", "arrowright"],
+  ])("records %s by legend or position and plays back the same binding", (key, code, physical) => {
+    const e = ev({ key, code, altKey: code === "Digit4" });
+    const expected = bind(physical, ...(code === "Digit4" ? ["alt" as const] : []));
+    expect(normalizeRecordedEvent(e, "physical")).toEqual({ binding: expected });
+    expect(eventMatchesBinding(e, expected, "physical")).toBe(true);
+    expect(normalizeRecordedEvent(e).binding?.key).toBe(key.toLowerCase());
+    expect(eventMatchesBinding(e, expected)).toBe(key.toLowerCase() === physical);
+  });
+
+  it("executes exactly one command for a swapped pair and never implicitly falls back", () => {
+    const swapped = ev({ key: "b", code: "KeyV" });
+    for (const [mode, tool] of [
+      ["character", "box"],
+      ["physical", "select"],
+    ] as const) {
+      for (const stage of ["video", "image"] as const) {
+        const matchCommand = hit(swapped, mode, stage);
+        expect([...defaults.keys()].filter(matchCommand)).toEqual([stage + ".tool." + tool]);
+        expect(
+          dispatchKey(swapped, {
+            stage,
+            videoMode: stage === "video",
+            isInputFocused: false,
+            hasSelection: false,
+            pendingActive: false,
+            matchCommand,
+          }),
+        ).toEqual({ type: stage === "video" ? "setVideoTool" : "setTool", tool });
+      }
+    }
+    for (const e of [
+      ev({ key: "м", code: "KeyV" }),
+      ev({ key: "'", code: "Digit4", altKey: true }),
+    ]) {
+      expect(hit(e, "physical")("image.tool.select")).toBe(true);
+      expect(hit(e, "character")("image.tool.select")).toBe(false);
+    }
+  });
+
+  it("keeps the physical key separate from missing, unrelated and text-input events", () => {
+    for (const init of [
+      { key: "v" },
+      { key: "v", code: "IntlBackslash" },
+      { key: "v", code: "KeyV", isComposing: true },
+      { key: "Dead", code: "KeyV" },
+      { key: "v", code: "KeyV", keyCode: 229 },
+      { key: "м", code: "KeyV", altKey: true, ctrlKey: true },
+    ]) {
+      const e = ev(init);
+      expect(hit(e, "physical")("image.tool.select")).toBe(false);
+      expect(normalizeRecordedEvent(e, "physical").reason).toBeTruthy();
+    }
+    const altgr = ev({ key: "м", code: "KeyV", modifierAltGraph: true } as KeyboardEventInit);
+    expect(altgr.getModifierState("AltGraph")).toBe(true);
+    expect(hit(altgr, "physical")("image.tool.select")).toBe(false);
+    expect(normalizeRecordedEvent(altgr, "physical").reason).toBe("altgr");
+  });
+
+  it("keeps disabled bindings and remaps, including Shift punctuation and reserved keys", () => {
+    const physical = ev({ key: "Ж", code: "KeyG", shiftKey: true });
+    const binding = normalizeRecordedEvent(physical, "physical").binding!;
+    expect(binding).toEqual(bind("g", "shift"));
+    const effective = resolveEffectiveCommands({
+      common: {},
+      image: { "image.tool.select": [], "image.tool.box": [binding] },
+      video: {},
+    });
+    expect(
+      createCommandEventMatcher(physical, effective, "image", "physical").match("image.tool.box"),
+    ).toBe(true);
+    expect(
+      createCommandEventMatcher(
+        ev({ key: "м", code: "KeyV" }),
+        effective,
+        "image",
+        "physical",
+      ).match("image.tool.select"),
+    ).toBe(false);
+    expect(
+      normalizeRecordedEvent(ev({ key: "1", code: "Digit1", shiftKey: true }), "physical").binding,
+    ).toEqual(bind("!", "shift"));
+    for (const [key, code] of [
+      ["t", "KeyG"],
+      ["г", "KeyT"],
+    ])
+      expect(normalizeRecordedEvent(ev({ key, code, ctrlKey: true }), "physical").reason).toBe(
+        "browser",
+      );
+  });
 });

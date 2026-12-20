@@ -1,5 +1,7 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { hasPhysicalKey } from "../state/shortcutMode";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useId, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, RotateCcw, Search, X } from "lucide-react";
 
 const LazyHotkeyStageFilter = lazy(() => import("./HotkeyStageFilter"));
@@ -169,7 +171,10 @@ export function HotkeyCheatSheet({
 
   const currentStage = stageTypeOf(stageKind);
   const desktop = useMediaQuery("(min-width: 768px)");
+  const modeHintId = useId();
+  const mode = shortcuts?.matchMode ?? "character";
   const editing = !!shortcuts?.loaded && !shortcuts.loadError;
+  const modeDisabled = !editing || !!recording || shortcuts?.modePending || shortcuts?.opaque;
   const effective = shortcuts?.previewEffective ?? shortcuts?.effective;
   const modKey = modLabel();
 
@@ -184,7 +189,7 @@ export function HotkeyCheatSheet({
     setCandidate(null);
     setCandidateError(null);
     setActionError(null);
-  }, [category, stageFilter, query, modifiedOnly, stageKind]);
+  }, [category, stageFilter, query, modifiedOnly, stageKind, mode, shortcuts?.userId]);
 
   useEffect(() => {
     if (!open) {
@@ -200,15 +205,17 @@ export function HotkeyCheatSheet({
   useEffect(() => {
     if (!recording || candidate) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || composingRef.current) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (e.repeat) return;
       if (e.key === "Escape") {
         setRecording(null);
         setCandidate(null);
         setCandidateError(null);
         return;
       }
-      const { binding, reason } = normalizeRecordedEvent(e);
+      const { binding, reason } = normalizeRecordedEvent(e, mode);
       if (!binding || reason) {
         setCandidate(null);
         setCandidateError(
@@ -221,7 +228,7 @@ export function HotkeyCheatSheet({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [recording, candidate]);
+  }, [recording, candidate, mode]);
 
   useEffect(() => {
     if (recording && candidate) candidateActionRef.current?.querySelector("button")?.focus();
@@ -450,6 +457,11 @@ export function HotkeyCheatSheet({
                 固定
               </span>
             )}
+            {mode === "physical" && state?.bindings.some((binding) => !hasPhysicalKey(binding)) && (
+              <span className="text-xs text-status-danger">
+                含无对应美式键位的组合，请改绑或切回字符模式
+              </span>
+            )}
             {state && state.conflictsWith.length > 0 && (
               <span
                 className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-0.5 text-sm leading-none text-status-danger"
@@ -546,7 +558,7 @@ export function HotkeyCheatSheet({
                     className="inline-flex flex-wrap items-center justify-end gap-1 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     title={`点击修改主组合（${modKey} 为平台主修饰键）`}
                     onClick={() => startRecording(h.id, 0)}
-                    disabled={!editing}
+                    disabled={!editing || shortcuts?.modePending}
                   >
                     <BindingCell bindings={state.bindings.slice(0, 1)} disabled={disabled} />
                   </button>
@@ -558,7 +570,7 @@ export function HotkeyCheatSheet({
                       className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       title="点击修改备用组合"
                       onClick={() => startRecording(h.id, 1)}
-                      disabled={!editing}
+                      disabled={!editing || shortcuts?.modePending}
                     >
                       <BindingCell bindings={state.bindings.slice(1)} disabled={disabled} />
                     </button>
@@ -569,7 +581,7 @@ export function HotkeyCheatSheet({
                         variant="ghost"
                         className="h-6 px-1.5 text-sm text-muted-foreground"
                         onClick={() => startRecording(h.id, 1)}
-                        disabled={!editing}
+                        disabled={!editing || shortcuts?.modePending}
                       >
                         添加备用
                       </Button>
@@ -580,7 +592,7 @@ export function HotkeyCheatSheet({
                     variant="ghost"
                     className="h-6 px-1.5 text-sm"
                     onClick={() => setCommandDisabled(h.id, !disabled)}
-                    disabled={!editing}
+                    disabled={!editing || shortcuts?.modePending}
                   >
                     {disabled ? "启用" : "停用"}
                   </Button>
@@ -590,7 +602,7 @@ export function HotkeyCheatSheet({
                       variant="ghost"
                       className="h-6 px-1.5 text-sm text-muted-foreground"
                       onClick={() => setCommandDisabled(h.id, false)}
-                      disabled={!editing}
+                      disabled={!editing || shortcuts?.modePending}
                     >
                       恢复默认
                     </Button>
@@ -722,6 +734,12 @@ export function HotkeyCheatSheet({
           "data-workbench-hotkeys": "",
         }}
         onPointerDownCapture={(event) => {
+          if (
+            recording &&
+            event.target instanceof Element &&
+            event.target.closest("[data-shortcut-mode]")
+          )
+            return;
           const row =
             event.target instanceof Element ? event.target.closest("[data-hotkey-command]") : null;
           if (recording && row?.getAttribute("data-hotkey-command") !== recording.commandId)
@@ -836,11 +854,64 @@ export function HotkeyCheatSheet({
               </div>
               <span
                 className="hidden shrink-0 text-xs text-muted-foreground md:inline"
-                title="录制的组合按 KeyboardEvent.key 匹配；修饰键要求完全一致"
+                title="修饰键要求完全一致"
               >
                 {modKey} = 平台主修饰键
               </span>
             </header>
+            {shortcuts && !shortcuts.loadError && (
+              <div
+                data-shortcut-mode=""
+                className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y)"
+              >
+                <SegmentedControl
+                  aria-label="快捷键匹配模式"
+                  aria-describedby={modeHintId}
+                  value={mode}
+                  disabled={modeDisabled}
+                  onValueChange={(next) => {
+                    if (
+                      !modeDisabled &&
+                      next !== mode &&
+                      (next === "physical" || next === "character")
+                    )
+                      shortcuts.saveMode(next);
+                  }}
+                >
+                  <SegmentedControlItem value="character">字符模式</SegmentedControlItem>
+                  <SegmentedControlItem value="physical">物理键位模式</SegmentedControlItem>
+                </SegmentedControl>
+                <div
+                  id={modeHintId}
+                  className="min-w-0 flex-1 basis-52 text-xs text-muted-foreground"
+                >
+                  <p>
+                    {mode === "physical"
+                      ? "按美式键盘的位置识别和录制，切换输入布局后位置不变。"
+                      : "按当前键盘布局输入的字符识别和录制。"}
+                  </p>
+                  <p>适用于可改绑命令、管理页搜索和侧栏。固定键不变。</p>
+                </div>
+                {shortcuts.failedMode && (
+                  <div
+                    role="alert"
+                    className="flex w-full flex-wrap items-center gap-2 text-sm text-status-danger"
+                  >
+                    模式未保存，仍使用{mode === "character" ? "字符模式" : "物理键位模式"}。
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => shortcuts.saveMode(shortcuts.failedMode!)}
+                    >
+                      重试
+                    </Button>
+                    <Button size="xs" variant="ghost" onClick={shortcuts.discardMode}>
+                      放弃更改
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
             <ScrollArea
               ref={scrollRef}
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-(--sc-pad-panel)"
