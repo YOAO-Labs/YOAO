@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 import hashlib
 import importlib.util
 import json
@@ -35,6 +36,7 @@ from app.services.plugin_catalog_sync import (  # noqa: E402
     get_official_catalog_item,
 )
 from app.services.plugin_deploy_operations import PluginDeployJobStore  # noqa: E402
+from app.services.plugin_deployment_candidates import bind_install_source  # noqa: E402
 from app.services.plugin_image_resolver import (  # noqa: E402
     ImageResolveError,
     NodeTargetPlatformStore,
@@ -605,6 +607,83 @@ async def test_official_tag_pins_fresh_digest_and_rejects_wrong_image_metadata(
                     }
                 ],
             )
+
+
+@pytest.mark.asyncio
+async def test_install_binds_only_the_target_child_of_a_pinned_index(
+    tmp_path: Path, monkeypatch
+):
+    repo = "ghcr.io/yoao-labs/testocr"
+    registry = {}
+
+    def publish(kind, **doc):
+        response = httpx.Response(200, json=doc)
+        digest = "sha256:" + hashlib.sha256(response.content).hexdigest()
+        registry[f"/v2/yoao-labs/testocr/{kind}/{digest}"] = response
+        return digest
+
+    def manifest(arch, **extra):
+        config = publish("blobs", os="linux", architecture=arch)
+        return publish("manifests", config={"digest": config}, **extra)
+
+    children = {arch: manifest(arch) for arch in ("amd64", "arm64")}
+    unrelated = manifest("arm64", annotations={"revision": "other"})
+    pin = publish(
+        "manifests",
+        manifests=[
+            {"digest": digest, "platform": {"os": "linux", "architecture": arch}}
+            for arch, digest in children.items()
+        ],
+    )
+    artifact = f"{repo}@{pin}"
+    monkeypatch.setattr(settings, "plugin_catalog_cache_dir", str(tmp_path))
+    await _publish_targets(
+        tmp_path,
+        testocr=[
+            {
+                "os": "linux",
+                "arch": arch,
+                "device": "cpu",
+                "execution_mode": "container",
+                "entrypoint": ["python", "serve.py"],
+                "artifact": artifact,
+            }
+            for arch in children
+        ],
+    )
+
+    transport = httpx.MockTransport(lambda request: registry[request.url.path])
+    monkeypatch.setattr(
+        httpx, "AsyncClient", partial(httpx.AsyncClient, transport=transport)
+    )
+
+    async def bind(image, *, ssh=False):
+        payload = {"catalog_id": "testocr", "image": image}
+        node = {
+            "allowed_image_hosts": ["ghcr.io"],
+            "host_os": "linux",
+            "host_arch": "arm64",
+        }
+        await bind_install_source(payload, mode="container", ssh=ssh, node=node)
+        return payload
+
+    arm = f"{repo}@{children['arm64']}"
+    local = await bind(arm)
+    assert local["catalog_verified_official"] is True
+    assert local["image"] == local["catalog_expected_identity"]["expected_image"] == arm
+    assert local["catalog_expected_identity"]["image_ref"] == artifact
+    with pytest.raises(ImageResolveError):
+        await bind(f"{repo}@{children['amd64']}")
+    with pytest.raises(ImageResolveError):
+        await bind(f"{repo}@{unrelated}")
+
+    custom = await bind(f"ghcr.io/custom/testocr@{children['arm64']}")
+    assert custom["catalog_verified_official"] is False
+    assert custom["source_tier"] == "third_party"
+    ssh = await bind(artifact, ssh=True)
+    assert {
+        proof["expected_image"] for proof in ssh["catalog_expected_identities"]
+    } == {f"{repo}@{digest}" for digest in children.values()}
 
 
 @pytest.mark.asyncio
