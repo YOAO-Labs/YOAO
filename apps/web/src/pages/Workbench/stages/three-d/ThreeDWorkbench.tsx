@@ -3470,10 +3470,19 @@ export function ThreeDWorkbench({
   });
   const [sharedPointSnapshot, setSharedPointSnapshot] =
     useState<SharedPointPositionSnapshot | null>(null);
+  const [pointCloudRevision, setPointCloudRevision] = useState(0);
+  const lastCommittedPointCloudRef = useRef<{
+    scene: PointCloudScene | null;
+    revision: number;
+  }>({ scene: null, revision: -1 });
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) {
       setSharedPointSnapshot(null);
+      if (lastCommittedPointCloudRef.current.scene !== null) {
+        lastCommittedPointCloudRef.current = { scene: null, revision: -1 };
+        setPointCloudRevision((prev) => prev + 1);
+      }
       return;
     }
     const syncSharedSnapshot = () => {
@@ -3486,9 +3495,26 @@ export function ThreeDWorkbench({
           : next,
       );
     };
+    const syncPointCloudCommit = () => {
+      const revision = scene.getPointCloudCommitRevision();
+      if (
+        lastCommittedPointCloudRef.current.scene === scene &&
+        lastCommittedPointCloudRef.current.revision === revision
+      ) {
+        return;
+      }
+      lastCommittedPointCloudRef.current = { scene, revision };
+      setPointCloudRevision((prev) => prev + 1);
+    };
     syncSharedSnapshot();
-    return scene.subscribeSharedPointPositions(syncSharedSnapshot);
-  }, [stats, rendererStatus?.actualBackend]);
+    syncPointCloudCommit();
+    const unsubShared = scene.subscribeSharedPointPositions(syncSharedSnapshot);
+    const unsubCommit = scene.subscribePointCloudCommit(syncPointCloudCommit);
+    return () => {
+      unsubShared();
+      unsubCommit();
+    };
+  }, [stats, rendererStatus?.actualBackend, loadedPointCloudUrl]);
 
   const getCamera2DPointPositions = useCallback(
     () => sceneRef.current?.getPointPositions() ?? null,
@@ -3497,9 +3523,18 @@ export function ThreeDWorkbench({
   const showCameraPoints = depthOn || cameraPointDensity > 0;
   const getPointPositions = useMemo(() => {
     const scene = sceneRef.current;
-    if (!showCameraPoints || !stats || scene?.getPointMaskSourceGeneration() == null) return;
+    if (
+      pointCloudRevision < 0 ||
+      !showCameraPoints ||
+      !stats ||
+      !scene ||
+      scene.isPointWriteBlocked() ||
+      scene.getPointVersion() === null
+    ) {
+      return;
+    }
     return () => scene.getPointPositions() ?? new Float32Array(0);
-  }, [showCameraPoints, stats]);
+  }, [pointCloudRevision, showCameraPoints, stats]);
   const cameraProjectionGpuContext = useMemo(
     () => ({
       sharedPointSnapshot,
@@ -4914,6 +4949,7 @@ export function ThreeDWorkbench({
             liveDraftPsrStore={liveDraftPsrStore}
             highlighted3DBoxIds={highlightedIds}
             getPointPositions={getCamera2DPointPositions}
+            pointCloudRevision={pointCloudRevision}
             sharedPointSnapshot={sharedPointSnapshot}
             camera2DTemporalScope={camera2DTemporalScope}
             inScene={inScene}
@@ -4969,6 +5005,7 @@ export function ThreeDWorkbench({
       boxPlaceClass,
       camera2DHistory.push,
       getCamera2DPointPositions,
+      pointCloudRevision,
       sharedPointSnapshot,
       camera2DTemporalScope,
       camera2DTrackContextActions,

@@ -115,6 +115,7 @@ export interface Camera2DStageProps {
   highlighted3DBoxIds: ReadonlySet<string>;
   pointPositions?: Float32Array | null;
   getPointPositions?: () => Float32Array | null;
+  pointCloudRevision?: number;
   sharedPointSnapshot?: SharedPointPositionSnapshot | null;
   camera2DTemporalScope: SceneTemporalScope;
   inScene: boolean;
@@ -348,6 +349,7 @@ function Camera2DStageImpl({
   highlighted3DBoxIds,
   pointPositions = null,
   getPointPositions,
+  pointCloudRevision,
   sharedPointSnapshot = null,
   camera2DTemporalScope,
   inScene,
@@ -1377,8 +1379,14 @@ function Camera2DStageImpl({
 
   const fallbackPointPositions = useMemo(() => {
     if (gpuProjectionActive || effectivePointDensity <= 0) return null;
-    return pointPositions ?? getPointPositions?.() ?? null;
-  }, [effectivePointDensity, getPointPositions, gpuProjectionActive, pointPositions]);
+    return pointCloudRevision === -1 ? null : (pointPositions ?? getPointPositions?.() ?? null);
+  }, [
+    effectivePointDensity,
+    getPointPositions,
+    gpuProjectionActive,
+    pointCloudRevision,
+    pointPositions,
+  ]);
 
   const handleSelectProjection = useCallback(
     (x: number, y: number) => {
@@ -2020,6 +2028,7 @@ export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
     prev.highlighted3DBoxIds === next.highlighted3DBoxIds &&
     prev.pointPositions === next.pointPositions &&
     prev.getPointPositions === next.getPointPositions &&
+    prev.pointCloudRevision === next.pointCloudRevision &&
     prev.sharedPointSnapshot === next.sharedPointSnapshot &&
     prev.camera2DTemporalScope === next.camera2DTemporalScope &&
     prev.inScene === next.inScene &&

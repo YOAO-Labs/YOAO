@@ -69,6 +69,9 @@ export interface PcdRecoveryDescriptor {
 export interface OctreeRecoveryDescriptor {
   readonly kind: "octree";
   readonly sourceIdentity: string;
+  readonly sourceUrl: string | null;
+  readonly manifestUrl: string | null;
+  readonly axisConvention: LidarAxisConvention;
   readonly manifest: AapPointCloudLodManifestV1;
   readonly activeNodes: readonly AapPointCloudLodNodeV1[];
   readonly packedNodes: ReadonlyMap<string, Uint8Array>;

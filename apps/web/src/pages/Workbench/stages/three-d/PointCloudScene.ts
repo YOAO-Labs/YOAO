@@ -420,6 +420,8 @@ export class PointCloudScene {
   private sharedPointPositions: SharedPointPositionBuffer | null = null;
   private unsubscribeSharedPositions?: () => void;
   private readonly sharedPointPositionListeners = new Set<() => void>();
+  private pointCloudCommitRevision = 0;
+  private readonly pointCloudCommitListeners = new Set<(revision: number) => void>();
   private gpuCuboidCompute: GpuCuboidFitCompute | null = null;
   private gpuOctreePipeline: GpuOctreeCullUnpackPipeline | null = null;
   private pointPositionsGeneration = 0;
@@ -449,6 +451,7 @@ export class PointCloudScene {
   private octreeLoad: AbortController | null = null;
   private octreeSession: {
     manifest: AapPointCloudLodManifestV1;
+    manifestUrl: string | null;
     options: OctreeLodLoadOptions;
     signal: AbortSignal;
     activeNodeSignature: string;
@@ -1268,6 +1271,7 @@ export class PointCloudScene {
         previousView: this.getViewState(),
       });
     }
+    this.notifyPointCloudCommitListeners();
     this.syncPointCloudRuntimeBudget();
   }
 
@@ -1303,6 +1307,7 @@ export class PointCloudScene {
     this.pointVersion += 1;
     this.pointPositionsGeneration += 1;
     this.setRecoveryState({ kind: "source-unavailable", reason });
+    this.notifyPointCloudCommitListeners();
     this.syncPointCloudRuntimeBudget();
     this.invalidateMain("source-unavailable");
     this.invalidateTri("source-unavailable");
@@ -1510,7 +1515,10 @@ export class PointCloudScene {
       const activeNodeIds = descriptor.activeNodes.map((node) => node.id);
       this.octreeSession = {
         manifest: descriptor.manifest,
+        manifestUrl: descriptor.manifestUrl,
         options: {
+          sourceUrl: descriptor.sourceUrl ?? undefined,
+          axisConvention: descriptor.axisConvention,
           chunkUrl: descriptor.chunkUrl,
           fetchImpl: descriptor.fetchImpl,
           frustumCullPoints: descriptor.frustumCullPoints,
@@ -1781,6 +1789,7 @@ export class PointCloudScene {
       kind: "ready",
       version: this.getPointVersion()!,
     });
+    this.notifyPointCloudCommitListeners();
     this.points.visible = options.visible ?? true;
     this.triViewPass.setVisible(options.visible ?? true);
     this.viewCenter.fromArray(frame.viewCenter);
@@ -1854,6 +1863,25 @@ export class PointCloudScene {
     for (const listener of this.sharedPointPositionListeners) {
       listener();
     }
+  }
+
+  private notifyPointCloudCommitListeners(): void {
+    this.pointCloudCommitRevision += 1;
+    const revision = this.pointCloudCommitRevision;
+    for (const listener of this.pointCloudCommitListeners) {
+      listener(revision);
+    }
+  }
+
+  getPointCloudCommitRevision(): number {
+    return this.pointCloudCommitRevision;
+  }
+
+  subscribePointCloudCommit(listener: (revision: number) => void): () => void {
+    this.pointCloudCommitListeners.add(listener);
+    return () => {
+      this.pointCloudCommitListeners.delete(listener);
+    };
   }
 
   private disposeSharedPointPositions(): void {
@@ -2167,6 +2195,9 @@ export class PointCloudScene {
     this.recoveryDescriptor = {
       kind: "octree",
       sourceIdentity: manifest.source_fingerprint,
+      sourceUrl: octreeOptions?.sourceUrl ?? null,
+      manifestUrl: this.octreeSession?.manifestUrl ?? null,
+      axisConvention: octreeOptions?.axisConvention ?? manifest.axis_convention,
       manifest,
       activeNodes: [...activeNodes],
       packedNodes: new Map(packedNodes),
@@ -2193,6 +2224,7 @@ export class PointCloudScene {
       kind: "ready",
       version: this.getPointVersion()!,
     });
+    this.notifyPointCloudCommitListeners();
     this.points.visible = visible;
     this.triViewPass.setVisible(visible);
 
@@ -2335,6 +2367,9 @@ export class PointCloudScene {
     this.recoveryDescriptor = {
       kind: "octree",
       sourceIdentity: manifest.source_fingerprint,
+      sourceUrl: octreeOptions?.sourceUrl ?? null,
+      manifestUrl: this.octreeSession?.manifestUrl ?? null,
+      axisConvention: octreeOptions?.axisConvention ?? manifest.axis_convention,
       manifest,
       activeNodes: [...activeNodes],
       packedNodes: new Map(packedNodes),
@@ -2359,6 +2394,7 @@ export class PointCloudScene {
       kind: "ready",
       version: this.getPointVersion()!,
     });
+    this.notifyPointCloudCommitListeners();
     this.points.visible = visible;
     this.triViewPass.setVisible(visible);
 
@@ -2567,6 +2603,7 @@ export class PointCloudScene {
       }
       this.octreeSession = {
         manifest,
+        manifestUrl: typeof manifestOrUrl === "string" ? manifestOrUrl : null,
         options,
         signal,
         activeNodeSignature: `${budget}:${rootNodeIds.join(",")}`,
@@ -4092,6 +4129,7 @@ export class PointCloudScene {
     this.triViewGeometryStale = false;
     this.groundZ = 0;
     this.setRecoveryState(null);
+    this.notifyPointCloudCommitListeners();
     this.invalidateMain();
     this.invalidateTri();
   }
@@ -4123,6 +4161,7 @@ export class PointCloudScene {
     this.triViewGeometryStale = false;
     this.groundZ = 0;
     this.setRecoveryState(null);
+    this.notifyPointCloudCommitListeners();
     this.invalidateMain();
     this.invalidateTri();
   }
@@ -4995,6 +5034,7 @@ export class PointCloudScene {
     this.cancelActiveRecovery();
     this.abortActiveComputeOps();
     this.recoveryListeners.clear();
+    this.pointCloudCommitListeners.clear();
     this.recoveryDescriptor = null;
     this.activePointIdentity = null;
     this.activePointMaskIndices = null;

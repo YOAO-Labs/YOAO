@@ -28,6 +28,7 @@ import type {
 const mockCreatePointCloudRenderer =
   vi.fn<(options: RendererFactoryOptions) => Promise<PointCloudRendererSurface>>();
 const mockLoadTimedDecodedPointCloudFrame = vi.fn();
+const mockCreateTaskPointCloudLodFetcher = vi.fn();
 
 vi.mock("./rendering/pointCloudRenderer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./rendering/pointCloudRenderer")>();
@@ -44,6 +45,10 @@ vi.mock("./pointCloudAssetCache", async (importOriginal) => {
     ...actual,
     loadTimedDecodedPointCloudFrame: (...args: unknown[]) =>
       mockLoadTimedDecodedPointCloudFrame(...args),
+    createTaskPointCloudLodFetcher: (manifestUrl: string, taskId: string) =>
+      mockCreateTaskPointCloudLodFetcher.getMockImplementation()
+        ? mockCreateTaskPointCloudLodFetcher(manifestUrl, taskId)
+        : actual.createTaskPointCloudLodFetcher(manifestUrl, taskId),
   };
 });
 
@@ -726,6 +731,7 @@ describe("U1b-2 Point identity, version contract, and CPU recovery matrix", () =
     vi.restoreAllMocks();
     mockCreatePointCloudRenderer.mockReset();
     mockLoadTimedDecodedPointCloudFrame.mockReset();
+    mockCreateTaskPointCloudLodFetcher.mockReset();
     useAuthStore.getState().logout();
     resetWorkbenchGpuRuntimeForTests();
   });
@@ -1494,6 +1500,204 @@ describe("U1b-2 Point identity, version contract, and CPU recovery matrix", () =
       );
       expect(Number.isFinite(depthRaster.minDepth)).toBe(true);
       expect(harness.getMapAsyncCallsAfterLoss()).toBe(0);
+    } finally {
+      scene.dispose();
+    }
+  });
+
+  it("discards Frame A octree recovery transfer on device loss during A -> B frame switch under shared continuityKey and loads Frame B points", async () => {
+    const harness = createRecoveryWebGpuHarness();
+    const runtime = getWorkbenchGpuRuntime();
+    let gpuLost = false;
+    vi.spyOn(runtime, "getActiveSession").mockImplementation(() =>
+      gpuLost ? null : harness.session,
+    );
+    vi.spyOn(runtime, "acquireSession").mockImplementation(async () =>
+      gpuLost ? null : harness.session,
+    );
+    vi.spyOn(runtime, "isCurrentSession").mockImplementation(
+      (s) => !gpuLost && s === harness.session,
+    );
+
+    mockCreatePointCloudRenderer.mockImplementation(async (opts) => {
+      if (opts.mode === "webgpu") {
+        harness.setOnDeviceLost(opts.onDeviceLost);
+        return harness.makeSurface("webgpu");
+      }
+      return harness.makeSurface("webgl2-fallback");
+    });
+
+    const frameA = makeTwoLevelOctreeFixture("octree-frame-a", 0);
+    const frameB = makeTwoLevelOctreeFixture("octree-frame-b", 50);
+    const frameAUrl = "https://example.invalid/frame-a.pcd";
+    const frameALodUrl = "https://example.invalid/frame-a.lod.json";
+    const frameBUrl = "https://example.invalid/frame-b.pcd";
+    const frameBLodUrl = "https://example.invalid/frame-b.lod.json";
+
+    let frameBManifestAttempts = 0;
+    let frameBFirstFetchStarted = false;
+    let releaseFrameBSecondFetch!: () => void;
+    let frameBSecondFetchStarted = false;
+
+    const makeLodFetch = (
+      fixture: ReturnType<typeof makeTwoLevelOctreeFixture>,
+      isFrameB: boolean,
+    ) => {
+      const rangeFetch = makeRangeFetch(fixture.combined);
+      return vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith(".lod.json")) {
+          if (isFrameB) {
+            frameBManifestAttempts += 1;
+            const attempt = frameBManifestAttempts;
+            if (attempt === 1) {
+              frameBFirstFetchStarted = true;
+              return await new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener(
+                  "abort",
+                  () => reject(new DOMException("Aborted", "AbortError")),
+                  { once: true },
+                );
+              });
+            }
+            frameBSecondFetchStarted = true;
+            await new Promise<void>((resolve) => {
+              releaseFrameBSecondFetch = resolve;
+            });
+          }
+          return new Response(JSON.stringify(fixture.manifest), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return rangeFetch(input, init);
+      });
+    };
+
+    mockCreateTaskPointCloudLodFetcher.mockImplementation((manifestUrl: string) =>
+      manifestUrl === frameALodUrl ? makeLodFetch(frameA, false) : makeLodFetch(frameB, true),
+    );
+
+    const viewport = makeContainer();
+    const sceneRef: { current: PointCloudScene | null } = { current: null };
+
+    const baseProps = {
+      viewportRef: { current: viewport },
+      sceneRef,
+      pcdDecimate: 1_500_000,
+      rendererMode: "webgpu" as const,
+      pointSize: 0.06,
+      showGrid: false,
+      showAxisGizmo: false,
+      cameraDamping: 0,
+      persistCameraView: false,
+      continuityKey: "scene-shared-continuity",
+      axisConvention: "iso_8855" as const,
+      boxes: [] as SceneBox[],
+      selectedId: null,
+      selectedPsrEditable: false,
+      pointcloudCamera: null,
+      onWorkbenchLayoutChange: vi.fn(),
+      onViewModeChange: vi.fn(),
+      onTransformCommit: vi.fn(),
+      onTransformPreview: vi.fn(),
+    };
+
+    const { result, rerender, unmount } = renderHook(
+      (props: { pointCloudUrl: string; pointCloudLodUrl: string; pointCloudTaskId: string }) =>
+        usePointCloudScene({
+          ...baseProps,
+          ...props,
+        }),
+      {
+        initialProps: {
+          pointCloudUrl: frameAUrl,
+          pointCloudLodUrl: frameALodUrl,
+          pointCloudTaskId: "task-a",
+        },
+      },
+    );
+
+    try {
+      await waitFor(() => expect(result.current.loadedPointCloudUrl).toBe(frameAUrl));
+      expect(sceneRef.current!.getPointVersion()?.sourceIdentity).toBe("octree-frame-a");
+
+      rerender({
+        pointCloudUrl: frameBUrl,
+        pointCloudLodUrl: frameBLodUrl,
+        pointCloudTaskId: "task-b",
+      });
+
+      await waitFor(() => expect(frameBFirstFetchStarted).toBe(true));
+      expect(result.current.isLoading).toBe(true);
+
+      gpuLost = true;
+      harness.triggerOnDeviceLost("gpu-reset-during-frame-b");
+
+      await waitFor(() =>
+        expect(result.current.rendererStatus?.actualBackend).toBe("webgl2-fallback"),
+      );
+      await waitFor(() => expect(frameBSecondFetchStarted).toBe(true));
+      expect(result.current.loadedPointCloudUrl).not.toBe(frameBUrl);
+      expect(sceneRef.current!.getPointVersion()?.sourceIdentity).not.toBe("octree-frame-a");
+
+      releaseFrameBSecondFetch();
+
+      await waitFor(() => expect(result.current.loadedPointCloudUrl).toBe(frameBUrl));
+      await waitFor(() => expect(result.current.recoveryState?.kind).toBe("ready"));
+      expect(sceneRef.current!.getPointVersion()?.sourceIdentity).toBe("octree-frame-b");
+
+      const frameBPositions = sceneRef.current!.getPointPositions();
+      expect(frameBPositions).not.toBeNull();
+      expect(frameBPositions!.length).toBeGreaterThanOrEqual(12);
+      for (let i = 0; i < frameBPositions!.length; i += 3) {
+        expect(frameBPositions![i]).toBeGreaterThan(40);
+      }
+    } finally {
+      unmount();
+    }
+  });
+
+  it("emits monotonic pointCloudCommitRevision on WebGL2 fallback across PCD, octree, recovery, and retire", async () => {
+    const harness = createRecoveryWebGpuHarness();
+    mockCreatePointCloudRenderer.mockResolvedValue(harness.makeSurface("webgl2-fallback"));
+
+    const pcdA = new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]);
+    const pcdB = new Float32Array([5, 0, 1, 6, 0, 1, 7, 0, 1, 8, 0, 1, 9, 0, 1, 10, 0, 1]);
+    mockLoadTimedDecodedPointCloudFrame
+      .mockResolvedValueOnce(makePcdFrame(pcdA, 1, 0))
+      .mockResolvedValueOnce(makePcdFrame(pcdB, 1, 0));
+
+    const scene = await PointCloudScene.create(makeContainer(), {
+      rendererMode: "webgl2-fallback",
+    });
+    try {
+      const revisions: number[] = [];
+      const unsub = scene.subscribePointCloudCommit((rev) => revisions.push(rev));
+
+      await scene.loadPcd("mock://fallback-a.pcd");
+      expect(revisions).toHaveLength(1);
+      expect(scene.getPointPositions()?.length).toBe(9);
+
+      await scene.loadPcd("mock://fallback-b.pcd");
+      expect(revisions).toHaveLength(2);
+      expect(revisions[1]).toBeGreaterThan(revisions[0]);
+      expect(scene.getPointPositions()?.length).toBe(18);
+
+      const octree = makeTwoLevelOctreeFixture("fallback-octree", 20);
+      await scene.loadOctreeLodManifest(octree.manifest, {
+        fetchImpl: makeRangeFetch(octree.combined),
+      });
+      expect(revisions).toHaveLength(3);
+      expect(revisions[2]).toBeGreaterThan(revisions[1]);
+
+      scene.retirePointCloud();
+      expect(revisions).toHaveLength(4);
+      expect(revisions[3]).toBeGreaterThan(revisions[2]);
+      expect(scene.getPointPositions()).toBeNull();
+
+      unsub();
     } finally {
       scene.dispose();
     }

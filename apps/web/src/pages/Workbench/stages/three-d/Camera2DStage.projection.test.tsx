@@ -9,6 +9,7 @@ import type { SceneBox } from "./PointCloudScene";
 
 const konvaLayerMountSpy = vi.fn();
 const konvaLayerUnmountSpy = vi.fn();
+let lastKonvaPointPositions: Float32Array | null | undefined = undefined;
 let mockBackendTrigger: ((status: "initializing" | "active" | "fallback") => void) | null = null;
 let mockOnSelectUnderlay: ((x: number, y: number) => boolean) | null = null;
 let mockCamera3dInput: unknown = null;
@@ -39,9 +40,12 @@ vi.mock("./Camera3DProjectionKonvaLayer", async () => {
   return {
     Camera3DProjectionKonvaLayer: function MockKonvaProjectionLayer({
       pickRef,
+      pointPositions,
     }: {
       pickRef?: React.Ref<(x: number, y: number) => string | null>;
+      pointPositions?: Float32Array | null;
     }) {
+      lastKonvaPointPositions = pointPositions;
       React.useEffect(() => {
         konvaLayerMountSpy();
         return () => konvaLayerUnmountSpy();
@@ -116,6 +120,7 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
   beforeEach(() => {
     konvaLayerMountSpy.mockClear();
     konvaLayerUnmountSpy.mockClear();
+    lastKonvaPointPositions = undefined;
     mockBackendTrigger = null;
     mockOnSelectUnderlay = null;
     mockCamera3dInput = null;
@@ -235,5 +240,73 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
     expect(getPointPositions).toHaveBeenCalledTimes(1);
     expect(mockOnSelectUnderlay?.(640, 360)).toBe(true);
     expect(onSelect3DBox).toHaveBeenLastCalledWith("konva-fallback-box");
+  });
+
+  it("refreshes Konva fallback pointPositions when switching to a reallocated Float32Array via pointCloudRevision with constant getPointPositions ref", () => {
+    const frameAPositions = new Float32Array([0, 0, 10, 1, 0, 10, -1, 0, 10]);
+    const frameBPositions = new Float32Array([
+      2, 0, 12, 3, 0, 12, 4, 0, 12, 5, 0, 12, 6, 0, 12, 7, 0, 12,
+    ]);
+    let currentPositions = frameAPositions;
+    const getPointPositions = vi.fn(() => currentPositions);
+    const onSetActiveClass = vi.fn();
+    const onRecordRecentClass = vi.fn();
+    const onSelect2DIds = vi.fn();
+    const onSelect3DBox = vi.fn();
+    const cameraAnnotations: never[] = [];
+    const sceneBoxes = [SCENE_BOX];
+    const highlighted3DBoxIds = new Set([SCENE_BOX.id]);
+    const recentClasses: string[] = [];
+    const selected2DIds: string[] = [];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const renderStage = (revision: number) => (
+      <QueryClientProvider client={queryClient}>
+        <Camera2DStage
+          active
+          keyboardEnabled
+          taskId="task-1"
+          projectId="proj-1"
+          camera={CALIBRATED_CAMERA}
+          tool="select"
+          activeClass="car"
+          onSetActiveClass={onSetActiveClass}
+          cameraAnnotations={cameraAnnotations}
+          sceneBoxes={sceneBoxes}
+          highlighted3DBoxIds={highlighted3DBoxIds}
+          getPointPositions={getPointPositions}
+          pointCloudRevision={revision}
+          camera2DTemporalScope="frame"
+          inScene={false}
+          readOnly={false}
+          spacePan={false}
+          fitTick={0}
+          recentClasses={recentClasses}
+          onRecordRecentClass={onRecordRecentClass}
+          selected2DIds={selected2DIds}
+          onSelect2DIds={onSelect2DIds}
+          onSelect3DBox={onSelect3DBox}
+        />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(renderStage(1));
+
+    act(() => {
+      mockBackendTrigger?.("fallback");
+    });
+
+    fireEvent.click(screen.getByTestId("camera-2d-cycle-point-density"));
+
+    expect(screen.getByTestId("konva-3d-projection-layer")).toBeInTheDocument();
+    expect(lastKonvaPointPositions).toBe(frameAPositions);
+    expect(lastKonvaPointPositions?.length).toBe(9);
+
+    currentPositions = frameBPositions;
+    rerender(renderStage(2));
+
+    expect(lastKonvaPointPositions).toBe(frameBPositions);
+    expect(lastKonvaPointPositions?.length).toBe(18);
+    expect(Array.from(lastKonvaPointPositions ?? [])).toEqual(Array.from(frameBPositions));
   });
 });

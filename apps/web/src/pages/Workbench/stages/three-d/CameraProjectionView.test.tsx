@@ -637,4 +637,96 @@ describe("CameraProjectionView 2D overlay rendering and click routing", () => {
     enqueueSpy.mockRestore();
     projectorMod.resetSharedCameraThumbnailProjectorForTest();
   });
+
+  it("hits projected 3D boxes and 2D camera annotations on pointerdown -> pointerup -> click under deferred WebGPU rAF blits", async () => {
+    const projectorMod =
+      await import("@/pages/Workbench/engine-gpu/sharedCameraThumbnailProjector");
+    const { CameraProjectionGpuProvider } = await import("./CameraProjectionView");
+    const { createLiveDraftPsrStore } = await import("./liveDraftPsrStore");
+
+    const projector = projectorMod.getSharedCameraThumbnailProjector();
+    const deferredBlits: Array<() => void> = [];
+    const enqueueSpy = vi.spyOn(projector, "enqueue").mockImplementation((_id, req) => {
+      deferredBlits.push(() => {
+        const ctx = req.targetCanvas.getContext("2d");
+        if (ctx) req.onAfterBlit?.(ctx, req.cssWidth, req.cssHeight);
+      });
+    });
+    const ensureSpy = vi.spyOn(projector, "ensureReady").mockResolvedValue(true);
+    const isReadySpy = vi.spyOn(projector, "isReady").mockReturnValue(true);
+
+    const liveDraftPsrStore = createLiveDraftPsrStore();
+    const onSelectBox = vi.fn();
+    const onOpenCamera2D = vi.fn();
+    const cameraAnnotations: AnnotationResponse[] = [
+      makeCamAnnotation("cam-2d-gpu-hit", "bbox", {
+        type: "bbox",
+        x: 0.05,
+        y: 0.05,
+        w: 0.2,
+        h: 0.2,
+      }),
+    ];
+
+    const { container, unmount } = render(
+      <CameraProjectionGpuProvider value={{ sharedPointSnapshot: null, liveDraftPsrStore }}>
+        <CameraProjectionView
+          role="camera_CAM_FRONT"
+          name="CAM_FRONT"
+          imageUrl="/cam/0.jpg"
+          imageWidth={1280}
+          imageHeight={720}
+          calibration={TEST_CALIB}
+          boxes={[
+            {
+              id: "box-3d-gpu-hit",
+              center: [10, 0, 0],
+              size: [4, 2, 2],
+              rotation: [0, 0, 0],
+              color: "#00ff00",
+              selected: false,
+            },
+          ]}
+          highlightedIds={new Set()}
+          onSelectBox={onSelectBox}
+          cameraAnnotations={cameraAnnotations}
+          onOpenCamera2D={onOpenCamera2D}
+        />
+      </CameraProjectionGpuProvider>,
+    );
+
+    const figure = container.querySelector("figure")!;
+    expect(figure.getAttribute("data-gpu-thumbnail-projection")).toBe("webgpu");
+    const overlayCanvas = container.querySelectorAll("canvas")[1] as HTMLCanvasElement;
+    expect(deferredBlits.length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.pointerDown(overlayCanvas, { button: 0, pointerId: 1, clientX: 320, clientY: 180 });
+    fireEvent.pointerUp(overlayCanvas, { button: 0, pointerId: 1, clientX: 320, clientY: 180 });
+    fireEvent.click(overlayCanvas, { clientX: 320, clientY: 180 });
+    expect(onSelectBox).toHaveBeenCalledWith("box-3d-gpu-hit", { shift: false });
+
+    while (deferredBlits.length > 0) {
+      deferredBlits.shift()?.();
+    }
+    const enqueuesBeforeClick = enqueueSpy.mock.calls.length;
+
+    onSelectBox.mockClear();
+    fireEvent.pointerDown(overlayCanvas, { button: 0, pointerId: 2, clientX: 320, clientY: 180 });
+    fireEvent.pointerUp(overlayCanvas, { button: 0, pointerId: 2, clientX: 320, clientY: 180 });
+    fireEvent.click(overlayCanvas, { clientX: 320, clientY: 180 });
+    expect(enqueueSpy.mock.calls.length).toBe(enqueuesBeforeClick);
+    expect(onSelectBox).toHaveBeenCalledWith("box-3d-gpu-hit", { shift: false });
+
+    fireEvent.pointerDown(overlayCanvas, { button: 0, pointerId: 3, clientX: 96, clientY: 54 });
+    fireEvent.pointerUp(overlayCanvas, { button: 0, pointerId: 3, clientX: 96, clientY: 54 });
+    fireEvent.click(overlayCanvas, { clientX: 96, clientY: 54 });
+    expect(enqueueSpy.mock.calls.length).toBe(enqueuesBeforeClick);
+    expect(onOpenCamera2D).toHaveBeenCalledWith("camera_CAM_FRONT", "cam-2d-gpu-hit");
+
+    unmount();
+    ensureSpy.mockRestore();
+    isReadySpy.mockRestore();
+    enqueueSpy.mockRestore();
+    projectorMod.resetSharedCameraThumbnailProjectorForTest();
+  });
 });

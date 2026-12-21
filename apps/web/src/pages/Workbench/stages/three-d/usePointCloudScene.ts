@@ -100,14 +100,47 @@ let pendingRuntimeViewTransfer: {
   expiresAt: number;
 } | null = null;
 
-let pendingRuntimeRecoveryTransfer: {
+interface PointCloudSourceBinding {
+  pointCloudUrl: string;
+  pointCloudLodUrl: string | null;
+  axisConvention: LidarAxisConvention;
   continuityKey: string;
   owner: string;
+}
+
+interface PendingRuntimeRecoveryTransfer extends PointCloudSourceBinding {
   descriptor: PointCloudRecoveryDescriptor;
   reason: string;
   previousView: PointCloudViewState | null;
   expiresAt: number;
-} | null = null;
+}
+
+let pendingRuntimeRecoveryTransfer: PendingRuntimeRecoveryTransfer | null = null;
+
+function doesRecoveryDescriptorMatchSource(
+  descriptor: PointCloudRecoveryDescriptor,
+  source: {
+    pointCloudUrl: string;
+    pointCloudLodUrl: string | null;
+    axisConvention: LidarAxisConvention;
+  },
+): boolean {
+  if (descriptor.axisConvention !== source.axisConvention) return false;
+  if (descriptor.kind === "octree") {
+    if (!source.pointCloudLodUrl) return false;
+    const manifestMatches = descriptor.manifestUrl === source.pointCloudLodUrl;
+    const sourceMatches =
+      descriptor.sourceUrl !== null
+        ? descriptor.sourceUrl === source.pointCloudUrl
+        : descriptor.sourceIdentity === source.pointCloudUrl;
+    return manifestMatches && sourceMatches;
+  }
+  return (
+    !source.pointCloudLodUrl &&
+    descriptor.url === source.pointCloudUrl &&
+    descriptor.sourceIdentity === source.pointCloudUrl
+  );
+}
 
 function storeRuntimeViewTransfer(continuityKey: string, view: PointCloudViewState, owner: string) {
   if (owner !== originalOwnerKey()) return;
@@ -120,16 +153,14 @@ function storeRuntimeViewTransfer(continuityKey: string, view: PointCloudViewSta
 }
 
 function storeRuntimeRecoveryTransfer(
-  continuityKey: string,
+  binding: PointCloudSourceBinding,
   descriptor: PointCloudRecoveryDescriptor,
   reason: string,
   previousView: PointCloudViewState | null,
-  owner: string,
 ) {
-  if (owner !== originalOwnerKey()) return;
+  if (binding.owner !== originalOwnerKey()) return;
   pendingRuntimeRecoveryTransfer = {
-    continuityKey,
-    owner,
+    ...binding,
     descriptor,
     reason,
     previousView,
@@ -284,6 +315,27 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   const loadSequenceRef = useRef(0);
   const loadedContinuityKeyRef = useRef<string | null>(null);
   const loadedOwnerRef = useRef<string | null>(null);
+  const loadedSourceRef = useRef<PointCloudSourceBinding | null>(null);
+  const activeSourceRef = useRef<{
+    pointCloudUrl: string | null;
+    pointCloudLodUrl: string | null;
+    axisConvention: LidarAxisConvention;
+    continuityKey: string | null;
+    owner: string;
+  }>({
+    pointCloudUrl: pointCloudUrl ?? null,
+    pointCloudLodUrl: pointCloudLodUrl ?? null,
+    axisConvention,
+    continuityKey,
+    owner: originalOwner,
+  });
+  activeSourceRef.current = {
+    pointCloudUrl: pointCloudUrl ?? null,
+    pointCloudLodUrl: pointCloudLodUrl ?? null,
+    axisConvention,
+    continuityKey,
+    owner: originalOwner,
+  };
   const renderSurfaceRef = useRef(renderSurface);
   renderSurfaceRef.current = renderSurface;
   const visibleRegionsRef = useRef(getVisibleRegions);
@@ -347,6 +399,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     pendingRuntimeRecoveryTransfer = null;
     loadedContinuityKeyRef.current = null;
     loadedOwnerRef.current = null;
+    loadedSourceRef.current = null;
     suspendCameraSaveRef.current = true;
     loadSequenceRef.current++;
     sceneRef.current?.retirePointCloud();
@@ -384,16 +437,21 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
           const previousView = scene?.getViewState() ?? null;
           const descriptor = scene?.getRecoveryDescriptor() ?? null;
           scene?.invalidateGpuHandlesForDeviceLoss(reason);
-          const loadedContinuityKey = loadedContinuityKeyRef.current;
-          const loadedOwner = loadedOwnerRef.current;
-          if (descriptor && loadedContinuityKey !== null && loadedOwner !== null) {
-            storeRuntimeRecoveryTransfer(
-              loadedContinuityKey,
-              descriptor,
-              reason,
-              previousView,
-              loadedOwner,
-            );
+          const loadedSource = loadedSourceRef.current;
+          const activeSource = activeSourceRef.current;
+          if (
+            descriptor &&
+            loadedSource &&
+            activeSource.pointCloudUrl === loadedSource.pointCloudUrl &&
+            activeSource.pointCloudLodUrl === loadedSource.pointCloudLodUrl &&
+            activeSource.axisConvention === loadedSource.axisConvention &&
+            activeSource.continuityKey === loadedSource.continuityKey &&
+            activeSource.owner === loadedSource.owner &&
+            doesRecoveryDescriptorMatchSource(descriptor, loadedSource)
+          ) {
+            storeRuntimeRecoveryTransfer(loadedSource, descriptor, reason, previousView);
+          } else {
+            pendingRuntimeRecoveryTransfer = null;
           }
           setRecoveryState({ kind: "recovering", reason, previousView });
           const runtime = getWorkbenchGpuRuntime();
@@ -417,6 +475,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
           if (cancelled) return;
           setRecoveryState(next);
           if (next?.kind === "source-unavailable") {
+            loadedSourceRef.current = null;
             setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: false });
             setLoadError(next.reason);
           } else if (next?.kind === "ready") {
@@ -472,6 +531,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       }
       ro?.disconnect();
       unsubRecovery?.();
+      loadedSourceRef.current = null;
       scene?.dispose();
       if (sceneRef.current === scene) sceneRef.current = null;
     };
@@ -533,6 +593,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     const loadSequence = ++loadSequenceRef.current;
     setLoadError(null);
     if (!pointCloudUrl) {
+      loadedSourceRef.current = null;
       setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: false });
       scene.clearPointCloud();
       suspendCameraSaveRef.current = false;
@@ -562,13 +623,17 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     };
 
     const recoveryTransfer = takeRuntimeRecoveryTransfer(continuityKey, originalOwner);
+    const currentSource = {
+      pointCloudUrl,
+      pointCloudLodUrl: pointCloudLodUrl ?? null,
+      axisConvention,
+    };
     const canRestoreFromRecoveryTransfer = Boolean(
       recoveryTransfer &&
-      (recoveryTransfer.descriptor.kind === "octree"
-        ? Boolean(pointCloudLodUrl)
-        : !pointCloudLodUrl &&
-          (recoveryTransfer.descriptor.url === pointCloudUrl ||
-            recoveryTransfer.descriptor.sourceIdentity === pointCloudUrl)),
+      recoveryTransfer.pointCloudUrl === currentSource.pointCloudUrl &&
+      recoveryTransfer.pointCloudLodUrl === currentSource.pointCloudLodUrl &&
+      recoveryTransfer.axisConvention === currentSource.axisConvention &&
+      doesRecoveryDescriptorMatchSource(recoveryTransfer.descriptor, currentSource),
     );
 
     const cachedFrame =
@@ -593,6 +658,16 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       }
       loadedContinuityKeyRef.current = continuityKey;
       loadedOwnerRef.current = originalOwner;
+      loadedSourceRef.current =
+        continuityKey !== null
+          ? {
+              pointCloudUrl,
+              pointCloudLodUrl: pointCloudLodUrl ?? null,
+              axisConvention,
+              continuityKey,
+              owner: originalOwner,
+            }
+          : null;
       lastSavedCameraViewRef.current = scene.getViewState();
       onViewModeChangeRef.current(scene.getViewState().mode);
       setLoadState({ stats, loadedPointCloudUrl: pointCloudUrl, isLoading: false });
@@ -640,6 +715,16 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       }
       loadedContinuityKeyRef.current = continuityKey;
       loadedOwnerRef.current = originalOwner;
+      loadedSourceRef.current =
+        continuityKey !== null
+          ? {
+              pointCloudUrl,
+              pointCloudLodUrl: pointCloudLodUrl ?? null,
+              axisConvention,
+              continuityKey,
+              owner: originalOwner,
+            }
+          : null;
       lastSavedCameraViewRef.current = scene.getViewState();
       onViewModeChangeRef.current(scene.getViewState().mode);
       setLoadState({ stats, loadedPointCloudUrl: pointCloudUrl, isLoading: false });
@@ -663,6 +748,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         return;
       }
       suspendCameraSaveRef.current = false;
+      loadedSourceRef.current = null;
       const message = e instanceof Error ? e.message : String(e);
       scene.markSourceUnavailable(message);
       setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: false });
