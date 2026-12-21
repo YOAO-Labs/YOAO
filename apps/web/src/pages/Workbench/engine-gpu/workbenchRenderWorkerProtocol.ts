@@ -850,6 +850,8 @@ export type RenderWorkerToMainMessage =
       readonly leaseGeneration: number;
       readonly sourceIdentity: string;
       readonly residentToken: string | number | null;
+      readonly generation?: number;
+      readonly frameIndex?: number;
     }
   | {
       readonly kind: "hover-prepared";

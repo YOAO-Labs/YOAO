@@ -120,12 +120,18 @@ type StagedDecodedMedia =
       readonly imageHeight: number;
     };
 
+type RetainedTileEntry = Omit<SerializableWorkerTileEntry, "image">;
+
 interface RetainedBaseRecord {
   readonly kind: "video" | "image";
   readonly sourceIdentity: string;
+  readonly generation: number;
+  readonly frameIndex: number;
   readonly residentToken: string | number;
   readonly width: number;
   readonly height: number;
+  readonly baseImageKey?: string;
+  readonly tiles?: readonly RetainedTileEntry[];
 }
 
 const DEFAULT_ENHANCE = resolveMediaEnhanceFullParams("", DEFAULT_MEDIA_ENHANCE_ADVANCED);
@@ -563,7 +569,18 @@ export class WorkbenchRenderWorkerHost {
     if (baseChanged) {
       this.releaseStagedImageMedia();
       if (!isSameBaseFrameIdentity(this.compositor.getResidentBase(), message.target)) {
+        const dropped = this.retainedBase;
         this.retainedBase = null;
+        if (dropped) {
+          this.postMessage({
+            kind: "resident-invalidated",
+            leaseGeneration: this.leaseGeneration,
+            sourceIdentity: dropped.sourceIdentity,
+            residentToken: dropped.residentToken,
+            generation: dropped.generation,
+            frameIndex: dropped.frameIndex,
+          });
+        }
       }
       this.picker?.invalidateHoverCache();
     }
@@ -619,7 +636,8 @@ export class WorkbenchRenderWorkerHost {
   }
 
   private handleInvalidateResident(sourceIdentity: string): void {
-    const prevToken = this.retainedBase?.residentToken ?? null;
+    const prevRetained = this.retainedBase;
+    const prevToken = prevRetained?.residentToken ?? null;
     this.retainedBase = null;
     this.releaseStagedImageMedia();
     this.compositor.invalidateResident();
@@ -630,6 +648,8 @@ export class WorkbenchRenderWorkerHost {
       leaseGeneration: this.leaseGeneration,
       sourceIdentity,
       residentToken: prevToken,
+      generation: prevRetained?.generation,
+      frameIndex: prevRetained?.frameIndex,
     });
   }
 
@@ -884,6 +904,7 @@ export class WorkbenchRenderWorkerHost {
     const submitStart = this.now();
     let videoOutcome: VideoFrameConsumptionOutcome | null = null;
     let videoConsumedItem: QueuedDirectVideoFrame | null = null;
+    let evictedResident: RetainedBaseRecord | null = null;
 
     const confirmation = this.compositor.trySubmit((matched) => {
       if (matched.base.kind === "decoded") {
@@ -928,6 +949,8 @@ export class WorkbenchRenderWorkerHost {
             this.retainedBase = {
               kind: "video",
               sourceIdentity: matched.target.sourceIdentity,
+              generation: matched.target.generation,
+              frameIndex: matched.target.frameIndex,
               residentToken: token,
               width: media.item.width,
               height: media.item.height,
@@ -942,10 +965,21 @@ export class WorkbenchRenderWorkerHost {
         }
 
         const token = matched.base.frame.residentToken ?? `worker-img-${++this.nextResidentToken}`;
+        const baseImageKey = `${matched.target.sourceIdentity}::g${matched.target.generation}::f${matched.target.frameIndex}`;
+        const retainedTiles: RetainedTileEntry[] = media.tiles.map(
+          ({ key, decodedWidth, decodedHeight, crop, world }) => ({
+            key,
+            decodedWidth,
+            decodedHeight,
+            crop,
+            world,
+          }),
+        );
         let ok = false;
         try {
           ok = renderer.renderFrame({
             sourceIdentity: matched.target.sourceIdentity,
+            baseImageKey,
             viewport: matched.viewport.viewport,
             baseImage: media.baseImage,
             rasterFrame: media.rasterFrame,
@@ -968,9 +1002,13 @@ export class WorkbenchRenderWorkerHost {
           this.retainedBase = {
             kind: "image",
             sourceIdentity: matched.target.sourceIdentity,
+            generation: matched.target.generation,
+            frameIndex: matched.target.frameIndex,
             residentToken: token,
             width: matched.viewport.imageWidth,
             height: matched.viewport.imageHeight,
+            baseImageKey,
+            tiles: retainedTiles,
           };
         }
         return {
@@ -999,8 +1037,10 @@ export class WorkbenchRenderWorkerHost {
             retained.height,
           )
         ) {
+          evictedResident = retained;
           this.retainedBase = null;
           this.compositor.invalidateResident();
+          this.lastPresentedVersionKey = null;
           return { ok: false, residentToken: null, backend: "webgpu" };
         }
         let ok = false;
@@ -1024,6 +1064,12 @@ export class WorkbenchRenderWorkerHost {
         } catch {
           ok = false;
         }
+        if (!ok) {
+          evictedResident = retained;
+          this.retainedBase = null;
+          this.compositor.invalidateResident();
+          this.lastPresentedVersionKey = null;
+        }
         return {
           ok,
           residentToken: ok ? retained.residentToken : null,
@@ -1036,18 +1082,25 @@ export class WorkbenchRenderWorkerHost {
       try {
         ok = renderer.renderFrame({
           sourceIdentity: matched.target.sourceIdentity,
+          baseImageKey: retained.baseImageKey,
           viewport: matched.viewport.viewport,
           baseImage: null,
           retainBaseTexture: true,
           imageWidth: matched.viewport.imageWidth,
           imageHeight: matched.viewport.imageHeight,
-          tiles: EMPTY_TILES,
+          tiles: retained.tiles ?? EMPTY_TILES,
           smoothing: this.smoothing,
           enhanceParams: this.enhanceParams,
           vectorMaskOverlay: overlayPass,
         });
       } catch {
         ok = false;
+      }
+      if (!ok) {
+        evictedResident = retained;
+        this.retainedBase = null;
+        this.compositor.invalidateResident();
+        this.lastPresentedVersionKey = null;
       }
       return {
         ok,
@@ -1086,12 +1139,24 @@ export class WorkbenchRenderWorkerHost {
         rafIntervalMs: this.lastRafIntervalMs,
       });
     } else if (!this.retiring && !this.deviceLost) {
-      this.postMessage({
-        kind: "frame-failed",
-        leaseGeneration: this.leaseGeneration,
-        target: bundle.target,
-        reason: "webgpu-worker-render-failed",
-      });
+      const evicted = evictedResident as RetainedBaseRecord | null;
+      if (evicted) {
+        this.postMessage({
+          kind: "resident-invalidated",
+          leaseGeneration: this.leaseGeneration,
+          sourceIdentity: evicted.sourceIdentity,
+          residentToken: evicted.residentToken,
+          generation: evicted.generation,
+          frameIndex: evicted.frameIndex,
+        });
+      } else {
+        this.postMessage({
+          kind: "frame-failed",
+          leaseGeneration: this.leaseGeneration,
+          target: bundle.target,
+          reason: "webgpu-worker-render-failed",
+        });
+      }
     }
 
     if (this.videoQueue.hasPending() && !this.videoQueue.hasInFlight()) {

@@ -1,5 +1,9 @@
 import { GPU_TEXTURE_USAGE, type GpuMediaImageSource, type GpuTileDrawEntry } from "./schemas";
 
+export type GpuResidentTileDrawEntry = Omit<GpuTileDrawEntry, "image"> & {
+  readonly image?: GpuMediaImageSource | null;
+};
+
 interface AtlasSlot {
   layer: number;
   sourceIdentity: string | null;
@@ -157,28 +161,59 @@ export class GpuTileAtlas {
     return this.view;
   }
 
-  prepareFrame(tiles: readonly GpuTileDrawEntry[]): number {
+  prepareFrame(tiles: readonly GpuResidentTileDrawEntry[]): number {
     if (!tiles.length) return 0;
+    let hasUploadableImage = false;
     let width = this.slotWidth;
     let height = this.slotHeight;
     for (const tile of tiles) {
+      if (tile.image) hasUploadableImage = true;
       width = Math.max(width, tile.decodedWidth);
       height = Math.max(height, tile.decodedHeight);
     }
+    if (!hasUploadableImage) {
+      return this.texture ? this.slots.length : 0;
+    }
     return this.ensureTexture(width, height, tiles.length) ? this.slots.length : 0;
+  }
+
+  hasResidentTile(
+    sourceIdentity: string,
+    key: string,
+    decodedWidth: number,
+    decodedHeight: number,
+  ): boolean {
+    if (!this.texture) return false;
+    const existingLayer = this.getSourceMap(sourceIdentity, false)?.get(key);
+    if (existingLayer === undefined) return false;
+    const slot = this.slots[existingLayer];
+    return Boolean(
+      slot &&
+      slot.decodedWidth === Math.max(1, Math.floor(decodedWidth)) &&
+      slot.decodedHeight === Math.max(1, Math.floor(decodedHeight)),
+    );
   }
 
   beginFrame(): void {
     this.tick += 1;
   }
 
-  ensureTileLayer(sourceIdentity: string, tile: GpuTileDrawEntry): number | null {
+  ensureTileLayer(sourceIdentity: string, tile: GpuResidentTileDrawEntry): number | null {
     const w = Math.max(1, Math.floor(tile.decodedWidth));
     const h = Math.max(1, Math.floor(tile.decodedHeight));
-    const tex = this.ensureTexture(w, h);
-    if (!tex) return null;
     const sourceMap = this.getSourceMap(sourceIdentity, false);
     const existingLayer = sourceMap?.get(tile.key);
+    if (!tile.image) {
+      if (!this.texture || existingLayer === undefined) return null;
+      const slot = this.slots[existingLayer];
+      if (!slot || slot.decodedWidth !== w || slot.decodedHeight !== h) {
+        return null;
+      }
+      slot.lastUsedTick = this.tick;
+      return existingLayer;
+    }
+    const tex = this.ensureTexture(w, h);
+    if (!tex) return null;
     if (existingLayer !== undefined) {
       const slot = this.slots[existingLayer];
       if (slot && slot.sourceRef === tile.image) {

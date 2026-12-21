@@ -1301,4 +1301,404 @@ describe("GPU video presentation", () => {
       HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
     }
   });
+
+  it("invalidates direct-channel residency on rapid A -> B -> A seek so frame A recovers cleanly", async () => {
+    const originalTransfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+    HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(
+      () => ({ width: 640, height: 360 }) as unknown as OffscreenCanvas,
+    );
+    const originalCreateImageBitmap = globalThis.createImageBitmap;
+    globalThis.createImageBitmap = vi.fn(
+      async () => ({ width: 1280, height: 720, close: vi.fn() }) as unknown as ImageBitmap,
+    );
+
+    try {
+      const workerMessages: MainToRenderWorkerMessage[] = [];
+      let activeWorker: WorkbenchRenderWorkerLike | null = null;
+      const workerFactory = vi.fn<() => WorkbenchRenderWorkerLike>(() => {
+        const worker: WorkbenchRenderWorkerLike = {
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+          postMessage(msg) {
+            workerMessages.push(msg);
+            if (msg.kind === "init") {
+              worker.onmessage?.({
+                data: {
+                  kind: "ready",
+                  leaseGeneration: msg.leaseGeneration,
+                  adapterInfo: {
+                    vendor: "nvidia",
+                    architecture: "ampere",
+                    device: "rtx-3090",
+                    description: "RTX 3090",
+                    isFallbackAdapter: false,
+                  },
+                  hasTimestampQuery: true,
+                  preferredFormat: "rgba8unorm",
+                  viewportTransport: "post-message",
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            } else if (msg.kind === "submit-image-frame") {
+              worker.onmessage?.({
+                data: {
+                  kind: "presented",
+                  leaseGeneration: msg.leaseGeneration,
+                  confirmation: {
+                    sourceIdentity: msg.sourceIdentity,
+                    generation: msg.generation,
+                    frameIndex: msg.frameIndex,
+                    overlayRevision: 1,
+                    viewportRevision: 0,
+                    residentToken: msg.residentToken,
+                    backend: "webgpu",
+                  },
+                  mainSubmitMs: 0.4,
+                  gpuPassMs: 0.2,
+                  overlayOnly: false,
+                  allocatedVramBytes: 1024,
+                  presentedNewContentFrames: 1,
+                  rafIntervalMs: 16,
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            } else if (msg.kind === "retire") {
+              worker.onmessage?.({
+                data: {
+                  kind: "retired",
+                  leaseGeneration: msg.leaseGeneration,
+                  reason: msg.reason,
+                  retiredBytes: 0,
+                  leakedVideoFrames: 0,
+                  videoFrameStats: {
+                    received: 0,
+                    closed: 0,
+                    transferred: 0,
+                    presented: 0,
+                    droppedStale: 0,
+                    droppedSuperseded: 0,
+                    droppedCancelled: 0,
+                    droppedSendFailed: 0,
+                    droppedRenderError: 0,
+                    droppedPortClosed: 0,
+                    droppedRetiring: 0,
+                    inFlightCount: 0,
+                    pendingCount: 0,
+                    liveEstimate: 0,
+                  },
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            }
+          },
+          terminate: vi.fn(),
+        };
+        activeWorker = worker;
+        return worker;
+      });
+
+      const notifyPresented = vi.fn();
+      const base = props({
+        isPlaybackActive: false,
+        frameIndex: 4,
+        preciseFrameIndex: 4,
+        renderWorkerFactory: workerFactory,
+        onFramePresented: notifyPresented,
+      });
+
+      const view = render(<VideoGpuUnderlay {...base} />);
+      await view.findByTestId("workbench-video-gpu-underlay");
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const channel = getDirectVideoRenderChannel(base.gpuSinkScopeKey);
+      expect(channel).toBeDefined();
+      const targetA = channel!.getActiveTarget();
+      expect(targetA?.frameIndex).toBe(4);
+
+      const residencyA = channel!.registerDirectResidency(4, targetA!.generation, 1280, 720);
+      expect(residencyA).not.toBeNull();
+      const onInvalidated = vi.fn();
+      residencyA!.subscribe(onInvalidated);
+
+      const displayA = {
+        frameIndex: 4,
+        bitmap: null,
+        gpuResident: true as const,
+        residency: residencyA!,
+        width: 1280,
+        height: 720,
+      };
+      const presentationA1 = {
+        requestId: 1,
+        frameIndex: 4,
+        source: "webcodecs" as const,
+        image: null,
+        gpuResident: true,
+        isCurrent: residencyA!.isCurrent,
+      };
+
+      view.rerender(
+        <VideoGpuUnderlay {...base} displayFrame={displayA} framePresentation={presentationA1} />,
+      );
+      const lastTargetMsgA = [...workerMessages]
+        .reverse()
+        .find(
+          (m): m is Extract<MainToRenderWorkerMessage, { kind: "set-target" }> =>
+            m.kind === "set-target",
+        )!;
+      act(() => {
+        activeWorker?.onmessage?.({
+          data: {
+            kind: "presented",
+            leaseGeneration: lastTargetMsgA.leaseGeneration,
+            confirmation: {
+              ...lastTargetMsgA.target,
+              residentToken: "worker-vf-1",
+              backend: "webgpu",
+            },
+            mainSubmitMs: 0.4,
+            gpuPassMs: 0.2,
+            overlayOnly: false,
+            allocatedVramBytes: 1024,
+            presentedNewContentFrames: 1,
+            rafIntervalMs: 16,
+          },
+        } as MessageEvent<RenderWorkerToMainMessage>);
+      });
+      expect(residencyA!.isCurrent()).toBe(true);
+      expect(notifyPresented).toHaveBeenCalledWith(presentationA1);
+
+      view.rerender(
+        <VideoGpuUnderlay
+          {...base}
+          frameIndex={5}
+          preciseFrameIndex={5}
+          displayFrame={null}
+          framePresentation={null}
+        />,
+      );
+      expect(residencyA!.isCurrent()).toBe(false);
+      expect(onInvalidated).toHaveBeenCalledTimes(1);
+
+      const recoveredBitmap = {
+        width: 1280,
+        height: 720,
+        close: vi.fn(),
+      } as unknown as ImageBitmap;
+      const recoveredPresentation = {
+        requestId: 2,
+        frameIndex: 4,
+        source: "webcodecs" as const,
+        image: recoveredBitmap,
+        isCurrent: () => true,
+      };
+      view.rerender(
+        <VideoGpuUnderlay
+          {...base}
+          frameIndex={4}
+          preciseFrameIndex={4}
+          displayFrame={{ frameIndex: 4, bitmap: recoveredBitmap, width: 1280, height: 720 }}
+          framePresentation={recoveredPresentation}
+        />,
+      );
+      await waitFor(() => {
+        expect(notifyPresented).toHaveBeenCalledWith(recoveredPresentation);
+      });
+    } finally {
+      HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
+      globalThis.createImageBitmap = originalCreateImageBitmap;
+    }
+  });
+
+  it("promptly confirms a new framePresentation request for an already-presented worker frame with unchanged viewport and overlay", async () => {
+    const originalTransfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+    HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(
+      () => ({ width: 640, height: 360 }) as unknown as OffscreenCanvas,
+    );
+    const originalCreateImageBitmap = globalThis.createImageBitmap;
+    globalThis.createImageBitmap = vi.fn(
+      async () => ({ width: 1280, height: 720, close: vi.fn() }) as unknown as ImageBitmap,
+    );
+
+    try {
+      let submitCount = 0;
+      const workerFactory = vi.fn<() => WorkbenchRenderWorkerLike>(() => {
+        const worker: WorkbenchRenderWorkerLike = {
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+          postMessage(msg) {
+            if (msg.kind === "init") {
+              worker.onmessage?.({
+                data: {
+                  kind: "ready",
+                  leaseGeneration: msg.leaseGeneration,
+                  adapterInfo: {
+                    vendor: "nvidia",
+                    architecture: "ampere",
+                    device: "rtx-3090",
+                    description: "RTX 3090",
+                    isFallbackAdapter: false,
+                  },
+                  hasTimestampQuery: true,
+                  preferredFormat: "rgba8unorm",
+                  viewportTransport: "post-message",
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            } else if (msg.kind === "submit-image-frame") {
+              submitCount += 1;
+              worker.onmessage?.({
+                data: {
+                  kind: "presented",
+                  leaseGeneration: msg.leaseGeneration,
+                  confirmation: {
+                    sourceIdentity: msg.sourceIdentity,
+                    generation: msg.generation,
+                    frameIndex: msg.frameIndex,
+                    overlayRevision: 1,
+                    viewportRevision: 0,
+                    residentToken: msg.residentToken,
+                    backend: "webgpu",
+                  },
+                  mainSubmitMs: 0.4,
+                  gpuPassMs: 0.2,
+                  overlayOnly: false,
+                  allocatedVramBytes: 1024,
+                  presentedNewContentFrames: submitCount,
+                  rafIntervalMs: 16,
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            } else if (msg.kind === "retire") {
+              worker.onmessage?.({
+                data: {
+                  kind: "retired",
+                  leaseGeneration: msg.leaseGeneration,
+                  reason: msg.reason,
+                  retiredBytes: 0,
+                  leakedVideoFrames: 0,
+                  videoFrameStats: {
+                    received: 0,
+                    closed: 0,
+                    transferred: 0,
+                    presented: 0,
+                    droppedStale: 0,
+                    droppedSuperseded: 0,
+                    droppedCancelled: 0,
+                    droppedSendFailed: 0,
+                    droppedRenderError: 0,
+                    droppedPortClosed: 0,
+                    droppedRetiring: 0,
+                    inFlightCount: 0,
+                    pendingCount: 0,
+                    liveEstimate: 0,
+                  },
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            }
+          },
+          terminate: vi.fn(),
+        };
+        return worker;
+      });
+
+      const notifyPresented = vi.fn();
+      const bitmap = { width: 1280, height: 720, close: vi.fn() } as unknown as ImageBitmap;
+      const displayFrame = { frameIndex: 27, bitmap, width: 1280, height: 720 };
+      const presentation1 = {
+        requestId: 1,
+        frameIndex: 27,
+        source: "webcodecs" as const,
+        image: bitmap,
+        isCurrent: () => true,
+      };
+      const base = props({
+        isPlaybackActive: false,
+        frameIndex: 27,
+        preciseFrameIndex: 27,
+        displayFrame,
+        framePresentation: presentation1,
+        onFramePresented: notifyPresented,
+        renderWorkerFactory: workerFactory,
+      });
+
+      const view = render(<VideoGpuUnderlay {...base} />);
+      await view.findByTestId("workbench-video-gpu-underlay");
+      await waitFor(() => {
+        expect(notifyPresented).toHaveBeenCalledWith(presentation1);
+      });
+      expect(submitCount).toBe(1);
+
+      const presentation2 = {
+        requestId: 2,
+        frameIndex: 27,
+        source: "webcodecs" as const,
+        image: bitmap,
+        isCurrent: () => true,
+      };
+      view.rerender(<VideoGpuUnderlay {...base} framePresentation={presentation2} />);
+
+      expect(notifyPresented).toHaveBeenCalledWith(presentation2);
+      expect(notifyPresented).toHaveBeenCalledTimes(2);
+      expect(submitCount).toBe(1);
+    } finally {
+      HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
+      globalThis.createImageBitmap = originalCreateImageBitmap;
+    }
+  });
+
+  it("falls back immediately with incremented canvasKey when VideoGpuUnderlay worker startup throws", async () => {
+    const originalTransfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+    try {
+      HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(() => {
+        throw new Error("canvas-transfer-failed");
+      });
+      const onPresenting1 = vi.fn();
+      const view1 = render(
+        <VideoGpuUnderlay
+          {...props({
+            isPlaybackActive: false,
+            onPresentingChange: onPresenting1,
+            renderWorkerFactory: () => {
+              throw new Error("should-not-create-worker");
+            },
+          })}
+        />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const canvas1 = view1.getByTestId("workbench-video-gpu-underlay");
+      expect(canvas1).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+      expect(canvas1).toHaveAttribute("data-gpu-thread", "main");
+      expect(Number(canvas1.getAttribute("data-canvas-key"))).toBeGreaterThan(1);
+      view1.unmount();
+
+      HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(
+        () => ({ width: 640, height: 360 }) as unknown as OffscreenCanvas,
+      );
+      const onPresenting2 = vi.fn();
+      const view2 = render(
+        <VideoGpuUnderlay
+          {...props({
+            isPlaybackActive: false,
+            onPresentingChange: onPresenting2,
+            renderWorkerFactory: () => {
+              throw new Error("worker-ctor-failed");
+            },
+          })}
+        />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const canvas2 = view2.getByTestId("workbench-video-gpu-underlay");
+      expect(canvas2).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+      expect(canvas2).toHaveAttribute("data-gpu-thread", "main");
+      expect(Number(canvas2.getAttribute("data-canvas-key"))).toBeGreaterThan(1);
+    } finally {
+      HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
+    }
+  });
 });

@@ -55,6 +55,7 @@ export interface WorkbenchRenderWorkerPresentedMeta {
 export interface WorkbenchRenderWorkerClientCallbacks {
   readonly onReady?: (info: WorkbenchRenderWorkerReadyInfo) => void;
   readonly onUnavailable?: (reason: string, rejectedSoftwareAdapter: boolean) => void;
+  readonly onStartFailed?: (reason: string) => void;
   readonly onPresented?: (
     confirmation: PresentationConfirmation,
     meta: WorkbenchRenderWorkerPresentedMeta,
@@ -63,6 +64,8 @@ export interface WorkbenchRenderWorkerClientCallbacks {
   readonly onResidentInvalidated?: (
     sourceIdentity: string,
     residentToken: string | number | null,
+    generation?: number,
+    frameIndex?: number,
   ) => void;
   readonly onDeviceLossOrCrash?: (reason: string) => void;
   readonly onRetired?: (info: {
@@ -230,7 +233,9 @@ export class WorkbenchRenderWorkerClient {
       workbenchId: params.workbenchId,
     });
     if (!lease) {
+      this.closePortSafely(params.decodePort);
       this.state = "failed";
+      this.notifyStartFailed("external-lease-unavailable");
       return { ok: false, reason: "external-lease-unavailable" };
     }
     this.lease = lease;
@@ -256,7 +261,9 @@ export class WorkbenchRenderWorkerClient {
       }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      this.cleanupFailedBeforeWorkerStart(lease.generation, reason, false);
+      this.closePortSafely(params.decodePort);
+      this.cleanupFailedBeforeWorkerStart(lease.generation, lease.leaseId, reason, false);
+      this.notifyStartFailed(reason);
       return { ok: false, reason };
     }
 
@@ -265,7 +272,9 @@ export class WorkbenchRenderWorkerClient {
       worker = this.createWorker();
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      this.cleanupFailedBeforeWorkerStart(lease.generation, reason, false);
+      this.closePortSafely(params.decodePort);
+      this.cleanupFailedBeforeWorkerStart(lease.generation, lease.leaseId, reason, false);
+      this.notifyStartFailed(reason);
       return { ok: false, reason };
     }
 
@@ -321,8 +330,26 @@ export class WorkbenchRenderWorkerClient {
     });
   }
 
+  private closePortSafely(port: MessagePort | undefined): void {
+    if (!port) return;
+    try {
+      port.close();
+    } catch {
+      void 0;
+    }
+  }
+
+  private notifyStartFailed(reason: string): void {
+    if (this.callbacks.onStartFailed) {
+      this.callbacks.onStartFailed(reason);
+      return;
+    }
+    this.callbacks.onDeviceLossOrCrash?.(reason);
+  }
+
   private cleanupFailedBeforeWorkerStart(
     generation: number,
+    leaseId: string,
     reason: string,
     tripDeviceLoss: boolean,
   ): void {
@@ -335,7 +362,7 @@ export class WorkbenchRenderWorkerClient {
     if (tripDeviceLoss) {
       this.runtime.reportExternalDomainDeviceLoss(generation, reason);
     } else {
-      this.runtime.confirmExternalDomainRetirement(generation);
+      this.runtime.confirmExternalDomainRetirement(generation, leaseId);
     }
   }
 
@@ -386,7 +413,7 @@ export class WorkbenchRenderWorkerClient {
         this.lease = null;
         this.state = "failed";
         this.terminateWorkerSafely();
-        this.runtime.confirmExternalDomainRetirement(activeLease.generation);
+        this.runtime.confirmExternalDomainRetirement(activeLease.generation, activeLease.leaseId);
         this.settleStart({
           ok: false,
           reason: message.reason,
@@ -421,8 +448,20 @@ export class WorkbenchRenderWorkerClient {
       }
       case "resident-invalidated": {
         if (this.state !== "ready") return;
-        this.presentationController?.invalidateResident();
-        this.callbacks.onResidentInvalidated?.(message.sourceIdentity, message.residentToken);
+        const controller = this.presentationController;
+        const appliesToController =
+          message.generation === undefined ||
+          controller?.getTarget().generation === message.generation ||
+          controller?.getResidentBase()?.generation === message.generation;
+        if (appliesToController) {
+          controller?.invalidateResident();
+        }
+        this.callbacks.onResidentInvalidated?.(
+          message.sourceIdentity,
+          message.residentToken,
+          message.generation,
+          message.frameIndex,
+        );
         return;
       }
       case "hover-prepared": {
@@ -456,7 +495,7 @@ export class WorkbenchRenderWorkerClient {
         return;
       }
       case "retired": {
-        this.finalizeExplicitRetirement(activeLease.generation, message);
+        this.finalizeExplicitRetirement(activeLease.generation, activeLease.leaseId, message);
         return;
       }
       default: {
@@ -468,6 +507,7 @@ export class WorkbenchRenderWorkerClient {
 
   private finalizeExplicitRetirement(
     generation: number,
+    leaseId: string,
     message: Extract<RenderWorkerToMainMessage, { kind: "retired" }>,
   ): void {
     this.unregisterRetirement?.();
@@ -480,7 +520,7 @@ export class WorkbenchRenderWorkerClient {
     this.rejectAllPendingRpcs();
     this.state = "retired";
     this.terminateWorkerSafely();
-    this.runtime.confirmExternalDomainRetirement(generation);
+    this.runtime.confirmExternalDomainRetirement(generation, leaseId);
     this.settleStart({ ok: false, reason: message.reason });
     const resolve = this.retireResolve;
     this.retireResolve = null;
@@ -814,6 +854,7 @@ export class WorkbenchRenderWorkerClient {
     this.state = "retiring";
     this.pendingViewport = null;
     this.rejectAllPendingRpcs();
+    this.runtime.beginExternalDomainRetirement?.(lease.generation, lease.leaseId, reason);
 
     this.retirePromise = new Promise<boolean>((resolve) => {
       this.retireResolve = resolve;

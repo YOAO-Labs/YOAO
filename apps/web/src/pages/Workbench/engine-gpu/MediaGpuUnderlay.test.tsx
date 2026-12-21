@@ -554,3 +554,217 @@ it("updates Camera3DProjectionGpuPass and redraws on liveDraftPsrStore changes w
   view.unmount();
   expect(gpu.cam3dDispose).toHaveBeenCalled();
 });
+
+it("resubmits pyramid tiles to the render worker when tile keys or tileRevision change with identical tile count", async () => {
+  const originalTransfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+  const originalCreateImageBitmap = globalThis.createImageBitmap;
+  HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(
+    () => ({ width: 800, height: 600 }) as unknown as OffscreenCanvas,
+  );
+  globalThis.createImageBitmap = vi.fn(
+    async () => ({ width: 256, height: 256, close: vi.fn() }) as unknown as ImageBitmap,
+  );
+
+  try {
+    const workerMessages: MainToRenderWorkerMessage[] = [];
+    const workerFactory = vi.fn<() => WorkbenchRenderWorkerLike>(() => {
+      const worker: WorkbenchRenderWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        postMessage(msg) {
+          workerMessages.push(msg);
+          if (msg.kind === "init") {
+            worker.onmessage?.({
+              data: {
+                kind: "ready",
+                leaseGeneration: msg.leaseGeneration,
+                adapterInfo: {
+                  vendor: "nvidia",
+                  architecture: "ampere",
+                  device: "rtx-3090",
+                  description: "RTX 3090",
+                  isFallbackAdapter: false,
+                },
+                hasTimestampQuery: true,
+                preferredFormat: "rgba8unorm",
+                viewportTransport: "post-message",
+              },
+            } as MessageEvent<RenderWorkerToMainMessage>);
+          } else if (msg.kind === "submit-image-frame") {
+            worker.onmessage?.({
+              data: {
+                kind: "presented",
+                leaseGeneration: msg.leaseGeneration,
+                confirmation: {
+                  sourceIdentity: msg.sourceIdentity,
+                  generation: msg.generation,
+                  frameIndex: msg.frameIndex,
+                  overlayRevision: 1,
+                  viewportRevision: 0,
+                  residentToken: msg.residentToken,
+                  backend: "webgpu",
+                },
+                mainSubmitMs: 0.5,
+                gpuPassMs: 0.2,
+                overlayOnly: false,
+                allocatedVramBytes: 1024,
+                presentedNewContentFrames: 1,
+                rafIntervalMs: 16,
+              },
+            } as MessageEvent<RenderWorkerToMainMessage>);
+          } else if (msg.kind === "retire") {
+            worker.onmessage?.({
+              data: {
+                kind: "retired",
+                leaseGeneration: msg.leaseGeneration,
+                reason: msg.reason,
+                retiredBytes: 0,
+                leakedVideoFrames: 0,
+                videoFrameStats: {
+                  received: 0,
+                  closed: 0,
+                  transferred: 0,
+                  presented: 0,
+                  droppedStale: 0,
+                  droppedSuperseded: 0,
+                  droppedCancelled: 0,
+                  droppedSendFailed: 0,
+                  droppedRenderError: 0,
+                  droppedPortClosed: 0,
+                  droppedRetiring: 0,
+                  inFlightCount: 0,
+                  pendingCount: 0,
+                  liveEstimate: 0,
+                },
+              },
+            } as MessageEvent<RenderWorkerToMainMessage>);
+          }
+        },
+        terminate: vi.fn(),
+      };
+      return worker;
+    });
+
+    const tileCanvas = document.createElement("canvas");
+    tileCanvas.width = 256;
+    tileCanvas.height = 256;
+    const makeTile = (key: string, wx: number) => ({
+      key,
+      image: tileCanvas,
+      decodedWidth: 256,
+      decodedHeight: 256,
+      crop: { x: 0, y: 0, width: 256, height: 256 },
+      world: { x: wx, y: 0, width: 512, height: 512 },
+    });
+
+    let activeTiles = [makeTile("L2:0:0", 0), makeTile("L2:1:0", 512)];
+    const scheduler = {
+      getTiles: () => activeTiles,
+    } as unknown as NonNullable<MediaGpuUnderlayProps["scheduler"]>;
+
+    const base = imageProps();
+    const view = render(
+      <MediaGpuUnderlay
+        {...base}
+        scheduler={scheduler}
+        tileRevision={1}
+        gpuDomain="2d-media"
+        renderWorkerFactory={workerFactory}
+      />,
+    );
+    await view.findByTestId("workbench-media-gpu-underlay");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const initialSubmits = workerMessages.filter(
+      (m): m is Extract<MainToRenderWorkerMessage, { kind: "submit-image-frame" }> =>
+        m.kind === "submit-image-frame",
+    );
+    expect(initialSubmits).toHaveLength(1);
+    expect(initialSubmits[0]?.tiles.map((t) => t.key)).toEqual(["L2:0:0", "L2:1:0"]);
+
+    activeTiles = [makeTile("L2:2:0", 1024), makeTile("L2:3:0", 1536)];
+    view.rerender(
+      <MediaGpuUnderlay
+        {...base}
+        scheduler={scheduler}
+        tileRevision={2}
+        gpuDomain="2d-media"
+        renderWorkerFactory={workerFactory}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const allSubmits = workerMessages.filter(
+      (m): m is Extract<MainToRenderWorkerMessage, { kind: "submit-image-frame" }> =>
+        m.kind === "submit-image-frame",
+    );
+    expect(allSubmits).toHaveLength(2);
+    expect(allSubmits[1]?.tiles.map((t) => t.key)).toEqual(["L2:2:0", "L2:3:0"]);
+  } finally {
+    HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
+    globalThis.createImageBitmap = originalCreateImageBitmap;
+  }
+});
+
+it("falls back immediately with incremented canvasKey and fallback vector status when worker startup throws", async () => {
+  const originalTransfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+  try {
+    HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(() => {
+      throw new Error("canvas-already-transferred");
+    });
+    const onVectorBackendChange = vi.fn();
+    const view1 = render(
+      <MediaGpuUnderlay
+        {...imageProps()}
+        gpuDomain="2d-media"
+        renderWorkerFactory={() => {
+          throw new Error("should-not-reach-worker-ctor");
+        }}
+        onVectorBackendChange={onVectorBackendChange}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const canvas1 = view1.getByTestId("workbench-media-gpu-underlay");
+    expect(canvas1).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+    expect(canvas1).toHaveAttribute("data-gpu-thread", "main");
+    expect(Number(canvas1.getAttribute("data-canvas-key"))).toBeGreaterThan(1);
+    expect(onVectorBackendChange).toHaveBeenLastCalledWith("fallback");
+    view1.unmount();
+
+    HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(
+      () => ({ width: 800, height: 600 }) as unknown as OffscreenCanvas,
+    );
+    const onVectorBackendChange2 = vi.fn();
+    const view2 = render(
+      <MediaGpuUnderlay
+        {...imageProps()}
+        gpuDomain="2d-media"
+        renderWorkerFactory={() => {
+          throw new Error("worker-ctor-failed");
+        }}
+        onVectorBackendChange={onVectorBackendChange2}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const canvas2 = view2.getByTestId("workbench-media-gpu-underlay");
+    expect(canvas2).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+    expect(canvas2).toHaveAttribute("data-gpu-thread", "main");
+    expect(Number(canvas2.getAttribute("data-canvas-key"))).toBeGreaterThan(1);
+    expect(onVectorBackendChange2).toHaveBeenLastCalledWith("fallback");
+  } finally {
+    HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
+  }
+});

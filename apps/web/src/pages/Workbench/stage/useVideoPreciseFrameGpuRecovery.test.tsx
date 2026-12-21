@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { videoDerivativeKey } from "@/api/videoDerivatives";
 import {
   clearVideoFrameGpuSinksForTesting,
+  registerDirectVideoRenderChannel,
   registerVideoFrameGpuSink,
+  type VideoFrameGpuResidency,
 } from "../engine-gpu/videoFrameSinkRegistry";
 import { WEBCODECS_FLAG_STORAGE_KEY } from "./useVideoChunkDecoder";
 import { useVideoPreciseFrame } from "./useVideoPreciseFrame";
@@ -17,6 +19,21 @@ import type {
 const worker = vi.hoisted(() => ({
   bitmap: vi.fn<() => Promise<VideoWorkerDecodeFrameOutcome>>(),
   raw: vi.fn<() => Promise<VideoWorkerDecodeVideoFrameOutcome>>(),
+  direct: vi.fn<
+    () => Promise<{
+      ok: true;
+      width: number;
+      height: number;
+      frameIndex: number;
+      gopStartDecodeIndex: number;
+      targetTimestampUs: number;
+      codec: string;
+      demuxMs: number;
+      queueMs: number;
+      codecMs: number;
+      stats: typeof frameOutcome.stats;
+    }>
+  >(),
 }));
 
 vi.mock(import("@/api/videoDerivatives"), async (importOriginal) => ({
@@ -29,6 +46,10 @@ vi.mock("./videoDecodeWorkerClient", () => ({
     available = true;
     decodeVideoFrame = worker.raw;
     decodeFrame = worker.bitmap;
+    decodeVideoFrameToRenderPort = worker.direct;
+    hasAttachedRenderPort = () => true;
+    attachRenderPort = async () => true;
+    cancelRenderTarget = vi.fn();
     clear() {}
     reset() {}
     dispose() {}
@@ -131,6 +152,7 @@ beforeEach(() => {
   );
   worker.bitmap.mockReset();
   worker.raw.mockReset();
+  worker.direct.mockReset();
   queryClient = new QueryClient();
   const chunkIdentity = videoDerivativeKey(chunk);
   queryClient.setQueryData(["video-manifest-v2", owner, task, generation], {
@@ -241,5 +263,103 @@ describe("precise frame recovery", () => {
     await act(async () => pending.finish({ ...frameOutcome, videoFrame }));
     expect(sink).not.toHaveBeenCalled();
     expect(videoFrame.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-decodes direct-channel frame A after rapid A -> uncached B -> A target switch invalidates residency A", async () => {
+    let activeResidency: VideoFrameGpuResidency | null = null;
+    let currentFrame = 4;
+    let currentGeneration = 1;
+    const invalidateActive = () => {
+      activeResidency?.invalidate();
+      activeResidency = null;
+    };
+
+    registerDirectVideoRenderChannel(scope, {
+      channelId: "direct-test",
+      attachDecodePort: () => true,
+      getActiveTarget: () => ({
+        sourceIdentity: "video-1",
+        generation: currentGeneration,
+        frameIndex: currentFrame,
+      }),
+      registerDirectResidency: (fi, gen) => {
+        if (fi !== currentFrame || gen !== currentGeneration) return null;
+        invalidateActive();
+        const listeners = new Set<() => void>();
+        const res: VideoFrameGpuResidency = {
+          frameToken: gen * 100 + fi,
+          isCurrent: () => activeResidency === res,
+          subscribe: (fn) => {
+            listeners.add(fn);
+            return () => listeners.delete(fn);
+          },
+          invalidate: () => {
+            if (activeResidency !== res) return;
+            activeResidency = null;
+            listeners.forEach((fn) => fn());
+            listeners.clear();
+          },
+        };
+        activeResidency = res;
+        return res;
+      },
+      invalidateFrame: invalidateActive,
+    });
+
+    worker.direct.mockResolvedValueOnce({ ...frameOutcome, frameIndex: 4 });
+    let finishB!: (val: {
+      ok: true;
+      width: number;
+      height: number;
+      frameIndex: number;
+      gopStartDecodeIndex: number;
+      targetTimestampUs: number;
+      codec: string;
+      demuxMs: number;
+      queueMs: number;
+      codecMs: number;
+      stats: typeof frameOutcome.stats;
+    }) => void;
+    worker.direct.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishB = resolve;
+      }),
+    );
+    const recoveredBitmap = new ImageBitmap();
+    worker.bitmap.mockResolvedValueOnce({
+      ...frameOutcome,
+      frameIndex: 4,
+      bitmap: recoveredBitmap,
+      bitmapMs: 1,
+    });
+
+    const { result, rerender, unmount } = renderPrecise();
+    await waitFor(() =>
+      expect(result.current.bitmap).toMatchObject({ frameIndex: 4, gpuResident: true }),
+    );
+
+    currentFrame = 5;
+    currentGeneration = 2;
+    rerender({ frameIndex: 5 });
+    act(() => {
+      invalidateActive();
+    });
+    await waitFor(() => expect(worker.direct).toHaveBeenCalledTimes(2));
+    expect(worker.bitmap).not.toHaveBeenCalled();
+
+    currentFrame = 4;
+    currentGeneration = 3;
+    rerender({ frameIndex: 4 });
+    act(() => {
+      invalidateActive();
+    });
+
+    await waitFor(() => expect(result.current.bitmap?.bitmap).toBe(recoveredBitmap));
+    expect(result.current.bitmap?.frameIndex).toBe(4);
+    expect(worker.bitmap).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishB({ ...frameOutcome, frameIndex: 5 });
+    });
+    unmount();
   });
 });

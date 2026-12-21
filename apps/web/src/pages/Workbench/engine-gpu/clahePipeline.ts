@@ -26,11 +26,10 @@ import {
   ViewportUniformsSchema,
   type GpuMediaImageSource,
   type GpuSurfaceCanvas,
-  type GpuTileDrawEntry,
   type GpuViewportTransform,
 } from "./schemas";
 import type { Camera3DProjectionGpuPass } from "./Camera3DProjectionGpuPass";
-import { GpuTileAtlas } from "./tileAtlas";
+import { GpuTileAtlas, type GpuResidentTileDrawEntry } from "./tileAtlas";
 import type { VectorMaskGpuPass } from "./VectorMaskGpuPass";
 import {
   closeVideoFrameDeterministically,
@@ -478,6 +477,7 @@ export interface WebGpuRetainedExternalFrame {
 
 export interface WebGpuClaheFrameRequest {
   readonly sourceIdentity: string;
+  readonly baseImageKey?: string | null;
   readonly viewport: GpuViewportTransform;
   readonly baseImage: GpuMediaImageSource | null;
   readonly externalVideo?: WebGpuExternalVideoInput | null;
@@ -486,7 +486,7 @@ export interface WebGpuClaheFrameRequest {
   readonly rasterFrame?: Extract<MediaRasterFrame, { kind: "scalar16" | "multiband" }> | null;
   readonly imageWidth: number;
   readonly imageHeight: number;
-  readonly tiles: readonly GpuTileDrawEntry[];
+  readonly tiles: readonly GpuResidentTileDrawEntry[];
   readonly smoothing: boolean;
   readonly enhanceParams: MediaEnhanceFullParams;
   readonly vectorMaskOverlay?: VectorMaskGpuPass | null;
@@ -613,6 +613,7 @@ export class WebGpuClaheSurfaceRenderer {
   private baseTex: GPUTexture | null = null;
   private baseTexView: GPUTextureView | null = null;
   private baseTexKey = "";
+  private baseTexSourceRef: GpuMediaImageSource | null = null;
   private baseTexWidth = 1;
   private baseTexHeight = 1;
 
@@ -971,6 +972,7 @@ export class WebGpuClaheSurfaceRenderer {
     baseImage: GpuMediaImageSource,
     fallbackW: number,
     fallbackH: number,
+    baseImageKey?: string | null,
   ): boolean {
     const { device } = this.session;
     const dims = measureImageDimensions(baseImage, fallbackW, fallbackH);
@@ -978,10 +980,12 @@ export class WebGpuClaheSurfaceRenderer {
     if (dims.width <= 0 || dims.height <= 0 || dims.width > maxDim || dims.height > maxDim) {
       return false;
     }
-    const nextKey = `bitmap::${sourceIdentity}::${dims.width}x${dims.height}`;
+    const identity = baseImageKey && baseImageKey.length > 0 ? baseImageKey : sourceIdentity;
+    const nextKey = `bitmap::${identity}::${dims.width}x${dims.height}`;
     if (
       this.baseTex &&
       this.baseTexKey === nextKey &&
+      this.baseTexSourceRef === baseImage &&
       this.baseTexWidth === dims.width &&
       this.baseTexHeight === dims.height
     ) {
@@ -1018,6 +1022,7 @@ export class WebGpuClaheSurfaceRenderer {
       [dims.width, dims.height],
     );
     this.baseTexKey = nextKey;
+    this.baseTexSourceRef = baseImage;
     this.syncTotalBufferBytes();
     return true;
   }
@@ -1136,6 +1141,7 @@ export class WebGpuClaheSurfaceRenderer {
     for (const buf of tempBuffers) buf.destroy();
 
     this.baseTexKey = paramKey;
+    this.baseTexSourceRef = null;
     this.syncTotalBufferBytes();
     return true;
   }
@@ -1610,6 +1616,7 @@ export class WebGpuClaheSurfaceRenderer {
         );
         if (blitted) {
           this.baseTexKey = `video-ext::${request.sourceIdentity}::${externalVideo.frameToken}::${this.baseTexWidth}x${this.baseTexHeight}`;
+          this.baseTexSourceRef = null;
           this.syncTotalBufferBytes();
           this.runtime.recordVideoExternalTelemetry({ ingested: 1 });
           hasBaseQuad = true;
@@ -1625,6 +1632,7 @@ export class WebGpuClaheSurfaceRenderer {
           baseImage,
           imageWidth,
           imageHeight,
+          request.baseImageKey,
         );
       }
     } else if (
@@ -1645,11 +1653,16 @@ export class WebGpuClaheSurfaceRenderer {
         baseImage,
         imageWidth,
         imageHeight,
+        request.baseImageKey,
       );
     } else if (
       request.retainBaseTexture &&
       this.baseTex !== null &&
-      (this.baseTexKey.startsWith(`bitmap::${request.sourceIdentity}::`) ||
+      (this.baseTexKey.startsWith(
+        request.baseImageKey && request.baseImageKey.length > 0
+          ? `bitmap::${request.baseImageKey}::`
+          : `bitmap::${request.sourceIdentity}::`,
+      ) ||
         this.baseTexKey.startsWith(`s16::${request.sourceIdentity}::`) ||
         this.baseTexKey.startsWith(`mb::${request.sourceIdentity}::`))
     ) {
@@ -1908,6 +1921,8 @@ export class WebGpuClaheSurfaceRenderer {
     this.baseTex?.destroy();
     this.baseTex = null;
     this.baseTexView = null;
+    this.baseTexKey = "";
+    this.baseTexSourceRef = null;
     this.fallback1x1Tex.destroy();
     this.quadBuffer.destroy();
     this.vpUniform.buffer.destroy();

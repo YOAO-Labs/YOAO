@@ -538,4 +538,77 @@ describe("WorkbenchGpuRuntime dual-domain handoff and negotiation", () => {
     runtime.dispose();
     coordinator.dispose();
   });
+
+  it("forbids same-domain external lease reuse during active or retiring worker handoff and validates leaseId on confirmation", async () => {
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const runtime = new WorkbenchGpuRuntime({ coordinator, workbenchId: "wb-same-domain" });
+
+    const leaseA = await runtime.acquireExternalDomainLease("2d-media");
+    expect(leaseA).not.toBeNull();
+    expect(runtime.getHandoffTelemetry()).toMatchObject({
+      activeDomain: "2d-media",
+      activeGeneration: leaseA!.generation,
+      activeDeviceCount: 1,
+      peakActiveDevices: 1,
+    });
+
+    const retirementCalls: Array<{ generation: number; reason: string }> = [];
+    runtime.registerDomainRetirementHandler("2d-media", (ctx) => {
+      retirementCalls.push({ generation: ctx.generation, reason: ctx.reason });
+      return false;
+    });
+
+    const blockedWhileActive = await runtime.acquireExternalDomainLease("2d-media");
+    expect(blockedWhileActive).toBeNull();
+    expect(retirementCalls).toHaveLength(1);
+    expect(runtime.getHandoffTelemetry()).toMatchObject({
+      activeDeviceCount: 1,
+      peakActiveDevices: 1,
+      pendingDomain: "2d-media",
+    });
+
+    expect(runtime.confirmExternalDomainRetirement(leaseA!.generation, "wrong-lease-id")).toBe(
+      false,
+    );
+    expect(runtime.getHandoffTelemetry().activeDeviceCount).toBe(1);
+
+    expect(runtime.confirmExternalDomainRetirement(leaseA!.generation, leaseA!.leaseId)).toBe(true);
+    expect(runtime.getHandoffTelemetry().activeDeviceCount).toBe(0);
+
+    const leaseB = await runtime.acquireExternalDomainLease("2d-media");
+    expect(leaseB).not.toBeNull();
+    expect(leaseB!.generation).toBeGreaterThan(leaseA!.generation);
+    expect(leaseB!.leaseId).not.toBe(leaseA!.leaseId);
+
+    expect(runtime.confirmExternalDomainRetirement(leaseA!.generation, leaseA!.leaseId)).toBe(
+      false,
+    );
+    expect(runtime.confirmExternalDomainRetirement(leaseB!.generation, leaseA!.leaseId)).toBe(
+      false,
+    );
+    expect(runtime.getHandoffTelemetry()).toMatchObject({
+      activeDomain: "2d-media",
+      activeGeneration: leaseB!.generation,
+      activeDeviceCount: 1,
+      peakActiveDevices: 1,
+    });
+
+    expect(runtime.beginExternalDomainRetirement(leaseB!.generation, "wrong-lease-id")).toBe(false);
+    expect(runtime.beginExternalDomainRetirement(leaseB!.generation, leaseB!.leaseId)).toBe(true);
+    expect(runtime.getStatus(true).fallbackReason).toBe("webgpu-domain-retirement-pending");
+
+    const blockedWhileRetiring = await runtime.acquireExternalDomainLease("2d-media");
+    expect(blockedWhileRetiring).toBeNull();
+    expect(runtime.getHandoffTelemetry().peakActiveDevices).toBe(1);
+
+    expect(runtime.confirmExternalDomainRetirement(leaseB!.generation, leaseB!.leaseId)).toBe(true);
+    const leaseC = await runtime.acquireExternalDomainLease("2d-media");
+    expect(leaseC).not.toBeNull();
+    expect(leaseC!.generation).toBeGreaterThan(leaseB!.generation);
+    expect(leaseC!.leaseId).not.toBe(leaseB!.leaseId);
+    expect(runtime.getHandoffTelemetry().peakActiveDevices).toBe(1);
+
+    runtime.dispose();
+    coordinator.dispose();
+  });
 });

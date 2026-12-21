@@ -269,6 +269,12 @@ export function VideoGpuUnderlay({
   const lastWorkerOverlaySyncedRevRef = useRef(-1);
   const lastWorkerSubmittedKeyRef = useRef<string | null>(null);
   const directResidencyRef = useRef<VideoFrameGpuResidency | null>(null);
+  const directResidencyMetaRef = useRef<{
+    readonly sourceIdentity: string;
+    readonly generation: number;
+    readonly frameIndex: number;
+  } | null>(null);
+  const lastConfirmedFramePresentationRef = useRef<VideoFramePresentation | null>(null);
   const presentationControllerRef = useRef<FramePresentationController<string> | null>(null);
   if (!presentationControllerRef.current) {
     presentationControllerRef.current = new FramePresentationController<string>({
@@ -399,6 +405,16 @@ export function VideoGpuUnderlay({
     onPickControllerRef.current?.(null);
   }, []);
 
+  const invalidateDirectResidency = useCallback(() => {
+    const active = directResidencyRef.current;
+    directResidencyMetaRef.current = null;
+    if (!active) return;
+    active.invalidate();
+    if (directResidencyRef.current === active) {
+      directResidencyRef.current = null;
+    }
+  }, []);
+
   const syncPresentationTarget = useCallback(
     (
       nextSourceIdentity: string,
@@ -414,6 +430,7 @@ export function VideoGpuUnderlay({
       const modeKey = videoModeIdentityKey(nextMode);
       const viewportKey = `${viewport.canvasWidth},${viewport.canvasHeight},${viewport.dpr},${viewport.panX},${viewport.panY},${viewport.scale},${effW},${effH}`;
       const prev = lastTargetSyncRef.current;
+      let advancedGeneration = false;
       if (!prev) {
         presentation.advanceGeneration({
           sourceIdentity: nextSourceIdentity,
@@ -421,6 +438,7 @@ export function VideoGpuUnderlay({
           reason: "source-switch",
           overlayRevision,
         });
+        advancedGeneration = true;
       } else if (prev.sourceIdentity !== nextSourceIdentity) {
         presentation.advanceGeneration({
           sourceIdentity: nextSourceIdentity,
@@ -428,6 +446,7 @@ export function VideoGpuUnderlay({
           reason: "source-switch",
           overlayRevision,
         });
+        advancedGeneration = true;
       } else if (prev.isPlaybackActive !== nextPlaybackActive) {
         presentation.advanceGeneration({
           sourceIdentity: nextSourceIdentity,
@@ -435,6 +454,7 @@ export function VideoGpuUnderlay({
           reason: "playback-toggle",
           overlayRevision,
         });
+        advancedGeneration = true;
       } else if (prev.frameIndex !== nextFrameIndex) {
         presentation.advanceGeneration({
           sourceIdentity: nextSourceIdentity,
@@ -442,6 +462,7 @@ export function VideoGpuUnderlay({
           reason: "seek",
           overlayRevision,
         });
+        advancedGeneration = true;
       } else if (prev.modeKey !== modeKey) {
         presentation.advanceGeneration({
           sourceIdentity: nextSourceIdentity,
@@ -449,6 +470,7 @@ export function VideoGpuUnderlay({
           reason: "device-rebuild",
           overlayRevision,
         });
+        advancedGeneration = true;
       } else {
         if (prev.viewportKey !== viewportKey) {
           presentation.updateViewport();
@@ -456,6 +478,10 @@ export function VideoGpuUnderlay({
         if (prev.overlayRevision !== overlayRevision) {
           presentation.updateOverlay(overlayRevision);
         }
+      }
+      if (advancedGeneration) {
+        invalidateDirectResidency();
+        lastConfirmedFramePresentationRef.current = null;
       }
       lastTargetSyncRef.current = {
         sourceIdentity: nextSourceIdentity,
@@ -467,7 +493,7 @@ export function VideoGpuUnderlay({
       };
       return presentation.getTarget();
     },
-    [],
+    [invalidateDirectResidency],
   );
 
   const createPickSummary = useCallback(
@@ -811,6 +837,9 @@ export function VideoGpuUnderlay({
     const canvas = canvasRef.current;
     const hidden = presentation === "none";
     if (canvas && canvas.hidden !== hidden) canvas.hidden = hidden;
+    if (presentation === "none") {
+      lastConfirmedFramePresentationRef.current = null;
+    }
     if (presentingRef.current === presentation) return;
     presentingRef.current = presentation;
     onPresentingRef.current?.(presentation);
@@ -928,6 +957,25 @@ export function VideoGpuUnderlay({
       }
       lastWorkerOverlaySyncedRevRef.current = -1;
       lastWorkerSubmittedKeyRef.current = null;
+      let workerFallbackTriggered = false;
+      const fallbackFromWorker = (generationOffset: number, rejectedSoftwareAdapter = false) => {
+        if (workerDisposed || workerFallbackTriggered) return;
+        workerFallbackTriggered = true;
+        invalidateDirectResidency();
+        clearPickController();
+        updatePresenting("none");
+        if (rejectedSoftwareAdapter && !latestRenderStateRef.current.needsEnhancement) {
+          setSurfaceState((prev) => transitionVideoSurfaceState(prev, { kind: "native" }));
+          return;
+        }
+        setSurfaceState((prev) =>
+          transitionVideoSurfaceState(
+            prev,
+            { kind: "webgl2", generation: prev.canvasKey + generationOffset },
+            true,
+          ),
+        );
+      };
 
       const client = new WorkbenchRenderWorkerClient({
         runtime,
@@ -940,22 +988,10 @@ export function VideoGpuUnderlay({
             paintPausedFrameRef.current();
           },
           onUnavailable: (_reason, rejectedSoftwareAdapter) => {
-            if (workerDisposed) return;
-            directResidencyRef.current?.invalidate();
-            directResidencyRef.current = null;
-            clearPickController();
-            updatePresenting("none");
-            if (rejectedSoftwareAdapter && !latestRenderStateRef.current.needsEnhancement) {
-              setSurfaceState((prev) => transitionVideoSurfaceState(prev, { kind: "native" }));
-              return;
-            }
-            setSurfaceState((prev) =>
-              transitionVideoSurfaceState(
-                prev,
-                { kind: "webgl2", generation: prev.canvasKey + 1000 },
-                true,
-              ),
-            );
+            fallbackFromWorker(1000, rejectedSoftwareAdapter);
+          },
+          onStartFailed: () => {
+            fallbackFromWorker(2000, false);
           },
           onPresented: (confirmation, meta) => {
             if (workerDisposed) return;
@@ -987,36 +1023,58 @@ export function VideoGpuUnderlay({
               }
               if (
                 cur.framePresentation?.frameIndex === cur.frameIndex &&
-                cur.framePresentation.isCurrent()
+                cur.framePresentation.isCurrent() &&
+                lastConfirmedFramePresentationRef.current !== cur.framePresentation
               ) {
+                lastConfirmedFramePresentationRef.current = cur.framePresentation;
                 onFramePresentedRef.current?.(cur.framePresentation);
               }
             }
           },
-          onResidentInvalidated: () => {
+          onResidentInvalidated: (
+            invSourceIdentity,
+            _residentToken,
+            invGeneration,
+            invFrameIndex,
+          ) => {
             if (workerDisposed) return;
-            directResidencyRef.current?.invalidate();
-            directResidencyRef.current = null;
-            clearPickController();
-            updatePresenting("none");
+            const meta = directResidencyMetaRef.current;
+            const matchesDirect =
+              invGeneration === undefined ||
+              (meta !== null &&
+                meta.sourceIdentity === invSourceIdentity &&
+                meta.generation === invGeneration &&
+                (invFrameIndex === undefined || meta.frameIndex === invFrameIndex));
+            if (matchesDirect) {
+              invalidateDirectResidency();
+            }
+            const activeTarget = presentationControllerRef.current?.getTarget();
+            const matchesActiveTarget =
+              invGeneration === undefined ||
+              (activeTarget !== undefined &&
+                activeTarget.sourceIdentity === invSourceIdentity &&
+                activeTarget.generation === invGeneration);
+            if (matchesActiveTarget) {
+              lastWorkerSubmittedKeyRef.current = null;
+              clearPickController();
+              updatePresenting("none");
+            }
           },
-          onFrameFailed: () => {
+          onFrameFailed: (failedTarget) => {
             if (workerDisposed) return;
+            const meta = directResidencyMetaRef.current;
+            if (
+              meta &&
+              meta.sourceIdentity === failedTarget.sourceIdentity &&
+              meta.generation === failedTarget.generation &&
+              meta.frameIndex === failedTarget.frameIndex
+            ) {
+              invalidateDirectResidency();
+            }
             clearPickController();
           },
           onDeviceLossOrCrash: () => {
-            if (workerDisposed) return;
-            directResidencyRef.current?.invalidate();
-            directResidencyRef.current = null;
-            clearPickController();
-            updatePresenting("none");
-            setSurfaceState((prev) =>
-              transitionVideoSurfaceState(
-                prev,
-                { kind: "webgl2", generation: prev.canvasKey + 2000 },
-                true,
-              ),
-            );
+            fallbackFromWorker(2000, false);
           },
         },
       });
@@ -1060,7 +1118,8 @@ export function VideoGpuUnderlay({
           ) {
             return null;
           }
-          directResidencyRef.current?.invalidate();
+          invalidateDirectResidency();
+          const activeTarget = presentation.getTarget();
           const frameToken = allocateVideoFrameResidencyToken();
           const listeners = new Set<() => void>();
           const residency: VideoFrameGpuResidency = {
@@ -1073,16 +1132,21 @@ export function VideoGpuUnderlay({
             invalidate: () => {
               if (directResidencyRef.current !== residency) return;
               directResidencyRef.current = null;
+              directResidencyMetaRef.current = null;
               listeners.forEach((listener) => listener());
               listeners.clear();
             },
           };
           directResidencyRef.current = residency;
+          directResidencyMetaRef.current = {
+            sourceIdentity: activeTarget.sourceIdentity,
+            generation: resGeneration,
+            frameIndex: resFrameIndex,
+          };
           return residency;
         },
         invalidateFrame() {
-          directResidencyRef.current?.invalidate();
-          directResidencyRef.current = null;
+          invalidateDirectResidency();
           if (!workerDisposed && client.getState() === "ready") {
             client.invalidateResident(
               latestRenderStateRef.current.sourceIdentity,
@@ -1092,11 +1156,17 @@ export function VideoGpuUnderlay({
         },
       });
 
-      void client.start({
-        canvas,
-        domain: "2d-media",
-        surfaceKind: "video",
-      });
+      void client
+        .start({
+          canvas,
+          domain: "2d-media",
+          surfaceKind: "video",
+        })
+        .then((result) => {
+          if (!result.ok) {
+            fallbackFromWorker(2000, result.rejectedSoftwareAdapter ?? false);
+          }
+        });
     } else if (mode.kind === "webgpu") {
       try {
         const renderer = new WebGpuClaheSurfaceRenderer(runtime, mode.session, canvas);
@@ -1259,8 +1329,7 @@ export function VideoGpuUnderlay({
     return () => {
       workerDisposed = true;
       unregisterDirectChannel?.();
-      directResidencyRef.current?.invalidate();
-      directResidencyRef.current = null;
+      invalidateDirectResidency();
       if (activeWorkerClient) {
         if (workerClientRef.current === activeWorkerClient) {
           workerClientRef.current = null;
@@ -1287,6 +1356,7 @@ export function VideoGpuUnderlay({
     canvasKey,
     clearPickController,
     createPickSummary,
+    invalidateDirectResidency,
     mode,
     publishPickController,
     renderWorkerFactory,
@@ -1750,8 +1820,10 @@ export function VideoGpuUnderlay({
         (residentDisplay
           ? cur.framePresentation.gpuResident
           : cur.framePresentation.image === (bitmapSource ?? nativeVideo)) &&
-        cur.framePresentation.isCurrent()
+        cur.framePresentation.isCurrent() &&
+        lastConfirmedFramePresentationRef.current !== cur.framePresentation
       ) {
+        lastConfirmedFramePresentationRef.current = cur.framePresentation;
         onFramePresentedRef.current?.(cur.framePresentation);
       }
     };
@@ -1852,12 +1924,23 @@ export function VideoGpuUnderlay({
         });
       }
 
+      const presentation = presentationControllerRef.current;
+      const alreadyConfirmedOnGpu =
+        presentingRef.current === "webgpu" &&
+        presentation !== null &&
+        presentation.isCacheValidForVersion(targetVersion) &&
+        presentation.getResidentBase() !== null;
+
       if (residentDisplay) {
         if (!residentDisplay.residency.isCurrent()) {
-          presentationControllerRef.current?.invalidateResident();
+          presentation?.invalidateResident();
           clearPickController();
           updatePresenting("none");
           residentDisplay.residency.invalidate();
+          return;
+        }
+        if (alreadyConfirmedOnGpu) {
+          notifyPresentedIfApplicable();
         }
         return;
       }
@@ -1873,8 +1956,11 @@ export function VideoGpuUnderlay({
       if (
         !genChanged &&
         lastWorkerSubmittedKeyRef.current === submitKey &&
-        presentationControllerRef.current?.getResidentBase() !== null
+        presentation?.getResidentBase() !== null
       ) {
+        if (alreadyConfirmedOnGpu) {
+          notifyPresentedIfApplicable();
+        }
         return;
       }
       lastWorkerSubmittedKeyRef.current = submitKey;
@@ -1979,6 +2065,7 @@ export function VideoGpuUnderlay({
       if (bitmapSource) {
         ok = renderer.renderFrame({
           sourceIdentity: `${cur.sourceIdentity}::bmp:${cur.frameIndex}`,
+          baseImageKey: `${cur.sourceIdentity}::g${targetVersion.generation}::f${cur.frameIndex}`,
           viewport,
           baseImage: bitmapSource,
           imageWidth: cur.imageWidth,

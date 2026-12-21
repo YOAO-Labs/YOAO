@@ -99,6 +99,7 @@ export type WorkbenchGpuLifecycleState =
       readonly generation: number;
       readonly domain: WorkbenchGpuDomain;
       readonly ownerKind: WorkbenchGpuOwnerKind;
+      readonly leaseId?: string;
       readonly nextDomain: WorkbenchGpuDomain | null;
       readonly confirmationPending: boolean;
       readonly session: WorkbenchGpuReadySession | null;
@@ -701,25 +702,16 @@ export class WorkbenchGpuRuntime implements GpuSessionResourceHost {
       this.state = { kind: "idle", generation: this.state.generation };
     }
 
-    if (
-      this.state.kind === "external-active" &&
-      this.state.domain === domain &&
-      this.workbenchId === targetWorkbenchId
-    ) {
-      return {
-        generation: this.state.generation,
-        workbenchId: this.workbenchId,
-        domain,
-        leaseId: this.state.leaseId,
-      };
-    }
-
     if (this.state.kind !== "idle") {
       if (this.state.kind === "retiring" && this.state.confirmationPending) {
         this.state = { ...this.state, nextDomain: domain };
         return null;
       }
-      if (this.desiredDomain !== domain || this.desiredWorkbenchId !== targetWorkbenchId) {
+      if (
+        this.desiredDomain !== domain ||
+        this.desiredWorkbenchId !== targetWorkbenchId ||
+        this.state.kind === "external-active"
+      ) {
         this.desiredDomain = domain;
         this.desiredWorkbenchId = targetWorkbenchId;
         this.domainSwitchEpoch += 1;
@@ -771,8 +763,46 @@ export class WorkbenchGpuRuntime implements GpuSessionResourceHost {
     };
   }
 
-  confirmDomainRetirement(generation: number): boolean {
+  beginExternalDomainRetirement(
+    generation: number,
+    leaseId: string,
+    reason = "external-retirement",
+  ): boolean {
+    if (
+      this.state.kind !== "external-active" ||
+      this.state.generation !== generation ||
+      this.state.leaseId !== leaseId
+    ) {
+      return false;
+    }
+    const prev = this.state;
+    prev.abortController.abort(reason);
+    const record = this.generationRecords.get(prev.generation);
+    if (record) {
+      record.state = "retiring";
+      record.retiringAtMs = this.now();
+      record.reason = reason;
+    }
+    this.state = {
+      kind: "retiring",
+      generation: prev.generation,
+      domain: prev.domain,
+      ownerKind: "external-worker",
+      leaseId: prev.leaseId,
+      nextDomain: null,
+      confirmationPending: true,
+      session: null,
+      promise: Promise.resolve(),
+    };
+    this.emit();
+    return true;
+  }
+
+  confirmDomainRetirement(generation: number, leaseId?: string): boolean {
     if (this.state.kind === "retiring" && this.state.generation === generation) {
+      if (leaseId !== undefined && this.state.leaseId !== leaseId) {
+        return false;
+      }
       this.finalizeRetiredGeneration(
         generation,
         this.state.domain,
@@ -783,6 +813,9 @@ export class WorkbenchGpuRuntime implements GpuSessionResourceHost {
       return true;
     }
     if (this.state.kind === "external-active" && this.state.generation === generation) {
+      if (leaseId !== undefined && this.state.leaseId !== leaseId) {
+        return false;
+      }
       this.state.abortController.abort("external-retirement");
       this.finalizeRetiredGeneration(
         generation,
@@ -796,8 +829,8 @@ export class WorkbenchGpuRuntime implements GpuSessionResourceHost {
     return false;
   }
 
-  confirmExternalDomainRetirement(generation: number): boolean {
-    return this.confirmDomainRetirement(generation);
+  confirmExternalDomainRetirement(generation: number, leaseId?: string): boolean {
+    return this.confirmDomainRetirement(generation, leaseId);
   }
 
   reportDeviceLoss(generation: number, reason: string): boolean {
@@ -1015,6 +1048,7 @@ export class WorkbenchGpuRuntime implements GpuSessionResourceHost {
         generation: prev.generation,
         domain: prev.domain,
         ownerKind: "external-worker",
+        leaseId: prev.leaseId,
         nextDomain,
         confirmationPending: true,
         session: null,

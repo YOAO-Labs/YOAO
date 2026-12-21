@@ -18,6 +18,8 @@ import {
   type WorkerRendererLike,
   type WorkerVectorMaskPassLike,
 } from "./workbenchRender.worker";
+import { WebGpuClaheSurfaceRenderer, type WebGpuSurfaceFrame } from "./clahePipeline";
+import { GPU_BUFFER_USAGE, GPU_MAP_MODE, GPU_SHADER_STAGE, GPU_TEXTURE_USAGE } from "./schemas";
 import {
   WorkbenchRenderWorkerClient,
   type WorkbenchRenderWorkerLike,
@@ -1635,6 +1637,758 @@ describe("WorkbenchRenderWorker U3b pipeline", () => {
     expect(tracker.liveCount()).toBe(0);
 
     await client.retire("done");
+    runtime.dispose();
+    coordinator.dispose();
+  });
+
+  it("uploads distinct equal-dimension ImageBitmaps for consecutive video frames in WorkbenchRenderWorkerHost", async () => {
+    const g = globalThis as Record<string, unknown>;
+    if (!g.GPUBufferUsage) g.GPUBufferUsage = GPU_BUFFER_USAGE;
+    if (!g.GPUTextureUsage) g.GPUTextureUsage = GPU_TEXTURE_USAGE;
+    if (!g.GPUShaderStage) g.GPUShaderStage = GPU_SHADER_STAGE;
+    if (!g.GPUMapMode) g.GPUMapMode = GPU_MAP_MODE;
+
+    class FakeImageBitmap {
+      readonly width: number;
+      readonly height: number;
+      readonly close = vi.fn();
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+    }
+    vi.stubGlobal("ImageBitmap", FakeImageBitmap);
+
+    const copyExternalImageToTexture = vi.fn();
+    const makeRealMockDevice = () =>
+      ({
+        features: new Set(["core-features-and-limits"]),
+        limits: {
+          maxTextureDimension2D: 8192,
+          maxTextureArrayLayers: 256,
+          maxStorageBufferBindingSize: 512 * 1024 * 1024,
+          maxBufferSize: 1024 * 1024 * 1024,
+        },
+        lost: new Promise<GPUDeviceLostInfo>(() => {}),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        destroy: vi.fn(),
+        createTexture: vi.fn(() => ({
+          createView: vi.fn(() => ({})),
+          destroy: vi.fn(),
+        })),
+        createBuffer: vi.fn(() => ({
+          destroy: vi.fn(),
+          mapAsync: vi.fn(async () => {}),
+          getMappedRange: vi.fn(() => new ArrayBuffer(256)),
+          unmap: vi.fn(),
+        })),
+        createSampler: vi.fn(() => ({})),
+        createShaderModule: vi.fn(() => ({})),
+        createBindGroupLayout: vi.fn(() => ({})),
+        createPipelineLayout: vi.fn(() => ({})),
+        createRenderPipeline: vi.fn(() => ({})),
+        createComputePipeline: vi.fn(() => ({})),
+        createBindGroup: vi.fn(() => ({})),
+        createCommandEncoder: vi.fn(() => ({
+          beginRenderPass: vi.fn(() => ({
+            setPipeline: vi.fn(),
+            setBindGroup: vi.fn(),
+            draw: vi.fn(),
+            end: vi.fn(),
+          })),
+          beginComputePass: vi.fn(() => ({
+            setPipeline: vi.fn(),
+            setBindGroup: vi.fn(),
+            dispatchWorkgroups: vi.fn(),
+            end: vi.fn(),
+          })),
+          finish: vi.fn(() => ({})),
+        })),
+        queue: {
+          copyExternalImageToTexture,
+          writeBuffer: vi.fn(),
+          submit: vi.fn(),
+          onSubmittedWorkDone: vi.fn(async () => {}),
+        },
+      }) as unknown as GPUDevice;
+
+    const realDevice = makeRealMockDevice();
+    const realAdapter = {
+      info: {
+        vendor: "nvidia",
+        architecture: "ampere",
+        device: "rtx-3090",
+        description: "RTX 3090",
+        isFallbackAdapter: false,
+      },
+      features: new Set(["core-features-and-limits"]),
+      limits: {
+        maxTextureDimension2D: 8192,
+        maxTextureArrayLayers: 256,
+        maxStorageBufferBindingSize: 512 * 1024 * 1024,
+        maxBufferSize: 1024 * 1024 * 1024,
+      },
+      requestDevice: vi.fn(async () => realDevice),
+    } as unknown as GPUAdapter;
+
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRaf = 1;
+    const posted: RenderWorkerToMainMessage[] = [];
+    const host = new WorkbenchRenderWorkerHost({
+      gpu: {
+        requestAdapter: vi.fn(async () => realAdapter),
+        getPreferredCanvasFormat: () => "rgba8unorm",
+      },
+      requestAnimationFrame: (cb) => {
+        const id = nextRaf++;
+        rafQueue.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id) => {
+        rafQueue.delete(id);
+      },
+      postMessage: (msg) => {
+        posted.push(msg);
+      },
+      createRenderer: (resHost, session, canvas) =>
+        new WebGpuClaheSurfaceRenderer(resHost, session, canvas),
+      createVectorMaskPass: () =>
+        ({
+          syncScene() {},
+          hasDrawablePrimitives: () => false,
+          prepareColorOverlay: () => false,
+          encodeColorOverlayIntoPass() {},
+          dispose() {},
+        }) as unknown as WorkerVectorMaskPassLike,
+      createPicker: () => ({
+        invalidateHoverCache() {},
+        async prepareViewport() {},
+        async pickAtScreenPoint() {
+          return { annotationId: null, rawPickId: 0, latencyMs: 0, source: "r32uint-gpu" };
+        },
+        dispose() {},
+      }),
+    });
+
+    const surfaceTexture = realDevice.createTexture({
+      size: [800, 600],
+      format: "rgba8unorm",
+      usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+    });
+    const fakeCanvas = {
+      width: 800,
+      height: 600,
+      getContext: () => ({
+        configure: vi.fn(),
+        getCurrentTexture: () => surfaceTexture,
+      }),
+    } as unknown as OffscreenCanvas;
+
+    try {
+      host.handleMessage({
+        kind: "init",
+        leaseGeneration: 1,
+        domain: "2d-media",
+        surfaceKind: "video",
+        canvas: fakeCanvas,
+        viewportBuffer: null,
+      });
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.kind === "ready")).toBe(true);
+      });
+
+      const flush = () => {
+        const cbs = [...rafQueue.values()];
+        rafQueue.clear();
+        for (const cb of cbs) cb(16);
+      };
+
+      const target1: PresentationTarget = {
+        sourceIdentity: "video-paused-1",
+        generation: 1,
+        frameIndex: 1,
+        overlayRevision: 1,
+        viewportRevision: 1,
+      };
+      const bmp1 = new FakeImageBitmap(640, 360) as unknown as ImageBitmap;
+      host.handleMessage({
+        kind: "set-target",
+        leaseGeneration: 1,
+        target: target1,
+        overlayOnly: false,
+        smoothing: true,
+        enhanceParams: BASE_ENHANCE,
+      });
+      host.handleMessage({
+        kind: "update-viewport",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: target1.sourceIdentity,
+          generation: target1.generation,
+          viewportRevision: target1.viewportRevision,
+          viewport: BASE_VIEWPORT,
+          imageWidth: 640,
+          imageHeight: 360,
+        },
+      });
+      host.handleMessage({
+        kind: "sync-overlay",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: target1.sourceIdentity,
+          generation: target1.generation,
+          frameIndex: target1.frameIndex,
+          overlayRevision: target1.overlayRevision,
+          payload: { vectors: null, masks: null, imageWidth: 640, imageHeight: 360 },
+        },
+      });
+      host.handleMessage({
+        kind: "submit-image-frame",
+        leaseGeneration: 1,
+        sourceIdentity: target1.sourceIdentity,
+        generation: target1.generation,
+        frameIndex: target1.frameIndex,
+        baseImage: bmp1,
+        imageWidth: 640,
+        imageHeight: 360,
+        tiles: [],
+        rasterFrame: null,
+        residentToken: "paused:1",
+      });
+      flush();
+      expect(copyExternalImageToTexture).toHaveBeenCalledTimes(1);
+
+      const target2: PresentationTarget = {
+        sourceIdentity: "video-paused-1",
+        generation: 2,
+        frameIndex: 2,
+        overlayRevision: 1,
+        viewportRevision: 1,
+      };
+      const bmp2 = new FakeImageBitmap(640, 360) as unknown as ImageBitmap;
+      host.handleMessage({
+        kind: "set-target",
+        leaseGeneration: 1,
+        target: target2,
+        overlayOnly: false,
+        smoothing: true,
+        enhanceParams: BASE_ENHANCE,
+      });
+      expect(
+        posted.some(
+          (m) =>
+            m.kind === "resident-invalidated" &&
+            m.sourceIdentity === "video-paused-1" &&
+            m.frameIndex === 1,
+        ),
+      ).toBe(true);
+      host.handleMessage({
+        kind: "update-viewport",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: target2.sourceIdentity,
+          generation: target2.generation,
+          viewportRevision: target2.viewportRevision,
+          viewport: BASE_VIEWPORT,
+          imageWidth: 640,
+          imageHeight: 360,
+        },
+      });
+      host.handleMessage({
+        kind: "sync-overlay",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: target2.sourceIdentity,
+          generation: target2.generation,
+          frameIndex: target2.frameIndex,
+          overlayRevision: target2.overlayRevision,
+          payload: { vectors: null, masks: null, imageWidth: 640, imageHeight: 360 },
+        },
+      });
+      host.handleMessage({
+        kind: "submit-image-frame",
+        leaseGeneration: 1,
+        sourceIdentity: target2.sourceIdentity,
+        generation: target2.generation,
+        frameIndex: target2.frameIndex,
+        baseImage: bmp2,
+        imageWidth: 640,
+        imageHeight: 360,
+        tiles: [],
+        rasterFrame: null,
+        residentToken: "paused:2",
+      });
+      flush();
+      expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+
+      const target2Pan: PresentationTarget = { ...target2, viewportRevision: 2 };
+      host.handleMessage({
+        kind: "set-target",
+        leaseGeneration: 1,
+        target: target2Pan,
+        overlayOnly: false,
+        smoothing: true,
+        enhanceParams: BASE_ENHANCE,
+      });
+      host.handleMessage({
+        kind: "update-viewport",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: target2Pan.sourceIdentity,
+          generation: target2Pan.generation,
+          viewportRevision: target2Pan.viewportRevision,
+          viewport: { ...BASE_VIEWPORT, panX: 40 },
+          imageWidth: 640,
+          imageHeight: 360,
+        },
+      });
+      flush();
+      expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+      expect(posted.filter((m) => m.kind === "presented")).toHaveLength(3);
+
+      host.handleMessage({ kind: "retire", leaseGeneration: 1, reason: "test-done" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retains pyramid HD tile entries across resident pan and overlay redraws and emits resident-invalidated if atlas tiles are evicted", async () => {
+    const g = globalThis as Record<string, unknown>;
+    if (!g.GPUBufferUsage) g.GPUBufferUsage = GPU_BUFFER_USAGE;
+    if (!g.GPUTextureUsage) g.GPUTextureUsage = GPU_TEXTURE_USAGE;
+    if (!g.GPUShaderStage) g.GPUShaderStage = GPU_SHADER_STAGE;
+    if (!g.GPUMapMode) g.GPUMapMode = GPU_MAP_MODE;
+
+    class FakeImageBitmap {
+      readonly width: number;
+      readonly height: number;
+      readonly close = vi.fn();
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+    }
+    vi.stubGlobal("ImageBitmap", FakeImageBitmap);
+
+    const copyExternalImageToTexture = vi.fn();
+    const realDevice = {
+      features: new Set(["core-features-and-limits"]),
+      limits: {
+        maxTextureDimension2D: 8192,
+        maxTextureArrayLayers: 256,
+        maxStorageBufferBindingSize: 512 * 1024 * 1024,
+        maxBufferSize: 1024 * 1024 * 1024,
+      },
+      lost: new Promise<GPUDeviceLostInfo>(() => {}),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      destroy: vi.fn(),
+      createTexture: vi.fn(() => ({
+        createView: vi.fn(() => ({})),
+        destroy: vi.fn(),
+      })),
+      createBuffer: vi.fn(() => ({
+        destroy: vi.fn(),
+      })),
+      createSampler: vi.fn(() => ({})),
+      createShaderModule: vi.fn(() => ({})),
+      createBindGroupLayout: vi.fn(() => ({})),
+      createPipelineLayout: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createComputePipeline: vi.fn(() => ({})),
+      createBindGroup: vi.fn(() => ({})),
+      createCommandEncoder: vi.fn(() => ({
+        beginRenderPass: vi.fn(() => ({
+          setPipeline: vi.fn(),
+          setBindGroup: vi.fn(),
+          draw: vi.fn(),
+          end: vi.fn(),
+        })),
+        beginComputePass: vi.fn(() => ({
+          setPipeline: vi.fn(),
+          setBindGroup: vi.fn(),
+          dispatchWorkgroups: vi.fn(),
+          end: vi.fn(),
+        })),
+        finish: vi.fn(() => ({})),
+      })),
+      queue: {
+        copyExternalImageToTexture,
+        writeBuffer: vi.fn(),
+        submit: vi.fn(),
+        onSubmittedWorkDone: vi.fn(async () => {}),
+      },
+    } as unknown as GPUDevice;
+
+    const realAdapter = {
+      info: {
+        vendor: "nvidia",
+        architecture: "ampere",
+        device: "rtx-3090",
+        description: "RTX 3090",
+        isFallbackAdapter: false,
+      },
+      features: new Set(["core-features-and-limits"]),
+      limits: {
+        maxTextureDimension2D: 8192,
+        maxTextureArrayLayers: 256,
+        maxStorageBufferBindingSize: 512 * 1024 * 1024,
+        maxBufferSize: 1024 * 1024 * 1024,
+      },
+      requestDevice: vi.fn(async () => realDevice),
+    } as unknown as GPUAdapter;
+
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRaf = 1;
+    const posted: RenderWorkerToMainMessage[] = [];
+    const seenRequests: WebGpuSurfaceFrame[] = [];
+    let realRenderer: WebGpuClaheSurfaceRenderer | null = null;
+    let evictAtlasFn: ((bytes: number) => number) | null = null;
+
+    const host = new WorkbenchRenderWorkerHost({
+      gpu: {
+        requestAdapter: vi.fn(async () => realAdapter),
+        getPreferredCanvasFormat: () => "rgba8unorm",
+      },
+      requestAnimationFrame: (cb) => {
+        const id = nextRaf++;
+        rafQueue.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id) => {
+        rafQueue.delete(id);
+      },
+      postMessage: (msg) => {
+        posted.push(msg);
+      },
+      createRenderer: (resHost, session, canvas) => {
+        const wrappedHost = {
+          ...resHost,
+          registerTileAtlas: (evict: (targetBytes: number) => number) => {
+            evictAtlasFn = evict;
+            return resHost.registerTileAtlas(evict);
+          },
+          registerBuffers: () => resHost.registerBuffers("media", "2d-media"),
+          recordFrameTelemetry: (m: Parameters<typeof resHost.recordFrameTelemetry>[0]) =>
+            resHost.recordFrameTelemetry(m),
+          recordVideoExternalTelemetry: (
+            d: Parameters<typeof resHost.recordVideoExternalTelemetry>[0],
+          ) => resHost.recordVideoExternalTelemetry(d),
+        };
+        realRenderer = new WebGpuClaheSurfaceRenderer(wrappedHost, session, canvas);
+        return {
+          renderFrame(request) {
+            seenRequests.push(request);
+            return realRenderer!.renderFrame(request);
+          },
+          hasRetainedExternalVideoFrame(src, token, w, h) {
+            return realRenderer!.hasRetainedExternalVideoFrame(src, token, w, h);
+          },
+          dispose() {
+            realRenderer?.dispose();
+            realRenderer = null;
+          },
+        };
+      },
+      createVectorMaskPass: () =>
+        ({
+          syncScene() {},
+          hasDrawablePrimitives: () => false,
+          prepareColorOverlay: () => false,
+          encodeColorOverlayIntoPass() {},
+          dispose() {},
+        }) as unknown as WorkerVectorMaskPassLike,
+      createPicker: () => ({
+        invalidateHoverCache() {},
+        async prepareViewport() {},
+        async pickAtScreenPoint() {
+          return { annotationId: null, rawPickId: 0, latencyMs: 0, source: "r32uint-gpu" };
+        },
+        dispose() {},
+      }),
+    });
+
+    const surfaceTexture = realDevice.createTexture({
+      size: [800, 600],
+      format: "rgba8unorm",
+      usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+    });
+    const fakeCanvas = {
+      width: 800,
+      height: 600,
+      getContext: () => ({
+        configure: vi.fn(),
+        getCurrentTexture: () => surfaceTexture,
+      }),
+    } as unknown as OffscreenCanvas;
+
+    try {
+      host.handleMessage({
+        kind: "init",
+        leaseGeneration: 1,
+        domain: "2d-media",
+        surfaceKind: "image",
+        canvas: fakeCanvas,
+        viewportBuffer: null,
+      });
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.kind === "ready")).toBe(true);
+      });
+
+      const flush = () => {
+        const cbs = [...rafQueue.values()];
+        rafQueue.clear();
+        for (const cb of cbs) cb(16);
+      };
+
+      const baseTarget: PresentationTarget = {
+        sourceIdentity: "pyramid-img",
+        generation: 1,
+        frameIndex: 0,
+        overlayRevision: 1,
+        viewportRevision: 1,
+      };
+      const baseBmp = new FakeImageBitmap(512, 512) as unknown as ImageBitmap;
+      const tileBmp = new FakeImageBitmap(256, 256) as unknown as ImageBitmap;
+
+      host.handleMessage({
+        kind: "set-target",
+        leaseGeneration: 1,
+        target: baseTarget,
+        overlayOnly: false,
+        smoothing: true,
+        enhanceParams: BASE_ENHANCE,
+      });
+      host.handleMessage({
+        kind: "update-viewport",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: baseTarget.sourceIdentity,
+          generation: baseTarget.generation,
+          viewportRevision: 1,
+          viewport: BASE_VIEWPORT,
+          imageWidth: 2048,
+          imageHeight: 2048,
+        },
+      });
+      host.handleMessage({
+        kind: "sync-overlay",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: baseTarget.sourceIdentity,
+          generation: baseTarget.generation,
+          frameIndex: 0,
+          overlayRevision: 1,
+          payload: { vectors: null, masks: null, imageWidth: 2048, imageHeight: 2048 },
+        },
+      });
+      host.handleMessage({
+        kind: "submit-image-frame",
+        leaseGeneration: 1,
+        sourceIdentity: baseTarget.sourceIdentity,
+        generation: baseTarget.generation,
+        frameIndex: 0,
+        baseImage: baseBmp,
+        imageWidth: 2048,
+        imageHeight: 2048,
+        tiles: [
+          {
+            key: "L2:0:0",
+            image: tileBmp,
+            decodedWidth: 256,
+            decodedHeight: 256,
+            crop: { x: 0, y: 0, width: 256, height: 256 },
+            world: { x: 0, y: 0, width: 1024, height: 1024 },
+          },
+        ],
+        rasterFrame: null,
+        residentToken: "img-res:1",
+      });
+      flush();
+
+      expect((tileBmp as unknown as FakeImageBitmap).close).toHaveBeenCalledTimes(1);
+      expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+      expect(posted.filter((m) => m.kind === "presented")).toHaveLength(1);
+
+      const panTarget: PresentationTarget = { ...baseTarget, viewportRevision: 2 };
+      host.handleMessage({
+        kind: "set-target",
+        leaseGeneration: 1,
+        target: panTarget,
+        overlayOnly: false,
+        smoothing: true,
+        enhanceParams: BASE_ENHANCE,
+      });
+      host.handleMessage({
+        kind: "update-viewport",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: panTarget.sourceIdentity,
+          generation: panTarget.generation,
+          viewportRevision: 2,
+          viewport: { ...BASE_VIEWPORT, panX: 32 },
+          imageWidth: 2048,
+          imageHeight: 2048,
+        },
+      });
+      flush();
+
+      expect(posted.filter((m) => m.kind === "presented")).toHaveLength(2);
+      expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+      const panReq = seenRequests[1];
+      expect(panReq && !("overlayOnly" in panReq) && panReq.tiles.map((t) => t.key)).toEqual([
+        "L2:0:0",
+      ]);
+
+      const overlayTarget: PresentationTarget = { ...panTarget, overlayRevision: 2 };
+      host.handleMessage({
+        kind: "set-target",
+        leaseGeneration: 1,
+        target: overlayTarget,
+        overlayOnly: false,
+        smoothing: true,
+        enhanceParams: BASE_ENHANCE,
+      });
+      host.handleMessage({
+        kind: "sync-overlay",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: overlayTarget.sourceIdentity,
+          generation: overlayTarget.generation,
+          frameIndex: 0,
+          overlayRevision: 2,
+          payload: {
+            vectors: {
+              obbData: new ArrayBuffer(48),
+              obbCount: 1,
+              triData: new ArrayBuffer(0),
+              triVertexCount: 0,
+              segData: new ArrayBuffer(0),
+              segCount: 0,
+              circleData: new ArrayBuffer(0),
+              circleCount: 0,
+              maxDrawRank: 1,
+              shapeCount: 1,
+              recompiledShapeCount: 1,
+              reusedShapeCount: 0,
+              pickIdToAnnotationId: ["", "box-1"],
+              revision: 2,
+            },
+            masks: null,
+            imageWidth: 2048,
+            imageHeight: 2048,
+          },
+        },
+      });
+      flush();
+
+      expect(posted.filter((m) => m.kind === "presented")).toHaveLength(3);
+      const overlayReq = seenRequests[2];
+      expect(
+        overlayReq && !("overlayOnly" in overlayReq) && overlayReq.tiles.map((t) => t.key),
+      ).toEqual(["L2:0:0"]);
+
+      expect(evictAtlasFn).not.toBeNull();
+      evictAtlasFn!(1024 * 1024 * 1024);
+
+      const postEvictTarget: PresentationTarget = { ...overlayTarget, viewportRevision: 3 };
+      host.handleMessage({
+        kind: "set-target",
+        leaseGeneration: 1,
+        target: postEvictTarget,
+        overlayOnly: false,
+        smoothing: true,
+        enhanceParams: BASE_ENHANCE,
+      });
+      host.handleMessage({
+        kind: "update-viewport",
+        leaseGeneration: 1,
+        envelope: {
+          sourceIdentity: postEvictTarget.sourceIdentity,
+          generation: postEvictTarget.generation,
+          viewportRevision: 3,
+          viewport: { ...BASE_VIEWPORT, panX: 64 },
+          imageWidth: 2048,
+          imageHeight: 2048,
+        },
+      });
+      flush();
+
+      expect(
+        posted.some((m) => m.kind === "resident-invalidated" && m.sourceIdentity === "pyramid-img"),
+      ).toBe(true);
+      host.handleMessage({ kind: "retire", leaseGeneration: 1, reason: "test-done" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("blocks a second same-domain worker from spawning a concurrent device while Worker A is retiring", async () => {
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const rigA = createInProcessWorkerRig({ holdRetire: true });
+    const rigB = createInProcessWorkerRig();
+    const rigC = createInProcessWorkerRig();
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator,
+      gpu: rigA.gpuHarness.gpu,
+      workbenchId: "wb-same-domain-worker",
+    });
+
+    const clientA = new WorkbenchRenderWorkerClient({
+      runtime,
+      createWorker: () => rigA.workerHandle,
+      isolationScope: { crossOriginIsolated: false },
+    });
+    const startA = await clientA.start({
+      canvas: createFakeOffscreenCanvas(),
+      domain: "2d-media",
+      surfaceKind: "image",
+    });
+    expect(startA.ok).toBe(true);
+    const leaseA = clientA.getLease()!;
+
+    const retireAPromise = clientA.retire("rapid-switch");
+    expect(runtime.getStatus(true).fallbackReason).toBe("webgpu-domain-retirement-pending");
+
+    const onStartFailedB = vi.fn();
+    const clientB = new WorkbenchRenderWorkerClient({
+      runtime,
+      createWorker: () => rigB.workerHandle,
+      isolationScope: { crossOriginIsolated: false },
+      callbacks: { onStartFailed: onStartFailedB },
+    });
+    const startB = await clientB.start({
+      canvas: createFakeOffscreenCanvas(),
+      domain: "2d-media",
+      surfaceKind: "image",
+    });
+    expect(startB).toEqual({ ok: false, reason: "external-lease-unavailable" });
+    expect(onStartFailedB).toHaveBeenCalledWith("external-lease-unavailable");
+    expect(rigB.gpuHarness.requestDeviceSpy).not.toHaveBeenCalled();
+    expect(runtime.getHandoffTelemetry().peakActiveDevices).toBe(1);
+
+    rigA.releaseHeldRetire();
+    expect(await retireAPromise).toBe(true);
+    expect(runtime.getHandoffTelemetry().activeDeviceCount).toBe(0);
+
+    const clientC = new WorkbenchRenderWorkerClient({
+      runtime,
+      createWorker: () => rigC.workerHandle,
+      isolationScope: { crossOriginIsolated: false },
+    });
+    const startC = await clientC.start({
+      canvas: createFakeOffscreenCanvas(),
+      domain: "2d-media",
+      surfaceKind: "image",
+    });
+    expect(startC.ok).toBe(true);
+    const leaseC = clientC.getLease()!;
+    expect(leaseC.generation).toBeGreaterThan(leaseA.generation);
+    expect(leaseC.leaseId).not.toBe(leaseA.leaseId);
+    expect(runtime.getHandoffTelemetry().peakActiveDevices).toBe(1);
+
+    await clientC.retire("done");
     runtime.dispose();
     coordinator.dispose();
   });

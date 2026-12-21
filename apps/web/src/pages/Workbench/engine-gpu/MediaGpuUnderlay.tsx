@@ -186,6 +186,16 @@ async function cloneTilesToTransferableEntries(
 
 const EMPTY_TILES: readonly GpuTileDrawEntry[] = [];
 
+function buildTileSetSignature(tiles: readonly GpuTileDrawEntry[]): string {
+  if (tiles.length === 0) return "";
+  return tiles
+    .map(
+      (tile) =>
+        `${tile.key}@${tile.decodedWidth}x${tile.decodedHeight}:${tile.crop.x},${tile.crop.y},${tile.crop.width},${tile.crop.height}->${tile.world.x},${tile.world.y},${tile.world.width},${tile.world.height}`,
+    )
+    .join("|");
+}
+
 function isSameStringSet(
   a: ReadonlySet<string> | undefined,
   b: ReadonlySet<string> | undefined,
@@ -308,6 +318,7 @@ export function MediaGpuUnderlay({
   const workerEpochRef = useRef(0);
   const workerUploadSeqRef = useRef(0);
   const lastWorkerSubmittedMediaKeyRef = useRef<string | null>(null);
+  const lastWorkerSubmittedBaseImageRef = useRef<GpuMediaImageSource | null>(null);
   const lastWorkerSyncedOverlayRevRef = useRef<number>(-1);
   const workerOverlayRevRef = useRef(0);
   const presentationControllerRef = useRef<FramePresentationController<string> | null>(null);
@@ -573,6 +584,7 @@ export function MediaGpuUnderlay({
       if (workerEligible) {
         const status = runtime.getStatus(true);
         if (status.fallbackReason !== null) {
+          awaitingRecovery = true;
           selectFallback();
           return;
         }
@@ -654,7 +666,23 @@ export function MediaGpuUnderlay({
         maskPackerRef.current = new IncrementalBitMaskPacker();
       }
       lastWorkerSubmittedMediaKeyRef.current = null;
+      lastWorkerSubmittedBaseImageRef.current = null;
       lastWorkerSyncedOverlayRevRef.current = -1;
+      let workerFallbackTriggered = false;
+      const fallbackFromWorker = (generationOffset: number) => {
+        if (workerDisposed || workerFallbackTriggered) return;
+        workerFallbackTriggered = true;
+        clearPickController();
+        updatePresenting(false, "legacy-canvas2d");
+        latestPaintArgsRef.current.onVectorBackendChange?.("fallback");
+        setSurfaceState((prev) =>
+          transitionMediaSurfaceState(
+            prev,
+            { kind: "webgl2", generation: prev.canvasKey + generationOffset },
+            true,
+          ),
+        );
+      };
       const client = new WorkbenchRenderWorkerClient({
         runtime,
         presentationController: presentationControllerRef.current,
@@ -665,15 +693,10 @@ export function MediaGpuUnderlay({
             paintCurrentFrameRef.current();
           },
           onUnavailable: () => {
-            if (workerDisposed) return;
-            clearPickController();
-            setSurfaceState((prev) =>
-              transitionMediaSurfaceState(
-                prev,
-                { kind: "webgl2", generation: prev.canvasKey + 1000 },
-                true,
-              ),
-            );
+            fallbackFromWorker(1000);
+          },
+          onStartFailed: () => {
+            fallbackFromWorker(2000);
           },
           onPresented: (confirmation) => {
             if (workerDisposed) return;
@@ -692,31 +715,34 @@ export function MediaGpuUnderlay({
               clearPickController();
             }
           },
+          onResidentInvalidated: () => {
+            if (workerDisposed) return;
+            lastWorkerSubmittedMediaKeyRef.current = null;
+            lastWorkerSubmittedBaseImageRef.current = null;
+            paintCurrentFrameRef.current();
+          },
           onFrameFailed: () => {
             if (workerDisposed) return;
             clearPickController();
           },
           onDeviceLossOrCrash: () => {
-            if (workerDisposed) return;
-            clearPickController();
-            updatePresenting(false, "legacy-canvas2d");
-            setSurfaceState((prev) =>
-              transitionMediaSurfaceState(
-                prev,
-                { kind: "webgl2", generation: prev.canvasKey + 2000 },
-                true,
-              ),
-            );
+            fallbackFromWorker(2000);
           },
         },
       });
       activeWorkerClient = client;
       workerClientRef.current = client;
-      void client.start({
-        canvas,
-        domain: "2d-media",
-        surfaceKind: "image",
-      });
+      void client
+        .start({
+          canvas,
+          domain: "2d-media",
+          surfaceKind: "image",
+        })
+        .then((result) => {
+          if (!result.ok) {
+            fallbackFromWorker(2000);
+          }
+        });
     } else if (mode.kind === "webgpu") {
       try {
         webgpuRendererRef.current = new WebGpuClaheSurfaceRenderer(runtime, mode.session, canvas);
@@ -809,6 +835,7 @@ export function MediaGpuUnderlay({
     imageWidth,
     imageHeight,
     scheduler,
+    tileRevision,
     imageSmoothingEnabled,
     mediaEnhance,
     vectorSceneInput,
@@ -830,6 +857,7 @@ export function MediaGpuUnderlay({
     imageWidth,
     imageHeight,
     scheduler,
+    tileRevision,
     imageSmoothingEnabled,
     mediaEnhance,
     vectorSceneInput,
@@ -1048,13 +1076,16 @@ export function MediaGpuUnderlay({
         });
       }
 
-      const mediaKey = `${args.sourceIdentity}|g${targetVersion.generation}|t${tiles.length}|r${args.rasterFrame ? args.rasterFrame.kind : "none"}|${args.imageWidth}x${args.imageHeight}`;
+      const tileSignature = buildTileSetSignature(tiles);
+      const mediaKey = `${args.sourceIdentity}|g${targetVersion.generation}|tr${args.tileRevision}|t${tiles.length}:${tileSignature}|r${args.rasterFrame ? args.rasterFrame.kind : "none"}|${args.imageWidth}x${args.imageHeight}`;
       const needsMediaUpload =
         baseGenerationChanged ||
         lastWorkerSubmittedMediaKeyRef.current !== mediaKey ||
+        lastWorkerSubmittedBaseImageRef.current !== args.baseImage ||
         presentation.getResidentBase() === null;
       if (needsMediaUpload) {
         lastWorkerSubmittedMediaKeyRef.current = mediaKey;
+        lastWorkerSubmittedBaseImageRef.current = args.baseImage;
         const uploadSeq = ++workerUploadSeqRef.current;
         void (async () => {
           const [clonedBase, clonedTiles] = await Promise.all([
