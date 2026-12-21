@@ -196,7 +196,11 @@ function gpuFixture() {
     root: tgpu.initFromDevice({ device }),
     device,
     generation: 1,
+    workbenchId: "test-workbench",
+    domain: "2d-media" as const,
     hasTimestampQuery: false,
+    hasCoreFeaturesAndLimits: true,
+    negotiatedFeatures: ["core-features-and-limits"],
     adapterInfo: {
       vendor: "",
       architecture: "",
@@ -671,7 +675,11 @@ it("uses the 64x64 compute spatial grid for cold picks, rebuilds only on scene c
     root: tgpu.initFromDevice({ device }),
     device,
     generation: 1,
+    workbenchId: "test-workbench",
+    domain: "2d-media" as const,
     hasTimestampQuery: false,
+    hasCoreFeaturesAndLimits: true,
+    negotiatedFeatures: ["core-features-and-limits"],
     adapterInfo: {
       vendor: "",
       architecture: "",

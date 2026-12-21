@@ -20,6 +20,7 @@ import type { PointcloudCameraState } from "@/api/auth";
 import type { WorkbenchLayoutPatch } from "@/pages/Workbench/state/useWorkbenchConfig";
 import type { LidarAxisConvention } from "@/types";
 
+import { getWorkbenchGpuRuntime } from "../../engine-gpu/runtime";
 import {
   PointCloudScene,
   type BoxPsr,
@@ -174,9 +175,43 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     if (sceneRef.current) setLoadAttempt((value) => value + 1);
     else setRendererAttempt((value) => value + 1);
   }, [sceneRef]);
-  const [rendererCircuitReason, setRendererCircuitReason] = useState<string | null>(null);
+  const [rendererCircuitReason, setRendererCircuitReason] = useState<string | null>(() => {
+    if (rendererMode !== "webgpu") return null;
+    const circuit = getWorkbenchGpuRuntime().getCircuitState();
+    return circuit.kind === "open" ? null : circuit.reason;
+  });
   const deferPointCloudDisplayRef = useRef(deferPointCloudDisplay);
   deferPointCloudDisplayRef.current = deferPointCloudDisplay;
+
+  useEffect(() => {
+    if (rendererMode !== "webgpu") {
+      setRendererCircuitReason(null);
+      return;
+    }
+    const runtime = getWorkbenchGpuRuntime();
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const syncCircuit = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      const circuit = runtime.getCircuitState();
+      if (circuit.kind === "open") {
+        setRendererCircuitReason(null);
+        return;
+      }
+      setRendererCircuitReason(circuit.reason);
+      if (circuit.kind === "cooldown" && circuit.cooldownRemainingMs > 0) {
+        retryTimer = setTimeout(syncCircuit, circuit.cooldownRemainingMs + 10);
+      }
+    };
+    syncCircuit();
+    const unsub = runtime.subscribe(syncCircuit);
+    return () => {
+      unsub();
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
+  }, [rendererMode]);
 
   const persistCameraViewRef = useRef(persistCameraView);
   persistCameraViewRef.current = persistCameraView;
@@ -298,7 +333,13 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       rendererMode: effectiveMode,
       onDeviceLost: (reason) => {
         if (!cancelled && rendererMode === "webgpu") {
-          setRendererCircuitReason(`device-lost: ${reason}`);
+          const runtime = getWorkbenchGpuRuntime();
+          const activeGen = runtime.getActiveGeneration();
+          if (activeGen !== null) {
+            runtime.reportDeviceLoss(activeGen, reason);
+          }
+          const circuit = runtime.getCircuitState();
+          setRendererCircuitReason(circuit.reason ?? `webgpu-device-lost: ${reason}`);
         }
       },
     })

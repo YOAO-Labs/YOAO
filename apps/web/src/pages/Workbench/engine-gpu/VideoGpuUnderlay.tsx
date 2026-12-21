@@ -616,7 +616,7 @@ export function VideoGpuUnderlay({
         selectFallback();
         return;
       }
-      const session = await runtime.acquireSession();
+      const session = await runtime.acquireSession({ domain: "2d-media" });
       if (cancelled || request !== nextRequest) return;
       if (!session || session.generation === failedWebGpuGenerationRef.current) {
         clearPickController();
@@ -666,6 +666,7 @@ export function VideoGpuUnderlay({
     }
 
     let unregisterSink: (() => void) | null = null;
+    let unregisterRetirement: (() => void) | undefined;
 
     if (mode.kind === "webgpu") {
       try {
@@ -679,6 +680,20 @@ export function VideoGpuUnderlay({
         if (!maskPackerRef.current) {
           maskPackerRef.current = new IncrementalBitMaskPacker();
         }
+        unregisterRetirement = runtime.registerDomainRetirementHandler?.("2d-media", () => {
+          inFlightRef.current = null;
+          cancelPendingPlaybackRaf();
+          unregisterSink?.();
+          unregisterSink = null;
+          clearPickController();
+          updatePresenting("none");
+          gpuPickerRef.current?.dispose();
+          gpuPickerRef.current = null;
+          vectorMaskPassRef.current?.dispose();
+          vectorMaskPassRef.current = null;
+          webgpuRendererRef.current?.dispose();
+          webgpuRendererRef.current = null;
+        });
         unregisterSink = registerVideoFrameGpuSink(
           gpuSinkScopeKey,
           (payload, frameToken) => {
@@ -776,6 +791,7 @@ export function VideoGpuUnderlay({
     }
 
     return () => {
+      unregisterRetirement?.();
       inFlightRef.current = null;
       cancelPendingPlaybackRaf();
       unregisterSink?.();

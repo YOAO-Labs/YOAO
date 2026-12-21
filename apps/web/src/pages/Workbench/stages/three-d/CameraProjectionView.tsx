@@ -1594,6 +1594,7 @@ export const CameraProjectionView = memo(function CameraProjectionView({
           <LazyMediaGpuUnderlay
             enabled={imageReady && visible && gpuTargetW > 0 && gpuTargetH > 0}
             forceWebGl2Fallback={!unifiedGpuEnabled}
+            gpuDomain="3d-multimodal"
             sourceIdentity={`${role ?? name}::${displayedSourceUrl ?? ""}`}
             canvasWidth={gpuTargetW}
             canvasHeight={gpuTargetH}

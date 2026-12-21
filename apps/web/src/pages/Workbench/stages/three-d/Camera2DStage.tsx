@@ -1641,6 +1641,7 @@ function Camera2DStageImpl({
 
       <div ref={stageHostRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <ImageStage
+          gpuDomain="3d-multimodal"
           fileUrl={cameraImage.url ?? null}
           mediaKey={`${taskId}:${camera.role}:${camera.image_url ?? ""}`}
           imageWidth={camera.width ?? cameraImage.width ?? null}

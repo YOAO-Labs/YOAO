@@ -19,6 +19,7 @@ import {
   type GpuTileDrawEntry,
   type GpuViewportTransform,
   type WorkbenchGpuBackendKind,
+  type WorkbenchGpuDomain,
 } from "./schemas";
 import type {
   GpuDeclutteredLabelViewportQuery,
@@ -62,6 +63,7 @@ export interface MediaGpuUnderlayProps {
   readonly className?: string;
   readonly dprOverride?: number;
   readonly forceWebGl2Fallback?: boolean;
+  readonly gpuDomain?: WorkbenchGpuDomain;
   readonly onPresentingChange?: (presenting: boolean, backend: WorkbenchGpuBackendKind) => void;
   readonly onPickControllerChange?: (controller: GpuStagePickController | null) => void;
   readonly onVectorBackendChange?: (status: "initializing" | "active" | "fallback") => void;
@@ -169,6 +171,7 @@ export function MediaGpuUnderlay({
   className,
   dprOverride,
   forceWebGl2Fallback = false,
+  gpuDomain = "2d-media",
   onPresentingChange,
   onPickControllerChange,
   onVectorBackendChange,
@@ -351,7 +354,7 @@ export function MediaGpuUnderlay({
 
     const syncFromRuntime = async () => {
       const current = ++request;
-      const session = await runtime.acquireSession();
+      const session = await runtime.acquireSession({ domain: gpuDomain });
       if (cancelled || current !== request) return;
       if (session && !isSoftwareAdapter(session.adapterInfo)) {
         setMode((prev) =>
@@ -384,7 +387,7 @@ export function MediaGpuUnderlay({
       clearPickController();
       updatePresenting(false, "legacy-canvas2d");
     };
-  }, [forceWebGl2Fallback, runtime]);
+  }, [forceWebGl2Fallback, gpuDomain, runtime]);
 
   useLayoutEffect(() => {
     vectorMaskPassRef.current?.dispose();
@@ -406,6 +409,8 @@ export function MediaGpuUnderlay({
       return;
     }
 
+    let unregisterRetirement: (() => void) | undefined;
+
     if (mode.kind === "webgpu") {
       try {
         webgpuRendererRef.current = new WebGpuClaheSurfaceRenderer(runtime, mode.session, canvas);
@@ -417,6 +422,16 @@ export function MediaGpuUnderlay({
         if (!maskPackerRef.current) {
           maskPackerRef.current = new IncrementalBitMaskPacker();
         }
+        unregisterRetirement = runtime.registerDomainRetirementHandler?.(gpuDomain, () => {
+          inFlight.current = null;
+          clearPickController();
+          vectorMaskPassRef.current?.dispose();
+          vectorMaskPassRef.current = null;
+          gpuPickerRef.current?.dispose();
+          gpuPickerRef.current = null;
+          webgpuRendererRef.current?.dispose();
+          webgpuRendererRef.current = null;
+        });
       } catch {
         clearPickController();
         setMode({ kind: "webgl2", generation: mode.session.generation + 1000 });
@@ -435,6 +450,7 @@ export function MediaGpuUnderlay({
     }
 
     return () => {
+      unregisterRetirement?.();
       inFlight.current = null;
       clearPickController();
       vectorMaskPassRef.current?.dispose();
@@ -446,7 +462,7 @@ export function MediaGpuUnderlay({
       webgl2RendererRef.current?.dispose();
       webgl2RendererRef.current = null;
     };
-  }, [mode, runtime]);
+  }, [gpuDomain, mode, runtime]);
 
   const latestPaintArgsRef = useRef({
     mode,

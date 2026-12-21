@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RasterMaskWorkerRequest, RasterMaskWorkerResponse } from "./rasterMaskWorkerProtocol";
+import type { RasterMaskWebGpuProvider } from "./rasterMaskWebGpu";
 import {
   RasterMaskWorkerCancelledError,
   RasterMaskWorkerError,
@@ -346,40 +347,52 @@ describe("RasterMaskWorkerPool", () => {
     pool.dispose();
   });
 
-  it("tracks bounded WebGPU diagnostics and resets only the owner slot", async () => {
+  it("tracks bounded WebGPU diagnostics through the shared provider and resets compute cleanly", async () => {
     const workers: FakeWorker[] = [];
+    let state: "idle" | "warming" | "ready" = "idle";
+    let initAttempts = 0;
+    let resetCalls = 0;
+    const provider = {
+      warmup: vi.fn(() => {
+        initAttempts += 1;
+        state = "warming";
+        return state;
+      }),
+      snapshot: vi.fn(() => ({
+        state,
+        allocatedBytes: 0,
+        sourceCapacityBytes: 0,
+        xorCapacityBytes: 0,
+        readbackCapacityBytes: 0,
+        initAttempts,
+        deviceLost: 0,
+        lastFailure: null,
+        lastFailureStage: null,
+        circuitState: "eligible" as const,
+        cooldownRemainingMs: 0,
+        consecutiveFailures: 0,
+      })),
+      reset: vi.fn(() => {
+        resetCalls += 1;
+        state = "idle";
+        initAttempts = 0;
+      }),
+      dispose: vi.fn(),
+      runSquareDilateXor: vi.fn(),
+      failAfterReadback: vi.fn(),
+    } as unknown as RasterMaskWebGpuProvider;
     const pool = new RasterMaskWorkerPool({
       size: 2,
+      webGpuProvider: provider,
       createWorker: () => {
         const worker = new FakeWorker();
         workers.push(worker);
         return worker as unknown as Worker;
       },
     });
-    const warmup = pool.warmupWebGpu();
-    const request = workers[0].jobRequests()[0];
-    expect(workers[1].jobRequests()).toEqual([]);
-    if (!request || request.kind !== "webgpu_warmup") throw new Error("missing warmup request");
-    workers[0].respond({
-      kind: "webgpu_warmup",
-      id: request.id,
-      ok: true,
-      snapshot: {
-        state: "warming",
-        allocatedBytes: 0,
-        sourceCapacityBytes: 0,
-        xorCapacityBytes: 0,
-        readbackCapacityBytes: 0,
-        initAttempts: 1,
-        deviceLost: 0,
-        lastFailure: null,
-        lastFailureStage: null,
-        circuitState: "eligible",
-        cooldownRemainingMs: 0,
-        consecutiveFailures: 0,
-      },
-    });
-    await warmup;
+    const warmup = await pool.warmupWebGpu();
+    expect(warmup.state).toBe("warming");
+    expect(workers).toHaveLength(0);
     expect(pool.getSnapshot().compute).toMatchObject({
       webGpuState: "warming",
       gpuOwnerWorkers: 0,
@@ -388,10 +401,7 @@ describe("RasterMaskWorkerPool", () => {
     });
 
     pool.releaseCompute();
-    expect(workers[0].messages[workers[0].messages.length - 1]?.request).toEqual({
-      kind: "reset_webgpu",
-    });
-    expect(workers[1].messages.some((entry) => entry.request.kind === "reset_webgpu")).toBe(false);
+    expect(resetCalls).toBe(1);
     expect(pool.getSnapshot().compute).toMatchObject({
       webGpuState: "idle",
       gpuAllocatedBytes: 0,
@@ -565,46 +575,53 @@ describe("RasterMaskWorkerPool", () => {
 
   it("keeps shared compute alive until the final registered session is released", async () => {
     const worker = new FakeWorker();
-    const pool = new RasterMaskWorkerPool({
-      size: 1,
-      createWorker: () => worker as unknown as Worker,
-    });
-    pool.registerSession("mask-a", "sha-a", zeroRle(2, 2));
-    pool.registerSession("mask-b", "sha-b", zeroRle(2, 2));
-    const warmup = pool.warmupWebGpu();
-    const request = worker.jobRequests()[0];
-    if (!request || request.kind !== "webgpu_warmup") throw new Error("missing warmup request");
-    worker.respond({
-      kind: "webgpu_warmup",
-      id: request.id,
-      ok: true,
-      snapshot: {
-        state: "ready",
-        allocatedBytes: 1024,
-        sourceCapacityBytes: 512,
-        xorCapacityBytes: 256,
-        readbackCapacityBytes: 256,
+    let allocatedBytes = 1024;
+    let resetCalls = 0;
+    const provider = {
+      warmup: vi.fn(() => "ready" as const),
+      snapshot: vi.fn(() => ({
+        state: "ready" as const,
+        allocatedBytes,
+        sourceCapacityBytes: allocatedBytes > 0 ? 512 : 0,
+        xorCapacityBytes: allocatedBytes > 0 ? 256 : 0,
+        readbackCapacityBytes: allocatedBytes > 0 ? 256 : 0,
         initAttempts: 1,
         deviceLost: 0,
         lastFailure: null,
         lastFailureStage: null,
-        circuitState: "eligible",
+        circuitState: "eligible" as const,
         cooldownRemainingMs: 0,
         consecutiveFailures: 0,
-      },
+      })),
+      reset: vi.fn(() => {
+        resetCalls += 1;
+        allocatedBytes = 0;
+      }),
+      dispose: vi.fn(),
+      runSquareDilateXor: vi.fn(),
+      failAfterReadback: vi.fn(),
+    } as unknown as RasterMaskWebGpuProvider;
+    const pool = new RasterMaskWorkerPool({
+      size: 1,
+      webGpuProvider: provider,
+      createWorker: () => worker as unknown as Worker,
     });
-    await warmup;
+    pool.registerSession("mask-a", "sha-a", zeroRle(2, 2));
+    pool.registerSession("mask-b", "sha-b", zeroRle(2, 2));
+    await pool.warmupWebGpu();
 
     pool.releaseSession("mask-a");
-    expect(worker.messages.some((entry) => entry.request.kind === "reset_webgpu")).toBe(false);
+    expect(resetCalls).toBe(0);
+    expect(worker.messages.some((entry) => entry.request.kind === "release_compute")).toBe(false);
     expect(pool.getSnapshot().compute).toMatchObject({
       webGpuState: "ready",
       gpuAllocatedBytes: 1024,
     });
 
     pool.releaseSession("mask-b");
+    expect(resetCalls).toBe(1);
     expect(worker.messages[worker.messages.length - 1]?.request).toEqual({
-      kind: "reset_webgpu",
+      kind: "release_compute",
     });
     expect(pool.getSnapshot()).toMatchObject({
       sessions: 0,

@@ -1,5 +1,14 @@
 const PARAMS_BYTES = 48;
 
+export const RASTER_MASK_SEPARABLE_QUALIFICATION_TEST_ONLY = true as const;
+
+function assertQualificationHarnessAllowed(): void {
+  const env = (import.meta as ImportMeta & { env?: { PROD?: boolean; VITEST?: boolean } }).env;
+  if (env?.PROD && !env?.VITEST) {
+    throw new Error("RasterMaskWebGpuSeparableQualificationProvider is test-only");
+  }
+}
+
 export interface RasterMaskWebGpuSeparableByteEstimate {
   sourcePackedBytes: number;
   xorPackedBytes: number;
@@ -279,6 +288,7 @@ export class RasterMaskWebGpuSeparableQualificationProvider {
   }
 
   async initialize(): Promise<void> {
+    assertQualificationHarnessAllowed();
     if (this.state === "ready") return;
     if (this.state === "closed") throw new Error("WebGPU separable provider is closed");
     if (!this.gpu) return this.fail("navigator.gpu unavailable");

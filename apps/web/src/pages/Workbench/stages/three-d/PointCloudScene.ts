@@ -400,12 +400,12 @@ export class PointCloudScene {
       onDeviceLost: options.onDeviceLost,
     });
     if (options.signal?.aborted) {
-      surface.renderer.dispose();
+      disposePointCloudRenderer(surface.renderer);
       throw new DOMException("PointCloudScene creation aborted", "AbortError");
     }
     const { createWebGpuPointCloudLayer } = await import("./rendering/webgpuPointCloudLayer");
     if (options.signal?.aborted) {
-      surface.renderer.dispose();
+      disposePointCloudRenderer(surface.renderer);
       throw new DOMException("PointCloudScene creation aborted", "AbortError");
     }
     return new PointCloudScene(container, options, surface, createWebGpuPointCloudLayer);
@@ -1091,18 +1091,28 @@ export class PointCloudScene {
 
   private async acquireComputeSession(): Promise<WorkbenchGpuReadySession | null> {
     const runtime = getWorkbenchGpuRuntime();
-    const acquired = this.isGpuComputePreferred() ? await runtime.acquireSession() : null;
+    const acquired = this.isGpuComputePreferred()
+      ? await runtime.acquireSession({ domain: "3d-multimodal" })
+      : null;
     const session = acquired && !isSoftwareAdapter(acquired.adapterInfo) ? acquired : null;
     if (this.disposed) return null;
     if (this.computeSession !== session) {
       this.disposeCompute();
       this.computeSession = session;
       if (session) {
-        this.unsubscribeCompute = runtime.subscribe(() => {
+        const unsubState = runtime.subscribe(() => {
           if (runtime.isCurrentSession(session)) return;
           this.disposeCompute();
           this.syncPointCloudRuntimeBudget();
         });
+        const unsubRetire = runtime.registerDomainRetirementHandler?.("3d-multimodal", () => {
+          this.disposeCompute();
+          this.syncPointCloudRuntimeBudget();
+        });
+        this.unsubscribeCompute = () => {
+          unsubState();
+          unsubRetire?.();
+        };
       }
       this.syncPointCloudRuntimeBudget();
     }

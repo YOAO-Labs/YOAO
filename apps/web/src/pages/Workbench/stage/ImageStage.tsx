@@ -90,6 +90,7 @@ import {
   type GpuStagePickController,
 } from "../engine-gpu/unifiedGpuExperiment";
 import { useObjectColorMode } from "../state/objectColorModeStore";
+import type { WorkbenchGpuDomain } from "../engine-gpu/schemas";
 import type { WorkbenchImageSource } from "./imagePyramid";
 import { useImageStageFit } from "./useImageStageFit";
 import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
@@ -105,6 +106,7 @@ import styles from "./ImageStage.module.css";
 
 interface ImageStageProps {
   resourceCoordinator?: RasterResourceCoordinator;
+  gpuDomain?: WorkbenchGpuDomain;
   maskCompareStore?: MaskCompareTileStore | null;
   rasterMaskRecords?: readonly RasterMaskRenderRecord<"annotation">[];
   predictionRasterMaskRecords?: readonly RasterMaskRenderRecord<"prediction">[];
@@ -251,6 +253,7 @@ function ImageCanvasStage({
 
 export function ImageStage({
   resourceCoordinator,
+  gpuDomain = "2d-media",
   maskCompareStore,
   rasterMaskRecords = EMPTY_RASTER_MASK_RECORDS,
   predictionRasterMaskRecords = EMPTY_PREDICTION_MASK_RECORDS,
@@ -1478,6 +1481,7 @@ export function ImageStage({
             Boolean(resolvedImageSource)
           }
           forceWebGl2Fallback={!unifiedGpuEnabled}
+          gpuDomain={gpuDomain}
           sourceIdentity={rasterRenderIdentity}
           rasterFrame={rasterFrame}
           canvasWidth={vpSize.w}

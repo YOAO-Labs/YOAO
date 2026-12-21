@@ -85,6 +85,15 @@ export const CdfTableSchema = d.arrayOf(d.u32, CLAHE_TOTAL_HIST_ENTRIES);
 export const GlobalHistogramSchema = d.arrayOf(d.atomic(d.u32), CLAHE_TOTAL_HIST_ENTRIES);
 
 export type WorkbenchGpuBackendKind = "webgpu" | "webgl2-media-fallback" | "legacy-canvas2d";
+export type WorkbenchGpuDomain = "3d-multimodal" | "2d-media";
+export type WorkbenchGpuOwnerKind = "main-thread" | "external-worker";
+export type WorkbenchGpuGenerationLifecycleState =
+  | "requested"
+  | "ready"
+  | "retiring"
+  | "destroyed"
+  | "rejected"
+  | "failed";
 
 export interface WorkbenchGpuAdapterInfo {
   readonly vendor: string | null;
@@ -92,6 +101,41 @@ export interface WorkbenchGpuAdapterInfo {
   readonly device: string | null;
   readonly description: string | null;
   readonly isFallbackAdapter: boolean | null;
+}
+
+export interface WorkbenchGpuCircuitState {
+  readonly kind: "open" | "cooldown" | "unavailable";
+  readonly reason: string | null;
+  readonly retryAtMs: number | null;
+  readonly cooldownRemainingMs: number;
+}
+
+export interface WorkbenchGpuGenerationRecord {
+  readonly generation: number;
+  readonly workbenchId: string;
+  readonly domain: WorkbenchGpuDomain;
+  readonly ownerKind: WorkbenchGpuOwnerKind;
+  readonly state: WorkbenchGpuGenerationLifecycleState;
+  readonly requestedAtMs: number;
+  readonly readyAtMs: number | null;
+  readonly retiringAtMs: number | null;
+  readonly destroyedAtMs: number | null;
+  readonly inFlightTasks: number;
+  readonly peakInFlightTasks: number;
+  readonly allocatedBytes: number;
+  readonly retiredBytes: number;
+  readonly reason: string | null;
+}
+
+export interface WorkbenchGpuHandoffTelemetry {
+  readonly workbenchId: string;
+  readonly activeDomain: WorkbenchGpuDomain | null;
+  readonly activeGeneration: number | null;
+  readonly pendingDomain: WorkbenchGpuDomain | null;
+  readonly activeDeviceCount: number;
+  readonly peakActiveDevices: number;
+  readonly retiredDomainBufferBytes: number;
+  readonly generations: readonly WorkbenchGpuGenerationRecord[];
 }
 
 export function isSoftwareAdapter(info: WorkbenchGpuAdapterInfo): boolean {
@@ -107,6 +151,12 @@ export interface WorkbenchGpuStatus {
   readonly requested: boolean;
   readonly active: boolean;
   readonly backend: WorkbenchGpuBackendKind;
+  readonly workbenchId: string;
+  readonly activeDomain: WorkbenchGpuDomain | null;
+  readonly activeGeneration: number | null;
+  readonly activeDeviceCount: number;
+  readonly peakActiveDevices: number;
+  readonly retiredDomainBufferBytes: number;
   readonly adapterVendor: string | null;
   readonly adapterArchitecture: string | null;
   readonly isFallbackAdapter: boolean | null;

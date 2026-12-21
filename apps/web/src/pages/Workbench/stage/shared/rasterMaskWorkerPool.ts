@@ -22,13 +22,18 @@ import type {
   RasterMaskWebGpuWorkerSnapshot,
   RasterMaskWebGpuFallbackReason,
   RasterMaskWorkerControlRequest,
+  RasterMaskWorkerGpuDispatchMessage,
   RasterMaskWorkerJobKind,
   RasterMaskWorkerJobRequest,
   RasterMaskWorkerResponse,
 } from "./rasterMaskWorkerProtocol";
 import { estimateRasterMaskDenseCpuBytes } from "./rasterMaskWorkerRuntime";
 import { estimateRasterMaskPackedCpuBytes } from "./rasterMaskPackedMorphology";
-import { estimateRasterMaskWebGpuBytes } from "./rasterMaskWebGpu";
+import {
+  estimateRasterMaskWebGpuBytes,
+  RasterMaskWebGpuProvider,
+  type RasterMaskSharedGpuDeviceSource,
+} from "./rasterMaskWebGpu";
 import type {
   RasterResourceCoordinator,
   RasterResourceReservation,
@@ -55,6 +60,8 @@ export interface RasterMaskWorkerPoolOptions {
   diagnosticsTaskId?: string;
   resourceCoordinator?: RasterResourceCoordinator;
   resourceOwner?: string;
+  webGpuProvider?: RasterMaskWebGpuProvider | null;
+  webGpuDeviceSource?: RasterMaskSharedGpuDeviceSource | null;
 }
 
 export interface RasterMaskWorkerRunOptions {
@@ -329,6 +336,9 @@ export class RasterMaskWorkerPool {
   private compute = initialComputeResources();
   private readonly resourceCoordinator?: RasterResourceCoordinator;
   private readonly resourceOwner: string;
+  private readonly injectedWebGpuProvider?: RasterMaskWebGpuProvider | null;
+  private readonly webGpuDeviceSource?: RasterMaskSharedGpuDeviceSource | null;
+  private sharedWebGpuProvider: RasterMaskWebGpuProvider | null = null;
   private readonly computeResources = new Map<
     "base" | "scratch" | "gpu",
     RasterResourceReservation
@@ -343,6 +353,8 @@ export class RasterMaskWorkerPool {
     this.diagnosticsTaskId = options.diagnosticsTaskId ?? null;
     this.resourceCoordinator = options.resourceCoordinator;
     this.resourceOwner = options.resourceOwner ?? "worker-compute";
+    this.injectedWebGpuProvider = options.webGpuProvider;
+    this.webGpuDeviceSource = options.webGpuDeviceSource;
   }
 
   getSnapshot(): RasterMaskWorkerPoolSnapshot {
@@ -617,29 +629,35 @@ export class RasterMaskWorkerPool {
   }
 
   warmupWebGpu(options: RasterMaskWorkerRunOptions = {}): Promise<RasterMaskWebGpuWorkerSnapshot> {
-    const id = ++this.nextId;
-    return this.enqueue({
-      id,
-      kind: "webgpu_warmup",
-      request: { kind: "webgpu_warmup", id },
-      transfer: [],
-      timeoutMs: options.timeoutMs ?? OPERATION_TIMEOUT_MS,
-      options,
-      affinitySlot: 0,
-      read: (response) => {
-        if (response.kind !== "webgpu_warmup" || !response.ok) {
-          throw new RasterMaskWorkerError("invalid WebGPU warmup response");
-        }
-        this.recordWebGpuSnapshot(response.snapshot);
-        return response.snapshot;
-      },
-    });
+    if (this.disposed) {
+      return Promise.reject(new RasterMaskWorkerError("Raster Mask Worker pool is disposed"));
+    }
+    if (options.signal?.aborted) {
+      return Promise.reject(new RasterMaskWorkerCancelledError());
+    }
+    const provider = this.getOrCreateSharedWebGpuProvider();
+    if (!provider) {
+      const snapshot = this.disabledWebGpuSnapshot();
+      this.recordWebGpuSnapshot(snapshot);
+      return Promise.resolve(snapshot);
+    }
+    provider.warmup();
+    const snapshot = provider.snapshot();
+    this.recordWebGpuSnapshot(snapshot);
+    return Promise.resolve(snapshot);
   }
 
   releaseCompute(): void {
-    if (this.disposed || !this.initialized || this.sessions.size > 0) return;
-    const slot = this.slots[0];
-    if (slot) this.postControl(slot, { kind: "reset_webgpu" }, []);
+    if (this.disposed || this.sessions.size > 0) return;
+    if (this.injectedWebGpuProvider !== undefined) {
+      this.injectedWebGpuProvider?.reset();
+    } else {
+      this.sharedWebGpuProvider?.reset();
+    }
+    if (this.initialized) {
+      const slot = this.slots[0];
+      if (slot) this.postControl(slot, { kind: "release_compute" }, []);
+    }
     for (const resource of this.computeResources.values()) resource.release();
     this.computeResources.clear();
     this.compute = initialComputeResources();
@@ -721,6 +739,10 @@ export class RasterMaskWorkerPool {
       this.terminateSlotWorker(slot);
     }
     this.sessions.clear();
+    if (this.injectedWebGpuProvider === undefined) {
+      this.sharedWebGpuProvider?.dispose();
+      this.sharedWebGpuProvider = null;
+    }
     this.releaseComputeResources(false);
     this.compute = initialComputeResources("closed");
     if (this.initialized && this.diagnosticsTaskId) {
@@ -836,7 +858,18 @@ export class RasterMaskWorkerPool {
       if (replacement) this.workersReplaced += 1;
       worker.onmessage = (event: MessageEvent<RasterMaskWorkerResponse>) => {
         if (slot.worker !== worker) return;
-        this.handleResponse(slot, event.data);
+        const message = event.data;
+        if (message.kind === "morphology_gpu_dispatch") {
+          void this.handleMorphologyGpuDispatch(slot, worker, message);
+          return;
+        }
+        if (message.kind === "morphology_gpu_fail") {
+          if (slot.current?.id === message.id) {
+            this.getOrCreateSharedWebGpuProvider()?.failAfterReadback(message.stage);
+          }
+          return;
+        }
+        this.handleResponse(slot, message);
       };
       worker.onerror = (event) => {
         if (slot.worker !== worker) return;
@@ -910,6 +943,9 @@ export class RasterMaskWorkerPool {
   }
 
   private handleResponse(slot: WorkerSlot, response: RasterMaskWorkerResponse): void {
+    if (response.kind === "morphology_gpu_dispatch" || response.kind === "morphology_gpu_fail") {
+      return;
+    }
     const job = slot.current;
     if (!job || response.id !== job.id || response.kind !== job.kind) return;
     this.cleanupJob(job);
@@ -1221,7 +1257,96 @@ export class RasterMaskWorkerPool {
     desired.forEach((entry, index) => this.computeResources.set(entry.key, replacements[index]));
   }
 
+  private getOrCreateSharedWebGpuProvider(): RasterMaskWebGpuProvider | null {
+    if (this.injectedWebGpuProvider !== undefined) return this.injectedWebGpuProvider;
+    if (!WEBGPU_GATE_ENABLED) return null;
+    if (!this.sharedWebGpuProvider) {
+      this.sharedWebGpuProvider =
+        this.webGpuDeviceSource !== undefined
+          ? new RasterMaskWebGpuProvider(this.webGpuDeviceSource)
+          : new RasterMaskWebGpuProvider();
+    }
+    return this.sharedWebGpuProvider;
+  }
+
+  private disabledWebGpuSnapshot(): RasterMaskWebGpuWorkerSnapshot {
+    return {
+      state: "disabled",
+      allocatedBytes: 0,
+      sourceCapacityBytes: 0,
+      xorCapacityBytes: 0,
+      readbackCapacityBytes: 0,
+      initAttempts: 0,
+      deviceLost: 0,
+      lastFailure: "gate-disabled",
+      lastFailureStage: null,
+      circuitState: "eligible",
+      cooldownRemainingMs: 0,
+      consecutiveFailures: 0,
+    };
+  }
+
+  private async handleMorphologyGpuDispatch(
+    slot: WorkerSlot,
+    worker: Worker,
+    message: RasterMaskWorkerGpuDispatchMessage,
+  ): Promise<void> {
+    if (this.disposed || slot.worker !== worker || slot.current?.id !== message.id) return;
+    const provider = this.getOrCreateSharedWebGpuProvider();
+    if (!provider) {
+      const snapshot = this.disabledWebGpuSnapshot();
+      this.postControl(
+        slot,
+        {
+          kind: "morphology_gpu_result",
+          id: message.id,
+          dispatchId: message.dispatchId,
+          result: {
+            ok: false,
+            reason: "gate-disabled",
+            failureStage: null,
+            attemptedGpu: false,
+            allocatedBytes: 0,
+          },
+          snapshot,
+        },
+        [],
+      );
+      return;
+    }
+    const result = await provider.runSquareDilateXor({
+      inputWidth: message.inputWidth,
+      inputHeight: message.inputHeight,
+      coreOffsetX: message.coreOffsetX,
+      coreOffsetY: message.coreOffsetY,
+      coreWidth: message.coreWidth,
+      coreHeight: message.coreHeight,
+      radius: message.radius,
+      budgetBytes: message.budgetBytes,
+      sourceWords: message.sourceWords,
+      sourceWordsPerRow: message.sourceWordsPerRow,
+    });
+    if (this.disposed || slot.worker !== worker || slot.current?.id !== message.id) return;
+    const snapshot = provider.snapshot();
+    this.postControl(
+      slot,
+      {
+        kind: "morphology_gpu_result",
+        id: message.id,
+        dispatchId: message.dispatchId,
+        result,
+        snapshot,
+      },
+      result.ok ? [result.xorWords.buffer] : [],
+    );
+  }
+
   private releaseComputeResources(notifyWorker: boolean): void {
+    if (this.injectedWebGpuProvider !== undefined) {
+      this.injectedWebGpuProvider?.reset();
+    } else {
+      this.sharedWebGpuProvider?.reset();
+    }
     if (notifyWorker && !this.disposed) {
       const slot = this.slots[0];
       if (slot?.worker) this.postControl(slot, { kind: "release_compute" }, []);
