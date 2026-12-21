@@ -1376,11 +1376,9 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
             installation_id=old_id,
             revision=2,
             status="active",
-            manifest=SimpleNamespace(
-                plugin_id="rapidocr",
-                version="1.0.0",
-                resource=SimpleNamespace(device="cpu"),
-            ),
+            manifest=validate_uv_package_source(
+                v1_dir, source_tier="official", allowed_roots=[pkg_root]
+            ).manifest,
         )
     )
 
