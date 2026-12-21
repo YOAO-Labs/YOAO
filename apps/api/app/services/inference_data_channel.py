@@ -1234,7 +1234,7 @@ async def _batch_grant_scope(db, registry_id: uuid.UUID, data: BatchInputGrantRe
         raise _scope_denied()
     if owner is None:
         raise _scope_denied()
-    stage_number = int(owner[2]) if scope.operation != "frame_predict" else 0
+    stage_number = None if scope.operation == "frame_predict" else int(owner[2])
     try:
         job_id = uuid.UUID(owner[1])
     except ValueError:
@@ -1269,9 +1269,13 @@ async def _batch_grant_scope(db, registry_id: uuid.UUID, data: BatchInputGrantRe
             )
         except ValueError:
             raise _scope_denied() from None
-        stage = next(
-            (s for s in snapshot["stages"] if s["stage"] == stage_number), None
-        )
+        stages = snapshot["stages"]
+        if stage_number is None:
+            if len(stages) != 1 or stages[0].get("parent_stage") is not None:
+                raise _scope_denied()
+            stage = stages[0]
+        else:
+            stage = next((s for s in stages if s["stage"] == stage_number), None)
     elif stage_number != 0:
         raise _scope_denied()
     if not stage or not stage.get("ml_backend_id"):

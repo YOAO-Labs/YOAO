@@ -862,7 +862,7 @@ async def test_admin_inference_data_channels_router_lifecycle(
 
 
 @pytest.fixture
-async def batch_channel(tmp_path, monkeypatch, db_session, super_admin):
+async def pending_batch_channel(tmp_path, monkeypatch, db_session, super_admin):
     from yoao_inference_contract.routing import (
         RoutingScopeStatusResult,
         RoutingScopeView,
@@ -903,8 +903,6 @@ async def batch_channel(tmp_path, monkeypatch, db_session, super_admin):
         user_id=actor.id,
         payload={"ml_backend_id": str(backend.id), "task_ids": [str(task.id)]},
     )
-    await jobs_lifecycle_data.mark_running(db_session, job.id)
-    await db_session.flush()
     scope = RoutingScopeView(
         id=uuid.uuid4(),
         pool_id=pool.id,
@@ -925,11 +923,11 @@ async def batch_channel(tmp_path, monkeypatch, db_session, super_admin):
 
     async def scope_status(_authority, operation, body):
         if operation != "scope_status" or body != {
-            "scope_id": str(scope.id),
-            "capability": scope.capability,
+            "scope_id": str(context.scope.id),
+            "capability": context.scope.capability,
         }:
             raise RoutingRejected("scope_unavailable")
-        return RoutingScopeStatusResult(scope=scope, attempts=[])
+        return RoutingScopeStatusResult(scope=context.scope, attempts=[])
 
     monkeypatch.setattr(RoutingAuthority, "execute", scope_status)
     store = InferenceDataChannelStore(tmp_path / "private" / "channels")
@@ -946,7 +944,7 @@ async def batch_channel(tmp_path, monkeypatch, db_session, super_admin):
     content = b"current batch task source"
     storage = _FakeS3Client({(storage_service.bucket, task.file_path, None): content})
     monkeypatch.setattr(storage_service, "client", storage)
-    return SimpleNamespace(
+    context = SimpleNamespace(
         store=store,
         backend=backend,
         scope=scope,
@@ -966,6 +964,133 @@ async def batch_channel(tmp_path, monkeypatch, db_session, super_admin):
             "version_id": None,
         },
     )
+    return context
+
+
+@pytest.fixture
+async def batch_channel(pending_batch_channel, db_session):
+    await jobs_lifecycle_data.mark_running(db_session, pending_batch_channel.job.id)
+    await db_session.flush()
+    return pending_batch_channel
+
+
+async def _bind_channel_snapshot(db, c, stages, *, execution_unit=None):
+    from app.services.prediction_execution import create_snapshot
+
+    snapshot = await create_snapshot(
+        db,
+        c.job.project_id,
+        {
+            "execution_unit": execution_unit,
+            "stages": [
+                {"parent_stage": None, "ml_backend_id": str(c.backend.id), **stage}
+                for stage in stages
+            ],
+        },
+    )
+    await jobs_lifecycle_data.bind_execution_snapshot(
+        db, c.job, actor_id=c.job.user_id, snapshot_id=snapshot.id
+    )
+
+
+@pytest.mark.asyncio
+async def test_batch_grant_requires_explicit_stage_match(
+    pending_batch_channel, db_session, httpx_client
+):
+    c = pending_batch_channel
+    await _bind_channel_snapshot(db_session, c, [{"stage": 7}])
+    await jobs_lifecycle_data.mark_running(db_session, c.job.id)
+    await db_session.flush()
+
+    url = f"{c.path}/batch-grant"
+    denied = await httpx_client.post(url, headers=c.headers, json=c.grant)
+    assert denied.status_code == 403
+    assert not c.store.active_grants_for_registry(c.backend.id)
+
+    c.scope = c.scope.model_copy(update={"owner": f"batch:{c.job.id}:stage:7"})
+    granted = await httpx_client.post(url, headers=c.headers, json=c.grant)
+    assert granted.status_code == 200, granted.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stages, expected_status",
+    [
+        pytest.param([{"stage": 7}], 200, id="nonzero-root"),
+        pytest.param([{"stage": 0}, {"stage": 7}], 403, id="ambiguous-roots"),
+        pytest.param(
+            [{"stage": 0}, {"stage": 7, "parent_stage": 0}], 403, id="multistage"
+        ),
+        pytest.param([{"stage": 0, "parent_stage": 7}], 403, id="not-a-root"),
+        pytest.param(
+            [{"stage": 7, "ml_backend_id": str(uuid.UUID(int=0))}],
+            403,
+            id="wrong-backend",
+        ),
+        pytest.param(None, 403, id="missing-snapshot"),
+    ],
+)
+async def test_frame_grant_requires_the_single_frozen_root(
+    pending_batch_channel,
+    db_session,
+    httpx_client,
+    monkeypatch,
+    stages,
+    expected_status,
+):
+    from contextlib import asynccontextmanager
+
+    from app.services import accepted_video_inputs
+
+    c = pending_batch_channel
+    c.scope = c.scope.model_copy(
+        update={"operation": "frame_predict", "owner": f"frame:{c.job.id}:{c.task.id}"}
+    )
+    if stages is not None:
+        await _bind_channel_snapshot(db_session, c, stages, execution_unit="frame")
+    await jobs_lifecycle_data.update_payload(
+        db_session, c.job.id, {"accepted_video_manifest_id": str(c.job.id)}
+    )
+    await jobs_lifecycle_data.mark_running(db_session, c.job.id)
+    await db_session.flush()
+
+    blob = SimpleNamespace(
+        key=f"accepted-video-inputs/{uuid.uuid4()}/frames/0/w640-jpeg",
+        version_id="frame-v1",
+        sha256=hashlib.sha256(c.content).hexdigest(),
+        byte_size=len(c.content),
+    )
+
+    async def frame(_request):
+        plan = SimpleNamespace(input=SimpleNamespace(task=c.task))
+        return SimpleNamespace(status="ready", plan=plan, blob=blob)
+
+    @asynccontextmanager
+    async def gateway():
+        yield SimpleNamespace(frame=frame)
+
+    monkeypatch.setattr(accepted_video_inputs, "video_input_gateway", gateway)
+    response = await httpx_client.post(
+        f"{c.path}/batch-grant",
+        headers=c.headers,
+        json={
+            **c.grant,
+            "bucket": settings.minio_inputs_bucket,
+            "object_key": blob.key,
+            "version_id": blob.version_id,
+            "frame_ordinal": 1,
+            "plan_digest": "a" * 64,
+        },
+    )
+    assert response.status_code == expected_status, response.text
+    if expected_status == 403:
+        assert response.json()["detail"] == "grant_scope_mismatch"
+        assert not c.store.active_grants_for_registry(c.backend.id)
+    else:
+        token = response.json()["url"].rsplit("/", 1)[-1]
+        grant = c.store.authorize_token_read(token, expected_registry_id=c.backend.id)
+        assert grant.object_key == blob.key
+        assert grant.object_version == blob.version_id
 
 
 @pytest.mark.asyncio
