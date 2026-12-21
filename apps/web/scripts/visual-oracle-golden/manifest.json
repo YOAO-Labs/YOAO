@@ -1,0 +1,126 @@
+{
+  "fixtureVersion": "u0-v1",
+  "referenceVersion": "cpu-konva-webgl2-v1",
+  "seed": 1369961417,
+  "dpr": 1,
+  "colorSpace": "srgb",
+  "nearPlaneZ": 0.1,
+  "tolerances": {
+    "clahe4kVsCpu": {
+      "maxRgbMae255": 1,
+      "minSsim": 0.995
+    },
+    "clahe4kVsWebgl2Proxy": {
+      "maxRgbMae255": 12,
+      "minSsim": 0.92
+    },
+    "bitmaskVsCpu": {
+      "maxRgbMae255": 1.5,
+      "maxAlphaMae255": 1.5,
+      "minSsim": 0.995
+    },
+    "vectorVsKonva": {
+      "evenOdd": {
+        "maxRgbMae255": 4,
+        "maxAlphaMae255": 4,
+        "maxEdgeMae255": 20,
+        "minSsim": 0.98
+      },
+      "thinDashed": {
+        "maxRgbMae255": 4,
+        "maxAlphaMae255": 4,
+        "maxEdgeMae255": 36,
+        "minSsim": 0.95
+      },
+      "bitmask": {
+        "maxRgbMae255": 2,
+        "maxAlphaMae255": 2,
+        "minSsim": 0.995
+      },
+      "clahe4kMix": {
+        "maxRgbMae255": 2,
+        "minSsim": 0.995
+      }
+    },
+    "multicam3dVsCpu": {
+      "maxCoordErrorPx": 0.5,
+      "maxRgbMae255": 6,
+      "minSsim": 0.92
+    },
+    "goldenMatch": {
+      "maxRgbMae255": 0,
+      "maxAlphaMae255": 0,
+      "minSsim": 1,
+      "requireExactSha256": true
+    },
+    "warmRunBudgetMs": 15000
+  },
+  "scenarios": {
+    "even-odd-hole-self-intersect": {
+      "width": 512,
+      "height": 512,
+      "rgbaSha256": "a9097a6526b4be92a6701a68a4cc73f53cb1e3779466ce8911b743de9aaa63a0",
+      "goldenFile": "even-odd-hole-self-intersect.png",
+      "goldenFileSha256": "0ff00f5e97d2fafa85288140ba63cffc0a7e51281aa8e691b4664d5cfef6fae3",
+      "goldenWidth": 512,
+      "goldenHeight": 512,
+      "goldenDownsampleFactor": 1,
+      "pngBytes": 16211
+    },
+    "thin-dashed-rotated": {
+      "width": 512,
+      "height": 512,
+      "rgbaSha256": "c34fdaf6b5560d95b0228fd8c461cd8505990ec52e3cdc7e80a9e9313b333c0c",
+      "goldenFile": "thin-dashed-rotated.png",
+      "goldenFileSha256": "90a32a02ae20a1c67ec542e5e420705b42540666602eb07b33841fb2a92c7ebe",
+      "goldenWidth": 512,
+      "goldenHeight": 512,
+      "goldenDownsampleFactor": 1,
+      "pngBytes": 21666
+    },
+    "bitmask-overlap-stripes": {
+      "width": 512,
+      "height": 512,
+      "rgbaSha256": "538be6157c37352a5abaea62d49770ae29dcb262c4580730c328de9e6fedada6",
+      "goldenFile": "bitmask-overlap-stripes.png",
+      "goldenFileSha256": "556118caa508a95cd7f69f2c51a6966cb111e31f889b3b060bf5c6f485694024",
+      "goldenWidth": 512,
+      "goldenHeight": 512,
+      "goldenDownsampleFactor": 1,
+      "pngBytes": 8064
+    },
+    "clahe-4k-vector-mix": {
+      "width": 3840,
+      "height": 2160,
+      "rgbaSha256": "1b19e1d66e3f3e03775517bb6baa498aa1c87f3202442e4885c6985dc587319d",
+      "goldenFile": "clahe-4k-vector-mix.png",
+      "goldenFileSha256": "6691516c6866f6b60519ca795526b4bf433364e35b7f1d2db1b19bf432a118f8",
+      "goldenWidth": 960,
+      "goldenHeight": 540,
+      "goldenDownsampleFactor": 4,
+      "pngBytes": 503909
+    },
+    "3d-multicam-projection": {
+      "width": 640,
+      "height": 384,
+      "rgbaSha256": "bfb48445d5167d4fa27b2459b3562fb5486d9127f6265875f6fb7f1cd163ac65",
+      "goldenFile": "3d-multicam-projection.png",
+      "goldenFileSha256": "4569bd65f928a0f5e9d7df613dd8bd34e6eb8360647e7b817adcc3fa5b2cd1b5",
+      "goldenWidth": 640,
+      "goldenHeight": 384,
+      "goldenDownsampleFactor": 1,
+      "pngBytes": 54196
+    },
+    "3d-main-and-triview": {
+      "width": 576,
+      "height": 576,
+      "rgbaSha256": "633fcc481ab61c44866c91752d6fb7c324353b7dee847135d575ff172ea885dd",
+      "goldenFile": "3d-main-and-triview.png",
+      "goldenFileSha256": "a122f59cd587e8ff30c2ebce032c1586d6581adf7b88d82bcf1b7fc6af682ab3",
+      "goldenWidth": 576,
+      "goldenHeight": 576,
+      "goldenDownsampleFactor": 1,
+      "pngBytes": 64081
+    }
+  }
+}

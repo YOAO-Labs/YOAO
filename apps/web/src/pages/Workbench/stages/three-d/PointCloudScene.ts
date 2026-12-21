@@ -62,7 +62,9 @@ import {
 import {
   clientRectToCanvasClipPath,
   clientRectToRendererScissors,
+  createRenderTargetScopedRenderer,
   intersectClientRects,
+  normalizeRenderTargetReadbackRgba,
   setClientCameraViewport,
   PointCloudTriViewPass,
   type ClientRectSnapshot,
@@ -3455,6 +3457,103 @@ export class PointCloudScene {
       this.applyMainClippingPlanes();
     }
     this.onTransformChange(id, psr, commit);
+  }
+
+  async renderOffscreenReadbackRgba(options?: {
+    width?: number;
+    height?: number;
+    includeTriView?: boolean;
+    triViewLayout?: TriViewClientLayout;
+  }): Promise<{ width: number; height: number; data: Uint8ClampedArray } | null> {
+    if (
+      this.disposed ||
+      !this.renderer.setRenderTarget ||
+      !this.renderer.readRenderTargetPixelsAsync
+    ) {
+      return null;
+    }
+    const width = Math.max(1, Math.round(options?.width ?? (this.container.clientWidth || 640)));
+    const height = Math.max(1, Math.round(options?.height ?? (this.container.clientHeight || 480)));
+    if (options?.includeTriView) {
+      const inflight = this.triViewPass.getInflightPrewarm();
+      if (inflight) await inflight;
+    }
+    const target = new THREE.RenderTarget(width, height, {
+      type: THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    const prevTarget = this.renderer.getRenderTarget?.() ?? null;
+    const prevAutoClear = this.renderer.autoClear;
+    const prevTriLayout = options?.triViewLayout;
+    const scopedRenderer = createRenderTargetScopedRenderer(this.renderer, target);
+    const canvasRect: ClientRectSnapshot = { left: 0, top: 0, width, height };
+    try {
+      this.controls.update();
+      this.syncCameraProjectionAspect(width, height);
+      this.camera.clearViewOffset();
+      const pointSize =
+        this.projectionMode === "ortho"
+          ? computeOrthoPointSizePixels(
+              this.pointSize,
+              (this.orthoCamera.top - this.orthoCamera.bottom) /
+                Math.max(this.orthoCamera.zoom, 0.05),
+              height,
+              this.perspectiveCamera.fov,
+              1,
+            )
+          : this.pointSize;
+      this.webGpuPointLayer?.setPointSize(pointSize);
+      this.renderer.setRenderTarget(target);
+      this.renderer.autoClear = false;
+      scopedRenderer.setScissorTest(false);
+      scopedRenderer.setViewport(0, 0, width, height);
+      scopedRenderer.clear(true, true, true);
+      scopedRenderer.render(this.scene, this.camera);
+      if (options?.includeTriView) {
+        if (prevTriLayout) {
+          this.triViewPass.setLayout(prevTriLayout);
+          this.triViewPass.setActive(true);
+        }
+        this.triViewPass.render(scopedRenderer, canvasRect, true);
+      }
+      const raw = await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+      const data = normalizeRenderTargetReadbackRgba(
+        raw,
+        width,
+        height,
+        this.rendererStatus.actualBackend === "webgl2-fallback",
+      );
+      return { width, height, data };
+    } finally {
+      this.camera.clearViewOffset();
+      this.syncCameraProjectionAspect(
+        this.container.clientWidth || 1,
+        this.container.clientHeight || 1,
+      );
+      this.renderer.setScissorTest(false);
+      this.renderer.setRenderTarget(prevTarget);
+      this.renderer.autoClear = prevAutoClear;
+      target.dispose();
+    }
+  }
+
+  async renderTriViewOffscreenReadbackRgba(
+    width: number,
+    height: number,
+    layout?: TriViewClientLayout,
+  ): Promise<{ width: number; height: number; data: Uint8ClampedArray } | null> {
+    if (this.disposed) return null;
+    const physW = Math.max(1, Math.round(width));
+    const physH = Math.max(1, Math.round(height));
+    const data = await this.triViewPass.renderOffscreenReadbackRgba(
+      this.renderer,
+      physW,
+      physH,
+      layout,
+    );
+    return data ? { width: physW, height: physH, data } : null;
   }
 
   dispose() {

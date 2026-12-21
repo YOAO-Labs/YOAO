@@ -21,12 +21,22 @@ export interface PointCloudRendererStatus {
 export interface PointCloudRenderer {
   readonly domElement: HTMLCanvasElement;
   autoClear: boolean;
+  getPixelRatio?(): number;
   setPixelRatio(value: number): void;
   setSize(width: number, height: number, updateStyle?: boolean): void;
   setClearColor(color: THREE.ColorRepresentation, alpha?: number): void;
   setScissorTest(enabled: boolean): void;
   setScissor(x: number, y: number, width: number, height: number): void;
   setViewport(x: number, y: number, width: number, height: number): void;
+  getRenderTarget?(): THREE.RenderTarget | null;
+  setRenderTarget?(renderTarget: THREE.RenderTarget | null): void;
+  readRenderTargetPixelsAsync?(
+    renderTarget: THREE.RenderTarget,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): Promise<ArrayBufferView>;
   clearDepth(): void;
   clear(color?: boolean, depth?: boolean, stencil?: boolean): void;
   compileAsync(scene: THREE.Object3D, camera: THREE.Camera): Promise<unknown>;
