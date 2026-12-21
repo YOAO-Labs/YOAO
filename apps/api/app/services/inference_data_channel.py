@@ -11,6 +11,7 @@ by disconnecting the target's data channel. Nothing outside the granted object b
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import tempfile
@@ -28,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 
 import httpx
+from pydantic import BaseModel, Field, StrictInt, StrictStr, model_validator
 from yoao_inference.input_locators import (
     CHANNEL_PATH_PREFIX,
     LocatorRejected,
@@ -48,7 +51,16 @@ from yoao_inference_contract.execution import (
 )
 
 from app.config import settings
-from app.services import storage_presigning
+from app.services import plugin_control_access, storage_presigning
+from app.services.data_channel_state import (
+    ForwarderState,
+    apply_forwarder_report,
+    channel_status,
+    current_channel,
+    direct_storage_host,
+    parse_iso as _parse_iso,
+    ssh_selected,
+)
 from app.services.plugin_deploy_operations import plugin_deploy_operations_directory
 
 ChannelConnectionState = Literal[
@@ -64,6 +76,13 @@ ChannelConnectionState = Literal[
     "return_unreachable",
 ]
 TransportMode = Literal["colocated", "direct_url", "ssh_data_channel", "blocked"]
+_BLOCKED_CHANNEL_STATES: dict[str, ChannelConnectionState] = {
+    "authorized": "channel_authorized",
+    "connecting": "channel_connecting",
+    "disconnected": "channel_disconnected",
+    "revoked": "channel_revoked",
+    "expired": "channel_expired",
+}
 
 DEFAULT_GRANT_TTL_SECONDS = 300
 MAX_GRANT_TTL_SECONDS = 600
@@ -80,65 +99,8 @@ def _iso(dt: datetime | None) -> str | None:
     return None if dt is None else dt.astimezone(UTC).isoformat()
 
 
-def _parse_iso(raw: Any) -> datetime | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        parsed = datetime.fromisoformat(raw.strip())
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-
-
 def _sha256_hex(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def _channel_is_active_and_usable(
-    channel: Mapping[str, Any] | None,
-) -> tuple[bool, str]:
-    """Require an active runner forwarder and verified consumer-namespace byte probe."""
-    if not isinstance(channel, Mapping):
-        return False, "远端受限数据通道未建立。"
-    state = str(channel.get("state") or "")
-    if state == "revoked":
-        return False, "远端受限数据通道已被撤销。"
-    if state == "expired":
-        return False, "远端受限数据通道授权已过期。"
-    if state == "connecting":
-        return False, "远端受限数据通道正在建立并等待消费端字节探测。"
-    if state != "connected":
-        return (
-            False,
-            "受限数据通道仅已授权或已断开，尚无活跃转发进程，无法签发可用读取地址。",
-        )
-    pid = channel.get("forwarder_pid")
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
-        return (
-            False,
-            "远端受限数据通道缺少活跃转发进程（forwarder_pid），无法签发可用读取地址。",
-        )
-    if channel.get("consumer_probe_ok") is not True:
-        return (
-            False,
-            "受限数据通道尚未在实际消费端网络命名空间完成授权字节探测，无法签发地址。",
-        )
-    exec_mode = str(channel.get("execution_mode") or "").strip().lower()
-    consumer_host = (
-        str(channel.get("consumer_access_host") or "127.0.0.1").strip().lower()
-    )
-    net_mode = str(channel.get("container_network_mode") or "bridge").strip().lower()
-    if (
-        exec_mode == "container"
-        and net_mode != "host"
-        and consumer_host in {"127.0.0.1", "localhost", "::1"}
-        and channel.get("consumer_probe_namespace") != "container"
-    ):
-        return (
-            False,
-            "桥接容器不能直接访问远端宿主 127.0.0.1，必须在容器网络命名空间内完成字节探测。",
-        )
-    return True, "ok"
 
 
 def data_channels_directory(base_dir: str | Path | None = None) -> Path:
@@ -178,6 +140,7 @@ class InputGrant:
     token_sha256: str
     registry_id: str
     channel_epoch: int
+    owner_runner_id: str
     project_id: str
     job_id: str
     task_id: str
@@ -198,6 +161,7 @@ class InputGrant:
             "token_sha256": self.token_sha256,
             "registry_id": self.registry_id,
             "channel_epoch": self.channel_epoch,
+            "owner_runner_id": self.owner_runner_id,
             "project_id": self.project_id,
             "job_id": self.job_id,
             "task_id": self.task_id,
@@ -219,11 +183,14 @@ class InputGrant:
         created_at = _parse_iso(raw.get("created_at"))
         if expires_at is None or created_at is None:
             raise ValueError("Invalid input grant timestamps")
+        if type(raw.get("channel_epoch")) is not int:
+            raise ValueError("Invalid input grant generation")
         return cls(
             grant_id=str(raw["grant_id"]),
             token_sha256=str(raw["token_sha256"]),
             registry_id=str(raw["registry_id"]),
-            channel_epoch=int(raw.get("channel_epoch") or 1),
+            channel_epoch=raw["channel_epoch"],
+            owner_runner_id=raw["owner_runner_id"],
             project_id=str(raw["project_id"]),
             job_id=str(raw["job_id"]),
             task_id=str(raw.get("task_id") or ""),
@@ -342,14 +309,20 @@ class InferenceDataChannelStore:
         return self.grants_dir / f"{token_sha256}.json"
 
     def get_channel(self, registry_id: str | uuid.UUID) -> dict[str, Any] | None:
-        return self._read_json(self._channel_path(registry_id))
+        path = self._channel_path(registry_id)
+        record = self._read_json(path)
+        if record is not None and record.get("registry_id") != path.stem:
+            raise DataChannelAccessError(
+                "data_channel_target_mismatch", "受限通道不属于当前推理实例。"
+            )
+        return current_channel(record, kind="inference", now=_utc_now())
 
     def list_channels(self) -> dict[str, dict[str, Any]]:
         if not self.channels_dir.is_dir():
             return {}
         out: dict[str, dict[str, Any]] = {}
         for item in sorted(self.channels_dir.glob("*.json")):
-            doc = self._read_json(item)
+            doc = self.get_channel(item.stem)
             if doc and isinstance(doc.get("registry_id"), str):
                 out[doc["registry_id"]] = doc
         return out
@@ -362,22 +335,13 @@ class InferenceDataChannelStore:
         probe_report: ReachabilitySplitReport | None = None,
     ) -> dict[str, Any]:
         reg_key = str(uuid.UUID(str(registry_id)))
-        cleaned = (target_storage_host or "").strip() or None
-        if cleaned is not None:
-            parsed = urlsplit(cleaned if "://" in cleaned else f"http://{cleaned}")
-            if (
-                not parsed.hostname
-                or parsed.path not in {"", "/"}
-                or parsed.query
-                or parsed.fragment
-                or classify_host(parsed.hostname) != "addressable"
-            ):
-                raise DataChannelAccessError(
-                    "invalid_target_storage_host",
-                    "目标可达存储地址必须是非回环、非容器内部域名的 host:port。",
-                    status_code=422,
-                )
-            cleaned = parsed.netloc
+        cleaned = direct_storage_host(target_storage_host)
+        if (target_storage_host or "").strip() and cleaned is None:
+            raise DataChannelAccessError(
+                "invalid_target_storage_host",
+                "目标可达存储地址必须是非回环、非容器内部域名的 host:port。",
+                status_code=422,
+            )
         with self.lock():
             current = self.get_channel(reg_key) or {
                 "registry_id": reg_key,
@@ -385,6 +349,7 @@ class InferenceDataChannelStore:
                 "state": "disconnected",
             }
             current["target_storage_host"] = cleaned
+            current["preferred_transport"] = "direct_url" if cleaned else None
             current["updated_at"] = _iso(_utc_now())
             if probe_report is not None:
                 current["last_probe"] = probe_report.to_dict()
@@ -402,13 +367,31 @@ class InferenceDataChannelStore:
         ssh_port: int | None = None,
         ssh_username: str | None = None,
         expected_host_key_fingerprint: str | None = None,
-        forwarder_pid: int | None = None,
         execution_mode: str | None = None,
         consumer_access_host: str | None = None,
-        consumer_probe_ok: bool | None = None,
-        owner_runner_id: str | None = None,
+        owner_runner_id: str,
+        owner_deployment: str | None = None,
+        job_id: str | None = None,
         probe_report: ReachabilitySplitReport | None = None,
     ) -> dict[str, Any]:
+        if not owner_runner_id or not owner_runner_id.strip():
+            raise DataChannelAccessError(
+                "invalid_channel_owner",
+                "受限推理通道必须绑定 Runner。",
+                status_code=422,
+            )
+        if execution_mode not in {None, "uv_venv", "container"}:
+            raise DataChannelAccessError(
+                "invalid_execution_mode",
+                "受限通道缺少有效的推理执行模式。",
+                status_code=422,
+            )
+        if consumer_access_host not in {None, "127.0.0.1"}:
+            raise DataChannelAccessError(
+                "invalid_consumer_access_host",
+                "仅允许使用消费端受限回环入口。",
+                status_code=422,
+            )
         if (
             isinstance(remote_bind_port, bool)
             or not isinstance(remote_bind_port, int)
@@ -420,55 +403,39 @@ class InferenceDataChannelStore:
                 status_code=422,
             )
         bounded_ttl = max(60, min(int(ttl_seconds), MAX_CHANNEL_TTL_SECONDS))
-        now = _utc_now()
-        expires_at = now + timedelta(seconds=bounded_ttl)
         reg_key = str(uuid.UUID(str(registry_id)))
         with self.lock():
             prev = self.get_channel(reg_key) or {}
-            epoch = int(prev.get("channel_epoch") or 0) + 1
-            eff_mode = execution_mode or prev.get("execution_mode")
-            eff_consumer_host = (
-                (consumer_access_host or "").strip()
-                or prev.get("consumer_access_host")
-                or "127.0.0.1"
-            )
-            has_live_forwarder = isinstance(forwarder_pid, int) and forwarder_pid > 1
-            eff_probe_ok = (
-                bool(consumer_probe_ok)
-                if consumer_probe_ok is not None
-                else bool(has_live_forwarder)
-            )
-            initial_state = (
-                "connected" if (has_live_forwarder and eff_probe_ok) else "authorized"
-            )
+            now = _utc_now()
+            expires_at = now + timedelta(seconds=bounded_ttl)
             record: dict[str, Any] = {
                 "registry_id": reg_key,
-                "installation_id": installation_id or prev.get("installation_id"),
-                "channel_epoch": epoch,
-                "state": initial_state,
-                "execution_mode": eff_mode,
+                "installation_id": installation_id,
+                "channel_epoch": int(prev.get("channel_epoch") or 0) + 1,
+                "state": "authorized",
+                "execution_mode": execution_mode or "uv_venv",
                 "remote_bind_host": "127.0.0.1",
                 "remote_bind_port": remote_bind_port,
-                "consumer_access_host": eff_consumer_host,
-                "consumer_probe_ok": eff_probe_ok,
+                "consumer_access_host": "127.0.0.1",
+                "consumer_probe_ok": False,
+                "consumer_probe_namespace": None,
                 "consumer_probe_detail": None,
-                "owner_runner_id": owner_runner_id or prev.get("owner_runner_id"),
+                "owner_runner_id": owner_runner_id,
+                "owner_deployment": owner_deployment,
+                "job_id": job_id,
                 "target_storage_host": prev.get("target_storage_host"),
-                "ssh_host": ssh_host or prev.get("ssh_host"),
-                "ssh_port": ssh_port or prev.get("ssh_port"),
-                "ssh_username": ssh_username or prev.get("ssh_username"),
-                "expected_host_key_fingerprint": (
-                    expected_host_key_fingerprint
-                    or prev.get("expected_host_key_fingerprint")
-                ),
-                "forwarder_pid": forwarder_pid if has_live_forwarder else None,
+                "ssh_host": ssh_host,
+                "ssh_port": ssh_port,
+                "ssh_username": ssh_username,
+                "expected_host_key_fingerprint": expected_host_key_fingerprint,
+                "forwarder_pid": None,
                 "authorized_at": _iso(now),
                 "expires_at": _iso(expires_at),
                 "disconnected_at": None,
                 "disconnect_requested_at": None,
                 "disconnect_reason": None,
                 "updated_at": _iso(now),
-                "last_heartbeat_at": _iso(now) if has_live_forwarder else None,
+                "last_heartbeat_at": None,
             }
             if probe_report is not None:
                 record["last_probe"] = probe_report.to_dict()
@@ -482,48 +449,35 @@ class InferenceDataChannelStore:
         registry_id: str | uuid.UUID,
         *,
         channel_epoch: int,
-        state: Literal["connecting", "connected", "disconnected", "expired", "revoked"],
+        state: ForwarderState,
         forwarder_pid: int | None = None,
         reason: str | None = None,
         consumer_probe_ok: bool | None = None,
         consumer_probe_detail: str | None = None,
+        consumer_probe_namespace: str | None = None,
         consumer_access_host: str | None = None,
         owner_runner_id: str | None = None,
     ) -> dict[str, Any] | None:
         reg_key = str(uuid.UUID(str(registry_id)))
-        now = _utc_now()
         with self.lock():
-            current = self.get_channel(reg_key)
-            if current is None or int(current.get("channel_epoch") or 0) != int(
-                channel_epoch
-            ):
-                return current
-            current["state"] = state
-            current["updated_at"] = _iso(now)
-            if owner_runner_id:
-                current["owner_runner_id"] = owner_runner_id
-            if consumer_access_host:
-                current["consumer_access_host"] = consumer_access_host.strip()
-            if consumer_probe_detail is not None:
-                current["consumer_probe_detail"] = consumer_probe_detail
-            if state == "connected":
-                current["forwarder_pid"] = forwarder_pid
-                current["last_heartbeat_at"] = _iso(now)
-                current["consumer_probe_ok"] = (
-                    bool(consumer_probe_ok)
-                    if consumer_probe_ok is not None
-                    else bool(isinstance(forwarder_pid, int) and forwarder_pid > 1)
-                )
-            elif state == "connecting":
-                current["forwarder_pid"] = forwarder_pid
-                current["consumer_probe_ok"] = False
-            else:
-                current["forwarder_pid"] = None
-                current["consumer_probe_ok"] = False
-                current["disconnected_at"] = _iso(now)
-                current["disconnect_reason"] = reason or "forwarder_closed"
+            current = apply_forwarder_report(
+                self.get_channel(reg_key),
+                kind="inference",
+                now=_utc_now(),
+                channel_epoch=channel_epoch,
+                state=state,
+                forwarder_pid=forwarder_pid,
+                reason=reason,
+                consumer_probe_ok=consumer_probe_ok,
+                consumer_probe_detail=consumer_probe_detail,
+                consumer_probe_namespace=consumer_probe_namespace,
+                consumer_access_host=consumer_access_host,
+                owner_runner_id=owner_runner_id,
+            )
+            if current is None:
+                return None
             self._write_atomic(self._channel_path(reg_key), current)
-            return current
+            return current if current["state"] == state else None
 
     def disconnect_channel(
         self, registry_id: str | uuid.UUID, *, reason: str = "operator_disconnected"
@@ -591,6 +545,7 @@ class InferenceDataChannelStore:
         content_sha256: str,
         byte_size: int | None = None,
         ttl_seconds: int = DEFAULT_GRANT_TTL_SECONDS,
+        expected_channel_epoch: int | None = None,
     ) -> tuple[str, InputGrant, int]:
         """Issue a time-bounded single-input grant bound to project, job, version and digest."""
         reg_key = str(uuid.UUID(str(registry_id)))
@@ -608,8 +563,8 @@ class InferenceDataChannelStore:
                 "远端输入授权缺少对象版本或 SHA-256 摘要绑定，拒绝签发。",
                 status_code=422,
             )
-        now = _utc_now()
         with self.lock():
+            now = _utc_now()
             channel = self.get_channel(reg_key)
             if channel is None:
                 raise DataChannelAccessError(
@@ -617,17 +572,21 @@ class InferenceDataChannelStore:
                     "远端受限数据通道未连接或已断开，无法签发输入读取授权。",
                     status_code=409,
                 )
+            if (
+                expected_channel_epoch is not None
+                and channel.get("channel_epoch") != expected_channel_epoch
+            ):
+                raise DataChannelAccessError(
+                    "data_channel_changed", "远端数据通道授权已变更。", status_code=409
+                )
             channel_exp = _parse_iso(channel.get("expires_at"))
-            if channel_exp is None or channel_exp <= now:
-                channel["state"] = "expired"
-                self._write_atomic(self._channel_path(reg_key), channel)
+            if channel.get("state") == "expired":
                 raise DataChannelAccessError(
                     "data_channel_expired",
                     "远端受限数据通道授权已过期，请重新授权数据通道。",
                     status_code=409,
                 )
-            usable, reason_msg = _channel_is_active_and_usable(channel)
-            if not usable:
+            if channel.get("state") != "connected" or channel_exp is None:
                 err_code = (
                     "data_channel_revoked"
                     if channel.get("state") == "revoked"
@@ -639,7 +598,7 @@ class InferenceDataChannelStore:
                 )
                 raise DataChannelAccessError(
                     err_code,
-                    reason_msg,
+                    channel.get("disconnect_reason") or "受限推理通道尚未连接。",
                     status_code=409,
                 )
             remote_port = int(channel["remote_bind_port"])
@@ -651,7 +610,8 @@ class InferenceDataChannelStore:
                 grant_id=str(uuid.uuid4()),
                 token_sha256=token_hash,
                 registry_id=reg_key,
-                channel_epoch=int(channel.get("channel_epoch") or 1),
+                channel_epoch=channel["channel_epoch"],
+                owner_runner_id=channel["owner_runner_id"],
                 project_id=proj_key,
                 job_id=job_key,
                 task_id=str(task_id),
@@ -705,9 +665,12 @@ class InferenceDataChannelStore:
         reg_key = str(uuid.UUID(str(registry_id)))
         now = _utc_now()
         channel = self.get_channel(reg_key)
-        epoch = int(channel.get("channel_epoch") or 0) if channel else -1
         items: list[InputGrant] = []
-        if not self.grants_dir.is_dir():
+        if (
+            not channel
+            or channel["state"] != "connected"
+            or not self.grants_dir.is_dir()
+        ):
             return items
         for path in sorted(self.grants_dir.glob("*.json")):
             raw = self._read_json(path)
@@ -715,12 +678,13 @@ class InferenceDataChannelStore:
                 continue
             try:
                 grant = InputGrant.from_record(raw)
-            except ValueError:
+            except (KeyError, ValueError):
                 continue
             if (
                 grant.revoked_at is None
                 and grant.expires_at > now
-                and grant.channel_epoch == epoch
+                and grant.channel_epoch == channel["channel_epoch"]
+                and grant.owner_runner_id == channel["owner_runner_id"]
             ):
                 items.append(grant)
         return items
@@ -737,8 +701,8 @@ class InferenceDataChannelStore:
                 "grant_unauthorized", "输入读取令牌无效。", status_code=403
             )
         token_hash = _sha256_hex(token)
-        now = _utc_now()
         with self.lock():
+            now = _utc_now()
             raw = self._read_json(self._grant_path(token_hash))
             if raw is None:
                 raise DataChannelAccessError(
@@ -746,7 +710,12 @@ class InferenceDataChannelStore:
                     "输入读取令牌不存在或未授权。",
                     status_code=403,
                 )
-            grant = InputGrant.from_record(raw)
+            try:
+                grant = InputGrant.from_record(raw)
+            except (KeyError, ValueError):
+                raise DataChannelAccessError(
+                    "grant_unauthorized", "输入读取授权无效。"
+                ) from None
             if expected_registry_id is not None and grant.registry_id != str(
                 uuid.UUID(str(expected_registry_id))
             ):
@@ -756,26 +725,19 @@ class InferenceDataChannelStore:
                     status_code=403,
                 )
             channel = self.get_channel(grant.registry_id)
-            usable, _reason_msg = (
-                _channel_is_active_and_usable(channel)
-                if channel is not None
-                else (False, "")
-            )
+            if channel is not None and channel["state"] == "expired":
+                raise DataChannelAccessError(
+                    "data_channel_expired", "远端受限数据通道已过期。"
+                )
             if (
                 channel is None
-                or not usable
-                or int(channel.get("channel_epoch") or 0) != grant.channel_epoch
+                or channel["state"] != "connected"
+                or channel["channel_epoch"] != grant.channel_epoch
+                or channel["owner_runner_id"] != grant.owner_runner_id
             ):
                 raise DataChannelAccessError(
                     "data_channel_disconnected",
                     "远端受限数据通道已断开或无活跃转发进程，输入授权立即失效。",
-                    status_code=403,
-                )
-            channel_exp = _parse_iso(channel.get("expires_at"))
-            if channel_exp is None or channel_exp <= now:
-                raise DataChannelAccessError(
-                    "data_channel_expired",
-                    "远端受限数据通道已过期。",
                     status_code=403,
                 )
             if grant.revoked_at is not None:
@@ -803,23 +765,17 @@ class InferenceDataChannelStore:
 def resolve_effective_storage_host(
     channel_doc: Mapping[str, Any] | None,
     extra_params: Mapping[str, Any] | None = None,
-    *,
-    include_global: bool = True,
 ) -> str | None:
     """Choose a remote-reachable storage host (per-target first, then global setting)."""
-    candidates: list[Any] = [
+    if ssh_selected(channel_doc):
+        return None
+    for candidate in (
         (channel_doc or {}).get("target_storage_host"),
         (extra_params or {}).get("ml_storage_host"),
-    ]
-    if include_global:
-        candidates.append(settings.ml_backend_storage_host)
-    for candidate in candidates:
-        if not isinstance(candidate, str) or not candidate.strip():
-            continue
-        raw = candidate.strip()
-        parsed = urlsplit(raw if "://" in raw else f"http://{raw}")
-        if parsed.hostname and classify_host(parsed.hostname) == "addressable":
-            return parsed.netloc
+        settings.ml_backend_storage_host,
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            return direct_storage_host(candidate)
     return None
 
 
@@ -827,7 +783,7 @@ def actionable_no_return_path_guidance(
     endpoint_url: str, *, has_ssh_target: bool
 ) -> str:
     base = (
-        f"远端推理服务 ({endpoint_url}) 可从平台访问，但没有可用的输入回程路径"
+        f"远端推理服务 ({endpoint_url}) 没有可用的输入回程路径"
         "（不能将 127.0.0.1、容器内部域名或本地文件路径交给远端模型）。"
     )
     if has_ssh_target:
@@ -863,10 +819,29 @@ def evaluate_backend_reachability(
             model_to_input_detail="推理实例与平台同机或同容器网络，可直接读取内部对象存储。",
         )
 
+    if channel_doc is not None and ssh_selected(channel_doc):
+        state, detail = channel_status(channel_doc, kind="inference", now=now)
+        if state == "connected":
+            port = channel_doc["remote_bind_port"]
+            return "channel_connected", ReachabilitySplitReport(
+                platform_to_model_ok=platform_to_model_ok,
+                platform_to_model_detail=platform_to_model_detail,
+                model_to_input_ok=True,
+                model_to_input_mode="ssh_data_channel",
+                model_to_input_detail=f"受限 SSH 数据通道已通过消费端字节探测（127.0.0.1:{port}）。",
+            )
+        return _BLOCKED_CHANNEL_STATES[state], ReachabilitySplitReport(
+            platform_to_model_ok=platform_to_model_ok,
+            platform_to_model_detail=platform_to_model_detail,
+            model_to_input_ok=False,
+            model_to_input_mode="blocked",
+            model_to_input_detail=detail,
+            actionable_guidance=actionable_no_return_path_guidance(
+                endpoint_url, has_ssh_target=has_ssh_target
+            ),
+        )
+
     storage_host = resolve_effective_storage_host(channel_doc, extra_params)
-    explicit_target_storage_host = resolve_effective_storage_host(
-        channel_doc, extra_params, include_global=False
-    )
     effective_return_probe_ok = remote_return_probe_ok
     if effective_return_probe_ok is None and storage_host and channel_doc is not None:
         last_probe = channel_doc.get("last_probe")
@@ -877,116 +852,15 @@ def evaluate_backend_reachability(
         ):
             effective_return_probe_ok = False
 
-    if channel_doc is not None:
-        ch_exp = _parse_iso(channel_doc.get("expires_at"))
-        ch_port = channel_doc.get("remote_bind_port")
-        ch_usable, _ = _channel_is_active_and_usable(channel_doc)
-        if (
-            ch_usable
-            and ch_exp is not None
-            and ch_exp > now
-            and ch_port
-            and not (
-                explicit_target_storage_host and effective_return_probe_ok is not False
-            )
-        ):
-            consumer_host = str(channel_doc.get("consumer_access_host") or "127.0.0.1")
-            return "channel_connected", ReachabilitySplitReport(
-                platform_to_model_ok=platform_to_model_ok,
-                platform_to_model_detail=platform_to_model_detail,
-                model_to_input_ok=True,
-                model_to_input_mode="ssh_data_channel",
-                model_to_input_detail=(
-                    f"受限 SSH 数据转发通道已连通并通过消费端字节探测（{consumer_host}:{ch_port}，仅放行已授权输入对象）。"
-                ),
-            )
-
     if storage_host and effective_return_probe_ok is not False:
         return "bidirectional", ReachabilitySplitReport(
             platform_to_model_ok=platform_to_model_ok,
             platform_to_model_detail=platform_to_model_detail,
             model_to_input_ok=True,
             model_to_input_mode="direct_url",
-            model_to_input_detail=f"双向可达：使用目标可访问存储地址 {storage_host} 签发短期读取 URL。",
+            model_to_input_detail=f"使用 {storage_host} 签发短期读取地址，请确认远端模型能访问该存储。",
             target_storage_host=storage_host,
         )
-
-    if channel_doc is not None:
-        state = channel_doc.get("state")
-        exp = _parse_iso(channel_doc.get("expires_at"))
-        port = channel_doc.get("remote_bind_port")
-        usable, unusable_detail = _channel_is_active_and_usable(channel_doc)
-        if state == "revoked":
-            guidance = actionable_no_return_path_guidance(
-                endpoint_url, has_ssh_target=has_ssh_target
-            )
-            return "channel_revoked", ReachabilitySplitReport(
-                platform_to_model_ok=platform_to_model_ok,
-                platform_to_model_detail=platform_to_model_detail,
-                model_to_input_ok=False,
-                model_to_input_mode="blocked",
-                model_to_input_detail="受限数据转发通道已被撤销。",
-                actionable_guidance=guidance,
-            )
-        if state == "expired" or (exp is not None and exp <= now):
-            guidance = actionable_no_return_path_guidance(
-                endpoint_url, has_ssh_target=has_ssh_target
-            )
-            return "channel_expired", ReachabilitySplitReport(
-                platform_to_model_ok=platform_to_model_ok,
-                platform_to_model_detail=platform_to_model_detail,
-                model_to_input_ok=False,
-                model_to_input_mode="blocked",
-                model_to_input_detail="受限数据转发通道授权已过期。",
-                actionable_guidance=guidance,
-            )
-        if usable and exp is not None and exp > now and port:
-            consumer_host = str(channel_doc.get("consumer_access_host") or "127.0.0.1")
-            return "channel_connected", ReachabilitySplitReport(
-                platform_to_model_ok=platform_to_model_ok,
-                platform_to_model_detail=platform_to_model_detail,
-                model_to_input_ok=True,
-                model_to_input_mode="ssh_data_channel",
-                model_to_input_detail=(
-                    f"受限 SSH 数据转发通道已连通并通过消费端字节探测（{consumer_host}:{port}，仅放行已授权输入对象）。"
-                ),
-            )
-        if state == "connecting":
-            guidance = actionable_no_return_path_guidance(
-                endpoint_url, has_ssh_target=has_ssh_target
-            )
-            return "channel_connecting", ReachabilitySplitReport(
-                platform_to_model_ok=platform_to_model_ok,
-                platform_to_model_detail=platform_to_model_detail,
-                model_to_input_ok=False,
-                model_to_input_mode="blocked",
-                model_to_input_detail="受限数据转发通道正在建立并等待消费端字节探测。",
-                actionable_guidance=guidance,
-            )
-        if state in {"authorized", "ready"}:
-            guidance = actionable_no_return_path_guidance(
-                endpoint_url, has_ssh_target=has_ssh_target
-            )
-            return "channel_authorized", ReachabilitySplitReport(
-                platform_to_model_ok=platform_to_model_ok,
-                platform_to_model_detail=platform_to_model_detail,
-                model_to_input_ok=False,
-                model_to_input_mode="blocked",
-                model_to_input_detail=unusable_detail,
-                actionable_guidance=guidance,
-            )
-        if state == "disconnected":
-            guidance = actionable_no_return_path_guidance(
-                endpoint_url, has_ssh_target=has_ssh_target
-            )
-            return "channel_disconnected", ReachabilitySplitReport(
-                platform_to_model_ok=platform_to_model_ok,
-                platform_to_model_detail=platform_to_model_detail,
-                model_to_input_ok=False,
-                model_to_input_mode="blocked",
-                model_to_input_detail="受限数据转发通道已断开。",
-                actionable_guidance=guidance,
-            )
 
     guidance = actionable_no_return_path_guidance(
         endpoint_url, has_ssh_target=has_ssh_target
@@ -997,8 +871,8 @@ def evaluate_backend_reachability(
         model_to_input_ok=False,
         model_to_input_mode="blocked",
         model_to_input_detail=(
-            f"远端无法回连平台存储 {storage_host}。"
-            if storage_host and remote_return_probe_ok is False
+            f"平台探测存储入口 {storage_host} 失败，已暂停签发读取地址。"
+            if storage_host and effective_return_probe_ok is False
             else "未配置远端可达的输入读取地址，也未建立受限数据通道。"
         ),
         target_storage_host=storage_host,
@@ -1249,6 +1123,438 @@ def _inspect_s3_object_identity(
     return resolved_version, digest, size
 
 
+class BatchChannelRoute(BaseModel, extra="forbid"):
+    mode: Literal["direct_url", "ssh_data_channel", "blocked"]
+    channel_epoch: StrictInt | None = Field(ge=1)
+    target_storage_host: StrictStr | None
+
+    @model_validator(mode="after")
+    def check_mode(self):
+        if (self.mode == "ssh_data_channel") != (self.channel_epoch is not None):
+            raise ValueError("Channel route requires a generation")
+        if (self.mode == "direct_url") != (self.target_storage_host is not None):
+            raise ValueError("Direct route requires a target storage host")
+        return self
+
+
+class BatchInputGrantRequest(BaseModel, extra="forbid"):
+    scope_id: uuid.UUID
+    scope_capability: StrictStr = Field(min_length=1, max_length=16384, repr=False)
+    channel_epoch: StrictInt = Field(ge=1)
+    task_id: uuid.UUID
+    bucket: StrictStr = Field(min_length=1, max_length=255)
+    object_key: StrictStr = Field(min_length=1, max_length=2048)
+    version_id: StrictStr | None = Field(min_length=1, max_length=255)
+    frame_ordinal: StrictInt | None = Field(default=None, ge=1)
+    plan_digest: StrictStr | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    def input_id(self) -> uuid.UUID:
+        try:
+            return uuid.UUID(self.object_key.split("/", 2)[1])
+        except (IndexError, ValueError):
+            raise _scope_denied() from None
+
+
+def _scope_denied() -> DataChannelAccessError:
+    return DataChannelAccessError(
+        "grant_scope_mismatch", "输入对象不属于当前推理作业、任务或目标。"
+    )
+
+
+def channel_installation_id(extra_params: Mapping[str, Any] | None) -> str | None:
+    plugin = extra_params.get("plugin") if extra_params else None
+    if not isinstance(plugin, Mapping):
+        return None
+    installation = plugin.get("installation_id")
+    return str(installation) if installation else None
+
+
+def batch_channel_route(
+    backend, channel: Mapping[str, Any] | None
+) -> BatchChannelRoute:
+    if endpoint_is_colocated(backend.url):
+        raise _scope_denied()
+    extra = backend.extra_params if isinstance(backend.extra_params, Mapping) else {}
+    if channel and channel.get("installation_id"):
+        if channel_installation_id(extra) != channel["installation_id"]:
+            raise _scope_denied()
+    _, report = evaluate_backend_reachability(
+        endpoint_url=backend.url,
+        platform_to_model_ok=True,
+        platform_to_model_detail="selected_for_execution",
+        channel_doc=channel,
+        extra_params=extra,
+    )
+    return BatchChannelRoute(
+        mode=report.model_to_input_mode,
+        channel_epoch=(
+            channel["channel_epoch"]
+            if channel and report.model_to_input_mode == "ssh_data_channel"
+            else None
+        ),
+        target_storage_host=report.target_storage_host,
+    )
+
+
+async def _batch_grant_scope(db, registry_id: uuid.UUID, data: BatchInputGrantRequest):
+    from yoao_inference_contract.routing import RoutingUnavailable
+
+    from app.services import jobs_lifecycle_data
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
+    from app.services.prediction_execution import load_snapshot
+    from app.services.project_access import resolve_project_access_by_id
+
+    try:
+        status = await RoutingAuthority().execute(
+            "scope_status",
+            {"scope_id": str(data.scope_id), "capability": data.scope_capability},
+        )
+    except RoutingRejected:
+        raise _scope_denied() from None
+    except RoutingUnavailable:
+        raise DataChannelAccessError(
+            "routing_unavailable", "无法核验推理路由授权。", status_code=503
+        ) from None
+    scope = status.scope
+    if (
+        scope.id != data.scope_id
+        or scope.registry_id != registry_id
+        or scope.project_id is None
+        or scope.closed
+        or scope.state != "reserved"
+        or scope.heartbeat_deadline_ms <= _utc_now().timestamp() * 1000
+    ):
+        raise _scope_denied()
+    if scope.operation == "frame_predict":
+        owner = re.fullmatch(rf"frame:([^:]+):{data.task_id}", scope.owner)
+    elif scope.operation in {"batch_predict", "image_batch_predict"}:
+        owner = re.fullmatch(r"batch:([^:]+):stage:([0-9]+)", scope.owner)
+    else:
+        raise _scope_denied()
+    if owner is None:
+        raise _scope_denied()
+    stage_number = int(owner[2]) if scope.operation != "frame_predict" else 0
+    try:
+        job_id = uuid.UUID(owner[1])
+    except ValueError:
+        raise _scope_denied() from None
+    job = await jobs_lifecycle_data.get_job(db, job_id, populate_existing=True)
+    if (
+        job is None
+        or job.kind != "batch_predict"
+        or job.project_id != scope.project_id
+        or job.user_id is None
+        or job.status != "running"
+        or job.cancel_requested_at is not None
+        or not job.payload
+        or job.payload.get("cancel_requested")
+    ):
+        raise _scope_denied()
+    payload = job.payload
+    _, access = await resolve_project_access_by_id(
+        db, actor_id=job.user_id, project_id=job.project_id
+    )
+    if not (
+        access.has("annotation.write")
+        if payload.get("execution_scope") == "workbench"
+        else access.is_manager
+    ):
+        raise _scope_denied()
+    stage = payload
+    if job.execution_snapshot_id is not None:
+        try:
+            snapshot, _ = await load_snapshot(
+                db, job.execution_snapshot_id, job.project_id
+            )
+        except ValueError:
+            raise _scope_denied() from None
+        stage = next(
+            (s for s in snapshot["stages"] if s["stage"] == stage_number), None
+        )
+    elif stage_number != 0:
+        raise _scope_denied()
+    if not stage or not stage.get("ml_backend_id"):
+        raise _scope_denied()
+    source = uuid.UUID(stage["ml_backend_id"])
+    if scope.pool_id is not None:
+        pool = await InferenceTopologyData(db).pool_for_registry(source)
+        if (
+            pool is None
+            or pool.id != scope.pool_id
+            or pool.routing_generation != scope.generation
+        ):
+            raise _scope_denied()
+    if (
+        scope.pool_id is None or stage.get("frozen_model_ref")
+    ) and source != registry_id:
+        raise _scope_denied()
+    return job, stage, scope
+
+
+async def _batch_input_identity(
+    db, data: BatchInputGrantRequest, job, stage, operation
+):
+    from yoao_media_inputs import contract as images
+    from yoao_media_video_inputs import execution as video
+
+    from app.services import prediction_input_data, prediction_inputs
+    from app.services.accepted_inputs import input_gateway
+    from app.services.accepted_video_inputs import video_input_gateway
+    from app.services.labeling_core_read_relations import get_core_row, task_row
+    from app.services.reference_bindings import task_binding
+    from app.services.storage import resolve_task_url, storage_service
+
+    bucket, key, version = data.bucket, data.object_key, data.version_id
+    if bucket not in _allowed_inference_buckets() or any(
+        part in {"", ".", ".."} for part in key.split("/")
+    ):
+        raise _scope_denied()
+    task = await get_core_row(db, task_row, data.task_id)
+    if task is None or task.project_id != job.project_id:
+        raise _scope_denied()
+    prefix, _, path = key.partition("/")
+    if operation == "frame_predict":
+        if (
+            prefix != "accepted-video-inputs"
+            or data.frame_ordinal is None
+            or data.plan_digest is None
+            or job.payload.get("accepted_video_manifest_id") != str(job.id)
+        ):
+            raise _scope_denied()
+        try:
+            async with video_input_gateway() as gateway:
+                frame = await gateway.frame(
+                    video.VideoFrameRequest(
+                        actor_id=job.user_id,
+                        job_id=job.id,
+                        task_id=task.id,
+                        input_id=data.input_id(),
+                        plan_digest=data.plan_digest,
+                        ordinal=data.frame_ordinal,
+                    )
+                )
+        except video.VideoInputFailure:
+            raise _scope_denied() from None
+        blob = frame.blob
+        if (
+            frame.status != "ready"
+            or frame.plan.input.task.project_id != job.project_id
+            or blob is None
+            or (bucket, key, version)
+            != (settings.minio_inputs_bucket, blob.key, blob.version_id)
+        ):
+            raise _scope_denied()
+        return blob.version_id, blob.sha256, blob.byte_size
+
+    payload = job.payload
+    proof = payload.get("prediction_authority") or payload.get(
+        "video_prediction_authority"
+    )
+    if proof:
+        frozen = next(
+            (row for row in proof["tasks"] if row["task_id"] == str(task.id)), None
+        )
+        if (
+            not frozen
+            or proof["snapshot_id"] != str(job.execution_snapshot_id)
+            or any(frozen.get(k) != v for k, v in task_binding(task).items())
+        ):
+            raise _scope_denied()
+    elif str(task.id) not in (payload.get("task_ids") or []):
+        raise _scope_denied()
+    if prefix == "accepted-inputs":
+        input_id = data.input_id()
+        if (payload.get("accepted_input_ids") or {}).get(str(task.id)) != str(
+            input_id
+        ) and payload.get("accepted_input_manifest_id") != str(job.id):
+            raise _scope_denied()
+        try:
+            async with input_gateway() as gateway:
+                ref = await gateway.reference(
+                    images.InputRequest(
+                        input_id=input_id, job_id=job.id, task_id=task.id
+                    )
+                )
+        except images.InputFailure:
+            raise _scope_denied() from None
+        if (
+            ref.input.actor_id != job.user_id
+            or ref.input.project_id != job.project_id
+            or ref.input.job_id != job.id
+            or ref.input.task_id != task.id
+            or ref.input.input_id != input_id
+            or bucket != settings.minio_inputs_bucket
+            or _extract_s3_bucket_key_version(
+                ref.url, allowed_buckets=_allowed_inference_buckets()
+            )
+            != (bucket, key, version)
+        ):
+            raise _scope_denied()
+        return ref.version_id, ref.input.sha256, ref.input.byte_size
+
+    if prefix == "prediction-inputs":
+        input_id = data.input_id()
+        relative = path.partition("/")[2]
+        lease = await prediction_input_data.lease_facts(db, input_id)
+        if (
+            lease is None
+            or not proof
+            or lease.owner_id != job.id
+            or lease.owner_kind not in {"batch_predict", "video_batch_predict"}
+            or lease.task_id != task.id
+            or lease.state != "active"
+            or lease.expires_at <= _utc_now()
+            or lease.bucket != bucket
+            or lease.storage_identity
+            != prediction_inputs.storage_identity(storage_service)
+            or key != prediction_inputs.input_prefix(lease.id) + relative
+        ):
+            raise _scope_denied()
+        entry = await prediction_input_data.read_object(db, input_id, relative)
+        if (
+            not entry
+            or entry["state"] != "verified"
+            or not version
+            or entry["version_id"] != version
+        ):
+            raise _scope_denied()
+        return version, entry["sha256"], entry["size_bytes"]
+
+    if prefix == "roi-crops":
+        if (
+            stage.get("parent_stage") is None
+            or bucket != settings.minio_import_bucket
+            or version is not None
+            or not re.fullmatch(rf"{job.id}/{task.id}/[0-9]+\.jpg", path)
+        ):
+            raise _scope_denied()
+    elif (
+        proof
+        or payload.get("accepted_input_ids")
+        or payload.get("accepted_input_manifest_id")
+        or _extract_s3_bucket_key_version(
+            await resolve_task_url(db, task),
+            allowed_buckets=_allowed_inference_buckets(),
+        )
+        != (bucket, key, version)
+    ):
+        raise _scope_denied()
+    return await asyncio.to_thread(
+        _inspect_s3_object_identity, bucket, key, version, None
+    )
+
+
+def _grant_url(channel: Mapping[str, Any], port: int, token: str) -> str:
+    host = str(channel.get("consumer_access_host") or "127.0.0.1").strip()
+    return check_remote_locator(
+        f"http://{host}:{port}{CHANNEL_PATH_PREFIX}{token}", allow_channel=True
+    )
+
+
+async def issue_batch_input_grant(
+    db, backend, store: InferenceDataChannelStore, data: BatchInputGrantRequest
+) -> str:
+    channel = store.get_channel(backend.id)
+    route = batch_channel_route(backend, channel)
+    if route.channel_epoch != data.channel_epoch:
+        raise DataChannelAccessError(
+            "data_channel_changed", "远端数据通道授权已变更。", status_code=409
+        )
+    job, stage, scope = await _batch_grant_scope(db, backend.id, data)
+    version, digest, size = await _batch_input_identity(
+        db, data, job, stage, scope.operation
+    )
+    if scope.heartbeat_deadline_ms <= _utc_now().timestamp() * 1000:
+        raise _scope_denied()
+    token, _, port = store.issue_grant(
+        registry_id=backend.id,
+        expected_channel_epoch=data.channel_epoch,
+        project_id=job.project_id,
+        job_id=job.id,
+        task_id=str(data.task_id),
+        bucket=data.bucket,
+        object_key=data.object_key,
+        object_version=version,
+        content_sha256=digest,
+        byte_size=size,
+    )
+    return _grant_url(channel, port, token)
+
+
+def _use_channel_api() -> bool:
+    return bool(os.environ.get("PLUGIN_CONTROL_API_URL", "").strip())
+
+
+def _batch_channel_request(
+    registry_id: uuid.UUID,
+    action: Literal["batch-route", "batch-grant"],
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    try:
+        return plugin_control_access.control_request(
+            "channel",
+            f"/api/v1/admin/inference-data-channels/{registry_id}/{action}",
+            payload,
+        )
+    except httpx.HTTPStatusError as exc:
+        raise DataChannelAccessError(
+            "batch_channel_denied",
+            "远端推理数据通道拒绝了当前输入请求。",
+            status_code=exc.response.status_code if exc.response.is_error else 502,
+        ) from None
+    except (httpx.RequestError, RuntimeError, ValueError):
+        raise DataChannelAccessError(
+            "batch_channel_unavailable", "无法核验远端推理数据通道。", status_code=503
+        ) from None
+
+
+def _request_batch_input_url(
+    request: FrozenModelOperation,
+    registry_id: uuid.UUID,
+    route: BatchChannelRoute,
+    task_id: str,
+    locator: tuple[str, str, str | None],
+) -> str:
+    binding = request.route_binding
+    if binding is None or registry_id != request.endpoint_registry_id:
+        raise _scope_denied()
+    correlation = request.correlation or {}
+    bucket, key, version_id = locator
+    payload = {
+        "scope_id": str(binding.scope_id),
+        "scope_capability": binding.capability,
+        "channel_epoch": route.channel_epoch,
+        "task_id": correlation.get("task_id", task_id),
+        "bucket": bucket,
+        "object_key": key,
+        "version_id": version_id,
+    }
+    if request.route_operation == "frame_predict":
+        payload.update(
+            task_id=task_id.partition(":")[0],
+            frame_ordinal=correlation.get("frame_ordinal"),
+            plan_digest=correlation.get("accepted_video_plan_digest"),
+        )
+    result = _batch_channel_request(registry_id, "batch-grant", payload)
+    url = result.get("url")
+    if not isinstance(url, str):
+        raise _scope_denied()
+    try:
+        parsed = urlsplit(url)
+        if (
+            parsed.scheme != "http"
+            or not parsed.path.startswith(CHANNEL_PATH_PREFIX)
+            or not parsed.port
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise _scope_denied()
+        return check_remote_locator(url, allow_channel=True)
+    except ValueError:
+        raise _scope_denied() from None
+
+
 def rewrite_operation_inputs_for_target(
     request: FrozenModelOperation,
     *,
@@ -1271,19 +1577,48 @@ def rewrite_operation_inputs_for_target(
     if endpoint_is_colocated(endpoint_url):
         return request
 
-    channel_store = store or InferenceDataChannelStore()
-    channel_doc = channel_store.get_channel(registry_id)
-    _state, reachability = evaluate_backend_reachability(
-        endpoint_url=endpoint_url,
-        platform_to_model_ok=True,
-        platform_to_model_detail="selected_for_execution",
-        channel_doc=channel_doc,
-        extra_params=extra_params,
-        has_ssh_target=has_ssh_target,
-    )
+    channel_store = None
+    channel_doc = None
+    if _use_channel_api():
+        try:
+            route = BatchChannelRoute.model_validate(
+                _batch_channel_request(registry_id, "batch-route")
+            )
+        except (DataChannelAccessError, ValueError) as exc:
+            denied = isinstance(exc, DataChannelAccessError)
+            raise ModelExecutionError(
+                ExecutionFailure(
+                    request_id=request.request_id,
+                    kind="unavailable",
+                    code=exc.code if denied else "batch_channel_unavailable",
+                    status_code=exc.status_code if denied else 503,
+                    detail={"message": "无法核验远端推理数据通道。"},
+                )
+            ) from None
+        reachability = ReachabilitySplitReport(
+            platform_to_model_ok=True,
+            platform_to_model_detail="selected_for_execution",
+            model_to_input_ok=route.mode != "blocked",
+            model_to_input_mode=route.mode,
+            model_to_input_detail=route.mode,
+            target_storage_host=route.target_storage_host,
+        )
+    else:
+        channel_store = store or InferenceDataChannelStore()
+        channel_doc = channel_store.get_channel(registry_id)
+        _state, reachability = evaluate_backend_reachability(
+            endpoint_url=endpoint_url,
+            platform_to_model_ok=True,
+            platform_to_model_detail="selected_for_execution",
+            channel_doc=channel_doc,
+            extra_params=extra_params,
+            has_ssh_target=has_ssh_target,
+        )
 
     allowed_buckets = _allowed_inference_buckets()
-    if s3_client is None:
+    if s3_client is None and (
+        channel_store is not None or reachability.model_to_input_mode == "direct_url"
+    ):
         from app.services.storage import storage_service
 
         s3_client = storage_service.client
@@ -1330,20 +1665,25 @@ def rewrite_operation_inputs_for_target(
 
         def _transform_locator(locator: str) -> str:
             if active_channel_port is not None:
-                parsed_existing = urlsplit(locator)
-                if (
-                    parsed_existing.scheme == "http"
-                    and parsed_existing.port == active_channel_port
-                    and parsed_existing.path.startswith(CHANNEL_PATH_PREFIX)
-                ):
+                prefix = f"http://127.0.0.1:{active_channel_port}{CHANNEL_PATH_PREFIX}"
+                if locator.startswith(prefix):
                     try:
-                        return check_remote_locator(
-                            locator,
-                            allow_channel=True,
-                            channel_port=active_channel_port,
+                        existing = channel_store.authorize_token_read(
+                            locator[len(prefix) :], expected_registry_id=registry_id
                         )
-                    except LocatorRejected:
-                        pass
+                    except DataChannelAccessError as exc:
+                        _fail_execution(
+                            exc.code, exc.message, status_code=exc.status_code
+                        )
+                    if (
+                        existing.project_id != str(project_uuid)
+                        or existing.job_id != str(job_uuid)
+                        or existing.task_id != task_id
+                    ):
+                        _fail_execution(
+                            "grant_scope_mismatch", "输入读取授权不属于当前任务。"
+                        )
+                    return locator
             parsed_s3 = _extract_s3_bucket_key_version(
                 locator, allowed_buckets=allowed_buckets
             )
@@ -1393,6 +1733,10 @@ def rewrite_operation_inputs_for_target(
                         "远端受限数据通道要求输入绑定明确的项目作用域。",
                     )
                 try:
+                    if channel_store is None:
+                        return _request_batch_input_url(
+                            request, registry_id, route, task_id, parsed_s3
+                        )
                     obj_version, sha256_hex, byte_size = _inspect_s3_object_identity(
                         bucket,
                         key,
@@ -1402,6 +1746,7 @@ def rewrite_operation_inputs_for_target(
                     )
                     token, _grant, remote_port = channel_store.issue_grant(
                         registry_id=registry_id,
+                        expected_channel_epoch=channel_doc["channel_epoch"],
                         project_id=project_uuid,
                         job_id=job_uuid,
                         task_id=task_id,
@@ -1413,19 +1758,7 @@ def rewrite_operation_inputs_for_target(
                     )
                 except DataChannelAccessError as exc:
                     _fail_execution(exc.code, exc.message, status_code=exc.status_code)
-                consumer_host = (
-                    str(
-                        (channel_doc or {}).get("consumer_access_host") or "127.0.0.1"
-                    ).strip()
-                    or "127.0.0.1"
-                )
-                channel_url = (
-                    f"http://{consumer_host}:{remote_port}{CHANNEL_PATH_PREFIX}{token}"
-                )
-                return check_remote_locator(channel_url, allow_channel=True)
-
-            if already_remote_safe is not None:
-                return already_remote_safe
+                return _grant_url(channel_doc, remote_port, token)
 
             _fail_execution(
                 "remote_input_return_path_unavailable",
@@ -1446,20 +1779,14 @@ def backend_has_ssh_target(
     *,
     deploy_store=None,
 ) -> bool:
-    extra = extra_params if isinstance(extra_params, Mapping) else {}
-    if extra.get("delivery_mode") == "ssh":
-        return True
-    inst_id = extra.get("plugin_installation_id") or extra.get("installation_id")
-    if not inst_id:
+    inst_id = channel_installation_id(extra_params)
+    if not inst_id or _use_channel_api():
         return False
-    try:
-        if deploy_store is None:
-            from app.services.plugin_deploy_operations import PluginDeployJobStore
+    if deploy_store is None:
+        from app.services.plugin_deploy_operations import PluginDeployJobStore
 
-            deploy_store = PluginDeployJobStore(plugin_deploy_operations_directory())
-        return deploy_store.ssh_target_for_installation(str(inst_id)) is not None
-    except Exception:
-        return False
+        deploy_store = PluginDeployJobStore(plugin_deploy_operations_directory())
+    return deploy_store.ssh_target_for_installation(inst_id) is not None
 
 
 def prepare_bound_operation_for_backend(
@@ -1506,7 +1833,7 @@ class TargetAwareModelExecutionPort(ModelExecutionPort):
     ) -> None:
         self._db = db
         self._inner = inner
-        self._store = store or InferenceDataChannelStore()
+        self._store = store
         self._s3_client = s3_client
         self._dispatched_attempt_keys: set[tuple[str, str]] = set()
 
@@ -1564,22 +1891,23 @@ class TargetAwareModelExecutionPort(ModelExecutionPort):
                 )
             )
 
-        backend, has_ssh = await self._resolve_candidate_backend(request)
         prepared = request
-        if backend is not None:
-            prepared = rewrite_operation_inputs_for_target(
-                request,
-                registry_id=backend.id,
-                endpoint_url=backend.url,
-                extra_params=(
-                    backend.extra_params
-                    if isinstance(backend.extra_params, Mapping)
-                    else None
-                ),
-                has_ssh_target=has_ssh,
-                store=self._store,
-                s3_client=self._s3_client,
-            )
+        if not _use_channel_api():
+            backend, has_ssh = await self._resolve_candidate_backend(request)
+            if backend is not None:
+                prepared = rewrite_operation_inputs_for_target(
+                    request,
+                    registry_id=backend.id,
+                    endpoint_url=backend.url,
+                    extra_params=(
+                        backend.extra_params
+                        if isinstance(backend.extra_params, Mapping)
+                        else None
+                    ),
+                    has_ssh_target=has_ssh,
+                    store=self._store,
+                    s3_client=self._s3_client,
+                )
 
         async def _guarded_boundary(dispatch: ModelExecutionDispatch) -> None:
             if dispatch_key[0]:

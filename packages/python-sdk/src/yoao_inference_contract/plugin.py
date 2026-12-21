@@ -30,6 +30,7 @@ from pydantic import (
 )
 
 from .execution import thaw_json
+from .plugin_assets import PluginWeightPlan
 
 PLUGIN_MANIFEST_OCI_LABEL = "io.yoao.plugin.manifest"
 PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL = "io.yoao.plugin.qualification-command"
@@ -696,9 +697,25 @@ class PluginImageManifest(BaseModel):
 
 class PluginManifest(PluginImageManifest):
     artifact: str | None = None
+    weight_plan: PluginWeightPlan | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_artifact_for_mode(self):
+        if self.weight_plan is not None:
+            descriptor = self.weight_plan.descriptor(self.plugin_id, self.version)
+            if (
+                self.execution_mode != "uv_venv"
+                or descriptor.asset_manifest_sha256 != self.asset_manifest_sha256
+            ):
+                raise ValueError(
+                    "weight plan requires a matching uv asset manifest digest"
+                )
+            if {s.model_id for s in descriptor.selections} != {
+                m.id for m in self.models
+            }:
+                raise ValueError("weight plan does not cover the declared models")
         if self.execution_mode == "container":
             if self.artifact is None:
                 raise ValueError("container manifest requires a digest-pinned artifact")
@@ -986,6 +1003,21 @@ class PluginProcessLaunchReceipt(BaseModel):
 
     def control_operation_token(self) -> str:
         return self.to_gpu_process_identity().control_operation_token()
+
+
+class PluginProcessExit(BaseModel):
+    """Owning runner's observation of an absent CPU process and process group."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    job_id: UUID
+    runner_id: StrictStr = Field(min_length=1, max_length=128)
+    host_boot_id: UUID
+    launch: PluginProcessLaunchReceipt
+
+
+class PluginQuiesceRequest(PluginInstallationCommand):
+    process_exit: PluginProcessExit | None = None
 
 
 class PluginLifecycleQualification(BaseModel):

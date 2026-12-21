@@ -1,10 +1,16 @@
 import { apiClient } from "./client";
+import type { PluginAssetApprovalUpdate } from "./generated/types.gen";
 
 export type PluginDeployAction =
+  | "open_inference_data_channel"
+  | "close_inference_data_channel"
+  | "open_training_data_channel"
+  | "close_training_data_channel"
   | "deploy_inference_container"
   | "deploy_inference_uv"
   | "deploy_inference_ssh"
   | "manage_inference_ssh"
+  | "prepare_inference_weights"
   | "update_inference_plugin"
   | "start_inference_container"
   | "stop_inference_container"
@@ -33,10 +39,17 @@ export type PluginDeployPhase =
 
 export type PluginDeployLogStream = "stdout" | "stderr" | "system";
 
-export type SshManageOperation = "logs" | "restart" | "stop" | "uninstall" | "reauth_preflight";
+export type SshManageOperation =
+  | "logs"
+  | "restart"
+  | "stop"
+  | "uninstall"
+  | "reauth_preflight"
+  | "recover";
 
 export interface PluginSshTargetOut {
   installation_id: string;
+  pending_start_job_id?: string | null;
   deployment?: string | null;
   ssh_host: string;
   ssh_port: number;
@@ -130,6 +143,7 @@ export interface PluginDeployerNodeOut {
   docker_insecure_registries?: string[];
   docker_available?: boolean;
   uv_available?: boolean;
+  supports_data_channels?: boolean;
   execution_modes?: Array<"container" | "uv_venv">;
   build_enabled?: boolean;
   allowed_build_roots?: string[];
@@ -175,20 +189,20 @@ export interface DeployInferenceContainerPayload {
   source_tier?: "official" | "third_party";
 }
 
-export interface DeployInferenceUvPayload {
-  catalog_id?: string | null;
+export type UvPackageSource = { catalog_id: string } & (
+  | { package_path: string; package_url?: never; package_sha256?: never }
+  | { package_url: string; package_sha256: string; package_path?: never }
+);
+
+export type DeployInferenceUvPayload = UvPackageSource & {
   name: string;
-  package_path?: string | null;
-  package_url?: string | null;
-  package_sha256?: string | null;
   host_port: number;
   gpu_resource_id?: string | null;
   physical_gpu_uuid?: string | null;
-  source_tier?: "official" | "third_party";
-}
+  source_tier: "official";
+};
 
-export interface DeployInferenceSshPayload {
-  catalog_id?: string | null;
+export type DeployInferenceSshPayload = {
   name: string;
   ssh_host: string;
   ssh_port?: number;
@@ -198,21 +212,37 @@ export interface DeployInferenceSshPayload {
   ssh_password?: string | null;
   ssh_private_key?: string | null;
   ssh_passphrase?: string | null;
-  runtime_mode?: "container" | "uv_venv";
-  image?: string | null;
-  package_path?: string | null;
-  package_url?: string | null;
-  package_sha256?: string | null;
   host_port: number;
   container_port?: number;
   cpus?: number;
   gpu_resource_id?: string | null;
   gpu_uuid?: string | null;
   return_probe_url?: string | null;
-  source_tier?: "official" | "third_party";
+} & (
+  | {
+      runtime_mode: "container";
+      image: string;
+      catalog_id?: string | null;
+      source_tier: "official" | "third_party";
+      package_path?: never;
+      package_url?: never;
+      package_sha256?: never;
+    }
+  | (UvPackageSource & { runtime_mode: "uv_venv"; source_tier: "official"; image?: never })
+);
+
+export interface PrepareInferenceWeights {
+  expected_asset_revision: number;
+  descriptor_sha256: string;
+  approved: PluginAssetApprovalUpdate["approved"];
+  accepted_licenses: string[];
 }
 
-export interface ManageInferenceSshPayload {
+export type SshManageRequest =
+  | { operation: SshManageOperation }
+  | { operation: "prepare_weights"; weights: PrepareInferenceWeights };
+
+export type ManageInferenceSshPayload = SshManageRequest & {
   installation_id: string;
   expected_revision?: number | null;
   reconcile_job_id?: string | null;
@@ -225,9 +255,8 @@ export interface ManageInferenceSshPayload {
   ssh_private_key?: string | null;
   ssh_passphrase?: string | null;
   runtime_mode?: "container" | "uv_venv";
-  operation: SshManageOperation;
   tail?: number;
-}
+};
 
 export interface SshFingerprintProbeIn {
   host: string;
@@ -362,6 +391,7 @@ export interface ManageInferenceContainerPayload {
   installation_id: string;
   expected_revision: number;
   tail?: number | null;
+  weights?: PrepareInferenceWeights;
 }
 
 export interface BuildPluginImagePayload {
@@ -455,6 +485,15 @@ export interface ResolvePluginTargetIn {
   target_arch?: string | null;
   python_version?: string | null;
   image_ref?: string | null;
+  ssh?: {
+    host: string;
+    port: number;
+    username: string;
+    expected_host_key_fingerprint: string;
+  } & (
+    | { auth_method: "password"; password: string }
+    | { auth_method: "private_key"; private_key: string; passphrase?: string }
+  );
 }
 
 export interface ResolvePluginTargetOut {

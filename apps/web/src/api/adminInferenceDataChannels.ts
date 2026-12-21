@@ -1,15 +1,18 @@
 import { apiClient } from "./client";
 
+export type DataChannelState =
+  | "authorized"
+  | "connecting"
+  | "connected"
+  | "disconnected"
+  | "revoked"
+  | "expired";
+
 export type InferenceDataChannelState =
   | "colocated"
   | "bidirectional"
-  | "channel_authorized"
-  | "channel_connecting"
+  | `channel_${DataChannelState}`
   | "channel_ready"
-  | "channel_connected"
-  | "channel_disconnected"
-  | "channel_expired"
-  | "channel_revoked"
   | "return_unreachable";
 
 export type InferenceInputTransportMode =
@@ -36,6 +39,7 @@ export interface InferenceDataChannelStatusOut {
   has_ssh_target: boolean;
   installation_id?: string | null;
   connection_state: InferenceDataChannelState;
+  channel_state?: DataChannelState | null;
   channel_epoch: number;
   remote_bind_port?: number | null;
   target_storage_host?: string | null;
@@ -51,20 +55,19 @@ export interface InferenceDataChannelListOut {
   items: InferenceDataChannelStatusOut[];
 }
 
-export interface AuthorizeDataChannelIn {
-  remote_bind_port?: number;
-  ttl_seconds?: number;
-  target_storage_host?: string | null;
-  ssh_host?: string | null;
-  ssh_port?: number | null;
-  ssh_username?: string | null;
-  expected_host_key_fingerprint?: string | null;
-}
+export type AuthorizeDataChannelIn = {
+  remote_bind_port: number;
+  ttl_seconds: number;
+} & (
+  | { auth_method: "password"; ssh_password: string }
+  | { auth_method: "private_key"; ssh_private_key: string; ssh_passphrase?: string }
+);
 
 export const adminInferenceDataChannelsApi = {
-  listChannels(remoteOnly = true): Promise<InferenceDataChannelListOut> {
-    return apiClient.get<InferenceDataChannelListOut>(
+  listChannels(remoteOnly = true, signal?: AbortSignal): Promise<InferenceDataChannelListOut> {
+    return apiClient.silentGet<InferenceDataChannelListOut>(
       `/admin/inference-data-channels?remote_only=${remoteOnly ? "true" : "false"}`,
+      { signal },
     );
   },
 

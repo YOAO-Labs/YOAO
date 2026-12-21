@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from training_executor import preview_worker, worker
@@ -45,6 +46,84 @@ def _patch_slot_env(
     else:
         monkeypatch.delenv("TRAINING_GPU_UUID", raising=False)
         monkeypatch.setenv("TRAINING_CPU_SLOT", str(cpu_slot))
+
+
+@pytest.mark.parametrize("role", ["training", "preview"])
+def test_live_slot_switches_authenticated_claims_and_lease_renewals_to_new_channel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, role: str
+) -> None:
+    slot_id = "preview-cpu" if role == "preview" else "cpu-0"
+    slot_dir = tmp_path / ".config/yoao-training-slots/node"
+    slot_dir.mkdir(parents=True)
+    token = "yoao_tn_" + "x" * 40
+    token_file = _write_token_file(slot_dir, f"node-{slot_id}", token)
+    env_file = token_file.with_suffix(".env")
+    _patch_slot_env(
+        monkeypatch, node_id="node", role=role, device_kind="cpu", token_file=token_file
+    )
+    monkeypatch.setenv("TRAINING_STATE_ROOT", str(tmp_path / "state"))
+    monkeypatch.setenv(
+        "TRAINING_DIRECT_API_URL", "https://platform.example/api/v1/internal/training"
+    )
+
+    def set_url(address):
+        pending = env_file.with_suffix(".new")
+        pending.write_text(f"TRAINING_API_URL={address}/api/v1/internal/training\n")
+        pending.chmod(0o600)
+        pending.replace(env_file)
+
+    calls = []
+
+    def receive(transport, request):
+        calls.append((str(request.url), request.headers["X-Training-Executor-Token"]))
+        return httpx.Response(200, json={"assignment": None, "stop": False})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", receive)
+    set_url("http://127.0.0.1:19501")
+    base = worker.Supervisor(container_runtime=None)
+    sup = preview_worker.PreviewSupervisor(base) if role == "preview" else base
+    try:
+        journal = {
+            "claim": {"executor_id": sup.executor_id, "boot_id": sup.boot},
+            "assignment": {
+                "attempt_id": "a",
+                "preview_id": "p",
+                "lease_token": "lease",
+            },
+        }
+        assert sup.claim(journal) is None
+        ticks = 0
+
+        def rotate(_timeout):
+            nonlocal ticks
+            ticks += 1
+            if ticks == 1:
+                set_url("http://127.0.0.1:19502")
+            else:
+                sup.heartbeat_done.set()
+
+        monkeypatch.setattr(sup.heartbeat_done, "wait", rotate)
+        if role == "preview":
+            sup.heartbeat(journal)
+        else:
+            sup.heartbeat(journal, tmp_path)
+        assert not sup.stop_training.is_set()
+        set_url("https://other.example")
+        with pytest.raises(ValueError):
+            sup.claim(journal)
+        claim = "previews/claim" if role == "preview" else "claim"
+        heartbeat = (
+            "previews/p/heartbeat" if role == "preview" else "attempts/a/heartbeat"
+        )
+        assert calls == [
+            (f"http://127.0.0.1:19501/api/v1/internal/training/{claim}", token),
+            (f"http://127.0.0.1:19501/api/v1/internal/training/{heartbeat}", token),
+            (f"http://127.0.0.1:19502/api/v1/internal/training/{heartbeat}", token),
+        ]
+    finally:
+        if role == "preview":
+            sup.client.close()
+        base.close()
 
 
 def test_multi_slot_supervisors_isolate_default_state_dirs_and_reject_sharing(

@@ -1,11 +1,18 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  adminPluginDeploymentsApi,
+  type PluginDeployerNodeOut,
+} from "@/api/adminPluginDeployments";
+import {
   adminTrainingNodesApi,
+  type TrainingDataChannelOut,
   type TrainingNodeOut,
   type TrainingNodeProvisionOut,
 } from "@/api/adminTrainingNodes";
+import { apiClient } from "@/api/client";
 import { TrainingNodeSetupPanel } from "./TrainingNodeSetupPanel";
 
 vi.mock("@/api/adminTrainingNodes", async (importOriginal) => {
@@ -301,5 +308,163 @@ describe("TrainingNodeSetupPanel", () => {
     expect(await screen.findByText(/install -m 0600 \/dev\/stdin/)).toBeTruthy();
     expect(screen.getByText("已登记")).toBeTruthy();
     expect(screen.getByText("排空中")).toBeTruthy();
+  });
+});
+
+describe("Training node data channel", () => {
+  const node: TrainingNodeOut = {
+    node_id: "gpu-node",
+    host: "10.0.0.9",
+    install_mode: "ssh",
+    ssh_target: { username: "trainer", port: 22, host_key_fingerprint: "SHA256:registered" },
+    api_base_url: "http://10.0.0.1:8000",
+    preview_slot_id: "preview-cpu",
+    revoked: false,
+    created_at: "2026-12-18T10:00:00Z",
+    updated_at: "2026-12-18T10:00:00Z",
+    slots: [],
+  };
+  const runner: PluginDeployerNodeOut & { supports_data_channels: boolean } = {
+    deployment: "first",
+    runner_id: "runner-1",
+    transport: "http",
+    online: true,
+    available: false,
+    supports_data_channels: true,
+    allowed_image_hosts: [],
+    docker_network: "",
+    allowed_ports: [],
+    available_gpus: [],
+    owned_installations: [],
+    requires_inspection: false,
+    last_seen_at: "2026-12-18T10:00:00Z",
+  };
+  const registered: TrainingDataChannelOut = {
+    node_id: node.node_id,
+    channel_epoch: 4,
+    state: "authorized",
+    remote_bind_port: 19555,
+    expires_at: "2026-12-18T11:00:00Z",
+    disconnect_reason: null,
+  };
+  const path = "/admin/training/nodes/gpu-node/data-channel";
+
+  async function openChannelSetup(nodes: (typeof runner)[]) {
+    vi.mocked(adminTrainingNodesApi.listNodes).mockResolvedValueOnce([node]);
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: false,
+      allowed_image_hosts: [],
+      allowed_ports: [],
+      available_gpus: [],
+      owned_installations: [],
+      requires_inspection: false,
+      jobs: [],
+      nodes,
+    });
+    const get = vi.spyOn(apiClient, "silentGet").mockResolvedValueOnce({
+      node_id: node.node_id,
+      mode: "blocked",
+      detail: "训练回程不可达",
+      channel: null,
+    });
+    const post = vi.spyOn(apiClient, "silentPost");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TrainingNodeSetupPanel selectedDeployerNode={null} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("已配置 1 个节点");
+    fireEvent.click(screen.getByRole("button", { name: "配置或复用训练节点" }));
+    expect(await screen.findByText("训练回程不可达")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "配置训练数据通道" }));
+    return { get, post };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("selects an eligible Runner, waits for verified return paths and disconnects the registered node", async () => {
+    const { get, post } = await openChannelSetup([
+      runner,
+      { ...runner, deployment: "second", runner_id: "runner-2" },
+      { ...runner, deployment: "offline", online: false },
+      { ...runner, deployment: "inspect", requires_inspection: true },
+      { ...runner, deployment: "unsupported", supports_data_channels: false },
+    ]);
+    expect(get).toHaveBeenCalledWith(
+      path,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    const selector = await screen.findByRole("combobox", { name: "通道 Runner" });
+    expect(screen.queryByLabelText("通道 SSH 密码")).not.toBeInTheDocument();
+    fireEvent.click(selector);
+    fireEvent.click(await screen.findByText("first"));
+    fireEvent.change(screen.getByLabelText("通道 SSH 密码"), { target: { value: "old" } });
+    fireEvent.click(selector);
+    const second = await screen.findByText("second");
+    expect(screen.queryByText("offline")).not.toBeInTheDocument();
+    expect(screen.queryByText("inspect")).not.toBeInTheDocument();
+    expect(screen.queryByText("unsupported")).not.toBeInTheDocument();
+    fireEvent.click(second);
+    const password = screen.getByLabelText("通道 SSH 密码");
+    expect(password).toHaveValue("");
+    fireEvent.change(password, { target: { value: "one-time" } });
+    fireEvent.change(screen.getByLabelText("受限转发端口"), { target: { value: "19555" } });
+    post.mockResolvedValueOnce(registered);
+    fireEvent.click(screen.getByRole("button", { name: "授权受限数据通道" }));
+    expect(password).toHaveValue("");
+    expect(post).toHaveBeenCalledWith(`${path}/authorize`, {
+      deployment: "second",
+      remote_bind_port: 19555,
+      ttl_seconds: 3600,
+      auth_method: "password",
+      ssh_password: "one-time",
+    });
+    expect(await screen.findByText(/已授权，等待/)).toBeInTheDocument();
+    expect(screen.queryByText("训练通道已连接")).not.toBeInTheDocument();
+    get.mockResolvedValueOnce({
+      node_id: node.node_id,
+      mode: "ssh_data_channel",
+      detail: "数据与控制回程验证通过",
+      channel: { ...registered, state: "connected" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "刷新通道状态" }));
+    expect(await screen.findByText("训练通道已连接")).toBeInTheDocument();
+    expect(screen.getByText("数据与控制回程验证通过")).toBeInTheDocument();
+    post.mockResolvedValueOnce({
+      ...registered,
+      state: "disconnected",
+      disconnect_reason: "操作员断开",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "断开训练数据通道" }));
+    expect(post).toHaveBeenCalledWith(`${path}/disconnect`, {});
+    expect(await screen.findByText("训练通道已断开")).toBeInTheDocument();
+    expect(screen.getByText(/断开原因：操作员断开/)).toBeInTheDocument();
+    expect(screen.queryByText("数据与控制回程验证通过")).not.toBeInTheDocument();
+  });
+
+  it("uses a sole Runner without a picker and clears credentials if the queue rejects the request", async () => {
+    const { post } = await openChannelSetup([runner]);
+    const password = await screen.findByLabelText("通道 SSH 密码");
+    expect(screen.queryByRole("combobox", { name: "通道 Runner" })).not.toBeInTheDocument();
+    fireEvent.change(password, { target: { value: "discard-on-failure" } });
+    post.mockRejectedValueOnce(new Error("无法提交训练通道作业"));
+    const authorize = screen.getByRole("button", { name: "授权受限数据通道" });
+    fireEvent.click(authorize);
+    expect(post).toHaveBeenCalledWith(
+      `${path}/authorize`,
+      expect.objectContaining({ deployment: "first" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法提交训练通道作业");
+    expect(password).toHaveValue("");
+    expect(authorize).toBeDisabled();
+  });
+
+  it("does not collect credentials until an eligible Runner is available", async () => {
+    const { post } = await openChannelSetup([{ ...runner, supports_data_channels: false }]);
+    expect(await screen.findByText(/没有可用的通道 Runner/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("通道 SSH 密码")).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
   });
 });

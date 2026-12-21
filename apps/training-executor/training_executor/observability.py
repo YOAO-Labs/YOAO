@@ -383,7 +383,9 @@ class ObservationSession:
                     )
                     if body:
                         response = transport.post(
-                            self.supervisor.endpoint(self.journal, "observations"),
+                            self.supervisor.control_url(
+                                self.supervisor.endpoint(self.journal, "observations")
+                            ),
                             json=body,
                         )
                         if response.status_code in {403, 404}:

@@ -7,7 +7,11 @@ import json
 import secrets
 from typing import Any
 
-from yoao_lifecycle_contract import validate_managed_lifecycle_evidence
+from yoao_lifecycle_contract import (
+    MAX_UNLOADED_SPREAD_MB,
+    MIN_WORKING_SET_RECOVERY_RATIO,
+    validate_managed_lifecycle_evidence,
+)
 from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
 from yoao_inference.host_guard import InferenceHostDenied
 from yoao_inference.gpu.policy import (
@@ -334,7 +338,20 @@ def verify_endpoint_observation(
     ):
         raise PluginObservationRejected("lifecycle identity differs from reservation")
     if manifest.resource.device == "cuda" and not for_drain:
-        if isinstance(receipt, PluginLaunchReceipt) or qualification is not None:
+        if isinstance(receipt, PluginProcessLaunchReceipt):
+            if qualification is not None:
+                raise PluginObservationRejected(
+                    "uv processes cannot use OCI qualification"
+                )
+            _verify_uv_gpu(
+                receipt,
+                manifest,
+                gpu_info,
+                runtime,
+                residency.boot_id,
+                setup.get("uv_gpu_qualification"),
+            )
+        else:
             verify_qualification(
                 installation, receipt, qualification, health, setup, residency
             )
@@ -348,6 +365,57 @@ def verify_endpoint_observation(
         "boot_id": residency.boot_id,
         "control_epoch": residency.control_epoch,
     }
+
+
+def _verify_uv_gpu(
+    receipt: PluginProcessLaunchReceipt,
+    manifest: PluginManifest,
+    gpu_info: dict,
+    runtime: dict,
+    boot_id: str,
+    report: object,
+) -> None:
+    driver = gpu_info.get("driver_version")
+    if (
+        type(report) is not dict
+        or not isinstance(driver, str)
+        or not driver
+        or runtime.get("driver_version") != driver
+        or gpu_info.get("uuid_source") != "observed"
+        or type(report.get("pid")) is not int
+        or report.get("pid") != receipt.pid
+        or report.get("boot_id") != boot_id
+        or report.get("installation_id") != str(receipt.installation_id)
+        or report.get("registry_id") != str(receipt.registry_id)
+        or report.get("resource_id") != receipt.resource.gpu_resource_id
+        or report.get("gpu_uuid") != receipt.resource.physical_gpu_uuid
+        or report.get("driver_version") != driver
+        or report.get("lockfile_sha256") != receipt.lockfile_sha256
+        or report.get("asset_manifest_sha256") != manifest.asset_manifest_sha256
+    ):
+        raise PluginObservationRejected(
+            "uv GPU qualification differs from the observed process"
+        )
+    cycles = report.get("cycles")
+    if type(cycles) is not list or len(cycles) != 2:
+        raise PluginObservationRejected("two uv GPU unload cycles are required")
+    cold = []
+    for cycle in cycles:
+        if (
+            type(cycle) is not list
+            or len(cycle) != 3
+            or any(type(v) is not int or not 0 <= v < 2**63 for v in cycle)
+        ):
+            raise PluginObservationRejected("invalid uv GPU memory measurements")
+        before, loaded, after = cycle
+        if (
+            loaded <= before
+            or loaded - after < (loaded - before) * MIN_WORKING_SET_RECOVERY_RATIO
+        ):
+            raise PluginObservationRejected("uv GPU working set was not released")
+        cold.extend((before, after))
+    if max(cold) - min(cold) > MAX_UNLOADED_SPREAD_MB * 1024**2:
+        raise PluginObservationRejected("uv GPU unloaded memory is unstable")
 
 
 def verify_qualification(

@@ -24,6 +24,7 @@ from app.services.ssh_ephemeral_credentials import (
     ssh_ephemeral_vault,
 )
 from app.services.training_node_registry import (
+    TRAINING_PROGRAM_ROOT,
     TrainingNodeDrainingError,
     TrainingNodeError,
     TrainingNodeInstallMode,
@@ -32,15 +33,14 @@ from app.services.training_node_registry import (
     normalize_api_base_url,
     render_redacted_status_command,
     render_training_executor_systemd_unit,
+    resolve_training_systemd_template,
     systemd_unit_name,
     unit_instance_name,
 )
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
-_SYSTEMD_TEMPLATE_PATH = (
-    _REPO_ROOT / "infra" / "systemd" / "yoao-training-executor@.service.in"
+_OPS_SSH_DEPLOYER_PATH = (
+    TRAINING_PROGRAM_ROOT / "scripts" / "ops" / "plugin_ssh_deployer.py"
 )
-_OPS_SSH_DEPLOYER_PATH = _REPO_ROOT / "scripts" / "ops" / "plugin_ssh_deployer.py"
 _GPU_UUID_RE = re.compile(
     r"^GPU-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
 )
@@ -78,7 +78,7 @@ class LocalSlotProcessRecord:
     log_file: str
 
 
-def _load_ssh_deployer_module():
+def load_ssh_deployer_module():
     mod_name = "yoao_ops_plugin_ssh_deployer"
     existing = sys.modules.get(mod_name)
     if existing is not None:
@@ -161,13 +161,15 @@ def _is_slot_state_dir_locked(state_dir: Path) -> bool:
 
 
 def _resolve_local_executor_python() -> tuple[str, str]:
-    executor_dir = _REPO_ROOT / "apps" / "training-executor"
+    executor_dir = TRAINING_PROGRAM_ROOT / "apps" / "training-executor"
     venv_python = executor_dir / ".venv" / "bin" / "python"
-    sdk_src = _REPO_ROOT / "packages" / "python-sdk" / "src"
+    sdk_src = TRAINING_PROGRAM_ROOT / "packages" / "python-sdk" / "src"
     pythonpath = os.pathsep.join([str(executor_dir), str(sdk_src)])
     if venv_python.is_file() and os.access(venv_python, os.X_OK):
         return str(venv_python), pythonpath
-    api_venv_python = _REPO_ROOT / "apps" / "api" / ".venv" / "bin" / "python"
+    api_venv_python = (
+        TRAINING_PROGRAM_ROOT / "apps" / "api" / ".venv" / "bin" / "python"
+    )
     if api_venv_python.is_file() and os.access(api_venv_python, os.X_OK):
         return str(api_venv_python), pythonpath
     return sys.executable, pythonpath
@@ -350,7 +352,7 @@ def provision_local_training_node(
 
     python_bin, pythonpath = _resolve_local_executor_python()
     rendered_unit = render_training_executor_systemd_unit(
-        repo_root=str(_REPO_ROOT),
+        repo_root=str(TRAINING_PROGRAM_ROOT),
         state_root=state_root,
         slot_env_dir=str(slot_env_dir),
         executor_python=python_bin,
@@ -379,7 +381,7 @@ def provision_local_training_node(
     skipped_existing: list[str] = []
     installed_units_by_slot: dict[str, str] = {}
     actual_launcher = launcher or _launch_default_local_supervisor
-    executor_cwd = _REPO_ROOT / "apps" / "training-executor"
+    executor_cwd = TRAINING_PROGRAM_ROOT / "apps" / "training-executor"
 
     for active_slot in all_active_slots:
         slot_id = str(active_slot["slot_id"])
@@ -709,8 +711,10 @@ async def provision_and_start_training_node(
             deployment=vault_scope,
             ttl_seconds=60.0,
         )
-        ssh_deployer = _load_ssh_deployer_module()
-        unit_template_text = _SYSTEMD_TEMPLATE_PATH.read_text(encoding="utf-8")
+        ssh_deployer = load_ssh_deployer_module()
+        unit_template_text = resolve_training_systemd_template().read_text(
+            encoding="utf-8"
+        )
         partial_installed_ssh: dict[str, str] = {}
 
         def _run_ssh_install() -> tuple[dict[str, Any], dict[str, Any]]:
@@ -779,35 +783,22 @@ async def provision_and_start_training_node(
                 def _on_remote_slot(sid: str, uname: str) -> None:
                     partial_installed_ssh[sid] = uname
 
-                if issued_slots:
-                    remote_report = ssh_deployer.provision_remote_training_node(
-                        client,
-                        node_id=cleaned_node_id,
-                        api_base_url=cleaned_api,
-                        issued_slots=issued_slots,
-                        unit_template_text=unit_template_text,
-                        state_root=effective_remote_state_root,
-                        on_slot_installed=_on_remote_slot,
-                    )
-                else:
-                    all_units = [
-                        systemd_unit_name(cleaned_node_id, str(s["slot_id"]))
-                        for s in reg_res["node"]["slots"]
-                        if not s.get("revoked", False)
-                    ]
-                    remote_report = {
-                        "node_id": cleaned_node_id,
-                        "configured_units": [],
-                        "skipped_existing": all_units,
-                        "installed_units_by_slot": {
-                            str(s["slot_id"]): systemd_unit_name(
-                                cleaned_node_id, str(s["slot_id"])
-                            )
-                            for s in reg_res["node"]["slots"]
-                            if not s.get("revoked", False)
-                        },
-                        "uses_docker_bridge": False,
-                    }
+                node = reg_res["node"]
+                remote_report = ssh_deployer.provision_remote_training_node(
+                    client,
+                    node_id=cleaned_node_id,
+                    api_base_url=cleaned_api,
+                    control_channel_port=node["control_channel_port"],
+                    issued_slots=issued_slots,
+                    installed_slot_ids=[
+                        slot["slot_id"]
+                        for slot in node["slots"]
+                        if slot["installed"] and not slot["revoked"]
+                    ],
+                    unit_template_text=unit_template_text,
+                    state_root=effective_remote_state_root,
+                    on_slot_installed=_on_remote_slot,
+                )
                 return reg_res, remote_report
             finally:
                 client.close()

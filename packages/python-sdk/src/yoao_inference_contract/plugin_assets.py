@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import PurePosixPath
+import re
 from typing import Literal
+from uuid import UUID
 
 from pydantic import (
     BaseModel,
@@ -120,6 +122,9 @@ class PluginAssetApprovalUpdate(BaseModel):
     descriptor_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     approved: list[PluginSelectionKey]
     inventory: list[PluginAsset]
+    weight_job_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     container_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     image_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     runtime_instance_id: StrictStr | None = Field(
@@ -177,6 +182,146 @@ class PluginAssetApprovalState(BaseModel):
 
     revision: int = Field(ge=0, strict=True)
     decision: PluginAssetApprovalUpdate | None
+
+
+class PluginWeight(PluginAsset):
+    id: StrictStr = Field(min_length=1, max_length=256)
+    license: StrictStr = Field(min_length=1, max_length=128)
+    auth_scope: StrictStr = Field(min_length=1, max_length=128)
+    redistributable: StrictBool
+    license_terms: StrictStr | None = Field(default=None, max_length=2048)
+    source_url: StrictStr = Field(min_length=1, max_length=2048)
+    acquisition_instructions: StrictStr | None = Field(default=None, max_length=2048)
+
+    def asset(self) -> PluginAsset:
+        return PluginAsset(
+            path=self.path, size_bytes=self.size_bytes, sha256=self.sha256
+        )
+
+
+class PluginWeightPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    weights: list[PluginWeight] = Field(min_length=1, max_length=512)
+    selections: list[PluginAssetSelection] = Field(min_length=1, max_length=1024)
+
+    @model_validator(mode="after")
+    def validate_inventory(self):
+        inventory = {w.path: w.asset() for w in self.weights}
+        if len(inventory) != len(self.weights) or len(
+            {w.id for w in self.weights}
+        ) != len(self.weights):
+            raise ValueError("duplicate weight path or id")
+        for weight in self.weights:
+            if not weight.path.startswith("models/"):
+                raise ValueError("weights must reside under models/")
+        referenced = set()
+        for selection in self.selections:
+            if selection.asset_free:
+                raise ValueError("weight plan selections must reference weights")
+            for asset in selection.assets:
+                if inventory.get(asset.path) != asset:
+                    raise ValueError("selection does not match pinned weight")
+                referenced.add(asset.path)
+        if referenced != inventory.keys():
+            raise ValueError("unreferenced weight")
+        return self
+
+    def descriptor(self, plugin_id: str, version: str) -> PluginAssetDescriptor:
+        canonical = json.dumps(
+            self.model_dump(mode="json", exclude_none=True),
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        return PluginAssetDescriptor(
+            schema_version=1,
+            plugin_id=plugin_id,
+            plugin_version=version,
+            artifact=None,
+            asset_manifest_sha256=hashlib.sha256(canonical).hexdigest(),
+            selections=self.selections,
+        )
+
+
+class PluginWeightRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    expected_asset_revision: int = Field(ge=1, strict=True)
+    descriptor_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approved: list[PluginSelectionKey] = Field(max_length=1024)
+    accepted_licenses: list[StrictStr] = Field(max_length=128)
+
+    def resolve(
+        self, plan: PluginWeightPlan, state: PluginAssetApprovalState
+    ) -> list[PluginWeight]:
+        decision = state.decision
+        if (
+            decision is None
+            or state.revision != self.expected_asset_revision
+            or decision.descriptor_sha256 != self.descriptor_sha256
+            or decision.descriptor
+            != plan.descriptor(
+                decision.descriptor.plugin_id, decision.descriptor.plugin_version
+            )
+        ):
+            raise ValueError("权重清单或授权已变更，请刷新实例后重新确认")
+        keys = {
+            (item.model_id, tuple(sorted(item.variants.items())))
+            for item in self.approved
+        }
+        selected = [
+            s
+            for s in plan.selections
+            if (s.model_id, tuple(sorted(s.variants.items()))) in keys
+        ]
+        if len(selected) != len(self.approved):
+            raise ValueError("所选模型规格重复或不在安装清单内")
+        paths = {a.path for s in selected for a in s.assets}
+        weights = [w for w in plan.weights if w.path in paths]
+        licenses = {w.license for w in weights}
+        if licenses != set(self.accepted_licenses) or len(licenses) != len(
+            self.accepted_licenses
+        ):
+            raise ValueError("请逐项确认所选权重的许可和使用权限")
+        for weight in weights:
+            policy = (decision.descriptor.plugin_id, weight.license, weight.auth_scope)
+            if policy == ("rapidocr", "Apache-2.0", "public"):
+                source = r"https://www\.modelscope\.cn/models/RapidAI/RapidOCR/resolve/v\d+\.\d+\.\d+/onnx/"
+            elif (
+                policy == ("yolo", "AGPL-3.0-only", "license:agpl-3.0")
+                and not weight.redistributable
+            ):
+                source = r"https://github\.com/ultralytics/assets/releases/download/v\d+\.\d+\.\d+/"
+            else:
+                raise ValueError(f"权重 {weight.id} 的许可或授权范围尚未核实")
+            if not re.fullmatch(
+                source + re.escape(weight.path.removeprefix("models/")),
+                weight.source_url,
+            ):
+                raise ValueError(f"权重 {weight.id} 的下载来源与许可不符")
+        return weights
+
+    def approval(
+        self,
+        state: PluginAssetApprovalState,
+        weights: list[PluginWeight],
+        installation_revision: int,
+        job_id: UUID,
+    ) -> PluginAssetApprovalUpdate:
+        prior = state.decision
+        assert prior is not None
+        inventory = {asset.path: asset for asset in prior.inventory}
+        inventory.update((w.path, w.asset()) for w in weights)
+        return PluginAssetApprovalUpdate(
+            expected_revision=state.revision,
+            expected_installation_revision=installation_revision,
+            descriptor=prior.descriptor,
+            descriptor_sha256=self.descriptor_sha256,
+            runtime_instance_id=prior.runtime_instance_id,
+            approved=self.approved,
+            inventory=list(inventory.values()),
+            weight_job_id=job_id,
+        )
 
 
 def resolve_plugin_selection(health_meta, context):

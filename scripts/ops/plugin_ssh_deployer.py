@@ -101,6 +101,16 @@ class RemoteHostFacts:
     def normalized_arch(self) -> str:
         return normalize_cpu_arch(self.arch)
 
+    def gpu_driver(self, gpu_uuid: str) -> str:
+        for gpu in self.gpus:
+            if gpu["physical_gpu_uuid"] == gpu_uuid:
+                driver = gpu.get("driver_version", self.nvidia_driver_version)
+                if driver:
+                    return driver
+        raise SshPreflightError(
+            f"无法核实物理卡 {gpu_uuid} 的驱动版本，拒绝使用旧资格报告"
+        )
+
     def to_target_machine_spec(
         self,
         *,
@@ -137,6 +147,8 @@ class RemoteUvPackageFacts:
     lockfile_sha256: str
     entrypoint: list[str]
     entrypoint_sha256: str
+    python_requirement: str | None = None
+    declared_execution_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -360,6 +372,23 @@ def _parse_remote_image_inspect_line(
     return img_id, img_arch, img_os, digests
 
 
+def probe_remote_platform(client: paramiko.SSHClient) -> tuple[str, str, str | None]:
+    rc, uname_out, _ = _exec_fixed(client, "uname -sm", timeout=10)
+    if rc != 0 or len(uname_out.split()) != 2:
+        raise SshPreflightError("无法确认远端主机操作系统与 CPU 架构")
+    os_name, arch = uname_out.split()
+    py_rc, py_out, _ = _exec_fixed(
+        client,
+        "python3 -c 'import sys; print(f\"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}\")' 2>/dev/null || true",
+        timeout=10,
+    )
+    return (
+        os_name.lower(),
+        arch,
+        py_out.strip() if py_rc == 0 and py_out.strip() else None,
+    )
+
+
 def inspect_remote_host(
     client: paramiko.SSHClient,
     *,
@@ -378,20 +407,7 @@ def inspect_remote_host(
     ):
         raise SshDeployError("远端服务端口必须为 1..65535 的整数")
 
-    rc, uname_out, _ = _exec_fixed(client, "uname -sm", timeout=10)
-    os_name = "linux"
-    arch = "unknown"
-    if rc == 0 and uname_out.strip():
-        tokens = uname_out.strip().split()
-        if len(tokens) >= 2:
-            os_name = tokens[0].strip().lower()
-            arch = tokens[1].strip()
-        else:
-            arch = tokens[0].strip()
-    if arch == "unknown":
-        arc, arch_out, _ = _exec_fixed(client, "uname -m", timeout=10)
-        if arc == 0 and arch_out.strip():
-            arch = arch_out.strip()
+    os_name, arch, python_version = probe_remote_platform(client)
 
     brc, boot_out, _ = _exec_fixed(
         client, "cat /proc/sys/kernel/random/boot_id 2>/dev/null || true", timeout=10
@@ -423,17 +439,6 @@ def inspect_remote_host(
         timeout=10,
     )
     uv_ok = u_rc == 0
-
-    py_rc, py_out, _ = _exec_fixed(
-        client,
-        "python3 -c 'import sys; print(f\"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}\")' 2>/dev/null || true",
-        timeout=10,
-    )
-    python_version = (
-        py_out.strip().splitlines()[0].strip()
-        if py_rc == 0 and py_out.strip()
-        else None
-    )
 
     df_rc, df_out, _ = _exec_fixed(
         client, "df -Pm . | awk 'NR==2 {print $4}'", timeout=10
@@ -498,15 +503,7 @@ def inspect_remote_host(
             remote_image_id, remote_image_arch, _img_os, remote_image_digests = (
                 _parse_remote_image_inspect_line(img_out)
             )
-            if "@sha256:" in cleaned_ref and remote_image_digests:
-                expected_digest = (
-                    "@sha256:" + cleaned_ref.split("@sha256:", 1)[1].lower()
-                )
-                remote_has_image = any(
-                    d.lower().endswith(expected_digest) for d in remote_image_digests
-                )
-            else:
-                remote_has_image = True
+            remote_has_image = cleaned_ref in remote_image_digests
         if (
             not remote_has_image
             and expected_image_id
@@ -578,7 +575,7 @@ def validate_remote_host_preflight(
     requested_gpu_uuid: str | None = None,
     check_port_free: bool = True,
 ) -> str | None:
-    if facts.os_name and facts.os_name.lower() != "linux":
+    if not facts.os_name or facts.os_name.lower() != "linux":
         raise SshPreflightError(
             f"远端主机操作系统 {facts.os_name!r} 不受支持（当前仅支持 Linux 节点）"
         )
@@ -682,36 +679,29 @@ def _verify_remote_image_identity(
     if rc != 0 or not out.strip():
         return None, None
     img_id, img_arch, img_os, repo_digests = _parse_remote_image_inspect_line(out)
-    if img_os and img_os != "linux":
+    if img_os != "linux":
         raise SshDeployError(f"远端镜像操作系统 {img_os!r} 与 Linux 主机不匹配")
-    host_norm = normalize_cpu_arch(remote_host_arch)
-    if img_arch:
-        img_norm = normalize_cpu_arch(img_arch)
-        if (
-            host_norm in {"amd64", "arm64"}
-            and img_norm != "unknown"
-            and img_norm != host_norm
-        ):
-            raise SshDeployError(
-                f"远端镜像架构（{img_arch}）与远端主机架构（{remote_host_arch}）不匹配"
-            )
-        if expected_arch and normalize_cpu_arch(expected_arch) not in {
-            "unknown",
-            img_norm,
-        }:
-            raise SshDeployError(
-                f"远端镜像实际架构（{img_arch}）与期望架构（{expected_arch}）不一致"
-            )
-    if expected_image_id and img_id and img_id != expected_image_id:
+    if not _IMAGE_ID_RE.fullmatch(img_id or ""):
+        raise SshDeployError("无法核实远端镜像 ID")
+    img_norm = normalize_cpu_arch(img_arch)
+    if img_norm == "unknown" or img_norm != normalize_cpu_arch(remote_host_arch):
+        raise SshDeployError(
+            f"远端镜像架构（{img_arch}）与远端主机架构（{remote_host_arch}）不匹配"
+        )
+    if expected_arch and normalize_cpu_arch(expected_arch) != img_norm:
+        raise SshDeployError(
+            f"远端镜像实际架构（{img_arch}）与期望架构（{expected_arch}）不一致"
+        )
+    if expected_image_id and img_id != expected_image_id:
         raise SshDeployError(
             f"远端镜像 ID 校验失败（期望 {expected_image_id}，实际 {img_id}）"
         )
-    if require_repo_digest and "@sha256:" in pinned_ref and repo_digests:
-        expected_suffix = "@sha256:" + pinned_ref.split("@sha256:", 1)[1].lower()
-        if not any(d.lower().endswith(expected_suffix) for d in repo_digests):
-            raise SshDeployError(
-                f"远端镜像摘要与锁定引用 {pinned_ref} 不匹配（实际 RepoDigests={list(repo_digests)}）"
-            )
+    if (
+        require_repo_digest or not expected_image_id
+    ) and pinned_ref not in repo_digests:
+        raise SshDeployError(
+            f"远端镜像摘要与锁定引用 {pinned_ref} 不匹配（实际 RepoDigests={list(repo_digests)}）"
+        )
     return img_id, img_arch
 
 
@@ -849,6 +839,7 @@ def ensure_remote_image(
         require_repo_digest=False,
     )
     if img_id is None and expected_image_id:
+        loaded_target = expected_image_id
         img_id, img_arch = _verify_remote_image_identity(
             client,
             image_target=expected_image_id,
@@ -924,9 +915,20 @@ def inspect_remote_plugin_image(
     return {
         "image_id": image_id,
         "architecture": arch,
+        "os": doc.get("Os"),
         "manifest": manifest,
         "qualification_command": qual_cmd,
     }
+
+
+def _managed_model_compatibility_json(manifest: Any) -> str:
+    return json.dumps(
+        [
+            item.model_dump(mode="json") if hasattr(item, "model_dump") else item
+            for item in getattr(manifest, "managed_model_compatibility", None) or ()
+        ],
+        separators=(",", ":"),
+    )
 
 
 def _build_remote_container_env(
@@ -987,7 +989,6 @@ def _build_remote_container_env(
         version = getattr(manifest, "version", None)
         asset_sha = getattr(manifest, "asset_manifest_sha256", None)
         allowed_assets = getattr(manifest, "allowed_asset_sources", None) or []
-        compat = getattr(manifest, "managed_model_compatibility", None) or []
         if plugin_id:
             env["YOAO_PLUGIN_ID"] = str(plugin_id)
         if version:
@@ -995,12 +996,8 @@ def _build_remote_container_env(
         if asset_sha:
             env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = str(asset_sha)
         env["YOAO_PLUGIN_ASSET_ORIGINS"] = ",".join(str(x) for x in allowed_assets)
-        env["YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY"] = json.dumps(
-            [
-                item.model_dump(mode="json") if hasattr(item, "model_dump") else item
-                for item in compat
-            ],
-            separators=(",", ":"),
+        env["YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY"] = (
+            _managed_model_compatibility_json(manifest)
         )
     return env
 
@@ -1355,6 +1352,8 @@ def deploy_remote_container(
             raise SshDeployError(
                 "远端 CUDA 容器缺少已校验的 GPU 生命周期资格报告，禁止跳过验证或降级为 CPU"
             )
+        if qualification_report["gpu"]["driver_version"] != facts.gpu_driver(gpu_uuid):
+            raise SshDeployError("远端 GPU 驱动已变化，请重新执行资格测试")
         canonical_q = json.dumps(
             dict(qualification_report),
             sort_keys=True,
@@ -1583,73 +1582,30 @@ def stage_remote_uv_package_archive(
         raise SshDeployError(f"创建远端 uv 插件包缓存目录失败：{err_root.strip()}")
     remote_pkg_root = out_root.strip().splitlines()[-1].strip()
     remote_archive = f"{remote_pkg_root}/{norm_sha}.archive"
-    remote_extract_dir = f"{remote_pkg_root}/{norm_sha}"
 
+    from yoao import _plugin_uv_archive
+
+    quoted_archive = shlex.quote(remote_archive)
     rc_hit, out_hit, _ = _exec_fixed(
         client,
-        f"test -f {shlex.quote(remote_extract_dir + '/.verified_sha256')} && "
-        f"cat {shlex.quote(remote_extract_dir + '/.verified_sha256')}",
-        timeout=10,
+        f"test ! -L {quoted_archive} && test -f {quoted_archive} && sha256sum {quoted_archive}",
+        timeout=120,
     )
-    if rc_hit == 0 and out_hit.strip().lower() == norm_sha:
-        rc_dir, out_dir, _ = _exec_fixed(
-            client,
-            f"cat {shlex.quote(remote_extract_dir + '/.package_dir')} 2>/dev/null || true",
-            timeout=10,
-        )
-        if rc_dir == 0 and out_dir.strip():
-            return out_dir.strip().splitlines()[-1].strip()
+    if rc_hit != 0 or out_hit.split()[:1] != [norm_sha]:
+        import secrets
 
-    sftp = client.open_sftp()
-    try:
-        sftp.put(str(archive_path), f"{remote_archive}.part")
-    finally:
-        sftp.close()
+        remote_part = f"{remote_archive}.{secrets.token_hex(12)}.part"
+        sftp = client.open_sftp()
+        try:
+            sftp.put(str(archive_path), remote_part)
+            sftp.posix_rename(remote_part, remote_archive)
+        finally:
+            sftp.close()
 
-    py_extract = (
-        "import hashlib, os, pathlib, shutil, stat, sys, tarfile, zipfile\n"
-        f"part = pathlib.Path({remote_archive + '.part'!r})\n"
-        f"dest_arc = pathlib.Path({remote_archive!r})\n"
-        f"out_dir = pathlib.Path({remote_extract_dir!r})\n"
-        f"expected = {norm_sha!r}\n"
-        "h = hashlib.sha256()\n"
-        "with part.open('rb') as f:\n"
-        "    for chunk in iter(lambda: f.read(1024*1024), b''):\n"
-        "        h.update(chunk)\n"
-        "actual = h.hexdigest().lower()\n"
-        "if actual != expected:\n"
-        "    part.unlink(missing_ok=True)\n"
-        "    raise SystemExit(f'sha256 mismatch: {actual} != {expected}')\n"
-        "os.replace(part, dest_arc)\n"
-        "staging = out_dir.parent / (out_dir.name + '.staging')\n"
-        "if staging.exists(): shutil.rmtree(staging)\n"
-        "staging.mkdir(mode=0o700, parents=True)\n"
-        "if zipfile.is_zipfile(dest_arc):\n"
-        "    with zipfile.ZipFile(dest_arc, 'r') as zf:\n"
-        "        for info in zf.infolist():\n"
-        "            p = pathlib.PurePosixPath(info.filename)\n"
-        "            if p.is_absolute() or '..' in p.parts: raise SystemExit('unsafe zip member')\n"
-        "            if stat.S_ISLNK(info.external_attr >> 16): raise SystemExit('symlink forbidden')\n"
-        "            zf.extract(info, staging)\n"
-        "else:\n"
-        "    with tarfile.open(dest_arc, 'r:*') as tf:\n"
-        "        for m in tf.getmembers():\n"
-        "            p = pathlib.PurePosixPath(m.name)\n"
-        "            if p.is_absolute() or '..' in p.parts: raise SystemExit('unsafe tar member')\n"
-        "            if m.issym() or m.islnk() or m.isdev() or m.isfifo(): raise SystemExit('unsafe tar entry')\n"
-        "        tf.extractall(staging)\n"
-        "entries = [e for e in staging.iterdir() if not e.name.startswith('.')]\n"
-        "pkg_root = entries[0] if (len(entries) == 1 and entries[0].is_dir() and not (staging / 'yoao-plugin.json').exists()) else staging\n"
-        "if out_dir.exists(): shutil.rmtree(out_dir)\n"
-        "os.replace(staging, out_dir)\n"
-        "final_pkg = out_dir / pkg_root.name if pkg_root != staging else out_dir\n"
-        "(out_dir / '.package_dir').write_text(str(final_pkg), encoding='utf-8')\n"
-        "(out_dir / '.verified_sha256').write_text(expected, encoding='utf-8')\n"
-        "print(str(final_pkg))\n"
-    )
+    py_extract = Path(_plugin_uv_archive.__file__).read_text(encoding="utf-8")
     rc_ex, out_ex, err_ex = _exec_fixed(
         client,
-        f"python3 -c {shlex.quote(py_extract)}",
+        f"python3 -I -c {shlex.quote(py_extract)} {quoted_archive} {norm_sha}",
         timeout=120,
     )
     if rc_ex != 0 or not out_ex.strip():
@@ -1672,11 +1628,7 @@ def inspect_remote_uv_package(
         python_version_satisfies,
         select_target_artifact,
     )
-    from yoao_inference_contract.plugin import (
-        InferenceExtensionManifestV1,
-        PluginImageManifest,
-        PluginManifest,
-    )
+    from yoao._plugin_uv import project_uv_manifest
 
     if source_tier != "official":
         raise SshDeployError(
@@ -1694,6 +1646,8 @@ def inspect_remote_uv_package(
         "if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):\n"
         "    sys.exit('not_regular_dir')\n"
         "real_pkg = os.path.realpath(pkg)\n"
+        "if real_pkg != os.path.normpath(pkg):\n"
+        "    sys.exit('symlink_in_package_path')\n"
         "lock_name = None\n"
         "lock_sha = None\n"
         "for cand in ('uv.lock', 'requirements.lock'):\n"
@@ -1817,6 +1771,8 @@ def inspect_remote_uv_package(
                 )
             except UnsupportedTargetError as exc:
                 raise SshPreflightError(str(exc)) from None
+            if selected_target.python_version:
+                python_requirement = selected_target.python_version
             if (
                 selected_target.lockfile_sha256
                 and selected_target.lockfile_sha256 != lock_sha256
@@ -1833,49 +1789,9 @@ def inspect_remote_uv_package(
                 f"当前远端主机为 {effective_target.python_version}。"
             )
 
-    if "extension" in raw_manifest or "extension_point" in raw_manifest:
-        layered_input = dict(raw_manifest)
-        layered_input.pop("artifact", None)
-        ext_block = dict(layered_input.get("extension") or {})
-        ext_block["execution_mode"] = "direct"
-        layered_input["extension"] = ext_block
-        try:
-            projected = InferenceExtensionManifestV1.model_validate(
-                layered_input
-            )._projected_fields()
-        except Exception as exc:
-            raise SshDeployError(
-                f"远端 uv_venv 插件分层清单契约校验失败：{exc}"
-            ) from exc
-        manifest_payload = {
-            **projected,
-            "execution_mode": "uv_venv",
-            "lockfile_sha256": lock_sha256,
-        }
-    else:
-        manifest_payload = {
-            **raw_manifest,
-            "execution_mode": "uv_venv",
-            "lockfile_sha256": lock_sha256,
-        }
-    if selected_target is not None and selected_target.entrypoint:
-        manifest_payload["entrypoint"] = list(selected_target.entrypoint)
-    for extra_key in (
-        "artifact",
-        "requires_python",
-        "python_version",
-        "target_artifacts",
-        "weights",
-        "extension",
-        "assets",
-    ):
-        manifest_payload.pop(extra_key, None)
     try:
-        image_manifest = PluginImageManifest.model_validate(manifest_payload)
-        manifest = PluginManifest.model_validate(
-            {**image_manifest.model_dump(mode="python"), "artifact": None}
-        )
-    except Exception as exc:
+        manifest = project_uv_manifest(raw_manifest, selected_target, lock_sha256)
+    except ValueError as exc:
         raise SshDeployError(f"远端 uv_venv 插件清单契约校验失败：{exc}") from exc
 
     validated_ep = _validate_remote_uv_entrypoint(real_pkg, manifest.entrypoint or [])
@@ -1887,6 +1803,134 @@ def inspect_remote_uv_package(
         lockfile_sha256=lock_sha256,
         entrypoint=validated_ep,
         entrypoint_sha256=entrypoint_sha256,
+        python_requirement=python_requirement,
+        declared_execution_mode=raw_manifest.get(
+            "execution_mode", ext_raw.get("execution_mode")
+        ),
+    )
+
+
+def _uv_weight_plan_sha256(manifest: Any) -> str | None:
+    if getattr(manifest, "weight_plan", None) is None:
+        return None
+    return manifest.asset_manifest_sha256
+
+
+_REMOTE_UV_CACHE_LAUNCH = """
+import json, subprocess, sys
+from pathlib import Path
+
+request = sys.stdin.buffer.readline()
+program = sys.stdin.buffer.read()
+root = Path.home().resolve() / '.local/state/yoao-remote-plugins'
+state = root / sys.argv[1]
+cache = root / '.weight-cache'
+venv = state / 'venv'
+data = state / 'data'
+if any(path.resolve() != path for path in (state, venv / 'bin', data, cache)):
+    sys.exit(10)
+if json.loads(request) is None:
+    index = cache / 'index.json'
+    owner = 'installation:' + state.name
+    if not index.exists() or owner not in json.loads(index.read_bytes())['refs']:
+        sys.exit(0)
+elif not data.is_dir():
+    sys.exit(10)
+python = venv / 'bin/python'
+if not python.is_file() or not (venv / 'pyvenv.cfg').is_file():
+    sys.exit(10)
+result = subprocess.run([python, '-I', '-B', '-c', program, str(state)], input=request)
+sys.exit(result.returncode)
+"""
+
+_REMOTE_UV_CACHE_ACTION = b"""
+state = Path(sys.argv[1])
+owner = 'installation:' + state.name
+cache = PluginArtifactCache(state.parent / '.weight-cache')
+request = json.load(sys.stdin)
+if request is None:
+    cache.release_owner_refs(owner)
+else:
+    weights = [WeightArtifactSpec.from_mapping(item) for item in request.pop('weights')]
+    data = state / 'data'
+    if any(not weight.path.startswith('models/') for weight in weights):
+        sys.exit(10)
+    try:
+        files = cache.materialize_weights_for_owner(
+            weights, target_data_dir=data, owner_ref=owner,
+            enforce_license_acceptance=True, **request,
+        )
+    except ArtifactAuthorizationError:
+        sys.exit(11)
+    except ArtifactIntegrityError:
+        sys.exit(12)
+    except InsufficientDiskSpaceError:
+        sys.exit(13)
+    except (ArtifactCacheError, httpx.HTTPError):
+        sys.exit(14)
+    print(sum(file.cache_hit for file in files))
+"""
+
+
+def _remote_uv_cache(
+    client: paramiko.SSHClient, installation_id: str, request: dict[str, Any] | None
+) -> int:
+    from yoao import plugin_artifact_cache
+
+    if not _SAFE_ID_RE.fullmatch(installation_id):
+        raise SshDeployError("无效的安装标识")
+    command = shlex.join(
+        ["python3", "-I", "-c", _REMOTE_UV_CACHE_LAUNCH, installation_id]
+    )
+    stdin, stdout, _stderr = client.exec_command(command, timeout=1800)
+    try:
+        stdin.write(json.dumps(request).encode("utf-8") + b"\n")
+        stdin.write(Path(plugin_artifact_cache.__file__).read_bytes())
+        stdin.write(_REMOTE_UV_CACHE_ACTION)
+        stdin.flush()
+        stdin.channel.shutdown_write()
+    finally:
+        stdin.close()
+    out = stdout.read().strip()
+    rc = stdout.channel.recv_exit_status()
+    if rc != 0:
+        reason = {
+            10: "安装目录或独立 uv 环境缺失或不安全",
+            11: "未获访问授权或许可确认",
+            12: "权重大小或 SHA-256 校验失败",
+            13: "可用磁盘空间不足",
+            14: "权重下载或缓存失败",
+        }.get(rc, f"退出码 {rc}")
+        raise SshDeployError(f"远端 uv 权重缓存操作失败：{reason}")
+    if request is None:
+        return 0
+    hits = int(out) if out.isdigit() else -1
+    if not 0 <= hits <= len(request["weights"]):
+        raise SshDeployError("远端 uv 权重缓存回执无效")
+    return hits
+
+
+def prepare_remote_uv_weights(
+    client: paramiko.SSHClient,
+    *,
+    installation_id: str,
+    plugin_id: str,
+    plugin_version: str,
+    weights: list[dict],
+    caller_auth_scopes: list[str],
+    accepted_licenses: list[str],
+) -> int:
+    """Materialize an authorized selection on the SSH target and count cache hits."""
+    return _remote_uv_cache(
+        client,
+        installation_id,
+        {
+            "plugin_id": plugin_id,
+            "plugin_version": plugin_version,
+            "weights": weights,
+            "caller_auth_scopes": caller_auth_scopes,
+            "accepted_licenses": accepted_licenses,
+        },
     )
 
 
@@ -1940,8 +1984,10 @@ def deploy_remote_uv(
         raise SshDeployError("远端 uv 插件依赖锁摘要已变更，拒绝在未重新审批下启动")
     if current_check.entrypoint_sha256 != pkg_facts.entrypoint_sha256:
         raise SshDeployError("远端 uv 插件启动入口已漂移，拒绝启动")
+    if current_check != pkg_facts:
+        raise SshDeployError("远端 uv 插件清单或目标约束已变更，拒绝启动")
 
-    state_rel = f"$HOME/.local/state/yoao-remote-plugins/{installation_id}"
+    state_rel = f'"$HOME/.local/state/yoao-remote-plugins/{installation_id}"'
     rc, state_out, err = _exec_fixed(
         client,
         f"mkdir -p -m 0700 {state_rel}/logs {state_rel}/data && realpath {state_rel}",
@@ -1975,10 +2021,11 @@ def deploy_remote_uv(
                 f"-r {shlex.quote(pkg_facts.lockfile_path)}"
             )
         prep_cmd = (
+            'export UV_PYTHON="$(command -v python3)" && '
             'export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" && '
             f"rm -rf {shlex.quote(staging_venv)} && "
             f"cd {shlex.quote(pkg_facts.package_path)} && "
-            f"uv venv --no-project {shlex.quote(staging_venv)} && "
+            f'uv venv --no-project --python "$UV_PYTHON" {shlex.quote(staging_venv)} && '
             f"({sync_step}) && "
             f"printf '%s\\n' {shlex.quote(pkg_facts.lockfile_sha256)} > {shlex.quote(staging_venv + '/.yoao-lock-sha256')} && "
             f"rm -rf {shlex.quote(venv_dir)} && "
@@ -2016,6 +2063,10 @@ def deploy_remote_uv(
         "registry_id": registry_id,
         "plugin_id": getattr(pkg_facts.manifest, "plugin_id", None),
         "plugin_version": getattr(pkg_facts.manifest, "version", None),
+        "managed_model_compatibility": _managed_model_compatibility_json(
+            pkg_facts.manifest
+        ),
+        "asset_manifest_sha256": _uv_weight_plan_sha256(pkg_facts.manifest),
         "logical_device": logical_device,
         "gpu_uuid": gpu_uuid,
         "gpu_resource_id": gpu_resource_id,
@@ -2044,12 +2095,17 @@ def deploy_remote_uv(
         "    'HOME': data_dir,\n"
         "    'VIRTUAL_ENV': venv_dir,\n"
         "    'PYTHONNOUSERSITE': '1',\n"
+        "    'PYTHONDONTWRITEBYTECODE': '1',\n"
         "    'YOAO_PLUGIN_DATA_DIR': data_dir,\n"
         "    'YOAO_PLUGIN_INSTALLATION_ID': spec['installation_id'],\n"
         "    'YOAO_PLUGIN_DEVICE': spec['logical_device'],\n"
         "    'YOAO_PLUGIN_HOST': '0.0.0.0',\n"
         "    'YOAO_PLUGIN_PORT': str(spec['host_port']),\n"
+        "    'YOAO_PLUGIN_EXECUTION_MODE': 'uv_venv',\n"
+        "    'YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY': spec['managed_model_compatibility'],\n"
         "}\n"
+        "if spec['asset_manifest_sha256']:\n"
+        "    env['YOAO_PLUGIN_ASSET_MANIFEST_SHA256'] = spec['asset_manifest_sha256']\n"
         "if spec.get('has_auth_token'):\n"
         "    env['YOAO_PLUGIN_AUTH_TOKEN_FILE'] = tok\n"
         "    env['YOAO_PLUGIN_TOKEN_FILE'] = tok\n"
@@ -2386,7 +2442,7 @@ def reconcile_remote_launch(
             "'{{.Id}}|{{.Image}}|{{.State.Running}}|"
             '{{index .Config.Labels "io.yoao.plugin.deploy_job"}}|'
             '{{index .Config.Labels "io.yoao.plugin.installation"}}|'
-            '{{index .Config.Labels "io.yoao.plugin.registry"}}\' '
+            '{{index .Config.Labels "io.yoao.plugin.registry"}}|{{.State.StartedAt}}\' '
             + shlex.quote(cname),
             timeout=15,
         )
@@ -2394,13 +2450,14 @@ def reconcile_remote_launch(
             raise SshTargetIdentityMismatchError(
                 "远端未找到与该安装标识绑定的受管容器，无法补录丢失回执"
             )
-        parts = out.strip().split("|", 5)
+        parts = out.strip().split("|", 6)
         cid = parts[0].strip().lower()
         img_id = parts[1].strip() if len(parts) > 1 else ""
         running = parts[2].strip().lower() == "true" if len(parts) > 2 else False
         lbl_job = parts[3].strip() if len(parts) > 3 else ""
         lbl_inst = parts[4].strip() if len(parts) > 4 else ""
         lbl_reg = parts[5].strip() if len(parts) > 5 else ""
+        started_at = parts[6].strip() if len(parts) > 6 else None
 
         if (
             not _CONTAINER_ID_RE.fullmatch(cid)
@@ -2416,6 +2473,7 @@ def reconcile_remote_launch(
             meta.get("job_id") != job_id
             or meta.get("installation_id") != installation_id
             or meta.get("container_id") != cid
+            or (meta.get("started_at") and meta["started_at"] != started_at)
         ):
             raise SshTargetIdentityMismatchError(
                 "拒绝接管：远端 launch-meta.json 与运行容器身份不一致"
@@ -2461,6 +2519,7 @@ def reconcile_remote_launch(
             "registry_id": registry_id,
             "container_id": cid,
             "image_id": img_id,
+            "started_at": started_at,
             "artifact": expected_artifact or meta.get("artifact"),
             "qualification_sha256": qual_sha if isinstance(qual_sha, str) else None,
             "qualification_report": qual_report,
@@ -2490,6 +2549,13 @@ def reconcile_remote_launch(
             "拒绝接管：远端 uv 启动入口与预留清单不一致"
         )
 
+    if not all(
+        meta.get(key)
+        for key in ("pid", "pgid", "start_ticks", "launch_generation", "host_boot_id")
+    ):
+        raise SshTargetIdentityMismatchError(
+            "远端 uv 启动身份不完整，无法核实进程组、时钟和代次"
+        )
     pid = int(meta["pid"])
     pgid = int(meta["pgid"]) if meta.get("pgid") is not None else None
     start_ticks = (
@@ -2521,7 +2587,8 @@ def reconcile_remote_launch(
         "pid": pid,
         "pgid": pgid,
         "start_ticks": start_ticks,
-        "launch_generation": int(meta.get("launch_generation") or 1),
+        "launch_generation": int(meta["launch_generation"]),
+        "host_boot_id": meta["host_boot_id"],
         "python_executable": str(meta["python_executable"]),
         "venv_path": venv_path,
         "entrypoint": list(meta["entrypoint"]),
@@ -2645,34 +2712,45 @@ def _inspect_remote_container_identity(
     expected_container_id: str | None,
 ) -> tuple[bool, str | None, str | None, bool]:
     cname = f"yoao-plugin-{installation_id}"
-    rc, out, _ = _exec_fixed(
+    rc, out, inspect_error = _exec_fixed(
         client,
         "docker inspect --format "
         "'{{.Id}}|{{.Image}}|{{.State.Running}}|{{index .Config.Labels \"io.yoao.plugin.installation\"}}' "
         + shlex.quote(cname),
         timeout=15,
     )
-    if rc != 0 or not out.strip():
-        return False, None, None, False
+    if rc != 0:
+        if "no such" in inspect_error.lower():
+            return False, None, None, False
+        raise SshUncertainExitError("无法核实远端容器是否存在")
     line = out.strip()
-    if "|" not in line:
-        return True, line.lower(), None, True
+    if line.count("|") != 3:
+        raise SshTargetIdentityMismatchError("远端容器身份不完整，拒绝操作")
     parts = line.split("|", 3)
     actual_cid = parts[0].strip().lower() or None
     actual_img = parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
     running = parts[2].strip().lower() == "true" if len(parts) > 2 else False
     lbl_inst = parts[3].strip() if len(parts) > 3 else ""
+    if not _CONTAINER_ID_RE.fullmatch(actual_cid or "") or lbl_inst != installation_id:
+        raise SshTargetIdentityMismatchError("远端容器 ID 或安装标签不匹配，拒绝操作")
     if expected_container_id:
         exp = expected_container_id.strip().lower()
-        if actual_cid != exp or (lbl_inst and lbl_inst != installation_id):
+        if actual_cid != exp:
             raise SshTargetIdentityMismatchError(
                 f"远端容器身份已被替换（期望 container_id={exp[:12]}，实际 {(actual_cid or 'unknown')[:12]}），拒绝操作非受管容器"
             )
-    elif lbl_inst and lbl_inst != installation_id:
-        raise SshTargetIdentityMismatchError(
-            f"远端容器标签 installation={lbl_inst!r} 与目标实例 {installation_id!r} 不一致，拒绝操作"
-        )
     return True, actual_cid, actual_img, running
+
+
+def _remove_remote_uv_state(
+    client: paramiko.SSHClient, installation_id: str, state_rel: str
+) -> None:
+    _remote_uv_cache(client, installation_id, None)
+    rc, _, err = _exec_fixed(client, f"rm -rf {state_rel}", timeout=20)
+    if rc != 0:
+        raise SshUncertainExitError(
+            f"清理远端 uv 实例状态目录失败：{err.strip() or rc}"
+        )
 
 
 def manage_remote_instance(
@@ -2828,6 +2906,7 @@ def manage_remote_instance(
         )
         return {"operation": "restart", "ok": True, **launched}
 
+    state_rel = f'"{state_rel}"'
     if operation == "logs":
         rc, out, err = _exec_fixed(
             client, f"tail -n {int(tail)} {state_rel}/logs/plugin.log", timeout=15
@@ -2857,10 +2936,11 @@ def manage_remote_instance(
             chk_rc, chk_out, _ = _exec_fixed(
                 client,
                 f"if test -e {state_rel}/launch-meta.json || test -e {state_rel}/pid; "
-                f"then echo PRESENT; else rm -rf {state_rel} && echo CLEAN; fi",
+                "then echo PRESENT; else echo CLEAN; fi",
                 timeout=15,
             )
             if chk_rc == 0 and chk_out.strip() == "CLEAN":
+                _remove_remote_uv_state(client, installation_id, state_rel)
                 return {"operation": "uninstall", "ok": True, "verified_dead": True}
         raise SshTargetIdentityMismatchError(
             "缺少远端受管 uv 进程的启动身份证据（PID/start_ticks/launch_generation），拒绝盲目发送信号"
@@ -2929,11 +3009,7 @@ def manage_remote_instance(
             stop=True,
         )
         if operation == "uninstall":
-            rm_rc, _, rm_err = _exec_fixed(client, f"rm -rf {state_rel}", timeout=20)
-            if rm_rc != 0:
-                raise SshUncertainExitError(
-                    f"清理远端 uv 实例状态目录失败：{rm_err.strip() or rm_rc}"
-                )
+            _remove_remote_uv_state(client, installation_id, state_rel)
         return {
             "operation": operation,
             "ok": True,
@@ -2965,8 +3041,19 @@ def manage_remote_instance(
         target_port=host_port,
     )
     pkg_facts = inspect_remote_uv_package(
-        client, package_path=package_path, source_tier="official"
+        client,
+        package_path=package_path,
+        source_tier="official",
+        target=facts.to_target_machine_spec(
+            device="cuda" if spec_src.get("gpu_uuid") else "cpu",
+            execution_mode="uv_venv",
+        ),
     )
+    approved_manifest = spec_src.get("manifest")
+    if approved_manifest is not None and _uv_weight_plan_sha256(
+        approved_manifest
+    ) != _uv_weight_plan_sha256(pkg_facts.manifest):
+        raise SshDeployError("远端 uv 权重清单已漂移，请通过版本更新流程升级")
     expected_lock = spec_src.get("lockfile_sha256") or proc_meta.get("lockfile_sha256")
     expected_ep_sha = spec_src.get("entrypoint_sha256") or proc_meta.get(
         "entrypoint_sha256"
@@ -3005,6 +3092,77 @@ def _normalize_executor_api_url(api_base_url: str) -> str:
     return f"{cleaned}/api/v1/internal/training"
 
 
+def _training_channel_api_url(port: int) -> str:
+    if not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise SshDeployError("受限训练通道端口必须在 1024..65535 之间")
+    return f"http://127.0.0.1:{port}/api/v1/internal/training"
+
+
+def _sync_remote_training_api_url(
+    client: paramiko.SSHClient, *, node_id: str, slot_ids: Sequence[str], api_url: str
+) -> None:
+    if (
+        not _SAFE_ID_RE.fullmatch(node_id)
+        or not slot_ids
+        or any(not _SAFE_ID_RE.fullmatch(sid) for sid in slot_ids)
+    ):
+        raise SshDeployError("缺少有效的训练节点或槽位标识")
+    script = """\
+import os, stat, sys, tempfile
+from pathlib import Path
+
+node, url, *slots = sys.argv[1:]
+root = Path.home() / ".config" / "yoao-training-slots" / node
+updates = []
+for slot in slots:
+    path = root / (node + "-" + slot + ".env")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise SystemExit("unsafe slot environment: " + slot)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    keys = [i for i, line in enumerate(lines) if line.startswith("TRAINING_API_URL=")]
+    if len(keys) != 1 or "TRAINING_NODE_ID=" + node not in lines:
+        raise SystemExit("unexpected slot environment: " + slot)
+    i = keys[0]
+    if lines[i] != "TRAINING_API_URL=" + url:
+        if not any(line.startswith("TRAINING_DIRECT_API_URL=") for line in lines):
+            lines.append("TRAINING_DIRECT_API_URL=" + lines[i].split("=", 1)[1])
+        lines[i] = "TRAINING_API_URL=" + url
+        updates.append((path, lines))
+for path, lines in updates:
+    fd, name = tempfile.mkstemp(dir=root, prefix=".slot-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("\\n".join(lines) + "\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+"""
+    rc, _, err = _exec_fixed(
+        client, shlex.join(["python3", "-c", script, node_id, api_url, *slot_ids])
+    )
+    if rc != 0:
+        raise SshDeployError(f"同步远端训练槽位控制地址失败：{err.strip() or rc}")
+
+
+def sync_remote_training_channel(
+    client: paramiko.SSHClient,
+    *,
+    node_id: str,
+    slot_ids: list[str],
+    control_channel_port: int,
+) -> None:
+    _sync_remote_training_api_url(
+        client,
+        node_id=node_id,
+        slot_ids=slot_ids,
+        api_url=_training_channel_api_url(control_channel_port),
+    )
+
+
 def probe_remote_training_gpus(client: paramiko.SSHClient) -> list[dict[str, Any]]:
     rc, out, _ = _exec_fixed(
         client,
@@ -3037,6 +3195,8 @@ def provision_remote_training_node(
     node_id: str,
     api_base_url: str,
     issued_slots: list[dict[str, Any]],
+    installed_slot_ids: Sequence[str] = (),
+    control_channel_port: int | None = None,
     unit_template_text: str | None = None,
     state_root: str = "/var/lib/yoao-training-executor",
     repo_root: str = "/opt/yoao",
@@ -3045,11 +3205,42 @@ def provision_remote_training_node(
 ) -> dict[str, Any]:
     if not _SAFE_ID_RE.fullmatch(node_id):
         raise SshDeployError("无效的训练节点标识")
+    for slot in issued_slots:
+        if not _SAFE_ID_RE.fullmatch(str(slot["slot_id"])):
+            raise SshDeployError(f"无效的训练槽位标识：{slot['slot_id']!r}")
     preview_count = sum(1 for s in issued_slots if s.get("purpose") == "preview")
     if preview_count > 1:
         raise SshDeployError("单个训练节点最多只能启动一个 CPU 预览监督器")
 
-    executor_api_url = _normalize_executor_api_url(api_base_url)
+    direct_api_url = _normalize_executor_api_url(api_base_url)
+    executor_api_url = (
+        _training_channel_api_url(control_channel_port)
+        if control_channel_port is not None
+        else direct_api_url
+    )
+    if installed_slot_ids:
+        _sync_remote_training_api_url(
+            client,
+            node_id=node_id,
+            slot_ids=installed_slot_ids,
+            api_url=executor_api_url,
+        )
+    installed_units_by_slot = {
+        sid: f"yoao-training-executor@{node_id}-{sid}.service"
+        for sid in installed_slot_ids
+    }
+    skipped_existing = list(installed_units_by_slot.values())
+    configured_units: list[str] = []
+    report = {
+        "node_id": node_id,
+        "configured_units": configured_units,
+        "skipped_existing": skipped_existing,
+        "installed_units_by_slot": installed_units_by_slot,
+        "uses_docker_bridge": False,
+    }
+    if not issued_slots:
+        return report
+
     env_dir_rel = f"$HOME/.config/yoao-training-slots/{node_id}"
     rc, env_out, err = _exec_fixed(
         client,
@@ -3108,9 +3299,6 @@ def provision_remote_training_node(
         if cand_lp.startswith("/"):
             remote_local_plugins_file = cand_lp
 
-    configured_units: list[str] = []
-    skipped_existing: list[str] = []
-    installed_units_by_slot: dict[str, str] = {}
     sftp = client.open_sftp()
     try:
         if unit_template_text:
@@ -3123,11 +3311,19 @@ def provision_remote_training_node(
                 .replace("@TRAINING_EXECUTOR_PYTHON@", effective_executor_python)
                 .replace("WantedBy=multi-user.target", "WantedBy=default.target")
             )
-            unit_path = f"{abs_user_systemd_dir}/yoao-training-executor@.service"
-            with sftp.open(unit_path, "wb") as unit_handle:
-                unit_handle.write(rendered_unit.encode("utf-8"))
-            sftp.chmod(unit_path, 0o644)
-            _exec_fixed(client, "systemctl --user daemon-reload", timeout=15)
+            for slot in issued_slots:
+                slot_id = str(slot["slot_id"])
+                unit_path = f"{abs_user_systemd_dir}/yoao-training-executor@{node_id}-{slot_id}.service"
+                with sftp.open(unit_path, "wb") as unit_handle:
+                    unit_handle.write(rendered_unit.encode("utf-8"))
+                sftp.chmod(unit_path, 0o644)
+            reload_rc, _, reload_err = _exec_fixed(
+                client, "systemctl --user daemon-reload", timeout=15
+            )
+            if reload_rc != 0:
+                raise SshDeployError(
+                    f"重载远端训练服务配置失败：{reload_err.strip() or reload_rc}"
+                )
 
         for slot in issued_slots:
             slot_id = str(slot["slot_id"])
@@ -3140,8 +3336,6 @@ def provision_remote_training_node(
                 else None
             )
             rotate = bool(slot.get("rotate_credentials", False))
-            if not _SAFE_ID_RE.fullmatch(slot_id):
-                raise SshDeployError(f"无效的训练槽位标识：{slot_id!r}")
             if purpose not in {"training", "preview"}:
                 raise SshDeployError(f"无效的训练槽位用途：{purpose!r}")
             if (
@@ -3162,6 +3356,12 @@ def provision_remote_training_node(
                 timeout=10,
             )
             if chk_rc == 0 and not rotate:
+                _sync_remote_training_api_url(
+                    client,
+                    node_id=node_id,
+                    slot_ids=[slot_id],
+                    api_url=executor_api_url,
+                )
                 skipped_existing.append(unit_name)
                 installed_units_by_slot[slot_id] = unit_name
                 if on_slot_installed is not None:
@@ -3183,6 +3383,7 @@ def provision_remote_training_node(
             device_kind = "gpu" if (purpose == "training" and gpu_uuid) else "cpu"
             env_lines = [
                 f"TRAINING_API_URL={executor_api_url}",
+                f"TRAINING_DIRECT_API_URL={direct_api_url}",
                 f"TRAINING_NODE_ID={node_id}",
                 f"TRAINING_EXECUTOR_ROLE={purpose}",
                 f"TRAINING_DEVICE_KIND={device_kind}",
@@ -3231,10 +3432,4 @@ def provision_remote_training_node(
     finally:
         sftp.close()
 
-    return {
-        "node_id": node_id,
-        "configured_units": configured_units,
-        "skipped_existing": skipped_existing,
-        "installed_units_by_slot": installed_units_by_slot,
-        "uses_docker_bridge": False,
-    }
+    return report

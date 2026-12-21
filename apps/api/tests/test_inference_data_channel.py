@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timedelta
 import hashlib
 import io
 import os
@@ -9,9 +11,12 @@ from pathlib import Path
 import socket
 import sys
 import threading
+import time
+from types import SimpleNamespace
 import uuid
 
 import boto3
+import httpx
 import pytest
 from urllib.parse import urlsplit
 
@@ -21,6 +26,7 @@ from yoao_inference_contract.execution import (
     ModelExecutionDispatch,
     ModelExecutionError,
     ModelExecutionObservation,
+    ModelExecutionRouteBinding,
     ModelOperationResult,
     ModelTaskResult,
 )
@@ -31,12 +37,13 @@ from app.api.v1.admin_inference_data_channels import (
 )
 from app.config import settings
 from app.main import app
-from app.services import storage_presigning
+from app.services import jobs_lifecycle_data, plugin_control_access, storage_presigning
 from app.services.inference_data_channel import (
     DataChannelAccessError,
     InferenceDataChannelStore,
     TargetAwareModelExecutionPort,
     evaluate_backend_reachability,
+    prepare_bound_operation_for_backend,
     read_granted_object_stream,
     rewrite_operation_inputs_for_target,
 )
@@ -139,6 +146,136 @@ def test_storage_presigning_target_host_scope_overrides_without_leaking_containe
     assert "versionId=v1" in parsed.query
 
 
+def _connect(
+    store: InferenceDataChannelStore, registry_id: uuid.UUID, record: dict
+) -> dict:
+    connected = store.update_forwarder_state(
+        registry_id,
+        owner_runner_id=record["owner_runner_id"],
+        channel_epoch=record["channel_epoch"],
+        state="connected",
+        forwarder_pid=os.getpid(),
+        consumer_probe_ok=True,
+        consumer_probe_namespace="container"
+        if record["execution_mode"] == "container"
+        else "host",
+    )
+    assert connected is not None and connected["state"] == "connected"
+    return connected
+
+
+def test_only_owner_can_report_verified_inference_consumer_in_this_epoch(tmp_path):
+    store = InferenceDataChannelStore(tmp_path)
+    registry_id = uuid.uuid4()
+    auth = store.authorize_channel(
+        registry_id,
+        remote_bind_port=18940,
+        owner_runner_id="runner-1",
+        execution_mode="container",
+    )
+    report = dict(
+        owner_runner_id="runner-1",
+        channel_epoch=auth["channel_epoch"],
+        state="connected",
+        forwarder_pid=os.getpid(),
+    )
+    assert store.update_forwarder_state(registry_id, **report) is None
+    report.update(consumer_probe_ok=True, consumer_probe_namespace="container")
+    for change in (
+        {"owner_runner_id": None},
+        {"owner_runner_id": "runner-2"},
+        {"forwarder_pid": None},
+        {"consumer_probe_ok": False},
+        {"consumer_probe_namespace": None},
+        {"consumer_probe_namespace": "host"},
+        {"consumer_access_host": "127.0.0.1:8000/admin"},
+    ):
+        assert store.update_forwarder_state(registry_id, **{**report, **change}) is None
+    assert store.get_channel(registry_id)["state"] == "authorized"
+    _connect(store, registry_id, auth)
+    store.update_forwarder_state(
+        registry_id,
+        owner_runner_id="runner-1",
+        channel_epoch=auth["channel_epoch"],
+        state="disconnected",
+    )
+    assert store.update_forwarder_state(registry_id, **report) is None
+    assert store.get_channel(registry_id)["state"] == "disconnected"
+    renewed = store.authorize_channel(
+        registry_id,
+        remote_bind_port=18941,
+        owner_runner_id="runner-1",
+        execution_mode="container",
+    )
+    assert store.update_forwarder_state(registry_id, **report) is None
+    assert store.get_channel(registry_id)["state"] == "authorized"
+    _connect(store, registry_id, renewed)
+    assert (
+        store.update_forwarder_state(
+            registry_id,
+            channel_epoch=renewed["channel_epoch"],
+            owner_runner_id="runner-1",
+            state="connected",
+            forwarder_pid=os.getpid(),
+        )
+        is None
+    )
+    assert store.get_channel(registry_id)["state"] == "disconnected"
+
+
+@pytest.mark.parametrize(
+    "seconds, expected_state", [(41, "disconnected"), (60, "expired")]
+)
+def test_inference_lease_fences_existing_and_new_grants(
+    tmp_path, monkeypatch, seconds, expected_state
+):
+    store = InferenceDataChannelStore(tmp_path)
+    registry_id = uuid.uuid4()
+    auth = store.authorize_channel(
+        registry_id, remote_bind_port=18940, owner_runner_id="runner-1", ttl_seconds=60
+    )
+    connected = _connect(store, registry_id, auth)
+    binding = dict(
+        registry_id=registry_id,
+        project_id=uuid.uuid4(),
+        job_id=uuid.uuid4(),
+        task_id="task-1",
+        bucket="accepted-inputs",
+        object_key="image.jpg",
+        object_version="1",
+        content_sha256="a" * 64,
+    )
+    token, grant, _ = store.issue_grant(**binding)
+    now = datetime.fromisoformat(connected["last_heartbeat_at"]) + timedelta(seconds=40)
+    monkeypatch.setattr("app.services.inference_data_channel._utc_now", lambda: now)
+    assert store.authorize_token_read(token) == grant
+    if expected_state == "expired":
+        _connect(store, registry_id, auth)
+    now = datetime.fromisoformat(connected["last_heartbeat_at"]) + timedelta(
+        seconds=seconds
+    )
+    assert store.get_channel(registry_id)["state"] == expected_state
+    assert not store.active_grants_for_registry(registry_id)
+    with pytest.raises(DataChannelAccessError) as read:
+        store.authorize_token_read(token)
+    assert read.value.status_code == 403
+    with pytest.raises(DataChannelAccessError) as issue:
+        store.issue_grant(**binding)
+    assert issue.value.status_code == 409
+    assert (
+        store.update_forwarder_state(
+            registry_id,
+            channel_epoch=auth["channel_epoch"],
+            state="connected",
+            owner_runner_id="runner-1",
+            forwarder_pid=os.getpid(),
+            consumer_probe_ok=True,
+            consumer_probe_namespace="host",
+        )
+        is None
+    )
+
+
 def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
     tmp_path, monkeypatch
 ):
@@ -224,7 +361,9 @@ def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
     assert "versionId=ver-1" in urlsplit(direct_path).query
 
     store.configure_direct_storage_host(reg_id, target_storage_host=None)
-    auth_rec = store.authorize_channel(reg_id, remote_bind_port=18940, ttl_seconds=600)
+    auth_rec = store.authorize_channel(
+        reg_id, remote_bind_port=18940, ttl_seconds=600, owner_runner_id="runner-1"
+    )
     assert auth_rec["state"] == "authorized"
     with pytest.raises(ModelExecutionError) as no_fwd_exc:
         rewrite_operation_inputs_for_target(
@@ -238,13 +377,7 @@ def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
         )
     assert no_fwd_exc.value.failure.code == "remote_input_return_path_unavailable"
 
-    store.update_forwarder_state(
-        reg_id,
-        channel_epoch=auth_rec["channel_epoch"],
-        state="connected",
-        forwarder_pid=os.getpid(),
-        consumer_probe_ok=True,
-    )
+    _connect(store, reg_id, auth_rec)
     rewritten_chan = rewrite_operation_inputs_for_target(
         base_op,
         registry_id=reg_id,
@@ -279,7 +412,9 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
     payload = b"immutable-input-content-v1"
     digest = hashlib.sha256(payload).hexdigest()
 
-    auth_a = store.authorize_channel(reg_a, remote_bind_port=18941, ttl_seconds=300)
+    auth_a = store.authorize_channel(
+        reg_a, remote_bind_port=18941, ttl_seconds=300, owner_runner_id="runner-1"
+    )
     with pytest.raises(DataChannelAccessError) as err_no_fwd:
         store.issue_grant(
             registry_id=reg_a,
@@ -294,13 +429,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
             ttl_seconds=120,
         )
     assert err_no_fwd.value.code == "data_channel_not_connected"
-    store.update_forwarder_state(
-        reg_a,
-        channel_epoch=auth_a["channel_epoch"],
-        state="connected",
-        forwarder_pid=os.getpid(),
-        consumer_probe_ok=True,
-    )
+    _connect(store, reg_a, auth_a)
     token, grant, _port = store.issue_grant(
         registry_id=reg_a,
         project_id=project_id,
@@ -541,8 +670,12 @@ async def test_admin_inference_data_channels_router_lifecycle(
 
     monkeypatch.setattr(settings, "ml_backend_storage_host", "")
     _actor, admin_token = super_admin
-    store = InferenceDataChannelStore(tmp_path / "channels")
+    monkeypatch.setattr(
+        settings, "plugin_deploy_operations_dir", str(tmp_path / "deployer")
+    )
+    store = InferenceDataChannelStore()
     deploy_store = PluginDeployJobStore(tmp_path / "deployer")
+    installation_id = str(uuid.uuid4())
     app.dependency_overrides[get_data_channel_store] = lambda: store
     app.dependency_overrides[get_deploy_job_store] = lambda: deploy_store
 
@@ -556,6 +689,7 @@ async def test_admin_inference_data_channels_router_lifecycle(
             db_session,
             name="ssh-remote-detector",
             url="http://10.88.0.15:18100",
+            extra_params={"plugin": {"installation_id": installation_id}},
         )
         headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -567,23 +701,119 @@ async def test_admin_inference_data_channels_router_lifecycle(
             row for row in listed.json()["items"] if row["registry_id"] == str(reg.id)
         )
         assert item["connection_state"] == "return_unreachable"
+        assert item["reachability"]["platform_to_model_ok"] is True
         assert item["reachability"]["actionable_guidance"]
 
-        authed = await httpx_client.post(
-            f"/api/v1/admin/inference-data-channels/{reg.id}/authorize",
+        runners = "/api/v1/admin/plugin-deployments/runners"
+        endpoint = f"/api/v1/admin/inference-data-channels/{reg.id}"
+        monkeypatch.setattr(settings, "ml_backend_storage_host", "10.88.0.1:9000")
+        with monkeypatch.context() as probes:
+            from app.api.v1 import admin_inference_data_channels as admin
+
+            async def reachable_model(url):
+                return True, "HTTP 200"
+
+            probes.setattr(admin, "probe_platform_to_model", reachable_model)
+            probes.setattr(
+                admin, "probe_tcp_host_port", lambda host: (False, "refused")
+            )
+            probed = await httpx_client.post(f"{endpoint}/probe", headers=headers)
+        assert probed.status_code == 200, probed.text
+        assert probed.json()["connection_state"] == "return_unreachable"
+        assert probed.json()["channel_state"] is None
+        reread = await httpx_client.get(endpoint, headers=headers)
+        assert reread.json()["reachability"]["model_to_input_ok"] is False
+        owner = {"deployment": "local", "runner_id": "runner-1"}
+        hb = await httpx_client.post(
+            f"{runners}/heartbeat",
             headers=headers,
-            json={"remote_bind_port": 18945, "ttl_seconds": 1800},
+            json={
+                **owner,
+                "allowed_image_hosts": ["ghcr.io"],
+                "docker_network": "plugins",
+                "allowed_ports": [18100],
+                "supports_data_channels": True,
+                "owned_installations": [installation_id],
+                "ssh_targets": [
+                    {
+                        "installation_id": installation_id,
+                        "ssh_host": "10.88.0.15",
+                        "ssh_username": "operator",
+                        "host_port": 18100,
+                        "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
+                        "runtime_mode": "container",
+                    }
+                ],
+            },
+        )
+        assert hb.status_code == 200, hb.text
+        opened = await httpx_client.post(
+            f"{endpoint}/authorize",
+            headers=headers,
+            json={
+                "remote_bind_port": 18945,
+                "ttl_seconds": 1800,
+                "auth_method": "password",
+                "ssh_password": "one-use-password",
+            },
+        )
+        assert opened.status_code == 200, opened.text
+        authed = await httpx_client.get(
+            f"/api/v1/admin/inference-data-channels/{reg.id}", headers=headers
         )
         assert authed.status_code == 200, authed.text
         assert authed.json()["connection_state"] == "channel_authorized"
         assert authed.json()["grant_expires_at"] is not None
-        store.update_forwarder_state(
-            reg.id,
-            channel_epoch=int(authed.json()["channel_epoch"]),
-            state="connected",
-            forwarder_pid=os.getpid(),
-            consumer_probe_ok=True,
+        claimed = await httpx_client.post(
+            f"{runners}/claim", headers=headers, json=owner
         )
+        job = claimed.json()["job"]
+        assert job["action"] == "open_inference_data_channel"
+        assert (
+            "one-use-password"
+            not in (deploy_store.directory / f"{job['id']}.json").read_text()
+        )
+        key = job["payload"]["ephemeral_credential_id"]
+        consume = f"{runners}/ephemeral-credentials/{key}/consume"
+        binding = {**owner, "job_id": job["id"], "action": job["action"]}
+        wrong = await httpx_client.post(
+            consume, headers=headers, json={**binding, "runner_id": "other"}
+        )
+        assert wrong.status_code == 409
+        secret = await httpx_client.post(consume, headers=headers, json=binding)
+        assert secret.json()["password"] == "one-use-password"
+        assert (
+            await httpx_client.post(consume, headers=headers, json=binding)
+        ).status_code == 404
+        report = {
+            **owner,
+            "job_id": job["id"],
+            "registry_id": str(reg.id),
+            "state": "connected",
+            "channel_epoch": job["payload"]["channel_epoch"],
+            "forwarder_pid": os.getpid(),
+            "consumer_probe_ok": True,
+            "consumer_probe_namespace": "container",
+            "consumer_access_host": "127.0.0.1",
+        }
+        state_url = f"{runners}/channel-state"
+        assert (
+            await httpx_client.post(state_url, headers=headers, json=report)
+        ).status_code == 409
+        probe_path = (
+            "/api/v1/admin/inference-data-channels/inputs/"
+            + secret.json()["probe_token"]
+        )
+        probe_headers = {**headers, "X-YOAO-Channel-Registry": str(reg.id)}
+        probe = await httpx_client.get(probe_path, headers=probe_headers)
+        assert (
+            hashlib.sha256(probe.content).hexdigest() == secret.json()["probe_sha256"]
+        )
+        assert (
+            await httpx_client.get(probe_path, headers=probe_headers)
+        ).status_code == 403
+        connected = await httpx_client.post(state_url, headers=headers, json=report)
+        assert connected.status_code == 200, connected.text
 
         token, _grant, _ = store.issue_grant(
             registry_id=reg.id,
@@ -616,6 +846,9 @@ async def test_admin_inference_data_channels_router_lifecycle(
         assert disc.status_code == 200
         assert disc.json()["connection_state"] == "channel_disconnected"
         assert disc.json()["active_input_grants"] == 0
+        assert (
+            await httpx_client.post(state_url, headers=headers, json=report)
+        ).status_code == 409
 
         after_disc = await httpx_client.get(
             f"/api/v1/admin/inference-data-channels/inputs/{token}",
@@ -628,17 +861,353 @@ async def test_admin_inference_data_channels_router_lifecycle(
         app.dependency_overrides.pop(get_deploy_job_store, None)
 
 
+@pytest.fixture
+async def batch_channel(tmp_path, monkeypatch, db_session, super_admin):
+    from yoao_inference_contract.routing import (
+        RoutingScopeStatusResult,
+        RoutingScopeView,
+    )
+    from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
+    from app.services.storage import storage_service
+    from tests.conftest import create_registry_with_pool
+    from tests.factory import create_project, create_task
+
+    monkeypatch.setattr(settings, "ml_backend_storage_host", "")
+    monkeypatch.setattr(
+        settings, "plugin_deploy_operations_dir", str(tmp_path / "private")
+    )
+    monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "")
+    monkeypatch.setenv("PLUGIN_CHANNEL_CAPABILITY_DIR", str(tmp_path / "channel"))
+    monkeypatch.setenv("PLUGIN_SCHEDULE_CAPABILITY_DIR", str(tmp_path / "schedule"))
+    plugin_control_access.initialize_control_capabilities()
+
+    def headers(role):
+        token = (tmp_path / role / "token").read_text().strip()
+        return {"Authorization": f"Bearer {token}"}
+
+    actor, _ = super_admin
+    project = await create_project(db_session, owner_id=actor.id)
+    task = await create_task(db_session, project_id=project.id)
+    installation_id = str(uuid.uuid4())
+    backend, pool = await create_registry_with_pool(
+        db_session,
+        url="http://10.88.0.27:18100",
+        extra_params={"plugin": {"installation_id": installation_id}},
+        enabled_pool=True,
+    )
+    await db_session.refresh(pool)
+    job = await jobs_lifecycle_data.create_job(
+        db_session,
+        kind="batch_predict",
+        project_id=project.id,
+        user_id=actor.id,
+        payload={"ml_backend_id": str(backend.id), "task_ids": [str(task.id)]},
+    )
+    await jobs_lifecycle_data.mark_running(db_session, job.id)
+    await db_session.flush()
+    scope = RoutingScopeView(
+        id=uuid.uuid4(),
+        pool_id=pool.id,
+        registry_id=backend.id,
+        project_id=project.id,
+        mode="off",
+        owner=f"batch:{job.id}:stage:0",
+        operation="batch_predict",
+        generation=pool.routing_generation,
+        config_revision=1,
+        eligibility_revision=1,
+        authority_epoch=uuid.uuid4(),
+        state="reserved",
+        closed=False,
+        heartbeat_deadline_ms=int(time.time() * 1000) + 60000,
+        capability="a" * 64,
+    )
+
+    async def scope_status(_authority, operation, body):
+        if operation != "scope_status" or body != {
+            "scope_id": str(scope.id),
+            "capability": scope.capability,
+        }:
+            raise RoutingRejected("scope_unavailable")
+        return RoutingScopeStatusResult(scope=scope, attempts=[])
+
+    monkeypatch.setattr(RoutingAuthority, "execute", scope_status)
+    store = InferenceDataChannelStore(tmp_path / "private" / "channels")
+    monkeypatch.setitem(app.dependency_overrides, get_data_channel_store, lambda: store)
+    channel = store.authorize_channel(
+        backend.id,
+        installation_id=installation_id,
+        remote_bind_port=18940,
+        owner_runner_id="runner-1",
+        ssh_host="private.host",
+        ssh_username="secret-user",
+    )
+    channel = _connect(store, backend.id, channel)
+    content = b"current batch task source"
+    storage = _FakeS3Client({(storage_service.bucket, task.file_path, None): content})
+    monkeypatch.setattr(storage_service, "client", storage)
+    return SimpleNamespace(
+        store=store,
+        backend=backend,
+        scope=scope,
+        job=job,
+        task=task,
+        content=content,
+        headers=headers("channel"),
+        schedule_headers=headers("schedule"),
+        path=f"/api/v1/admin/inference-data-channels/{backend.id}",
+        grant={
+            "scope_id": str(scope.id),
+            "scope_capability": scope.capability,
+            "channel_epoch": channel["channel_epoch"],
+            "task_id": str(task.id),
+            "bucket": storage_service.bucket,
+            "object_key": task.file_path,
+            "version_id": None,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_batch_channel_capability_cannot_administer_or_expand_grants(
+    batch_channel, httpx_client, db_session, auth_headers
+):
+    from tests.factory import create_task
+
+    c = batch_channel
+    for headers in ({}, c.schedule_headers, auth_headers):
+        for action, payload in (("batch-route", None), ("batch-grant", c.grant)):
+            denied = await httpx_client.post(
+                f"{c.path}/{action}", headers=headers, json=payload
+            )
+            assert denied.status_code == 403
+    for action, payload in (
+        ("authorize", {"remote_bind_port": 29000}),
+        ("disconnect", None),
+    ):
+        denied = await httpx_client.post(
+            f"{c.path}/{action}", headers=c.headers, json=payload
+        )
+        assert denied.status_code in {401, 403}
+
+    denied = await httpx_client.post(
+        "/api/v1/admin/plugin-deployments/runners/channel-state",
+        headers=c.headers,
+        json={"channel_epoch": 1, "state": "disconnected"},
+    )
+    assert denied.status_code in {401, 403}
+
+    route = await httpx_client.post(f"{c.path}/batch-route", headers=c.headers)
+    assert route.json() == {
+        "mode": "ssh_data_channel",
+        "channel_epoch": c.grant["channel_epoch"],
+        "target_storage_host": None,
+    }
+    other = await create_task(db_session, project_id=c.job.project_id)
+    for change in (
+        {"scope_capability": "b" * 64},
+        {"bucket": "private"},
+        {"object_key": "other/object.jpg"},
+        {"object_key": "../secrets"},
+        {"version_id": "old-version"},
+        {"task_id": str(other.id), "object_key": other.file_path},
+    ):
+        denied = await httpx_client.post(
+            f"{c.path}/batch-grant", headers=c.headers, json={**c.grant, **change}
+        )
+        assert denied.status_code == 403, denied.text
+    denied = await httpx_client.post(
+        f"{c.path}/batch-grant",
+        headers=c.headers,
+        json={**c.grant, "ttl_seconds": 3600},
+    )
+    assert denied.status_code == 422
+    await jobs_lifecycle_data.update_payload(
+        db_session, c.job.id, {"cancel_requested": True}
+    )
+    await db_session.flush()
+    cancelled = await httpx_client.post(
+        f"{c.path}/batch-grant", headers=c.headers, json=c.grant
+    )
+    assert cancelled.status_code == 403
+    assert not c.store.active_grants_for_registry(c.backend.id)
+
+
+@pytest.mark.asyncio
+async def test_batch_grant_rejects_reauthorization_during_input_lookup(
+    batch_channel, httpx_client, monkeypatch
+):
+    from app.services.storage import storage_service
+
+    c = batch_channel
+    get_object = storage_service.client.get_object
+
+    def read_during_reauthorization(**kwargs):
+        c.store.authorize_channel(
+            c.backend.id, remote_bind_port=18941, owner_runner_id="runner-1"
+        )
+        return get_object(**kwargs)
+
+    monkeypatch.setattr(
+        storage_service.client, "get_object", read_during_reauthorization
+    )
+    response = await httpx_client.post(
+        f"{c.path}/batch-grant", headers=c.headers, json=c.grant
+    )
+    assert response.status_code == 409, response.text
+    assert c.store.get_channel(c.backend.id)["remote_bind_port"] == 18941
+    assert not c.store.active_grants_for_registry(c.backend.id)
+
+
+@pytest.mark.asyncio
+async def test_batch_worker_and_single_share_live_generation_and_revocation(
+    batch_channel, httpx_client, monkeypatch, auth_headers
+):
+    from app.services.storage import storage_service
+
+    c = batch_channel
+    request_id = uuid.uuid4()
+    locator = storage_service.generate_download_url(
+        c.task.file_path, audience="internal"
+    )
+    request = FrozenModelOperation(
+        request_id=request_id,
+        operation="batch_predict",
+        task_inputs=({"id": str(c.task.id), "file_path": locator},),
+        context=None,
+        project_id=c.job.project_id,
+        requested_registry_id=c.backend.id,
+        requested_pool_id=c.scope.pool_id,
+        endpoint_registry_id=c.backend.id,
+        required_instance_id=None,
+        route_binding=ModelExecutionRouteBinding(
+            c.scope.id, request_id, c.scope.capability
+        ),
+        route_owner=c.scope.owner,
+        route_operation="batch_predict",
+        correlation={"job_id": str(c.job.id), "task_id": str(c.task.id)},
+    )
+    single = prepare_bound_operation_for_backend(
+        request, backend=c.backend, store=c.store
+    )
+    loop = asyncio.get_running_loop()
+
+    def send_to_api(_transport, req):
+        response = asyncio.run_coroutine_threadsafe(
+            httpx_client.request(
+                req.method, req.url.path, headers=req.headers, content=req.read()
+            ),
+            loop,
+        ).result(timeout=5)
+        return httpx.Response(response.status_code, content=response.content)
+
+    def worker_private_access():
+        pytest.fail("Worker attempted to open the private deployment directory")
+
+    monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "http://api:8000")
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send_to_api)
+    monkeypatch.setattr(
+        "app.services.inference_data_channel.plugin_deploy_operations_directory",
+        worker_private_access,
+    )
+    batch = await asyncio.to_thread(
+        prepare_bound_operation_for_backend, request, backend=c.backend
+    )
+    tokens = []
+    for operation in (single, batch):
+        locator = urlsplit(operation.task_inputs[0]["file_path"])
+        assert locator.netloc == "127.0.0.1:18940"
+        token = locator.path.rsplit("/", 1)[-1]
+        grant = c.store.authorize_token_read(token, expected_registry_id=c.backend.id)
+        assert grant.channel_epoch == c.grant["channel_epoch"]
+        assert grant.job_id == str(c.job.id)
+        assert grant.task_id == str(c.task.id)
+        assert grant.content_sha256 == hashlib.sha256(c.content).hexdigest()
+        tokens.append(token)
+    assert tokens[0] != tokens[1]
+    url = f"/api/v1/admin/inference-data-channels/inputs/{tokens[1]}"
+    denied = await httpx_client.get(url, headers=c.headers)
+    assert denied.status_code in {401, 403}
+    served = await httpx_client.get(url, headers=auth_headers)
+    assert served.status_code == 200 and served.content == c.content
+
+    c.store.disconnect_channel(c.backend.id, reason="revoked")
+    for token in tokens:
+        with pytest.raises(DataChannelAccessError):
+            c.store.authorize_token_read(token)
+    with pytest.raises(ModelExecutionError) as exc:
+        await asyncio.to_thread(
+            prepare_bound_operation_for_backend, request, backend=c.backend
+        )
+    assert exc.value.failure.code == "remote_input_return_path_unavailable"
+
+    renewed_channel = c.store.authorize_channel(
+        c.backend.id, remote_bind_port=18941, owner_runner_id="runner-1"
+    )
+    _connect(c.store, c.backend.id, renewed_channel)
+    stale = await httpx_client.post(
+        f"{c.path}/batch-grant", headers=c.headers, json=c.grant
+    )
+    assert stale.status_code == 409
+    renewed = await asyncio.to_thread(
+        prepare_bound_operation_for_backend, request, backend=c.backend
+    )
+    assert urlsplit(renewed.task_inputs[0]["file_path"]).port == 18941
+    assert len(c.store.active_grants_for_registry(c.backend.id)) == 1
+
+    c.store.configure_direct_storage_host(
+        c.backend.id, target_storage_host="10.88.0.1:9000"
+    )
+    direct = await asyncio.to_thread(
+        prepare_bound_operation_for_backend, request, backend=c.backend
+    )
+    assert urlsplit(direct.task_inputs[0]["file_path"]).netloc == "10.88.0.1:9000"
+    assert len(c.store.active_grants_for_registry(c.backend.id)) == 1
+
+
+def test_batch_route_failure_does_not_use_local_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "http://api:8000")
+    monkeypatch.setenv("PLUGIN_CHANNEL_CAPABILITY_DIR", str(tmp_path / "missing"))
+    store = InferenceDataChannelStore(tmp_path / "channels")
+    registry_id = uuid.uuid4()
+    channel = store.authorize_channel(
+        registry_id, remote_bind_port=18940, owner_runner_id="runner-1"
+    )
+    _connect(store, registry_id, channel)
+    request = FrozenModelOperation(
+        request_id=uuid.uuid4(),
+        operation="batch_predict",
+        task_inputs=(
+            {"id": "t", "file_path": "http://minio:9000/accepted-inputs/source"},
+        ),
+        context=None,
+        project_id=uuid.uuid4(),
+        requested_registry_id=registry_id,
+        requested_pool_id=None,
+        endpoint_registry_id=registry_id,
+        required_instance_id=None,
+        route_owner="batch:missing:stage:0",
+        route_operation="batch_predict",
+    )
+    with pytest.raises(ModelExecutionError) as exc:
+        rewrite_operation_inputs_for_target(
+            request,
+            registry_id=registry_id,
+            endpoint_url="http://10.88.0.27:18100",
+            extra_params=None,
+            store=store,
+        )
+    assert exc.value.failure.code == "batch_channel_unavailable"
+    assert not store.active_grants_for_registry(registry_id)
+
+
 def test_fail_closed_when_s3_version_id_is_missing_or_etag_changes(tmp_path):
     store = InferenceDataChannelStore(tmp_path / "channels")
     reg_id = uuid.uuid4()
-    auth_v = store.authorize_channel(reg_id, remote_bind_port=18940, ttl_seconds=300)
-    store.update_forwarder_state(
-        reg_id,
-        channel_epoch=auth_v["channel_epoch"],
-        state="connected",
-        forwarder_pid=os.getpid(),
-        consumer_probe_ok=True,
+    auth_v = store.authorize_channel(
+        reg_id, remote_bind_port=18940, ttl_seconds=300, owner_runner_id="runner-1"
     )
+    _connect(store, reg_id, auth_v)
     payload = b"versioned-payload-bytes"
     digest = hashlib.sha256(payload).hexdigest()
 
@@ -698,7 +1267,6 @@ async def test_single_image_interactive_predict_multi_member_pool_idempotency_an
     db_session, tmp_path, monkeypatch
 ):
     from yoao_inference.input_locators import guard_remote_inputs
-    from app.services.inference_data_channel import prepare_bound_operation_for_backend
     from app.services.inference_topology_data import InferenceTopologyData
     from tests.conftest import create_registry_with_pool
 
@@ -767,15 +1335,9 @@ async def test_single_image_interactive_predict_multi_member_pool_idempotency_an
 
     store.configure_direct_storage_host(reg2.id, target_storage_host=None)
     auth_reg2 = store.authorize_channel(
-        reg2.id, remote_bind_port=18960, ttl_seconds=600
+        reg2.id, remote_bind_port=18960, ttl_seconds=600, owner_runner_id="runner-1"
     )
-    store.update_forwarder_state(
-        reg2.id,
-        channel_epoch=auth_reg2["channel_epoch"],
-        state="connected",
-        forwarder_pid=os.getpid(),
-        consumer_probe_ok=True,
-    )
+    _connect(store, reg2.id, auth_reg2)
     chan_op_once = prepare_bound_operation_for_backend(
         single_op, backend=selected_facts, store=store, s3_client=fake_s3
     )
@@ -911,16 +1473,9 @@ def test_connected_ssh_channel_overrides_global_storage_host_and_rewrites_lan_s3
         ssh_host="172.26.1.17",
         ssh_port=22,
         ssh_username="tyjt",
-        forwarder_pid=os.getpid(),
-        consumer_probe_ok=True,
+        owner_runner_id="runner-1",
     )
-    store.update_forwarder_state(
-        reg_id,
-        channel_epoch=int(auth["channel_epoch"]),
-        state="connected",
-        forwarder_pid=os.getpid(),
-        consumer_probe_ok=True,
-    )
+    _connect(store, reg_id, auth)
     chan_state, chan_report = evaluate_backend_reachability(
         endpoint_url=backend_url,
         platform_to_model_ok=True,
@@ -973,3 +1528,29 @@ def test_connected_ssh_channel_overrides_global_storage_host_and_rewrites_lan_s3
     )
     assert rewritten_again.task_inputs == rewritten.task_inputs
     assert len(store.active_grants_for_registry(reg_id)) == 1
+
+    store.disconnect_channel(reg_id)
+    with pytest.raises(ModelExecutionError) as blocked:
+        rewrite_operation_inputs_for_target(
+            op,
+            registry_id=reg_id,
+            endpoint_url=backend_url,
+            extra_params={"ml_storage_host": "172.26.1.23:42590"},
+            store=store,
+            s3_client=fake_s3,
+        )
+    assert blocked.value.failure.code == "remote_input_return_path_unavailable"
+    reopened = store.authorize_channel(
+        reg_id, remote_bind_port=42935, owner_runner_id="runner-1"
+    )
+    _connect(store, reg_id, reopened)
+    with pytest.raises(ModelExecutionError) as stale:
+        rewrite_operation_inputs_for_target(
+            rewritten,
+            registry_id=reg_id,
+            endpoint_url=backend_url,
+            extra_params=None,
+            store=store,
+            s3_client=fake_s3,
+        )
+    assert stale.value.failure.code == "data_channel_disconnected"

@@ -96,6 +96,32 @@ def verify_upload(transport, key, *, bucket):
     return transport.verify_upload(key, bucket=bucket)
 
 
+async def verify_checkpoint_upload(db, owner, key, spec, attempt_id, *, boot_id):
+    """Progressive checkpoints may precede the final upload inventory."""
+    from app.services.training_artifacts import verify_saved_artifact
+
+    def verify(transport):
+        if isinstance(transport, TrainingSavedIO):
+            transport.verify_publication(
+                key, sha256=spec["sha256"], size_bytes=spec["size_bytes"]
+            )
+        else:
+            verify_saved_artifact(
+                key, spec, attempt_id, bucket=owner.bucket, transport=transport
+            )
+
+    await run(
+        db,
+        owner,
+        "training_channel_upload_commit"
+        if owner.key_prefix
+        else "training_artifact_verify",
+        verify,
+        source_attempt=attempt_id,
+        source_boot=boot_id,
+    )
+
+
 def sign_download(transport, key, **options):
     if isinstance(transport, TrainingSavedIO):
         raw_expires = int(options.get("expires_in", 600))

@@ -1197,26 +1197,48 @@ class LocalPluginDeployment:
         *,
         expected_revision: int | None = None,
         expected_launch_identity: Mapping[str, Any] | None = None,
+        reconcile_only: bool = False,
     ) -> PluginInstallationResponse:
-        """Replace a proven-quiescent owned launch, retaining its data and history."""
+        """Replace the owned launch, or only confirm a previously committed restart."""
         with self.store.locked():
             receipt = self._load()
             result = self.plugins.get(receipt["installation_id"])
             self._verify(receipt, result)
+            candidate = receipt.get("restart_candidate")
+            if (
+                candidate
+                and result.installation.status == "active"
+                and (
+                    expected_revision is None
+                    or result.installation.revision >= expected_revision
+                )
+            ):
+                container = self._candidate_container(receipt, result, candidate)
+                self._verify_process(
+                    candidate.get("launch"),
+                    candidate.get("started_at"),
+                    self.docker.verify_running(container),
+                )
+                evidence = PluginLaunchReceipt.model_validate(candidate["launch"])
+                target = (
+                    candidate
+                    if expected_launch_identity
+                    and expected_launch_identity.get("container_id")
+                    == evidence.container_id
+                    else receipt
+                )
+                self._verify_expected_operation_target(
+                    target, result, expected_launch_identity=expected_launch_identity
+                )
+                return self._finish_restart(receipt, result, container, evidence)
+            if reconcile_only:
+                raise SDKError("No active restart candidate to confirm")
             self._verify_expected_operation_target(
                 receipt,
                 result,
                 expected_revision=expected_revision,
                 expected_launch_identity=expected_launch_identity,
             )
-            candidate = receipt.get("restart_candidate")
-            if result.installation.status == "active" and candidate:
-                container = self._candidate_container(receipt, result, candidate)
-                inspected = self.docker.verify_running(container)
-                self._verify_process(
-                    candidate.get("launch"), candidate.get("started_at"), inspected
-                )
-                return self._finish_restart(receipt, result)
             intent = receipt.get("restart_intent")
             if result.installation.status == "active":
                 self._bind_active_process(receipt, result)
@@ -1316,23 +1338,12 @@ class LocalPluginDeployment:
             else:
                 candidate["launch"] = launch
                 candidate["started_at"] = inspected["started_at"]
+                receipt["requires_inspection"] = True
                 self.store.save(receipt)
             self.docker.wait_ready(container, inspected["id"])
-            result = self.plugins.activate(
-                receipt["installation_id"],
-                PluginActivateRequest(
-                    expected_revision=result.installation.revision,
-                    receipt=evidence,
-                    qualification=qualification,
-                ),
+            return self._finish_restart(
+                receipt, result, container, evidence, qualification
             )
-            self._verify(receipt, result)
-            if result.installation.status != "active":
-                raise SDKError("Registry did not activate the installation")
-            self._verify_process(
-                launch, candidate["started_at"], self.docker.verify_running(container)
-            )
-            return self._finish_restart(receipt, result)
 
     @staticmethod
     def _verify_restart_intent(
@@ -1363,7 +1374,7 @@ class LocalPluginDeployment:
         self, receipt: dict, result: PluginInstallationResponse, candidate: dict
     ) -> ContainerConfig:
         token = candidate["token"]
-        container = self._container(receipt, result)
+        container = self._container(receipt, result, provision=False)
         return replace(
             container,
             name=_CONTAINER_NAME_PREFIX + receipt["installation_id"] + "-" + token[:16],
@@ -1371,9 +1382,32 @@ class LocalPluginDeployment:
         )
 
     def _finish_restart(
-        self, receipt: dict, result: PluginInstallationResponse
+        self,
+        receipt: dict,
+        result: PluginInstallationResponse,
+        container: ContainerConfig,
+        evidence: PluginLaunchReceipt,
+        qualification: PluginLifecycleQualification | None = None,
     ) -> PluginInstallationResponse:
+        activated = self.plugins.activate(
+            receipt["installation_id"],
+            PluginActivateRequest(
+                expected_revision=result.installation.revision,
+                receipt=evidence,
+                qualification=qualification,
+            ),
+        )
+        self._verify(receipt, activated)
+        if activated.installation.status != "active":
+            raise SDKError("Registry did not activate the installation")
+        if result.installation.status == "active" and activated != result:
+            raise SDKError("Active installation changed during restart confirmation")
         candidate = receipt.pop("restart_candidate")
+        self._verify_process(
+            candidate["launch"],
+            candidate["started_at"],
+            self.docker.verify_running(container),
+        )
         receipt.setdefault("launch_history", []).append(
             {
                 "launch": receipt["launch"],
@@ -1386,9 +1420,10 @@ class LocalPluginDeployment:
         receipt["container_candidate_token"] = candidate["token"]
         receipt.pop("quiescence", None)
         receipt.pop("restart_intent", None)
+        receipt.pop("requires_inspection", None)
         receipt["phase"] = "active"
         self.store.save(receipt)
-        return result
+        return activated
 
     def _save_proof(self, receipt: dict, proof) -> None:
         self._verify(receipt, proof)

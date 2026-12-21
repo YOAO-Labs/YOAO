@@ -261,6 +261,8 @@ class ContainerImageInfo:
     image_id: str
     repo_digests: tuple[str, ...]
     labels: Mapping[str, str]
+    os: str | None = None
+    architecture: str | None = None
 
 
 @dataclass(frozen=True)
@@ -481,6 +483,8 @@ class LocalDockerRuntime:
             image_id=image_id,
             repo_digests=tuple(str(item) for item in digests if isinstance(item, str)),
             labels=labels,
+            os=payload.get("Os"),
+            architecture=payload.get("Architecture"),
         )
 
     def run_oneshot(self, spec: OneShotContainerSpec) -> str:

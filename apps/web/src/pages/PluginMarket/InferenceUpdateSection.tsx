@@ -1,5 +1,5 @@
 import { ArrowUpCircle, RefreshCw } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 
 import {
   adminPluginDeploymentsApi,
@@ -110,23 +110,59 @@ function renderVersionWithDigest(version?: string | null, digest?: string | null
   );
 }
 
+type UpdateView =
+  | { kind: "loading" }
+  | { kind: "current"; status: PluginInstallationUpdateStatusOut }
+  | { kind: "superseded"; successor: string }
+  | { kind: "unavailable" };
+
+function resolveUpdateView(
+  installationId: string,
+  items: PluginInstallationUpdateStatusOut[],
+): UpdateView {
+  let id = installationId;
+  const visited = new Set<string>();
+  while (!visited.has(id)) {
+    const status = items.find((item) => item.installation_id === id);
+    const next =
+      status?.superseded_by_installation_id ??
+      items.find((item) => item.supersedes_installation_id === id)?.installation_id;
+    if (!next) {
+      if (id !== installationId) return { kind: "superseded", successor: id };
+      return status ? { kind: "current", status } : { kind: "unavailable" };
+    }
+    visited.add(id);
+    id = next;
+  }
+  return { kind: "unavailable" };
+}
+
 export interface InferenceUpdateSectionProps {
   installationId: string;
   isGpuInstance: boolean;
+  readOnly?: boolean;
   onSuperseded?: (newInstallationId: string) => void;
+  onWritableChange?: (installationId: string | null) => void;
+  onRefresh?: () => void;
 }
 
-export function InferenceUpdateSection({
+export function InferenceUpdateSection(props: InferenceUpdateSectionProps): ReactNode {
+  return <InstallationUpdates key={props.installationId} {...props} />;
+}
+
+function InstallationUpdates({
   installationId,
   isGpuInstance,
+  readOnly,
   onSuperseded,
+  onWritableChange,
+  onRefresh,
 }: InferenceUpdateSectionProps): ReactNode {
   const idPrefix = useId();
-  const [status, setStatus] = useState<PluginInstallationUpdateStatusOut | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [savingPolicy, setSavingPolicy] = useState(false);
-  const [applying, setApplying] = useState(false);
+  const [view, setView] = useState<UpdateView>({ kind: "loading" });
+  const [action, setAction] = useState<"check" | "policy" | "apply" | null>(null);
+  const checking = action === "check";
+  const applying = action === "apply";
 
   const [confirmInterruption, setConfirmInterruption] = useState(false);
   const [confirmReconfirm, setConfirmReconfirm] = useState(false);
@@ -141,142 +177,75 @@ export function InferenceUpdateSection({
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setErrorMsg(null);
-    setNotice(null);
-    setConfirmInterruption(false);
-    setConfirmReconfirm(false);
-    setAllowIncompatible(false);
-    setConfirmStrictApproval(false);
-    setSshAuthMethod("password");
-    setSshPassword("");
-    setSshPrivateKey("");
-    setSshPassphrase("");
+  const status = view.kind === "current" ? view.status : null;
+  const loading = view.kind === "loading";
+  const successor = view.kind === "superseded" ? view.successor : null;
+  const job = status?.active_job;
+  const isJobActive = job?.status === "queued" || job?.status === "running";
+  const isJobPendingInspection = job?.phase === "requires_inspection";
+  const pollingJobId = isJobActive ? job.id : null;
+  const writable = !!status && !readOnly && !action && !isJobActive && !isJobPendingInspection;
+  const needsRefresh = readOnly || !status;
 
-    void adminPluginDeploymentsApi
-      .getUpdateStatuses()
-      .then((res) => {
-        if (!active) return;
-        const found =
-          res.items.find((item) => item.installation_id === installationId) ??
-          res.items.find((item) => item.supersedes_installation_id === installationId) ??
-          null;
-        if (found && found.installation_id !== installationId) {
-          setNotice("旧实例已完成切流并退役，已自动定位至新版本实例。");
-          onSuperseded?.(found.installation_id);
+  useLayoutEffect(() => {
+    onWritableChange?.(writable ? installationId : null);
+    return () => onWritableChange?.(null);
+  }, [installationId, writable, onWritableChange]);
+
+  useEffect(() => {
+    if (successor) onSuperseded?.(successor);
+  }, [successor, onSuperseded]);
+
+  useEffect(() => {
+    if (!loading && !pollingJobId) return;
+    let active = true;
+    let issued = 0;
+    let received = 0;
+    const refresh = async () => {
+      const request = ++issued;
+      let missing = false;
+      try {
+        const { items } = await adminPluginDeploymentsApi.getUpdateStatuses();
+        if (!active || request < received) return;
+        let next = resolveUpdateView(installationId, items);
+        if (next.kind === "unavailable" && pollingJobId) {
+          missing = true;
+          const detail = await adminPluginDeploymentsApi.readJob(pollingJobId);
+          if (!active || request < received) return;
+          received = request;
+          if (detail.status === "queued" || detail.status === "running") return;
+          const activeId = detail.result?.active_installation_id;
+          if (
+            detail.status === "succeeded" &&
+            typeof activeId === "string" &&
+            activeId &&
+            activeId !== installationId
+          ) {
+            next = { kind: "superseded", successor: activeId };
+          }
         }
-        setStatus(found);
-      })
-      .catch(() => {
-        if (!active) return;
-        setStatus(null);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
+        received = request;
+        if (next.kind !== "current" || next.status.active_job?.id !== pollingJobId) active = false;
+        setView(next);
+        setErrorMsg(null);
+        setNotice(null);
+      } catch (err) {
+        if (!active || request < received) return;
+        received = request;
+        if (loading || missing) setView({ kind: "unavailable" });
+        setErrorMsg(err instanceof Error ? err.message : "读取更新状态失败。");
+      }
     };
-  }, [installationId, onSuperseded]);
-
-  const isJobActive =
-    status?.active_job?.status === "queued" || status?.active_job?.status === "running";
-  const isJobPendingInspection = status?.active_job?.phase === "requires_inspection";
-  const hasBlockingActiveJob = isJobActive || isJobPendingInspection;
-  const activeJobId = status?.active_job?.id ?? null;
-
-  useEffect(() => {
-    if (!isJobActive) return;
-    let active = true;
-    const timer = window.setInterval(() => {
-      void adminPluginDeploymentsApi
-        .getUpdateStatuses()
-        .then(async (res) => {
-          if (!active) return;
-          const found = res.items.find((item) => item.installation_id === installationId) ?? null;
-          if (found) {
-            setStatus(found);
-            return;
-          }
-          const successor =
-            res.items.find((item) => item.supersedes_installation_id === installationId) ?? null;
-          if (successor) {
-            setStatus(successor);
-            setNotice("旧实例已完成切流并退役，已自动定位至新版本实例。");
-            onSuperseded?.(successor.installation_id);
-            return;
-          }
-          if (activeJobId) {
-            try {
-              const jobDetail = await adminPluginDeploymentsApi.readJob(activeJobId);
-              if (!active) return;
-              if (
-                jobDetail.status === "succeeded" ||
-                jobDetail.status === "failed" ||
-                jobDetail.status === "interrupted"
-              ) {
-                const jobRes = (jobDetail.result ?? {}) as Record<string, unknown>;
-                const nextInstId =
-                  (typeof jobRes.active_installation_id === "string" &&
-                    jobRes.active_installation_id) ||
-                  (typeof jobRes.candidate_installation_id === "string" &&
-                    jobRes.candidate_installation_id) ||
-                  null;
-                const matchedNext = nextInstId
-                  ? (res.items.find((item) => item.installation_id === nextInstId) ?? null)
-                  : null;
-                if (matchedNext) {
-                  setStatus(matchedNext);
-                  setNotice("旧实例已完成切流并退役，已自动定位至新版本实例。");
-                  onSuperseded?.(matchedNext.installation_id);
-                } else {
-                  setStatus((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          active_job: null,
-                          last_result: {
-                            job_id: jobDetail.id,
-                            status: jobDetail.status === "succeeded" ? "succeeded" : "failed",
-                            message:
-                              (typeof jobRes.message === "string" && jobRes.message) ||
-                              jobDetail.error ||
-                              "更新任务已结束。",
-                            trigger: prev.active_job?.trigger ?? "manual",
-                            at: jobDetail.updated_at || new Date().toISOString(),
-                            previous_installation_id:
-                              (typeof jobRes.previous_installation_id === "string" &&
-                                jobRes.previous_installation_id) ||
-                              prev.installation_id,
-                            candidate_installation_id:
-                              (typeof jobRes.candidate_installation_id === "string" &&
-                                jobRes.candidate_installation_id) ||
-                              null,
-                          },
-                        }
-                      : prev,
-                  );
-                }
-              }
-            } catch {
-              void 0;
-            }
-          }
-        })
-        .catch(() => undefined);
-    }, POLL_INTERVAL_MS);
-
+    if (loading) void refresh();
+    const timer = pollingJobId ? window.setInterval(refresh, POLL_INTERVAL_MS) : undefined;
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [installationId, isJobActive, activeJobId, onSuperseded]);
+  }, [installationId, loading, pollingJobId]);
 
   const handleCheck = async () => {
-    setChecking(true);
+    setAction("check");
     setErrorMsg(null);
     setNotice(null);
     try {
@@ -284,9 +253,10 @@ export function InferenceUpdateSection({
         installation_id: installationId,
         sync_catalog: true,
       });
-      const found = res.items.find((item) => item.installation_id === installationId) ?? null;
-      setStatus(found);
-      if (found?.offline) {
+      const next = resolveUpdateView(installationId, res.items);
+      setView(next);
+      if (next.kind !== "current") return;
+      if (next.status.offline) {
         setNotice("上游仓库当前不可达，已保留上次成功检查结果。");
       } else {
         setNotice("已完成上游版本与制品摘要检查。");
@@ -294,22 +264,23 @@ export function InferenceUpdateSection({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "检查上游更新失败。");
     } finally {
-      setChecking(false);
+      setAction(null);
     }
   };
 
-  const handlePolicyChange = async (next: string) => {
-    const policy = next as PluginUpdatePolicy;
-    setSavingPolicy(true);
+  const handlePolicyChange = async (policy: PluginUpdatePolicy) => {
+    setAction("policy");
     setErrorMsg(null);
+    setNotice(null);
     try {
       const updated = await adminPluginDeploymentsApi.setUpdatePolicy(installationId, { policy });
-      setStatus(updated);
-      setNotice("更新策略已保存。");
+      const nextView = resolveUpdateView(installationId, [updated]);
+      setView(nextView);
+      if (nextView.kind === "current") setNotice("更新策略已保存。");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "保存更新策略失败。");
     } finally {
-      setSavingPolicy(false);
+      setAction(null);
     }
   };
 
@@ -323,7 +294,7 @@ export function InferenceUpdateSection({
 
   const handleApplyUpdate = async () => {
     if (!status) return;
-    setApplying(true);
+    setAction("apply");
     setErrorMsg(null);
     setNotice(null);
     try {
@@ -356,25 +327,28 @@ export function InferenceUpdateSection({
       setSshPassword("");
       setSshPrivateKey("");
       setSshPassphrase("");
-      setStatus((prev) =>
-        prev
-          ? {
-              ...prev,
-              active_job: {
-                id: job.id,
-                status: job.status,
-                phase: job.phase,
-                trigger: prev.active_job?.id === job.id ? prev.active_job.trigger : "manual",
-                created_at: job.created_at,
-              },
-            }
-          : prev,
-      );
+      if (job.status !== "queued" && job.status !== "running") {
+        setView({ kind: "loading" });
+        return;
+      }
+      setView({
+        kind: "current",
+        status: {
+          ...status,
+          active_job: {
+            id: job.id,
+            status: job.status,
+            phase: job.phase,
+            trigger: "manual",
+            created_at: job.created_at,
+          },
+        },
+      });
       setNotice(`已提交受控更新任务（${job.id}），候选版本通过探活与试跑后切流，失败将自动回滚。`);
     } catch (err) {
       setErrorMsg(formatApplyError(err));
     } finally {
-      setApplying(false);
+      setAction(null);
     }
   };
 
@@ -446,7 +420,12 @@ export function InferenceUpdateSection({
           <span className="font-medium">{LAST_RESULT_TITLE[result.status]}</span>
           <span>{result.message}</span>
           <span>
-            {triggerLabel} · 任务 <span className="font-mono">{result.job_id}</span> ·{" "}
+            {triggerLabel} ·{" "}
+            {!result.job_id.startsWith("sched-defer-") && (
+              <>
+                任务 <span className="font-mono">{result.job_id}</span> ·{" "}
+              </>
+            )}
             <span className="font-mono">{result.at}</span>
           </span>
         </div>
@@ -473,7 +452,7 @@ export function InferenceUpdateSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h3 className="m-0 text-sm font-semibold text-foreground">版本与上游更新</h3>
-          {status && (
+          {!readOnly && status && (
             <Badge
               variant={
                 status.offline || status.last_check_error || !status.target_supported
@@ -501,11 +480,19 @@ export function InferenceUpdateSection({
           type="button"
           size="xs"
           variant="default"
-          disabled={checking || loading}
-          onClick={() => void handleCheck()}
+          disabled={loading || !!successor || (!needsRefresh && !writable)}
+          onClick={() => {
+            if (needsRefresh) {
+              setView({ kind: "loading" });
+              setErrorMsg(null);
+              onRefresh?.();
+            } else {
+              void handleCheck();
+            }
+          }}
         >
           {checking ? <Spinner className="size-3.5" /> : <RefreshCw size={12} />}
-          {checking ? "检查中…" : "检查上游更新"}
+          {checking ? "检查中…" : needsRefresh ? "刷新实例详情" : "检查上游更新"}
         </Button>
       </div>
 
@@ -514,7 +501,11 @@ export function InferenceUpdateSection({
           <Spinner className="size-3.5" />
           <span>正在加载上游版本状态…</span>
         </div>
-      ) : status ? (
+      ) : successor ? (
+        <span role="status" className="text-xs text-muted-foreground">
+          旧实例已退役，正在确认新实例。已暂停写操作。
+        </span>
+      ) : status && !readOnly ? (
         <>
           <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-4 max-sm:grid-cols-1">
             <div className="flex flex-col gap-0.5">
@@ -615,7 +606,7 @@ export function InferenceUpdateSection({
               aria-describedby={policyHintId}
               className="w-full"
               value={status.policy}
-              disabled={savingPolicy || status.execution_mode === "direct"}
+              disabled={!writable || status.execution_mode === "direct"}
               onValueChange={(next) => void handlePolicyChange(next)}
               items={POLICY_OPTIONS}
             />
@@ -759,8 +750,7 @@ export function InferenceUpdateSection({
               size="sm"
               variant="primary"
               disabled={
-                applying ||
-                hasBlockingActiveJob ||
+                !writable ||
                 !status.update_available ||
                 !status.can_platform_update ||
                 (needsInterruptionConfirm && !confirmInterruption) ||
@@ -788,8 +778,8 @@ export function InferenceUpdateSection({
           </div>
         </>
       ) : (
-        <span className="text-xs text-muted-foreground">
-          点击「检查上游更新」对比上游版本与当前运行制品。
+        <span role="status" className="text-xs text-status-caution">
+          尚未确认当前实例，已暂停写操作。请刷新实例详情。
         </span>
       )}
 

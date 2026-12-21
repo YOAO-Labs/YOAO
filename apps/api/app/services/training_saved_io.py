@@ -44,6 +44,17 @@ def _product_errors(action):
         raise error from None
 
 
+def _check_publication(receipt, sha256, size_bytes, *, unsettled=False):
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("sha256") != sha256
+        or receipt.get("size_bytes") != size_bytes
+        or not receipt.get("etag")
+        or "version" not in receipt
+    ):
+        raise SavedIOError("training_storage_invalid_receipt", unsettled=unsettled)
+
+
 class _Body:
     def __init__(self, stream):
         self._stream = stream
@@ -174,6 +185,24 @@ class TrainingSavedIO:
             self._subject(key, evidence={"expires_in": expires_in}),
         )
 
+    def verify_publication(self, key, *, sha256, size_bytes):
+        """Check a channel write under its original permission, without a second PUT."""
+        receipt = self._command(
+            "write",
+            "verify_upload",
+            self._subject(
+                key,
+                evidence={
+                    "sha256": sha256,
+                    "size_bytes": size_bytes,
+                    "content_type": "application/octet-stream",
+                    "multipart": False,
+                },
+            ),
+        )
+        with _product_errors("verify_upload"):
+            _check_publication(receipt, sha256, size_bytes)
+
     def upload(self, key, body, *, sha256, size_bytes, content_type, multipart=False):
         evidence = {"sha256": sha256, "size_bytes": size_bytes}
         mutation = (
@@ -190,6 +219,10 @@ class TrainingSavedIO:
             reply = client.upload(
                 "training", "upload", subject, body, length=size_bytes
             )
+            if subject["scope"] in {"run", "preview"}:
+                _check_publication(
+                    reply.get("verified"), sha256, size_bytes, unsettled=True
+                )
         if mutation is not None:
             if reply["created"]:
                 mutation.written(reply["receipt"])

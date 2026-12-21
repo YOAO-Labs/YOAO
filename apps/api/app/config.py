@@ -606,7 +606,9 @@ class Settings(BaseSettings):
         "plugin_deploy_operations_dir",
     )
     @classmethod
-    def _deployment_local_directory(cls, value: str) -> str:
+    def _deployment_local_directory(cls, value: str, info: ValidationInfo) -> str:
+        if info.field_name == "plugin_deploy_operations_dir" and not value.strip():
+            return cls.model_fields[info.field_name].default
         path = Path(value)
         root = _PARENTS[3] if len(_PARENTS) > 3 else Path.cwd()
         return str(path if path.is_absolute() else root / path)

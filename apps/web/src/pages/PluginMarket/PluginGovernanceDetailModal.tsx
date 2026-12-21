@@ -1,4 +1,12 @@
-import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import {
   adminInferencePluginsApi,
@@ -18,6 +26,8 @@ import { Modal } from "@/components/ui/Modal";
 import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
+import { InferenceWeightsSection } from "./InferenceWeightsSection";
+import { formatAssetBytes, selectionKeyString } from "./inferenceWeights";
 import { canonicalJsonSha256, inspectTrainerQualificationReport } from "./pluginCanonicalHash";
 import {
   formatSourceTierBadgeLabel,
@@ -76,23 +86,13 @@ function DetailField({ label, value }: { label: string; value: ReactNode }): Rea
   );
 }
 
-function formatAssetBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-function selectionKeyString(modelId: string, variants: Record<string, string>): string {
-  const sortedEntries = Object.entries(variants).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `${modelId}::${JSON.stringify(sortedEntries)}`;
-}
-
 export interface GovernanceInstanceDetailModalProps {
   entry: InstalledPluginEntry | null;
   open: boolean;
   onClose: () => void;
+  pendingInference?: { installationId: string; loading: boolean } | null;
+  onSuperseded?: (newInstallationId: string) => void;
+  onRefreshInference?: () => void;
   onQualifyTrainer?: (
     pluginId: string,
     payload: { sha256: string; report: Record<string, unknown> },
@@ -117,6 +117,9 @@ export function GovernanceInstanceDetailModal({
   entry,
   open,
   onClose,
+  pendingInference,
+  onSuperseded,
+  onRefreshInference,
   onApproveInferenceAssets,
   onUpdateChannel,
   onEnableEntry,
@@ -157,13 +160,21 @@ export function GovernanceInstanceDetailModal({
 
   const [enabling, setEnabling] = useState(false);
 
+  const [writableInstallation, setWritableInstallation] = useState<string | null>(null);
   const isInferenceEntry = Boolean(open && entry?.extensionPoint === "inference");
   const readinessQuery = useInferenceReadiness(isInferenceEntry);
+  const { refetch: refetchReadiness } = readinessQuery;
+  const followSuccessor = useCallback(
+    (installationId: string) => {
+      onSuperseded?.(installationId);
+      void refetchReadiness();
+    },
+    [onSuperseded, refetchReadiness],
+  );
   const entryReadiness = useMemo(() => {
     if (!entry || entry.extensionPoint !== "inference") return null;
     return (
-      (readinessQuery.data?.items ?? []).find((item) => item.registry_id === entry.primaryId) ??
-      null
+      readinessQuery.data?.items.find((item) => item.registry_id === entry.raw.registry_id) ?? null
     );
   }, [entry, readinessQuery.data]);
 
@@ -297,8 +308,11 @@ export function GovernanceInstanceDetailModal({
       ? (entry.raw.installation.manifest.asset_manifest_sha256 ?? null)
       : null;
 
+  const weightPlan =
+    entry?.extensionPoint === "inference" ? entry.raw.installation.manifest.weight_plan : null;
+  const assetInstallationId = inferenceAssetSha && !weightPlan ? entry?.primaryId : null;
   useEffect(() => {
-    if (!open || !entry || entry.extensionPoint !== "inference" || !inferenceAssetSha) {
+    if (!open || !assetInstallationId) {
       setAssetState(null);
       setAssetLoadError(null);
       setSelectedAssetKeys(new Set());
@@ -306,9 +320,10 @@ export function GovernanceInstanceDetailModal({
     }
     let cancelled = false;
     setLoadingAssets(true);
+    setAssetState(null);
     setAssetLoadError(null);
     void adminInferencePluginsApi
-      .getAssets(entry.primaryId)
+      .getAssets(assetInstallationId)
       .then((state) => {
         if (cancelled) return;
         setAssetState(state);
@@ -331,7 +346,7 @@ export function GovernanceInstanceDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [open, entry?.uid, entry?.primaryId, entry?.revision, inferenceAssetSha]);
+  }, [open, assetInstallationId, entry?.revision, inferenceAssetSha]);
 
   const storedTrainerEvidence = useMemo(() => {
     if (!entry || entry.extensionPoint !== "trainer") {
@@ -454,8 +469,23 @@ export function GovernanceInstanceDetailModal({
 
   if (!entry) {
     return (
-      <Modal open={false} onClose={onClose} title="插件实例治理详情" width={720}>
-        {null}
+      <Modal open={open && !!pendingInference} onClose={onClose} title="推理服务详情" width={720}>
+        {open && pendingInference && (
+          <>
+            <p className="m-0 mb-3 text-sm text-muted-foreground">
+              正在确认实例 <span className="font-mono">{pendingInference.installationId}</span>
+            </p>
+            {!pendingInference.loading && (
+              <InferenceUpdateSection
+                installationId={pendingInference.installationId}
+                isGpuInstance={false}
+                readOnly
+                onSuperseded={followSuccessor}
+                onRefresh={onRefreshInference}
+              />
+            )}
+          </>
+        )}
       </Modal>
     );
   }
@@ -469,11 +499,15 @@ export function GovernanceInstanceDetailModal({
     entry.extensionPoint !== "trainer" && entry.runtimeKind !== "builtin" && !isRetired;
 
   const hasVerifiedTrainerEvidence = matchingSucceededTrial || storedTrainerEvidence.valid;
+  const canWrite =
+    !isRetired &&
+    (entry.extensionPoint !== "inference" || writableInstallation === entry.primaryId);
 
   const canEnableInWeb =
-    !isRetired &&
+    canWrite &&
     !isActive &&
     !isInferenceContainer &&
+    !weightPlan &&
     (entry.extensionPoint !== "trainer" || hasVerifiedTrainerEvidence);
 
   const handleStartTrainerTrial = async () => {
@@ -721,9 +755,13 @@ export function GovernanceInstanceDetailModal({
           </dl>
         </section>
 
-        {entry.extensionPoint === "inference" && (
+        {open && entry.extensionPoint === "inference" && (
           <InferenceUpdateSection
             installationId={entry.primaryId}
+            readOnly={isRetired}
+            onSuperseded={followSuccessor}
+            onWritableChange={setWritableInstallation}
+            onRefresh={onRefreshInference}
             isGpuInstance={
               Boolean(entry.raw.summary?.locally_arbitrated_gpu) ||
               entry.raw.installation.manifest.resource.device === "cuda"
@@ -937,7 +975,18 @@ export function GovernanceInstanceDetailModal({
           </>
         )}
 
-        {entry.extensionPoint === "inference" && inferenceAssetSha && (
+        {open && entry.extensionPoint === "inference" && weightPlan && (
+          <InferenceWeightsSection
+            key={`${entry.primaryId}:${entry.revision}:${inferenceAssetSha}`}
+            entry={entry}
+            plan={weightPlan}
+            canWrite={canWrite}
+            onRefresh={onRefreshInference}
+            onSuccess={() => void refetchReadiness()}
+          />
+        )}
+
+        {entry.extensionPoint === "inference" && !weightPlan && inferenceAssetSha && (
           <section className="flex flex-col gap-2.5 border-t border-border pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1020,7 +1069,7 @@ export function GovernanceInstanceDetailModal({
                     type="button"
                     size="sm"
                     variant="primary"
-                    disabled={approvingAssets || selectedAssetKeys.size === 0}
+                    disabled={!canWrite || approvingAssets || selectedAssetKeys.size === 0}
                     onClick={() => void handleApproveAssetsSubmit()}
                   >
                     {approvingAssets && <Spinner className="size-3.5" />}

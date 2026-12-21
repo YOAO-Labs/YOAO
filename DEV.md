@@ -17,6 +17,12 @@
 
 **受控宿主机插件部署器与插件出网白名单**：API 不挂载 Docker Socket；如需在插件市场前端执行推理/训练器/通知渠道容器部署或由 `project_admin` 触发推理容器拉起，请在目标宿主机单独运行 `scripts/ops/plugin-deployer-runner.py`（裸机宿主或本地受监督启动可统一通过 `YOAO_RUNTIME_CONFIG` 指向 `scripts/ops/yoao-host.py configure` 生成的共享运行配置 JSON，分开程序、持久数据、缓存与临时目录并显式传入解释器、工具路径、监听地址、已分配端口与服务依赖；本地队列模式通过 `PLUGIN_DEPLOY_OPERATIONS_DIR` 指定的 `0700` 私有目录与 API 通信，显式绑定 `--allowed-image-hosts`、非 `host` 的 `--docker-network`、`--allowed-ports` 与 `--token-file`）。内网插件仓库 URL 预检白名单可通过 `PLUGIN_CATALOG_SOURCE_HOST_ALLOWLIST` 或超级管理员在「系统设置 > 高级设置」中在线覆写（与推理、格式适配器、组织通知渠道及个人自定义 Webhook 公网白名单 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST` 统一由 `yoao_settings_v1` 管理；个人免部署通道仅允许公网 HTTPS，严禁私网与回环地址）。官方插件目录远端同步通过 `PLUGIN_OFFICIAL_CATALOG_REPO`（默认 `YOAO-Labs/YOAO-Plugins`）与 `PLUGIN_OFFICIAL_CATALOG_REF`（默认 `main`）拉取仓库元数据并原子缓存在 `PLUGIN_CATALOG_CACHE_DIR`（默认 `$XDG_CACHE_HOME/ai-annotation-platform/plugin-catalog` 或 `~/.cache/ai-annotation-platform/plugin-catalog`）；如需提升 GitHub API 限额可配置 `PLUGIN_CATALOG_GITHUB_TOKEN`。
 
+**插件定时更新与批量推理**：Compose 和 `yoao-host` 按进程配置授权。手工启动时，为 API 设置两个独立的绝对路径 `PLUGIN_SCHEDULE_CAPABILITY_DIR` 和 `PLUGIN_CHANNEL_CAPABILITY_DIR`。API 首次启动会在其中生成凭据。只给消费 `default` 队列的 Worker 只读挂载前者，只给消费 `ml`、`ml.cpu` 的 Worker 只读挂载后者。分别设置对应的目录变量和 `PLUGIN_CONTROL_API_URL`（内网 API 根地址，不带 `/api/v1`）。API 和 Beat 不设置该 URL，Beat 不挂载任何部署目录。不要把这些配置写入所有进程共用的环境文件。需要文件权限隔离时应使用独立容器，不能依赖同一系统账号下的环境变量过滤。
+
+升级前先停止旧 Beat 和 Worker，保留原 `plugin_control_state` 卷或 API 私有目录。先启动新 API，确认待处理作业、策略和通道代次未变，再启动新 Worker 和 Beat。不要另建一份可写队列。详见[插件部署与升级](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#plugin-queue)。
+
+**受限 SSH 数据通道**：更新部署器时同步安装 `scripts/ops/` 中的 SSH 和通道辅助脚本及 Paramiko。用常驻 Runner，不要用 `--once`。即使使用本地队列，也要提供 API 地址和部署器令牌，供 Runner 领取一次性凭据、转发获准请求和报告通道状态。目标机须能运行 `python3`；桥接容器中也须能运行 `python3`。训练节点升级后重新配置槽位，以便监督器读取当前控制端口。见[远端通道部署要求](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#restricted-channel)。
+
 ## 大点云按需加载
 
 从有权限的任务点云清单读取 `original_identity`，用其 `download_path` 下载原始 PCD，并核对 `sha256`。在 `apps/api` 下运行：

@@ -1,0 +1,294 @@
+"""Select installation artifacts and freeze update candidates at check time."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from yoao.plugin_artifact_cache import TargetMachineSpec
+
+from app.services import plugin_catalog_sync as catalogs
+from app.services import plugin_image_resolver as images
+from app.services.plugin_image_resolver import (
+    ImageResolveError,
+    TargetUnsupportedImageError,
+)
+
+
+def _entry(catalog: catalogs.RemotePluginCatalogResponse, plugin_id: str):
+    matches = [
+        item
+        for item in catalog.items
+        if item.extension_point == "inference"
+        and item.source_tier == "official"
+        and plugin_id.lower()
+        in {
+            item.catalog_id.lower(),
+            *(alias.lower() for alias in item.match_plugin_ids),
+        }
+    ]
+    if len(matches) > 1:
+        raise ImageResolveError(f"官方目录存在多个匹配 {plugin_id} 的条目。")
+    return matches[0] if matches else None
+
+
+def _target(facts: Mapping[str, Any], device: str, mode: str) -> TargetMachineSpec:
+    if not facts.get("host_os") or not facts.get("host_arch"):
+        raise TargetUnsupportedImageError(
+            "尚未收到目标机系统和架构，请先刷新部署节点信息。"
+        )
+    return TargetMachineSpec(
+        os=facts["host_os"],
+        arch=facts["host_arch"],
+        device=device,
+        python_version=facts.get("python_version"),
+        execution_mode=mode,
+    ).normalized()
+
+
+def _image_refs(entry: catalogs.RemoteCatalogPluginItemOut) -> set[str]:
+    refs = {target.artifact for target in entry.target_artifacts if target.artifact}
+    if entry.artifact:
+        refs.add(entry.artifact)
+    return refs
+
+
+def _reject_other_plugin(
+    catalog: catalogs.RemotePluginCatalogResponse,
+    entry: catalogs.RemoteCatalogPluginItemOut | None,
+    image: str,
+) -> None:
+    for other in catalog.items:
+        if other is entry or other.extension_point != "inference":
+            continue
+        for ref in _image_refs(other):
+            if ref == image or (
+                "@sha256:" in ref and image.endswith("@" + ref.split("@", 1)[1])
+            ):
+                raise ImageResolveError(
+                    f"该镜像属于官方插件 {other.catalog_id}，与所选插件不匹配。"
+                )
+
+
+async def bind_install_source(
+    payload: dict[str, Any], *, mode: str, ssh: bool, node: Mapping[str, Any]
+) -> None:
+    catalog_id = str(payload.get("catalog_id") or "").strip()
+    device = (
+        "cuda"
+        if any(
+            payload.get(key)
+            for key in ("gpu_resource_id", "physical_gpu_uuid", "gpu_uuid")
+        )
+        else "cpu"
+    )
+    payload["catalog_verified_official"] = False
+    payload["source_tier"] = "third_party"
+    image = str(payload.get("image") or "").strip()
+    url = payload.get("package_url")
+    sha = payload.get("package_sha256")
+    path = payload.get("package_path")
+    if (mode == "container" and (path or url or sha)) or (
+        mode == "uv_venv" and (image or (path and (url or sha)))
+    ):
+        raise ImageResolveError("只能选择一种插件制品来源。")
+    if mode == "uv_venv" and path:
+        entry = catalogs.get_official_catalog_item(catalog_id)
+        if entry is None or entry.extension_point != "inference":
+            raise ImageResolveError(
+                "独立 uv 环境仅允许部署官方插件包，请选择有效的目录条目。"
+            )
+        payload["manual_catalog_id"] = payload.pop("catalog_id")
+        payload["source_tier"] = "official"
+        payload["catalog_expected_identity"] = {
+            "expected_plugin_ids": sorted({entry.catalog_id, *entry.match_plugin_ids}),
+            "expected_target_device": device,
+            "expected_execution_mode": mode,
+        }
+        return
+
+    catalog = catalogs.get_cached_official_plugin_catalog()
+    entry = _entry(catalog, catalog_id) if catalog_id else None
+    if mode == "container":
+        if (
+            not ssh
+            and image
+            and "@sha256:" not in image
+            and (entry is None or image not in _image_refs(entry))
+        ):
+            resolved = await images.resolve_oci_image_reference(
+                image,
+                allowed_image_hosts=node["allowed_image_hosts"],
+                cached_images=node.get("catalog_images", ()),
+                target_os=node.get("host_os") or "linux",
+                target_arch=node.get("host_arch"),
+                target_device=device,
+            )
+            image = payload["image"] = resolved["resolved_image"]
+        if catalog_id:
+            _reject_other_plugin(catalog, entry, image)
+        if entry is None:
+            return
+        refs = _image_refs(entry)
+        if image not in refs and not any(
+            "@sha256:" in image and ref.startswith(image.split("@", 1)[0] + ":")
+            for ref in refs
+        ):
+            if any(ref.startswith(image.split("@", 1)[0] + "@") for ref in refs):
+                raise ImageResolveError("所选仓库的镜像摘要与目录不一致。")
+            return
+    elif entry is None:
+        raise ImageResolveError("官方目录没有该插件的可验证安装包。")
+
+    if ssh:
+        identities = await images.resolve_ssh_install_candidates(
+            catalog=catalog,
+            entry=entry,
+            device=device,
+            execution_mode=mode,
+            allowed_image_hosts=node["allowed_image_hosts"],
+        )
+    else:
+        identities = [
+            await images.resolve_official_candidate(
+                catalog=catalog,
+                entry=entry,
+                target=_target(node, device, mode),
+                allowed_image_hosts=node["allowed_image_hosts"],
+                cached_images=node.get("catalog_images", ()),
+            )
+        ]
+    if mode == "container":
+        chosen = next(
+            (
+                proof
+                for proof in identities
+                if image in {proof["expected_image"], proof["image_ref"]}
+            ),
+            None,
+        )
+        if not chosen:
+            raise ImageResolveError("镜像与目标机对应的官方目录制品不一致。")
+        payload["image"] = chosen["expected_image"]
+    else:
+        chosen = next(
+            (
+                proof
+                for proof in identities
+                if (url, sha)
+                == (proof["expected_package_url"], proof["expected_package_sha256"])
+            ),
+            None,
+        )
+        if not chosen:
+            raise ImageResolveError(
+                "安装包地址或摘要与目标机对应的官方目录制品不一致。"
+            )
+    payload["catalog_verified_official"] = True
+    payload["source_tier"] = "official"
+    if len(identities) == 1:
+        payload["catalog_expected_identity"] = chosen
+    else:
+        payload["catalog_expected_identities"] = identities
+
+
+async def check_update_candidate(
+    *,
+    catalog: catalogs.RemotePluginCatalogResponse,
+    catalog_error: str | None,
+    plugin_id: str,
+    mode: str,
+    device: str,
+    node: Mapping[str, Any] | None,
+    ssh_facts: Mapping[str, Any] | None,
+    tracked_ref: str | None,
+    checked_at: str,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "last_checked_at": checked_at,
+        "last_check_error": catalog_error,
+        "tracked_image_ref": tracked_ref,
+        "offline": bool(catalog_error),
+        "target_supported": True,
+        "target_unsupported_reason": None,
+        "supported_targets": [],
+    }
+    if catalog_error:
+        return fields
+    try:
+        entry = _entry(catalog, plugin_id)
+        if mode == "direct":
+            if entry:
+                fields["upstream_version"] = entry.version
+        else:
+            if not node:
+                raise ImageResolveError("纳管该实例的部署节点当前离线。")
+            target = _target(ssh_facts if ssh_facts is not None else node, device, mode)
+            hosts = node["allowed_image_hosts"]
+            cached = node.get("catalog_images", ()) if ssh_facts is None else ()
+            if (
+                mode == "container"
+                and tracked_ref
+                and (not entry or tracked_ref not in _image_refs(entry))
+            ):
+                resolved = await images.resolve_oci_image_reference(
+                    tracked_ref,
+                    allowed_image_hosts=hosts,
+                    cached_images=cached,
+                    target_os=target.os,
+                    target_arch=target.arch,
+                    target_device=target.device,
+                )
+                image = resolved["resolved_image"]
+                _reject_other_plugin(catalog, entry, image)
+                fields.update(
+                    upstream_image_ref=tracked_ref,
+                    upstream_artifact=image,
+                    upstream_version=resolved.get("version"),
+                    upstream_permissions=resolved.get("permissions") or [],
+                    upstream_models=resolved.get("models") or [],
+                    upstream_device=resolved.get("device"),
+                    upstream_asset_manifest_sha256=resolved.get(
+                        "asset_manifest_sha256"
+                    ),
+                )
+            else:
+                if entry is None:
+                    raise ImageResolveError(f"官方目录未发布 {plugin_id} 的目标制品。")
+                proof = await images.resolve_official_candidate(
+                    catalog=catalog,
+                    entry=entry,
+                    target=target,
+                    allowed_image_hosts=hosts,
+                    cached_images=cached,
+                )
+                fields.update(
+                    upstream_identity=proof,
+                    upstream_source_tier="official",
+                    upstream_content_hash=proof["content_hash"],
+                    upstream_version=proof["expected_version"],
+                    upstream_artifact=proof.get("expected_image"),
+                    upstream_image_ref=proof.get("image_ref"),
+                    upstream_package_sha256=proof.get("expected_package_sha256"),
+                    upstream_permissions=sorted(
+                        set(entry.capabilities).union(proof.get("permissions") or [])
+                    ),
+                    upstream_models=sorted(
+                        set(entry.models).union(proof.get("models") or [])
+                    ),
+                    upstream_device=proof["expected_target_device"],
+                    upstream_asset_manifest_sha256=proof.get("asset_manifest_sha256"),
+                    supported_targets=proof["supported_targets"],
+                )
+    except TargetUnsupportedImageError as exc:
+        fields.update(
+            target_supported=False,
+            target_unsupported_reason=str(exc),
+            supported_targets=list(exc.supported_targets),
+            last_check_error=str(exc),
+        )
+    except ImageResolveError as exc:
+        fields["last_check_error"] = str(exc)
+    else:
+        fields["last_successful_check_at"] = checked_at
+    return fields

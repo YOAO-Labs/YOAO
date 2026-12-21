@@ -1,3 +1,4 @@
+import type { AuthorizeDataChannelIn, DataChannelState } from "./adminInferenceDataChannels";
 import { apiClient } from "./client";
 
 export type TrainingNodeLifecycleState =
@@ -95,8 +96,36 @@ export interface TrainingNodeSshFingerprintProbeOut {
   fingerprint: string;
 }
 
+export interface TrainingDataChannelOut {
+  node_id: string;
+  state: DataChannelState;
+  channel_epoch: number;
+  remote_bind_port: number | null;
+  expires_at: string | null;
+  disconnect_reason: string | null;
+}
+
+export interface TrainingDataChannelStatusOut {
+  node_id: string;
+  mode: "colocated" | "direct_url" | "ssh_data_channel" | "blocked";
+  detail: string;
+  channel: TrainingDataChannelOut | null;
+}
+
+export type AuthorizeTrainingDataChannelIn = AuthorizeDataChannelIn & { deployment?: string };
+
+function dataChannelPath(nodeId: string) {
+  return `/admin/training/nodes/${encodeURIComponent(nodeId)}/data-channel`;
+}
+
 export const adminTrainingNodesApi = {
   listNodes: () => apiClient.get<TrainingNodeOut[]>("/admin/training/nodes"),
+  getChannel: (nodeId: string, signal?: AbortSignal) =>
+    apiClient.silentGet<TrainingDataChannelStatusOut>(dataChannelPath(nodeId), { signal }),
+  authorizeChannel: (nodeId: string, body: AuthorizeTrainingDataChannelIn) =>
+    apiClient.silentPost<TrainingDataChannelOut>(`${dataChannelPath(nodeId)}/authorize`, body),
+  disconnectChannel: (nodeId: string) =>
+    apiClient.silentPost<TrainingDataChannelOut>(`${dataChannelPath(nodeId)}/disconnect`, {}),
   probeSshFingerprint: (body: { host: string; port?: number }) =>
     apiClient.silentPost<TrainingNodeSshFingerprintProbeOut>(
       "/admin/training/nodes/ssh-fingerprint",

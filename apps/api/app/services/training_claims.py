@@ -2,13 +2,80 @@
 
 from __future__ import annotations
 
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from yoao_task_contract import normalize_task
 
+from app.services import jobs_lifecycle_data as jobs
 from app.services import learning_selection_data as data
 from app.services import training_adapters, training_initialization as initialization
 from app.services.project_access import get_workspace_project
+
+log = logging.getLogger(__name__)
+
+
+def matches_lease(lease, subject):
+    return (
+        lease.resource_id == subject.resource_id
+        and lease.executor_id == subject.executor_id
+        and lease.boot_id == subject.boot_id
+        and (
+            subject.lease_fence_epoch is None
+            or lease.fence_epoch == subject.lease_fence_epoch
+        )
+    )
+
+
+async def record_replay(db, job_id):
+    if job_id is not None:
+        await jobs.update_payload(db, job_id, {"assignment_replayed": True})
+
+
+@asynccontextmanager
+async def material_dispatch(db, job_id, *, replay, fail_unissued):
+    await db.commit()
+    try:
+        yield
+    except Exception as original:
+        try:
+            await db.rollback()
+            if not replay:
+                async with db.begin():
+                    await fail_unissued(original)
+        except Exception as settlement:
+            log.error(
+                "Training dispatch settlement failed job=%s dispatch=%s settlement=%s",
+                job_id,
+                type(original).__name__,
+                type(settlement).__name__,
+            )
+            raise original from settlement
+        raise
+
+
+async def unissued_assignment(db, claimed, current, job_id, **binding):
+    if (
+        job_id is None
+        or current.claim_id != claimed.claim_id
+        or current.resource_id != claimed.resource_id
+        or current.lease_fence_epoch != claimed.lease_fence_epoch
+        or current.heartbeat_at != claimed.started_at
+        or current.upload_inventory
+        or current.status not in {claimed.status, "cancelling", "lost"}
+    ):
+        return False
+    job = await db.scalar(
+        jobs.job_lock_statement(job_id, mode="update", populate_existing=True)
+    )
+    return (
+        job is not None
+        and job.status == "running"
+        and all(job.payload.get(key) == str(value) for key, value in binding.items())
+        and not job.payload.get("assignment_replayed")
+    )
 
 
 async def project_lock(db, project_id, *, wait=True):

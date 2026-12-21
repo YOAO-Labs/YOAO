@@ -14,15 +14,20 @@ import re
 import stat
 import tempfile
 import time
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from urllib.parse import urlparse
 import uuid
 
 DeployAction = Literal[
+    "open_inference_data_channel",
+    "close_inference_data_channel",
+    "open_training_data_channel",
+    "close_training_data_channel",
     "deploy_inference_container",
     "deploy_inference_uv",
     "deploy_inference_ssh",
     "manage_inference_ssh",
+    "prepare_inference_weights",
     "update_inference_plugin",
     "start_inference_container",
     "stop_inference_container",
@@ -53,25 +58,7 @@ DeployPhase = Literal[
 
 LogStream = Literal["stdout", "stderr", "system"]
 
-DEPLOY_ACTIONS: frozenset[str] = frozenset(
-    {
-        "deploy_inference_container",
-        "deploy_inference_uv",
-        "deploy_inference_ssh",
-        "manage_inference_ssh",
-        "update_inference_plugin",
-        "start_inference_container",
-        "stop_inference_container",
-        "retire_inference_container",
-        "logs_inference_container",
-        "onboard_trainer_container",
-        "build_plugin_image",
-        "deploy_notification_channel_container",
-        "start_notification_channel_container",
-        "stop_notification_channel_container",
-        "retire_notification_channel_container",
-    }
-)
+DEPLOY_ACTIONS = frozenset(get_args(DeployAction))
 
 DEPLOY_PHASES: frozenset[str] = frozenset(
     {
@@ -114,7 +101,15 @@ _FORBIDDEN_PERSISTED_SSH_KEYS = frozenset(
     {"ssh_password", "ssh_private_key", "ssh_passphrase"}
 )
 _ALLOWED_SSH_MANAGE_OPERATIONS = frozenset(
-    {"logs", "restart", "stop", "uninstall", "reauth_preflight"}
+    {
+        "logs",
+        "restart",
+        "stop",
+        "uninstall",
+        "reauth_preflight",
+        "recover",
+        "prepare_weights",
+    }
 )
 HEARTBEAT_TTL_SECONDS = 30.0
 MAX_JOB_EVENTS = 60
@@ -300,6 +295,14 @@ def _validate_catalog_images(raw_items: Any) -> list[dict[str, Any]]:
     return result
 
 
+def _platform_facts(raw: Mapping[str, Any]) -> dict[str, str]:
+    return {
+        key: value.strip()
+        for key in ("host_os", "host_arch", "python_version")
+        if isinstance(value := raw.get(key), str) and value.strip()
+    }
+
+
 def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
     if not isinstance(raw_items, list):
         return []
@@ -315,6 +318,9 @@ def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
             continue
         try:
             normalized_id = str(uuid.UUID(raw_inst_id.strip()))
+            pending_id = item.get("pending_start_job_id")
+            if pending_id is not None:
+                pending_id = str(uuid.UUID(str(pending_id)))
         except ValueError:
             continue
         if normalized_id in seen_ids:
@@ -355,6 +361,7 @@ def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
         result.append(
             {
                 "installation_id": normalized_id,
+                "pending_start_job_id": pending_id,
                 "ssh_host": ssh_host.strip(),
                 "ssh_port": int(ssh_port),
                 "ssh_username": ssh_username.strip(),
@@ -363,6 +370,7 @@ def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
                 "runtime_mode": runtime_mode,
                 "host_port": int(host_port),
                 "last_verified_at": last_verified_at,
+                **_platform_facts(item),
             }
         )
     return result
@@ -456,6 +464,8 @@ def build_request_summary(
             "auth_method",
             "runtime_mode",
         )
+    elif action.endswith("_data_channel"):
+        keys = ("registry_id", "node_id", "channel_epoch", "remote_bind_port")
     elif action == "onboard_trainer_container":
         keys = ("execution_mode", "image", "package_path", "source_tier", "auto_enable")
     elif action == "build_plugin_image":
@@ -510,7 +520,10 @@ def build_request_summary(
         keys = ("installation_id", "expected_revision", "tail")
     else:
         keys = ("installation_id", "expected_revision")
-    return {k: payload[k] for k in keys if k in payload}
+    summary = {k: payload[k] for k in keys if k in payload}
+    if "manual_catalog_id" in payload:
+        summary["catalog_id"] = payload["manual_catalog_id"]
+    return summary
 
 
 def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -692,6 +705,7 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
     return {
         "timestamp": float(timestamp),
         "deployment": deployment,
+        **_platform_facts(hb),
         "runner_id": runner_id.strip(),
         "endpoint_host": endpoint_host,
         "hostname": hostname,
@@ -706,6 +720,7 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         "docker_insecure_registries": insecure_registries,
         "docker_available": docker_available,
         "uv_available": uv_available,
+        "supports_data_channels": hb.get("supports_data_channels") is True,
         "execution_modes": execution_modes,
         "build_enabled": build_enabled,
         "allowed_build_roots": sorted(set(allowed_build_roots)),
@@ -737,6 +752,82 @@ class DeployerTargetChanged(Exception):
 
 class DeployerValidationError(ValueError):
     pass
+
+
+def launch_identity_snapshot(
+    execution_mode: str, lifecycle: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    launch = (lifecycle or {}).get("launch")
+    if not isinstance(launch, Mapping):
+        return {}
+    fields = (
+        ("pid", "pgid", "start_ticks", "launch_generation")
+        if execution_mode == "uv_venv"
+        else ("container_id", "image_id")
+    )
+    return {key: launch[key] for key in fields if launch.get(key) is not None}
+
+
+def _matches_pending_start(
+    payload: Mapping[str, Any], pending: Mapping[str, Any]
+) -> bool:
+    original = pending["payload"]
+    if pending["action"] == "manage_inference_ssh":
+        if original.get("operation") != "restart" or original.get(
+            "installation_id"
+        ) != payload.get("installation_id"):
+            return False
+    elif pending["action"] == "deploy_inference_ssh":
+        installation = (pending.get("result") or {}).get("installation_id")
+        if installation and installation != payload.get("installation_id"):
+            return False
+    else:
+        return False
+    return (
+        payload.get("pending_start_job_id") == pending["id"]
+        and payload.get("reconcile_job_id")
+        == (pending["id"] if payload.get("operation") == "recover" else None)
+        and payload.get("operation")
+        in {"logs", "reauth_preflight", "stop", "uninstall", "recover"}
+        and all(
+            original.get(key) == payload.get(key)
+            for key in (
+                "ssh_host",
+                "ssh_port",
+                "expected_host_key_fingerprint",
+                "runtime_mode",
+            )
+        )
+    )
+
+
+def _pending_ssh_launch(job_id: str, heartbeat: Mapping[str, Any]) -> bool:
+    return any(
+        target.get("pending_start_job_id") == job_id
+        for target in heartbeat.get("ssh_targets", ())
+    )
+
+
+def _cutover_pending(job: Mapping[str, Any]) -> bool:
+    result = job.get("result")
+    return (
+        job["action"] == "update_inference_plugin"
+        and isinstance(result, Mapping)
+        and result.get("outcome") in {"switching_routing", "cutover_uncertain"}
+    )
+
+
+def _record_result(
+    job: dict[str, Any], result: dict[str, Any] | None, uncertain: bool
+) -> None:
+    if result is not None:
+        job["result"] = result
+    if (
+        uncertain
+        or (result and result.get("requires_inspection") is True)
+        or (job["status"] in TERMINAL_STATUSES and _cutover_pending(job))
+    ):
+        job["requires_inspection"] = True
 
 
 class PluginDeployJobStore:
@@ -829,6 +920,54 @@ class PluginDeployJobStore:
 
     def write(self, name: str, value: Mapping[str, Any]) -> None:
         self._write_path(self.directory / name, value)
+
+    def _save_progress(self, job: dict[str, Any]) -> None:
+        self.write(f"{job['id']}.json", job)
+        if job["status"] not in TERMINAL_STATUSES or job["action"] not in {
+            "deploy_inference_uv",
+            "deploy_inference_ssh",
+            "update_inference_plugin",
+        }:
+            return
+
+        from app.services.plugin_update_service import (
+            PluginUpdateStateStore,
+            derive_last_result_from_job,
+        )
+
+        states = PluginUpdateStateStore(self.directory)
+        receipt = job.get("result") or {}
+        package_sha = receipt.get("package_sha256")
+        if (
+            job["status"] == "succeeded"
+            and isinstance(package_sha, str)
+            and re.fullmatch("[0-9a-f]{64}", package_sha)
+        ):
+            installed_id = receipt.get("candidate_installation_id") or receipt.get(
+                "installation_id"
+            )
+            if installed_id:
+                states.record_installed_package(installed_id, package_sha)
+        if job["action"] != "update_inference_plugin":
+            return
+        result = derive_last_result_from_job(job, None)
+        if result is None:
+            return
+        states.record_cutover_outcome(
+            job["payload"]["installation_id"],
+            job_id=job["id"],
+            status=result["status"],
+            message=result["message"],
+            at=result["at"],
+            trigger=result["trigger"],
+            candidate_installation_id=result["candidate_installation_id"],
+            traffic_halted=result["status"] == "rollback_failed_halted"
+            or bool((job.get("result") or {}).get("traffic_halted")),
+            carry_to_candidate=result["status"] == "succeeded",
+            new_installed_content_hash=(
+                job["payload"].get("catalog_expected_identity") or {}
+            ).get("content_hash"),
+        )
 
     @staticmethod
     def validate_job(job: Mapping[str, Any], job_id: str) -> None:
@@ -1009,21 +1148,39 @@ class PluginDeployJobStore:
                     if job["deployment"] != deployment:
                         continue
                     if recover and job["status"] not in TERMINAL_STATUSES:
-                        uncertain = job["status"] == "running"
+                        running = job["status"] == "running"
+                        payload = job["payload"]
+                        uncertain = (
+                            running
+                            and job["action"] != "prepare_inference_weights"
+                            and not (
+                                job["action"] == "manage_inference_ssh"
+                                and (
+                                    payload.get("operation")
+                                    in {"logs", "reauth_preflight", "prepare_weights"}
+                                    or payload.get("pending_start_job_id")
+                                )
+                            )
+                        )
                         self._record_event_unlocked(
                             job,
                             job["phase"],
-                            "部署节点进程曾中断；未自动重试，请核查目标宿主机容器状态后再恢复。"
-                            if uncertain
+                            "部署节点进程曾中断；未自动重试，请刷新实例状态后再操作。"
+                            if running
                             else "未执行的部署任务已安全取消，可重新提交。",
                             status="interrupted",
                             kind="error",
                             uncertain=uncertain,
                         )
-                    if job["id"] in ack_set and job.get("requires_inspection"):
+                    if (
+                        job["id"] in ack_set
+                        and job.get("requires_inspection")
+                        and not _cutover_pending(job)
+                        and not _pending_ssh_launch(job["id"], validated)
+                    ):
                         job["requires_inspection"] = False
                         job["updated_at"] = utc_now_iso()
-                        self.write(f"{job['id']}.json", job)
+                        self._save_progress(job)
         return validated
 
     def claim_next_job(
@@ -1038,7 +1195,7 @@ class PluginDeployJobStore:
             node_jobs = [j for j in self.jobs() if j["deployment"] == deployment]
             if any(j["status"] == "running" for j in node_jobs):
                 return None
-            locked_ids = {j["id"] for j in node_jobs if j.get("requires_inspection")}
+            locked = [j for j in node_jobs if j.get("requires_inspection")]
             queued = [
                 j
                 for j in node_jobs
@@ -1046,13 +1203,11 @@ class PluginDeployJobStore:
                 and j.get("submitted")
                 and j["runner_id"] == runner_id
                 and (
-                    not locked_ids
+                    (not locked and not j["payload"].get("pending_start_job_id"))
                     or (
-                        j.get("action") == "manage_inference_ssh"
-                        and {
-                            str((j.get("payload") or {}).get("reconcile_job_id") or "")
-                        }
-                        == locked_ids
+                        len(locked) == 1
+                        and j["action"] == "manage_inference_ssh"
+                        and _matches_pending_start(j["payload"], locked[0])
                     )
                 )
             ]
@@ -1160,11 +1315,8 @@ class PluginDeployJobStore:
         self._append_logs_to_job(job, combined_logs, phase)
         if status in {"failed", "interrupted"}:
             job["error"] = message
-        if uncertain:
-            job["requires_inspection"] = True
-        if result is not None:
-            job["result"] = result
-        self.write(f"{job['id']}.json", job)
+        _record_result(job, result, uncertain)
+        self._save_progress(job)
         return job
 
     def append_progress(
@@ -1214,11 +1366,8 @@ class PluginDeployJobStore:
             self._append_logs_to_job(job, log_lines, next_phase)
             if error is not None:
                 job["error"] = error
-            if uncertain:
-                job["requires_inspection"] = True
-            if result is not None:
-                job["result"] = result
-            self.write(f"{job['id']}.json", job)
+            _record_result(job, result, uncertain)
+            self._save_progress(job)
             return job
 
     def status(self) -> dict[str, Any]:
@@ -1299,6 +1448,7 @@ class PluginDeployJobStore:
                     ),
                     "docker_available": bool(hb.get("docker_available", False)),
                     "uv_available": bool(hb.get("uv_available", False)),
+                    "supports_data_channels": hb["supports_data_channels"],
                     "execution_modes": node_modes,
                     "build_enabled": bool(hb.get("build_enabled", False)),
                     "allowed_build_roots": list(hb.get("allowed_build_roots") or []),
@@ -1349,7 +1499,9 @@ class PluginDeployJobStore:
                     all_ssh_targets.append({**item, "deployment": node["deployment"]})
 
         sanitized_jobs: list[dict[str, Any]] = []
-        for raw_job in jobs[:30]:
+        for index, raw_job in enumerate(jobs):
+            if index >= 30 and not raw_job.get("requires_inspection"):
+                continue
             public_job = dict(raw_job)
             raw_payload = public_job.get("payload")
             if isinstance(raw_payload, Mapping):
@@ -1448,6 +1600,8 @@ class PluginDeployJobStore:
             raw_pkg = str(payload.get("package_path") or "").strip()
             raw_pkg_url = str(payload.get("package_url") or "").strip()
             raw_pkg_sha = str(payload.get("package_sha256") or "").strip().lower()
+            if raw_pkg and (raw_pkg_url or raw_pkg_sha):
+                raise DeployerValidationError("受控目录与下载包不能同时使用")
             if raw_pkg_url:
                 parsed_pkg_url = urlparse(raw_pkg_url)
                 if (
@@ -1554,6 +1708,10 @@ class PluginDeployJobStore:
                     raw_ssh_pkg_sha = (
                         str(payload.get("package_sha256") or "").strip().lower()
                     )
+                    if payload.get("package_path") and (
+                        raw_ssh_pkg_url or raw_ssh_pkg_sha
+                    ):
+                        raise DeployerValidationError("受控目录与下载包不能同时使用")
                     if raw_ssh_pkg_url:
                         parsed_ssh_url = urlparse(raw_ssh_pkg_url)
                         if (
@@ -1568,13 +1726,10 @@ class PluginDeployJobStore:
                                 "远程 uv 插件包使用 package_url 时必须提供 64 位小写十六进制 package_sha256"
                             )
                     else:
-                        pkg = _normalize_absolute_posix(
-                            str(payload.get("package_path") or "")
+                        _validate_build_source_path(
+                            str(payload.get("package_path") or ""),
+                            hb["allowed_build_roots"],
                         )
-                        if pkg is None:
-                            raise DeployerValidationError(
-                                "远程 uv 插件包必须提供官方 package_url+package_sha256 或合法绝对路径 package_path"
-                            )
                 gpu_uuid = payload.get("gpu_uuid")
                 if gpu_uuid is not None and str(gpu_uuid).strip():
                     if not _GPU_UUID_RE.fullmatch(str(gpu_uuid).strip()):
@@ -1607,23 +1762,38 @@ class PluginDeployJobStore:
                     raise DeployerValidationError(
                         "远程实例标识必须为平台预留的受管 installation_id UUID，禁止使用伪造标识"
                     ) from None
-                reconcile_raw = payload.get("reconcile_job_id")
-                reconcile_job_id: str | None = None
-                if reconcile_raw is not None and str(reconcile_raw).strip():
-                    try:
-                        reconcile_job_id = str(uuid.UUID(str(reconcile_raw).strip()))
-                    except ValueError:
-                        raise DeployerValidationError("无效的待补录任务 ID") from None
-                owned = {str(x) for x in hb.get("owned_installations") or []}
-                ssh_owned = {
-                    str(item.get("installation_id"))
-                    for item in (hb.get("ssh_targets") or [])
-                    if isinstance(item, Mapping)
-                }
-                if reconcile_job_id is None and inst_id not in (owned | ssh_owned):
+                target = next(
+                    (
+                        item
+                        for item in hb["ssh_targets"]
+                        if item["installation_id"] == inst_id
+                    ),
+                    None,
+                )
+                if target is None:
                     raise DeployerValidationError(
                         f"目标远程实例不由部署节点 {hb['deployment']} 纳管，拒绝越权操作"
                     )
+                if (
+                    target["ssh_host"] != ssh_host
+                    or target["ssh_port"] != ssh_port
+                    or target["runtime_mode"] != runtime_mode
+                    or target["expected_host_key_fingerprint"] != fingerprint
+                ):
+                    raise DeployerValidationError(
+                        "SSH 主机、指纹或运行模式与登记实例不匹配"
+                    )
+                if payload.get("operation") == "recover":
+                    if (
+                        not target.get("pending_start_job_id")
+                        or payload.get("reconcile_job_id")
+                        != target["pending_start_job_id"]
+                    ):
+                        raise DeployerValidationError(
+                            "恢复必须指定该实例当前待核查的启动作业"
+                        )
+                elif payload.get("reconcile_job_id") is not None:
+                    raise DeployerValidationError("仅恢复操作可以指定待核查作业")
                 expected_rev = payload.get("expected_revision")
                 if expected_rev is not None and (
                     isinstance(expected_rev, bool)
@@ -1634,6 +1804,8 @@ class PluginDeployJobStore:
                 if payload.get("operation") not in _ALLOWED_SSH_MANAGE_OPERATIONS:
                     raise DeployerValidationError("不支持的远程实例管理操作")
         elif action == "update_inference_plugin":
+            from app.services.plugin_update_service import PluginUpdateStateStore
+
             if any(
                 payload.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS
             ):
@@ -1651,6 +1823,17 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     f"目标推理实例不由部署节点 {hb['deployment']} 纳管"
                 )
+            state = PluginUpdateStateStore(self.directory).read(inst_id)
+            if state["superseded_by_installation_id"]:
+                raise DeployerValidationError("该实例已被替换，请刷新后操作新实例")
+            if "checked_at" in payload and (
+                state["last_checked_at"] != payload["checked_at"]
+                or (
+                    payload.get("trigger") == "scheduled"
+                    and state["policy"] != "auto_compatible_idle"
+                )
+            ):
+                raise DeployerTargetChanged()
             if inst_id in ssh_owned or bool(payload.get("is_ssh_managed")):
                 cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
                 if not cred_id:
@@ -1667,15 +1850,13 @@ class PluginDeployJobStore:
                     raise DeployerValidationError(str(exc)) from None
             candidate_pkg = str(payload.get("candidate_package_path") or "").strip()
             if candidate_pkg:
-                if inst_id in ssh_owned or bool(payload.get("is_ssh_managed")):
-                    if _normalize_absolute_posix(candidate_pkg) is None:
-                        raise DeployerValidationError(
-                            "远程 uv 升级插件包路径必须为合法绝对路径且不能包含 .."
-                        )
-                else:
-                    _validate_build_source_path(
-                        candidate_pkg, list(hb.get("allowed_build_roots") or [])
-                    )
+                if (
+                    candidate_image
+                    or payload.get("candidate_package_url")
+                    or payload.get("candidate_package_sha256")
+                ):
+                    raise DeployerValidationError("受控目录与远程制品不能同时使用")
+                _validate_build_source_path(candidate_pkg, hb["allowed_build_roots"])
             strategy = str(payload.get("cutover_strategy") or "blue_green")
             if strategy not in {"blue_green", "drain_and_replace"}:
                 raise DeployerValidationError("不支持的升级切换策略")
@@ -1698,8 +1879,13 @@ class PluginDeployJobStore:
             "stop_inference_container",
             "retire_inference_container",
             "logs_inference_container",
+            "prepare_inference_weights",
         }:
             inst_id = str(payload.get("installation_id") or "")
+            if action == "prepare_inference_weights" and any(
+                target["installation_id"] == inst_id for target in hb["ssh_targets"]
+            ):
+                raise DeployerValidationError("远程实例需要重新授权 SSH 后管理权重")
             owned = {str(x) for x in hb.get("owned_installations") or []}
             if not inst_id or inst_id not in owned:
                 raise DeployerValidationError(
@@ -1724,6 +1910,31 @@ class PluginDeployJobStore:
                     or not (1 <= raw_tail <= 500)
                 ):
                     raise DeployerValidationError("日志行数须为 1..500 之间的整数")
+        elif action.endswith("_data_channel"):
+            if not hb["supports_data_channels"]:
+                raise DeployerValidationError("部署节点未启用受限 SSH 通道")
+            if any(payload.get(k) for k in _FORBIDDEN_PERSISTED_SSH_KEYS):
+                raise DeployerValidationError("临时 SSH 凭据禁止写入任务队列")
+            if not payload.get("node_id" if "training" in action else "registry_id"):
+                raise DeployerValidationError("数据通道缺少目标")
+            if action.startswith("open_"):
+                if not payload.get("ephemeral_credential_id"):
+                    raise DeployerValidationError("数据通道缺少一次性凭据")
+                if action == "open_inference_data_channel" and not any(
+                    all(
+                        payload.get(key) == target[key]
+                        for key in (
+                            "installation_id",
+                            "ssh_host",
+                            "ssh_port",
+                            "ssh_username",
+                            "expected_host_key_fingerprint",
+                        )
+                    )
+                    and payload.get("execution_mode") == target["runtime_mode"]
+                    for target in hb["ssh_targets"]
+                ):
+                    raise DeployerValidationError("SSH 目标已变化，请重新授权")
         elif action == "onboard_trainer_container":
             raise DeployerValidationError(
                 "训练器接入已统一迁移至训练执行器试训接口（/api/v1/admin/trainer-plugins/trials）"
@@ -1894,23 +2105,34 @@ class PluginDeployJobStore:
             )
             if hb is None or hb["runner_id"] != expected_runner_id:
                 raise DeployerTargetChanged()
-            reconcile_target = (
-                str(payload.get("reconcile_job_id") or "").strip()
-                if action == "manage_inference_ssh"
-                else ""
-            )
+            self._validate_against_heartbeat(action, payload, hb)
+            stored_payload = dict(payload)
+            pending_id = None
+            if action == "manage_inference_ssh":
+                target = next(
+                    item
+                    for item in hb["ssh_targets"]
+                    if item["installation_id"] == payload["installation_id"]
+                )
+                pending_id = target.get("pending_start_job_id")
+                if pending_id:
+                    stored_payload["pending_start_job_id"] = pending_id
             for existing in self.jobs():
                 if existing["deployment"] != hb["deployment"]:
                     continue
                 if existing["status"] not in TERMINAL_STATUSES:
                     raise DeployerConflict(existing["id"])
-                if existing.get("requires_inspection") and (
-                    not reconcile_target or existing["id"] != reconcile_target
-                ):
-                    raise DeployerConflict(existing["id"])
-            self._validate_against_heartbeat(action, payload, hb)
+                if existing.get("requires_inspection"):
+                    if not pending_id or not _matches_pending_start(
+                        stored_payload, existing
+                    ):
+                        raise DeployerConflict(existing["id"])
+                    pending_id = None
+            if pending_id:
+                raise DeployerValidationError(
+                    "未找到该实例待核查的启动作业，请刷新节点状态"
+                )
             now_iso = utc_now_iso()
-            stored_payload = dict(payload)
             if action == "deploy_notification_channel_container":
                 raw_secrets = stored_payload.get("secret_values")
                 secret_dict = (
@@ -1964,9 +2186,24 @@ class PluginDeployJobStore:
             self.write(f"{job['id']}.json", job)
             return job
 
-    def publish(self, job_id: str) -> dict[str, Any]:
+    def publish(
+        self, job_id: str, *, channel: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
         with self.lock():
             job = self.read(f"{uuid.UUID(job_id)}.json")
+            if job["action"] in {
+                "open_inference_data_channel",
+                "open_training_data_channel",
+            }:
+                if not channel or channel["job_id"] != job["id"] or job["submitted"]:
+                    raise DeployerValidationError("通道授权与作业不匹配或已提交")
+                job["payload"].update(
+                    channel_epoch=channel["channel_epoch"],
+                    expires_at=channel["expires_at"],
+                )
+                job["request_summary"] = build_request_summary(
+                    job["action"], job["payload"]
+                )
             job["submitted"] = True
             self.write(f"{job['id']}.json", job)
             return job
@@ -2013,6 +2250,32 @@ class PluginDeployJobStore:
             self.validate_job(job, normalized)
             if job["deployment"] != deployment:
                 raise DeployerTargetChanged()
+            if not job.get("requires_inspection"):
+                return job
+            if job["action"] == "update_inference_plugin":
+                pending = job.get("result") or {}
+                if result is not None and (
+                    result.get("job_id") != normalized
+                    or result.get("previous_installation_id")
+                    != job["payload"].get("installation_id")
+                    or (
+                        pending.get("candidate_installation_id")
+                        and result.get("candidate_installation_id")
+                        != pending["candidate_installation_id"]
+                    )
+                ):
+                    raise DeployerValidationError("更新对账结果与原作业或实例不符")
+                if verified_clean:
+                    if (
+                        not result
+                        or result.get("outcome") != "succeeded"
+                        or result.get("requires_inspection") is not False
+                        or not result.get("candidate_installation_id")
+                        or result.get("active_installation_id")
+                        != result["candidate_installation_id"]
+                    ):
+                        raise DeployerValidationError("未确认切流结果，不能解除核查锁")
+                    job.update(status="succeeded", phase="complete", error=None)
             now_iso = utc_now_iso()
             job["requires_inspection"] = not verified_clean
             job["updated_at"] = now_iso
@@ -2042,7 +2305,7 @@ class PluginDeployJobStore:
             )
             if result is not None:
                 job["result"] = result
-            self.write(f"{normalized}.json", job)
+            self._save_progress(job)
             return job
 
     def acknowledge(self, job_id: str) -> dict[str, Any]:
@@ -2050,6 +2313,12 @@ class PluginDeployJobStore:
             normalized = str(uuid.UUID(job_id))
             job = self.read(f"{normalized}.json")
             self.validate_job(job, normalized)
+            if _cutover_pending(job) or _pending_ssh_launch(
+                normalized, self._all_heartbeats_map().get(job["deployment"], {})
+            ):
+                raise DeployerConflict(normalized)
+            if not job.get("requires_inspection"):
+                return job
             now_iso = utc_now_iso()
             job["requires_inspection"] = False
             job["updated_at"] = now_iso
@@ -2074,7 +2343,7 @@ class PluginDeployJobStore:
                 ],
                 job["phase"],
             )
-            self.write(f"{normalized}.json", job)
+            self._save_progress(job)
             return job
 
     def delete_job(self, job_id: str) -> dict[str, Any]:

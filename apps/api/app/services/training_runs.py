@@ -22,7 +22,12 @@ from training_contract.input_membership import (
 )
 
 from app.config import settings
-from app.schemas.training_run import ExecutorFence, ExecutorRecovery, TrainingRunCreate
+from app.schemas.training_run import (
+    ExecutorFence,
+    ExecutorFinish,
+    ExecutorRecovery,
+    TrainingRunCreate,
+)
 from app.services import jobs_lifecycle_data as jobs
 from app.services.async_job_notify import notify_job_terminal
 from app.services.storage import storage_service as storage
@@ -706,15 +711,12 @@ async def fenced(db, attempt_id, fence: ExecutorFence, *, allow_terminal=False):
         or attempt is None
         or run.current_attempt_id != attempt.id
         or not await data.attempt_matches(db, attempt.id, fence)
+        or (attempt.status in TERMINAL and not allow_terminal)
         or (
-            not allow_terminal
+            attempt.status not in TERMINAL
             and (
                 lease.attempt_id != attempt.id
-                or attempt.status in TERMINAL
-                or (
-                    attempt.lease_fence_epoch is not None
-                    and int(lease.fence_epoch or 0) != int(attempt.lease_fence_epoch)
-                )
+                or not claims.matches_lease(lease, attempt)
             )
         )
     ):
@@ -854,7 +856,15 @@ async def _lease_ttl_seconds(db) -> int:
     return 45
 
 
-async def assignment(db, run, attempt, token):
+async def assignment(
+    db,
+    run,
+    attempt,
+    proof: ExecutorFence,
+    *,
+    replay: bool,
+    training_authority: TrainingAuthorityPort,
+):
     from app.services import training_remote_channel as remote_channel
 
     run_owner = attempt_storage_owner(run, attempt)
@@ -880,7 +890,7 @@ async def assignment(db, run, attempt, token):
     result = {
         "run_id": str(run.id),
         "attempt_id": str(attempt.id),
-        "lease_token": token,
+        "lease_token": proof.lease_token,
         "lease_ttl_seconds": lease_ttl,
         "lease_expires_at": (issued_at + timedelta(seconds=lease_ttl)).isoformat(),
         "config": run.config,
@@ -956,8 +966,52 @@ async def assignment(db, run, attempt, token):
             owner_endpoint_url=source_owner.ref.get("endpoint_url"),
         )
         remote_channel.ensure_transport_reachable(init_resolution)
-    await db.commit()
-    try:
+
+    async def fail_unissued(exc):
+        _, locked_run, current = await fenced(db, attempt.id, proof)
+        if (
+            locked_run.async_job_id != run.async_job_id
+            or not await claims.unissued_assignment(
+                db,
+                attempt,
+                current,
+                run.async_job_id,
+                run_id=run.id,
+                attempt_id=attempt.id,
+            )
+        ):
+            return
+        accounting = None
+        if current.native_budget:
+            from training_contract.budget import receipt
+
+            accounting = receipt(current.native_budget, "not_started", seconds=0.0)
+        failure = failure_receipt(
+            "preparation_failed",
+            "preparing",
+            locked_run.config_digest,
+            f"训练材料签发或通道分发失败：{exc}",
+            source="platform",
+            exception_type=type(exc).__name__,
+            secrets=(settings.training_executor_token, proof.lease_token),
+        )
+        await finish(
+            db,
+            current.id,
+            ExecutorFinish(
+                **proof.model_dump(),
+                status="failed",
+                process_exited=True,
+                error_message=failure["diagnostic"],
+                failure=failure,
+                native_accounting=accounting,
+            ),
+            training_authority=training_authority,
+        )
+
+    async with claims.material_dispatch(
+        db, run.async_job_id, replay=replay, fail_unissued=fail_unissued
+    ):
         result["dataset_url"] = await remote_channel.sign_executor_download_url(
             db,
             resolution=dataset_resolution,
@@ -1037,52 +1091,7 @@ async def assignment(db, run, attempt, token):
                     transport=transport,
                 ),
             )
-    except Exception as exc:
-        if (
-            attempt.status == "preparing"
-            and attempt.executor_id
-            and attempt.boot_id is not None
-        ):
-            from types import SimpleNamespace
-
-            err_msg = (
-                f"训练材料签发或通道分发失败（已释放槽位，可按尝试记录对账）：{exc}"
-            )
-            at_fail = now()
-            fail_digest = hashlib.sha256(
-                f"material_distribution_failed:{attempt.id}:{err_msg}".encode("utf-8")
-            ).hexdigest()
-            fail_proof = SimpleNamespace(
-                executor_id=attempt.executor_id,
-                boot_id=attempt.boot_id,
-                lease_token=token,
-                exited=True,
-            )
-            fail_receipt = failure_receipt(
-                "material_distribution_failed",
-                "distribution",
-                run.config_digest,
-                err_msg,
-            )
-            try:
-                await db.rollback()
-                await data.finish_executor_attempt(
-                    db,
-                    run.id,
-                    attempt.id,
-                    fail_proof,
-                    "failed",
-                    at_fail,
-                    err_msg,
-                    failure=fail_receipt,
-                    finish_digest=fail_digest,
-                    artifacts={},
-                )
-                await jobs.mark_failed(db, run.async_job_id, error=err_msg)
-                await db.commit()
-            except Exception:
-                await db.rollback()
-        raise
+    await fenced(db, attempt.id, proof)
     return result
 
 
@@ -1105,7 +1114,6 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
     ):
         raise HTTPException(status_code=409, detail="执行器物理资源与配置不一致")
     lease = await lock_resource(db, body.resource_id)
-    await data.observe_executor(db, body, now())
     await observe_lost(db, lease)
     if lease.attempt_id:
         attempt = await data.get_attempt(db, lease.attempt_id)
@@ -1119,7 +1127,6 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 if attempt.lease_fence_epoch is not None
                 else int(lease.fence_epoch or 0)
             )
-            matched_token: str | None = None
             for candidate in candidate_claim_tokens(
                 attempt,
                 body.claim_id,
@@ -1132,19 +1139,27 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     lease_token=candidate,
                 )
                 if await data.attempt_matches(db, attempt.id, proof):
-                    matched_token = candidate
                     break
-            if matched_token is None:
+            else:
                 raise HTTPException(
                     status_code=409, detail="执行器密钥已变更，请先协调旧租约"
                 )
-            run = await data.executor_run(db, attempt.run_id)
+            _, run, attempt = await fenced(db, attempt.id, proof)
             if not input_runtime_compatible(run.config, body.runtime):
                 raise HTTPException(
                     status_code=409, detail="执行器不支持冻结的训练输入合同"
                 )
-            return await assignment(db, run, attempt, matched_token)
+            await claims.record_replay(db, run.async_job_id)
+            return await assignment(
+                db,
+                run,
+                attempt,
+                proof,
+                replay=True,
+                training_authority=training_authority,
+            )
         return None
+    await data.observe_executor(db, body, now())
     if (
         body.recover_only
         or slot.get("draining")
@@ -1338,7 +1353,16 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         lease.attempt_id = attempt.id
         lease.fence_epoch = next_fence_epoch
         await jobs.mark_running(db, run.async_job_id)
-        return await assignment(db, run, attempt, token)
+        return await assignment(
+            db,
+            run,
+            attempt,
+            ExecutorFence(
+                executor_id=body.executor_id, boot_id=body.boot_id, lease_token=token
+            ),
+            replay=False,
+            training_authority=training_authority,
+        )
     return None
 
 
@@ -2110,14 +2134,8 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
             for cp_spec in recorded_checkpoints:
                 try:
                     cp_key = artifact_key(owner, attempt.id, cp_spec["name"])
-                    await storage_io.run(
-                        db,
-                        owner,
-                        "training_artifact_verify",
-                        lambda transport, k=cp_key, s=cp_spec: verify_artifact(
-                            k, s, attempt.id, bucket=owner.bucket, transport=transport
-                        ),
-                        source_boot=body.boot_id,
+                    await storage_io.verify_checkpoint_upload(
+                        db, owner, cp_key, cp_spec, attempt.id, boot_id=body.boot_id
                     )
                     recovered_artifacts = {cp_spec["name"]: {**cp_spec, "key": cp_key}}
                     break

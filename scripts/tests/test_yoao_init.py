@@ -800,12 +800,9 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         )
         self.assertEqual(token_before, token_after)
 
-    def test_r8_compose_init_without_program_dir_renders_units_reports_blockers_and_compose_shares_policy_state(
+    def test_r8_compose_init_without_program_dir_renders_units_and_reports_blockers(
         self,
     ) -> None:
-        """R8: Default compose init without --program-dir renders systemd units from inferred program_dir, distinguishes config_ready/service_installed/runner_online, reports systemctl failure blockers, and Compose shares plugin control state without exposing runner tokens to workers."""
-        import yaml
-
         proc = subprocess.run(
             [
                 sys.executable,
@@ -918,6 +915,9 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(fail_doc["runner_blockers"])
         self.assertIn("systemctl", fail_doc["runner_blockers"][0])
 
+    def test_plugin_control_state_is_private_to_api(self) -> None:
+        import yaml
+
         for compose_rel in (
             "docker-compose.lan-prod.yml",
             "infra/compose/docker-compose.plugin-deployer.yml",
@@ -927,27 +927,21 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             )
             self.assertIn("plugin_control_state", compose_doc.get("volumes") or {})
             services = compose_doc["services"]
-            for svc_name in (
-                "api",
-                "celery-worker",
-                "celery-worker-maintenance",
-                "celery-worker-gpu",
-                "celery-worker-cpu",
-                "celery-beat",
-            ):
-                svc = services[svc_name]
+            self.assertIn(
+                "plugin_control_state:/var/lib/yoao-plugin-control",
+                services["api"]["volumes"],
+            )
+            for svc_name, svc in services.items():
                 vols = svc.get("volumes") or []
                 vol_strs = [
                     v if isinstance(v, str) else f"{v.get('source')}:{v.get('target')}"
                     for v in vols
                 ]
-                self.assertTrue(
-                    any(
-                        "plugin_control_state:/var/lib/yoao-plugin-control" in s
-                        for s in vol_strs
-                    ),
-                    f"{compose_rel}:{svc_name} missing shared plugin_control_state mount",
-                )
+                if svc_name != "api":
+                    self.assertFalse(
+                        any("plugin_control_state:" in s for s in vol_strs),
+                        f"{compose_rel}:{svc_name} must not mount plugin_control_state",
+                    )
                 self.assertFalse(
                     any("docker.sock" in s for s in vol_strs),
                     f"{compose_rel}:{svc_name} must never mount docker.sock",

@@ -21,9 +21,11 @@ from yoao._plugin_uv import (
     find_process_group_members,
     find_process_tree_members,
     is_pid_alive,
+    read_host_boot_id,
     read_proc_start_ticks,
     read_uv_plugin_logs,
     stop_uv_plugin_process,
+    uv_process_group_exited,
     validate_uv_package_source,
     verify_entrypoint_unchanged,
     verify_process_identity,
@@ -275,6 +277,34 @@ def test_pid_reuse_protection_and_process_group_cleanup(tmp_path, monkeypatch):
             proc.wait(timeout=2)
         except Exception:
             pass
+
+
+@pytest.mark.skipif(not read_host_boot_id(), reason="requires Linux host boot identity")
+def test_process_exit_requires_absent_leader_and_group_on_same_boot():
+    boot = read_host_boot_id()
+    with subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        start_new_session=True,
+    ) as proc:
+        launch = PluginProcessLaunchReceipt(
+            installation_id=uuid4(),
+            registry_id=uuid4(),
+            pid=proc.pid,
+            pgid=proc.pid,
+            start_ticks=read_proc_start_ticks(proc.pid),
+            python_executable=sys.executable,
+            venv_path=sys.prefix,
+            entrypoint=["python", "server.py"],
+            lockfile_sha256="a" * 64,
+            entrypoint_sha256="b" * 64,
+            resource=PluginResourceBinding(logical_device="cpu"),
+        )
+        assert not uv_process_group_exited(launch, boot)
+        proc.communicate(timeout=5)
+    assert not uv_process_group_exited(launch, str(uuid4()))
+    assert not uv_process_group_exited(launch.model_copy(update={"pgid": None}), boot)
+    assert uv_process_group_exited(launch, boot)
 
 
 def test_uv_venv_contract_and_redacted_logs(tmp_path):

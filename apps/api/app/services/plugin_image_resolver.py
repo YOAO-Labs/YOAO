@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import hashlib
 import ipaddress
 import json
+from pathlib import Path
 import re
 from typing import Any
 from urllib.parse import urlparse
@@ -17,18 +18,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.services.inference_topology_data import InferenceTopologyData
+from app.services.plugin_catalog_sync import (
+    PluginCatalogSyncError,
+    RemoteCatalogPluginItemOut,
+    RemotePluginCatalogResponse,
+    get_cached_official_plugin_catalog,
+    parse_github_repo,
+)
 from app.services.plugin_egress_settings import (
     get_effective_plugin_allowlist,
     normalize_plugin_allowlist,
 )
 from app.services.system_settings_service import SystemSettingsService
 from yoao.plugin_artifact_cache import (
+    ArtifactCacheError,
     TargetArtifactSpec,
     TargetMachineSpec,
     UnsupportedTargetError,
     normalize_target_arch,
     normalize_target_device,
     normalize_target_os,
+    python_version_satisfies,
     select_target_artifact,
 )
 
@@ -371,6 +381,8 @@ async def _fetch_bearer_token(
     if response.status_code != 200:
         return None
     body = response.json()
+    if not isinstance(body, Mapping):
+        raise ImageResolveError("镜像仓库认证响应不是 JSON 对象")
     token = body.get("token") or body.get("access_token")
     return str(token) if isinstance(token, str) and token else None
 
@@ -435,6 +447,7 @@ def _pick_child_manifest_digest(
 ) -> str | None:
     wanted_os = normalize_target_os(target_os)
     wanted_arch = normalize_target_arch(target_arch)
+    selected = None
     for item in manifests:
         if not isinstance(item, Mapping):
             continue
@@ -447,6 +460,8 @@ def _pick_child_manifest_digest(
         platform = item.get("platform")
         if not isinstance(platform, Mapping):
             continue
+        if not platform.get("os") or not platform.get("architecture"):
+            continue
         item_os = normalize_target_os(str(platform.get("os") or ""))
         item_arch = normalize_target_arch(str(platform.get("architecture") or ""))
         digest = item.get("digest")
@@ -456,8 +471,12 @@ def _pick_child_manifest_digest(
             and isinstance(digest, str)
             and _DIGEST_RE.fullmatch(digest.strip())
         ):
-            return digest.strip()
-    return None
+            if selected is not None and selected != digest.strip():
+                raise ImageResolveError(
+                    f"镜像包含多个 {wanted_os}/{wanted_arch} 子清单"
+                )
+            selected = digest.strip()
+    return selected
 
 
 def _match_cached_image(
@@ -485,8 +504,10 @@ def _match_cached_image(
         if not isinstance(item, Mapping):
             continue
         matched = (
-            expected_digest_ref and item.get("image") == expected_digest_ref
-        ) or (expected_tag and item.get("repo_tag") == expected_tag)
+            item.get("image") == expected_digest_ref
+            if expected_digest_ref
+            else expected_tag and item.get("repo_tag") == expected_tag
+        )
         if not matched:
             continue
         raw_os = item.get("os") or item.get("target_os")
@@ -594,7 +615,7 @@ async def resolve_oci_image_reference(
                 raise ImageResolveError(
                     f"镜像仓库中未找到 {parsed.registry_host}/{parsed.repository}:{parsed.reference}"
                 )
-            if manifest_resp.status_code >= 400:
+            if manifest_resp.status_code != 200:
                 last_error = f"镜像仓库返回 HTTP {manifest_resp.status_code}"
                 continue
 
@@ -608,11 +629,15 @@ async def resolve_oci_image_reference(
                 else f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
             )
 
+            if parsed.digest and resolved_digest != parsed.digest:
+                raise ImageResolveError("镜像仓库返回的摘要与请求的摘要不一致")
             try:
                 manifest_doc = manifest_resp.json()
             except ValueError as exc:
                 raise ImageResolveError(f"镜像清单 JSON 解析失败: {exc}") from None
 
+            if not isinstance(manifest_doc, Mapping):
+                raise ImageResolveError("镜像清单不是 JSON 对象")
             supported_platforms: list[dict[str, str]] = []
             if isinstance(manifest_doc.get("manifests"), list):
                 supported_platforms = _list_manifest_platforms(
@@ -659,92 +684,79 @@ async def resolve_oci_image_reference(
                     raise ImageResolveError(
                         f"子镜像清单 JSON 解析失败: {exc}"
                     ) from None
+                if not isinstance(manifest_doc, Mapping):
+                    raise ImageResolveError("子镜像清单不是 JSON 对象")
+                child_header = child_resp.headers.get("docker-content-digest")
+                if child_header and child_header.strip() != child_digest:
+                    raise ImageResolveError("子镜像摘要与镜像索引不一致")
                 resolved_digest = child_digest
 
-            labels: Mapping[str, Any] = {}
-            config_os: str | None = None
-            config_arch: str | None = None
             config_obj = manifest_doc.get("config")
             config_digest = (
                 config_obj.get("digest") if isinstance(config_obj, Mapping) else None
             )
-            if isinstance(config_digest, str) and _DIGEST_RE.fullmatch(config_digest):
-                blob_resp, _ = await _registry_get(
-                    client,
-                    f"{base}/blobs/{config_digest}",
-                    headers={"Accept": "application/vnd.oci.image.config.v1+json"},
-                    auth_token=token,
+            if not isinstance(config_digest, str) or not _DIGEST_RE.fullmatch(
+                config_digest
+            ):
+                raise ImageResolveError("镜像清单缺少有效的配置摘要")
+            blob_resp, _ = await _registry_get(
+                client,
+                f"{base}/blobs/{config_digest}",
+                headers={"Accept": "application/vnd.oci.image.config.v1+json"},
+                auth_token=token,
+            )
+            if blob_resp.status_code != 200:
+                raise ImageResolveError(
+                    f"拉取镜像配置失败（HTTP {blob_resp.status_code}）"
                 )
-                if blob_resp.status_code == 200:
-                    try:
-                        config_doc = blob_resp.json()
-                    except ValueError:
-                        config_doc = {}
-                    if isinstance(config_doc, Mapping):
-                        raw_cfg_os = config_doc.get("os")
-                        if isinstance(raw_cfg_os, str) and raw_cfg_os.strip():
-                            config_os = normalize_target_os(raw_cfg_os)
-                            if config_os != effective_os:
-                                raise TargetUnsupportedImageError(
-                                    f"镜像操作系统为 {raw_cfg_os!r}，与目标机 {effective_os!r} 不匹配。",
-                                    target={
-                                        "os": effective_os,
-                                        "arch": effective_arch,
-                                        "device": effective_device or "cpu",
-                                        "execution_mode": "container",
-                                    },
-                                    supported_targets=[
-                                        {
-                                            "os": config_os,
-                                            "arch": normalize_target_arch(
-                                                str(
-                                                    config_doc.get("architecture")
-                                                    or effective_arch
-                                                )
-                                            ),
-                                            "execution_mode": "container",
-                                        }
-                                    ],
-                                    reason="unsupported_os",
-                                )
-                        raw_cfg_arch = config_doc.get("architecture")
-                        if isinstance(raw_cfg_arch, str) and raw_cfg_arch.strip():
-                            config_arch = normalize_target_arch(raw_cfg_arch)
-                            if (
-                                target_arch is not None
-                                and config_arch != "unknown"
-                                and config_arch != effective_arch
-                            ):
-                                raise TargetUnsupportedImageError(
-                                    f"镜像实际架构为 {raw_cfg_arch!r}，与目标机架构 {effective_arch!r} 不匹配。",
-                                    target={
-                                        "os": effective_os,
-                                        "arch": effective_arch,
-                                        "device": effective_device or "cpu",
-                                        "execution_mode": "container",
-                                    },
-                                    supported_targets=[
-                                        {
-                                            "os": config_os or effective_os,
-                                            "arch": config_arch,
-                                            "execution_mode": "container",
-                                        }
-                                    ],
-                                    reason="unsupported_arch",
-                                )
-                        cfg = config_doc.get("config")
-                        if isinstance(cfg, Mapping) and isinstance(
-                            cfg.get("Labels"), Mapping
-                        ):
-                            labels = cfg["Labels"]
-
+            try:
+                config_doc = blob_resp.json()
+            except ValueError as exc:
+                raise ImageResolveError(f"镜像配置 JSON 解析失败: {exc}") from None
+            if not isinstance(config_doc, Mapping):
+                raise ImageResolveError("镜像配置不是 JSON 对象")
+            raw_os = config_doc.get("os")
+            raw_arch = config_doc.get("architecture")
+            if not supported_platforms and (
+                not isinstance(raw_os, str)
+                or not raw_os.strip()
+                or not isinstance(raw_arch, str)
+                or not raw_arch.strip()
+            ):
+                raise ImageResolveError("镜像未声明操作系统或架构")
+            config_os = normalize_target_os(str(raw_os or effective_os))
+            config_arch = normalize_target_arch(str(raw_arch or effective_arch))
+            if config_os != effective_os or (
+                target_arch and config_arch != effective_arch
+            ):
+                raise TargetUnsupportedImageError(
+                    f"镜像平台 {config_os}/{config_arch} 与目标机 {effective_os}/{effective_arch} 不匹配。",
+                    target={
+                        "os": effective_os,
+                        "arch": effective_arch,
+                        "device": effective_device or "cpu",
+                        "execution_mode": "container",
+                    },
+                    supported_targets=[
+                        {
+                            "os": config_os,
+                            "arch": config_arch,
+                            "execution_mode": "container",
+                        }
+                    ],
+                    reason="unsupported_os"
+                    if config_os != effective_os
+                    else "unsupported_arch",
+                )
+            cfg = config_doc.get("config")
+            raw_labels = cfg.get("Labels") if isinstance(cfg, Mapping) else None
+            labels = raw_labels if isinstance(raw_labels, Mapping) else {}
             meta = extract_plugin_metadata_from_labels(labels)
             img_device = meta.get("device")
             if (
                 effective_device is not None
-                and isinstance(img_device, str)
-                and img_device in {"cpu", "cuda", "mps", "rocm"}
-                and img_device != effective_device
+                and img_device
+                and normalize_target_device(img_device) != effective_device
             ):
                 raise TargetUnsupportedImageError(
                     f"镜像声明运行设备为 {img_device}，与目标机设备 {effective_device} 不匹配。",
@@ -757,8 +769,8 @@ async def resolve_oci_image_reference(
                     },
                     supported_targets=[
                         {
-                            "os": config_os or effective_os,
-                            "arch": config_arch or effective_arch,
+                            "os": config_os,
+                            "arch": config_arch,
                             "device": img_device,
                             "execution_mode": "container",
                         }
@@ -771,16 +783,11 @@ async def resolve_oci_image_reference(
                 "registry_host": parsed.registry_host,
                 "repository": parsed.repository,
                 "tag": parsed.tag,
-                "target_os": config_os or effective_os,
-                "target_arch": config_arch or effective_arch,
-                "verified_architecture": config_arch or effective_arch,
+                "target_os": config_os,
+                "target_arch": config_arch,
+                "verified_architecture": config_arch,
                 "supported_targets": supported_platforms
-                or [
-                    {
-                        "os": config_os or effective_os,
-                        "arch": config_arch or effective_arch,
-                    }
-                ],
+                or [{"os": config_os, "arch": config_arch}],
                 "source": "registry",
                 "labels": dict(labels),
                 **meta,
@@ -794,11 +801,19 @@ async def resolve_oci_image_reference(
             target_device=effective_device,
         )
         if cached is not None:
+            digest = cached.get("digest")
+            if (
+                not isinstance(digest, str)
+                or not _DIGEST_RE.fullmatch(digest)
+                or cached.get("image")
+                != f"{parsed.registry_host}/{parsed.repository}@{digest}"
+            ):
+                raise ImageResolveError("缓存镜像与请求仓库或摘要不一致")
             return {
                 "resolved_image": cached["image"],
-                "digest": cached["digest"],
-                "registry_host": cached["registry_host"],
-                "repository": cached["repository"],
+                "digest": digest,
+                "registry_host": parsed.registry_host,
+                "repository": parsed.repository,
                 "tag": cached.get("tag") or parsed.tag,
                 "target_os": effective_os,
                 "target_arch": effective_arch,
@@ -832,6 +847,239 @@ async def resolve_oci_image_reference(
         return await _query(client)
 
 
+@dataclass(frozen=True)
+class _OfficialRelease:
+    entry: RemoteCatalogPluginItemOut
+    source_repo: str
+    plugin_ids: list[str]
+    targets: list[TargetArtifactSpec]
+
+    @classmethod
+    def from_catalog(
+        cls, catalog: RemotePluginCatalogResponse, entry: RemoteCatalogPluginItemOut
+    ) -> _OfficialRelease:
+        try:
+            repo = "/".join(parse_github_repo(settings.plugin_official_catalog_repo))
+        except (PluginCatalogSyncError, ValueError) as exc:
+            raise ImageResolveError("官方插件目录仓库配置无效") from exc
+        if (
+            catalog.source_repo.lower() != repo.lower()
+            or entry.source_tier != "official"
+            or entry.extension_point != "inference"
+            or entry.category != "inference"
+            or not re.fullmatch("[0-9a-f]{40}", entry.commit_sha)
+            or entry.commit_sha != catalog.commit_sha
+            or not re.fullmatch("[0-9a-f]{64}", entry.content_hash)
+            or not entry.version.strip()
+        ):
+            raise ImageResolveError("官方目录仓库、提交、内容摘要或插件版本无效")
+        plugin_ids = sorted({entry.catalog_id, *entry.match_plugin_ids})
+        aliases = {pid.strip().lower() for pid in plugin_ids}
+        matches = [
+            item
+            for item in catalog.items
+            if item.extension_point == "inference"
+            and any(
+                pid.strip().lower() in aliases
+                for pid in (item.catalog_id, *item.match_plugin_ids)
+            )
+        ]
+        if "" in aliases or len(matches) != 1 or matches[0] != entry:
+            raise ImageResolveError("官方目录中未找到唯一匹配的插件发布记录")
+
+        specs = []
+        for item in entry.target_artifacts:
+            if any(
+                field.strip().lower() in {"", "unknown"}
+                for field in (item.os, item.arch, item.device)
+            ):
+                raise ImageResolveError("官方制品缺少目标系统、架构或设备")
+            if item.entrypoint and any(
+                not arg.strip() or any(c in arg for c in "\x00\r\n")
+                for arg in item.entrypoint
+            ):
+                raise ImageResolveError("官方制品启动入口无效")
+            try:
+                specs.append(TargetArtifactSpec.from_mapping(item.model_dump()))
+            except ArtifactCacheError as exc:
+                raise ImageResolveError(str(exc)) from exc
+        return cls(entry, catalog.source_repo, plugin_ids, specs)
+
+    def select(self, target: TargetMachineSpec) -> TargetArtifactSpec:
+        norm = target.normalized()
+        if not norm.execution_mode or any(
+            value.strip().lower() in {"", "unknown"}
+            for value in (target.os, target.arch, target.device)
+        ):
+            raise ImageResolveError("缺少目标机器系统、架构、设备或运行方式")
+        try:
+            selected = select_target_artifact(
+                self.targets, norm, plugin_id=self.entry.catalog_id
+            )
+        except UnsupportedTargetError as exc:
+            raise TargetUnsupportedImageError(
+                str(exc),
+                plugin_id=exc.plugin_id,
+                target=exc.target,
+                supported_targets=exc.supported_targets,
+                reason=exc.reason,
+            ) from None
+        if norm.execution_mode == "uv_venv" and not norm.python_version:
+            raise ImageResolveError("目标机器未提供 Python 版本，无法核对官方制品要求")
+        if any(
+            spec is not selected
+            and spec.execution_mode == norm.execution_mode
+            and spec.os == norm.os
+            and spec.arch == norm.arch
+            and spec.device == norm.device
+            and python_version_satisfies(norm.python_version, spec.python_version)
+            for spec in self.targets
+        ):
+            raise ImageResolveError("官方目录中存在多个适用于目标机器的制品")
+        return selected
+
+    async def identity_for(
+        self,
+        spec: TargetArtifactSpec,
+        *,
+        allowed_image_hosts: Sequence[str],
+        cached_images: Sequence[Mapping[str, Any]] = (),
+        http_client: httpx.AsyncClient | None = None,
+    ) -> dict[str, Any]:
+        if not spec.entrypoint:
+            raise ImageResolveError("官方目标制品缺少启动入口 entrypoint")
+        proof: dict[str, Any] = {
+            "catalog_id": self.entry.catalog_id,
+            "expected_plugin_ids": self.plugin_ids,
+            "expected_version": self.entry.version,
+            "expected_target_os": spec.os,
+            "expected_target_arch": spec.arch,
+            "expected_target_device": spec.device,
+            "expected_execution_mode": spec.execution_mode,
+            "expected_entrypoint": list(spec.entrypoint),
+            "source_repo": self.source_repo,
+            "commit_sha": self.entry.commit_sha,
+            "content_hash": self.entry.content_hash,
+        }
+        if spec.python_version:
+            proof["expected_python_version"] = spec.python_version
+        if spec.lockfile_sha256:
+            proof["expected_lockfile_sha256"] = spec.lockfile_sha256
+
+        if spec.execution_mode == "uv_venv":
+            if not spec.python_version or not spec.lockfile_sha256:
+                raise ImageResolveError("官方 uv 制品缺少 Python 版本要求或依赖锁摘要")
+            if not spec.package_url or not spec.package_sha256:
+                raise ImageResolveError("官方 uv 制品缺少下载地址或安装包 SHA-256 摘要")
+            try:
+                url = httpx.URL(spec.package_url)
+            except httpx.InvalidURL as exc:
+                raise ImageResolveError("官方 uv 制品下载地址无效") from exc
+            if (
+                url.scheme not in {"http", "https"}
+                or not url.host
+                or url.userinfo
+                or url.fragment
+                or any(c.isspace() for c in spec.package_url)
+            ):
+                raise ImageResolveError("官方 uv 制品下载地址无效")
+            proof["expected_package_url"] = spec.package_url
+            proof["expected_package_sha256"] = spec.package_sha256
+            return proof
+
+        if not spec.artifact:
+            raise ImageResolveError("官方容器制品缺少镜像地址")
+        parsed = parse_oci_image_reference(
+            spec.artifact, allowed_image_hosts=allowed_image_hosts
+        )
+        try:
+            oci = await resolve_oci_image_reference(
+                spec.artifact,
+                allowed_image_hosts=allowed_image_hosts,
+                cached_images=cached_images if parsed.digest else (),
+                target_os=spec.os,
+                target_arch=spec.arch,
+                target_device=spec.device,
+                http_client=http_client,
+            )
+        except (httpx.HTTPError, httpx.InvalidURL, json.JSONDecodeError) as exc:
+            raise ImageResolveError("无法读取官方镜像清单或配置") from exc
+        image = oci.get("resolved_image")
+        if not isinstance(image, str):
+            raise ImageResolveError("官方镜像未解析到不可变摘要")
+        name, _, digest = image.partition("@")
+        if (
+            name != f"{parsed.registry_host}/{parsed.repository}"
+            or not _DIGEST_RE.fullmatch(digest)
+        ):
+            raise ImageResolveError("官方镜像解析结果与目录仓库或摘要不符")
+        if oci.get("plugin_id") and oci["plugin_id"] not in self.plugin_ids:
+            raise ImageResolveError("镜像中的插件 ID 与官方目录不符")
+        if oci.get("version") and oci["version"] != self.entry.version:
+            raise ImageResolveError("镜像中的插件版本与官方目录不符")
+        proof["expected_image"] = image
+        proof["image_ref"] = spec.artifact
+        for field in ("models", "permissions", "asset_manifest_sha256"):
+            if oci.get(field) is not None:
+                proof[field] = oci[field]
+        return proof
+
+
+async def resolve_official_candidate(
+    *,
+    catalog: RemotePluginCatalogResponse,
+    entry: RemoteCatalogPluginItemOut,
+    target: TargetMachineSpec,
+    allowed_image_hosts: Sequence[str],
+    cached_images: Sequence[Mapping[str, Any]] = (),
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    release = _OfficialRelease.from_catalog(catalog, entry)
+    proof = await release.identity_for(
+        release.select(target),
+        allowed_image_hosts=allowed_image_hosts,
+        cached_images=cached_images,
+        http_client=http_client,
+    )
+    proof["supported_targets"] = [spec.summary_dict() for spec in release.targets]
+    return proof
+
+
+async def resolve_ssh_install_candidates(
+    *,
+    catalog: RemotePluginCatalogResponse,
+    entry: RemoteCatalogPluginItemOut,
+    device: str,
+    execution_mode: str,
+    allowed_image_hosts: Sequence[str],
+) -> list[dict[str, Any]]:
+    release = _OfficialRelease.from_catalog(catalog, entry)
+    if not device.strip():
+        raise ImageResolveError("未指定远端目标设备")
+    device = normalize_target_device(device)
+    selected = [
+        spec
+        for spec in release.targets
+        if spec.device == device and spec.execution_mode == execution_mode
+    ]
+    if not selected:
+        raise TargetUnsupportedImageError(
+            f"官方目录未发布 {execution_mode}/{device} 制品",
+            plugin_id=entry.catalog_id,
+            target={"device": device, "execution_mode": execution_mode},
+            supported_targets=[spec.summary_dict() for spec in release.targets],
+            reason="no_matching_target",
+        )
+    if len({(spec.os, spec.arch, spec.python_version) for spec in selected}) != len(
+        selected
+    ):
+        raise ImageResolveError("官方目录包含重复的远端目标制品")
+    return [
+        await release.identity_for(spec, allowed_image_hosts=allowed_image_hosts)
+        for spec in selected
+    ]
+
+
 async def resolve_plugin_target_artifact(
     *,
     plugin_id: str,
@@ -839,160 +1087,81 @@ async def resolve_plugin_target_artifact(
     image_ref: str | None = None,
     allowed_image_hosts: Sequence[str] = (),
     cached_images: Sequence[Mapping[str, Any]] = (),
-    catalog_item: Any = None,
-    catalog_cache_dir: Any = None,
+    catalog_cache_dir: Path | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    """Single target-machine artifact resolver shared by local, SSH, offline, and update flows."""
-    from pathlib import Path
-    from app.services.plugin_catalog_sync import get_official_catalog_item
-
-    norm_target = target.normalized()
-    item = catalog_item
-    if item is None:
-        item = get_official_catalog_item(
-            plugin_id,
-            catalog_cache_dir=(
-                Path(catalog_cache_dir) if catalog_cache_dir is not None else None
-            ),
+    norm = target.normalized()
+    if image_ref:
+        if norm.execution_mode != "container":
+            raise ImageResolveError("自定义镜像仅适用于容器运行方式")
+        oci = await resolve_oci_image_reference(
+            image_ref,
+            allowed_image_hosts=allowed_image_hosts,
+            cached_images=cached_images,
+            target_os=norm.os,
+            target_arch=norm.arch,
+            target_device=norm.device,
+            http_client=http_client,
         )
+        return {
+            "plugin_id": oci.get("plugin_id") or plugin_id,
+            "version": oci.get("version"),
+            "target": norm.to_dict(),
+            "execution_mode": "container",
+            "supported_targets": oci["supported_targets"],
+            "resolved_image": oci["resolved_image"],
+            "digest": oci["digest"],
+            "oci_resolution": oci,
+        }
 
-    raw_targets: list[dict[str, Any]] = []
-    item_weights: list[dict[str, Any]] = []
-    item_version: str | None = None
-    item_license: str = "Apache-2.0"
-    item_repo_path: str | None = None
-    item_entrypoint: list[str] | None = None
-    item_lockfile: str | None = None
-    item_lockfile_sha256: str | None = None
-    item_python_version: str | None = None
-    item_artifact: str | None = None
-
-    if item is not None:
-        dump = (
-            item.model_dump(mode="json") if hasattr(item, "model_dump") else dict(item)
-        )
-        raw_targets = list(dump.get("target_artifacts") or [])
-        item_weights = list(dump.get("weights") or [])
-        item_version = dump.get("version")
-        item_license = str(dump.get("license") or "Apache-2.0")
-        item_repo_path = dump.get("repo_path")
-        item_entrypoint = dump.get("entrypoint")
-        item_lockfile = dump.get("lockfile")
-        item_lockfile_sha256 = dump.get("lockfile_sha256")
-        item_python_version = dump.get("python_version")
-        item_artifact = dump.get("artifact")
-
-    selected_spec: TargetArtifactSpec | None = None
-    supported_targets: list[dict[str, Any]] = []
-    if raw_targets:
-        try:
-            selected_spec = select_target_artifact(
-                raw_targets, norm_target, plugin_id=plugin_id
+    catalog = get_cached_official_plugin_catalog(cache_dir=catalog_cache_dir)
+    needle = plugin_id.strip().lower()
+    entry = next(
+        (
+            item
+            for item in catalog.items
+            if item.extension_point == "inference"
+            and any(
+                needle == pid.lower()
+                for pid in (item.catalog_id, *item.match_plugin_ids)
             )
-        except UnsupportedTargetError as exc:
-            raise TargetUnsupportedImageError(
-                str(exc),
-                plugin_id=plugin_id,
-                target=exc.target,
-                supported_targets=exc.supported_targets,
-                reason=exc.reason,
-            ) from None
-        supported_targets = [
-            TargetArtifactSpec.from_mapping(entry).summary_dict()
-            for entry in raw_targets
-        ]
-
-    effective_mode = norm_target.execution_mode or (
-        selected_spec.execution_mode if selected_spec is not None else "container"
+        ),
+        None,
     )
-    effective_image = (
-        image_ref.strip()
-        if isinstance(image_ref, str) and image_ref.strip()
-        else (
-            selected_spec.artifact
-            if selected_spec is not None and selected_spec.artifact
-            else item_artifact
+    if not entry:
+        raise TargetUnsupportedImageError(
+            f"当前官方目录中没有插件 {plugin_id} 的发布记录，请同步目录。",
+            plugin_id=plugin_id,
+            target=norm,
+            reason="no_target_artifacts_published",
         )
+    release = _OfficialRelease.from_catalog(catalog, entry)
+    selected = release.select(target)
+    proof = await release.identity_for(
+        selected,
+        allowed_image_hosts=allowed_image_hosts,
+        cached_images=cached_images,
+        http_client=http_client,
     )
-    effective_weights = (
-        [w.to_dict() for w in selected_spec.weights]
-        if selected_spec is not None and selected_spec.weights
-        else item_weights
-    )
-    effective_entrypoint = (
-        list(selected_spec.entrypoint)
-        if selected_spec is not None and selected_spec.entrypoint
-        else item_entrypoint
-    )
-    effective_lockfile = (
-        selected_spec.lockfile
-        if selected_spec is not None and selected_spec.lockfile
-        else item_lockfile
-    )
-    effective_lockfile_sha256 = (
-        selected_spec.lockfile_sha256
-        if selected_spec is not None and selected_spec.lockfile_sha256
-        else item_lockfile_sha256
-    )
-    effective_python_version = (
-        selected_spec.python_version
-        if selected_spec is not None and selected_spec.python_version
-        else item_python_version
-    )
-
-    resolved_oci: dict[str, Any] | None = None
-    if effective_mode == "container" and effective_image:
-        if (
-            "@sha256:" in effective_image
-            and not allowed_image_hosts
-            and http_client is None
-        ):
-            resolved_oci = {
-                "resolved_image": effective_image,
-                "digest": "sha256:" + effective_image.split("@sha256:", 1)[1],
-                "target_os": norm_target.os,
-                "target_arch": norm_target.arch,
-                "verified_architecture": norm_target.arch,
-                "source": "pinned",
-            }
-        elif allowed_image_hosts:
-            resolved_oci = await resolve_oci_image_reference(
-                effective_image,
-                allowed_image_hosts=allowed_image_hosts,
-                cached_images=cached_images,
-                target_os=norm_target.os,
-                target_arch=norm_target.arch,
-                target_device=norm_target.device,
-                http_client=http_client,
-            )
-
+    image = proof.get("expected_image")
     return {
         "plugin_id": plugin_id,
-        "version": (resolved_oci or {}).get("version") or item_version,
-        "license": item_license,
-        "repo_path": item_repo_path,
-        "target": norm_target.to_dict(),
-        "execution_mode": effective_mode,
-        "supported_targets": supported_targets
-        or (resolved_oci or {}).get("supported_targets")
-        or [norm_target.to_dict()],
-        "resolved_image": (
-            resolved_oci["resolved_image"]
-            if resolved_oci is not None
-            else (effective_image if effective_mode == "container" else None)
-        ),
-        "digest": (resolved_oci or {}).get("digest"),
-        "package_url": selected_spec.package_url if selected_spec is not None else None,
-        "package_sha256": (
-            selected_spec.package_sha256 if selected_spec is not None else None
-        ),
-        "lockfile": effective_lockfile,
-        "lockfile_sha256": effective_lockfile_sha256,
-        "python_version": effective_python_version,
-        "entrypoint": effective_entrypoint,
-        "weights": effective_weights,
-        "oci_resolution": resolved_oci,
+        "version": entry.version,
+        "license": entry.license,
+        "repo_path": entry.repo_path,
+        "target": norm.to_dict(),
+        "execution_mode": selected.execution_mode,
+        "supported_targets": [spec.summary_dict() for spec in release.targets],
+        "resolved_image": image,
+        "digest": image.partition("@")[2] if image else None,
+        "package_url": proof.get("expected_package_url"),
+        "package_sha256": proof.get("expected_package_sha256"),
+        "lockfile": selected.lockfile,
+        "lockfile_sha256": selected.lockfile_sha256,
+        "python_version": selected.python_version,
+        "entrypoint": proof["expected_entrypoint"],
+        "weights": [w.to_dict() for w in selected.weights]
+        or [w.model_dump() for w in entry.weights],
     }
 
 

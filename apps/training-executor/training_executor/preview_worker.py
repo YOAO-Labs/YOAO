@@ -32,7 +32,6 @@ from .files import (
     immutable_copy,
     resumable_download,
     resumable_upload,
-    should_trust_proxy_env,
 )
 from .process_identity import (
     capture_process_identity,
@@ -56,6 +55,7 @@ from .worker import (
     RetiredAttempt,
     StopTraining,
     Supervisor,
+    control_client,
     live_group,
     require_upload_response,
     retryable_publication_response,
@@ -165,12 +165,11 @@ class PreviewSupervisor:
         self.heartbeat_done = threading.Event()
         self.stop_reason = None
         self.journal_path = self.state / "preview-assignment.json"
-        base_url_str = str(training.client.base_url)
-        self.client = httpx.Client(
+        self.control_url = training.control_url
+        self.client = control_client(
             base_url=training.client.base_url,
             headers=training.client.headers,
             timeout=15,
-            trust_env=should_trust_proxy_env(base_url_str),
         )
         self.lock = None
         self.process = None
@@ -179,7 +178,9 @@ class PreviewSupervisor:
         self.preview_deadline_seconds = LIMITS["child_seconds"]
 
     def api(self, endpoint, payload):
-        response = self.client.post("previews/" + endpoint, json=payload)
+        response = self.client.post(
+            self.control_url("previews/" + endpoint), json=payload
+        )
         if response.status_code in {404, 409}:
             detail = response.json().get("detail")
             if (
@@ -218,17 +219,17 @@ class PreviewSupervisor:
             assignment.get("lease_ttl_seconds"), default=15.0
         )
         lease_deadline = time.monotonic() + lease_ttl
-        base_url_str = str(self.client.base_url)
-        with httpx.Client(
+        with control_client(
             base_url=self.client.base_url,
             headers=self.client.headers,
             timeout=min(10.0, max(2.0, lease_ttl * 0.5)),
-            trust_env=should_trust_proxy_env(base_url_str),
         ) as client:
             while not self.heartbeat_done.is_set():
                 try:
                     response = client.post(
-                        "previews/" + self.endpoint(journal, "heartbeat"),
+                        self.control_url(
+                            "previews/" + self.endpoint(journal, "heartbeat")
+                        ),
                         json=self.fence(journal),
                     )
                     if response.status_code in {403, 404}:

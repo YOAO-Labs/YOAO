@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -413,6 +414,18 @@ def _slot_state_dirname(resource: str) -> str:
     return slug or "slot"
 
 
+def control_client(
+    *, base_url: str | httpx.URL, headers: Mapping[str, str], timeout: float
+) -> httpx.Client:
+    return httpx.Client(
+        base_url=base_url,
+        headers=headers,
+        timeout=timeout,
+        trust_env=should_trust_proxy_env(str(base_url)),
+        mounts={"http://127.0.0.1": None},
+    )
+
+
 class Supervisor:
     def __init__(
         self,
@@ -503,13 +516,20 @@ class Supervisor:
             self.close()
             raise ValueError("Executor authentication token is too short")
         self.redaction_secrets = (token,)
-        api_base_url = os.environ["TRAINING_API_URL"].rstrip("/") + "/"
+        self._slot_env_file: Path | None = None
+        if token_file and (
+            "TRAINING_DIRECT_API_URL" in os.environ
+            or Path(token_file).parent.parent.name == "yoao-training-slots"
+        ):
+            self._slot_env_file = Path(token_file).with_suffix(".env")
+        self._direct_api_url = os.environ.get(
+            "TRAINING_DIRECT_API_URL", os.environ["TRAINING_API_URL"]
+        ).rstrip("/")
         self.executor_token = token
-        self.client = httpx.Client(
-            base_url=api_base_url,
+        self.client = control_client(
+            base_url=self._direct_api_url + "/",
             headers={"X-Training-Executor-Token": token},
             timeout=15,
-            trust_env=should_trust_proxy_env(api_base_url),
         )
         self.journal_path = self.state / "assignment.json"
         self.dataset_cache_dir = self.state / "dataset_cache"
@@ -545,11 +565,41 @@ class Supervisor:
             except Exception:
                 pass
 
+    def control_url(self, endpoint: str) -> str:
+        """Resolve each request independently, including concurrent lease renewals."""
+        if self._slot_env_file is None:
+            return endpoint
+        fd = os.open(self._slot_env_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as handle:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+            ):
+                raise ValueError("Unsafe training slot environment file")
+            urls = [
+                line.removeprefix("TRAINING_API_URL=").rstrip("\n")
+                for line in handle
+                if line.startswith("TRAINING_API_URL=")
+            ]
+        if len(urls) != 1:
+            raise ValueError("Expected one TRAINING_API_URL in slot environment")
+        url = urls[0]
+        if url == self._direct_api_url:
+            return endpoint
+        match = re.fullmatch(
+            r"http://127\.0\.0\.1:([1-9][0-9]{3,4})/api/v1/internal/training", url
+        )
+        if not match or not 1024 <= int(match[1]) <= 65535:
+            raise ValueError("Invalid training control channel URL")
+        return f"{url}/{endpoint}"
+
     def api(self, endpoint, payload, *, timeout: float | None = None):
         req_kwargs: dict[str, Any] = {"json": payload}
         if timeout is not None:
             req_kwargs["timeout"] = timeout
-        response = self.client.post(endpoint, **req_kwargs)
+        response = self.client.post(self.control_url(endpoint), **req_kwargs)
         if response.status_code in {404, 409}:
             detail = response.json().get("detail")
             if response.status_code == 404 or (
@@ -686,12 +736,10 @@ class Supervisor:
         )
         self._renew_lease_deadline(lease_ttl)
         was_disconnected = False
-        base_url_str = str(self.client.base_url)
-        with httpx.Client(
+        with control_client(
             base_url=self.client.base_url,
             headers=self.client.headers,
             timeout=min(10.0, max(2.0, lease_ttl * 0.5)),
-            trust_env=should_trust_proxy_env(base_url_str),
         ) as transport:
             while not self.heartbeat_done.is_set():
                 events = []
@@ -707,7 +755,7 @@ class Supervisor:
                             return
                     events = self.events(directory)[acknowledged : acknowledged + 100]
                     response = transport.post(
-                        self.endpoint(journal, "heartbeat"),
+                        self.control_url(self.endpoint(journal, "heartbeat")),
                         json={**self.fence(journal), "events": events},
                     )
                     if response.status_code in {403, 404}:
@@ -1798,7 +1846,7 @@ class Supervisor:
                     all_logs = list(state_box.get("logs", ()))
                     batch = all_logs[sent_logs : sent_logs + 100]
                     response = transport.post(
-                        self.trial_endpoint(journal, "heartbeat"),
+                        self.control_url(self.trial_endpoint(journal, "heartbeat")),
                         json={
                             **self.trial_fence(journal),
                             "phase": state_box.get("phase", "preparing"),
@@ -2235,7 +2283,7 @@ class Supervisor:
                             entrypoint=entrypoint,
                             args=(
                                 "validate-config",
-                                "--config",
+                                "--spec",
                                 "/work/input/validate-config.json",
                             ),
                             input_dir=input_dir,
@@ -2256,7 +2304,7 @@ class Supervisor:
                             entrypoint=entrypoint,
                             args=[
                                 "validate-config",
-                                "--config",
+                                "--spec",
                                 str(fixture.validate_config_path),
                             ],
                             cwd=package_dir,

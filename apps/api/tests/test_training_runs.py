@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.config import settings
+from app.db.models.async_job import AsyncJob
 from app.db.models.training_dataset import TrainingDatasetVersion
 from app.db.models.training_run import (
     TrainingAttempt,
@@ -359,6 +360,56 @@ async def test_executor_http_responses_match_worker_contract(
     )
     assert recovery.status_code == 200
     assert recovery.json() == {"recovered": True}
+
+
+async def test_undelivered_training_claim_fails_attempt_and_job_and_frees_slot(
+    db_session, super_admin, httpx_client, training_config, monkeypatch
+):
+    owner, token = super_admin
+    project, dataset = await ready_dataset(db_session, owner)
+    created, _ = await create_run(httpx_client, token, project, dataset)
+    claim = executor_claim()
+
+    def disconnected(*args, **kwargs):
+        raise OSError(f"signing unavailable token={TOKEN}")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "internal_download", disconnected)
+        with pytest.raises(OSError, match="signing unavailable"):
+            await service.claim(
+                db_session,
+                claim,
+                training_authority=bind_training_authority(db_session),
+            )
+
+    db_session.expunge_all()
+    run = await db_session.get(TrainingRun, uuid.UUID(created["id"]))
+    attempt = await db_session.get(
+        TrainingAttempt, uuid.UUID(created["current_attempt_id"])
+    )
+    job = await db_session.get(AsyncJob, uuid.UUID(created["async_job_id"]))
+    lease = await db_session.get(TrainingResourceLease, claim.resource_id)
+    assert run.current_attempt_id == attempt.id
+    assert (run.status, attempt.status, job.status) == ("failed", "failed", "failed")
+    assert attempt.failure["code"] == "preparation_failed"
+    assert attempt.failure["stage"] == "preparing"
+    assert attempt.failure["source"] == "platform"
+    assert attempt.failure["config_digest"] == run.config_digest
+    assert attempt.finish_request_digest and attempt.completed_at == run.completed_at
+    assert job.completed_at and job.error_message == run.error_message
+    assert run.error_message == attempt.error_message
+    assert "signing unavailable" in job.error_message
+    assert TOKEN not in str(attempt.failure) + job.error_message
+    assert lease.attempt_id is None
+    assert lease.fence_epoch == attempt.lease_fence_epoch
+
+    next_run, _ = await create_run(httpx_client, token, project, dataset)
+    assigned = await service.claim(
+        db_session,
+        executor_claim(),
+        training_authority=bind_training_authority(db_session),
+    )
+    assert assigned["run_id"] == next_run["id"]
 
 
 async def test_claim_response_replay_is_identical_and_resource_stays_exclusive(
@@ -1064,26 +1115,22 @@ async def test_d0d_assignment_emits_bounded_lease_ttl_and_recovers_confirmed_mid
     tmp_path,
 ):
     from app.services import training_remote_channel as remote_channel
-    from app.services.storage import storage_service
 
     owner, token = super_admin
     store = remote_channel.TrainingRemoteChannelStore(tmp_path / "d0d-channels")
     remote_channel.set_training_channel_store_override(store)
     stored_objects: dict[tuple[str, str], tuple[bytes, dict[str, str]]] = {}
 
-    def _fake_verify_artifact(key, spec, attempt_id, *, bucket=None, transport=None):
-        _ = transport
-        raw, meta = stored_objects[(bucket or storage_service.training_bucket, key)]
-        assert len(raw) == spec["size_bytes"]
-        assert hashlib.sha256(raw).hexdigest() == spec["sha256"]
-        assert meta.get("attempt-id") == str(attempt_id)
-
-    def _fake_head_object(**kwargs):
+    def get_object(**kwargs):
         raw, meta = stored_objects[(kwargs["Bucket"], kwargs["Key"])]
-        return {"ContentLength": len(raw), "Metadata": dict(meta)}
+        return {
+            "ContentLength": len(raw),
+            "Metadata": dict(meta),
+            "Body": io.BytesIO(raw),
+        }
 
-    monkeypatch.setattr(service, "verify_artifact", _fake_verify_artifact)
-    monkeypatch.setattr(service.storage.client, "head_object", _fake_head_object)
+    monkeypatch.setattr(service.storage.client, "get_object", get_object)
+    monkeypatch.setattr(service.storage.client, "head_object", get_object)
     try:
         project, dataset = await ready_dataset(db_session, owner)
         run, claim, assignment = await claimed_run(

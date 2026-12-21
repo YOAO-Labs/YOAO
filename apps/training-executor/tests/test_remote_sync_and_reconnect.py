@@ -472,6 +472,77 @@ def test_resumable_download_and_upload_resume_across_interruptions_and_bypass_ht
     ]
 
 
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_lost_final_upload_reply_requires_confirmed_offset(tmp_path, confirmed):
+    payload = b"checkpoint"
+    path = tmp_path / "checkpoint.pt"
+    path.write_bytes(payload)
+    spec = {"size_bytes": len(payload), "sha256": _sha256(payload)}
+    target = {
+        "url": "http://127.0.0.1:19500/training-data/uploads/checkpoint",
+        "resumable": True,
+    }
+    uploads = []
+
+    def channel(request):
+        if request.method == "PUT":
+            uploads.append(request.read())
+            raise httpx.ReadTimeout("lost final response")
+        return httpx.Response(
+            200,
+            headers={
+                "Upload-Offset": str(len(payload) if uploads else 0),
+                "Upload-Length": str(len(payload)),
+                "X-YOAO-Upload-Confirmed": "true" if uploads and confirmed else "false",
+            },
+        )
+
+    def publish():
+        return resumable_upload(
+            path,
+            spec,
+            target,
+            max_retries=1,
+            retry_backoff_seconds=0,
+            transport=httpx.MockTransport(channel),
+        )
+
+    if confirmed:
+        response, _ = publish()
+        assert response.headers["X-YOAO-Upload-Confirmed"] == "true"
+    else:
+        with pytest.raises(httpx.RemoteProtocolError):
+            publish()
+    assert uploads == [payload]
+
+
+def test_last_chunk_acknowledgement_without_publication_is_not_success(tmp_path):
+    path = tmp_path / "report.json"
+    path.write_bytes(b"{}")
+
+    def channel(request):
+        return httpx.Response(
+            200,
+            headers={
+                "Upload-Offset": "0" if request.method == "HEAD" else "2",
+                "Upload-Length": "2",
+                "X-YOAO-Upload-Confirmed": "false",
+            },
+        )
+
+    with pytest.raises(httpx.RemoteProtocolError):
+        resumable_upload(
+            path,
+            {"size_bytes": 2, "sha256": _sha256(b"{}")},
+            {
+                "url": "http://127.0.0.1:19500/training-data/uploads/report",
+                "resumable": True,
+            },
+            max_retries=0,
+            transport=httpx.MockTransport(channel),
+        )
+
+
 def test_physical_process_identity_verifies_pid_and_start_ticks_and_guards_pid_reuse() -> (
     None
 ):
