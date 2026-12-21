@@ -1955,4 +1955,144 @@ describe("Direct external-video CLAHE and merged panning overlay pass", () => {
       coordinator.dispose();
     }
   });
+
+  it("re-uploads equal-dimension ImageBitmap instances for the same sourceIdentity while preserving retainBaseTexture fast path", async () => {
+    const env = createMockGpuEnvironment();
+    const copyExternalImageToTexture = vi.fn();
+    const device = {
+      ...env.mockDevice,
+      queue: {
+        ...env.mockDevice.queue,
+        copyExternalImageToTexture,
+        writeBuffer: vi.fn(),
+        submit: vi.fn(),
+        onSubmittedWorkDone: vi.fn(async () => undefined),
+      },
+      createTexture: vi.fn((desc: GPUTextureDescriptor) => ({
+        usage: desc.usage,
+        createView: () => ({ desc }),
+        destroy: vi.fn(),
+      })),
+      createBindGroup: vi.fn((desc: GPUBindGroupDescriptor) => desc),
+      createBuffer: (desc: GPUBufferDescriptor) => ({
+        size: desc.size,
+        usage: desc.usage,
+        destroy: vi.fn(),
+        mapAsync: async () => undefined,
+        getMappedRange: () => new ArrayBuffer(desc.size),
+        unmap: vi.fn(),
+      }),
+      createSampler: vi.fn(() => ({})),
+      createShaderModule: vi.fn(() => ({})),
+      createBindGroupLayout: vi.fn(() => ({})),
+      createPipelineLayout: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createComputePipeline: vi.fn(() => ({})),
+      createCommandEncoder: () => ({
+        beginComputePass: () => ({
+          setPipeline: vi.fn(),
+          setBindGroup: vi.fn(),
+          dispatchWorkgroups: vi.fn(),
+          end: vi.fn(),
+        }),
+        beginRenderPass: () => ({
+          setPipeline: vi.fn(),
+          setBindGroup: vi.fn(),
+          draw: vi.fn(),
+          end: vi.fn(),
+        }),
+        finish: vi.fn(() => ({})),
+      }),
+    } as unknown as GPUDevice;
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator,
+      gpu: {
+        requestAdapter: async () => ({ ...env.mockAdapter, requestDevice: async () => device }),
+        getPreferredCanvasFormat: () => "rgba8unorm",
+      },
+    });
+    const session = await runtime.acquireSession();
+    if (!session) throw new Error("Expected a WebGPU test session");
+
+    class FakeImageBitmap {
+      readonly width: number;
+      readonly height: number;
+      readonly close = vi.fn();
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+    }
+    vi.stubGlobal("ImageBitmap", FakeImageBitmap);
+
+    const canvas = document.createElement("canvas");
+    const surfaceTexture = device.createTexture({
+      size: [640, 360],
+      format: "rgba8unorm",
+      usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+    });
+    vi.spyOn(canvas, "getContext").mockReturnValue({
+      configure: vi.fn(),
+      getCurrentTexture: () => surfaceTexture,
+    } as unknown as GPUCanvasContext);
+
+    const renderer = new WebGpuClaheSurfaceRenderer(runtime, session, canvas);
+    const frame1 = new FakeImageBitmap(640, 360) as unknown as ImageBitmap;
+    const frame2 = new FakeImageBitmap(640, 360) as unknown as ImageBitmap;
+    const baseReq = {
+      sourceIdentity: "video-task-1",
+      viewport: { canvasWidth: 640, canvasHeight: 360, dpr: 1, panX: 0, panY: 0, scale: 1 },
+      imageWidth: 640,
+      imageHeight: 360,
+      tiles: [] as GpuTileDrawEntry[],
+      smoothing: true,
+      enhanceParams: {
+        brightness: 0,
+        contrast: 1,
+        gamma: 1,
+        invert: false,
+        clahe: DEFAULT_CLAHE_PARAMS,
+        rawCssFilter: "",
+      },
+    };
+
+    try {
+      expect(
+        renderer.renderFrame({
+          ...baseReq,
+          baseImage: frame1,
+          baseImageKey: "video-task-1::g1::f1",
+        }),
+      ).toBe(true);
+      expect(copyExternalImageToTexture).toHaveBeenCalledTimes(1);
+      expect(copyExternalImageToTexture.mock.calls[0]?.[0]).toMatchObject({ source: frame1 });
+
+      expect(
+        renderer.renderFrame({
+          ...baseReq,
+          baseImage: frame2,
+          baseImageKey: "video-task-1::g2::f2",
+        }),
+      ).toBe(true);
+      expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+      expect(copyExternalImageToTexture.mock.calls[1]?.[0]).toMatchObject({ source: frame2 });
+
+      expect(
+        renderer.renderFrame({
+          ...baseReq,
+          baseImage: null,
+          baseImageKey: "video-task-1::g2::f2",
+          retainBaseTexture: true,
+          viewport: { canvasWidth: 640, canvasHeight: 360, dpr: 1, panX: 20, panY: 10, scale: 1.5 },
+        }),
+      ).toBe(true);
+      expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      renderer.dispose();
+      runtime.dispose();
+      coordinator.dispose();
+    }
+  });
 });

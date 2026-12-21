@@ -17,6 +17,8 @@ import { createPortal } from "react-dom";
 import { useWorkbench3DLayout } from "../../layout/Workbench3DLayoutContext";
 import { CameraDockPanel } from "./CameraDockPanel";
 import { Camera2DStage } from "./Camera2DStage";
+import { CameraProjectionGpuProvider } from "./CameraProjectionView";
+import type { SharedPointPositionSnapshot } from "../../engine-gpu/sharedPointPositionBuffer";
 import {
   MultimodalCanvasDockview,
   type MultimodalCanvasDockHandle,
@@ -1617,12 +1619,13 @@ export function ThreeDWorkbench({
   }, [dockState.groupCount, isThreeDVisible]);
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
-  const pointCloudReadyForTool =
+  const pointCloudReadyForDisplay =
     !!stats &&
     !pointCloudLoading &&
     !!activePointCloudUrl &&
     loadedPointCloudUrl === activePointCloudUrl &&
-    displayManifest?.task_id === taskId;
+    displayManifest?.task_id === effectiveTaskId;
+  const pointCloudReadyForTool = pointCloudReadyForDisplay && effectiveTaskId === taskId;
   useEffect(() => {
     if (taskId && stats && !pointCloudLoading && loadedPointCloudUrl === activePointCloudUrl) {
       markWorkbenchPrimaryAssetReady(taskId);
@@ -3466,20 +3469,80 @@ export function ThreeDWorkbench({
     onToggleLockCamera: () => setLockCameraOnObject((prev) => !prev),
     onToggleFollowObject: () => setFollowObject((prev) => !prev),
   });
-  const camera2DPointPositions = useMemo(
-    () =>
-      dockState.visibleCameraRoles.size > 0 && stats
-        ? (sceneRef.current?.getPointPositions() ?? null)
-        : null,
-    [dockState.visibleCameraRoles.size, stats],
+  const [sharedPointSnapshot, setSharedPointSnapshot] =
+    useState<SharedPointPositionSnapshot | null>(null);
+  const [pointCloudRevision, setPointCloudRevision] = useState(0);
+  const lastCommittedPointCloudRef = useRef<{
+    scene: PointCloudScene | null;
+    revision: number;
+  }>({ scene: null, revision: -1 });
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) {
+      setSharedPointSnapshot(null);
+      if (lastCommittedPointCloudRef.current.scene !== null) {
+        lastCommittedPointCloudRef.current = { scene: null, revision: -1 };
+        setPointCloudRevision((prev) => prev + 1);
+      }
+      return;
+    }
+    const syncSharedSnapshot = () => {
+      const next = scene.getSharedPointPositionSnapshot();
+      setSharedPointSnapshot((prev) =>
+        prev?.buffer === next?.buffer &&
+        prev?.generation === next?.generation &&
+        prev?.pointCount === next?.pointCount
+          ? prev
+          : next,
+      );
+    };
+    const syncPointCloudCommit = () => {
+      const revision = scene.getPointCloudCommitRevision();
+      if (
+        lastCommittedPointCloudRef.current.scene === scene &&
+        lastCommittedPointCloudRef.current.revision === revision
+      ) {
+        return;
+      }
+      lastCommittedPointCloudRef.current = { scene, revision };
+      setPointCloudRevision((prev) => prev + 1);
+    };
+    syncSharedSnapshot();
+    syncPointCloudCommit();
+    const unsubShared = scene.subscribeSharedPointPositions(syncSharedSnapshot);
+    const unsubCommit = scene.subscribePointCloudCommit(syncPointCloudCommit);
+    return () => {
+      unsubShared();
+      unsubCommit();
+    };
+  }, [stats, rendererStatus?.actualBackend, loadedPointCloudUrl]);
+
+  const getCamera2DPointPositions = useCallback(
+    () => sceneRef.current?.getPointPositions() ?? null,
+    [],
   );
   const showCameraPoints = depthOn || cameraPointDensity > 0;
   const getPointPositions = useMemo(() => {
     const scene = sceneRef.current;
-    if (!showCameraPoints || !stats || scene?.getPointMaskSourceGeneration() == null) return;
-    const positions = scene.getPointPositions();
-    return positions ? () => positions : undefined;
-  }, [showCameraPoints, stats]);
+    if (
+      pointCloudRevision < 0 ||
+      !showCameraPoints ||
+      !stats ||
+      !scene ||
+      scene.isPointWriteBlocked() ||
+      scene.getPointVersion() === null
+    ) {
+      return;
+    }
+    return () => scene.getPointPositions() ?? new Float32Array(0);
+  }, [pointCloudRevision, showCameraPoints, stats]);
+  const cameraProjectionGpuContext = useMemo(
+    () => ({
+      sharedPointSnapshot,
+      liveDraftPsrStore,
+    }),
+    [liveDraftPsrStore, sharedPointSnapshot],
+  );
 
   useEffect(() => {
     if (!playbackActive || !playbackTrackId || !annotationsQuery.isSuccess) return;
@@ -4886,7 +4949,9 @@ export function ThreeDWorkbench({
             sceneBoxes={committedBoxes}
             liveDraftPsrStore={liveDraftPsrStore}
             highlighted3DBoxIds={highlightedIds}
-            pointPositions={camera2DPointPositions}
+            getPointPositions={getCamera2DPointPositions}
+            pointCloudRevision={pointCloudReadyForDisplay ? pointCloudRevision : -1}
+            sharedPointSnapshot={pointCloudReadyForDisplay ? sharedPointSnapshot : null}
             camera2DTemporalScope={camera2DTemporalScope}
             inScene={inScene}
             playbackActive={playbackActive}
@@ -4940,7 +5005,10 @@ export function ThreeDWorkbench({
       boxCreationSaving,
       boxPlaceClass,
       camera2DHistory.push,
-      camera2DPointPositions,
+      getCamera2DPointPositions,
+      pointCloudReadyForDisplay,
+      pointCloudRevision,
+      sharedPointSnapshot,
       camera2DTemporalScope,
       camera2DTrackContextActions,
       cameraAnnotationsByRole,
@@ -5255,37 +5323,39 @@ export function ThreeDWorkbench({
           />
         )}
 
-        <ThreeDCameraOverlayLayer
-          showFloatingPanels={
-            isThreeDVisible &&
-            cameraPresentation === "floating" &&
-            (dockLayout?.cameraVisible ?? true)
-          }
-          excludedRoles={dockState.visibleCameraRoles}
-          frameIndex={displayManifest?.frame_index ?? null}
-          playbackActive={playbackActive}
-          onDisplayedImageChange={handleCameraImageDisplayed}
-          cameraGroups={cameraGroups}
-          boxes={boxes}
-          highlightedIds={highlightedIds}
-          onSelectBox={onSelectBox}
-          cameraAnnotationsByRole={cameraAnnotationsByRole}
-          selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
-          bestCameraRole={bestCameraRole}
-          getPointPositions={getPointPositions}
-          depthOn={depthOn}
-          cameraPointDensity={cameraPointDensity}
-          onCycleCameraPointDensity={handleCycleCameraPointDensity}
-          cameraEnhanceContrast={cameraEnhanceContrast}
-          onToggleCameraEnhanceContrast={handleToggleCameraEnhanceContrast}
-          onMoveToCameraPose={handleMoveToCameraPose}
-          autoCollapseCameras={autoCollapseCameras}
-          qualitySafeFloatBounds={qualitySafeFloatBounds}
-          cameraPanels={cameraPanels}
-          onCameraPanelPosition={handleCameraPanelPosition}
-          onCameraPanelCollapsed={handleCameraPanelCollapsed}
-          onOpenCamera2D={handleOpenCamera2D}
-        />
+        <CameraProjectionGpuProvider value={cameraProjectionGpuContext}>
+          <ThreeDCameraOverlayLayer
+            showFloatingPanels={
+              isThreeDVisible &&
+              cameraPresentation === "floating" &&
+              (dockLayout?.cameraVisible ?? true)
+            }
+            excludedRoles={dockState.visibleCameraRoles}
+            frameIndex={displayManifest?.frame_index ?? null}
+            playbackActive={playbackActive}
+            onDisplayedImageChange={handleCameraImageDisplayed}
+            cameraGroups={cameraGroups}
+            boxes={boxes}
+            highlightedIds={highlightedIds}
+            onSelectBox={onSelectBox}
+            cameraAnnotationsByRole={cameraAnnotationsByRole}
+            selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
+            bestCameraRole={bestCameraRole}
+            getPointPositions={getPointPositions}
+            depthOn={depthOn}
+            cameraPointDensity={cameraPointDensity}
+            onCycleCameraPointDensity={handleCycleCameraPointDensity}
+            cameraEnhanceContrast={cameraEnhanceContrast}
+            onToggleCameraEnhanceContrast={handleToggleCameraEnhanceContrast}
+            onMoveToCameraPose={handleMoveToCameraPose}
+            autoCollapseCameras={autoCollapseCameras}
+            qualitySafeFloatBounds={qualitySafeFloatBounds}
+            cameraPanels={cameraPanels}
+            onCameraPanelPosition={handleCameraPanelPosition}
+            onCameraPanelCollapsed={handleCameraPanelCollapsed}
+            onOpenCamera2D={handleOpenCamera2D}
+          />
+        </CameraProjectionGpuProvider>
       </div>
     </>
   );
@@ -5396,34 +5466,36 @@ export function ThreeDWorkbench({
         )}
       {dockLayout?.targets["camera-view"] &&
         createPortal(
-          <CameraDockPanel
-            cameras={cameras}
-            frameIndex={displayManifest?.frame_index ?? null}
-            playbackActive={playbackActive}
-            onDisplayedImageChange={handleCameraImageDisplayed}
-            boxes={boxes}
-            highlightedIds={highlightedIds}
-            onSelectBox={onSelectBox}
-            cameraAnnotationsByRole={cameraAnnotationsByRole}
-            selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
-            onOpenCamera2D={handleOpenCamera2D}
-            bestRole={bestCameraRole}
-            getPointPositions={getPointPositions}
-            showDepth={depthOn}
-            pointDensity={cameraPointDensity}
-            onCyclePointDensity={handleCycleCameraPointDensity}
-            enhanceContrast={cameraEnhanceContrast}
-            onToggleEnhanceContrast={handleToggleCameraEnhanceContrast}
-            onMoveToCameraPose={handleMoveToCameraPose}
-            onSplitCamera={handleEnterSplitCamera}
-            canSplit={canSplit}
-            splitDisabledReason={splitDisabledReason}
-            onEnlarge={(role) => handleOpenCamera2D(role)}
-            visible={cameraPresentation === "docked" && dockLayout.panelVisible["camera-view"]}
-            loading={isLoading && cameras.length === 0}
-            error={error && cameras.length === 0 ? "相机数据加载失败" : null}
-            resetKey={cameraResetKey}
-          />,
+          <CameraProjectionGpuProvider value={cameraProjectionGpuContext}>
+            <CameraDockPanel
+              cameras={cameras}
+              frameIndex={displayManifest?.frame_index ?? null}
+              playbackActive={playbackActive}
+              onDisplayedImageChange={handleCameraImageDisplayed}
+              boxes={boxes}
+              highlightedIds={highlightedIds}
+              onSelectBox={onSelectBox}
+              cameraAnnotationsByRole={cameraAnnotationsByRole}
+              selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
+              onOpenCamera2D={handleOpenCamera2D}
+              bestRole={bestCameraRole}
+              getPointPositions={getPointPositions}
+              showDepth={depthOn}
+              pointDensity={cameraPointDensity}
+              onCyclePointDensity={handleCycleCameraPointDensity}
+              enhanceContrast={cameraEnhanceContrast}
+              onToggleEnhanceContrast={handleToggleCameraEnhanceContrast}
+              onMoveToCameraPose={handleMoveToCameraPose}
+              onSplitCamera={handleEnterSplitCamera}
+              canSplit={canSplit}
+              splitDisabledReason={splitDisabledReason}
+              onEnlarge={(role) => handleOpenCamera2D(role)}
+              visible={cameraPresentation === "docked" && dockLayout.panelVisible["camera-view"]}
+              loading={isLoading && cameras.length === 0}
+              error={error && cameras.length === 0 ? "相机数据加载失败" : null}
+              resetKey={cameraResetKey}
+            />
+          </CameraProjectionGpuProvider>,
           dockLayout.targets["camera-view"],
         )}
 

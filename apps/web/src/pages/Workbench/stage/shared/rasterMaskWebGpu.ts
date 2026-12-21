@@ -1,3 +1,9 @@
+import {
+  getWorkbenchGpuRuntime,
+  type WorkbenchGpuReadySession,
+  type WorkbenchGpuRuntime,
+} from "../../engine-gpu/runtime";
+import type { WorkbenchGpuCircuitState, WorkbenchGpuDomain } from "../../engine-gpu/schemas";
 import type {
   RasterMaskComputeFailureStage,
   RasterMaskWebGpuCircuitState,
@@ -53,6 +59,21 @@ export type RasterMaskWebGpuRunResult =
       allocatedBytes: number;
     };
 
+export interface RasterMaskSharedGpuSession {
+  readonly generation: number;
+  readonly device: GPUDevice;
+  readonly domain?: WorkbenchGpuDomain;
+}
+
+export interface RasterMaskSharedGpuDeviceSource {
+  acquireSession(): Promise<RasterMaskSharedGpuSession | null>;
+  getCurrentSession(): RasterMaskSharedGpuSession | null;
+  isCurrentSession(session: RasterMaskSharedGpuSession): boolean;
+  getCircuitState(): WorkbenchGpuCircuitState;
+  subscribe?(listener: () => void): () => void;
+  registerRetirementHandler?(domain: WorkbenchGpuDomain, handler: () => void): () => void;
+}
+
 interface RasterMaskWebGpuBuffers {
   source: GPUBuffer;
   xorTarget: GPUBuffer;
@@ -65,6 +86,7 @@ interface RasterMaskWebGpuBuffers {
 }
 
 interface RasterMaskWebGpuResources {
+  session: RasterMaskSharedGpuSession;
   device: GPUDevice;
   pipeline: GPUComputePipeline;
   buffers: RasterMaskWebGpuBuffers | null;
@@ -99,6 +121,39 @@ export interface RasterMaskWebGpuRunOptions extends RasterMaskWebGpuShape {
 export interface RasterMaskWebGpuProviderOptions {
   now?: () => number;
   cooldownMs?: number;
+}
+
+export function createWorkbenchRuntimeMaskDeviceSource(
+  runtime: WorkbenchGpuRuntime = getWorkbenchGpuRuntime(),
+  preferredDomain?: WorkbenchGpuDomain,
+): RasterMaskSharedGpuDeviceSource {
+  return {
+    acquireSession: async () => {
+      const domain = preferredDomain ?? runtime.getActiveDomain() ?? "2d-media";
+      if (runtime.isDomainExternallyOwned(domain)) {
+        return null;
+      }
+      return runtime.acquireSession({ domain });
+    },
+    getCurrentSession: () => runtime.getActiveSession(),
+    isCurrentSession: (session) => runtime.isCurrentSession(session as WorkbenchGpuReadySession),
+    getCircuitState: () => runtime.getCircuitState(),
+    subscribe: (listener) => runtime.subscribe(listener),
+    registerRetirementHandler: (domain, handler) =>
+      runtime.registerDomainRetirementHandler(domain, handler),
+  };
+}
+
+function mapCircuitReasonToFallback(reason: string | null): RasterMaskWebGpuFallbackReason {
+  if (!reason) return "initialization-failed";
+  if (reason.includes("navigator-unavailable")) return "navigator-gpu-unavailable";
+  if (reason.includes("adapter-unavailable") || reason.includes("software-adapter")) {
+    return "adapter-unavailable";
+  }
+  if (reason.includes("device-lost") || reason.includes("uncaptured-error")) {
+    return "device-lost";
+  }
+  return "initialization-failed";
 }
 
 function checkedPackedBytes(width: number, height: number, label: string): number {
@@ -255,28 +310,45 @@ export class RasterMaskWebGpuProvider {
   private generation = 0;
   private readonly now: () => number;
   private readonly cooldownMs: number;
+  private readonly deviceSource: RasterMaskSharedGpuDeviceSource | null;
+  private unsubSource: (() => void) | null = null;
+  private unsubRetire: (() => void) | null = null;
 
   constructor(
-    private readonly gpu: GPU | null = RasterMaskWebGpuProvider.navigatorGpu(),
+    deviceSource: RasterMaskSharedGpuDeviceSource | null = createWorkbenchRuntimeMaskDeviceSource(),
     options: RasterMaskWebGpuProviderOptions = {},
   ) {
+    this.deviceSource = deviceSource;
     this.now = options.now ?? (() => globalThis.performance?.now?.() ?? Date.now());
     this.cooldownMs =
       Number.isFinite(options.cooldownMs) && options.cooldownMs! >= 0
         ? Math.floor(options.cooldownMs!)
         : DEFAULT_COOLDOWN_MS;
-  }
-
-  private static navigatorGpu(): GPU | null {
-    if (!globalThis.isSecureContext) return null;
-    return (globalThis.navigator as (Navigator & { gpu?: GPU }) | undefined)?.gpu ?? null;
+    if (this.deviceSource?.subscribe) {
+      this.unsubSource = this.deviceSource.subscribe(() => {
+        this.syncFromDeviceSource();
+      });
+    }
   }
 
   snapshot(): RasterMaskWebGpuSnapshot {
+    this.syncFromDeviceSource();
     const buffers = this.resources?.buffers;
     const sourceCapacityBytes = buffers?.sourceCapacityBytes ?? 0;
     const xorCapacityBytes = buffers?.xorCapacityBytes ?? 0;
     const readbackCapacityBytes = buffers?.readbackCapacityBytes ?? 0;
+    const sourceCircuit = this.deviceSource?.getCircuitState();
+    const effectiveCircuitState: RasterMaskWebGpuCircuitState =
+      this.circuitState === "page-fixed"
+        ? "page-fixed"
+        : sourceCircuit?.kind === "cooldown"
+          ? "cooldown"
+          : this.circuitState;
+    const localCooldownMs =
+      this.circuitState === "cooldown"
+        ? Math.max(0, Math.ceil(this.cooldownUntilMs - this.now()))
+        : 0;
+    const cooldownRemainingMs = Math.max(localCooldownMs, sourceCircuit?.cooldownRemainingMs ?? 0);
     return {
       state: this.state,
       allocatedBytes:
@@ -291,21 +363,32 @@ export class RasterMaskWebGpuProvider {
       deviceLost: this.deviceLost,
       lastFailure: this.lastFailure,
       lastFailureStage: this.lastFailureStage,
-      circuitState: this.circuitState,
-      cooldownRemainingMs:
-        this.circuitState === "cooldown"
-          ? Math.max(0, Math.ceil(this.cooldownUntilMs - this.now()))
-          : 0,
+      circuitState: effectiveCircuitState,
+      cooldownRemainingMs,
       consecutiveFailures: this.consecutiveFailures,
     };
   }
 
   warmup(): RasterMaskWebGpuState {
+    this.syncFromDeviceSource();
     this.prepareCooldownRetry();
     if (this.state !== "idle") return this.state;
     this.initAttempts += 1;
-    if (!this.gpu) {
+    if (!this.deviceSource) {
       this.recordFailure("navigator-gpu-unavailable", "adapter-request", "unavailable");
+      return this.state;
+    }
+    const circuit = this.deviceSource.getCircuitState();
+    if (circuit.kind === "cooldown") {
+      const reason = mapCircuitReasonToFallback(circuit.reason);
+      this.lastFailure = reason;
+      this.lastFailureStage = "device-request";
+      this.state = reason === "device-lost" ? "lost" : "unavailable";
+      return this.state;
+    }
+    if (circuit.kind === "unavailable") {
+      const reason = mapCircuitReasonToFallback(circuit.reason);
+      this.recordFailure(reason, "adapter-request", "unavailable");
       return this.state;
     }
     this.state = "warming";
@@ -343,17 +426,23 @@ export class RasterMaskWebGpuProvider {
     if (prospectiveAllocatedBytes > options.budgetBytes) {
       return "budget-insufficient";
     }
+    this.syncFromDeviceSource();
     this.prepareCooldownRetry();
     if (this.state === "idle") {
       const warmupState = this.warmup();
-      return warmupState === "unavailable"
-        ? (this.lastFailure ?? "initialization-failed")
-        : "initializing";
+      if (warmupState === "unavailable" || warmupState === "lost") {
+        return this.lastFailure ?? "initialization-failed";
+      }
+      return "initializing";
     }
     if (this.state === "warming") return "initializing";
     if (this.state === "lost") return "device-lost";
     if (this.state !== "ready" || !this.resources) {
       return this.lastFailure ?? "initialization-failed";
+    }
+    if (this.deviceSource && !this.deviceSource.isCurrentSession(this.resources.session)) {
+      this.releaseSessionBindings("idle");
+      return "initializing";
     }
     return null;
   }
@@ -397,6 +486,8 @@ export class RasterMaskWebGpuProvider {
     }
     if (!buffers) return this.unavailableResult("budget-insufficient", null, false);
     const resources = this.resources!;
+    const boundSession = resources.session;
+    const boundGeneration = this.generation;
     const uploadStarted = this.now();
     try {
       resources.device.queue.writeBuffer(buffers.source, 0, options.sourceWords);
@@ -448,13 +539,28 @@ export class RasterMaskWebGpuProvider {
     } catch {
       return this.runtimeFailure("map");
     }
+    if (
+      !this.isGenerationActive(boundGeneration) ||
+      (this.deviceSource && !this.deviceSource.isCurrentSession(boundSession))
+    ) {
+      try {
+        buffers.readback.unmap();
+      } catch {
+        void 0;
+      }
+      return this.unavailableResult("device-lost", "map", true);
+    }
     let xorWords: Uint32Array;
     try {
       xorWords = new Uint32Array(buffers.readback.getMappedRange(0, xorBytes).slice(0));
     } catch {
       return this.runtimeFailure("readback-validate");
     } finally {
-      buffers.readback.unmap();
+      try {
+        buffers.readback.unmap();
+      } catch {
+        void 0;
+      }
     }
     try {
       this.validateReadbackTail(xorWords, xorWordsPerRow, options.coreWidth, options.coreHeight);
@@ -477,48 +583,103 @@ export class RasterMaskWebGpuProvider {
     };
   }
 
+  reset(): void {
+    if (this.state === "closed") return;
+    this.releaseSessionBindings("idle");
+    this.lastFailure = null;
+    this.lastFailureStage = null;
+    this.consecutiveFailures = 0;
+    this.circuitState = "eligible";
+    this.cooldownUntilMs = 0;
+  }
+
   dispose(): void {
     if (this.state === "closed") return;
-    this.generation += 1;
-    this.destroyResources(true);
-    this.initPromise = null;
-    this.state = "closed";
+    this.unsubSource?.();
+    this.unsubSource = null;
+    this.releaseSessionBindings("closed");
   }
 
   failAfterReadback(stage: "patch-build"): RasterMaskWebGpuRunResult {
     return this.runtimeFailure(stage);
   }
 
-  private async initialize(generation: number): Promise<void> {
-    let adapter: GPUAdapter | null;
-    try {
-      adapter = await this.gpu!.requestAdapter({ powerPreference: "high-performance" });
-    } catch {
-      if (this.isGenerationActive(generation)) {
-        this.recordFailure("initialization-failed", "adapter-request", "unavailable");
+  private syncFromDeviceSource(): void {
+    if (!this.deviceSource || this.state === "closed") return;
+    const circuit = this.deviceSource.getCircuitState();
+    if (circuit.kind === "cooldown") {
+      const reason = mapCircuitReasonToFallback(circuit.reason);
+      if (this.resources || this.state === "ready" || this.state === "warming") {
+        if (reason === "device-lost") this.deviceLost += 1;
+        this.releaseSessionBindings(reason === "device-lost" ? "lost" : "unavailable");
+        this.lastFailure = reason;
       }
       return;
     }
-    if (!this.isGenerationActive(generation)) return;
-    if (!adapter) {
-      this.recordFailure("adapter-unavailable", "adapter-request", "unavailable");
+    if (circuit.kind === "unavailable") {
+      const reason = mapCircuitReasonToFallback(circuit.reason);
+      if (this.resources || this.state === "ready" || this.state === "warming") {
+        this.releaseSessionBindings("unavailable");
+        this.lastFailure = reason;
+      }
+      return;
+    }
+    if (this.resources && !this.deviceSource.isCurrentSession(this.resources.session)) {
+      this.releaseSessionBindings("idle");
+      return;
+    }
+    if (
+      (this.state === "lost" || this.state === "unavailable") &&
+      this.circuitState === "eligible" &&
+      this.consecutiveFailures === 0
+    ) {
+      this.state = "idle";
+      this.lastFailure = null;
+      this.lastFailureStage = null;
+    }
+  }
+
+  private releaseSessionBindings(nextState: RasterMaskWebGpuState): void {
+    this.generation += 1;
+    this.initPromise = null;
+    this.unsubRetire?.();
+    this.unsubRetire = null;
+    this.destroyResources();
+    this.state = nextState;
+  }
+
+  private async initialize(generation: number): Promise<void> {
+    if (!this.deviceSource) {
+      if (this.isGenerationActive(generation)) {
+        this.recordFailure("navigator-gpu-unavailable", "adapter-request", "unavailable");
+      }
       return;
     }
 
-    let device: GPUDevice;
+    let session: RasterMaskSharedGpuSession | null;
     try {
-      device = await adapter.requestDevice();
+      session = await this.deviceSource.acquireSession();
     } catch {
       if (this.isGenerationActive(generation)) {
         this.recordFailure("initialization-failed", "device-request", "unavailable");
       }
       return;
     }
-    if (!this.isGenerationActive(generation)) {
-      device.destroy();
+    if (!this.isGenerationActive(generation)) return;
+    if (!session) {
+      const circuit = this.deviceSource.getCircuitState();
+      const reason = mapCircuitReasonToFallback(circuit.reason);
+      if (circuit.kind === "cooldown") {
+        this.lastFailure = reason;
+        this.lastFailureStage = "device-request";
+        this.state = reason === "device-lost" ? "lost" : "unavailable";
+      } else {
+        this.recordFailure(reason, "adapter-request", "unavailable");
+      }
       return;
     }
 
+    const { device } = session;
     let shader: GPUShaderModule | undefined;
     try {
       shader = device.createShaderModule({
@@ -526,17 +687,14 @@ export class RasterMaskWebGpuProvider {
         code: SQUARE_DILATE_XOR_SHADER,
       });
       const compilation = await shader.getCompilationInfo();
-      if (!this.isGenerationActive(generation)) {
-        device.destroy();
+      if (!this.isGenerationActive(generation) || !this.deviceSource.isCurrentSession(session)) {
         return;
       }
       if (compilation.messages.some((message) => message.type === "error")) {
-        device.destroy();
         this.recordFailure("initialization-failed", "shader-compile", "unavailable");
         return;
       }
     } catch {
-      device.destroy();
       if (this.isGenerationActive(generation)) {
         this.recordFailure("initialization-failed", "shader-compile", "unavailable");
       }
@@ -552,20 +710,28 @@ export class RasterMaskWebGpuProvider {
         compute: { module: shader, entryPoint: "main" },
       });
     } catch {
-      device.destroy();
       if (this.isGenerationActive(generation)) {
         this.recordFailure("initialization-failed", "pipeline-create", "unavailable");
       }
       return;
     }
-    if (!this.isGenerationActive(generation)) {
-      device.destroy();
+    if (!this.isGenerationActive(generation) || !this.deviceSource.isCurrentSession(session)) {
       return;
     }
-    this.resources = { device, pipeline, buffers: null };
+    this.resources = { session, device, pipeline, buffers: null };
     this.state = "ready";
     this.recordSuccess();
-    void device.lost.then(() => {
+
+    this.unsubRetire?.();
+    this.unsubRetire =
+      session.domain && this.deviceSource.registerRetirementHandler
+        ? this.deviceSource.registerRetirementHandler(session.domain, () => {
+            if (!this.isGenerationActive(generation)) return;
+            this.releaseSessionBindings("idle");
+          })
+        : null;
+
+    void device.lost?.then(() => {
       if (!this.isGenerationActive(generation)) return;
       this.deviceLost += 1;
       this.recordFailure("device-lost", null, "lost");
@@ -688,6 +854,8 @@ export class RasterMaskWebGpuProvider {
   ): void {
     this.generation += 1;
     this.initPromise = null;
+    this.unsubRetire?.();
+    this.unsubRetire = null;
     this.lastFailure = reason;
     this.lastFailureStage = failureStage;
     this.consecutiveFailures += 1;
@@ -698,7 +866,7 @@ export class RasterMaskWebGpuProvider {
       this.circuitState = "cooldown";
       this.cooldownUntilMs = this.now() + this.cooldownMs;
     }
-    this.destroyResources(true);
+    this.destroyResources();
     this.state = nextState;
   }
 
@@ -750,11 +918,10 @@ export class RasterMaskWebGpuProvider {
     buffers.params.destroy();
   }
 
-  private destroyResources(destroyDevice: boolean): void {
+  private destroyResources(): void {
     const resources = this.resources;
     this.resources = null;
     if (!resources) return;
     this.destroyBuffers(resources.buffers);
-    if (destroyDevice) resources.device.destroy();
   }
 }

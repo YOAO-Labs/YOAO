@@ -269,6 +269,55 @@ export type RasterMaskWorkerJobRequest =
   | CompareMetricsWorkerRequest
   | CompareTileWorkerRequest;
 
+export interface RasterMaskWorkerGpuDispatchMessage {
+  kind: "morphology_gpu_dispatch";
+  id: number;
+  dispatchId: number;
+  inputWidth: number;
+  inputHeight: number;
+  coreOffsetX: number;
+  coreOffsetY: number;
+  coreWidth: number;
+  coreHeight: number;
+  radius: number;
+  budgetBytes: number;
+  sourceWords: Uint32Array;
+  sourceWordsPerRow: number;
+}
+
+export interface RasterMaskWorkerGpuFailureNotice {
+  kind: "morphology_gpu_fail";
+  id: number;
+  stage: "patch-build";
+}
+
+export interface RasterMaskWorkerGpuResultMessage {
+  kind: "morphology_gpu_result";
+  id: number;
+  dispatchId: number;
+  result:
+    | {
+        ok: true;
+        xorWords: Uint32Array;
+        xorWordsPerRow: number;
+        metrics: {
+          totalMs: number;
+          uploadSubmitMs: number;
+          readbackMs: number;
+          gpuPassMs: number | null;
+        };
+        snapshot: RasterMaskWebGpuWorkerSnapshot;
+      }
+    | {
+        ok: false;
+        reason: RasterMaskWebGpuFallbackReason;
+        failureStage: RasterMaskComputeFailureStage | null;
+        attemptedGpu: boolean;
+        allocatedBytes: number;
+      };
+  snapshot: RasterMaskWebGpuWorkerSnapshot;
+}
+
 export type RasterMaskWorkerControlRequest =
   | {
       kind: "register_session";
@@ -278,11 +327,14 @@ export type RasterMaskWorkerControlRequest =
     }
   | { kind: "release_session"; sessionId: string }
   | { kind: "release_compute" }
-  | { kind: "reset_webgpu" };
+  | { kind: "reset_webgpu" }
+  | RasterMaskWorkerGpuResultMessage;
 
 export type RasterMaskWorkerRequest = RasterMaskWorkerJobRequest | RasterMaskWorkerControlRequest;
 
 export type RasterMaskWorkerResponse =
+  | RasterMaskWorkerGpuDispatchMessage
+  | RasterMaskWorkerGpuFailureNotice
   | { kind: "analyze"; id: number; ok: true; analysis: RasterMaskAnalysis }
   | {
       kind: "operation";

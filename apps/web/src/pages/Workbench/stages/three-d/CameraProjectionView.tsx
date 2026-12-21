@@ -1,8 +1,23 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { classColor, getTrackColor, hexToRgba } from "@/pages/Workbench/stage/colors";
 import type { MediaEnhanceFullParams } from "@/pages/Workbench/stage/shared/mediaImageEnhancer";
+import { projectSingleBoxToCameraPixelsNearClipped } from "@/pages/Workbench/engine-gpu/Camera3DProjectionGpuPass";
 import { LazyMediaGpuUnderlay } from "@/pages/Workbench/engine-gpu/LazyMediaGpuUnderlay";
+import { getSharedCameraThumbnailProjector } from "@/pages/Workbench/engine-gpu/sharedCameraThumbnailProjector";
+import type { SharedPointPositionSnapshot } from "@/pages/Workbench/engine-gpu/sharedPointPositionBuffer";
 import { useUnifiedWebGpuExperiment } from "@/pages/Workbench/engine-gpu/unifiedGpuExperiment";
 import type { NormalizedCameraBbox } from "@/api/generated";
 import type { AnnotationResponse, SensorCalibration } from "@/types";
@@ -17,7 +32,36 @@ import { BOX_EDGES, projectPoints, unprojectPixelAtDepth } from "./geometry/proj
 import { normalizeRect, type SeedRect } from "./geometry/frustum";
 import { buildDepthRaster, sampleDepth, type DepthRaster } from "./geometry/depthmap";
 import type { Psr } from "./geometry/triview";
+import type { LiveDraftPsr, LiveDraftPsrStore } from "./liveDraftPsrStore";
 import type { SceneBox } from "./PointCloudScene";
+
+export interface CameraProjectionGpuContextValue {
+  readonly sharedPointSnapshot: SharedPointPositionSnapshot | null;
+  readonly liveDraftPsrStore: LiveDraftPsrStore | null;
+}
+
+const DEFAULT_CAMERA_PROJECTION_GPU_CONTEXT: CameraProjectionGpuContextValue = {
+  sharedPointSnapshot: null,
+  liveDraftPsrStore: null,
+};
+
+const CameraProjectionGpuContext = createContext<CameraProjectionGpuContextValue>(
+  DEFAULT_CAMERA_PROJECTION_GPU_CONTEXT,
+);
+
+export function CameraProjectionGpuProvider({
+  value,
+  children,
+}: {
+  readonly value: CameraProjectionGpuContextValue;
+  readonly children: ReactNode;
+}) {
+  return (
+    <CameraProjectionGpuContext.Provider value={value}>
+      {children}
+    </CameraProjectionGpuContext.Provider>
+  );
+}
 
 const CAMERA_ITEM = "m-0 shrink-0";
 const CAMERA_ITEM_EXPANDED = "flex max-h-full w-fit max-w-full flex-col items-center";
@@ -69,6 +113,8 @@ interface CameraProjectionViewProps {
   onOpenCamera2D?: (role: string, annotationId?: string) => void;
   bestForSelected?: boolean;
   getPointPositions?: () => Float32Array;
+  sharedPointSnapshot?: SharedPointPositionSnapshot | null;
+  liveDraftPsrStore?: LiveDraftPsrStore | null;
   showDepth?: boolean;
   pointDensity?: number;
   enhanceContrast?: boolean;
@@ -211,6 +257,178 @@ interface CameraEditDrag {
   errorShown: boolean;
 }
 
+interface CameraHitBox {
+  id: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  area: number;
+}
+
+function computeCamera2DAnnotationHit(
+  ann: AnnotationResponse,
+  cssW: number,
+  cssH: number,
+): CameraHitBox | null {
+  if (ann.is_hidden || ann.is_active === false) return null;
+  const g = ann.geometry;
+  if (g.type === "bbox") {
+    const x = g.x * cssW;
+    const y = g.y * cssH;
+    const w = g.w * cssW;
+    const h = g.h * cssH;
+    return {
+      id: ann.id,
+      x0: x,
+      y0: y,
+      x1: x + w,
+      y1: y + h,
+      area: Math.max(1, w * h),
+    };
+  }
+  if (g.type === "rotated_bbox") {
+    const cx = g.cx * cssW;
+    const cy = g.cy * cssH;
+    const hw = (g.w * cssW) / 2;
+    const hh = (g.h * cssH) / 2;
+    const rad = (g.angle * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const x0 = cx - hw * cos + hh * sin;
+    const y0 = cy - hw * sin - hh * cos;
+    const x1 = cx + hw * cos + hh * sin;
+    const y1 = cy + hw * sin - hh * cos;
+    const x2 = cx + hw * cos - hh * sin;
+    const y2 = cy + hw * sin + hh * cos;
+    const x3 = cx - hw * cos - hh * sin;
+    const y3 = cy - hw * sin + hh * cos;
+    const minX = Math.min(x0, x1, x2, x3);
+    const minY = Math.min(y0, y1, y2, y3);
+    const maxX = Math.max(x0, x1, x2, x3);
+    const maxY = Math.max(y0, y1, y2, y3);
+    return {
+      id: ann.id,
+      x0: minX,
+      y0: minY,
+      x1: maxX,
+      y1: maxY,
+      area: Math.max(1, (maxX - minX) * (maxY - minY)),
+    };
+  }
+  if (g.type === "polygon") {
+    const pts = g.points;
+    if (pts.length < 2) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let p = 0; p < pts.length; p += 1) {
+      const px = pts[p][0] * cssW;
+      const py = pts[p][1] * cssH;
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+    }
+    return {
+      id: ann.id,
+      x0: minX,
+      y0: minY,
+      x1: maxX,
+      y1: maxY,
+      area: Math.max(1, (maxX - minX) * (maxY - minY)),
+    };
+  }
+  if (g.type === "multi_polygon") {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let hasPoints = false;
+    for (let pi = 0; pi < g.polygons.length; pi += 1) {
+      const poly = g.polygons[pi];
+      if (poly.points.length < 2) continue;
+      hasPoints = true;
+      for (let p = 0; p < poly.points.length; p += 1) {
+        const px = poly.points[p][0] * cssW;
+        const py = poly.points[p][1] * cssH;
+        if (px < minX) minX = px;
+        if (py < minY) minY = py;
+        if (px > maxX) maxX = px;
+        if (py > maxY) maxY = py;
+      }
+    }
+    if (!hasPoints) return null;
+    return {
+      id: ann.id,
+      x0: minX,
+      y0: minY,
+      x1: maxX,
+      y1: maxY,
+      area: Math.max(1, (maxX - minX) * (maxY - minY)),
+    };
+  }
+  if (g.type === "polyline") {
+    const pts = g.points;
+    if (pts.length < 2) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let p = 0; p < pts.length; p += 1) {
+      const px = pts[p][0] * cssW;
+      const py = pts[p][1] * cssH;
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+    }
+    return {
+      id: ann.id,
+      x0: minX - POLYLINE_HIT_PAD_PX,
+      y0: minY - POLYLINE_HIT_PAD_PX,
+      x1: maxX + POLYLINE_HIT_PAD_PX,
+      y1: maxY + POLYLINE_HIT_PAD_PX,
+      area: Math.max(
+        1,
+        (maxX - minX + POLYLINE_HIT_PAD_PX * 2) * (maxY - minY + POLYLINE_HIT_PAD_PX * 2),
+      ),
+    };
+  }
+  if (g.type === "keypoint") {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let visiblePts = 0;
+    for (let p = 0; p < g.points.length; p += 1) {
+      const pt = g.points[p];
+      if (pt.v <= 0) continue;
+      visiblePts += 1;
+      const px = pt.x * cssW;
+      const py = pt.y * cssH;
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+    }
+    if (visiblePts <= 0) return null;
+    return {
+      id: ann.id,
+      x0: minX - KEYPOINT_HIT_PAD_PX,
+      y0: minY - KEYPOINT_HIT_PAD_PX,
+      x1: maxX + KEYPOINT_HIT_PAD_PX,
+      y1: maxY + KEYPOINT_HIT_PAD_PX,
+      area: Math.max(
+        1,
+        (maxX - minX + KEYPOINT_HIT_PAD_PX * 2) * (maxY - minY + KEYPOINT_HIT_PAD_PX * 2),
+      ),
+    };
+  }
+  return null;
+}
+
 function isBitmapCanvasSupported(): boolean {
   return typeof createImageBitmap === "function";
 }
@@ -245,6 +463,8 @@ export const CameraProjectionView = memo(function CameraProjectionView({
   onOpenCamera2D,
   bestForSelected = false,
   getPointPositions,
+  sharedPointSnapshot,
+  liveDraftPsrStore,
   showDepth = false,
   pointDensity = 0,
   enhanceContrast = false,
@@ -264,7 +484,22 @@ export const CameraProjectionView = memo(function CameraProjectionView({
   visible = true,
 }: CameraProjectionViewProps) {
   const bitmapCanvasSupported = isBitmapCanvasSupported();
-  const pointPositions = getPointPositions?.();
+  const gpuContext = useContext(CameraProjectionGpuContext);
+  const effectiveSharedPointSnapshot =
+    sharedPointSnapshot !== undefined ? sharedPointSnapshot : gpuContext.sharedPointSnapshot;
+  const effectiveLiveDraftPsrStore =
+    liveDraftPsrStore !== undefined ? liveDraftPsrStore : gpuContext.liveDraftPsrStore;
+  const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
+  const thumbnailInstanceId = useId();
+  const thumbnailKey = `${role ?? name}:${thumbnailInstanceId}`;
+  const [gpuThumbnailState, setGpuThumbnailState] = useState<"probing" | "ready" | "fallback">(
+    () => {
+      if (!unifiedGpuEnabled) return "fallback";
+      if (getSharedCameraThumbnailProjector().isReady()) return "ready";
+      if (typeof navigator !== "undefined" && "gpu" in navigator) return "probing";
+      return "fallback";
+    },
+  );
   const ownerKey = useOriginalAssetOwner();
   const imgRef = useRef<HTMLImageElement>(null);
   const photoCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -278,12 +513,8 @@ export const CameraProjectionView = memo(function CameraProjectionView({
   const manualDraftRef = useRef<NormalizedCameraBbox | null>(null);
   const manualRectRef = useRef<ManualBboxDisplayRect | null>(null);
   const suppressClickRef = useRef(false);
-  const hitBoxesRef = useRef<
-    { id: string; x0: number; y0: number; x1: number; y1: number; area: number }[]
-  >([]);
-  const camera2DHitsRef = useRef<
-    { id: string; x0: number; y0: number; x1: number; y1: number; area: number }[]
-  >([]);
+  const hitBoxesRef = useRef<CameraHitBox[]>([]);
+  const camera2DHitsRef = useRef<CameraHitBox[]>([]);
   const [raster, setRaster] = useState<DepthRaster | null>(null);
   const [natSize, setNatSize] = useState<{ w: number; h: number } | null>(null);
   const [loadedImageUrl, setLoadedImageUrl] = useState<string | null>(null);
@@ -500,22 +731,616 @@ export const CameraProjectionView = memo(function CameraProjectionView({
 
   useEffect(() => {
     if (!visible) return;
+    const depthPositions = showDepth ? getPointPositions?.() : undefined;
     if (
       imageReady &&
       !isLagging &&
       showDepth &&
-      pointPositions &&
+      depthPositions &&
       calibration &&
       effectiveNatSize
     ) {
       setRaster(
-        buildDepthRaster(pointPositions, calibration, effectiveNatSize.w, effectiveNatSize.h),
+        buildDepthRaster(depthPositions, calibration, effectiveNatSize.w, effectiveNatSize.h),
       );
     } else {
       setRaster(null);
       setHover(null);
     }
-  }, [visible, imageReady, isLagging, showDepth, pointPositions, calibration, effectiveNatSize]);
+  }, [visible, imageReady, isLagging, showDepth, getPointPositions, calibration, effectiveNatSize]);
+
+  const wantsGpuThumbnailProjection = Boolean(
+    unifiedGpuEnabled &&
+    visible &&
+    imageReady &&
+    !isLagging &&
+    calibration &&
+    !showDepth &&
+    (boxes.length > 0 || (pointDensity > 0 && effectiveSharedPointSnapshot)),
+  );
+
+  useEffect(() => {
+    if (!wantsGpuThumbnailProjection) {
+      setGpuThumbnailState("fallback");
+      return;
+    }
+    const projector = getSharedCameraThumbnailProjector();
+    const release = projector.retain(thumbnailKey);
+    let cancelled = false;
+    if (projector.isReady()) {
+      setGpuThumbnailState("ready");
+    } else {
+      void projector.ensureReady().then((ready) => {
+        if (!cancelled) {
+          setGpuThumbnailState(ready ? "ready" : "fallback");
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+      projector.cancel(thumbnailKey);
+      release();
+    };
+  }, [thumbnailKey, wantsGpuThumbnailProjection]);
+
+  const applyLiveDraftToBox = useCallback(
+    (box: SceneBox, liveDraft: LiveDraftPsr | null): SceneBox => {
+      if (!liveDraft || liveDraft.id !== box.id) return box;
+      return {
+        ...box,
+        center: [liveDraft.psr.center[0], liveDraft.psr.center[1], liveDraft.psr.center[2]],
+        size: [
+          Math.abs(liveDraft.psr.size[0]),
+          Math.abs(liveDraft.psr.size[1]),
+          Math.abs(liveDraft.psr.size[2]),
+        ],
+        rotation: [liveDraft.psr.rotation[0], liveDraft.psr.rotation[1], liveDraft.psr.rotation[2]],
+      };
+    },
+    [],
+  );
+
+  const syncInteractiveHitTables = useCallback(
+    (cssW: number, cssH: number, sx: number, sy: number, useNearClipped3d: boolean) => {
+      const liveDraft = effectiveLiveDraftPsrStore?.get() ?? null;
+      const effectiveEditableBox = editableBox ? applyLiveDraftToBox(editableBox, liveDraft) : null;
+      let nextEditHandle: { x: number; y: number } | null = null;
+      if (
+        calibration &&
+        effectiveEditableBox &&
+        onEditPsr &&
+        onCancelEditPsr &&
+        !seedMode &&
+        !manualBboxMode
+      ) {
+        const projected = projectPoints([effectiveEditableBox.center], calibration);
+        const [u, v] = projected.pixels[0];
+        const x = u * sx;
+        const y = v * sy;
+        if (
+          projected.visible[0] &&
+          Number.isFinite(x) &&
+          Number.isFinite(y) &&
+          x >= 0 &&
+          x <= cssW &&
+          y >= 0 &&
+          y <= cssH
+        ) {
+          nextEditHandle = { x, y };
+        }
+      }
+
+      const nextHitBoxes: CameraHitBox[] = [];
+      if (calibration) {
+        const ordered = [...boxes].sort(
+          (a, b) => Number(highlightedIds.has(a.id)) - Number(highlightedIds.has(b.id)),
+        );
+        for (const rawBox of ordered) {
+          const b = applyLiveDraftToBox(rawBox, liveDraft);
+          const hl = highlightedIds.has(b.id);
+          if (useNearClipped3d) {
+            const nearClipped = projectSingleBoxToCameraPixelsNearClipped(b, calibration, hl);
+            if (!nearClipped) continue;
+            let x0 = Infinity;
+            let y0 = Infinity;
+            let x1 = -Infinity;
+            let y1 = -Infinity;
+            for (const seg of nearClipped.edges) {
+              x0 = Math.min(x0, seg.u0 * sx, seg.u1 * sx);
+              y0 = Math.min(y0, seg.v0 * sy, seg.v1 * sy);
+              x1 = Math.max(x1, seg.u0 * sx, seg.u1 * sx);
+              y1 = Math.max(y1, seg.v0 * sy, seg.v1 * sy);
+            }
+            if (Number.isFinite(x0) && Number.isFinite(y0)) {
+              nextHitBoxes.push({
+                id: b.id,
+                x0,
+                y0,
+                x1,
+                y1,
+                area: Math.max(1, (x1 - x0) * (y1 - y0)),
+              });
+            }
+            continue;
+          }
+          const corners = psrToCorners(b.center, b.size, b.rotation);
+          const { pixels, visible: vis } = projectPoints(corners, calibration);
+          let x0 = Infinity;
+          let y0 = Infinity;
+          let x1 = -Infinity;
+          let y1 = -Infinity;
+          let visCount = 0;
+          for (let k = 0; k < pixels.length; k += 1) {
+            if (!vis[k]) continue;
+            visCount += 1;
+            const px = pixels[k][0] * sx;
+            const py = pixels[k][1] * sy;
+            x0 = Math.min(x0, px);
+            y0 = Math.min(y0, py);
+            x1 = Math.max(x1, px);
+            y1 = Math.max(y1, py);
+          }
+          if (visCount >= MIN_VISIBLE_FOR_HIT) {
+            nextHitBoxes.push({
+              id: b.id,
+              x0,
+              y0,
+              x1,
+              y1,
+              area: Math.max(1, (x1 - x0) * (y1 - y0)),
+            });
+          }
+        }
+      }
+
+      const nextCamera2DHits: CameraHitBox[] = [];
+      for (let idx = 0; idx < cameraAnnotations.length; idx += 1) {
+        const hit = computeCamera2DAnnotationHit(cameraAnnotations[idx], cssW, cssH);
+        if (hit) nextCamera2DHits.push(hit);
+      }
+
+      const manual = manualDraftRef.current ?? manualBbox;
+      const nextManualRect = manual
+        ? {
+            x0: manual.x * cssW,
+            y0: manual.y * cssH,
+            x1: (manual.x + manual.w) * cssW,
+            y1: (manual.y + manual.h) * cssH,
+          }
+        : null;
+
+      editHandleRef.current = nextEditHandle;
+      hitBoxesRef.current = nextHitBoxes;
+      camera2DHitsRef.current = nextCamera2DHits;
+      manualRectRef.current = nextManualRect;
+    },
+    [
+      applyLiveDraftToBox,
+      boxes,
+      calibration,
+      cameraAnnotations,
+      editableBox,
+      effectiveLiveDraftPsrStore,
+      highlightedIds,
+      manualBbox,
+      manualBboxMode,
+      onCancelEditPsr,
+      onEditPsr,
+      seedMode,
+    ],
+  );
+
+  const drawInteractiveAnd2DOverlays = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      canvas: HTMLCanvasElement,
+      cssW: number,
+      cssH: number,
+      sx: number,
+      sy: number,
+      skipCpu3dWireframes: boolean,
+    ) => {
+      const liveDraft = effectiveLiveDraftPsrStore?.get() ?? null;
+      const effectiveEditableBox = editableBox ? applyLiveDraftToBox(editableBox, liveDraft) : null;
+      let nextEditHandle: { x: number; y: number } | null = null;
+      const nextHitBoxes: CameraHitBox[] = [];
+      const nextCamera2DHits: CameraHitBox[] = [];
+      let nextManualRect: ManualBboxDisplayRect | null = null;
+
+      if (
+        calibration &&
+        effectiveEditableBox &&
+        onEditPsr &&
+        onCancelEditPsr &&
+        !seedMode &&
+        !manualBboxMode
+      ) {
+        const projected = projectPoints([effectiveEditableBox.center], calibration);
+        const [u, v] = projected.pixels[0];
+        const x = u * sx;
+        const y = v * sy;
+        if (
+          projected.visible[0] &&
+          Number.isFinite(x) &&
+          Number.isFinite(y) &&
+          x >= 0 &&
+          x <= cssW &&
+          y >= 0 &&
+          y <= cssH
+        ) {
+          nextEditHandle = { x, y };
+          const styles = getComputedStyle(canvas);
+          const accent = styles.getPropertyValue("--sc-canvas-selection").trim() || "#3b82f6";
+          const surface = styles.getPropertyValue("--sc-canvas-surface").trim() || "#ffffff";
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, EDIT_HANDLE_RADIUS_PX + 2, 0, Math.PI * 2);
+          ctx.fillStyle = surface;
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(x, y, EDIT_HANDLE_RADIUS_PX, 0, Math.PI * 2);
+          ctx.fillStyle = accent;
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = surface;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x, y, 1.75, 0, Math.PI * 2);
+          ctx.fillStyle = surface;
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      const projectionCalibration = calibration;
+      const ordered = projectionCalibration
+        ? [...boxes].sort(
+            (a, b) => Number(highlightedIds.has(a.id)) - Number(highlightedIds.has(b.id)),
+          )
+        : [];
+
+      for (const rawBox of ordered) {
+        if (!projectionCalibration) break;
+        const b = applyLiveDraftToBox(rawBox, liveDraft);
+        const hl = highlightedIds.has(b.id);
+
+        if (skipCpu3dWireframes) {
+          const nearClipped = projectSingleBoxToCameraPixelsNearClipped(
+            b,
+            projectionCalibration,
+            hl,
+          );
+          if (!nearClipped) continue;
+          let x0 = Infinity;
+          let y0 = Infinity;
+          let x1 = -Infinity;
+          let y1 = -Infinity;
+          for (const seg of nearClipped.edges) {
+            x0 = Math.min(x0, seg.u0 * sx, seg.u1 * sx);
+            y0 = Math.min(y0, seg.v0 * sy, seg.v1 * sy);
+            x1 = Math.max(x1, seg.u0 * sx, seg.u1 * sx);
+            y1 = Math.max(y1, seg.v0 * sy, seg.v1 * sy);
+          }
+          if (hl && Number.isFinite(x0) && Number.isFinite(y0)) {
+            ctx.fillStyle = hexToRgba(b.color, 0.14);
+            ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+          }
+          if (Number.isFinite(x0) && Number.isFinite(y0)) {
+            nextHitBoxes.push({
+              id: b.id,
+              x0,
+              y0,
+              x1,
+              y1,
+              area: Math.max(1, (x1 - x0) * (y1 - y0)),
+            });
+          }
+          continue;
+        }
+
+        const corners = psrToCorners(b.center, b.size, b.rotation);
+        const { pixels, visible: vis } = projectPoints(corners, projectionCalibration);
+        if (!vis.some(Boolean)) continue;
+
+        const disp = pixels.map(([u, v]) => [u * sx, v * sy] as [number, number]);
+
+        ctx.lineWidth = hl ? 2.2 : 1.25;
+        ctx.strokeStyle = hexToRgba(b.color, hl ? 1 : 0.8);
+        setCanvasDash(ctx, [4, 3]);
+        ctx.beginPath();
+        for (const [i, j] of BOX_EDGES) {
+          if (!vis[i] || !vis[j]) continue;
+          ctx.moveTo(disp[i][0], disp[i][1]);
+          ctx.lineTo(disp[j][0], disp[j][1]);
+        }
+        ctx.stroke();
+
+        ctx.lineWidth = hl ? 2.6 : 1.6;
+        ctx.strokeStyle = hexToRgba(b.color, hl ? 1 : 0.9);
+        ctx.beginPath();
+        for (const [i, j] of BOX_FRONT_FACE_EDGES) {
+          if (!vis[i] || !vis[j]) continue;
+          ctx.moveTo(disp[i][0], disp[i][1]);
+          ctx.lineTo(disp[j][0], disp[j][1]);
+        }
+        ctx.stroke();
+
+        ctx.lineWidth = hl ? 1.5 : 1;
+        ctx.strokeStyle = hexToRgba(b.color, hl ? 0.8 : 0.45);
+        setCanvasDash(ctx, [2, 2]);
+        ctx.beginPath();
+        for (const [i, j] of BOX_FRONT_FACE_DIAGONALS) {
+          if (!vis[i] || !vis[j]) continue;
+          ctx.moveTo(disp[i][0], disp[i][1]);
+          ctx.lineTo(disp[j][0], disp[j][1]);
+        }
+        ctx.stroke();
+        setCanvasDash(ctx, []);
+
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        let visCount = 0;
+        for (let k = 0; k < disp.length; k++) {
+          if (!vis[k]) continue;
+          visCount++;
+          x0 = Math.min(x0, disp[k][0]);
+          y0 = Math.min(y0, disp[k][1]);
+          x1 = Math.max(x1, disp[k][0]);
+          y1 = Math.max(y1, disp[k][1]);
+        }
+        if (hl && visCount >= 2) {
+          ctx.fillStyle = hexToRgba(b.color, 0.14);
+          ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        }
+        if (visCount >= MIN_VISIBLE_FOR_HIT) {
+          nextHitBoxes.push({
+            id: b.id,
+            x0,
+            y0,
+            x1,
+            y1,
+            area: Math.max(1, (x1 - x0) * (y1 - y0)),
+          });
+        }
+      }
+
+      if (cameraAnnotations.length > 0) {
+        setCanvasDash(ctx, []);
+        for (let idx = 0; idx < cameraAnnotations.length; idx += 1) {
+          const ann = cameraAnnotations[idx];
+          const hit = computeCamera2DAnnotationHit(ann, cssW, cssH);
+          if (!hit) continue;
+          const g = ann.geometry;
+          const color = ann.track_id
+            ? getTrackColor(ann.track_id, ann.class_name)
+            : classColor(ann.class_name);
+          const isSelected = selectedCameraAnnotationId === ann.id;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSelected ? 2 : 1.5;
+
+          if (g.type === "bbox") {
+            const x = g.x * cssW;
+            const y = g.y * cssH;
+            const w = g.w * cssW;
+            const h = g.h * cssH;
+            if (isSelected) {
+              ctx.fillStyle = hexToRgba(color, 0.16);
+              ctx.fillRect(x, y, w, h);
+            }
+            if (typeof ctx.strokeRect === "function") {
+              ctx.strokeRect(x, y, w, h);
+            } else {
+              ctx.beginPath();
+              ctx.moveTo(x, y);
+              ctx.lineTo(x + w, y);
+              ctx.lineTo(x + w, y + h);
+              ctx.lineTo(x, y + h);
+              ctx.lineTo(x, y);
+              ctx.stroke();
+            }
+            nextCamera2DHits.push(hit);
+          } else if (g.type === "rotated_bbox") {
+            const cx = g.cx * cssW;
+            const cy = g.cy * cssH;
+            const hw = (g.w * cssW) / 2;
+            const hh = (g.h * cssH) / 2;
+            const rad = (g.angle * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const x0 = cx - hw * cos + hh * sin;
+            const y0 = cy - hw * sin - hh * cos;
+            const x1 = cx + hw * cos + hh * sin;
+            const y1 = cy + hw * sin - hh * cos;
+            const x2 = cx + hw * cos - hh * sin;
+            const y2 = cy + hw * sin + hh * cos;
+            const x3 = cx - hw * cos - hh * sin;
+            const y3 = cy - hw * sin + hh * cos;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.lineTo(x3, y3);
+            if (typeof ctx.closePath === "function") ctx.closePath();
+            if (isSelected && typeof ctx.fill === "function") {
+              ctx.fillStyle = hexToRgba(color, 0.16);
+              ctx.fill();
+            }
+            ctx.stroke();
+            nextCamera2DHits.push(hit);
+          } else if (g.type === "polygon") {
+            const pts = g.points;
+            ctx.beginPath();
+            for (let p = 0; p < pts.length; p += 1) {
+              const px = pts[p][0] * cssW;
+              const py = pts[p][1] * cssH;
+              if (p === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            if (typeof ctx.closePath === "function") ctx.closePath();
+            if (g.holes) {
+              for (let h = 0; h < g.holes.length; h += 1) {
+                const hole = g.holes[h];
+                if (hole.length < 2) continue;
+                for (let p = 0; p < hole.length; p += 1) {
+                  const px = hole[p][0] * cssW;
+                  const py = hole[p][1] * cssH;
+                  if (p === 0) ctx.moveTo(px, py);
+                  else ctx.lineTo(px, py);
+                }
+                if (typeof ctx.closePath === "function") ctx.closePath();
+              }
+            }
+            if (isSelected && typeof ctx.fill === "function") {
+              ctx.fillStyle = hexToRgba(color, 0.16);
+              ctx.fill("evenodd");
+            }
+            ctx.stroke();
+            nextCamera2DHits.push(hit);
+          } else if (g.type === "multi_polygon") {
+            ctx.beginPath();
+            for (let pi = 0; pi < g.polygons.length; pi += 1) {
+              const poly = g.polygons[pi];
+              if (poly.points.length < 2) continue;
+              for (let p = 0; p < poly.points.length; p += 1) {
+                const px = poly.points[p][0] * cssW;
+                const py = poly.points[p][1] * cssH;
+                if (p === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              }
+              if (typeof ctx.closePath === "function") ctx.closePath();
+              if (poly.holes) {
+                for (let h = 0; h < poly.holes.length; h += 1) {
+                  const hole = poly.holes[h];
+                  if (hole.length < 2) continue;
+                  for (let p = 0; p < hole.length; p += 1) {
+                    const px = hole[p][0] * cssW;
+                    const py = hole[p][1] * cssH;
+                    if (p === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                  }
+                  if (typeof ctx.closePath === "function") ctx.closePath();
+                }
+              }
+            }
+            if (isSelected && typeof ctx.fill === "function") {
+              ctx.fillStyle = hexToRgba(color, 0.16);
+              ctx.fill("evenodd");
+            }
+            ctx.stroke();
+            nextCamera2DHits.push(hit);
+          } else if (g.type === "polyline") {
+            const pts = g.points;
+            ctx.beginPath();
+            for (let p = 0; p < pts.length; p += 1) {
+              const px = pts[p][0] * cssW;
+              const py = pts[p][1] * cssH;
+              if (p === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+            nextCamera2DHits.push(hit);
+          } else if (g.type === "keypoint") {
+            const radius = isSelected ? 3.5 : 2.5;
+            ctx.fillStyle = color;
+            for (let p = 0; p < g.points.length; p += 1) {
+              const pt = g.points[p];
+              if (pt.v <= 0) continue;
+              const px = pt.x * cssW;
+              const py = pt.y * cssH;
+              ctx.beginPath();
+              if (typeof ctx.arc === "function") {
+                ctx.arc(px, py, radius, 0, Math.PI * 2);
+                if (typeof ctx.fill === "function") ctx.fill();
+                ctx.stroke();
+              } else {
+                ctx.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+              }
+            }
+            nextCamera2DHits.push(hit);
+          }
+        }
+      }
+
+      const seed = seedRectRef.current;
+      if (seedMode && seed) {
+        const accent =
+          getComputedStyle(canvas).getPropertyValue("--sc-canvas-selection").trim() || "#3b82f6";
+        const w = seed.x1 - seed.x0;
+        const h = seed.y1 - seed.y0;
+        ctx.save();
+        ctx.globalAlpha = 0.12;
+        ctx.fillStyle = accent;
+        ctx.fillRect(seed.x0, seed.y0, w, h);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 3]);
+        ctx.strokeRect(seed.x0, seed.y0, w, h);
+        ctx.restore();
+      }
+
+      const manual = manualDraftRef.current ?? manualBbox;
+      if (manual) {
+        const rect = {
+          x0: manual.x * cssW,
+          y0: manual.y * cssH,
+          x1: (manual.x + manual.w) * cssW,
+          y1: (manual.y + manual.h) * cssH,
+        };
+        nextManualRect = rect;
+        const styles = getComputedStyle(canvas);
+        const color = manualBboxStale
+          ? styles.getPropertyValue("--sc-warning").trim() || "#f59e0b"
+          : styles.getPropertyValue("--sc-success").trim() || "#10b981";
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.12;
+        ctx.fillRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        if (manualBboxStale) ctx.setLineDash([7, 4]);
+        ctx.strokeRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
+        ctx.setLineDash([]);
+        if (manualBboxMode) {
+          const handles = manualHandlePoints(rect);
+          ctx.fillStyle = color;
+          for (const point of Object.values(handles)) {
+            ctx.fillRect(
+              point.x - MANUAL_HANDLE_SIZE_PX / 2,
+              point.y - MANUAL_HANDLE_SIZE_PX / 2,
+              MANUAL_HANDLE_SIZE_PX,
+              MANUAL_HANDLE_SIZE_PX,
+            );
+          }
+        }
+        ctx.restore();
+      }
+
+      editHandleRef.current = nextEditHandle;
+      hitBoxesRef.current = nextHitBoxes;
+      camera2DHitsRef.current = nextCamera2DHits;
+      manualRectRef.current = nextManualRect;
+    },
+    [
+      applyLiveDraftToBox,
+      boxes,
+      calibration,
+      cameraAnnotations,
+      editableBox,
+      effectiveLiveDraftPsrStore,
+      highlightedIds,
+      manualBbox,
+      manualBboxMode,
+      manualBboxStale,
+      onCancelEditPsr,
+      onEditPsr,
+      seedMode,
+      selectedCameraAnnotationId,
+    ],
+  );
 
   const draw = useCallback(() => {
     if (!visible || !imageReady || isLagging) return;
@@ -530,13 +1355,48 @@ export const CameraProjectionView = memo(function CameraProjectionView({
     const natH = bitmapCanvasSupported
       ? (effectiveNatSize?.h ?? 0)
       : (imgRef.current?.naturalHeight ?? 0);
-    hitBoxesRef.current = [];
-    camera2DHitsRef.current = [];
-    editHandleRef.current = null;
-    manualRectRef.current = null;
-    if (!cssW || !cssH || !natW || !natH) return;
+    if (!cssW || !cssH || !natW || !natH) {
+      hitBoxesRef.current = [];
+      camera2DHitsRef.current = [];
+      editHandleRef.current = null;
+      manualRectRef.current = null;
+      return;
+    }
 
     const dpr = window.devicePixelRatio || 1;
+    const sx = cssW / natW;
+    const sy = cssH / natH;
+
+    if (wantsGpuThumbnailProjection && calibration) {
+      const projector = getSharedCameraThumbnailProjector();
+      if (gpuThumbnailState === "ready" && projector.isReady()) {
+        syncInteractiveHitTables(cssW, cssH, sx, sy, true);
+        projector.enqueue(thumbnailKey, {
+          targetCanvas: canvas,
+          cssWidth: cssW,
+          cssHeight: cssH,
+          dpr,
+          imageWidth: natW,
+          imageHeight: natH,
+          calibration,
+          boxes,
+          highlightedIds,
+          showBoxes: boxes.length > 0,
+          liveDraft: effectiveLiveDraftPsrStore?.get() ?? null,
+          sharedPointSnapshot: effectiveSharedPointSnapshot,
+          pointDensity,
+          pointSizeCssPx: expanded ? 2 : 1.5,
+          onAfterBlit: (ctx) => {
+            drawInteractiveAnd2DOverlays(ctx, canvas, cssW, cssH, sx, sy, true);
+          },
+        });
+        return;
+      }
+      if (gpuThumbnailState === "probing") {
+        return;
+      }
+    }
+
     const backingW = Math.round(cssW * dpr);
     const backingH = Math.round(cssH * dpr);
     if (canvas.width !== backingW || canvas.height !== backingH) {
@@ -549,8 +1409,6 @@ export const CameraProjectionView = memo(function CameraProjectionView({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
-    const sx = cssW / natW;
-    const sy = cssH / natH;
 
     if (calibration && showDepth && raster && isFinite(raster.minDepth)) {
       const span = raster.maxDepth - raster.minDepth || 1;
@@ -562,514 +1420,102 @@ export const CameraProjectionView = memo(function CameraProjectionView({
         ctx.fillStyle = `hsl(${240 * t}, 90%, 55%)`;
         ctx.fillRect(raster.u[c] * sx - 1, raster.v[c] * sy - 1, 2, 2);
       }
-    } else if (calibration && pointDensity > 0 && pointPositions && pointPositions.length >= 3) {
-      const totalPts = Math.floor(pointPositions.length / 3);
-      const maxOverlayPts = 10_000;
-      const densityFactor = Math.min(1, Math.max(0.05, pointDensity / 100));
-      const desiredPts = Math.min(maxOverlayPts, Math.max(1, Math.round(totalPts * densityFactor)));
-      const step = Math.max(1, Math.floor(totalPts / desiredPts));
-      const { extrinsic, intrinsic, rect } = calibration;
-      const e0 = extrinsic[0],
-        e1 = extrinsic[1],
-        e2 = extrinsic[2],
-        e3 = extrinsic[3],
-        e4 = extrinsic[4],
-        e5 = extrinsic[5],
-        e6 = extrinsic[6],
-        e7 = extrinsic[7],
-        e8 = extrinsic[8],
-        e9 = extrinsic[9],
-        e10 = extrinsic[10],
-        e11 = extrinsic[11];
-      const k0 = intrinsic[0],
-        k1 = intrinsic[1],
-        k2 = intrinsic[2],
-        k3 = intrinsic[3],
-        k4 = intrinsic[4],
-        k5 = intrinsic[5],
-        k6 = intrinsic[6],
-        k7 = intrinsic[7],
-        k8 = intrinsic[8];
-      const dotSize = expanded ? 2 : 1.5;
-      for (let i = 0; i < totalPts; i += step) {
-        const i3 = i * 3;
-        const x = pointPositions[i3];
-        const y = pointPositions[i3 + 1];
-        const z = pointPositions[i3 + 2];
-        let cx = e0 * x + e1 * y + e2 * z + e3;
-        let cy = e4 * x + e5 * y + e6 * z + e7;
-        let cz = e8 * x + e9 * y + e10 * z + e11;
-        if (rect) {
-          const rx = rect[0] * cx + rect[1] * cy + rect[2] * cz + rect[3];
-          const ry = rect[4] * cx + rect[5] * cy + rect[6] * cz + rect[7];
-          const rz = rect[8] * cx + rect[9] * cy + rect[10] * cz + rect[11];
-          cx = rx;
-          cy = ry;
-          cz = rz;
-        }
-        const w = k6 * cx + k7 * cy + k8 * cz;
-        if (w <= 0.2) continue;
-        const u = ((k0 * cx + k1 * cy + k2 * cz) / w) * sx;
-        const v = ((k3 * cx + k4 * cy + k5 * cz) / w) * sy;
-        if (u < 0 || u > cssW || v < 0 || v > cssH) continue;
-        const t = Math.min(1, w / 50);
-        ctx.fillStyle = `hsl(${220 * (1 - t)}, 90%, 56%)`;
-        ctx.fillRect(u, v, dotSize, dotSize);
-      }
-    }
-
-    if (
-      calibration &&
-      editableBox &&
-      onEditPsr &&
-      onCancelEditPsr &&
-      !seedMode &&
-      !manualBboxMode
-    ) {
-      const projected = projectPoints([editableBox.center], calibration);
-      const [u, v] = projected.pixels[0];
-      const x = u * sx;
-      const y = v * sy;
-      if (
-        projected.visible[0] &&
-        Number.isFinite(x) &&
-        Number.isFinite(y) &&
-        x >= 0 &&
-        x <= cssW &&
-        y >= 0 &&
-        y <= cssH
-      ) {
-        editHandleRef.current = { x, y };
-        const styles = getComputedStyle(canvas);
-        const accent = styles.getPropertyValue("--sc-canvas-selection").trim() || "#3b82f6";
-        const surface = styles.getPropertyValue("--sc-canvas-surface").trim() || "#ffffff";
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, EDIT_HANDLE_RADIUS_PX + 2, 0, Math.PI * 2);
-        ctx.fillStyle = surface;
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(x, y, EDIT_HANDLE_RADIUS_PX, 0, Math.PI * 2);
-        ctx.fillStyle = accent;
-        ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = surface;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(x, y, 1.75, 0, Math.PI * 2);
-        ctx.fillStyle = surface;
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
-    const projectionCalibration = calibration;
-    const ordered = projectionCalibration
-      ? [...boxes].sort(
-          (a, b) => Number(highlightedIds.has(a.id)) - Number(highlightedIds.has(b.id)),
-        )
-      : [];
-
-    for (const b of ordered) {
-      if (!projectionCalibration) break;
-      const corners = psrToCorners(b.center, b.size, b.rotation);
-      const { pixels, visible } = projectPoints(corners, projectionCalibration);
-      if (!visible.some(Boolean)) continue;
-
-      const disp = pixels.map(([u, v]) => [u * sx, v * sy] as [number, number]);
-      const hl = highlightedIds.has(b.id);
-
-      ctx.lineWidth = hl ? 2.2 : 1.25;
-      ctx.strokeStyle = hexToRgba(b.color, hl ? 1 : 0.8);
-      setCanvasDash(ctx, [4, 3]);
-      ctx.beginPath();
-      for (const [i, j] of BOX_EDGES) {
-        if (!visible[i] || !visible[j]) continue;
-        ctx.moveTo(disp[i][0], disp[i][1]);
-        ctx.lineTo(disp[j][0], disp[j][1]);
-      }
-      ctx.stroke();
-
-      ctx.lineWidth = hl ? 2.6 : 1.6;
-      ctx.strokeStyle = hexToRgba(b.color, hl ? 1 : 0.9);
-      ctx.beginPath();
-      for (const [i, j] of BOX_FRONT_FACE_EDGES) {
-        if (!visible[i] || !visible[j]) continue;
-        ctx.moveTo(disp[i][0], disp[i][1]);
-        ctx.lineTo(disp[j][0], disp[j][1]);
-      }
-      ctx.stroke();
-
-      ctx.lineWidth = hl ? 1.5 : 1;
-      ctx.strokeStyle = hexToRgba(b.color, hl ? 0.8 : 0.45);
-      setCanvasDash(ctx, [2, 2]);
-      ctx.beginPath();
-      for (const [i, j] of BOX_FRONT_FACE_DIAGONALS) {
-        if (!visible[i] || !visible[j]) continue;
-        ctx.moveTo(disp[i][0], disp[i][1]);
-        ctx.lineTo(disp[j][0], disp[j][1]);
-      }
-      ctx.stroke();
-      setCanvasDash(ctx, []);
-
-      let x0 = Infinity;
-      let y0 = Infinity;
-      let x1 = -Infinity;
-      let y1 = -Infinity;
-      let visCount = 0;
-      for (let k = 0; k < disp.length; k++) {
-        if (!visible[k]) continue;
-        visCount++;
-        x0 = Math.min(x0, disp[k][0]);
-        y0 = Math.min(y0, disp[k][1]);
-        x1 = Math.max(x1, disp[k][0]);
-        y1 = Math.max(y1, disp[k][1]);
-      }
-      if (hl && visCount >= 2) {
-        ctx.fillStyle = hexToRgba(b.color, 0.14);
-        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      }
-      if (visCount >= MIN_VISIBLE_FOR_HIT) {
-        hitBoxesRef.current.push({
-          id: b.id,
-          x0,
-          y0,
-          x1,
-          y1,
-          area: Math.max(1, (x1 - x0) * (y1 - y0)),
-        });
-      }
-    }
-
-    if (cameraAnnotations.length > 0) {
-      setCanvasDash(ctx, []);
-      for (let idx = 0; idx < cameraAnnotations.length; idx += 1) {
-        const ann = cameraAnnotations[idx];
-        if (ann.is_hidden || ann.is_active === false) continue;
-        const g = ann.geometry;
-        const color = ann.track_id
-          ? getTrackColor(ann.track_id, ann.class_name)
-          : classColor(ann.class_name);
-        const isSelected = selectedCameraAnnotationId === ann.id;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = isSelected ? 2 : 1.5;
-
-        if (g.type === "bbox") {
-          const x = g.x * cssW;
-          const y = g.y * cssH;
-          const w = g.w * cssW;
-          const h = g.h * cssH;
-          if (isSelected) {
-            ctx.fillStyle = hexToRgba(color, 0.16);
-            ctx.fillRect(x, y, w, h);
+    } else if (calibration && pointDensity > 0) {
+      const pointPositions = getPointPositions?.();
+      if (pointPositions && pointPositions.length >= 3) {
+        const totalPts = Math.floor(pointPositions.length / 3);
+        const maxOverlayPts = 10_000;
+        const densityFactor = Math.min(1, Math.max(0.05, pointDensity / 100));
+        const desiredPts = Math.min(
+          maxOverlayPts,
+          Math.max(1, Math.round(totalPts * densityFactor)),
+        );
+        const step = Math.max(1, Math.floor(totalPts / desiredPts));
+        const { extrinsic, intrinsic, rect } = calibration;
+        const e0 = extrinsic[0],
+          e1 = extrinsic[1],
+          e2 = extrinsic[2],
+          e3 = extrinsic[3],
+          e4 = extrinsic[4],
+          e5 = extrinsic[5],
+          e6 = extrinsic[6],
+          e7 = extrinsic[7],
+          e8 = extrinsic[8],
+          e9 = extrinsic[9],
+          e10 = extrinsic[10],
+          e11 = extrinsic[11];
+        const k0 = intrinsic[0],
+          k1 = intrinsic[1],
+          k2 = intrinsic[2],
+          k3 = intrinsic[3],
+          k4 = intrinsic[4],
+          k5 = intrinsic[5],
+          k6 = intrinsic[6],
+          k7 = intrinsic[7],
+          k8 = intrinsic[8];
+        const dotSize = expanded ? 2 : 1.5;
+        for (let i = 0; i < totalPts; i += step) {
+          const i3 = i * 3;
+          const x = pointPositions[i3];
+          const y = pointPositions[i3 + 1];
+          const z = pointPositions[i3 + 2];
+          let cx = e0 * x + e1 * y + e2 * z + e3;
+          let cy = e4 * x + e5 * y + e6 * z + e7;
+          let cz = e8 * x + e9 * y + e10 * z + e11;
+          if (rect) {
+            const rx = rect[0] * cx + rect[1] * cy + rect[2] * cz + rect[3];
+            const ry = rect[4] * cx + rect[5] * cy + rect[6] * cz + rect[7];
+            const rz = rect[8] * cx + rect[9] * cy + rect[10] * cz + rect[11];
+            cx = rx;
+            cy = ry;
+            cz = rz;
           }
-          if (typeof ctx.strokeRect === "function") {
-            ctx.strokeRect(x, y, w, h);
-          } else {
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            ctx.lineTo(x + w, y);
-            ctx.lineTo(x + w, y + h);
-            ctx.lineTo(x, y + h);
-            ctx.lineTo(x, y);
-            ctx.stroke();
-          }
-          camera2DHitsRef.current.push({
-            id: ann.id,
-            x0: x,
-            y0: y,
-            x1: x + w,
-            y1: y + h,
-            area: Math.max(1, w * h),
-          });
-        } else if (g.type === "rotated_bbox") {
-          const cx = g.cx * cssW;
-          const cy = g.cy * cssH;
-          const hw = (g.w * cssW) / 2;
-          const hh = (g.h * cssH) / 2;
-          const rad = (g.angle * Math.PI) / 180;
-          const cos = Math.cos(rad);
-          const sin = Math.sin(rad);
-          const x0 = cx - hw * cos + hh * sin;
-          const y0 = cy - hw * sin - hh * cos;
-          const x1 = cx + hw * cos + hh * sin;
-          const y1 = cy + hw * sin - hh * cos;
-          const x2 = cx + hw * cos - hh * sin;
-          const y2 = cy + hw * sin + hh * cos;
-          const x3 = cx - hw * cos - hh * sin;
-          const y3 = cy - hw * sin + hh * cos;
-          ctx.beginPath();
-          ctx.moveTo(x0, y0);
-          ctx.lineTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.lineTo(x3, y3);
-          if (typeof ctx.closePath === "function") ctx.closePath();
-          if (isSelected && typeof ctx.fill === "function") {
-            ctx.fillStyle = hexToRgba(color, 0.16);
-            ctx.fill();
-          }
-          ctx.stroke();
-          const minX = Math.min(x0, x1, x2, x3);
-          const minY = Math.min(y0, y1, y2, y3);
-          const maxX = Math.max(x0, x1, x2, x3);
-          const maxY = Math.max(y0, y1, y2, y3);
-          camera2DHitsRef.current.push({
-            id: ann.id,
-            x0: minX,
-            y0: minY,
-            x1: maxX,
-            y1: maxY,
-            area: Math.max(1, (maxX - minX) * (maxY - minY)),
-          });
-        } else if (g.type === "polygon") {
-          const pts = g.points;
-          if (pts.length < 2) continue;
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          ctx.beginPath();
-          for (let p = 0; p < pts.length; p += 1) {
-            const px = pts[p][0] * cssW;
-            const py = pts[p][1] * cssH;
-            if (p === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-            if (px < minX) minX = px;
-            if (py < minY) minY = py;
-            if (px > maxX) maxX = px;
-            if (py > maxY) maxY = py;
-          }
-          if (typeof ctx.closePath === "function") ctx.closePath();
-          if (g.holes) {
-            for (let h = 0; h < g.holes.length; h += 1) {
-              const hole = g.holes[h];
-              if (hole.length < 2) continue;
-              for (let p = 0; p < hole.length; p += 1) {
-                const px = hole[p][0] * cssW;
-                const py = hole[p][1] * cssH;
-                if (p === 0) ctx.moveTo(px, py);
-                else ctx.lineTo(px, py);
-              }
-              if (typeof ctx.closePath === "function") ctx.closePath();
-            }
-          }
-          if (isSelected && typeof ctx.fill === "function") {
-            ctx.fillStyle = hexToRgba(color, 0.16);
-            ctx.fill("evenodd");
-          }
-          ctx.stroke();
-          camera2DHitsRef.current.push({
-            id: ann.id,
-            x0: minX,
-            y0: minY,
-            x1: maxX,
-            y1: maxY,
-            area: Math.max(1, (maxX - minX) * (maxY - minY)),
-          });
-        } else if (g.type === "multi_polygon") {
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          let hasPoints = false;
-          ctx.beginPath();
-          for (let pi = 0; pi < g.polygons.length; pi += 1) {
-            const poly = g.polygons[pi];
-            if (poly.points.length < 2) continue;
-            hasPoints = true;
-            for (let p = 0; p < poly.points.length; p += 1) {
-              const px = poly.points[p][0] * cssW;
-              const py = poly.points[p][1] * cssH;
-              if (p === 0) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
-              if (px < minX) minX = px;
-              if (py < minY) minY = py;
-              if (px > maxX) maxX = px;
-              if (py > maxY) maxY = py;
-            }
-            if (typeof ctx.closePath === "function") ctx.closePath();
-            if (poly.holes) {
-              for (let h = 0; h < poly.holes.length; h += 1) {
-                const hole = poly.holes[h];
-                if (hole.length < 2) continue;
-                for (let p = 0; p < hole.length; p += 1) {
-                  const px = hole[p][0] * cssW;
-                  const py = hole[p][1] * cssH;
-                  if (p === 0) ctx.moveTo(px, py);
-                  else ctx.lineTo(px, py);
-                }
-                if (typeof ctx.closePath === "function") ctx.closePath();
-              }
-            }
-          }
-          if (!hasPoints) continue;
-          if (isSelected && typeof ctx.fill === "function") {
-            ctx.fillStyle = hexToRgba(color, 0.16);
-            ctx.fill("evenodd");
-          }
-          ctx.stroke();
-          camera2DHitsRef.current.push({
-            id: ann.id,
-            x0: minX,
-            y0: minY,
-            x1: maxX,
-            y1: maxY,
-            area: Math.max(1, (maxX - minX) * (maxY - minY)),
-          });
-        } else if (g.type === "polyline") {
-          const pts = g.points;
-          if (pts.length < 2) continue;
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          ctx.beginPath();
-          for (let p = 0; p < pts.length; p += 1) {
-            const px = pts[p][0] * cssW;
-            const py = pts[p][1] * cssH;
-            if (p === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-            if (px < minX) minX = px;
-            if (py < minY) minY = py;
-            if (px > maxX) maxX = px;
-            if (py > maxY) maxY = py;
-          }
-          ctx.stroke();
-          camera2DHitsRef.current.push({
-            id: ann.id,
-            x0: minX - POLYLINE_HIT_PAD_PX,
-            y0: minY - POLYLINE_HIT_PAD_PX,
-            x1: maxX + POLYLINE_HIT_PAD_PX,
-            y1: maxY + POLYLINE_HIT_PAD_PX,
-            area: Math.max(
-              1,
-              (maxX - minX + POLYLINE_HIT_PAD_PX * 2) * (maxY - minY + POLYLINE_HIT_PAD_PX * 2),
-            ),
-          });
-        } else if (g.type === "keypoint") {
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          let visiblePts = 0;
-          const radius = isSelected ? 3.5 : 2.5;
-          ctx.fillStyle = color;
-          for (let p = 0; p < g.points.length; p += 1) {
-            const pt = g.points[p];
-            if (pt.v <= 0) continue;
-            visiblePts += 1;
-            const px = pt.x * cssW;
-            const py = pt.y * cssH;
-            if (px < minX) minX = px;
-            if (py < minY) minY = py;
-            if (px > maxX) maxX = px;
-            if (py > maxY) maxY = py;
-            ctx.beginPath();
-            if (typeof ctx.arc === "function") {
-              ctx.arc(px, py, radius, 0, Math.PI * 2);
-              if (typeof ctx.fill === "function") ctx.fill();
-              ctx.stroke();
-            } else {
-              ctx.fillRect(px - radius, py - radius, radius * 2, radius * 2);
-            }
-          }
-          if (visiblePts > 0) {
-            camera2DHitsRef.current.push({
-              id: ann.id,
-              x0: minX - KEYPOINT_HIT_PAD_PX,
-              y0: minY - KEYPOINT_HIT_PAD_PX,
-              x1: maxX + KEYPOINT_HIT_PAD_PX,
-              y1: maxY + KEYPOINT_HIT_PAD_PX,
-              area: Math.max(
-                1,
-                (maxX - minX + KEYPOINT_HIT_PAD_PX * 2) * (maxY - minY + KEYPOINT_HIT_PAD_PX * 2),
-              ),
-            });
-          }
+          const w = k6 * cx + k7 * cy + k8 * cz;
+          if (w <= 0.2) continue;
+          const u = ((k0 * cx + k1 * cy + k2 * cz) / w) * sx;
+          const v = ((k3 * cx + k4 * cy + k5 * cz) / w) * sy;
+          if (u < 0 || u > cssW || v < 0 || v > cssH) continue;
+          const t = Math.min(1, w / 50);
+          ctx.fillStyle = `hsl(${220 * (1 - t)}, 90%, 56%)`;
+          ctx.fillRect(u, v, dotSize, dotSize);
         }
       }
     }
 
-    const seed = seedRectRef.current;
-    if (seedMode && seed) {
-      const accent =
-        getComputedStyle(canvas).getPropertyValue("--sc-canvas-selection").trim() || "#3b82f6";
-      const w = seed.x1 - seed.x0;
-      const h = seed.y1 - seed.y0;
-      ctx.save();
-      ctx.globalAlpha = 0.12;
-      ctx.fillStyle = accent;
-      ctx.fillRect(seed.x0, seed.y0, w, h);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 3]);
-      ctx.strokeRect(seed.x0, seed.y0, w, h);
-      ctx.restore();
-    }
-
-    const manual = manualDraftRef.current ?? manualBbox;
-    if (manual) {
-      const rect = {
-        x0: manual.x * cssW,
-        y0: manual.y * cssH,
-        x1: (manual.x + manual.w) * cssW,
-        y1: (manual.y + manual.h) * cssH,
-      };
-      manualRectRef.current = rect;
-      const styles = getComputedStyle(canvas);
-      const color = manualBboxStale
-        ? styles.getPropertyValue("--sc-warning").trim() || "#f59e0b"
-        : styles.getPropertyValue("--sc-success").trim() || "#10b981";
-      ctx.save();
-      ctx.fillStyle = color;
-      ctx.globalAlpha = 0.12;
-      ctx.fillRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
-      if (manualBboxStale) ctx.setLineDash([7, 4]);
-      ctx.strokeRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
-      ctx.setLineDash([]);
-      if (manualBboxMode) {
-        const handles = manualHandlePoints(rect);
-        ctx.fillStyle = color;
-        for (const point of Object.values(handles)) {
-          ctx.fillRect(
-            point.x - MANUAL_HANDLE_SIZE_PX / 2,
-            point.y - MANUAL_HANDLE_SIZE_PX / 2,
-            MANUAL_HANDLE_SIZE_PX,
-            MANUAL_HANDLE_SIZE_PX,
-          );
-        }
-      }
-      ctx.restore();
-    }
+    drawInteractiveAnd2DOverlays(ctx, canvas, cssW, cssH, sx, sy, false);
   }, [
     visible,
     imageReady,
-    boxes,
-    calibration,
-    cameraAnnotations,
-    selectedCameraAnnotationId,
-    editableBox,
-    highlightedIds,
-    onCancelEditPsr,
-    onEditPsr,
-    showDepth,
-    pointDensity,
-    pointPositions,
-    expanded,
-    raster,
-    seedMode,
-    manualBbox,
-    manualBboxMode,
-    manualBboxStale,
     isLagging,
     bitmapCanvasSupported,
     effectiveNatSize?.w,
     effectiveNatSize?.h,
+    wantsGpuThumbnailProjection,
+    gpuThumbnailState,
+    calibration,
+    thumbnailKey,
+    boxes,
+    highlightedIds,
+    effectiveLiveDraftPsrStore,
+    effectiveSharedPointSnapshot,
+    pointDensity,
+    expanded,
+    showDepth,
+    raster,
+    getPointPositions,
+    syncInteractiveHitTables,
+    drawInteractiveAnd2DOverlays,
   ]);
+
+  const drawRef = useRef(draw);
+  drawRef.current = draw;
+
+  useEffect(() => {
+    if (!effectiveLiveDraftPsrStore || !visible) return;
+    return effectiveLiveDraftPsrStore.subscribe(() => {
+      drawRef.current();
+    });
+  }, [effectiveLiveDraftPsrStore, visible]);
 
   useLayoutEffect(() => {
     draw();
@@ -1404,9 +1850,10 @@ export const CameraProjectionView = memo(function CameraProjectionView({
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (interactionDisabled) {
+        const hadSeedPreview = Boolean(seedStartRef.current || seedRectRef.current);
         seedStartRef.current = null;
         seedRectRef.current = null;
-        draw();
+        if (hadSeedPreview) draw();
         return;
       }
       const manualDrag = manualDragRef.current;
@@ -1430,10 +1877,11 @@ export const CameraProjectionView = memo(function CameraProjectionView({
       }
 
       const start = seedStartRef.current;
+      const hadSeedPreview = Boolean(start || seedRectRef.current);
       seedStartRef.current = null;
       seedRectRef.current = null;
       if (!seedMode || !start || !calibration || !onSeedBox) {
-        draw();
+        if (hadSeedPreview) draw();
         return;
       }
       const { x, y } = localXY(e);
@@ -1526,7 +1974,6 @@ export const CameraProjectionView = memo(function CameraProjectionView({
     [interactionDisabled, manualBboxMode, onOpenCamera2D, role, seedMode, onSelectBox],
   );
 
-  const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
   const [claheReady, setClaheReady] = useState(false);
 
   useEffect(() => {
@@ -1566,6 +2013,9 @@ export const CameraProjectionView = memo(function CameraProjectionView({
       data-camera-frame-index={displayedFrameIndex ?? ""}
       data-camera-ready={imageReady ? "true" : "false"}
       data-camera-lagging={isLagging ? "true" : "false"}
+      data-gpu-thumbnail-projection={
+        wantsGpuThumbnailProjection && gpuThumbnailState === "ready" ? "webgpu" : "canvas2d"
+      }
     >
       <div
         className={`${CAMERA_VIEW} ${!imageReady && !expanded ? "min-h-24" : ""} ${fitToPanel ? "w-full" : expanded ? CAMERA_VIEW_EXPANDED : CAMERA_VIEW_THUMBNAIL}`}
@@ -1594,6 +2044,7 @@ export const CameraProjectionView = memo(function CameraProjectionView({
           <LazyMediaGpuUnderlay
             enabled={imageReady && visible && gpuTargetW > 0 && gpuTargetH > 0}
             forceWebGl2Fallback={!unifiedGpuEnabled}
+            gpuDomain="3d-multimodal"
             sourceIdentity={`${role ?? name}::${displayedSourceUrl ?? ""}`}
             canvasWidth={gpuTargetW}
             canvasHeight={gpuTargetH}

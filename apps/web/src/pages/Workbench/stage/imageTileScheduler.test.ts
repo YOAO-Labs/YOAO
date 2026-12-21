@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ImagePyramidManifestV1 } from "./imagePyramid";
 import {
   ImageTileScheduler,
+  decodeBlobToTransferableTile,
   type DecodedImageTile,
   type ImageTileResourceSnapshot,
 } from "./imageTileScheduler";
@@ -364,5 +365,55 @@ describe("ImageTileScheduler", () => {
       invariantOk: true,
     });
     scheduler.dispose();
+  });
+
+  it("decodes blobs to transferable ImageBitmap and enforces requireTransferableBitmap when unavailable", async () => {
+    const closeMock = vi.fn();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 512, height: 512, close: closeMock })),
+    );
+    try {
+      const tile = await decodeBlobToTransferableTile(
+        new Blob(["tile"]),
+        new AbortController().signal,
+      );
+      expect(tile).not.toBeNull();
+      expect(tile?.kind).toBe("bitmap");
+      expect(tile?.hasObjectUrl).toBe(false);
+      tile?.release();
+      expect(closeMock).toHaveBeenCalledTimes(1);
+
+      const aborted = new AbortController();
+      aborted.abort();
+      await expect(
+        decodeBlobToTransferableTile(new Blob(["tile"]), aborted.signal),
+      ).rejects.toThrow("Aborted");
+      expect(closeMock).toHaveBeenCalledTimes(2);
+
+      vi.stubGlobal("createImageBitmap", undefined);
+      expect(
+        await decodeBlobToTransferableTile(new Blob(["tile"]), new AbortController().signal),
+      ).toBeNull();
+
+      const scheduler = new ImageTileScheduler({
+        taskId: "task-worker",
+        sourceIdentity: "source/worker",
+        generation: 1,
+        manifest,
+        budget: { retainedBytes: 4 * 1024 * 1024, concurrency: 1, overscanTiles: 0 },
+        requireTransferableBitmap: true,
+        sign: async (coordinates) =>
+          new Map(coordinates.map((item) => [`${item.level}/${item.x}/${item.y}`, "tile://ready"])),
+        fetchBlob: async () => new Blob(["tile"]),
+      });
+      scheduler.update({ x: 0, y: 0, width: 512, height: 512 }, 1, 1);
+      const errored = await waitForSnapshot(scheduler, (snapshot) => snapshot.errors >= 1);
+      expect(errored.liveHtmlImages).toBe(0);
+      expect(errored.ready).toBe(0);
+      scheduler.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

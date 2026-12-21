@@ -585,6 +585,7 @@ export interface VideoVectorScenePackInput {
   readonly occludedDotFillHex: string;
   readonly excludedIds: ReadonlySet<string>;
   readonly startingDrawRank?: number;
+  readonly startingPickId?: number;
 }
 
 type Bounds = readonly [minX: number, minY: number, maxX: number, maxY: number];
@@ -846,6 +847,16 @@ function videoGeometry(entry: VideoEntryView): ShapeGeometry {
   return boxGeometry(entry.geom);
 }
 
+function ghostGeometry(ghost: VideoGhostView): ShapeGeometry {
+  if (ghost.points && ghost.points.length >= 2) {
+    if (!ghost.open && ghost.points.length >= 3) {
+      return { kind: "polygon", rings: [{ points: ghost.points }] };
+    }
+    return { kind: "polyline", points: ghost.points };
+  }
+  return boxGeometry(ghost.geom);
+}
+
 function compileTemplate(geometry: ShapeGeometry): ShapeTemplate {
   switch (geometry.kind) {
     case "obb": {
@@ -1031,14 +1042,6 @@ type DrawSlot =
       readonly rank: number;
       readonly seg: number;
       readonly circle?: number;
-    }
-  | {
-      readonly kind: "ghost";
-      readonly points: readonly Pt2[];
-      readonly open: boolean | undefined;
-      readonly paint: ShapePaint;
-      readonly rank: number;
-      readonly seg: number;
     };
 
 function paintEqual(a: ShapePaint, b: ShapePaint): boolean {
@@ -1307,50 +1310,6 @@ class VectorSceneWriter {
     this.slots.set(key, { kind: "preview", preview, occludedFill, rank, seg, circle });
   }
 
-  appendGhostOutline(
-    points: readonly Pt2[],
-    open: boolean | undefined,
-    paint: ShapePaint,
-    key: string,
-  ): void {
-    const rank = ++this.rank;
-    const prev = this.previousSlots.get(key);
-    const keep =
-      prev?.kind === "ghost" &&
-      prev.rank === rank &&
-      prev.open === open &&
-      pointsEqual(prev.points, points) &&
-      paintEqual(prev.paint, paint)
-        ? prev
-        : undefined;
-    const count = open ? points.length - 1 : Math.min(points.length, MAX_POLYGON_OUTLINE_VERTICES);
-    const step = open ? 1 : points.length / count;
-    const seg = this.segments.append(count, keep?.seg, (floats, words, base) => {
-      const stroke = packCssColorPremultipliedU32(paint.color, paint.opacity);
-      for (let i = 0; i < count; i++, base += SEG_STRIDE_FLOATS) {
-        const a = points[Math.floor(i * step)];
-        const b = points[i + 1 < count || open ? Math.floor((i + 1) * step) : 0];
-        writeSegment(
-          floats,
-          words,
-          base,
-          a[0],
-          a[1],
-          b[0],
-          b[1],
-          stroke,
-          paint.strokeWidth,
-          paint.dashOn,
-          paint.dashOff,
-          0,
-          0,
-          rank,
-        );
-      }
-    });
-    this.slots.set(key, { kind: "ghost", points, open, paint, rank, seg });
-  }
-
   finish(recompiled: number, dimensionsChanged: boolean): PackedVectorSceneBuffers {
     const obb = this.obbs.finish();
     const tri = this.tris.finish();
@@ -1576,6 +1535,7 @@ export class IncrementalVectorScenePacker {
       occludedDotFillHex,
       excludedIds,
       startingDrawRank = 0,
+      startingPickId = 1,
     } = input;
     const writer = new VectorSceneWriter(
       this.result,
@@ -1583,12 +1543,44 @@ export class IncrementalVectorScenePacker {
       keypointSchema,
       this.schema === keypointSchema,
       startingDrawRank,
-      1,
+      startingPickId,
     );
     const nextGeometry = new Map<string, GeometryCacheEntry>();
     let recompiled = 0;
 
     for (const preview of previews) writer.appendPreview(preview, occludedDotFillHex);
+
+    const ghostStrokeWidth = strokeWidthFor(false, visual);
+    const appendGhost = (
+      key: string,
+      value: VideoGhostView,
+      opacity: number,
+      fillOpacity: number,
+      dashOn: number,
+      dashOff: number,
+    ) => {
+      const { template, compiled } = this.resolveTemplate(key, value, ghostGeometry, nextGeometry);
+      if (compiled) recompiled++;
+      writer.appendShape(
+        key,
+        template,
+        {
+          color: value.color,
+          opacity,
+          strokeWidth: ghostStrokeWidth,
+          fillOpacity,
+          dashOn,
+          dashOff,
+        },
+        value.id,
+      );
+    };
+
+    if (carryOverGhosts) {
+      for (const carry of carryOverGhosts) {
+        appendGhost(`carry:${carry.id}`, carry, 0.34, 0, 3, 5);
+      }
+    }
 
     for (const entry of entries) {
       if (excludedIds.has(entry.id)) continue;
@@ -1612,33 +1604,7 @@ export class IncrementalVectorScenePacker {
       );
     }
 
-    const strokeWidth = strokeWidthFor(false, visual);
-    const appendGhost = (
-      key: string,
-      value: VideoGhostView,
-      opacity: number,
-      dashOn: number,
-      dashOff: number,
-    ) => {
-      const paint = {
-        color: value.color,
-        opacity,
-        strokeWidth,
-        fillOpacity: 0.05,
-        dashOn,
-        dashOff,
-      };
-      if (value.points && value.points.length >= 2) {
-        writer.appendGhostOutline(value.points, value.open, paint, key);
-      } else {
-        const { template } = this.resolveTemplate(key, value.geom, boxGeometry, nextGeometry);
-        writer.appendShape(key, template, paint);
-      }
-    };
-    if (ghost) appendGhost(`ghost:${ghost.id}`, ghost, 0.6, 6, 4);
-    if (carryOverGhosts) {
-      for (const carry of carryOverGhosts) appendGhost(`carry:${carry.id}`, carry, 0.34, 3, 5);
-    }
+    if (ghost) appendGhost(`ghost:${ghost.id}`, ghost, 0.6, 0.05, 6, 4);
 
     return this.finishScene(writer, nextGeometry, input, recompiled);
   }

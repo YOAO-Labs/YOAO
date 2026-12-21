@@ -81,6 +81,7 @@ import {
 } from "./shared/mediaImageEnhancer";
 import { LazyMediaGpuUnderlay } from "../engine-gpu/LazyMediaGpuUnderlay";
 import type {
+  MediaGpuCamera3DProjectionInput,
   MediaGpuMaskSceneInput,
   MediaGpuVectorSceneInput,
 } from "../engine-gpu/MediaGpuUnderlay";
@@ -90,6 +91,11 @@ import {
   type GpuStagePickController,
 } from "../engine-gpu/unifiedGpuExperiment";
 import { useObjectColorMode } from "../state/objectColorModeStore";
+import {
+  isImageBitmapInstance,
+  type GpuMediaImageSource,
+  type WorkbenchGpuDomain,
+} from "../engine-gpu/schemas";
 import type { WorkbenchImageSource } from "./imagePyramid";
 import { useImageStageFit } from "./useImageStageFit";
 import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
@@ -105,6 +111,9 @@ import styles from "./ImageStage.module.css";
 
 interface ImageStageProps {
   resourceCoordinator?: RasterResourceCoordinator;
+  gpuDomain?: WorkbenchGpuDomain;
+  camera3dProjectionInput?: MediaGpuCamera3DProjectionInput | null;
+  onCamera3DProjectionBackendChange?: (status: "initializing" | "active" | "fallback") => void;
   maskCompareStore?: MaskCompareTileStore | null;
   rasterMaskRecords?: readonly RasterMaskRenderRecord<"annotation">[];
   predictionRasterMaskRecords?: readonly RasterMaskRenderRecord<"prediction">[];
@@ -251,6 +260,9 @@ function ImageCanvasStage({
 
 export function ImageStage({
   resourceCoordinator,
+  gpuDomain = "2d-media",
+  camera3dProjectionInput = null,
+  onCamera3DProjectionBackendChange,
   maskCompareStore,
   rasterMaskRecords = EMPTY_RASTER_MASK_RECORDS,
   predictionRasterMaskRecords = EMPTY_PREDICTION_MASK_RECORDS,
@@ -435,6 +447,65 @@ export function ImageStage({
     vpSize,
     resourceCoordinator,
   });
+  const rawGpuBaseImage = rasterPreview ?? displayImage ?? null;
+  const workerTransferableBaseEligible = unifiedGpuEnabled && gpuDomain === "2d-media";
+  const [transferableBaseState, setTransferableBaseState] = useState<{
+    source: GpuMediaImageSource;
+    bitmap: ImageBitmap;
+  } | null>(null);
+  useEffect(() => {
+    if (
+      !workerTransferableBaseEligible ||
+      !rawGpuBaseImage ||
+      isImageBitmapInstance(rawGpuBaseImage) ||
+      typeof createImageBitmap !== "function"
+    ) {
+      setTransferableBaseState((prev) => {
+        prev?.bitmap.close();
+        return null;
+      });
+      return;
+    }
+    const width =
+      typeof HTMLImageElement !== "undefined" && rawGpuBaseImage instanceof HTMLImageElement
+        ? rawGpuBaseImage.naturalWidth
+        : rawGpuBaseImage.width;
+    const height =
+      typeof HTMLImageElement !== "undefined" && rawGpuBaseImage instanceof HTMLImageElement
+        ? rawGpuBaseImage.naturalHeight
+        : rawGpuBaseImage.height;
+    if (width <= 0 || height <= 0) {
+      return;
+    }
+    let cancelled = false;
+    let createdBitmap: ImageBitmap | null = null;
+    void createImageBitmap(rawGpuBaseImage)
+      .then((bitmap) => {
+        if (cancelled) {
+          bitmap.close();
+          return;
+        }
+        createdBitmap = bitmap;
+        setTransferableBaseState((prev) => {
+          if (prev && prev.bitmap !== bitmap) prev.bitmap.close();
+          return { source: rawGpuBaseImage, bitmap };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (createdBitmap) {
+        createdBitmap.close();
+        createdBitmap = null;
+      }
+    };
+  }, [rawGpuBaseImage, workerTransferableBaseEligible]);
+  const gpuUnderlayBaseImage: GpuMediaImageSource | null =
+    workerTransferableBaseEligible &&
+    rawGpuBaseImage !== null &&
+    transferableBaseState?.source === rawGpuBaseImage
+      ? transferableBaseState.bitmap
+      : rawGpuBaseImage;
   useEffect(() => {
     onImageLoadedIdentityChange?.(imageLoaded && imageIdentity ? imageIdentity : null);
   }, [imageIdentity, imageLoaded, onImageLoadedIdentityChange]);
@@ -1478,6 +1549,7 @@ export function ImageStage({
             Boolean(resolvedImageSource)
           }
           forceWebGl2Fallback={!unifiedGpuEnabled}
+          gpuDomain={gpuDomain}
           sourceIdentity={rasterRenderIdentity}
           rasterFrame={rasterFrame}
           canvasWidth={vpSize.w}
@@ -1485,7 +1557,7 @@ export function ImageStage({
           panX={vp.tx}
           panY={vp.ty}
           scale={vp.scale}
-          baseImage={rasterPreview ?? displayImage ?? null}
+          baseImage={gpuUnderlayBaseImage}
           imageWidth={imgW}
           imageHeight={imgH}
           scheduler={resolvedImageSource?.kind === "pyramid" ? imageTiles.scheduler : null}
@@ -1494,9 +1566,11 @@ export function ImageStage({
           mediaEnhance={mediaEnhanceParams}
           vectorSceneInput={gpuVectorSceneInput}
           maskSceneInput={gpuMaskSceneInput}
+          camera3dProjectionInput={camera3dProjectionInput}
           onPresentingChange={setGpuUnderlayPresenting}
           onPickControllerChange={setGpuPickController}
           onVectorBackendChange={reportGpuAnnotationBackend}
+          onCamera3DProjectionBackendChange={onCamera3DProjectionBackendChange}
         />
         <ImageCanvasStage
           hasSource={!!resolvedImageSource}

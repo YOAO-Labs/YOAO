@@ -10,6 +10,7 @@ import { useOriginalAssetOwner } from "./useOriginalAssetOwner";
 
 interface CameraOriginalImageState {
   key: string;
+  retained?: boolean;
   url?: string;
   width?: number;
   height?: number;
@@ -208,7 +209,7 @@ export function useCameraOriginalImage(
     lastReadyRef.current?.ownerKey === ownerKey &&
     lastReadyRef.current.state.url
   ) {
-    return lastReadyRef.current.state;
+    return { ...lastReadyRef.current.state, retained: true };
   }
   return { key };
 }

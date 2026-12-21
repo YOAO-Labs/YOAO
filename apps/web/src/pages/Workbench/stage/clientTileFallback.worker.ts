@@ -1,4 +1,13 @@
 import {
+  getAssetAuthorizationSnapshot,
+  isAssetAuthorizationCurrent,
+  parseContentRangeHeader,
+  registerAssetCacheInvalidator,
+  resolveAssetTransport,
+  withAuthorizedTransportFetch,
+  type AssetAuthorizationPrincipal,
+} from "@/api/assetTransport";
+import {
   buildManifestFromTiffPyramid,
   inflateDeflateBytes,
   parseTiledTiffHeader,
@@ -30,7 +39,18 @@ const MAX_BANDS = 32;
 const parsedByUrl = new Map<string, ParsedTiffPyramid>();
 const active = new Map<number, AbortController>();
 
-function createHttpRangeReader(url: string): HttpRangeReader {
+registerAssetCacheInvalidator(() => {
+  parsedByUrl.clear();
+  for (const controller of active.values()) {
+    controller.abort();
+  }
+});
+
+function createHttpRangeReader(
+  url: string,
+  principal: AssetAuthorizationPrincipal,
+): HttpRangeReader {
+  const transport = resolveAssetTransport(url);
   return async (offset: number, length: number, signal?: AbortSignal) => {
     if (
       !Number.isSafeInteger(offset) ||
@@ -42,20 +62,61 @@ function createHttpRangeReader(url: string): HttpRangeReader {
     ) {
       throw new Error("tiff_range_unsupported");
     }
-    const res = await fetch(url, {
-      headers: { Range: `bytes=${offset}-${offset + length - 1}` },
-      signal,
-    });
-    if (res.status === 206 && res.body) return readTiffBytes(res.body, length);
-    if (res.status === 200 && res.body) {
-      const sourceLength = Number(res.headers.get("content-length"));
-      if (sourceLength > 0 && sourceLength <= MAX_RANGE_BYTES) {
-        const bytes = await readTiffBytes(res.body, Math.min(sourceLength, offset + length), true);
-        return bytes.subarray(offset);
-      }
-    }
-    void res.body?.cancel().catch(() => undefined);
-    throw new Error(`tiff_range_http_${res.status}`);
+    return withAuthorizedTransportFetch(
+      transport,
+      {
+        principal,
+        headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+        signal,
+      },
+      async (res, fetchSignal) => {
+        if (res.status === 206 && res.body) {
+          const rangeHeader = res.headers?.get?.("Content-Range") ?? null;
+          if (transport.kind === "desktop-yoao-asset" || rangeHeader !== null) {
+            const parsedRange = parseContentRangeHeader(rangeHeader);
+            if (
+              !parsedRange ||
+              parsedRange.start !== offset ||
+              parsedRange.end > offset + length - 1
+            ) {
+              void res.body.cancel().catch(() => undefined);
+              throw new Error("tiff_range_header_mismatch");
+            }
+            const expectedLen = parsedRange.end - parsedRange.start + 1;
+            const bytes = await readTiffBytes(res.body, expectedLen, false, fetchSignal);
+            if (fetchSignal.aborted || !isAssetAuthorizationCurrent(principal)) {
+              throw new DOMException("Asset transport authorization revoked", "AbortError");
+            }
+            if (bytes.byteLength !== expectedLen) {
+              throw new Error("tiff_range_length_mismatch");
+            }
+            return bytes;
+          }
+          const bytes = await readTiffBytes(res.body, length, false, fetchSignal);
+          if (fetchSignal.aborted || !isAssetAuthorizationCurrent(principal)) {
+            throw new DOMException("Asset transport authorization revoked", "AbortError");
+          }
+          return bytes;
+        }
+        if (transport.kind === "web" && res.status === 200 && res.body) {
+          const sourceLength = Number(res.headers?.get?.("content-length"));
+          if (sourceLength > 0 && sourceLength <= MAX_RANGE_BYTES) {
+            const bytes = await readTiffBytes(
+              res.body,
+              Math.min(sourceLength, offset + length),
+              true,
+              fetchSignal,
+            );
+            if (fetchSignal.aborted || !isAssetAuthorizationCurrent(principal)) {
+              throw new DOMException("Asset transport authorization revoked", "AbortError");
+            }
+            return bytes.subarray(offset);
+          }
+        }
+        void res.body?.cancel().catch(() => undefined);
+        throw new Error(`tiff_range_http_${res.status}`);
+      },
+    );
   };
 }
 
@@ -129,8 +190,16 @@ function supportedDirectory(dir: TiffTileDirectory) {
   );
 }
 
-async function readPyramid(url: string, reader: HttpRangeReader, signal: AbortSignal) {
-  const cached = parsedByUrl.get(url);
+async function readPyramid(
+  cacheKey: string,
+  principal: AssetAuthorizationPrincipal,
+  reader: HttpRangeReader,
+  signal: AbortSignal,
+) {
+  if (!isAssetAuthorizationCurrent(principal)) {
+    throw new DOMException("Asset transport authorization revoked", "AbortError");
+  }
+  const cached = parsedByUrl.get(cacheKey);
   if (cached) return cached;
   const parsed = await parseTiledTiffHeader(reader, signal);
   if (!parsed) throw new Error("not_tiled_tiff");
@@ -151,11 +220,13 @@ async function readPyramid(url: string, reader: HttpRangeReader, signal: AbortSi
             dir.photometric === full.photometric))),
   );
   const pyramid = { ...parsed, levels };
-  if (parsedByUrl.size >= 4) {
-    const oldest = parsedByUrl.keys().next().value;
-    if (oldest !== undefined) parsedByUrl.delete(oldest);
+  if (isAssetAuthorizationCurrent(principal)) {
+    if (parsedByUrl.size >= 4) {
+      const oldest = parsedByUrl.keys().next().value;
+      if (oldest !== undefined) parsedByUrl.delete(oldest);
+    }
+    parsedByUrl.set(cacheKey, pyramid);
   }
-  parsedByUrl.set(url, pyramid);
   return pyramid;
 }
 
@@ -362,8 +433,10 @@ workerScope.onmessage = ({ data: req }) => {
   active.set(req.id, controller);
   void (async () => {
     try {
-      const reader = createHttpRangeReader(req.url);
-      const parsed = await readPyramid(req.url, reader, signal);
+      const principal = getAssetAuthorizationSnapshot();
+      const cacheKey = `${principal.ownerKey}|${principal.sessionId}|${principal.authorizationGeneration}|${principal.rootHandleRevision}|${req.url}`;
+      const reader = createHttpRangeReader(req.url, principal);
+      const parsed = await readPyramid(cacheKey, principal, reader, signal);
       if (req.op === "probe") {
         const manifest = buildManifestFromTiffPyramid(parsed, req.sourceFingerprint);
         const scientific = scientificLayout(parsed.levels[0]);

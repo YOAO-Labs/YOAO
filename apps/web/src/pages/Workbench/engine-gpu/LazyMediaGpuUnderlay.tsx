@@ -12,6 +12,7 @@ export function LazyMediaGpuUnderlay({
   onPresentingChange,
   onPickControllerChange,
   onVectorBackendChange,
+  onCamera3DProjectionBackendChange,
   ...rest
 }: LazyMediaGpuUnderlayProps) {
   useEffect(() => {
@@ -19,8 +20,15 @@ export function LazyMediaGpuUnderlay({
       onPresentingChange?.(false, "legacy-canvas2d");
       onPickControllerChange?.(null);
       onVectorBackendChange?.("fallback");
+      onCamera3DProjectionBackendChange?.("fallback");
     }
-  }, [enabled, onPickControllerChange, onPresentingChange, onVectorBackendChange]);
+  }, [
+    enabled,
+    onCamera3DProjectionBackendChange,
+    onPickControllerChange,
+    onPresentingChange,
+    onVectorBackendChange,
+  ]);
 
   if (!enabled) return null;
 
@@ -32,6 +40,7 @@ export function LazyMediaGpuUnderlay({
         onPresentingChange={onPresentingChange}
         onPickControllerChange={onPickControllerChange}
         onVectorBackendChange={onVectorBackendChange}
+        onCamera3DProjectionBackendChange={onCamera3DProjectionBackendChange}
       />
     </Suspense>
   );

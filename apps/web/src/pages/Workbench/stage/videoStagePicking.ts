@@ -1,18 +1,18 @@
-import type {
-  VideoFrameEntry,
-  VideoPoint,
-  VideoStageGeom,
-  VideoTrackGhost,
-} from "./videoStageTypes";
+import type { VideoPoint, VideoStageGeom } from "./videoStageTypes";
 import type { VideoMaskRenderRecord } from "./videoMaskFrames";
-import type { Keypoint, VideoRotatedBboxGeometry } from "@/types";
+import type { Keypoint, RotatedBboxGeometry, VideoRotatedBboxGeometry } from "@/types";
+import type { AiBox } from "../state/transforms";
+import type { PolygonRing } from "./shared/geometry/evenOddFill";
 import type { VideoPixelSize } from "./videoKonvaCoordinates";
 import { pickTopRasterMaskAt } from "./shared/rasterMaskRender";
 
-type PickOptions = {
+export type VideoPickOptions = {
   padding?: number;
   size?: VideoPixelSize;
+  scale?: number;
 };
+
+type Point2 = readonly [number, number];
 
 function containsPoint(geom: VideoStageGeom, point: VideoPoint, padding: number) {
   return (
@@ -24,7 +24,7 @@ function containsPoint(geom: VideoStageGeom, point: VideoPoint, padding: number)
 }
 
 function containsRotatedBbox(
-  geom: VideoRotatedBboxGeometry,
+  geom: Pick<VideoRotatedBboxGeometry | RotatedBboxGeometry, "cx" | "cy" | "w" | "h" | "angle">,
   point: VideoPoint,
   padding: number,
   size: VideoPixelSize,
@@ -43,7 +43,7 @@ function containsRotatedBbox(
 }
 
 function containsKeypoint(
-  points: Keypoint[],
+  points: readonly Keypoint[],
   point: VideoPoint,
   padding: number,
   size?: VideoPixelSize,
@@ -59,13 +59,151 @@ function containsKeypoint(
   });
 }
 
+function pointInRingEvenOdd(px: number, py: number, ring: readonly Point2[]): boolean {
+  let inside = false;
+  const n = ring.length;
+  for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export function pointInPolygonRingsEvenOdd(
+  px: number,
+  py: number,
+  rings: readonly PolygonRing[],
+): boolean {
+  let parity = false;
+  for (const ring of rings) {
+    if (ring.points.length >= 3 && pointInRingEvenOdd(px, py, ring.points)) {
+      parity = !parity;
+    }
+    if (ring.holes) {
+      for (const hole of ring.holes) {
+        if (hole.length >= 3 && pointInRingEvenOdd(px, py, hole)) {
+          parity = !parity;
+        }
+      }
+    }
+  }
+  return parity;
+}
+
+function distanceToSegmentSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const wx = px - ax;
+  const wy = py - ay;
+  const len2 = vx * vx + vy * vy;
+  if (len2 <= 1e-12) return wx * wx + wy * wy;
+  const t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / len2));
+  const dx = px - (ax + t * vx);
+  const dy = py - (ay + t * vy);
+  return dx * dx + dy * dy;
+}
+
+function nearSegments(
+  ring: readonly Point2[],
+  point: VideoPoint,
+  closed: boolean,
+  threshold: number,
+  scaleX: number,
+  scaleY: number,
+): boolean {
+  const count = closed ? ring.length : ring.length - 1;
+  if (count <= 0) return false;
+  const px = point.x * scaleX;
+  const py = point.y * scaleY;
+  const thresholdSq = threshold * threshold;
+  for (let i = 0; i < count; i += 1) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (
+      distanceToSegmentSq(px, py, a[0] * scaleX, a[1] * scaleY, b[0] * scaleX, b[1] * scaleY) <=
+      thresholdSq
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function containsPolyline(
+  points: readonly Point2[],
+  point: VideoPoint,
+  padding: number,
+  size?: VideoPixelSize,
+  scale?: number,
+): boolean {
+  if (points.length < 2) return false;
+  if (size) {
+    const s = Math.max(scale ?? 1, 1e-3);
+    const scaleX = size.w * s;
+    const scaleY = size.h * s;
+    const threshold = Math.max(5, padding * Math.min(scaleX, scaleY));
+    return nearSegments(points, point, false, threshold, scaleX, scaleY);
+  }
+  return nearSegments(points, point, false, Math.max(0.008, padding), 1, 1);
+}
+
+function containsPolygonRings(
+  rings: readonly PolygonRing[],
+  point: VideoPoint,
+  padding: number,
+  size?: VideoPixelSize,
+  scale?: number,
+): boolean {
+  if (pointInPolygonRingsEvenOdd(point.x, point.y, rings)) return true;
+  let scaleX = 1;
+  let scaleY = 1;
+  let threshold = padding;
+  if (size) {
+    const s = Math.max(scale ?? 1, 1e-3);
+    scaleX = size.w * s;
+    scaleY = size.h * s;
+    threshold = Math.max(2, padding * Math.min(scaleX, scaleY));
+  }
+  if (threshold <= 0) return false;
+  for (const ring of rings) {
+    if (
+      ring.points.length >= 2 &&
+      nearSegments(ring.points, point, true, threshold, scaleX, scaleY)
+    ) {
+      return true;
+    }
+    if (ring.holes) {
+      for (const hole of ring.holes) {
+        if (hole.length >= 2 && nearSegments(hole, point, true, threshold, scaleX, scaleY)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 export function pickTopVideoEntryAt<
   T extends {
     geom: VideoStageGeom;
+    points?: readonly Point2[];
+    holes?: readonly (readonly Point2[])[];
+    open?: boolean;
     rotatedBbox?: VideoRotatedBboxGeometry;
     keypoints?: Keypoint[];
   },
->(entries: readonly T[], point: VideoPoint, options: PickOptions = {}): T | null {
+>(entries: readonly T[], point: VideoPoint, options: VideoPickOptions = {}): T | null {
   const padding = options.padding ?? 0;
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i];
@@ -79,7 +217,66 @@ export function pickTopVideoEntryAt<
     if (entry.keypoints && containsKeypoint(entry.keypoints, point, padding, options.size))
       return entry;
     if (entry.keypoints) continue;
+    if (entry.points && entry.points.length >= (entry.open ? 2 : 3)) {
+      const hit = entry.open
+        ? containsPolyline(entry.points, point, padding, options.size, options.scale)
+        : containsPolygonRings(
+            [{ points: entry.points, holes: entry.holes }],
+            point,
+            padding,
+            options.size,
+            options.scale,
+          );
+      if (hit) return entry;
+      continue;
+    }
     if (containsPoint(entry.geom, point, padding)) return entry;
+  }
+  return null;
+}
+
+export function pickTopAiBoxAt(
+  boxes: readonly AiBox[],
+  point: VideoPoint,
+  options: VideoPickOptions = {},
+): AiBox | null {
+  const padding = options.padding ?? 0;
+  for (let i = boxes.length - 1; i >= 0; i--) {
+    const box = boxes[i];
+    if (box.geometry?.type === "video_track_mask") continue;
+    if (box.geometry?.type === "rotated_bbox") {
+      if (options.size && containsRotatedBbox(box.geometry, point, padding, options.size)) {
+        return box;
+      }
+      continue;
+    }
+    if (box.polyline && box.polyline.length >= 2) {
+      if (containsPolyline(box.polyline, point, padding, options.size, options.scale)) {
+        return box;
+      }
+      continue;
+    }
+    if (box.multiPolygon && box.multiPolygon.length > 0) {
+      if (containsPolygonRings(box.multiPolygon, point, padding, options.size, options.scale)) {
+        return box;
+      }
+      continue;
+    }
+    if (box.polygon && box.polygon.length >= 3) {
+      if (
+        containsPolygonRings(
+          [{ points: box.polygon, holes: box.holes }],
+          point,
+          padding,
+          options.size,
+          options.scale,
+        )
+      ) {
+        return box;
+      }
+      continue;
+    }
+    if (containsPoint(box, point, padding)) return box;
   }
   return null;
 }

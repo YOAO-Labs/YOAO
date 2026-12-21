@@ -6,7 +6,7 @@ import {
   MASK_TILE_INSTANCE_STRIDE_FLOATS,
   type PackedBitMaskSceneBuffers,
 } from "./maskBitTileShader";
-import type { WorkbenchGpuReadySession, WorkbenchGpuRuntime } from "./runtime";
+import type { GpuCoreReadySession, GpuSessionResourceHost } from "./gpuDeviceSessionCore";
 import { GPU_BUFFER_USAGE, GPU_SHADER_STAGE, type GpuViewportTransform } from "./schemas";
 import {
   GpuCircleInstanceSchema,
@@ -1167,8 +1167,8 @@ export class VectorMaskGpuPass {
   private disposed = false;
 
   constructor(
-    runtime: WorkbenchGpuRuntime,
-    private readonly session: WorkbenchGpuReadySession,
+    runtime: GpuSessionResourceHost,
+    private readonly session: GpuCoreReadySession,
   ) {
     const { root, device, preferredFormat } = session;
     this.colorVpUniform = root.createUniform(VectorViewportUniformsSchema);

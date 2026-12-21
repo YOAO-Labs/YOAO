@@ -45,6 +45,69 @@ export interface RendererViewportRect {
   height: number;
 }
 
+export function normalizeRenderTargetReadbackRgba(
+  raw: ArrayBufferView,
+  width: number,
+  height: number,
+  flipY: boolean,
+): Uint8ClampedArray {
+  const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  const rowBytes = width * 4;
+  const packedBytes = rowBytes * height;
+  const alignedStride = Math.ceil(rowBytes / 256) * 256;
+  const rowStride = bytes.byteLength > packedBytes ? alignedStride : rowBytes;
+  const out = new Uint8ClampedArray(packedBytes);
+  for (let y = 0; y < height; y += 1) {
+    const srcY = flipY ? height - 1 - y : y;
+    const srcOffset = srcY * rowStride;
+    out.set(bytes.subarray(srcOffset, srcOffset + rowBytes), y * rowBytes);
+  }
+  return out;
+}
+
+export function createRenderTargetScopedRenderer(
+  renderer: PointCloudRenderer,
+  target: THREE.RenderTarget,
+): PointCloudRenderer {
+  return {
+    get domElement() {
+      return renderer.domElement;
+    },
+    get autoClear() {
+      return renderer.autoClear;
+    },
+    set autoClear(value: boolean) {
+      renderer.autoClear = value;
+    },
+    getPixelRatio: renderer.getPixelRatio ? () => renderer.getPixelRatio!() : undefined,
+    setPixelRatio: (value) => renderer.setPixelRatio(value),
+    setSize: (w, h, updateStyle) => renderer.setSize(w, h, updateStyle),
+    setClearColor: (color, alpha) => renderer.setClearColor(color, alpha),
+    setScissorTest: (enabled) => {
+      target.scissorTest = enabled;
+      renderer.setScissorTest(enabled);
+    },
+    setScissor: (x, y, w, h) => {
+      target.scissor.set(x, y, w, h);
+      renderer.setScissor(x, y, w, h);
+    },
+    setViewport: (x, y, w, h) => {
+      target.viewport.set(x, y, w, h);
+      renderer.setViewport(x, y, w, h);
+    },
+    getRenderTarget: renderer.getRenderTarget ? () => renderer.getRenderTarget!() : undefined,
+    setRenderTarget: renderer.setRenderTarget ? (rt) => renderer.setRenderTarget!(rt) : undefined,
+    readRenderTargetPixelsAsync: renderer.readRenderTargetPixelsAsync
+      ? (rt, x, y, w, h) => renderer.readRenderTargetPixelsAsync!(rt, x, y, w, h)
+      : undefined,
+    clearDepth: () => renderer.clearDepth(),
+    clear: (color, depth, stencil) => renderer.clear(color, depth, stencil),
+    compileAsync: (scene, camera) => renderer.compileAsync(scene, camera),
+    render: (scene, camera) => renderer.render(scene, camera),
+    dispose: () => renderer.dispose(),
+  };
+}
+
 function samePsr(a: Psr | null, b: Psr | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -203,6 +266,10 @@ export class PointCloudTriViewPass {
   private readonly cameras: Record<TriView, THREE.OrthographicCamera>;
   private points: THREE.Object3D | null = null;
   private geometry: THREE.BufferGeometry | null = null;
+  private boundPositionAttribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | null =
+    null;
+  private boundColorAttribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | null =
+    null;
   private webGpuPointLayer: WebGpuPointCloudLayer | null = null;
   private layout: TriViewClientLayout | null = null;
   private box: Psr | null = null;
@@ -231,7 +298,13 @@ export class PointCloudTriViewPass {
   }
 
   setGeometry(geometry: THREE.BufferGeometry | null): boolean {
-    if (this.geometry === geometry) {
+    const nextPositionAttribute = geometry?.getAttribute("position") ?? null;
+    const nextColorAttribute = geometry?.getAttribute("color") ?? null;
+    if (
+      this.geometry === geometry &&
+      this.boundPositionAttribute === nextPositionAttribute &&
+      this.boundColorAttribute === nextColorAttribute
+    ) {
       if (geometry && this.webGpuPointLayer) {
         const count = Number.isFinite(geometry.drawRange.count)
           ? geometry.drawRange.count
@@ -244,6 +317,8 @@ export class PointCloudTriViewPass {
     this.geometryGeneration += 1;
     this.prewarmPromise = null;
     this.geometry = geometry;
+    this.boundPositionAttribute = nextPositionAttribute;
+    this.boundColorAttribute = nextColorAttribute;
     if (!geometry) return true;
     this.webGpuPointLayer = this.createWebGpuLayer(geometry, {
       pointSize: 2,
@@ -464,6 +539,60 @@ export class PointCloudTriViewPass {
     return passCount;
   }
 
+  async renderOffscreenReadbackRgba(
+    renderer: PointCloudRenderer,
+    width: number,
+    height: number,
+    layoutOverride?: TriViewClientLayout,
+  ): Promise<Uint8ClampedArray | null> {
+    if (!renderer.setRenderTarget || !renderer.readRenderTargetPixelsAsync) return null;
+    if (this.prewarmPromise) await this.prewarmPromise;
+    const physW = Math.max(1, Math.round(width));
+    const physH = Math.max(1, Math.round(height));
+    const target = new THREE.RenderTarget(physW, physH, {
+      type: THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    const prevTarget = renderer.getRenderTarget?.() ?? null;
+    const prevAutoClear = renderer.autoClear;
+    const prevLayout = this.layout;
+    const prevActive = this.active;
+    const prevVisible = this.visible;
+    const scopedRenderer = createRenderTargetScopedRenderer(renderer, target);
+    try {
+      renderer.setRenderTarget(target);
+      renderer.autoClear = false;
+      scopedRenderer.setScissorTest(false);
+      scopedRenderer.setViewport(0, 0, physW, physH);
+      scopedRenderer.clear(true, true, true);
+      if (layoutOverride) {
+        this.layout = layoutOverride;
+        this.camerasDirty = true;
+      }
+      this.active = true;
+      this.visible = true;
+      this.render(scopedRenderer, { left: 0, top: 0, width: physW, height: physH }, true);
+      const raw = await renderer.readRenderTargetPixelsAsync(target, 0, 0, physW, physH);
+      return normalizeRenderTargetReadbackRgba(
+        raw,
+        physW,
+        physH,
+        this.backend === "webgl2-fallback",
+      );
+    } finally {
+      this.layout = prevLayout;
+      this.active = prevActive;
+      this.visible = prevVisible;
+      this.camerasDirty = true;
+      renderer.setScissorTest(false);
+      renderer.setRenderTarget(prevTarget);
+      renderer.autoClear = prevAutoClear;
+      target.dispose();
+    }
+  }
+
   dispose(): void {
     this.removePoints();
     this.layout = null;
@@ -509,6 +638,8 @@ export class PointCloudTriViewPass {
     if (this.points) this.scene.remove(this.points);
     this.points = null;
     this.geometry = null;
+    this.boundPositionAttribute = null;
+    this.boundColorAttribute = null;
     const layerToDispose = this.webGpuPointLayer;
     this.webGpuPointLayer = null;
     if (layerToDispose) {

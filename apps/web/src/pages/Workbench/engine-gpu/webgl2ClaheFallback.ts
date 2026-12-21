@@ -272,6 +272,39 @@ function buildClippedCdfTable(
   }
 }
 
+export function flipAndUnpremultiplyWebGlRgba(
+  raw: Uint8Array,
+  width: number,
+  height: number,
+): Uint8ClampedArray {
+  const rowBytes = width * 4;
+  const out = new Uint8ClampedArray(rowBytes * height);
+  for (let y = 0; y < height; y += 1) {
+    const srcRow = (height - 1 - y) * rowBytes;
+    const dstRow = y * rowBytes;
+    for (let x = 0; x < rowBytes; x += 4) {
+      const a = raw[srcRow + x + 3];
+      if (a === 0) {
+        out[dstRow + x] = 0;
+        out[dstRow + x + 1] = 0;
+        out[dstRow + x + 2] = 0;
+        out[dstRow + x + 3] = 0;
+      } else if (a === 255) {
+        out[dstRow + x] = raw[srcRow + x];
+        out[dstRow + x + 1] = raw[srcRow + x + 1];
+        out[dstRow + x + 2] = raw[srcRow + x + 2];
+        out[dstRow + x + 3] = 255;
+      } else {
+        out[dstRow + x] = Math.min(255, Math.round((raw[srcRow + x] * 255) / a));
+        out[dstRow + x + 1] = Math.min(255, Math.round((raw[srcRow + x + 1] * 255) / a));
+        out[dstRow + x + 2] = Math.min(255, Math.round((raw[srcRow + x + 2] * 255) / a));
+        out[dstRow + x + 3] = a;
+      }
+    }
+  }
+  return out;
+}
+
 export interface WebGl2MediaFallbackFrame {
   readonly viewport: GpuViewportTransform;
   readonly baseImage: CanvasImageSource | null;
@@ -652,6 +685,17 @@ export class WebGl2ClaheFallbackRenderer {
       this.cdfValid = false;
       return false;
     }
+  }
+
+  renderAndReadbackRgba(frame: WebGl2MediaFallbackFrame): Uint8ClampedArray | null {
+    if (!this.renderFrame(frame)) return null;
+    const physW = Math.max(1, Math.round(frame.viewport.canvasWidth * frame.viewport.dpr));
+    const physH = Math.max(1, Math.round(frame.viewport.canvasHeight * frame.viewport.dpr));
+    const gl = this.gl;
+    if (gl.isContextLost()) return null;
+    const raw = new Uint8Array(physW * physH * 4);
+    gl.readPixels(0, 0, physW, physH, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    return flipAndUnpremultiplyWebGlRgba(raw, physW, physH);
   }
 
   dispose(): void {

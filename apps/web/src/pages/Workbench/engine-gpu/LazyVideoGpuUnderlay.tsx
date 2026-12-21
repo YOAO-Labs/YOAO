@@ -10,19 +10,25 @@ export interface LazyVideoGpuUnderlayProps extends VideoGpuUnderlayProps {
 export function LazyVideoGpuUnderlay({
   enabled,
   onPresentingChange,
+  onPickControllerChange,
   ...rest
 }: LazyVideoGpuUnderlayProps) {
   useEffect(() => {
     if (!enabled) {
       onPresentingChange?.("none");
+      onPickControllerChange?.(null);
     }
-  }, [enabled, onPresentingChange]);
+  }, [enabled, onPickControllerChange, onPresentingChange]);
 
   if (!enabled) return null;
 
   return (
     <Suspense fallback={null}>
-      <AsyncVideoGpuUnderlay {...rest} onPresentingChange={onPresentingChange} />
+      <AsyncVideoGpuUnderlay
+        {...rest}
+        onPresentingChange={onPresentingChange}
+        onPickControllerChange={onPickControllerChange}
+      />
     </Suspense>
   );
 }

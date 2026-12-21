@@ -1,5 +1,18 @@
 import type { TaskPointCloudManifestResponse } from "@/api/generated";
 import {
+  buildAuthorizedCacheKey,
+  executeAssetRead,
+  fetchAssetBlobWithTransport,
+  isAssetAuthorizationCurrent,
+  performAuthorizedTransportFetch,
+  registerAssetCacheInvalidator,
+  resolveAssetTransport,
+  validateControlledLodResourceUrl,
+  validateTaskLodManifestUrl,
+  withAuthorizedTransportFetch,
+  type AssetAuthorizationPrincipal,
+} from "@/api/assetTransport";
+import {
   captureOriginalOwner,
   isOriginalDownloadPath,
   isOriginalOwnerCurrent,
@@ -7,6 +20,7 @@ import {
   promoteOriginalRead,
   readOriginalBytes,
   reprioritizeOriginalRead,
+  resolveCurrentAssetPrincipal,
   type OriginalOwner,
 } from "@/api/originals";
 import { authSessionToken, useAuthStore } from "@/stores/authStore";
@@ -25,7 +39,7 @@ import {
 } from "./geometry/pointCloudComputeSession";
 import type { DecodedPointCloudFrame } from "./geometry/pointcloudFrame";
 import { markPointCloudStage } from "./pointCloudTiming";
-import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
+import { clearOpfsBinaryCache, readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import {
   computePackedOctreeNodeByteLayout,
   octreeNodeOpfsCacheKey,
@@ -74,6 +88,7 @@ interface ReadyCameraImageAddress {
 interface OwnerCache {
   key: string;
   owner: OriginalOwner | null;
+  principal: AssetAuthorizationPrincipal;
   retired: boolean;
   buffers: Map<string, Entry<ArrayBuffer>>;
   frames: Map<string, Entry<DecodedPointCloudFrame>>;
@@ -194,7 +209,8 @@ function check(state: OwnerCache, signal?: AbortSignal) {
     state.retired ||
     signal?.aborted ||
     state.key !== originalOwnerKey() ||
-    (state.owner && !isOriginalOwnerCurrent(state.owner))
+    (state.owner && !isOriginalOwnerCurrent(state.owner)) ||
+    !isAssetAuthorizationCurrent(state.principal)
   )
     throw abortError();
 }
@@ -252,11 +268,18 @@ function retire(state: OwnerCache) {
 function stateForOwner(): OwnerCache {
   const key = originalOwnerKey();
   const owner = captureOriginalOwner();
-  if (!current || current.key !== key || (!current.owner && owner)) {
+  const principal = resolveCurrentAssetPrincipal();
+  if (
+    !current ||
+    current.key !== key ||
+    !isAssetAuthorizationCurrent(current.principal) ||
+    (!current.owner && owner)
+  ) {
     if (current) retire(current);
     current = {
       key,
       owner,
+      principal,
       retired: false,
       buffers: new Map(),
       frames: new Map(),
@@ -279,6 +302,15 @@ const unsubscribe = useAuthStore.subscribe(() => {
   if (current && current.key !== originalOwnerKey()) {
     retire(current);
     current = null;
+  }
+});
+const unsubscribeTransportInvalidator = registerAssetCacheInvalidator((event) => {
+  if (current) {
+    retire(current);
+    current = null;
+  }
+  if (event.clearCaches) {
+    void clearOpfsBinaryCache("pcd-decoded-v1").catch(() => undefined);
   }
 });
 function touch<T>(cache: Map<string, T>, key: string, value: T) {
@@ -429,16 +461,19 @@ async function bytes(
     check(state, signal);
     return blob;
   }
-  const parsed = new URL(url, window.location.href);
-  if (
-    (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
-    parsed.pathname.startsWith("/api/")
-  )
-    throw new Error("point_cloud_asset_uncontrolled_path");
-  const response = await fetch(url, { cache: "force-cache", credentials: "omit", signal });
-  check(state, signal);
-  if (!response.ok) throw new Error(`资源加载失败: ${response.status}`);
-  const blob = await response.blob();
+  const transport = resolveAssetTransport(url);
+  if (transport.kind === "web") {
+    const parsed = new URL(url, window.location.href);
+    if (parsed.pathname.startsWith("/api/")) {
+      throw new Error("point_cloud_asset_uncontrolled_path");
+    }
+  }
+  const { blob } = await fetchAssetBlobWithTransport(url, {
+    principal: state.principal,
+    cache: "force-cache",
+    credentials: "omit",
+    signal,
+  });
   check(state, signal);
   return blob;
 }
@@ -573,7 +608,15 @@ export function getDecodedPointCloudFrameSync(
   convention: LidarAxisConvention = "iso_8855",
   threshold = 500_000,
 ): DecodedPointCloudFrame | null {
-  if (!url || !current || current.retired || current.key !== originalOwnerKey()) return null;
+  if (
+    !url ||
+    !current ||
+    current.retired ||
+    current.key !== originalOwnerKey() ||
+    !isAssetAuthorizationCurrent(current.principal)
+  ) {
+    return null;
+  }
   if (current.owner && !isOriginalOwnerCurrent(current.owner)) return null;
   const key = `${url}\n${convention}\n${threshold}`;
   const entry = current.frames.get(key);
@@ -694,7 +737,14 @@ async function buildReadyCameraImageAddress(
 export function getReadyCameraImageAddressSync(
   url: string,
 ): { url: string; width: number; height: number } | null {
-  if (!current || current.retired || current.key !== originalOwnerKey()) return null;
+  if (
+    !current ||
+    current.retired ||
+    current.key !== originalOwnerKey() ||
+    !isAssetAuthorizationCurrent(current.principal)
+  ) {
+    return null;
+  }
   if (current.owner && !isOriginalOwnerCurrent(current.owner)) return null;
   const entry = current.addresses.get(url);
   if (!entry?.ready || !entry.value) return null;
@@ -887,7 +937,15 @@ export function getCameraDisplayBitmapSync(
   url: string,
   options: { maxWidth?: number } = {},
 ): DecodedCameraDisplayBitmap | null {
-  if (!url || !current || current.retired || current.key !== originalOwnerKey()) return null;
+  if (
+    !url ||
+    !current ||
+    current.retired ||
+    current.key !== originalOwnerKey() ||
+    !isAssetAuthorizationCurrent(current.principal)
+  ) {
+    return null;
+  }
   if (current.owner && !isOriginalOwnerCurrent(current.owner)) return null;
   const fullEntry = current.bitmaps.get(url);
   if (fullEntry?.ready && fullEntry.value) {
@@ -1201,7 +1259,15 @@ export function isPointCloudFrameCachedSync(
   convention: LidarAxisConvention = "iso_8855",
   threshold = 500_000,
 ): boolean {
-  if (!url || !current || current.retired || current.key !== originalOwnerKey()) return false;
+  if (
+    !url ||
+    !current ||
+    current.retired ||
+    current.key !== originalOwnerKey() ||
+    !isAssetAuthorizationCurrent(current.principal)
+  ) {
+    return false;
+  }
   if (current.owner && !isOriginalOwnerCurrent(current.owner)) return false;
   const key = `${url}\n${convention}\n${threshold}`;
   return Boolean(current.frames.get(key)?.ready);
@@ -1483,34 +1549,39 @@ export function createTaskPointCloudLodFetcher(
   manifestUrl: string,
   taskId: string,
 ): OctreeLodFetch {
-  const manifest = new URL(manifestUrl, location.href);
-  const manifestPath = `/api/v1/tasks/${encodeURIComponent(taskId)}/point-cloud/lod`;
-  if (manifest.origin !== location.origin || manifest.pathname !== manifestPath) {
-    throw new Error("Invalid task point-cloud LOD URL");
-  }
-  const owner = captureOriginalOwner();
-  if (!owner) throw abortError();
+  const binding = validateTaskLodManifestUrl(manifestUrl, taskId);
+  const principal = resolveCurrentAssetPrincipal();
+  const owner = binding.transport.kind === "web" ? captureOriginalOwner() : null;
+  if (binding.transport.kind === "web" && !owner) throw abortError();
   return async (input, init) => {
-    const url = new URL(input, manifest);
-    const chunkHash = url.pathname.startsWith(`${manifestPath}/chunks/`)
-      ? url.pathname.slice(`${manifestPath}/chunks/`.length)
-      : "";
-    if (
-      url.origin !== manifest.origin ||
-      (url.href !== manifest.href && !/^[a-f0-9]{64}$/.test(chunkHash)) ||
-      url.searchParams.get("source_content_id") !==
-        manifest.searchParams.get("source_content_id") ||
-      url.searchParams.get("source_sha256") !== manifest.searchParams.get("source_sha256")
-    ) {
-      throw new Error("Invalid task point-cloud LOD resource URL");
+    if (!isAssetAuthorizationCurrent(principal)) throw abortError();
+    const url = validateControlledLodResourceUrl(binding, input);
+    const resolvedTransport = resolveAssetTransport(url.href, {
+      fetchImpl:
+        binding.transport.kind === "desktop-yoao-asset" ? binding.transport.fetchImpl : undefined,
+    });
+    if (resolvedTransport.kind === "desktop-yoao-asset") {
+      return performAuthorizedTransportFetch(resolvedTransport, {
+        principal,
+        signal: init.signal ?? undefined,
+        headers: init.headers,
+        credentials: "omit",
+      });
     }
-    const token = authSessionToken(owner);
+    const token = owner ? authSessionToken(owner) : null;
     if (!token) throw abortError();
-    return fetch(url.href, {
-      ...init,
-      headers: { ...init.headers, Authorization: `Bearer ${token}` },
+    const requestHeaders: Record<string, string> = {};
+    if (init.headers) {
+      for (const [key, value] of Object.entries(init.headers)) {
+        requestHeaders[key] = value;
+      }
+    }
+    requestHeaders.Authorization = `Bearer ${token}`;
+    return performAuthorizedTransportFetch(resolvedTransport, {
+      principal,
+      signal: init.signal ?? undefined,
+      headers: requestHeaders,
       credentials: "same-origin",
-      redirect: "error",
     });
   };
 }
@@ -1518,7 +1589,12 @@ export function createTaskPointCloudLodFetcher(
 export async function loadPointCloudLodManifestV1(
   manifestOrUrl: string | AapPointCloudLodManifestV1,
   signal?: AbortSignal,
-  fetchImpl: OctreeLodFetch = fetch,
+  fetchImpl?: OctreeLodFetch,
+  options?: {
+    readonly taskId?: string;
+    readonly expectedSourceContentId?: string;
+    readonly expectedSourceSha256?: string;
+  },
 ): Promise<AapPointCloudLodManifestV1> {
   signal?.throwIfAborted();
   if (typeof manifestOrUrl !== "string") {
@@ -1528,23 +1604,63 @@ export async function loadPointCloudLodManifestV1(
     }
     return parsed;
   }
-  const response = await fetchImpl(manifestOrUrl, {
-    ...(signal ? { signal } : {}),
-    headers: { Accept: "application/json" },
+  const principal = resolveCurrentAssetPrincipal();
+  if (options?.taskId) {
+    const result = await executeAssetRead({
+      kind: "lod-manifest",
+      url: manifestOrUrl,
+      taskId: options.taskId,
+      principal,
+      expectedSourceContentId: options.expectedSourceContentId,
+      expectedSourceSha256: options.expectedSourceSha256,
+      signal,
+      fetchImpl: fetchImpl
+        ? (input, init) =>
+            fetchImpl(input, {
+              ...init,
+              headers: (init.headers as Record<string, string> | undefined) ?? {},
+            })
+        : undefined,
+      parseManifest: parsePointCloudLodManifestV1,
+    });
+    return result.manifest;
+  }
+  const transport = resolveAssetTransport(manifestOrUrl, {
+    fetchImpl: fetchImpl
+      ? (input, init) =>
+          fetchImpl(input, {
+            ...init,
+            headers: (init.headers as Record<string, string> | undefined) ?? {},
+          })
+      : undefined,
   });
-  if (!response.ok) {
-    throw new Error(`Failed to fetch octree LOD manifest: HTTP ${response.status}`);
-  }
-  const raw: unknown = await response.json();
-  signal?.throwIfAborted();
-  const parsed = parsePointCloudLodManifestV1(raw);
-  if (!parsed) {
-    throw new Error("Invalid aap-pointcloud-lod/v1 manifest JSON");
-  }
-  const chunkUrl = parsed.chunk_file.url;
-  if (!chunkUrl) return parsed;
-  const base = new URL(response.url || manifestOrUrl, location.href);
-  return { ...parsed, chunk_file: { ...parsed.chunk_file, url: new URL(chunkUrl, base).href } };
+  return withAuthorizedTransportFetch(
+    transport,
+    {
+      principal,
+      signal,
+      headers: { Accept: "application/json" },
+    },
+    async (response, fetchSignal) => {
+      if (!response.ok) {
+        throw new Error(`Failed to fetch octree LOD manifest: HTTP ${response.status}`);
+      }
+      const raw: unknown = await response.json();
+      fetchSignal.throwIfAborted();
+      if (!isAssetAuthorizationCurrent(principal)) throw abortError();
+      const parsed = parsePointCloudLodManifestV1(raw);
+      if (!parsed) {
+        throw new Error("Invalid aap-pointcloud-lod/v1 manifest JSON");
+      }
+      const chunkUrl = parsed.chunk_file.url;
+      if (!chunkUrl) return parsed;
+      const base = new URL(response.url || manifestOrUrl, location.href);
+      return {
+        ...parsed,
+        chunk_file: { ...parsed.chunk_file, url: new URL(chunkUrl, base).href },
+      };
+    },
+  );
 }
 
 const OCTREE_READ_CONCURRENCY = 6;
@@ -1601,7 +1717,11 @@ export async function loadOctreeLodNodeBytes(
   }
   if (totalByteLength === 0) return { bytes: new Uint8Array(0), source: "memory" };
   const state = stateForOwner();
-  const opfsKey = `${state.owner?.userId ?? "public"}:${octreeNodeOpfsCacheKey(manifest, node.id)}`;
+  const opfsKey = buildAuthorizedCacheKey(
+    state.principal,
+    "pcd-decoded-v1",
+    `${state.owner?.userId ?? "public"}:${octreeNodeOpfsCacheKey(manifest, node.id)}`,
+  );
   const existing = state.octreeNodes.get(opfsKey);
   if (existing?.ready && existing.value) {
     touch(state.octreeNodes, opfsKey, existing);
@@ -1615,8 +1735,9 @@ export async function loadOctreeLodNodeBytes(
     opfsKey,
     64,
     async (signal) => {
+      check(state, signal);
       const opfsHit = await readOpfsBinary("pcd-decoded-v1", opfsKey);
-      signal.throwIfAborted();
+      check(state, signal);
       if (opfsHit && opfsHit.byteLength === node.byte_length) {
         resolvedSource = "opfs";
         return opfsHit;
@@ -1627,33 +1748,32 @@ export async function loadOctreeLodNodeBytes(
       }
       const start = node.byte_offset;
       const end = node.byte_offset + node.byte_length - 1;
-      const fetcher = options.fetchImpl ?? fetch;
-      const response = await fetcher(chunkUrl, {
-        signal,
-        headers: {
-          Range: `bytes=${start}-${end}`,
+      const customFetch = options.fetchImpl;
+      const rangeResult = await executeAssetRead({
+        kind: "byte-range",
+        url: chunkUrl,
+        principal: state.principal,
+        start,
+        end,
+        expectedTotalBytes: manifest.chunk_file.size_bytes,
+        integrity: {
+          kind: "immutable-verified-version",
+          sourceIdentity: manifest.source_fingerprint,
+          versionToken: `${manifest.generation}:${manifest.chunk_file.content_id}:${manifest.chunk_file.sha256}`,
         },
+        signal,
+        fetchImpl: customFetch
+          ? (input, init) =>
+              customFetch(input, {
+                ...init,
+                headers: (init.headers as Record<string, string> | undefined) ?? {},
+              })
+          : undefined,
       });
-      if (
-        response.status !== 206 ||
-        response.headers.get("Content-Range") !==
-          `bytes ${start}-${end}/${manifest.chunk_file.size_bytes}`
-      ) {
-        void response.body?.cancel().catch(() => undefined);
-        throw new Error(
-          `Invalid range response for octree node ${node.id}: HTTP ${response.status}`,
-        );
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      signal.throwIfAborted();
-      if (bytes.byteLength !== node.byte_length) {
-        throw new Error(
-          `Octree node ${node.id} byte length mismatch: expected ${node.byte_length}, got ${bytes.byteLength}`,
-        );
-      }
+      check(state, signal);
       resolvedSource = "range-http";
-      void writeOpfsBinary("pcd-decoded-v1", opfsKey, bytes);
-      return bytes;
+      void writeOpfsBinary("pcd-decoded-v1", opfsKey, rangeResult.bytes);
+      return rangeResult.bytes;
     },
     options.signal,
     "active",
@@ -1698,6 +1818,7 @@ if (import.meta.env.DEV && typeof window !== "undefined")
 if (import.meta.hot)
   import.meta.hot.dispose(() => {
     unsubscribe();
+    unsubscribeTransportInvalidator();
     if (current) retire(current);
     current = null;
   });
