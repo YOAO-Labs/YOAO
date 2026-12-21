@@ -24,49 +24,50 @@ import { PluginMarketPage } from "./PluginMarketPage";
 
 const YOLO_BLOCKER = "在线学习（Ultralytics YOLO 训练数据集冻结）依赖此格式，不可停用";
 
+const yoloVariants = [
+  {
+    format_id: "yolo-det",
+    label: "YOLO 检测",
+    media_types: ["image"],
+    capabilities: ["import", "export"],
+  },
+  {
+    format_id: "yolo-frames-seg",
+    label: "逐帧分割",
+    media_types: ["video"],
+    capabilities: ["export"],
+  },
+];
+
 function makeBuiltinCatalogStatuses(): PublicPluginCatalogStatusItem[] {
   return [
     {
       extension_point: "format_adapter",
-      plugin_id: "voc",
+      plugin_id: "coco",
       version: "1.0.0",
-      display_name: "Pascal VOC",
-      description: "Pascal VOC XML 检测标注同步下载包。",
+      display_name: "COCO",
+      description: "图像、逐帧和多相机标注。",
       homepage: null,
       source_tier: "builtin",
       status: "active",
-      capabilities: ["export"],
-      media_types: ["image"],
+      capabilities: ["import", "export"],
+      media_types: ["image", "video", "lidar"],
       required_by: [],
       can_disable: true,
       disable_blocker_reason: null,
     },
     {
       extension_point: "format_adapter",
-      plugin_id: "yolo-det",
+      plugin_id: "yolo",
       version: "1.0.0",
-      display_name: "YOLO 检测",
-      description: "导出矩形框，用于 YOLOv8 检测。",
-      homepage: null,
-      source_tier: "builtin",
-      status: "active",
-      capabilities: ["export"],
-      media_types: ["image"],
-      required_by: ["training:ultralytics-yolo"],
-      can_disable: false,
-      disable_blocker_reason: YOLO_BLOCKER,
-    },
-    {
-      extension_point: "format_adapter",
-      plugin_id: "yolo-seg",
-      version: "2.0.0",
-      display_name: "YOLO 分割",
-      description: "将多边形和 Mask 导出为归一化多边形。",
+      display_name: "Ultralytics YOLO",
+      description: "图像与视频目标检测、分割。",
       homepage: null,
       source_tier: "builtin",
       status: "active",
       capabilities: ["import", "export"],
-      media_types: ["image"],
+      media_types: ["image", "video"],
+      variants: yoloVariants,
       required_by: ["training:ultralytics-yolo"],
       can_disable: false,
       disable_blocker_reason: YOLO_BLOCKER,
@@ -78,9 +79,9 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
   return [
     {
       id: "00000000-0000-5000-8000-000000000001",
-      format_id: "voc",
-      display_name: "Pascal VOC",
-      description: "Pascal VOC XML 检测标注同步下载包。",
+      format_id: "coco",
+      display_name: "COCO",
+      description: "图像、逐帧和多相机标注。",
       homepage: null,
       source_tier: "builtin",
       mode: "builtin",
@@ -90,8 +91,8 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
       protocol_version: "yoao-format-adapter/builtin",
       adapter_version: "1.0.0",
       manifest_version: "1",
-      media_types: ["image"],
-      capabilities: ["export"],
+      media_types: ["image", "video", "lidar"],
+      capabilities: ["import", "export"],
       option_schema: {},
       manifest: null,
       required_by: [],
@@ -104,9 +105,9 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
     },
     {
       id: "00000000-0000-5000-8000-000000000002",
-      format_id: "yolo-det",
-      display_name: "YOLO 检测",
-      description: "导出矩形框，用于 YOLOv8 检测。",
+      format_id: "yolo",
+      display_name: "Ultralytics YOLO",
+      description: "图像与视频目标检测、分割。",
       homepage: null,
       source_tier: "builtin",
       mode: "builtin",
@@ -116,33 +117,8 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
       protocol_version: "yoao-format-adapter/builtin",
       adapter_version: "1.0.0",
       manifest_version: "1",
-      media_types: ["image"],
-      capabilities: ["export"],
-      option_schema: {},
-      manifest: null,
-      required_by: ["training:ultralytics-yolo"],
-      can_disable: false,
-      disable_blocker_reason: YOLO_BLOCKER,
-      created_at: "1970-01-01T00:00:00Z",
-      updated_at: "1970-01-01T00:00:00Z",
-      disabled_at: null,
-      retired_at: null,
-    },
-    {
-      id: "00000000-0000-5000-8000-000000000003",
-      format_id: "yolo-seg",
-      display_name: "YOLO 分割",
-      description: "将多边形和 Mask 导出为归一化多边形。",
-      homepage: null,
-      source_tier: "builtin",
-      mode: "builtin",
-      status: "active",
-      revision: 1,
-      endpoint_url: "",
-      protocol_version: "yoao-format-adapter/builtin",
-      adapter_version: "2.0.0",
-      manifest_version: "1",
-      media_types: ["image"],
+      media_types: ["image", "video"],
+      variants: yoloVariants,
       capabilities: ["import", "export"],
       option_schema: {},
       manifest: null,
@@ -290,13 +266,18 @@ describe("PluginMarketPage built-in formats", () => {
     expect(screen.queryByRole("heading", { name: "第三方插件" })).not.toBeInTheDocument();
 
     const section = heading.closest("section") as HTMLElement;
-    expect(within(section).getByText("Pascal VOC")).toBeInTheDocument();
-    expect(within(section).getByText("YOLO 检测")).toBeInTheDocument();
-    expect(within(section).getByText("YOLO 分割")).toBeInTheDocument();
+    expect(within(section).getByText("COCO")).toBeInTheDocument();
+    expect(within(section).getByText("Ultralytics YOLO")).toBeInTheDocument();
+    const cards = within(section).getAllByRole("article");
+    expect(cards).toHaveLength(2);
+    const coco = within(within(section).getByText("COCO").closest("article")!);
+    for (const media of ["图像", "视频", "3D 点云"]) {
+      expect(coco.getByText(media)).toBeInTheDocument();
+    }
     expect(within(section).queryByRole("button", { name: /部署与启动/ })).not.toBeInTheDocument();
   });
 
-  it("allows super_admin to disable Pascal VOC with confirmation and invalidates format queries", async () => {
+  it("allows super_admin to disable COCO with confirmation and invalidates format queries", async () => {
     const disableSpy = vi.spyOn(adminFormatAdaptersApi, "disable").mockResolvedValue({
       ...makeBuiltinAdminRecords()[0],
       status: "disabled",
@@ -305,17 +286,17 @@ describe("PluginMarketPage built-in formats", () => {
     });
 
     const { qc } = renderMarket("/plugins?tier=builtin");
-    qc.setQueryData(["projects", "p1", "formats", "export"], ["voc"]);
+    qc.setQueryData(["projects", "p1", "formats", "export"], ["coco"]);
     qc.setQueryData(["projects", "p1", "tasks"], ["t1"]);
 
-    const vocSwitch = await screen.findByRole("switch", { name: "开关：Pascal VOC" });
-    await waitFor(() => expect(vocSwitch).not.toBeDisabled());
-    expect(vocSwitch).toHaveAttribute("aria-checked", "true");
+    const cocoSwitch = await screen.findByRole("switch", { name: "开关：COCO" });
+    await waitFor(() => expect(cocoSwitch).not.toBeDisabled());
+    expect(cocoSwitch).toHaveAttribute("aria-checked", "true");
 
-    fireEvent.click(vocSwitch);
+    fireEvent.click(cocoSwitch);
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/确认停用「Pascal VOC」/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/确认停用「COCO」/)).toBeInTheDocument();
     expect(
       within(dialog).getByText(/从项目导入向导、预测导入与导出格式列表中隐藏/),
     ).toBeInTheDocument();
@@ -323,7 +304,7 @@ describe("PluginMarketPage built-in formats", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "停用插件" }));
 
     await waitFor(() => {
-      expect(disableSpy).toHaveBeenCalledWith("voc", 1);
+      expect(disableSpy).toHaveBeenCalledWith("coco", 1);
     });
     await waitFor(() => {
       expect(qc.getQueryState(["projects", "p1", "formats", "export"])?.isInvalidated).toBe(true);
@@ -331,23 +312,28 @@ describe("PluginMarketPage built-in formats", () => {
     expect(qc.getQueryState(["projects", "p1", "tasks"])?.isInvalidated).toBe(false);
   });
 
-  it("locks YOLO 检测 and YOLO 分割 switches with visible blocker reason in card, detail view, and governance table", async () => {
+  it("locks the Ultralytics YOLO family switch with visible blocker reason in card, detail view, and governance table", async () => {
     const disableSpy = vi.spyOn(adminFormatAdaptersApi, "disable");
 
     renderMarket("/plugins?tier=builtin");
 
-    for (const label of ["YOLO 检测", "YOLO 分割"]) {
-      const sw = await screen.findByRole("switch", { name: `开关：${label}` });
-      expect(sw).toBeDisabled();
-      expect(sw).toHaveAttribute("aria-checked", "true");
-      expect(sw).toHaveAttribute("title", YOLO_BLOCKER);
-      expect(screen.getByRole("button", { name: `不可停用原因：${label}` })).toBeInTheDocument();
-      fireEvent.click(sw);
-    }
+    const sw = await screen.findByRole("switch", { name: "开关：Ultralytics YOLO" });
+    expect(sw).toBeDisabled();
+    expect(sw).toHaveAttribute("aria-checked", "true");
+    expect(sw).toHaveAttribute("title", YOLO_BLOCKER);
+    expect(
+      screen.getByRole("button", { name: "不可停用原因：Ultralytics YOLO" }),
+    ).toBeInTheDocument();
+    fireEvent.click(sw);
     expect(disableSpy).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "YOLO 检测" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ultralytics YOLO" }));
 
+    const variants = await screen.findByRole("list", { name: "格式变体" });
+    const rows = within(variants).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("YOLO 检测图像导入 / 导出");
+    expect(rows[1]).toHaveTextContent("逐帧分割视频导出");
     expect(await screen.findByText(YOLO_BLOCKER)).toBeInTheDocument();
     expect(screen.getAllByText("training:ultralytics-yolo").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole("button", { name: /部署与启动/ })).not.toBeInTheDocument();
@@ -359,7 +345,9 @@ describe("PluginMarketPage built-in formats", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /启停与状态/ }));
     expect(screen.queryByRole("button", { name: /接入格式适配器端点/ })).not.toBeInTheDocument();
-    const detailInstanceSwitch = await screen.findByRole("switch", { name: "实例开关：YOLO 检测" });
+    const detailInstanceSwitch = await screen.findByRole("switch", {
+      name: "实例开关：Ultralytics YOLO",
+    });
     expect(detailInstanceSwitch).toBeDisabled();
     expect(detailInstanceSwitch).toHaveAttribute("title", YOLO_BLOCKER);
   });
@@ -369,7 +357,7 @@ describe("PluginMarketPage built-in formats", () => {
 
     renderMarket("/plugins?tier=builtin");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Pascal VOC" }));
+    fireEvent.click(await screen.findByRole("button", { name: "COCO" }));
     fireEvent.click(await screen.findByRole("tab", { name: /启停与状态/ }));
 
     expect(
@@ -381,16 +369,19 @@ describe("PluginMarketPage built-in formats", () => {
   it("renders built-in format governance rows without probe or retire actions", async () => {
     renderMarket("/plugins?tab=governance&ext=format_adapter");
 
-    const yoloSwitch = await screen.findByRole("switch", { name: "开关：YOLO 检测" });
+    const yoloSwitch = await screen.findByRole("switch", { name: "开关：Ultralytics YOLO" });
     expect(yoloSwitch).toBeDisabled();
     expect(yoloSwitch).toHaveAttribute("title", YOLO_BLOCKER);
-    expect(screen.getAllByText(YOLO_BLOCKER).length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByRole("button", { name: "更多操作：Pascal VOC" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "更多操作：YOLO 检测" })).not.toBeInTheDocument();
+    expect(screen.getByText(YOLO_BLOCKER)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "更多操作：COCO" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "更多操作：Ultralytics YOLO" }),
+    ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "详情：YOLO 检测" }));
+    fireEvent.click(screen.getByRole("button", { name: "详情：Ultralytics YOLO" }));
     const modal = await screen.findByRole("dialog");
     expect(within(modal).getByText("进程内内置")).toBeInTheDocument();
+    expect(within(modal).getByText("逐帧分割")).toBeInTheDocument();
     expect(within(modal).getByText(YOLO_BLOCKER)).toBeInTheDocument();
     expect(within(modal).queryByText("只读实时探活")).not.toBeInTheDocument();
     expect(within(modal).queryByRole("button", { name: /只读探活/ })).not.toBeInTheDocument();
@@ -412,11 +403,11 @@ describe("PluginMarketPage built-in formats", () => {
     const instances: ManageablePluginInstanceOut[] = [
       {
         extension_point: "format_adapter",
-        instance_id: "voc",
-        plugin_id: "voc",
+        instance_id: "coco",
+        plugin_id: "coco",
         version: "1.0.0",
-        display_name: "Pascal VOC",
-        description: "Pascal VOC XML",
+        display_name: "COCO",
+        description: "多相机标注",
         homepage: null,
         source_tier: "builtin",
         execution_mode: "builtin",
@@ -433,11 +424,11 @@ describe("PluginMarketPage built-in formats", () => {
       },
       {
         extension_point: "format_adapter",
-        instance_id: "yolo-det",
-        plugin_id: "yolo-det",
+        instance_id: "yolo",
+        plugin_id: "yolo",
         version: "1.0.0",
-        display_name: "YOLO 检测",
-        description: "YOLO 检测导出",
+        display_name: "Ultralytics YOLO",
+        description: "Ultralytics YOLO导出",
         homepage: null,
         source_tier: "builtin",
         execution_mode: "builtin",
@@ -457,7 +448,7 @@ describe("PluginMarketPage built-in formats", () => {
     vi.spyOn(pluginsApi, "listManageableInstances").mockResolvedValue(instances);
     const startSpy = vi.spyOn(pluginsApi, "startInstance").mockResolvedValue({
       extension_point: "format_adapter",
-      instance_id: "voc",
+      instance_id: "coco",
       status: "active",
       revision: 3,
       job_id: null,
@@ -466,19 +457,19 @@ describe("PluginMarketPage built-in formats", () => {
 
     renderMarket("/plugins?tab=instances");
 
-    const yoloSwitch = await screen.findByRole("switch", { name: "开关：YOLO 检测" });
+    const yoloSwitch = await screen.findByRole("switch", { name: "开关：Ultralytics YOLO" });
     expect(yoloSwitch).toBeDisabled();
     expect(yoloSwitch).toHaveAttribute("title", YOLO_BLOCKER);
     expect(screen.getByText(YOLO_BLOCKER)).toBeInTheDocument();
 
-    const vocSwitch = screen.getByRole("switch", { name: "开关：Pascal VOC" });
-    expect(vocSwitch).not.toBeDisabled();
-    expect(vocSwitch).toHaveAttribute("aria-checked", "false");
+    const cocoSwitch = screen.getByRole("switch", { name: "开关：COCO" });
+    expect(cocoSwitch).not.toBeDisabled();
+    expect(cocoSwitch).toHaveAttribute("aria-checked", "false");
 
-    fireEvent.click(vocSwitch);
+    fireEvent.click(cocoSwitch);
 
     await waitFor(() => {
-      expect(startSpy).toHaveBeenCalledWith("format_adapter", "voc", 2);
+      expect(startSpy).toHaveBeenCalledWith("format_adapter", "coco", 2);
     });
   });
 
