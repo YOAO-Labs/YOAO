@@ -208,4 +208,40 @@ describe("VirtualListViewport & VirtualListFooter", () => {
       Element.prototype.scrollTo = originalScrollTo;
     }
   });
+
+  it("clears managed transform styles when rows shrink below the virtualization threshold", () => {
+    const fullItems: Row[] = Array.from({ length: 24 }, (_, i) => ({
+      id: `row-${i}`,
+      label: `条目 ${i}`,
+    }));
+    const { rerender } = render(
+      <VirtualListViewport
+        items={fullItems}
+        getItemKey={(item) => item.id}
+        estimateSize={48}
+        ariaLabel="收缩列表"
+      >
+        {(item) => <div>{item.label}</div>}
+      </VirtualListViewport>,
+    );
+    const secondBefore = screen
+      .getAllByRole("listitem")
+      .find((item) => item.textContent === "条目 1");
+    expect(secondBefore?.style.transform).toContain("translateY");
+
+    rerender(
+      <VirtualListViewport
+        items={fullItems.slice(0, 4)}
+        getItemKey={(item) => item.id}
+        estimateSize={48}
+        ariaLabel="收缩列表"
+      >
+        {(item) => <div>{item.label}</div>}
+      </VirtualListViewport>,
+    );
+    const secondAfter = screen
+      .getAllByRole("listitem")
+      .find((item) => item.textContent === "条目 1");
+    expect(secondAfter?.style.transform).toBe("");
+  });
 });

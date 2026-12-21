@@ -96,7 +96,11 @@ export function useElementStyle<T extends HTMLElement | SVGElement>(
 
   const ref = useCallback(
     (el: T | null) => {
-      if (elementRef.current !== el) {
+      const previous = elementRef.current;
+      if (previous !== el) {
+        if (previous) {
+          applyElementStyle(previous, undefined, appliedKeysRef.current);
+        }
         elementRef.current = el;
         appliedKeysRef.current = new Set();
         if (el) {
