@@ -1,11 +1,22 @@
+import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
+import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
+import { apiClient } from "@/api/client";
+import {
+  buildInstallation,
+  buildJob,
+  buildStatus,
+  deferredStatuses,
+} from "./inferenceUpdateFixtures";
 import { canonicalJsonSha256 } from "./pluginCanonicalHash";
 import { GovernanceInstanceDetailModal } from "./PluginGovernanceDetailModal";
-import type { InstalledPluginEntry } from "./pluginMarketTypes";
+import { normalizeInstalledPlugins, type InstalledPluginEntry } from "./pluginMarketTypes";
 
 vi.mock("@/api/adminTrainerPlugins", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/adminTrainerPlugins")>();
@@ -19,6 +30,166 @@ vi.mock("@/api/adminTrainerPlugins", async (importOriginal) => {
       cancelTrial: vi.fn(),
     },
   };
+});
+
+describe("PluginGovernanceDetailModal (inference cutover)", () => {
+  const entries = normalizeInstalledPlugins({
+    inference: [buildInstallation("A", 1), buildInstallation("B", 2), buildInstallation("C", 3)],
+    trainers: [],
+    channels: [],
+    formats: [],
+  });
+
+  function renderDetail() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onProbe = vi.fn();
+    function Detail({ selected, open }: { selected?: string; open: boolean }) {
+      const [id, select] = useState("A");
+      return (
+        <QueryClientProvider client={qc}>
+          <GovernanceInstanceDetailModal
+            entry={entries.find((entry) => entry.primaryId === (selected ?? id)) ?? null}
+            open={open}
+            onClose={vi.fn()}
+            onSuperseded={select}
+            onApproveInferenceAssets={vi.fn()}
+            onUpdateChannel={vi.fn()}
+            onProbe={onProbe}
+            probing={false}
+            probeMessage={null}
+          />
+        </QueryClientProvider>
+      );
+    }
+    const { rerender } = render(<Detail open />);
+    return {
+      onProbe,
+      close: () => rerender(<Detail open={false} />),
+      switchToC: () => rerender(<Detail open selected="C" />),
+    };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({
+      gpu_arbiter_global_mode: "enforce",
+      gpu_arbiter_rollout_enabled: true,
+      items: [],
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("moves the title, revision, permissions and all update requests from A to B, then C", async () => {
+    const user = userEvent.setup();
+    const delayed = deferredStatuses();
+    const a = buildStatus({ installation_id: "A" });
+    const b = buildStatus({
+      installation_id: "B",
+      supersedes_installation_id: "A",
+      installed_version: "2.0.0",
+      requires_reconfirmation: true,
+      reconfirmation_reasons: ["新增模型访问权限"],
+    });
+    const c = buildStatus({
+      installation_id: "C",
+      supersedes_installation_id: "B",
+      installed_version: "3.0.0",
+      can_platform_update: false,
+    });
+    const statuses = vi
+      .spyOn(adminPluginDeploymentsApi, "getUpdateStatuses")
+      .mockResolvedValueOnce({ items: [a] })
+      .mockReturnValueOnce(delayed.promise)
+      .mockResolvedValue({ items: [b] });
+    const post = vi
+      .spyOn(apiClient, "silentPost")
+      .mockResolvedValueOnce(buildJob({ id: "job-A" }))
+      .mockResolvedValueOnce({ items: [b] })
+      .mockResolvedValueOnce(buildJob({ id: "job-B" }));
+    const put = vi.spyOn(apiClient, "put").mockResolvedValueOnce({ ...b, policy: "follow_dev" });
+
+    const { onProbe } = renderDetail();
+    await user.click(await screen.findByRole("button", { name: /一键更新/ }));
+    expect(post).toHaveBeenCalledWith(
+      "/admin/plugin-deployments/updates/A/apply",
+      expect.anything(),
+    );
+    expect(screen.getByRole("button", { name: "检查上游更新" })).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    expect(await screen.findByRole("dialog", { name: /RapidOCR B/ })).toBeInTheDocument();
+    await act(async () => {
+      delayed.resolve({ items: [a] });
+    });
+    expect(screen.getByText("修订版本 r2")).toBeInTheDocument();
+    expect(screen.getByText(/v2\.0\.0 · yoao-inference/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /一键更新/ })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "只读探活" }));
+    expect(onProbe).toHaveBeenCalledWith("inference:B");
+
+    await user.click(screen.getByRole("button", { name: "检查上游更新" }));
+    expect(post).toHaveBeenCalledWith("/admin/plugin-deployments/updates/check", {
+      installation_id: "B",
+      sync_catalog: true,
+    });
+    await user.click(screen.getByRole("combobox", { name: "更新策略" }));
+    await user.click(screen.getByRole("option", { name: "跟随开发版" }));
+    expect(put).toHaveBeenCalledWith("/admin/plugin-deployments/updates/B/policy", {
+      policy: "follow_dev",
+    });
+    await user.click(screen.getByRole("checkbox", { name: /新增模型访问权限/ }));
+    await user.click(screen.getByRole("button", { name: /一键更新/ }));
+    expect(post).toHaveBeenLastCalledWith(
+      "/admin/plugin-deployments/updates/B/apply",
+      expect.objectContaining({ confirm_permission_expansion: true }),
+    );
+    statuses.mockResolvedValue({ items: [c] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(await screen.findByRole("dialog", { name: /RapidOCR C/ })).toBeInTheDocument();
+    expect(screen.getByText("修订版本 r3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /一键更新/ })).toBeDisabled();
+    expect(screen.queryByText(/新增模型访问权限/)).toBeNull();
+  });
+
+  it.each(["close", "switchToC"] as const)(
+    "stops A's polling on %s with a request still pending",
+    async (action) => {
+      const delayed = deferredStatuses();
+      const statuses = vi
+        .spyOn(adminPluginDeploymentsApi, "getUpdateStatuses")
+        .mockResolvedValueOnce({
+          items: [
+            buildStatus({ installation_id: "A", active_job: { ...buildJob(), trigger: "manual" } }),
+          ],
+        })
+        .mockReturnValueOnce(delayed.promise)
+        .mockResolvedValue({ items: [buildStatus({ installation_id: "C" })] });
+      const detail = renderDetail();
+      expect(await screen.findByText("更新任务排队中")).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+      detail[action]();
+      await act(async () => {
+        delayed.resolve({
+          items: [buildStatus({ installation_id: "B", supersedes_installation_id: "A" })],
+        });
+        await vi.advanceTimersByTimeAsync(4100);
+      });
+      expect(statuses).toHaveBeenCalledTimes(action === "close" ? 2 : 3);
+      expect(screen.queryByRole("dialog", { name: /RapidOCR B/ })).toBeNull();
+      if (action === "switchToC") {
+        expect(screen.getByRole("dialog", { name: /RapidOCR C/ })).toBeInTheDocument();
+      }
+    },
+  );
 });
 
 function makeTrainerEntry(

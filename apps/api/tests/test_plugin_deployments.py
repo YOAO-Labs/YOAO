@@ -269,6 +269,11 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
         async def get_plugin_installation(self, uid):
             return container_inst if uid == inst_id else None
 
+        async def get_plugin_installation_evidence(self, uid):
+            return {
+                "launch": {"container_id": "a" * 64, "image_id": "sha256:" + "b" * 64}
+            }
+
         async def get_plugin_asset_approval(self, uid):
             return {
                 "revision": 1,
@@ -355,6 +360,10 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
             ).status_code == 403
 
             job_doc = store.read(f"{job_id}.json")
+            assert (
+                job_doc["payload"]["expected_launch_identity"]["container_id"]
+                == "a" * 64
+            )
             store.event(job_doc, "complete", "ok", status="succeeded", kind="success")
 
             actor_state["id"] = admin_user_id
@@ -807,6 +816,7 @@ async def test_multi_node_http_runner_heartbeat_claim_progress_and_isolation(
             )
             assert r_prog.status_code == 200
             prog_body = r_prog.json()
+            assert "payload" not in prog_body
             assert prog_body["phase"] == "pulling"
             assert any(
                 "Pulling from aap/rapidocr" in item["line"]
@@ -839,6 +849,20 @@ async def test_multi_node_http_runner_heartbeat_claim_progress_and_isolation(
             assert r_done.status_code == 200
             assert r_done.json()["status"] == "succeeded"
             assert len(r_done.json()["logs"]) >= 4
+
+            responses = iter((r_prog, r_done))
+            transport = _load_runner_module().HttpApiJobTransport(
+                "http://test",
+                "runner-secret",
+                http_client=SimpleNamespace(post=lambda path, json: next(responses)),
+            )
+            runner = {"deployment": "remote-17", "runner_id": "runner-17"}
+            image = claimed["payload"]["image"]
+            transport.report_progress(claimed, phase="pulling", **runner)
+            assert claimed["payload"]["image"] == image
+            assert claimed["phase"] == "pulling"
+            finished = transport.report_progress(claimed, status="succeeded", **runner)
+            assert finished == r_done.json()
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_db, None)
@@ -1890,6 +1914,35 @@ async def test_scoped_deployer_token_grants_runner_routes_and_rejects_general_ro
         assert settings_resp.status_code == 401
 
 
+def _ocr_image_manifest(image: str, device: str) -> dict:
+    return {
+        "plugin_id": "rapidocr",
+        "version": "1.0.0",
+        "publisher": "YOAO",
+        "license": "Apache-2.0",
+        "artifact": image,
+        "entrypoint": ["python", "-m", "server", "--port", "8000"],
+        "capabilities": ["inference", "ocr"],
+        "resource": {
+            "device": device,
+            "memory_mb": 2048,
+            "gpu_memory_mb": 2048 if device == "cuda" else 0,
+        },
+        "models": [
+            {
+                "id": "ocr-det",
+                "task": "ocr",
+                "is_interactive": False,
+                "supported_prompts": ["none"],
+                "supported_inputs": ["full_image"],
+                "supported_geometric_outputs": ["bbox"],
+            }
+        ],
+        "pools": {"ocr": {"cap": 1}},
+        "asset_manifest_sha256": "b" * 64,
+    }
+
+
 def test_p2a_cuda_without_gpu_refused_port_conflict_and_failure_cleanup(
     tmp_path, monkeypatch
 ):
@@ -1909,21 +1962,8 @@ def test_p2a_cuda_without_gpu_refused_port_conflict_and_failure_cleanup(
     shared_weights.write_bytes(b"weights-data")
 
     image = f"ghcr.io/yoao-labs/rapidocr-cuda@sha256:{'a' * 64}"
-    cuda_manifest = {
-        "plugin_id": "rapidocr",
-        "version": "1.0.0",
-        "artifact": image,
-        "entrypoint": ["python", "-m", "server", "--port", "8000"],
-        "resource": {"device": "cuda", "memory_mb": 2048, "gpu_memory_mb": 2048},
-        "models": [],
-        "pools": ["ocr"],
-        "allowed_asset_sources": [],
-        "asset_manifest_sha256": "b" * 64,
-    }
-    cpu_manifest = {
-        **cuda_manifest,
-        "resource": {"device": "cpu", "memory_mb": 1024, "gpu_memory_mb": None},
-    }
+    cuda_manifest = _ocr_image_manifest(image, "cuda")
+    cpu_manifest = _ocr_image_manifest(image, "cpu")
 
     fake_runtime = SimpleNamespace(
         inspect_image=lambda _img: SimpleNamespace(image_id=f"sha256:{'c' * 64}")
@@ -2535,26 +2575,58 @@ async def test_p2a_submit_job_resolves_tag_to_digest_and_rejects_spoofed_officia
     official_pinned = f"ghcr.io/yoao-labs/rapidocr@{official_digest}"
     spoof_pinned = f"ghcr.io/custom/spoofed-ocr@{spoof_digest}"
 
-    async def fake_resolve(image_ref, *, allowed_image_hosts, cached_images=()):
+    store.record_node_heartbeat(
+        {**store.heartbeat("local"), "host_os": "linux", "host_arch": "amd64"}
+    )
+
+    async def fake_resolve(image_ref, **kwargs):
         if "rapidocr:v1" in image_ref:
-            return {"resolved_image": official_pinned, "digest": official_digest}
+            return {
+                "resolved_image": official_pinned,
+                "digest": official_digest,
+                "version": "1.0.0",
+            }
         return {"resolved_image": spoof_pinned, "digest": spoof_digest}
 
-    monkeypatch.setattr(deploy_api, "resolve_oci_image_reference", fake_resolve)
+    monkeypatch.setattr(
+        "app.services.plugin_image_resolver.resolve_oci_image_reference", fake_resolve
+    )
     monkeypatch.setattr(
         catalog_mod,
         "get_cached_official_plugin_catalog",
-        lambda: SimpleNamespace(
+        lambda: catalog_mod.RemotePluginCatalogResponse(
+            source_repo="YOAO-Labs/YOAO-Plugins",
+            ref="main",
+            commit_sha="a" * 40,
+            cached=True,
+            synced_at="2026-12-19T00:00:00Z",
             items=[
-                SimpleNamespace(
+                catalog_mod.RemoteCatalogPluginItemOut(
                     catalog_id="rapidocr",
+                    category="inference",
                     extension_point="inference",
-                    source_tier="official",
-                    match_plugin_ids=("yoao.infer.rapidocr",),
-                    artifact=official_pinned,
-                    raw_manifest_json=None,
+                    scope_tier="platform",
+                    display_name="RapidOCR",
+                    version="1.0.0",
+                    publisher="YOAO",
+                    license="Apache-2.0",
+                    summary="OCR",
+                    capabilities=["inference"],
+                    homepage="https://example.com/rapidocr",
+                    source_url="https://example.com/rapidocr",
+                    repo_path="plugins/inference/rapidocr",
+                    commit_sha="a" * 40,
+                    content_hash="b" * 64,
+                    target_artifacts=[
+                        catalog_mod.CatalogTargetArtifactOut(
+                            arch="amd64",
+                            device="cpu",
+                            artifact="ghcr.io/yoao-labs/rapidocr:v1",
+                            entrypoint=["python", "-m", "rapidocr.server"],
+                        )
+                    ],
                 )
-            ]
+            ],
         ),
     )
 
@@ -2723,7 +2795,7 @@ def test_p2a_runner_tag_resolution_post_activation_verification_and_restart_reco
         "inspect_image",
         lambda _img, runtime=None: {
             "image_id": f"sha256:{'8' * 64}",
-            "manifest": {"resource": {"device": "cuda"}},
+            "manifest": _ocr_image_manifest(pinned_img, "cuda"),
             "prepare_assets_command": None,
             "qualification_command": None,
         },
@@ -2964,9 +3036,8 @@ def test_p2a_runner_tag_resolution_post_activation_verification_and_restart_reco
     assert store.status()["available"] is False
 
 
-def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_shared_weights(
-    tmp_path,
-):
+@pytest.fixture
+def active_local_container(tmp_path):
     from yoao.errors import SDKError
     from yoao.plugin_deployment import LocalPluginConfig, LocalPluginDeployment
     from yoao_inference_contract.plugin import (
@@ -2978,11 +3049,9 @@ def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_sh
         PluginResourceBinding,
     )
 
-    state_dir = tmp_path / "inst-state"
-    shared_weights_dir = tmp_path / "shared-weights"
-    shared_weights_dir.mkdir()
-    shared_weight_file = shared_weights_dir / "rapidocr-v5.onnx"
-    shared_weight_file.write_bytes(b"shared-immutable-weights")
+    state_root = tmp_path / "state"
+    state_root.mkdir(mode=0o700)
+    state_dir = state_root / "inst-state"
 
     artifact = f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}"
     manifest = PluginManifest.model_validate(
@@ -3066,6 +3135,19 @@ def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_sh
         def exists(self, _container):
             return bool(docker_state["exists"])
 
+        def create_candidate(self, _container):
+            call_log.append("create_candidate")
+            docker_state["container_id"] = "e" * 64
+            return {"id": docker_state["container_id"]}
+
+        def start_candidate(self, container, container_id, *, may_start):
+            assert container_id == docker_state["container_id"]
+            if may_start:
+                call_log.append("start_candidate")
+                docker_state["started_at"] = "2026-12-18T10:01:00Z"
+                return self.ensure_started(container)
+            return self.verify_running(container)
+
         def stop_and_remove(self, _container, cid, started_at):
             call_log.append(f"stop_and_remove:{cid[:8]}:{started_at}")
             if docker_state["fail_stop"]:
@@ -3114,6 +3196,11 @@ def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_sh
             return self._resp()
 
         def activate(self, _inst_id, req):
+            assert req.expected_revision == self.rev
+            if self.status == "active":
+                if req.receipt != self.launch:
+                    raise SDKError("another launch is active")
+                return self._resp()
             call_log.append("activate")
             self.status = "active"
             self.rev += 1
@@ -3155,6 +3242,114 @@ def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_sh
     )
     dep.prepare(cfg)
     dep.install()
+    return dep, plugins_api, docker_state, call_log
+
+
+@pytest.mark.parametrize(
+    ("fresh_job", "outcome"),
+    [
+        (False, "committed"),
+        (True, "committed"),
+        (False, "runtime_changed"),
+        (True, "runtime_changed"),
+        (False, "not_committed"),
+    ],
+)
+def test_runner_recovers_only_confirmed_local_container_restart(
+    tmp_path, monkeypatch, active_local_container, fresh_job, outcome
+):
+    from yoao.plugin_deployment import LocalPluginDeployment
+
+    dep, plugins_api, docker_state, call_log = active_local_container
+    store = PluginDeployJobStore(tmp_path / "ops")
+    runner = _load_runner_module().PluginDeployerRunner(
+        deployment="local",
+        api_url=dep.api_origin,
+        store=store,
+        state_root=dep.store.directory.parent,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100],
+        runtime=dep.docker,
+        deployment_factory=lambda path: LocalPluginDeployment(
+            plugins_api, dep.api_origin, path, docker=dep.docker
+        ),
+    )
+    runner.write_heartbeat()
+
+    def start():
+        job = store.reserve(
+            action="start_inference_container",
+            payload={
+                "installation_id": str(plugins_api.inst_id),
+                "expected_revision": plugins_api.rev,
+                "expected_launch_identity": {
+                    "container_id": plugins_api.launch.container_id,
+                    "image_id": plugins_api.launch.image_id,
+                },
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="local",
+            expected_runner_id=runner.runner_id,
+        )
+        store.publish(job["id"])
+        return runner.poll_once()
+
+    activate = plugins_api.activate
+
+    def lose_response(installation_id, request):
+        if outcome != "not_committed":
+            activate(installation_id, request)
+        raise TimeoutError("activation result unknown")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(plugins_api, "activate", lose_response)
+        if fresh_job:
+            with pytest.raises(TimeoutError):
+                dep.restart()
+        else:
+            failed = start()
+            assert failed["status"] == "failed"
+            assert failed["requires_inspection"]
+
+    candidate = dep.store.load()["restart_candidate"]
+    revision = plugins_api.rev
+    if outcome == "runtime_changed":
+        docker_state["started_at"] = "2026-12-18T10:02:00Z"
+    call_log.clear()
+    if fresh_job:
+        result = start()
+        assert result["status"] == ("succeeded" if outcome == "committed" else "failed")
+    else:
+        runner.recover()
+        result = store.read(f"{failed['id']}.json")
+
+    assert plugins_api.rev == revision
+    assert call_log == []
+    assert result["requires_inspection"] == (outcome != "committed")
+    assert store.status()["available"] == (outcome == "committed")
+    receipt = dep.store.load()
+    if outcome == "committed":
+        assert receipt["launch"] == plugins_api.launch.model_dump(mode="json")
+        assert receipt["started_at"] == docker_state["started_at"]
+        assert "restart_candidate" not in receipt
+    else:
+        assert receipt["restart_candidate"] == candidate
+        assert receipt["requires_inspection"]
+
+
+def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_shared_weights(
+    tmp_path, active_local_container
+):
+    from yoao.errors import SDKError
+
+    dep, plugins_api, docker_state, call_log = active_local_container
+    state_dir = dep.store.directory
+    shared_weights_dir = tmp_path / "shared-weights"
+    shared_weights_dir.mkdir()
+    shared_weight_file = shared_weights_dir / "rapidocr-v5.onnx"
+    shared_weight_file.write_bytes(b"shared-immutable-weights")
     local_asset = state_dir / "data" / "assets" / "cached.onnx"
     local_asset.parent.mkdir(parents=True, exist_ok=True)
     local_asset.write_bytes(b"cached-model-asset")
@@ -3385,9 +3580,11 @@ async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled
         assert "Docker" in reject_container.text
 
         monkeypatch.setattr(
-            deploy_api,
-            "_is_verified_official_catalog_entry",
-            lambda cid: cid == "rapidocr",
+            "app.services.plugin_catalog_sync.get_official_catalog_item",
+            __import__(
+                "app.services.plugin_catalog_sync",
+                fromlist=["get_builtin_official_catalog_item"],
+            ).get_builtin_official_catalog_item,
         )
         reject_unverified_catalog = await async_client.post(
             "/api/v1/admin/plugin-deployments/jobs",
@@ -3467,6 +3664,9 @@ async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled
             },
         )
         assert accept_uv.status_code == 202
+        accepted = store.read(f"{accept_uv.json()['id']}.json")["payload"]
+        assert not accepted["catalog_verified_official"]
+        assert not accepted["auto_approve_official_assets"]
 
 
 def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_preserves_inspection_on_retire(
@@ -3770,6 +3970,10 @@ def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and
 @pytest.mark.asyncio
 async def test_p2b_bo0569_postgres_typed_uv_process_identity_and_strict_64_hex_container_id(
     db_session,
+    httpx_client,
+    super_admin,
+    tmp_path,
+    monkeypatch,
 ):
     from uuid import uuid5
 
@@ -3988,6 +4192,50 @@ async def test_p2b_bo0569_postgres_typed_uv_process_identity_and_strict_64_hex_c
     )
     assert uv_active_1.installation.status == "active"
 
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(tmp_path))
+    store = PluginDeployJobStore(tmp_path)
+    _write_heartbeat(store, owned_installations=[str(inst_id), str(container_inst_id)])
+    for item, identity in (
+        (
+            uv_active_1,
+            {
+                "pid": 31001,
+                "pgid": 31001,
+                "start_ticks": "555111",
+                "launch_generation": 1,
+            },
+        ),
+        (ct_recorded, {"container_id": "f" * 64, "image_id": "sha256:" + "e" * 64}),
+    ):
+
+        async def submit(**extra):
+            return await httpx_client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                headers={"Authorization": f"Bearer {super_admin[1]}"},
+                json={
+                    "action": "stop_inference_container",
+                    "expected_deployment": "host-a",
+                    "expected_runner_id": "runner-1",
+                    "manage_inference": {
+                        "installation_id": str(item.installation.installation_id),
+                        "expected_revision": item.installation.revision,
+                        **extra,
+                    },
+                },
+            )
+
+        stale = {next(iter(identity)): "stale"}
+        assert (await submit(expected_launch_identity=stale)).status_code == 409
+        accepted = await submit()
+        assert accepted.status_code == 202, accepted.text
+        claimed = store.claim_next_job(deployment="host-a", runner_id="runner-1")
+        assert claimed["payload"]["expected_launch_identity"] == identity
+        if item is uv_active_1:
+            exit_job = claimed
+        store.event(claimed, "complete", "ok", status="succeeded", kind="success")
+
     uv_disabled_1 = await topo.command_plugin_installation(
         inst_id,
         uv_active_1.installation.revision,
@@ -3995,17 +4243,51 @@ async def test_p2b_bo0569_postgres_typed_uv_process_identity_and_strict_64_hex_c
     )
     assert uv_disabled_1.installation.status == "disabled"
 
-    quiesce_ev_1 = {
-        **activate_ev_1,
-        "generation": None,
-        "operation_id": str(uuid4()),
-        "pool_ids": ["ocr"],
+    token = uuid4().hex
+    monkeypatch.setattr(settings, "plugin_deployer_runner_token", token)
+    observation = {
+        "job_id": exit_job["id"],
+        "runner_id": "runner-1",
+        "host_boot_id": str(uuid4()),
+        "launch": receipt_gen1_dict,
     }
-    uv_quiesced_1 = await topo.command_plugin_installation(
-        inst_id,
-        uv_disabled_1.installation.revision,
-        "quiesce",
-        quiesce_ev_1,
+
+    async def quiesce_exited(bearer=token, **changes):
+        return await httpx_client.post(
+            f"/api/v1/admin/ml-integrations/plugins/installations/{inst_id}/quiesce",
+            headers={"Authorization": f"Bearer {bearer}"},
+            json={
+                "expected_revision": uv_disabled_1.installation.revision,
+                "process_exit": {**observation, **changes},
+            },
+        )
+
+    assert (await quiesce_exited(super_admin[1])).status_code == 403
+    assert (await quiesce_exited()).status_code == 409
+    retry = store.reserve(
+        action="start_inference_container",
+        payload={
+            **exit_job["payload"],
+            "expected_revision": uv_disabled_1.installation.revision,
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="host-a",
+        expected_runner_id="runner-1",
+    )
+    store.publish(retry["id"])
+    store.claim_next_job(deployment="host-a", runner_id="runner-1")
+    observation["job_id"] = retry["id"]
+    assert (await quiesce_exited(runner_id="other")).status_code == 409
+    wrong = {**receipt_gen1_dict, "start_ticks": "555112"}
+    assert (await quiesce_exited(launch=wrong)).status_code == 409
+    response = await quiesce_exited()
+    assert response.status_code == 200, response.text
+    assert response.json()["safe_to_stop"] is True
+    assert response.json()["process_launch"] == receipt_gen1_dict
+    uv_quiesced_1 = await topo.get_plugin_installation(inst_id)
+    assert (
+        uv_quiesced_1.installation.revision == uv_disabled_1.installation.revision + 1
     )
 
     stale_receipt_dict = {

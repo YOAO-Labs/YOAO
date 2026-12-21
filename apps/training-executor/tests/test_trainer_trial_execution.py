@@ -101,6 +101,10 @@ def test_executor_supervisor_runs_container_trial_via_v1_train_spec_without_s3_u
             if spec.command[-1] == "describe":
                 return json.dumps(caps)
             if "validate-config" in spec.command:
+                assert spec.command[-2:] == (
+                    "--spec",
+                    "/work/input/validate-config.json",
+                )
                 in_mount = next(m for m in spec.mounts if m.target == "/work/input")
                 assert in_mount.readonly is True
                 return json.dumps(
@@ -336,6 +340,9 @@ if cmd == "describe":
     }))
     sys.exit(0)
 if cmd == "validate-config":
+    assert sys.argv[2] == "--spec"
+    with open(sys.argv[3], encoding="utf-8") as fp:
+        assert json.load(fp)["framework_id"] == "demo"
     print(json.dumps({
         "protocol_version": "yoao-trainer/v1",
         "valid": True,

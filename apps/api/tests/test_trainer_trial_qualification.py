@@ -69,7 +69,7 @@ from training_contract.trainer_plugin import (
 
 cmd = sys.argv[1]
 if cmd == "validate-config":
-    cfg_path = pathlib.Path(sys.argv[sys.argv.index("--config") + 1])
+    cfg_path = pathlib.Path(sys.argv[sys.argv.index("--spec") + 1])
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     res = ValidateConfigResultV1(
         protocol_version=TRAINER_PROTOCOL_VERSION,

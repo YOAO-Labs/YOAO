@@ -42,6 +42,7 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 - **生产级数据集与灵活存储**：提供独立数据集工作台与质量复核（异常图与重复检测），支持本地受控目录、S3、SFTP 原地引用或托管导入，并可通过跨网络只读站点 Agent 接入远端存储。
 - **协作审核与开放交付**：内置 Data Manager 多维视图、角色与项目职责分离、批次分派、审阅工作台与问题讨论线程，支持导出 COCO、YOLO、DAVIS、MOT、KITTI、NuScenes 等主流格式。
 - **插件化推理与开放生态**：推理后端与核心平台解耦，可按需安装官方插件或基于插件 SDK 扩展自定义模型；提供完整 OpenAPI 契约与 `yoao-sdk`（Python SDK / CLI / TUI），便于接入自动化流水线。
+  - SSH 受管实例失联后，查看日志和预检不会启用实例。仅在确认原启动作业后选择[恢复并启用远程实例](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#停用重启升级与卸载)。
 
 <table>
   <tr>
@@ -103,6 +104,9 @@ pnpm docs:dev
 
 - **[在线文档站](https://yoao-labs.github.io/YOAO-Docs/)** — 完整的用户、开发、API 与运维文档
 - **[使用指南](https://yoao-labs.github.io/YOAO-Docs/user-guide/)** — 项目管理、数据集、多模态工作台、AI 预标注、审阅与在线学习
+- **[独立 uv 安装与远端数据通道](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#remote-inputs)** — 在插件市场自动匹配目标机安装包。远端无法直连存储时，单独授权受限 SSH 通道，并核对推理读图或训练控制回程。
+- **[按需下载模型权重](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#model-weights)** — 对声明按需权重的 RapidOCR、YOLO 独立 uv 安装，在实例详情选择规格、核对许可和文件大小，再由目标机下载。
+- **[推理插件更新与恢复](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#instance-recovery)** — 核对目标机与制品摘要、切流后的实例选择、定时顺延、断线核查和本机 CPU 进程异常退出后的恢复。升级部署前请先[隔离部署队列](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#plugin-queue)。
 - **[开发文档](https://yoao-labs.github.io/YOAO-Docs/dev/)** — 架构概念、本地开发、Python SDK 与 ML 协议
 - **[API 参考](https://yoao-labs.github.io/YOAO-Docs/api/)** — OpenAPI 契约与模块接口指南，包括[服务池与可见项目绑定数](https://yoao-labs.github.io/YOAO-Docs/api/guides/ml-backend#服务池管理与观测)、[外部预测导入、预检与审计](https://yoao-labs.github.io/YOAO-Docs/api/guides/import)、[单请求读取托管任务原图](https://yoao-labs.github.io/YOAO-Docs/api/guides/verified-content#单请求读取托管任务原图)和[视频原件准备、范围读取与租约归还](https://yoao-labs.github.io/YOAO-Docs/api/guides/verified-content#视频原件准备与范围读取)。
 - **[系统健康与性能监控](https://yoao-labs.github.io/YOAO-Docs/user-guide/superadmin/system-monitoring)** — 在 Web `/health` 查看服务探测和按宿主机归并的推理资源。性能快照沿用 `/ws/ml-backend-stats`；API `/health` 仍是健康探针。

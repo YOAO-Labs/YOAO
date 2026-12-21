@@ -180,12 +180,12 @@ def evaluate_installation_update_status(
     policy: PluginUpdatePolicy,
     installed_version: str | None,
     installed_artifact: str | None,
-    installed_lockfile_sha256: str | None = None,
+    installed_package_sha256: str | None = None,
     running_version: str | None = None,
     running_artifact: str | None = None,
     upstream_version: str | None = None,
     upstream_artifact: str | None = None,
-    upstream_lockfile_sha256: str | None = None,
+    upstream_package_sha256: str | None = None,
     tracked_image_ref: str | None = None,
     installed_content_hash: str | None = None,
     upstream_content_hash: str | None = None,
@@ -218,9 +218,9 @@ def evaluate_installation_update_status(
     superseded_by_installation_id: str | None = None,
     supersedes_installation_id: str | None = None,
 ) -> UpdateCandidateEvaluation:
-    installed_digest = _extract_digest(installed_artifact) or installed_lockfile_sha256
+    installed_digest = _extract_digest(installed_artifact) or installed_package_sha256
     running_digest = _extract_digest(running_artifact) or installed_digest
-    upstream_digest = _extract_digest(upstream_artifact) or upstream_lockfile_sha256
+    upstream_digest = _extract_digest(upstream_artifact) or upstream_package_sha256
 
     effective_policy: PluginUpdatePolicy = (
         "external_manual" if execution_mode == "direct" else policy
@@ -231,7 +231,8 @@ def evaluate_installation_update_status(
         and installed_version
         and upstream_version.strip() != installed_version.strip()
     )
-    digest_changed = bool(
+    unknown_package = bool(upstream_package_sha256 and not installed_package_sha256)
+    digest_changed = unknown_package or bool(
         upstream_digest
         and installed_digest
         and upstream_digest.strip().lower() != installed_digest.strip().lower()
@@ -258,6 +259,8 @@ def evaluate_installation_update_status(
         incompatibility_reason = f"上游主版本由 v{inst_major} 变更为 v{up_major}，可能存在不兼容变更，需人工确认升级"
 
     reconfirm_reasons: list[str] = []
+    if unknown_package:
+        reconfirm_reasons.append("当前安装没有可核验的插件包摘要，请确认后更新")
     added_perms = sorted(
         _normalize_str_set(upstream_permissions)
         - _normalize_str_set(installed_permissions)
@@ -320,14 +323,6 @@ def evaluate_installation_update_status(
     if resolved_candidate is None:
         if upstream_artifact and "@sha256:" in upstream_artifact:
             resolved_candidate = upstream_artifact
-        elif (
-            upstream_digest
-            and installed_artifact
-            and "@sha256:" in installed_artifact
-            and upstream_digest.startswith("sha256:")
-        ):
-            repo_part = installed_artifact.split("@sha256:", 1)[0]
-            resolved_candidate = f"{repo_part}@{upstream_digest}"
 
     interruption_expected = recommended_strategy == "drain_and_replace"
 
@@ -381,7 +376,7 @@ def evaluate_installation_update_status(
         and not traffic_halted
         and not interruption_expected
         and not additional_blocked_reasons
-        and (resolved_candidate is not None or execution_mode == "uv_venv")
+        and (resolved_candidate is not None or bool(upstream_package_sha256))
     )
 
     return UpdateCandidateEvaluation(
@@ -426,6 +421,43 @@ def evaluate_installation_update_status(
     )
 
 
+def _event_time(at: str | None) -> datetime:
+    if not at:
+        return datetime.min.replace(tzinfo=UTC)
+    value = datetime.fromisoformat(at)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _newer_result(at: str, saved: Mapping[str, Any] | None) -> bool:
+    return saved is None or _event_time(at) > _event_time(saved.get("at"))
+
+
+def _merge_check_snapshot(state: dict[str, Any], check: Mapping[str, Any]) -> bool:
+    checked_at = state["last_checked_at"]
+    if checked_at and _event_time(check.get("last_checked_at")) <= _event_time(
+        checked_at
+    ):
+        return False
+    for key in tuple(state):
+        if key.startswith("upstream_") and key not in check:
+            del state[key]
+    for key, value in check.items():
+        if key.startswith("upstream_") or key in {
+            "last_checked_at",
+            "last_check_error",
+            "offline",
+            "target_supported",
+            "target_unsupported_reason",
+            "supported_targets",
+        }:
+            state[key] = value
+    if _event_time(check.get("last_successful_check_at")) > _event_time(
+        state["last_successful_check_at"]
+    ):
+        state["last_successful_check_at"] = check["last_successful_check_at"]
+    return True
+
+
 class PluginUpdateStateStore:
     def __init__(self, base_dir: Path) -> None:
         self.directory = base_dir / "update-state"
@@ -447,7 +479,7 @@ class PluginUpdateStateStore:
             "last_check_error": None,
             "upstream_version": None,
             "upstream_artifact": None,
-            "upstream_lockfile_sha256": None,
+            "upstream_package_sha256": None,
             "upstream_content_hash": None,
             "upstream_permissions": [],
             "upstream_models": [],
@@ -519,20 +551,27 @@ class PluginUpdateStateStore:
         with self._lock():
             return self._write_unlocked(installation_id, data)
 
+    def record_installed_package(self, installation_id: str, sha256: str) -> None:
+        with self._lock():
+            state = self.read(installation_id)
+            state["installed_package_sha256"] = sha256
+            self._write_unlocked(installation_id, state)
+
     def merge_check_state(
         self, installation_id: str, check_fields: Mapping[str, Any]
     ) -> dict[str, Any]:
         with self._lock():
             current = self.read(installation_id)
-            updated = {
-                **current,
-                **{
-                    k: v
-                    for k, v in check_fields.items()
-                    if k not in {"policy", "tracked_image_ref", "tracked_package_path"}
-                },
-            }
-            return self._write_unlocked(installation_id, updated)
+            if current["superseded_by_installation_id"]:
+                return current
+            if (
+                "tracked_image_ref" in check_fields
+                and check_fields["tracked_image_ref"] != current["tracked_image_ref"]
+            ):
+                return current
+            if not _merge_check_snapshot(current, check_fields):
+                return current
+            return self._write_unlocked(installation_id, current)
 
     def set_policy(
         self,
@@ -546,14 +585,26 @@ class PluginUpdateStateStore:
             raise PluginUpdateRejectedError(f"不支持的更新策略：{policy!r}")
         with self._lock():
             state = self.read(installation_id)
+            if state["superseded_by_installation_id"]:
+                raise PluginUpdateRejectedError(
+                    "该实例已被替换，请在新实例上修改更新策略。"
+                )
             state["policy"] = policy
             if tracked_image_ref is not None:
                 cleaned = tracked_image_ref.strip()
-                state["tracked_image_ref"] = cleaned or None
+                if state["tracked_image_ref"] != (cleaned or None):
+                    state["tracked_image_ref"] = cleaned or None
+                    state = {
+                        key: value
+                        for key, value in state.items()
+                        if not key.startswith("upstream_")
+                    }
+                    state["last_checked_at"] = None
+                    state["last_check_error"] = None
             if tracked_package_path is not None:
                 cleaned_pkg = tracked_package_path.strip()
                 state["tracked_package_path"] = cleaned_pkg or None
-            state["updated_at"] = _utc_now_iso()
+            state["policy_updated_at"] = state["updated_at"] = _utc_now_iso()
             return self._write_unlocked(installation_id, state)
 
     def record_cutover_outcome(
@@ -563,62 +614,59 @@ class PluginUpdateStateStore:
         job_id: str,
         status: UpdateLastResultStatus,
         message: str,
+        at: str,
         trigger: UpdateTrigger = "manual",
         candidate_installation_id: str | None = None,
         traffic_halted: bool = False,
         carry_to_candidate: bool = False,
         new_installed_content_hash: str | None = None,
     ) -> dict[str, Any]:
-        now_iso = _utc_now_iso()
-        state = self.read(installation_id)
-        result_record = {
-            "job_id": job_id,
-            "status": status,
-            "message": message,
-            "at": now_iso,
-            "trigger": trigger,
-            "previous_installation_id": installation_id,
-            "candidate_installation_id": candidate_installation_id,
-        }
-        state["last_result"] = result_record
-        state["traffic_halted"] = bool(traffic_halted)
-        state["updated_at"] = now_iso
-        if status == "succeeded" and candidate_installation_id:
-            state["superseded_by_installation_id"] = candidate_installation_id
-        saved = self.write(installation_id, state)
+        with self._lock():
+            state = self.read(installation_id)
+            if state["superseded_by_installation_id"] or not _newer_result(
+                at, state["last_result"]
+            ):
+                return state
+            state["last_result"] = {
+                "job_id": job_id,
+                "status": status,
+                "message": message,
+                "at": at,
+                "trigger": trigger,
+                "previous_installation_id": installation_id,
+                "candidate_installation_id": candidate_installation_id,
+            }
+            if status != "deferred_busy":
+                state["traffic_halted"] = traffic_halted
+            state["updated_at"] = _utc_now_iso()
+            if status == "succeeded" and candidate_installation_id:
+                state["superseded_by_installation_id"] = candidate_installation_id
+                if carry_to_candidate:
+                    self._carry_to_candidate_unlocked(
+                        state, candidate_installation_id, new_installed_content_hash
+                    )
+            return self._write_unlocked(installation_id, state)
 
-        if carry_to_candidate and candidate_installation_id and status == "succeeded":
-            cand_state = self.read(candidate_installation_id)
-            cand_state.update(
-                {
-                    "policy": state.get("policy") or "notify_only",
-                    "tracked_image_ref": state.get("tracked_image_ref"),
-                    "tracked_package_path": state.get("tracked_package_path"),
-                    "last_checked_at": state.get("last_checked_at"),
-                    "last_successful_check_at": state.get("last_successful_check_at"),
-                    "last_check_error": None,
-                    "upstream_version": state.get("upstream_version"),
-                    "upstream_artifact": state.get("upstream_artifact"),
-                    "upstream_lockfile_sha256": state.get("upstream_lockfile_sha256"),
-                    "upstream_content_hash": state.get("upstream_content_hash"),
-                    "installed_content_hash": (
-                        new_installed_content_hash
-                        or state.get("upstream_content_hash")
-                        or state.get("installed_content_hash")
-                    ),
-                    "upstream_permissions": list(
-                        state.get("upstream_permissions") or []
-                    ),
-                    "upstream_models": list(state.get("upstream_models") or []),
-                    "upstream_source_tier": state.get("upstream_source_tier"),
-                    "traffic_halted": False,
-                    "last_result": result_record,
-                    "supersedes_installation_id": installation_id,
-                    "updated_at": now_iso,
-                }
+    def _carry_to_candidate_unlocked(
+        self, state: Mapping[str, Any], candidate_id: str, content_hash: str | None
+    ) -> None:
+        candidate = self.read(candidate_id)
+        candidate["supersedes_installation_id"] = state["installation_id"]
+        result = state["last_result"]
+        if _event_time(candidate.get("policy_updated_at")) < _event_time(result["at"]):
+            for key in ("policy", "tracked_image_ref", "tracked_package_path"):
+                candidate[key] = state[key]
+        _merge_check_snapshot(candidate, state)
+        if _newer_result(result["at"], candidate["last_result"]):
+            candidate["last_result"] = result
+            candidate["traffic_halted"] = False
+            candidate["updated_at"] = state["updated_at"]
+            candidate["installed_content_hash"] = (
+                content_hash
+                or state.get("upstream_content_hash")
+                or state.get("installed_content_hash")
             )
-            self.write(candidate_installation_id, cand_state)
-        return saved
+        self._write_unlocked(candidate_id, candidate)
 
 
 def find_installation_update_jobs(
@@ -628,6 +676,7 @@ def find_installation_update_jobs(
     target = str(installation_id).strip()
     active_job: dict[str, Any] | None = None
     latest_terminal: dict[str, Any] | None = None
+    latest_terminal_at: datetime | None = None
     for job in store.jobs():
         if job.get("action") != "update_inference_plugin":
             continue
@@ -640,14 +689,16 @@ def find_installation_update_jobs(
         if target not in {job_inst, cand_inst}:
             continue
         status = str(job.get("status") or "")
-        if status in {"queued", "running"} or bool(job.get("requires_inspection")):
-            if target == job_inst and active_job is None:
+        if status in {"queued", "running"} or job.get("requires_inspection"):
+            if active_job is None and (
+                target == job_inst or job.get("requires_inspection")
+            ):
                 active_job = job
-        else:
-            if latest_terminal is None:
-                latest_terminal = job
-        if active_job is not None and latest_terminal is not None:
-            break
+            continue
+        at = _event_time(job.get("updated_at") or job.get("created_at"))
+        if latest_terminal_at is None or at > latest_terminal_at:
+            latest_terminal = job
+            latest_terminal_at = at
     return active_job, latest_terminal
 
 
@@ -680,17 +731,22 @@ def derive_last_result_from_job(
     saved_last_result: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
     if job is None:
-        return (
-            dict(saved_last_result) if isinstance(saved_last_result, Mapping) else None
-        )
+        return dict(saved_last_result) if saved_last_result is not None else None
     job_id = str(job.get("id") or "")
-    if (
-        isinstance(saved_last_result, Mapping)
-        and str(saved_last_result.get("job_id") or "") == job_id
-    ):
+    res = job.get("result") if isinstance(job.get("result"), Mapping) else {}
+    raw_outcome = str(res.get("outcome") or res.get("status") or "")
+    if job.get("requires_inspection") and raw_outcome in {
+        "switching_routing",
+        "cutover_uncertain",
+        "cutover_committed",
+    }:
+        if saved_last_result and saved_last_result.get("job_id") != job_id:
+            return dict(saved_last_result)
+        return None
+    at = job.get("updated_at") or job["created_at"]
+    if saved_last_result is not None and not _newer_result(at, saved_last_result):
         return dict(saved_last_result)
     payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
-    res = job.get("result") if isinstance(job.get("result"), Mapping) else {}
     trigger: UpdateTrigger = (
         "scheduled" if payload.get("trigger") == "scheduled" else "manual"
     )
@@ -702,7 +758,15 @@ def derive_last_result_from_job(
         if res.get("candidate_installation_id")
         else None
     )
-    raw_outcome = str(res.get("outcome") or res.get("status") or "")
+    message = res.get("message")
+    if (
+        raw_outcome == "cutover_committed"
+        and job.get("requires_inspection") is False
+        and cand_id
+        and res.get("active_installation_id") == cand_id
+    ):
+        raw_outcome = "succeeded"
+        message = "切流已提交，原作业中断，管理员已核查解锁。"
     if raw_outcome in {
         "succeeded",
         "no_change",
@@ -724,7 +788,7 @@ def derive_last_result_from_job(
         else:
             mapped_status = "failed"
     msg = str(
-        res.get("message")
+        message
         or job.get("error")
         or (
             job["events"][-1]["message"]
@@ -736,7 +800,7 @@ def derive_last_result_from_job(
         "job_id": job_id,
         "status": mapped_status,
         "message": msg,
-        "at": str(job.get("updated_at") or job.get("created_at") or _utc_now_iso()),
+        "at": at,
         "trigger": trigger,
         "previous_installation_id": prev_id,
         "candidate_installation_id": cand_id,

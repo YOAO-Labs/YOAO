@@ -361,6 +361,46 @@ async def test_create_is_frozen_idempotent_scoped_and_blocks_dataset_delete(
     )
 
 
+async def test_undelivered_preview_claim_fails_job_and_frees_cpu(
+    db_session, super_admin, httpx_client, training_config, monkeypatch, preview_objects
+):
+    row, path, headers, body = await preview(db_session, httpx_client, super_admin)
+    preview_id, job_id = row.id, row.async_job_id
+    claim = claim_body()
+
+    def disconnected(*args, **kwargs):
+        raise OSError(f"signing unavailable token={TOKEN}")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service.storage.client, "generate_presigned_url", disconnected)
+        with pytest.raises(OSError, match="signing unavailable"):
+            await service.claim(
+                db_session,
+                claim,
+                training_authority=bind_training_authority(db_session),
+            )
+
+    db_session.expunge_all()
+    saved = await db_session.get(TrainingPreview, preview_id)
+    job = await db_session.get(AsyncJob, job_id)
+    lease = await db_session.get(TrainingPreviewResourceLease, claim.resource_id)
+    assert saved.status == job.status == "failed"
+    assert saved.finish_digest and saved.completed_at and job.completed_at
+    assert job.error_message == saved.error_message
+    assert "signing unavailable" in job.error_message and TOKEN not in job.error_message
+    assert lease.preview_id is None
+    assert lease.fence_epoch == saved.lease_fence_epoch
+
+    queued = await httpx_client.post(
+        path, headers=headers, json={**body, "request_id": str(uuid.uuid4())}
+    )
+    assert queued.status_code == 202, queued.text
+    assigned = await service.claim(
+        db_session, claim_body(), training_authority=bind_training_authority(db_session)
+    )
+    assert assigned["preview_id"] == queued.json()["id"]
+
+
 async def test_claim_replay_fences_lost_boot_and_keeps_cpu_until_exit(
     db_session,
     super_admin,

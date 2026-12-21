@@ -170,6 +170,7 @@ async def _enqueue_inference_container_start(
     actor: IdentityActorFacts,
     request: Request,
     installation_id: UUID,
+    execution_mode: str,
     expected_revision: int,
 ) -> PluginInstanceStartResponse:
     """Queue a controlled container restart/start job on the host plugin deployer runner."""
@@ -178,6 +179,7 @@ async def _enqueue_inference_container_start(
             DeployerConflict,
             DeployerUnavailable,
             PluginDeployJobStore,
+            launch_identity_snapshot,
             plugin_deploy_operations_directory,
         )
     except ImportError:
@@ -209,12 +211,18 @@ async def _enqueue_inference_container_start(
             },
         )
 
+    evidence = await InferenceTopologyData(db).get_plugin_installation_evidence(
+        installation_id
+    )
     try:
         job = store.reserve(
             action="start_inference_container",
             payload={
                 "installation_id": str(installation_id),
                 "expected_revision": expected_revision,
+                "expected_launch_identity": launch_identity_snapshot(
+                    execution_mode, evidence
+                ),
             },
             requested_by_id=str(actor.id),
             requested_by_role=actor.role,
@@ -880,6 +888,7 @@ async def start_manageable_plugin_instance(
             actor=actor,
             request=request,
             installation_id=inst_uuid,
+            execution_mode=inst.execution_mode,
             expected_revision=body.expected_revision,
         )
         response.status_code = 202

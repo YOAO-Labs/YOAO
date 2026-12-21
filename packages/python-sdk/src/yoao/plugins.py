@@ -12,6 +12,8 @@ from yoao_inference_contract.plugin import (
     PluginInstallationResponse,
     PreparePluginInstallation,
     PluginInstallationCommand,
+    PluginProcessExit,
+    PluginQuiesceRequest,
     PluginQuiesceResponse,
     RegisterDirectPluginRequest,
 )
@@ -149,13 +151,21 @@ class PluginInstallations:
         return PluginInstallationResponse.model_validate(response.json())
 
     def quiesce(
-        self, installation_id: str | UUID, expected_revision: int
+        self,
+        installation_id: str | UUID,
+        expected_revision: int,
+        *,
+        process_exit: PluginProcessExit | None = None,
     ) -> PluginQuiesceResponse:
-        request = PluginInstallationCommand(expected_revision=expected_revision)
+        request = PluginQuiesceRequest(
+            expected_revision=expected_revision, process_exit=process_exit
+        )
         response = self._http.request(
             "POST",
             f"/admin/ml-integrations/plugins/installations/{installation_id}/quiesce",
-            json=request.model_dump(mode="json"),
+            json=request.model_dump(mode="json", exclude_unset=True)
+            if process_exit
+            else {"expected_revision": expected_revision},
             timeout=300,
         )
         return PluginQuiesceResponse.model_validate(response.json())

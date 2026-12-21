@@ -710,7 +710,10 @@ export function normalizeInstalledPlugins(input: {
       : true;
     const quiesced = input.quiescedInferenceRevisions?.[inst.installation_id] === inst.revision;
     const compatCount = inst.manifest.managed_model_compatibility?.length ?? 0;
-    const pendingAssetGate = !assetApproved && summary.status !== "retired";
+    const pendingAssetGate =
+      !assetApproved &&
+      summary.status !== "retired" &&
+      !(runtimeKind === "uv_venv" && inst.manifest.weight_plan);
 
     entries.push({
       uid: `inference:${inst.installation_id}`,

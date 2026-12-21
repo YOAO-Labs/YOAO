@@ -44,7 +44,7 @@ mode = {mode!r}
 cmd = sys.argv[1]
 
 if cmd == "validate-config":
-    cfg_path = pathlib.Path(sys.argv[sys.argv.index("--config") + 1])
+    cfg_path = pathlib.Path(sys.argv[sys.argv.index("--spec") + 1])
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     if mode == "invalid_config":
         res = ValidateConfigResultV1(
@@ -285,6 +285,10 @@ def test_container_v1_trial_enforces_network_none_and_train_spec_cli(
             assert in_mount.readonly is True
             assert out_mount.readonly is False
             if "validate-config" in spec.command:
+                assert spec.command[-2:] == (
+                    "--spec",
+                    "/work/input/validate-config.json",
+                )
                 return json.dumps(
                     {
                         "protocol_version": "yoao-trainer/v1",

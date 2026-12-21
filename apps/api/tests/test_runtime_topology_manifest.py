@@ -94,6 +94,27 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
     assert api_env["PLUGIN_LAN_POLICY_ENABLED"] == "false"
     assert "MIGRATION_DATABASE_URL" not in api_env
     assert "JOBS_DISPATCH_DATABASE_URL" not in api_env
+    assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == str(
+        data / "plugin-deploy-operations"
+    )
+    assert "PLUGIN_CONTROL_API_URL" not in api_env
+    schedule = "PLUGIN_SCHEDULE_CAPABILITY_DIR"
+    channel = "PLUGIN_CHANNEL_CAPABILITY_DIR"
+    assert api_env[schedule] != api_env[channel]
+    for name in ["celery-beat", *(g.service_name for g in RUNTIME_WORKER_GROUPS)]:
+        scoped = build_manifest_service_env(name, all_secrets, runtime_config=cfg)
+        expected = {}
+        if name == "celery-worker":
+            expected[schedule] = api_env[schedule]
+        if name in {"celery-worker-gpu", "celery-worker-cpu"}:
+            expected[channel] = api_env[channel]
+        if expected:
+            expected["PLUGIN_CONTROL_API_URL"] = "http://127.0.0.1:18400"
+        assert {
+            key: scoped[key]
+            for key in PRIVILEGED_ENV_KEYS
+            if key.startswith("PLUGIN_") and key in scoped
+        } == expected, name
 
     runner_env = build_manifest_service_env(
         "plugin-deployer", all_secrets, runtime_config=cfg
@@ -101,12 +122,100 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
     assert set(runner_env) & set(PRIVILEGED_ENV_KEYS) == {
         "PLUGIN_DEPLOYER_RUNNER_TOKEN",
         "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
+        "PLUGIN_DEPLOY_OPERATIONS_DIR",
+        "PLUGIN_DEPLOYER_STATE_ROOT",
+        "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
     }
     assert "SECRET_KEY" not in runner_env
     assert "DATABASE_URL" not in runner_env
     assert "REDIS_URL" not in runner_env
     assert "MINIO_SECRET_KEY" not in runner_env
     assert len(PRIVILEGED_ENV_GRANTS) >= 20
+
+
+def _assert_control_isolation(services: dict, *, private_volume: bool) -> None:
+    api = services["api"]
+    api_env = api["environment"]
+    assert not api_env.get("PLUGIN_CONTROL_API_URL")
+    state = "plugin_control_state"
+    if private_volume:
+        assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == "/var/lib/yoao-plugin-control"
+    else:
+        assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == "/existing-api-state"
+    protected = {
+        state,
+        "plugin_schedule_capability",
+        "plugin_channel_capability",
+    }
+    runner_mount = next(
+        v
+        for v in api["volumes"]
+        if v["target"] == "/run/secrets/plugin_deployer_runner_token"
+    )
+    assert runner_mount["read_only"]
+    project_dir = Path(runner_mount["source"]).parent
+    for name, service in services.items():
+        env = service.get("environment", {})
+        volumes = service.get("volumes", [])
+        expected = {}
+        if name == "api" and private_volume:
+            expected[state] = ("/var/lib/yoao-plugin-control", False)
+        for scope, clients in (
+            ("schedule", {"celery-worker"}),
+            ("channel", {"celery-worker-gpu", "celery-worker-cpu"}),
+        ):
+            key = f"PLUGIN_{scope.upper()}_CAPABILITY_DIR"
+            if name == "api" or name in clients:
+                assert env[key] == api_env[key]
+                expected[f"plugin_{scope}_capability"] = (env[key], name != "api")
+            else:
+                assert not env.get(key), name
+        assert {
+            v["source"]: (v["target"], v.get("read_only", False))
+            for v in volumes
+            if v.get("source") in protected
+        } == expected, name
+        if not name.startswith("celery-"):
+            continue
+        assert not service.get("privileged")
+        assert not service.get("volumes_from")
+        for volume in volumes:
+            assert volume.get("source") != runner_mount["source"], name
+            if volume.get("type") == "bind":
+                source = Path(volume["source"])
+                assert source not in {
+                    project_dir,
+                    project_dir / "data",
+                    project_dir / "data/secrets",
+                    project_dir / ".env.production",
+                }, name
+                if source.is_relative_to(project_dir / "apps/api"):
+                    assert volume["read_only"], name
+            assert volume["target"] not in {
+                "/var/lib/yoao-plugin-control",
+                "/run/secrets/plugin_deployer_runner_token",
+            }, name
+            assert "docker.sock" not in str(volume), name
+        for key in (
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN",
+            "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
+            "PLUGIN_DEPLOY_OPERATIONS_DIR",
+            "PLUGIN_DEPLOYER_STATE_ROOT",
+            "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
+            "PLUGIN_CATALOG_GITHUB_TOKEN",
+        ):
+            assert not env.get(key), (name, key)
+        if expected:
+            assert env["PLUGIN_CONTROL_API_URL"] == "http://api:8000"
+            command = service["command"]
+            queues = command[command.index("-Q") + 1].split(",")
+            assert {
+                "celery-worker": "default",
+                "celery-worker-gpu": "ml",
+                "celery-worker-cpu": "ml.cpu",
+            }[name] in queues
+        else:
+            assert not env.get("PLUGIN_CONTROL_API_URL"), name
 
 
 @pytest.mark.skipif(
@@ -135,6 +244,14 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
                 "MINIO_TRAINING_BUCKET=training",
                 "MINIO_INPUTS_BUCKET=accepted-inputs",
                 f"INSIGHTS_REFRESH_DATABASE_URL_FILE={insights_file}",
+                f"PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE={tmp_path / 'runner-token'}",
+                "PLUGIN_DEPLOY_OPERATIONS_DIR=/existing-api-state",
+                "PLUGIN_DEPLOYER_STATE_ROOT=/private-state",
+                "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS=/private-builds",
+                "PLUGIN_CATALOG_GITHUB_TOKEN=private-catalog-token",
+                "PLUGIN_SCHEDULE_CAPABILITY_DIR=/unscoped-schedule",
+                "PLUGIN_CHANNEL_CAPABILITY_DIR=/unscoped-channel",
+                "PLUGIN_CONTROL_API_URL=http://unscoped",
             ]
         )
         + "\n",
@@ -146,6 +263,7 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
         "docker-compose.prod.yml",
         "docker-compose.lan-prod.yml",
         "infra/compose/docker-compose.compact.yml",
+        "infra/compose/docker-compose.plugin-deployer.yml",
     ):
         dest = tmp_path / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -204,10 +322,19 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
     assert worker_names.issubset(lan_default)
     assert "celery-beat" in lan_default
     assert len(lan_default) == 13
+    _assert_control_isolation(prod_services, private_volume=False)
+    _assert_control_isolation(lan_services, private_volume=True)
+    for stack in (
+        ["docker-compose.yml", "docker-compose.prod.yml"],
+        ["docker-compose.lan-prod.yml"],
+    ):
+        deployed = render([*stack, "infra/compose/docker-compose.plugin-deployer.yml"])
+        _assert_control_isolation(deployed, private_volume=True)
 
     compact_lan = render(
         ["docker-compose.lan-prod.yml", "infra/compose/docker-compose.compact.yml"]
     )
+    _assert_control_isolation(compact_lan, private_volume=True)
     assert len([name for name in compact_lan if "beat" in name]) == 1
     assert "--concurrency=2" in " ".join(compact_lan["celery-worker"]["command"])
     assert "--concurrency=2" in " ".join(compact_lan["celery-worker-cpu"]["command"])

@@ -855,7 +855,7 @@ def run_trainer_trial_qualification(
                     command=(
                         *validated_entrypoint,
                         "validate-config",
-                        "--config",
+                        "--spec",
                         "/work/input/validate-config.json",
                     ),
                     network="none",
@@ -909,7 +909,7 @@ def run_trainer_trial_qualification(
                 [
                     *validated_entrypoint,
                     "validate-config",
-                    "--config",
+                    "--spec",
                     str(fixture.validate_config_path),
                 ],
                 cwd=package_dir,

@@ -84,11 +84,27 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
     ),
     "GPU_ARBITER_COLLECTOR_DATABASE_URL": ("celery-worker-gpu-control", "inference"),
     "PLUGIN_DEPLOYER_RUNNER_TOKEN": ("api", "plugin-deployer"),
+    "PLUGIN_CATALOG_GITHUB_TOKEN": ("api",),
+    "PLUGIN_DEPLOY_OPERATIONS_DIR": ("api", "plugin-deployer"),
+    "PLUGIN_DEPLOYER_STATE_ROOT": ("api", "plugin-deployer"),
+    "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS": ("api", "plugin-deployer"),
+    "PLUGIN_SCHEDULE_CAPABILITY_DIR": ("api", "celery-worker"),
+    "PLUGIN_CHANNEL_CAPABILITY_DIR": ("api", "celery-worker-gpu", "celery-worker-cpu"),
+    "PLUGIN_CONTROL_API_URL": (
+        "celery-worker",
+        "celery-worker-gpu",
+        "celery-worker-cpu",
+    ),
 }
 
 
 def _env_names(key: str) -> tuple[str, ...]:
-    return (key,) if key.endswith("_FILE") else (key, f"{key}_FILE")
+    if (
+        key.endswith(("_FILE", "_DIR", "_ROOT", "_ROOTS"))
+        or key == "PLUGIN_CONTROL_API_URL"
+    ):
+        return (key,)
+    return (key, f"{key}_FILE")
 
 
 PRIVILEGED_ENV_KEYS: frozenset[str] = frozenset(
@@ -318,6 +334,13 @@ def build_manifest_service_env(
         env["PLUGIN_DEPLOY_OPERATIONS_DIR"] = str(
             runtime_config.data_dir / "plugin-deploy-operations"
         )
+        env["PLUGIN_SCHEDULE_CAPABILITY_DIR"] = str(
+            runtime_config.data_dir / "plugin-schedule-capability"
+        )
+        env["PLUGIN_CHANNEL_CAPABILITY_DIR"] = str(
+            runtime_config.data_dir / "plugin-channel-capability"
+        )
+        env["PLUGIN_CONTROL_API_URL"] = runtime_config.api_url
         env["PLUGIN_DEPLOYER_STATE_ROOT"] = str(runtime_config.runner_state_root)
         env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = str(
             runtime_config.runner_package_root

@@ -25,7 +25,9 @@ from yoao_inference_contract.plugin import (
     PluginInstallationCommand,
     PluginInstallationResponse,
     PluginLaunchReceipt,
+    PluginProcessExit,
     PluginProcessLaunchReceipt,
+    PluginQuiesceRequest,
     PluginQuiesceResponse,
     PreparePluginInstallation,
     RegisterDirectPluginRequest,
@@ -33,9 +35,20 @@ from yoao_inference_contract.plugin import (
 from yoao_inference_contract.plugin_assets import (
     PluginAssetApprovalState,
     PluginAssetApprovalUpdate,
+    PluginWeightRequest,
 )
 from app.db.enums import UserRole
-from app.deps import get_db, require_plugin_deployer_auth, require_roles
+from app.deps import (
+    PLUGIN_DEPLOYER_ROLE,
+    get_db,
+    require_plugin_deployer_auth,
+    require_roles,
+)
+from app.services.plugin_deploy_operations import (
+    PluginDeployJobStore,
+    launch_identity_snapshot,
+    plugin_deploy_operations_directory,
+)
 from app.schemas.ml_backend import _validate_ml_backend_url
 from app.services.audit import AuditService
 from app.services.identity_contracts import IdentityActorFacts
@@ -505,6 +518,52 @@ async def set_asset_approval(
 ):
     topology = InferenceTopologyData(db)
     installation = await _installation(db, installation_id)
+    plan = installation.installation.manifest.weight_plan
+    if plan is not None:
+        if admin.role != PLUGIN_DEPLOYER_ROLE or data.weight_job_id is None:
+            raise HTTPException(403, detail="按需权重只能由部署节点在核验文件后确认")
+        store = PluginDeployJobStore(plugin_deploy_operations_directory())
+        try:
+            with store.lock():
+                job = store.read(f"{data.weight_job_id}.json")
+            store.validate_job(job, str(data.weight_job_id))
+            payload = job["payload"]
+            if job["status"] != "running":
+                raise _conflict()
+            state = PluginAssetApprovalState.model_validate(
+                await topology.get_plugin_asset_approval(installation_id)
+            )
+            if job["action"] == "update_inference_plugin":
+                if payload.get("candidate_installation_id") != str(installation_id):
+                    raise _conflict()
+                previous = PluginAssetApprovalState.model_validate(
+                    await topology.get_plugin_asset_approval(
+                        UUID(payload["installation_id"])
+                    )
+                )
+                intent = PluginWeightRequest.for_update(
+                    plan, previous, payload["expected_asset_revision"], state
+                )
+            elif (
+                job["action"] == "prepare_inference_weights"
+                or (
+                    job["action"] == "manage_inference_ssh"
+                    and payload.get("operation") == "prepare_weights"
+                )
+            ) and (
+                payload["installation_id"] == str(installation_id)
+                and payload["expected_revision"] == installation.installation.revision
+            ):
+                intent = PluginWeightRequest.model_validate(payload["weights"])
+            else:
+                raise _conflict()
+            weights = intent.resolve(plan, state)
+            if data != intent.approval(
+                state, weights, installation.installation.revision, data.weight_job_id
+            ):
+                raise _conflict()
+        except (FileNotFoundError, ValueError):
+            raise _conflict() from None
     model_ids = {item.id for item in installation.installation.manifest.models}
     if any(item.model_id not in model_ids for item in data.descriptor.selections):
         raise HTTPException(
@@ -526,6 +585,15 @@ async def set_asset_approval(
             "revision": result["revision"],
             "descriptor_sha256": data.descriptor_sha256,
             "approved": [item.model_dump(mode="json") for item in data.approved],
+            **(
+                {
+                    "weight_job_id": str(data.weight_job_id),
+                    "accepted_licenses": intent.accepted_licenses,
+                    "requested_by_id": job["requested_by_id"],
+                }
+                if plan is not None
+                else {}
+            ),
         },
     )
     await db.commit()
@@ -924,6 +992,30 @@ async def activate(
         result = await topology.command_plugin_installation(
             installation_id, reserved.installation.revision, "activate", evidence
         )
+        manifest = result.installation.manifest
+        if manifest.weight_plan is not None:
+            descriptor = manifest.weight_plan.descriptor(
+                manifest.plugin_id, manifest.version
+            )
+            state = PluginAssetApprovalState.model_validate(
+                await topology.get_plugin_asset_approval(installation_id)
+            )
+            prior = state.decision
+            if prior and prior.descriptor != descriptor:
+                raise _conflict()
+            await topology.set_plugin_asset_approval(
+                installation_id,
+                PluginAssetApprovalUpdate(
+                    expected_revision=state.revision,
+                    expected_installation_revision=result.installation.revision,
+                    descriptor=descriptor,
+                    descriptor_sha256=descriptor.sha256(),
+                    approved=prior.approved if prior else [],
+                    inventory=prior.inventory if prior else [],
+                    runtime_instance_id=evidence["boot_id"],
+                    weight_job_id=prior.weight_job_id if prior else None,
+                ),
+            )
     except ValueError:
         raise _conflict() from None
     await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
@@ -955,12 +1047,60 @@ async def disable(
     return result
 
 
+def _verify_process_exit(
+    observation: PluginProcessExit, installation: PluginInstallationResponse, lifecycle
+) -> dict:
+    item = installation.installation
+    launch = observation.launch
+    activation = lifecycle.get("activation") if lifecycle else None
+    if (
+        item.execution_mode != "uv_venv"
+        or _is_local_gpu(installation)
+        or item.status != "disabled"
+        or launch.pid <= 1
+        or launch.pgid != launch.pid
+        or not launch.start_ticks
+        or not isinstance(activation, dict)
+        or not activation.get("boot_id")
+        or launch.model_dump(mode="json") != lifecycle.get("launch")
+    ):
+        raise _conflict()
+    store = PluginDeployJobStore(plugin_deploy_operations_directory())
+    try:
+        with store.lock():
+            job = store.read(f"{observation.job_id}.json")
+            store.validate_job(job, str(observation.job_id))
+            node = store.heartbeat(job["deployment"])
+    except (FileNotFoundError, ValueError):
+        raise _conflict() from None
+    payload = job["payload"]
+    identity = launch_identity_snapshot(item.execution_mode, lifecycle)
+    expected = payload.get("expected_launch_identity") or {}
+    if not (
+        job["status"] == "running"
+        and job["action"]
+        in {
+            "start_inference_container",
+            "stop_inference_container",
+            "retire_inference_container",
+        }
+        and node
+        and job["runner_id"] == node["runner_id"] == observation.runner_id
+        and str(item.installation_id) in node["owned_installations"]
+        and payload.get("installation_id") == str(item.installation_id)
+        and payload.get("expected_revision") in (item.revision, item.revision - 1)
+        and all(expected.get(k) == v for k, v in identity.items())
+    ):
+        raise _conflict()
+    return dict(activation)
+
+
 @router.post(
     "/installations/{installation_id}/quiesce", response_model=PluginQuiesceResponse
 )
 async def quiesce(
     installation_id: UUID,
-    data: PluginInstallationCommand,
+    data: PluginQuiesceRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
@@ -973,6 +1113,11 @@ async def quiesce(
     ):
         raise _conflict()
     lifecycle = await topology.get_plugin_installation_evidence(installation_id)
+    exit_proof = data.process_exit
+    if exit_proof:
+        if admin.role != PLUGIN_DEPLOYER_ROLE:
+            raise HTTPException(403, detail="只有部署节点能确认受管进程退出")
+        evidence = _verify_process_exit(exit_proof, installation, lifecycle)
     if installation.installation.execution_mode == "direct":
         if not lifecycle:
             raise _conflict()
@@ -1201,9 +1346,10 @@ async def quiesce(
         await db.commit()
     try:
         launch = launch_model.model_validate(lifecycle["launch"])
-        evidence = await observe_plugin_endpoint(
-            db, installation, launch, for_drain=True
-        )
+        if not exit_proof:
+            evidence = await observe_plugin_endpoint(
+                db, installation, launch, for_drain=True
+            )
     except (ValueError, PluginObservationRejected):
         raise HTTPException(
             status_code=409, detail={"error_code": "plugin_endpoint_mismatch"}
@@ -1233,7 +1379,13 @@ async def quiesce(
     operation_id = _operation_id(
         installation_id, quiesce_op_token, evidence["boot_id"], "quiesce"
     )
-    if _is_local_gpu(installation):
+    if exit_proof:
+        evidence.update(
+            generation=None,
+            operation_id=str(operation_id),
+            pool_ids=sorted(installation.installation.manifest.pools),
+        )
+    elif _is_local_gpu(installation):
         control = _gpu_control_request(installation, launch, evidence, "quiesce")
         try:
             reply = await gpu_authority_client().quiesce_installation(control)
@@ -1322,7 +1474,20 @@ async def quiesce(
         )
     except ValueError:
         raise _conflict() from None
-    await _audit(db, admin, request, "quiesced", finalized)
+    await _audit(
+        db,
+        admin,
+        request,
+        "quiesced",
+        finalized,
+        {
+            "process_exit_job_id": str(exit_proof.job_id),
+            "host_boot_id": str(exit_proof.host_boot_id),
+            "launch_generation": exit_proof.launch.launch_generation,
+        }
+        if exit_proof
+        else None,
+    )
     await db.commit()
     return PluginQuiesceResponse(
         **finalized.model_dump(),

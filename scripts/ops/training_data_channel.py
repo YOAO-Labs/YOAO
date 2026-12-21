@@ -1,6 +1,6 @@
 """On-demand restricted SSH control+data forwarder for remote training & preview slots (D0d).
 
-Reuses `plugin_data_channel.py` SSH host-key pinning, private-key loading, and proxy bypass
+Reuses `plugin_data_channel.py` session lifecycle and restricted upstream transport
 without exposing general API, admin, project, object-storage, database, or host ports:
 - Binds strictly to ``127.0.0.1:<remote_bind_port>`` on the remote training host.
 - Gatekeeper permits ONLY the executor slot's required operations:
@@ -21,22 +21,13 @@ import hashlib
 import re
 import secrets
 import socket
-import threading
-import time
-from typing import Any, Literal
+from typing import Literal
 import urllib.error
 import urllib.request
 
 import paramiko
 
-from plugin_data_channel import (
-    RestrictedDataChannelError,
-    _HOST_RE,
-    _PinnedHostKeyPolicy,
-    _USER_RE,
-    _bypass_proxy_for_url,
-    _load_private_key,
-)
+from plugin_data_channel import RestrictedSshChannelSession, open_channel_request
 
 AllowedSlotPurpose = Literal["training", "preview", "node"]
 
@@ -109,6 +100,7 @@ def parse_restricted_training_request(
     *,
     allowed_purpose: AllowedSlotPurpose = "node",
     expected_token_sha256: str | None = None,
+    slot_purposes: Mapping[str, AllowedSlotPurpose] | None = None,
 ) -> ParsedRestrictedTrainingRequest | None:
     """Validate that an incoming HTTP/1.1 header belongs strictly to an allowed slot operation."""
     try:
@@ -138,23 +130,28 @@ def parse_restricted_training_request(
         cleaned_val = val.strip()
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned_val):
             return None
-        if key == "transfer-encoding":
+        if key == "transfer-encoding" or key in headers:
             return None
         headers[key] = cleaned_val
 
     raw_len = headers.get("content-length", "0")
-    if not raw_len.isdigit():
+    if len(raw_len) > 10 or not raw_len.isdigit():
         return None
     content_length = int(raw_len)
     exec_token = headers.get("x-training-executor-token", "")
-    if expected_token_sha256 is not None:
+    if slot_purposes is not None or expected_token_sha256 is not None or exec_token:
         if len(exec_token) < 32:
             return None
-        observed_sha = hashlib.sha256(exec_token.encode("utf-8")).hexdigest()
-        if not secrets.compare_digest(observed_sha, expected_token_sha256.lower()):
+        observed_sha = hashlib.sha256(exec_token.encode()).hexdigest()
+        if expected_token_sha256 is not None and not secrets.compare_digest(
+            observed_sha, expected_token_sha256.lower()
+        ):
             return None
-    elif exec_token and len(exec_token) < 32:
-        return None
+        if slot_purposes is not None:
+            purpose = slot_purposes.get(observed_sha)
+            if purpose is None:
+                return None
+            allowed_purpose = purpose
 
     if method == "POST":
         if not exec_token:
@@ -167,7 +164,11 @@ def parse_restricted_training_request(
         preview_ok = allowed_purpose in {"preview", "node"} and bool(
             _PREVIEW_CONTROL_RE.fullmatch(target)
         )
-        if not (training_ok or preview_ok):
+        if not (
+            training_ok
+            or preview_ok
+            or target == "/api/v1/internal/training/channel/probe"
+        ):
             return None
         return ParsedRestrictedTrainingRequest(
             kind="control",
@@ -263,13 +264,8 @@ def forward_restricted_training_request_to_api(
         method=parsed.method,
         headers=req_headers,
     )
-    open_fn = (
-        urllib.request.build_opener(urllib.request.ProxyHandler({})).open
-        if _bypass_proxy_for_url(api_base_url)
-        else urllib.request.urlopen
-    )
     try:
-        with open_fn(req, timeout=timeout_seconds) as resp:
+        with open_channel_request(req, timeout_seconds) as resp:
             payload = b"" if parsed.method == "HEAD" else resp.read()
             out_headers = _extract_safe_headers(resp.headers)
             return UpstreamForwardResult(int(resp.status), out_headers, payload)
@@ -317,6 +313,7 @@ def handle_forwarded_training_stream(
     ],
     allowed_purpose: AllowedSlotPurpose = "node",
     expected_token_sha256: str | None = None,
+    slot_purposes: Mapping[str, AllowedSlotPurpose] | None = None,
     stats: dict[str, int] | None = None,
 ) -> None:
     """Serve at most one restricted training/preview slot request, then close."""
@@ -334,6 +331,7 @@ def handle_forwarded_training_stream(
                 bytes(buf[:header_end]),
                 allowed_purpose=allowed_purpose,
                 expected_token_sha256=expected_token_sha256,
+                slot_purposes=slot_purposes,
             )
             if header_end != -1
             else None
@@ -415,173 +413,23 @@ def handle_forwarded_training_stream(
             pass
 
 
-class RestrictedSshTrainingChannelSession:
-    """Isolated outbound-SSH reverse forward bound strictly to remote ``127.0.0.1:<port>``."""
-
-    def __init__(
+class RestrictedSshTrainingChannelSession(RestrictedSshChannelSession):
+    def start(
         self,
         *,
-        node_id: str,
-        remote_bind_port: int,
-        expires_at_monotonic: float,
-        forwarder: Callable[
-            [ParsedRestrictedTrainingRequest, bytes], UpstreamForwardResult
-        ],
-        allowed_purpose: AllowedSlotPurpose = "node",
-        expected_token_sha256: str | None = None,
-        on_close: Callable[[str], None] | None = None,
+        api_base_url: str,
+        slot_purposes: Mapping[str, AllowedSlotPurpose],
     ) -> None:
-        if not (1024 <= int(remote_bind_port) <= 65535):
-            raise RestrictedDataChannelError("无效的受限训练转发端口")
-        self.node_id = node_id
-        self.remote_bind_host = "127.0.0.1"
-        self.remote_bind_port = int(remote_bind_port)
-        self.expires_at_monotonic = expires_at_monotonic
-        self._forwarder = forwarder
-        self.allowed_purpose: AllowedSlotPurpose = allowed_purpose
-        self.expected_token_sha256 = expected_token_sha256
-        self._on_close = on_close
-        self._client: paramiko.SSHClient | None = None
-        self._transport: paramiko.Transport | None = None
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
-        self.stats: dict[str, int] = {
-            "served_requests": 0,
-            "served_bytes": 0,
-            "received_bytes": 0,
-            "rejected_requests": 0,
-            "denied_grants": 0,
-        }
+        def forward(
+            parsed: ParsedRestrictedTrainingRequest, body: bytes
+        ) -> UpstreamForwardResult:
+            return forward_restricted_training_request_to_api(
+                api_base_url=api_base_url, parsed=parsed, body=body
+            )
 
-    @property
-    def is_active(self) -> bool:
-        return (
-            not self._stop_event.is_set()
-            and self._transport is not None
-            and self._transport.is_active()
-            and time.monotonic() < self.expires_at_monotonic
-        )
+        def serve(chan: paramiko.Channel) -> None:
+            handle_forwarded_training_stream(
+                chan, forwarder=forward, slot_purposes=slot_purposes, stats=self.stats
+            )
 
-    def open_ssh(
-        self,
-        *,
-        host: str,
-        port: int,
-        username: str,
-        expected_fingerprint: str,
-        auth_method: Literal["password", "private_key"],
-        password: str | None = None,
-        private_key_pem: str | None = None,
-        passphrase: str | None = None,
-        connect_timeout: float = 12.0,
-    ) -> None:
-        cleaned_host = host.strip()
-        cleaned_user = username.strip()
-        if not _HOST_RE.fullmatch(cleaned_host) or not _USER_RE.fullmatch(cleaned_user):
-            raise RestrictedDataChannelError("无效的 SSH 目标主机或用户名")
-        if not (1 <= int(port) <= 65535):
-            raise RestrictedDataChannelError("无效的 SSH 端口")
-
-        client = paramiko.SSHClient()
-        client.set_missing_host_key_policy(_PinnedHostKeyPolicy(expected_fingerprint))
-        kwargs: dict[str, Any] = {
-            "hostname": cleaned_host,
-            "port": int(port),
-            "username": cleaned_user,
-            "timeout": connect_timeout,
-            "banner_timeout": connect_timeout,
-            "auth_timeout": connect_timeout,
-            "allow_agent": False,
-            "look_for_keys": False,
-        }
-        if auth_method == "password":
-            if not password:
-                raise RestrictedDataChannelError("缺少一次性 SSH 密码")
-            kwargs["password"] = password
-        elif auth_method == "private_key":
-            if not private_key_pem:
-                raise RestrictedDataChannelError("缺少一次性 SSH 私钥")
-            kwargs["pkey"] = _load_private_key(private_key_pem, passphrase)
-        else:
-            raise RestrictedDataChannelError(f"不支持的认证方式：{auth_method}")
-
-        client.connect(**kwargs)
-        kwargs.pop("password", None)
-        kwargs.pop("pkey", None)
-
-        transport = client.get_transport()
-        if transport is None or not transport.is_active():
-            client.close()
-            raise RestrictedDataChannelError("SSH 传输层未激活")
-        transport.set_keepalive(15)
-        try:
-            transport.request_port_forward(self.remote_bind_host, self.remote_bind_port)
-        except Exception as exc:
-            client.close()
-            raise RestrictedDataChannelError(
-                f"无法在远端 127.0.0.1:{self.remote_bind_port} 建立受限训练转发：{exc}"
-            ) from None
-
-        self._client = client
-        self._transport = transport
-        self._thread = threading.Thread(
-            target=self._accept_loop,
-            name=f"yoao-train-channel-{self.node_id[:8]}",
-            daemon=True,
-        )
-        self._thread.start()
-
-    def _accept_loop(self) -> None:
-        reason = "closed"
-        try:
-            while not self._stop_event.is_set():
-                remaining = self.expires_at_monotonic - time.monotonic()
-                if remaining <= 0:
-                    reason = "expired"
-                    break
-                if self._transport is None or not self._transport.is_active():
-                    reason = "transport_disconnected"
-                    break
-                chan = self._transport.accept(timeout=min(1.0, max(0.1, remaining)))
-                if chan is None:
-                    continue
-                if time.monotonic() >= self.expires_at_monotonic:
-                    chan.close()
-                    reason = "expired"
-                    break
-                worker = threading.Thread(
-                    target=handle_forwarded_training_stream,
-                    args=(chan,),
-                    kwargs={
-                        "forwarder": self._forwarder,
-                        "allowed_purpose": self.allowed_purpose,
-                        "expected_token_sha256": self.expected_token_sha256,
-                        "stats": self.stats,
-                    },
-                    daemon=True,
-                )
-                worker.start()
-        finally:
-            self.close(reason=reason)
-
-    def close(self, *, reason: str = "operator_disconnected") -> None:
-        if self._stop_event.is_set():
-            return
-        self._stop_event.set()
-        if self._transport is not None:
-            try:
-                self._transport.cancel_port_forward(
-                    self.remote_bind_host, self.remote_bind_port
-                )
-            except Exception:
-                pass
-        if self._client is not None:
-            try:
-                self._client.close()
-            except Exception:
-                pass
-        if self._on_close is not None:
-            try:
-                self._on_close(reason)
-            except Exception:
-                pass
+        self._listen(serve)

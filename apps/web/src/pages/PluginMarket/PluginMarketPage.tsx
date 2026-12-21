@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -1700,6 +1708,27 @@ export function PluginMarketPage({
         : null,
     [url.detail, installedEntries],
   );
+  const inferenceDetailId =
+    isSuperAdmin && url.detail.startsWith("inference:")
+      ? url.detail.slice("inference:".length)
+      : "";
+  const pendingInference =
+    inferenceDetailId &&
+    (!governanceDetailEntry || inferenceAdminQ.isFetching || inferenceAdminQ.isError)
+      ? { installationId: inferenceDetailId, loading: inferenceAdminQ.isFetching }
+      : null;
+  const refreshInferenceDetail = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY });
+  }, [queryClient]);
+  const followInferenceSuccessor = useCallback(
+    (installationId: string) => {
+      patchUrl({ detail: `inference:${installationId}` });
+      refreshInferenceDetail();
+    },
+    [patchUrl, refreshInferenceDetail],
+  );
 
   const bindChannelItem = useMemo(
     () => (url.bind ? (userChannels.find((ch) => ch.channel_id === url.bind) ?? null) : null),
@@ -1752,11 +1781,40 @@ export function PluginMarketPage({
     for (const node of deployerNodes) {
       if (!node.online) continue;
       for (const target of node.ssh_targets ?? []) {
-        map.set(target.installation_id, { target, node });
+        const pending = target.pending_start_job_id;
+        const matches =
+          pending &&
+          deployerStatusQ.data?.jobs.some((job) => {
+            if (
+              !job.requires_inspection ||
+              job.id !== pending ||
+              job.deployment !== node.deployment
+            )
+              return false;
+            const summary = job.request_summary;
+            if (
+              summary?.ssh_host !== target.ssh_host ||
+              summary.ssh_port !== target.ssh_port ||
+              summary.runtime_mode !== target.runtime_mode ||
+              summary.expected_host_key_fingerprint !== target.expected_host_key_fingerprint
+            )
+              return false;
+            return job.action === "deploy_inference_ssh"
+              ? summary.host_port === target.host_port &&
+                  (job.result?.installation_id == null ||
+                    job.result.installation_id === target.installation_id)
+              : job.action === "manage_inference_ssh" &&
+                  summary.operation === "restart" &&
+                  summary.installation_id === target.installation_id;
+          });
+        map.set(target.installation_id, {
+          target: pending && !matches ? { ...target, pending_start_job_id: null } : target,
+          node,
+        });
       }
     }
     return map;
-  }, [deployerNodes]);
+  }, [deployerNodes, deployerStatusQ.data?.jobs]);
 
   const openSshManageModal = (entry: InstalledPluginEntry, operation: SshManageOperation) => {
     const sshRecord = sshTargetMap.get(entry.primaryId);
@@ -1766,29 +1824,6 @@ export function PluginMarketPage({
         kind: "error",
       });
       return;
-    }
-    let reconcileJobId: string | null = null;
-    if (entry.rawStatus === "prepared" || entry.rawStatus === "disabled") {
-      const lockedNodeJobs = (deployerStatusQ.data?.jobs ?? []).filter(
-        (job) =>
-          job.deployment === sshRecord.node.deployment &&
-          job.requires_inspection &&
-          (job.action === "deploy_inference_ssh" || job.action === "manage_inference_ssh"),
-      );
-      const exactMatch = lockedNodeJobs.find((job) => {
-        const summary = job.request_summary ?? {};
-        if (
-          typeof summary.installation_id === "string" &&
-          summary.installation_id === entry.primaryId
-        ) {
-          return true;
-        }
-        return (
-          summary.ssh_host === sshRecord.target.ssh_host &&
-          summary.host_port === sshRecord.target.host_port
-        );
-      });
-      reconcileJobId = (exactMatch ?? lockedNodeJobs[0])?.id ?? null;
     }
     setDeployModalState({ kind: "closed" });
     setSshManageTarget({
@@ -1807,7 +1842,7 @@ export function PluginMarketPage({
           : "container",
       hostPort: sshRecord.target.host_port,
       operation,
-      reconcileJobId,
+      pendingStartJobId: sshRecord.target.pending_start_job_id,
     });
   };
 
@@ -1891,92 +1926,9 @@ export function PluginMarketPage({
       job.action === "deploy_inference_uv" ||
       job.action === "deploy_inference_ssh"
     ) {
-      const catId =
-        typeof summary.catalog_id === "string" ? summary.catalog_id : selectedPluginItem?.catalogId;
-      if (job.action === "deploy_inference_ssh") {
-        try {
-          window.sessionStorage.setItem(
-            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
-            JSON.stringify({
-              deployment: job.deployment,
-              name: typeof summary.name === "string" ? summary.name : "",
-              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
-              installLocation: "ssh",
-              sshHost: typeof summary.ssh_host === "string" ? summary.ssh_host : "",
-              sshPort: typeof summary.ssh_port === "number" ? String(summary.ssh_port) : "22",
-              sshUsername: typeof summary.ssh_username === "string" ? summary.ssh_username : "",
-              sshAuthMethod: summary.auth_method === "private_key" ? "private_key" : "password",
-              sshRuntimeMode: summary.runtime_mode === "uv_venv" ? "uv_venv" : "container",
-              sshTargetPort:
-                typeof summary.host_port === "number" ? String(summary.host_port) : "8005",
-              sshGpuUuid: typeof summary.gpu_uuid === "string" ? summary.gpu_uuid : "",
-              expectedHostKeyFingerprint:
-                typeof summary.expected_host_key_fingerprint === "string"
-                  ? summary.expected_host_key_fingerprint
-                  : "",
-              uvPackagePath: typeof summary.package_path === "string" ? summary.package_path : "",
-            }),
-          );
-        } catch {
-          void 0;
-        }
-      } else if (job.action === "deploy_inference_uv") {
-        try {
-          window.sessionStorage.setItem(
-            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
-            JSON.stringify({
-              deployment: job.deployment,
-              name: typeof summary.name === "string" ? summary.name : "",
-              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
-              gpuChoice:
-                typeof summary.gpu_resource_id === "string" ? summary.gpu_resource_id : "cpu",
-              installLocation: "local",
-              installRuntimeMode: "uv_venv",
-              uvPackagePath: typeof summary.package_path === "string" ? summary.package_path : "",
-            }),
-          );
-        } catch {
-          void 0;
-        }
-      } else {
-        try {
-          window.sessionStorage.setItem(
-            `yoao:plugin-deploy-draft:v1:${catId || "default"}`,
-            JSON.stringify({
-              deployment: job.deployment,
-              name: typeof summary.name === "string" ? summary.name : "",
-              hostPort: typeof summary.host_port === "number" ? String(summary.host_port) : "",
-              installLocation: "local",
-              installRuntimeMode: "container",
-            }),
-          );
-        } catch {
-          void 0;
-        }
-      }
       setDeployModalState({
         kind: "inference",
-        prefill: {
-          catalogId: catId,
-          displayName: selectedPluginItem?.displayName,
-          name: typeof summary.name === "string" ? summary.name : undefined,
-          image: typeof summary.image === "string" ? summary.image : undefined,
-          deployment: job.deployment,
-          hostPort: typeof summary.host_port === "number" ? summary.host_port : undefined,
-          cpus: typeof summary.cpus === "number" ? summary.cpus : undefined,
-          gpuResourceId:
-            typeof summary.gpu_resource_id === "string" ? summary.gpu_resource_id : null,
-          prepareAssets:
-            typeof summary.prepare_assets === "boolean" ? summary.prepare_assets : undefined,
-          runQualify: typeof summary.run_qualify === "boolean" ? summary.run_qualify : undefined,
-          sourceTier:
-            summary.source_tier === "official" || summary.source_tier === "third_party"
-              ? summary.source_tier
-              : job.action === "deploy_inference_uv" || summary.runtime_mode === "uv_venv"
-                ? "official"
-                : undefined,
-          isRetry: true,
-        },
+        prefill: { displayName: selectedPluginItem?.displayName, retryJob: job },
       });
       return;
     }
@@ -2316,6 +2268,7 @@ export function PluginMarketPage({
       action === "deploy_inference_uv" ||
       action === "deploy_inference_ssh" ||
       action === "manage_inference_ssh" ||
+      action === "prepare_inference_weights" ||
       action === "update_inference_plugin" ||
       action === "start_inference_container" ||
       action === "stop_inference_container" ||
@@ -3638,9 +3591,12 @@ export function PluginMarketPage({
       />
 
       <GovernanceInstanceDetailModal
-        entry={governanceDetailEntry}
-        open={governanceDetailEntry !== null}
+        entry={pendingInference ? null : governanceDetailEntry}
+        pendingInference={pendingInference}
+        open={!!(governanceDetailEntry || pendingInference)}
         onClose={() => patchUrl({ detail: "" })}
+        onSuperseded={followInferenceSuccessor}
+        onRefreshInference={refreshInferenceDetail}
         onQualifyTrainer={async (pluginId, { sha256, report }) => {
           const target = installedEntries.find(
             (e) => e.extensionPoint === "trainer" && e.primaryId === pluginId,
@@ -3669,10 +3625,13 @@ export function PluginMarketPage({
           }
         }}
         onApproveInferenceAssets={async (installationId, selectedKeys, state) => {
-          const target = installedEntries.find(
-            (e) => e.extensionPoint === "inference" && e.primaryId === installationId,
-          );
-          if (!state.decision) return;
+          if (
+            !state.decision ||
+            governanceDetailEntry?.extensionPoint !== "inference" ||
+            governanceDetailEntry.raw.installation.manifest.weight_plan ||
+            governanceDetailEntry.primaryId !== installationId
+          )
+            return;
           try {
             await adminInferencePluginsApi.setAssets(installationId, {
               descriptor: state.decision.descriptor,
@@ -3682,8 +3641,7 @@ export function PluginMarketPage({
               container_id: state.decision.container_id,
               image_id: state.decision.image_id,
               runtime_instance_id: state.decision.runtime_instance_id,
-              expected_installation_revision:
-                target?.revision ?? state.decision.expected_installation_revision,
+              expected_installation_revision: governanceDetailEntry.revision,
               expected_revision: state.revision,
             });
             setApprovedAssetIds((prev) => new Set(prev).add(installationId));
@@ -3826,7 +3784,7 @@ export function PluginMarketPage({
             }}
             onJobCompleted={() => {
               refreshGovernance();
-              setPoliteNotice("推理容器部署或远程受管任务已完成，插件状态已同步刷新");
+              setPoliteNotice("推理服务任务已结束，插件状态已刷新");
             }}
             onOpenInstallationDetail={(installationId) =>
               patchUrl({ tab: "governance", detail: `inference:${installationId}` })
@@ -3970,7 +3928,11 @@ function GovernanceTableRow({
     isUvManaged || (entry.extensionPoint === "inference" && Boolean(entry.assetApproved));
 
   const canEnableContainer =
-    isInferenceContainer && runnerOwnsContainer && entry.rawStatus === "disabled" && assetGateReady;
+    isInferenceContainer &&
+    runnerOwnsContainer &&
+    entry.rawStatus === "disabled" &&
+    assetGateReady &&
+    !sshTarget?.pending_start_job_id;
 
   const canRestartManaged =
     isInferenceContainer &&
@@ -4144,7 +4106,19 @@ function GovernanceTableRow({
                     <DropdownMenuItem onClick={() => onSshManageAction("logs")}>
                       查看日志（SSH 重新授权）
                     </DropdownMenuItem>
-                    {canRestartManaged && (
+                    {sshTarget.pending_start_job_id && (
+                      <>
+                        <DropdownMenuItem onClick={() => onSshManageAction("recover")}>
+                          恢复并启用远程实例（SSH 重新授权）
+                        </DropdownMenuItem>
+                        {entry.rawStatus === "disabled" && (
+                          <DropdownMenuItem onClick={() => onSshManageAction("stop")}>
+                            停止未决远程实例（SSH 重新授权）
+                          </DropdownMenuItem>
+                        )}
+                      </>
+                    )}
+                    {canRestartManaged && !sshTarget.pending_start_job_id && (
                       <DropdownMenuItem onClick={() => onSshManageAction("restart")}>
                         {isActive ? "重启远程实例（SSH 重新授权）" : "启动远程实例（SSH 重新授权）"}
                       </DropdownMenuItem>
