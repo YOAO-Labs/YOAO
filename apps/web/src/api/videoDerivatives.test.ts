@@ -1,19 +1,21 @@
 import { webcrypto, createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { captureAssetAuthorization, readAssetBlobBytes } from "./assetTransport";
 import { ApiError } from "./client";
 import { useAuthStore } from "@/stores/authStore";
 import {
   assertVideoDerivativeOwner,
   assertVideoSamplesIdentity,
+  readVideoChunk,
   videoDerivativeKey,
   videoDerivativeOwnerKey,
-  verifyVideoChunkBytes,
   retryPreparingVideoMetadata,
   retryTransientVideoDerivative,
   transientVideoDerivativeRetryDelay,
   videoMetadataRetryDelay,
 } from "./videoDerivatives";
 
+const chunkUrl = "/api/v1/video/chunk";
 const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
 const identity = {
   metadata_generation_id: "10000000-0000-4000-8000-000000000001",
@@ -32,7 +34,10 @@ describe("video derivative content and authority", () => {
       user: { id: "user-1" } as NonNullable<ReturnType<typeof useAuthStore.getState>["user"]>,
     });
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it("requires immutable output, metadata generation and SHA together", () => {
     expect(videoDerivativeKey(identity)).not.toBeNull();
@@ -60,16 +65,47 @@ describe("video derivative content and authority", () => {
     ).toThrow();
   });
 
-  it("verifies the entire downloaded file independently of its URL and headers", async () => {
-    await expect(verifyVideoChunkBytes(bytes, identity)).resolves.toBeUndefined();
-    await expect(
-      verifyVideoChunkBytes(new Uint8Array([1, 2, 3, 5]).buffer, identity),
-    ).rejects.toThrow("校验失败");
-    await expect(verifyVideoChunkBytes(bytes.slice(0, 3), identity)).rejects.toThrow("长度");
-    await expect(verifyVideoChunkBytes(bytes, { ...identity, byte_size: null })).rejects.toThrow(
-      "长度",
+  it("verifies a video chunk once and rejects corrupt or truncated downloads", async () => {
+    const principal = captureAssetAuthorization();
+    const digest = vi.spyOn(webcrypto.subtle, "digest");
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(bytes))
+        .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3, 5])))
+        .mockResolvedValueOnce(new Response(bytes.slice(0, 3))),
     );
+    const blob = await readVideoChunk(chunkUrl, identity, principal);
+    expect(await readAssetBlobBytes(blob)).toEqual(new Uint8Array(bytes));
+    expect(digest).toHaveBeenCalledTimes(1);
+    await expect(readVideoChunk(chunkUrl, identity, principal)).rejects.toMatchObject({
+      code: "content_digest_mismatch",
+    });
+    await expect(readVideoChunk(chunkUrl, identity, principal)).rejects.toMatchObject({
+      code: "content_length_mismatch",
+    });
   });
+
+  it("still checks the video chunk digest without WebCrypto", async () => {
+    vi.stubGlobal("crypto", {});
+    vi.stubGlobal("fetch", async () => new Response(bytes));
+    const principal = captureAssetAuthorization();
+    const blob = await readVideoChunk(chunkUrl, identity, principal);
+    expect(await readAssetBlobBytes(blob)).toEqual(new Uint8Array(bytes));
+    await expect(
+      readVideoChunk(chunkUrl, { ...identity, sha256: "a".repeat(64) }, principal),
+    ).rejects.toMatchObject({ code: "content_digest_mismatch" });
+  });
+
+  it.each([{ byte_size: null }, { metadata_generation_id: null }, { output_id: null }])(
+    "rejects incomplete video chunk metadata %o",
+    async (invalid) => {
+      await expect(
+        readVideoChunk(chunkUrl, { ...identity, ...invalid }, captureAssetAuthorization()),
+      ).rejects.toThrow("长度或身份无效");
+    },
+  );
 
   it("isolates renewed credentials without exposing tokens in a cache namespace", () => {
     const first = videoDerivativeOwnerKey();

@@ -12,9 +12,7 @@ import {
 import {
   assertAssetAuthorizationCurrent,
   buildAuthorizedCacheKey,
-  executeAssetRead,
   getAssetAuthorizationSnapshot,
-  readAssetBlobBytes,
   registerAssetCacheInvalidator,
 } from "@/api/assetTransport";
 import { captureOriginalOwner } from "@/api/originals";
@@ -29,9 +27,9 @@ import {
   assertVideoDerivativeOwner,
   assertVideoSamplesIdentity,
   isVideoGeneration,
+  readVideoChunk,
   useVideoDerivativeOwnerKey,
   videoDerivativeKey,
-  verifyVideoChunkBytes,
   retryPreparingVideoMetadata,
   retryTransientVideoDerivative,
   transientVideoDerivativeRetryDelay,
@@ -576,30 +574,8 @@ export function useVideoPreciseFrame({
         }
       }
       if (!buffer) {
-        const outputId = source.identity.output_id;
-        const expectedSha = source.identity.sha256;
-        if (!outputId || !expectedSha) {
-          throw new Error("视频分块内容长度或身份无效");
-        }
-        const readResult = await executeAssetRead({
-          kind: "full-original",
-          url: source.url,
-          principal,
-          expected: {
-            contentId: outputId,
-            sha256: expectedSha,
-            sizeBytes:
-              typeof source.identity.byte_size === "number" ? source.identity.byte_size : undefined,
-            verificationState: "verified",
-          },
-          signal,
-        });
-        const readBytes = await readAssetBlobBytes(readResult.blob);
-        buffer = readBytes.buffer.slice(
-          readBytes.byteOffset,
-          readBytes.byteOffset + readBytes.byteLength,
-        ) as ArrayBuffer;
-        await verifyVideoChunkBytes(buffer, source.identity);
+        const blob = await readVideoChunk(source.url, source.identity, principal, signal);
+        buffer = await blob.arrayBuffer();
         assertVideoDerivativeOwner(ownerKey, signal);
         assertAssetAuthorizationCurrent(principal, signal);
         if (opfsKey && buffer.byteLength > 0) {
@@ -612,7 +588,7 @@ export function useVideoPreciseFrame({
             owner,
             source.identity.output_id,
             source.identity.sha256,
-            new Blob([buffer], { type: "video/mp4" }),
+            blob.type === "video/mp4" ? blob : blob.slice(0, blob.size, "video/mp4"),
           );
         }
       }

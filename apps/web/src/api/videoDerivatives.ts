@@ -1,4 +1,6 @@
 import { useAuthStore } from "@/stores/authStore";
+import type { VideoChunkOut } from "@/types";
+import { executeAssetRead, type AssetAuthorizationPrincipal } from "./assetTransport";
 import { ApiError } from "./client";
 
 export interface VideoDerivativeIdentity {
@@ -62,22 +64,24 @@ export function assertVideoSamplesIdentity(
   }
 }
 
-export async function verifyVideoChunkBytes(
-  bytes: ArrayBuffer,
-  identity: VideoDerivativeIdentity & { byte_size?: number | null },
-): Promise<void> {
-  if (
-    !videoDerivativeKey(identity) ||
-    !Number.isSafeInteger(identity.byte_size) ||
-    identity.byte_size !== bytes.byteLength
-  ) {
+export async function readVideoChunk(
+  url: string,
+  identity: VideoDerivativeIdentity & Pick<VideoChunkOut, "byte_size">,
+  principal: AssetAuthorizationPrincipal,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const { output_id: contentId, sha256, byte_size: sizeBytes, metadata_generation_id } = identity;
+  if (!isVideoGeneration(metadata_generation_id) || !contentId || !sha256 || sizeBytes == null) {
     throw new Error("视频分块内容长度或身份无效");
   }
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const sha256 = [...new Uint8Array(digest)]
-    .map((value) => value.toString(16).padStart(2, "0"))
-    .join("");
-  if (sha256 !== identity.sha256) throw new Error("视频分块内容校验失败");
+  const result = await executeAssetRead({
+    kind: "full-original",
+    url,
+    principal,
+    expected: { contentId, sha256, sizeBytes, verificationState: "verified" },
+    signal,
+  });
+  return result.blob;
 }
 
 const VIDEO_METADATA_BUSY_CODES = new Set([
