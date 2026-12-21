@@ -1337,9 +1337,16 @@ export function validateTaskLodManifestUrl(
     );
   }
 
-  const sourceContentId = parsed.searchParams.get("source_content_id") ?? "";
-  const sourceSha256 = parsed.searchParams.get("source_sha256") ?? "";
-  if (!sourceContentId || !sourceSha256) {
+  const rawSourceContentId = parsed.searchParams.get("source_content_id");
+  const rawSourceSha256 = parsed.searchParams.get("source_sha256");
+  const sourceContentId = rawSourceContentId ?? "";
+  const sourceSha256 = rawSourceSha256 ?? "";
+  const hasPartialIdentityQuery = Boolean(sourceContentId) !== Boolean(sourceSha256);
+  const requiresIdentityQuery =
+    transport.kind === "desktop-yoao-asset" ||
+    Boolean(options?.expectedSourceContentId) ||
+    Boolean(options?.expectedSourceSha256);
+  if (hasPartialIdentityQuery || (requiresIdentityQuery && (!sourceContentId || !sourceSha256))) {
     throw new AssetTransportError(
       "content_identity_mismatch",
       "LOD manifest URL must bind source_content_id and source_sha256",
@@ -1432,12 +1439,14 @@ export function validateControlledLodResourceUrl(
     ? candidate.pathname.slice(chunkPrefix.length)
     : "";
   const isManifestItself = candidate.href === binding.manifestUrl.href;
+  const candidateContentId = candidate.searchParams.get("source_content_id") ?? "";
+  const candidateSha256 = candidate.searchParams.get("source_sha256") ?? "";
   if (
     candidate.protocol !== binding.manifestUrl.protocol ||
     candidate.origin !== binding.manifestUrl.origin ||
     (!isManifestItself && !SHA256_RE.test(chunkHash)) ||
-    candidate.searchParams.get("source_content_id") !== binding.sourceContentId ||
-    candidate.searchParams.get("source_sha256") !== binding.sourceSha256
+    candidateContentId !== binding.sourceContentId ||
+    candidateSha256 !== binding.sourceSha256
   ) {
     throw new AssetTransportError(
       "uncontrolled_chunk_url",

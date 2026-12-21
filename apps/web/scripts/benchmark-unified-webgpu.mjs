@@ -958,9 +958,10 @@ window.__runUnifiedGpuBench = async ({
     }
   }
   const loosePsr = { center: [14.2, -6.0, 0.85], size: [6.8, 3.6, 3.2], rotation: [0.02, -0.015, yaw] };
-  const gpuFit = new GpuCuboidFitCompute(runtime, session);
+  const fitSession = (await runtime.acquireSession({ domain: "3d-multimodal" })) ?? session;
+  const gpuFit = new GpuCuboidFitCompute(runtime, fitSession);
   gpuFit.syncPointPositions("unified-5m", positions5M);
-  await session.device.queue.onSubmittedWorkDone();
+  await fitSession.device.queue.onSubmittedWorkDone();
 
   const cpuFitRef = fitSizeAndBottom(positions5M, loosePsr, 0.05);
   const gpuFitRef = await gpuFit.fitCuboidLimits(positions5M, loosePsr, "size_and_bottom", { padding: 0.05 }, "unified-5m");
@@ -1150,15 +1151,20 @@ window.__runUnifiedGpuBench = async ({
       mediaEnhance: enhanceParams,
     }),
   );
-  await new Promise((res) => setTimeout(res, 60));
-  await new Promise((res) => requestAnimationFrame(res));
-
-  const backendBeforeLoss = underlayHost.querySelector("canvas")?.dataset.gpuBackend ?? null;
+  const waitForUnderlayBackend = async (expected, timeoutMs = 1500) => {
+    const deadline = performance.now() + timeoutMs;
+    while (performance.now() < deadline) {
+      await new Promise((res) => requestAnimationFrame(res));
+      const actual = underlayHost.querySelector("canvas")?.dataset.gpuBackend ?? null;
+      if (actual === expected) return actual;
+      await new Promise((res) => setTimeout(res, 16));
+    }
+    return underlayHost.querySelector("canvas")?.dataset.gpuBackend ?? null;
+  };
+  const backendBeforeLoss = await waitForUnderlayBackend("webgpu");
   runtime.simulateDeviceLossForTesting("unified-bench-fault-injection");
-  await new Promise((res) => setTimeout(res, 60));
-  await new Promise((res) => requestAnimationFrame(res));
+  const visibleBackendAfterLoss = await waitForUnderlayBackend("webgl2-media-fallback");
   const statusAfterLoss = runtime.getStatus(true);
-  const visibleBackendAfterLoss = underlayHost.querySelector("canvas")?.dataset.gpuBackend ?? null;
   underlayRoot.unmount();
   underlayHost.remove();
   runtime.dispose();
