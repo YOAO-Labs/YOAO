@@ -1,0 +1,239 @@
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PointCloudCameraOut, SensorCalibration } from "@/types";
+import type { SharedPointPositionSnapshot } from "../../engine-gpu/sharedPointPositionBuffer";
+import { createLiveDraftPsrStore } from "./liveDraftPsrStore";
+import type { SceneBox } from "./PointCloudScene";
+
+const konvaLayerMountSpy = vi.fn();
+const konvaLayerUnmountSpy = vi.fn();
+let mockBackendTrigger: ((status: "initializing" | "active" | "fallback") => void) | null = null;
+let mockOnSelectUnderlay: ((x: number, y: number) => boolean) | null = null;
+let mockCamera3dInput: unknown = null;
+
+vi.mock("@/hooks/useTasks", () => ({
+  useCreateAnnotation: () => ({ mutateAsync: vi.fn() }),
+  useUpdateAnnotation: () => ({ mutate: vi.fn() }),
+  useDeleteAnnotation: () => ({ mutate: vi.fn() }),
+}));
+
+vi.mock("./useCameraOriginalImage", () => ({
+  useCameraOriginalImage: () => ({
+    key: "test-camera-image",
+    url: "blob:test-camera-image",
+    width: 1280,
+    height: 720,
+    preDecoded: true,
+  }),
+}));
+
+vi.mock("react-konva", () => ({
+  Layer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  Rect: () => null,
+}));
+
+vi.mock("./Camera3DProjectionKonvaLayer", async () => {
+  const React = await import("react");
+  return {
+    Camera3DProjectionKonvaLayer: function MockKonvaProjectionLayer({
+      pickRef,
+    }: {
+      pickRef?: React.Ref<(x: number, y: number) => string | null>;
+    }) {
+      React.useEffect(() => {
+        konvaLayerMountSpy();
+        return () => konvaLayerUnmountSpy();
+      }, []);
+      React.useImperativeHandle(pickRef, () => () => "konva-fallback-box", []);
+      return <div data-testid="konva-3d-projection-layer" />;
+    },
+  };
+});
+
+vi.mock("../../stage/ImageStage", async () => {
+  const React = await import("react");
+  return {
+    ImageStage: ({
+      underlayLayers,
+      onSelectUnderlay,
+      camera3dProjectionInput,
+      onCamera3DProjectionBackendChange,
+      onStageGeometry,
+    }: {
+      underlayLayers?: ReactNode;
+      onSelectUnderlay?: (x: number, y: number) => boolean;
+      camera3dProjectionInput?: unknown;
+      onCamera3DProjectionBackendChange?: (status: "initializing" | "active" | "fallback") => void;
+      onStageGeometry?: (g: {
+        imgW: number;
+        imgH: number;
+        vpSize: { w: number; h: number };
+      }) => void;
+    }) => {
+      mockBackendTrigger = onCamera3DProjectionBackendChange ?? null;
+      mockOnSelectUnderlay = onSelectUnderlay ?? null;
+      mockCamera3dInput = camera3dProjectionInput ?? null;
+      React.useEffect(() => {
+        onStageGeometry?.({ imgW: 1280, imgH: 720, vpSize: { w: 1280, h: 720 } });
+      }, [onStageGeometry]);
+      return <div data-testid="mock-image-stage">{underlayLayers}</div>;
+    },
+  };
+});
+
+import { Camera2DStage } from "./Camera2DStage";
+
+const PINHOLE_CALIBRATION: SensorCalibration = {
+  extrinsic: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  intrinsic: [1000, 0, 640, 0, 1000, 360, 0, 0, 1],
+};
+
+const CALIBRATED_CAMERA: PointCloudCameraOut = {
+  dataset_item_id: "item-cam-front",
+  role: "camera_front",
+  name: "前视",
+  image_url: "/api/v1/originals/camera-front.jpg",
+  width: 1280,
+  height: 720,
+  calibration: PINHOLE_CALIBRATION,
+};
+
+const SCENE_BOX: SceneBox = {
+  id: "box-3d-car",
+  label: "Car",
+  color: "#38bdf8",
+  selected: true,
+  center: [0, 0, 10],
+  size: [2, 2, 2],
+  rotation: [0, 0, 0],
+};
+
+describe("Camera2DStage WebGPU projection detachment and fallback", () => {
+  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+
+  beforeEach(() => {
+    konvaLayerMountSpy.mockClear();
+    konvaLayerUnmountSpy.mockClear();
+    mockBackendTrigger = null;
+    mockOnSelectUnderlay = null;
+    mockCamera3dInput = null;
+    HTMLCanvasElement.prototype.getContext = vi.fn(
+      () =>
+        ({
+          setTransform: vi.fn(),
+          clearRect: vi.fn(),
+          fillRect: vi.fn(),
+          fillText: vi.fn(),
+          measureText: vi.fn(() => ({ width: 24 })),
+          fillStyle: "",
+          font: "",
+          globalAlpha: 1,
+        }) as unknown as CanvasRenderingContext2D,
+    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  });
+
+  afterEach(() => {
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+  });
+
+  it("detaches Camera3DProjectionKonvaLayer on active WebGPU without CPU point materialization and restores fallback on loss", () => {
+    const getPointPositions = vi.fn(() => new Float32Array([0, 0, 10]));
+    const onSelect3DBox = vi.fn();
+    const liveDraftPsrStore = createLiveDraftPsrStore();
+    const sharedPointSnapshot = {
+      resourceId: Symbol("shared"),
+      sessionGeneration: 1,
+      generation: 1,
+      sceneGeneration: 1,
+      pointVersion: 1,
+      sourceKind: "octree",
+      sourceKey: "octree:1",
+      sourceIdentity: "fp",
+      activeNodeIds: ["r"],
+      pointIndexStride: 1,
+      buffer: {} as GPUBuffer,
+      colorBuffer: null,
+      hasDirectColors: false,
+      device: {} as GPUDevice,
+      pointCount: 300_000,
+      capacityPoints: 300_000,
+      byteLength: 300_000 * 16,
+      colorByteLength: 0,
+      uploadCount: 1,
+      gpuDirectWriteCount: 1,
+    } satisfies SharedPointPositionSnapshot;
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Camera2DStage
+          active
+          keyboardEnabled
+          taskId="task-1"
+          projectId="proj-1"
+          camera={CALIBRATED_CAMERA}
+          tool="select"
+          activeClass="car"
+          onSetActiveClass={vi.fn()}
+          cameraAnnotations={[]}
+          sceneBoxes={[SCENE_BOX]}
+          liveDraftPsrStore={liveDraftPsrStore}
+          highlighted3DBoxIds={new Set([SCENE_BOX.id])}
+          getPointPositions={getPointPositions}
+          sharedPointSnapshot={sharedPointSnapshot}
+          camera2DTemporalScope="frame"
+          inScene={false}
+          readOnly={false}
+          spacePan={false}
+          fitTick={0}
+          recentClasses={[]}
+          onRecordRecentClass={vi.fn()}
+          selected2DIds={[]}
+          onSelect2DIds={vi.fn()}
+          onSelect3DBox={onSelect3DBox}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId("konva-3d-projection-layer")).toBeInTheDocument();
+    expect(mockCamera3dInput).toMatchObject({
+      calibration: PINHOLE_CALIBRATION,
+      sharedPointSnapshot,
+      liveDraftPsrStore,
+    });
+
+    act(() => {
+      mockBackendTrigger?.("active");
+    });
+
+    expect(screen.queryByTestId("konva-3d-projection-layer")).toBeNull();
+    expect(konvaLayerUnmountSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("camera-2d-3d-labels-overlay")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("camera-2d-cycle-point-density"));
+    expect(getPointPositions).not.toHaveBeenCalled();
+
+    expect(mockOnSelectUnderlay?.(640, 360)).toBe(true);
+    expect(onSelect3DBox).toHaveBeenLastCalledWith("box-3d-car");
+
+    liveDraftPsrStore.set({
+      id: "box-3d-car",
+      psr: { center: [2, 0, 10], size: [2, 2, 2], rotation: [0, 0, 0] },
+    });
+    expect(mockOnSelectUnderlay?.(640, 360)).toBe(false);
+    expect(mockOnSelectUnderlay?.(840, 360)).toBe(true);
+    expect(onSelect3DBox).toHaveBeenLastCalledWith("box-3d-car");
+
+    act(() => {
+      mockBackendTrigger?.("fallback");
+    });
+
+    expect(screen.getByTestId("konva-3d-projection-layer")).toBeInTheDocument();
+    expect(screen.queryByTestId("camera-2d-3d-labels-overlay")).toBeNull();
+    expect(getPointPositions).toHaveBeenCalledTimes(1);
+    expect(mockOnSelectUnderlay?.(640, 360)).toBe(true);
+    expect(onSelect3DBox).toHaveBeenLastCalledWith("konva-fallback-box");
+  });
+});

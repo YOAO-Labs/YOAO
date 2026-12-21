@@ -81,6 +81,7 @@ import {
 } from "./shared/mediaImageEnhancer";
 import { LazyMediaGpuUnderlay } from "../engine-gpu/LazyMediaGpuUnderlay";
 import type {
+  MediaGpuCamera3DProjectionInput,
   MediaGpuMaskSceneInput,
   MediaGpuVectorSceneInput,
 } from "../engine-gpu/MediaGpuUnderlay";
@@ -111,6 +112,8 @@ import styles from "./ImageStage.module.css";
 interface ImageStageProps {
   resourceCoordinator?: RasterResourceCoordinator;
   gpuDomain?: WorkbenchGpuDomain;
+  camera3dProjectionInput?: MediaGpuCamera3DProjectionInput | null;
+  onCamera3DProjectionBackendChange?: (status: "initializing" | "active" | "fallback") => void;
   maskCompareStore?: MaskCompareTileStore | null;
   rasterMaskRecords?: readonly RasterMaskRenderRecord<"annotation">[];
   predictionRasterMaskRecords?: readonly RasterMaskRenderRecord<"prediction">[];
@@ -258,6 +261,8 @@ function ImageCanvasStage({
 export function ImageStage({
   resourceCoordinator,
   gpuDomain = "2d-media",
+  camera3dProjectionInput = null,
+  onCamera3DProjectionBackendChange,
   maskCompareStore,
   rasterMaskRecords = EMPTY_RASTER_MASK_RECORDS,
   predictionRasterMaskRecords = EMPTY_PREDICTION_MASK_RECORDS,
@@ -1561,9 +1566,11 @@ export function ImageStage({
           mediaEnhance={mediaEnhanceParams}
           vectorSceneInput={gpuVectorSceneInput}
           maskSceneInput={gpuMaskSceneInput}
+          camera3dProjectionInput={camera3dProjectionInput}
           onPresentingChange={setGpuUnderlayPresenting}
           onPickControllerChange={setGpuPickController}
           onVectorBackendChange={reportGpuAnnotationBackend}
+          onCamera3DProjectionBackendChange={onCamera3DProjectionBackendChange}
         />
         <ImageCanvasStage
           hasSource={!!resolvedImageSource}

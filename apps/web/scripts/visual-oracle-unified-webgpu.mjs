@@ -398,6 +398,15 @@ import { WebGl2ClaheFallbackRenderer } from "@/pages/Workbench/engine-gpu/webgl2
 import { IncrementalVectorScenePacker } from "@/pages/Workbench/engine-gpu/vectorPacker";
 import { IncrementalBitMaskPacker } from "@/pages/Workbench/engine-gpu/maskBitTileShader";
 import { VectorMaskGpuPass } from "@/pages/Workbench/engine-gpu/VectorMaskGpuPass";
+import {
+  Camera3DProjectionGpuPass,
+  CAMERA_POINT_COLOR_MODE,
+  clipAndProjectWorldSegmentCpu,
+  projectWorldPointCpu,
+} from "@/pages/Workbench/engine-gpu/Camera3DProjectionGpuPass";
+import { SharedPointPositionBuffer } from "@/pages/Workbench/engine-gpu/sharedPointPositionBuffer";
+import { psrToCorners } from "@/pages/Workbench/stages/three-d/geometry/box3d";
+import { BOX_EDGES } from "@/pages/Workbench/stages/three-d/geometry/projection";
 import { fillAlpha, strokeWidthFor } from "@/pages/Workbench/stage/annotationVisual";
 import { resolveObjectColorForCanvas } from "@/pages/Workbench/state/objectColorModeStore";
 import { applyToneAndClaheToRgba } from "@/pages/Workbench/stage/shared/mediaImageEnhancer";
@@ -1205,6 +1214,122 @@ window.__runVisualOracle = async ({ faultInject }) => {
   await uploadFrame("3d-multicam-projection:actual", s5Actual);
   await uploadFrame("3d-multicam-projection:cpu-canvas2d", s5Canvas2dRef);
 
+  const s5SharedBuf = new SharedPointPositionBuffer(runtime, session, {
+    label: "oracle-3d-multicam-shared-points",
+  });
+  const s5SharedSnap = s5SharedBuf.uploadFromXyz(s5Measured.positions, {
+    sourceKind: "raw",
+    sourceKey: "oracle-3d-multicam",
+    pointCount: Math.floor(s5Measured.positions.length / 3),
+  });
+  const s5CamPass = new Camera3DProjectionGpuPass(runtime, session, {
+    label: "oracle-3d-multicam-pass",
+    domain: "3d-multimodal",
+  });
+  s5CamPass.syncScene({
+    calibration: s5Measured.calibration,
+    imageWidth: s5Clean.width,
+    imageHeight: s5Clean.height,
+    boxes: s5Measured.boxes,
+    highlightedIds: emptySet,
+    showBoxes: true,
+    sharedPointSnapshot: s5SharedSnap,
+    pointDensity: 100,
+    pointSizeCssPx: 4,
+    colorMode: CAMERA_POINT_COLOR_MODE.DEPTH_JET_BUCKET,
+    nearPlaneZ: s5Clean.nearPlaneZ,
+    disableNearClip: s5Measured.disableNearClip,
+    solidOnlyBoxes: true,
+    boxLineWidthOverridePx: 2,
+    boxAlphaOverride: 1,
+  });
+  const s5GpuPassBoundSharedBuffer =
+    s5SharedSnap !== null && s5CamPass.getBoundPointBuffer() === s5SharedSnap.buffer;
+  const s5GpuPassRgba = await overlayRenderer.renderAndReadbackRgba({
+    sourceIdentity: "oracle-3d-multicam-gpu-pass",
+    viewport: {
+      canvasWidth: s5Clean.width,
+      canvasHeight: s5Clean.height,
+      dpr: 1,
+      panX: 0,
+      panY: 0,
+      scale: 1,
+    },
+    baseImage: s5BaseCanvas,
+    imageWidth: s5Clean.width,
+    imageHeight: s5Clean.height,
+    tiles: [],
+    smoothing: false,
+    enhanceParams: {
+      brightness: 1,
+      contrast: 1,
+      gamma: 1,
+      invert: false,
+      clahe: { enabled: false, clipLimit: 2, tilesX: 4, tilesY: 4 },
+      rawCssFilter: "",
+    },
+    camera3dProjectionOverlay: s5CamPass,
+  });
+  if (!s5GpuPassRgba) throw new Error("Scenario 5 Camera3DProjectionGpuPass readback returned null");
+  const s5GpuPassVsCpuCanvas = computeRgbaMetricsInBrowser(
+    s5GpuPassRgba,
+    s5Canvas2dRef,
+    s5Clean.width,
+    s5Clean.height,
+  );
+  let s5GpuPassCoordErrorPx = 0;
+  let s5GpuPassNearClipMatch = true;
+  for (let bi = 0; bi < s5Clean.boxes.length; bi += 1) {
+    const box = s5Measured.boxes[bi];
+    const refSegs = s5CpuRef.boxes[bi].segments;
+    const corners = psrToCorners(box.center, box.size, box.rotation);
+    const gotSegs = [];
+    for (const [ia, ib] of BOX_EDGES) {
+      const seg = clipAndProjectWorldSegmentCpu(
+        [corners[ia].x, corners[ia].y, corners[ia].z],
+        [corners[ib].x, corners[ib].y, corners[ib].z],
+        s5Measured.calibration,
+        { nearPlaneZ: s5Clean.nearPlaneZ, disableNearClip: s5Measured.disableNearClip },
+      );
+      if (seg) gotSegs.push(seg);
+    }
+    if (gotSegs.length !== refSegs.length) {
+      s5GpuPassNearClipMatch = false;
+    } else {
+      for (let si = 0; si < refSegs.length; si += 1) {
+        s5GpuPassCoordErrorPx = Math.max(
+          s5GpuPassCoordErrorPx,
+          Math.abs(refSegs[si].u0 - gotSegs[si].u0),
+          Math.abs(refSegs[si].v0 - gotSegs[si].v0),
+          Math.abs(refSegs[si].u1 - gotSegs[si].u1),
+          Math.abs(refSegs[si].v1 - gotSegs[si].v1),
+        );
+      }
+    }
+  }
+  for (const pt of s5CpuRef.visiblePoints) {
+    const i3 = pt.index * 3;
+    const projected = projectWorldPointCpu(
+      s5Clean.positions[i3],
+      s5Clean.positions[i3 + 1],
+      s5Clean.positions[i3 + 2],
+      s5Clean.calibration,
+      { nearPlaneZ: s5Clean.nearPlaneZ, disableNearClip: s5Measured.disableNearClip },
+    );
+    if (!projected) {
+      s5GpuPassNearClipMatch = false;
+    } else {
+      s5GpuPassCoordErrorPx = Math.max(
+        s5GpuPassCoordErrorPx,
+        Math.abs(projected.u - pt.u),
+        Math.abs(projected.v - pt.v),
+      );
+    }
+  }
+  s5CamPass.dispose();
+  const s5GpuPassDisposedBytes = s5CamPass.getAllocatedVramBytes();
+  s5SharedBuf.dispose();
+
   const s6Clean = buildMainAndTriView3dFixture();
   const s6Measured = buildMainAndTriView3dFixture(faultInject ?? undefined);
   const s6CpuRef = compute3dTriViewSliceReference(s6Clean);
@@ -1339,6 +1464,13 @@ window.__runVisualOracle = async ({ faultInject }) => {
           (pt) => pt.depth >= s5Clean.nearPlaneZ,
         ),
         maxCoordErrorPx: Number(maxCoordErrorPx.toFixed(6)),
+        camera3dGpuPass: {
+          boundSharedBuffer: s5GpuPassBoundSharedBuffer,
+          nearClipMatch: s5GpuPassNearClipMatch,
+          maxCoordErrorPx: Number(s5GpuPassCoordErrorPx.toFixed(6)),
+          disposedBytes: s5GpuPassDisposedBytes,
+          vsCpuCanvas2d: s5GpuPassVsCpuCanvas,
+        },
       },
       triView3dCpu: {
         clippedPointCount: s6CpuRef.clippedPointCount,
@@ -1597,7 +1729,16 @@ async function main() {
           runResult.checks.multicam3dCpu.maxCoordErrorPx <=
             TOLERANCES.multicam3dVsCpu.maxCoordErrorPx &&
           s5CpuCanvasMetrics.ssim >= TOLERANCES.multicam3dVsCpu.minSsim &&
-          s5CpuCanvasMetrics.rgbMae255 <= TOLERANCES.multicam3dVsCpu.maxRgbMae255,
+          s5CpuCanvasMetrics.rgbMae255 <= TOLERANCES.multicam3dVsCpu.maxRgbMae255 &&
+          runResult.checks.multicam3dCpu.camera3dGpuPass.boundSharedBuffer &&
+          runResult.checks.multicam3dCpu.camera3dGpuPass.nearClipMatch &&
+          runResult.checks.multicam3dCpu.camera3dGpuPass.disposedBytes === 0 &&
+          runResult.checks.multicam3dCpu.camera3dGpuPass.maxCoordErrorPx <=
+            TOLERANCES.multicam3dVsCpu.maxCoordErrorPx &&
+          runResult.checks.multicam3dCpu.camera3dGpuPass.vsCpuCanvas2d.ssim >=
+            TOLERANCES.multicam3dVsCpu.minSsim &&
+          runResult.checks.multicam3dCpu.camera3dGpuPass.vsCpuCanvas2d.rgbMae255 <=
+            TOLERANCES.multicam3dVsCpu.maxRgbMae255,
         referenceFrameKey: "3d-multicam-projection:cpu-canvas2d",
         comparisons: {
           cpuPinholeGeometry: runResult.checks.multicam3dCpu,

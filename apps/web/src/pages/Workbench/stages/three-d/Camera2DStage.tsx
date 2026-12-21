@@ -78,6 +78,12 @@ import {
   type Tool,
 } from "../../state/useWorkbenchState";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
+import {
+  pickNearClippedProjectedBox,
+  projectSingleBoxToCameraPixelsNearClipped,
+} from "../../engine-gpu/Camera3DProjectionGpuPass";
+import type { MediaGpuCamera3DProjectionInput } from "../../engine-gpu/MediaGpuUnderlay";
+import type { SharedPointPositionSnapshot } from "../../engine-gpu/sharedPointPositionBuffer";
 import { Camera3DProjectionKonvaLayer } from "./Camera3DProjectionKonvaLayer";
 import { normalizeRect, type SeedRect } from "./geometry/frustum";
 import type { LiveDraftPsrStore } from "./liveDraftPsrStore";
@@ -107,7 +113,9 @@ export interface Camera2DStageProps {
   sceneBoxes: readonly SceneBox[];
   liveDraftPsrStore?: LiveDraftPsrStore | null;
   highlighted3DBoxIds: ReadonlySet<string>;
-  pointPositions: Float32Array | null;
+  pointPositions?: Float32Array | null;
+  getPointPositions?: () => Float32Array | null;
+  sharedPointSnapshot?: SharedPointPositionSnapshot | null;
   camera2DTemporalScope: SceneTemporalScope;
   inScene: boolean;
   playbackActive?: boolean;
@@ -177,6 +185,151 @@ function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+function Camera3DProjectionLabelsOverlay({
+  calibration,
+  boxes,
+  highlightedIds,
+  liveDraftPsrStore,
+  canvasWidth,
+  canvasHeight,
+  panX,
+  panY,
+  scale,
+}: {
+  calibration: SensorCalibration;
+  boxes: readonly SceneBox[];
+  highlightedIds: ReadonlySet<string>;
+  liveDraftPsrStore: LiveDraftPsrStore | null;
+  canvasWidth: number;
+  canvasHeight: number;
+  panX: number;
+  panY: number;
+  scale: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawArgsRef = useRef({
+    calibration,
+    boxes,
+    highlightedIds,
+    liveDraftPsrStore,
+    canvasWidth,
+    canvasHeight,
+    panX,
+    panY,
+    scale,
+  });
+  drawArgsRef.current = {
+    calibration,
+    boxes,
+    highlightedIds,
+    liveDraftPsrStore,
+    canvasWidth,
+    canvasHeight,
+    panX,
+    panY,
+    scale,
+  };
+
+  const paintLabels = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const args = drawArgsRef.current;
+    const width = Math.max(0, Math.round(args.canvasWidth));
+    const height = Math.max(0, Math.round(args.canvasHeight));
+    if (width <= 0 || height <= 0) return;
+    const dpr = typeof window !== "undefined" ? Math.max(1, window.devicePixelRatio || 1) : 1;
+    const backingW = Math.round(width * dpr);
+    const backingH = Math.round(height * dpr);
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    if (args.boxes.length === 0) return;
+
+    const liveDraft = args.liveDraftPsrStore?.get() ?? null;
+    const fontSize = 11;
+    ctx.font = `500 ${fontSize}px sans-serif`;
+    const padX = 4;
+    const padY = 2;
+
+    for (const baseBox of args.boxes) {
+      const effectiveBox: SceneBox =
+        liveDraft && liveDraft.id === baseBox.id
+          ? {
+              ...baseBox,
+              center: [liveDraft.psr.center[0], liveDraft.psr.center[1], liveDraft.psr.center[2]],
+              size: [
+                Math.abs(liveDraft.psr.size[0]),
+                Math.abs(liveDraft.psr.size[1]),
+                Math.abs(liveDraft.psr.size[2]),
+              ],
+              rotation: [
+                liveDraft.psr.rotation[0],
+                liveDraft.psr.rotation[1],
+                liveDraft.psr.rotation[2],
+              ],
+            }
+          : baseBox;
+      const projected = projectSingleBoxToCameraPixelsNearClipped(
+        effectiveBox,
+        args.calibration,
+        args.highlightedIds.has(baseBox.id),
+      );
+      if (!projected?.labelAnchor) continue;
+      const sx = projected.labelAnchor.x * args.scale + args.panX;
+      const sy = projected.labelAnchor.y * args.scale + args.panY;
+      if (sx < -240 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
+      const text = projected.labelAnchor.text;
+      const metrics = ctx.measureText(text);
+      const boxW = metrics.width + padX * 2;
+      const boxH = fontSize + padY * 2;
+      const bx = sx;
+      const by = Math.max(0, sy - boxH - 2);
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.fillStyle = projected.color;
+      ctx.fillText(text, bx + padX, by + padY + fontSize * 0.82);
+    }
+  }, []);
+
+  useEffect(() => {
+    paintLabels();
+  }, [
+    calibration,
+    boxes,
+    highlightedIds,
+    canvasWidth,
+    canvasHeight,
+    panX,
+    panY,
+    scale,
+    paintLabels,
+  ]);
+
+  useEffect(() => {
+    if (!liveDraftPsrStore) return;
+    return liveDraftPsrStore.subscribe(() => {
+      paintLabels();
+    });
+  }, [liveDraftPsrStore, paintLabels]);
+
+  if (canvasWidth <= 0 || canvasHeight <= 0 || boxes.length === 0) return null;
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      data-testid="camera-2d-3d-labels-overlay"
+      className="pointer-events-none absolute inset-0 size-full"
+    />
+  );
+}
+
 function Camera2DStageImpl({
   active = true,
   keyboardEnabled,
@@ -193,7 +346,9 @@ function Camera2DStageImpl({
   sceneBoxes,
   liveDraftPsrStore = null,
   highlighted3DBoxIds,
-  pointPositions,
+  pointPositions = null,
+  getPointPositions,
+  sharedPointSnapshot = null,
   camera2DTemporalScope,
   inScene,
   playbackActive = false,
@@ -237,6 +392,9 @@ function Camera2DStageImpl({
 
   const [show3DProjection, setShow3DProjection] = useState(true);
   const [pointDensity, setPointDensity] = useState<(typeof POINT_DENSITY_STEPS)[number]>(0);
+  const [camera3dGpuBackend, setCamera3dGpuBackend] = useState<
+    "initializing" | "active" | "fallback"
+  >("fallback");
   const [showMinimap, setShowMinimap] = useState(false);
   const [seedMode, setSeedMode] = useState(false);
   const [seedDrag, setSeedDrag] = useState<SeedDragState | null>(null);
@@ -1192,46 +1350,96 @@ function Camera2DStageImpl({
   }, []);
 
   const pickProjection = useRef<((x: number, y: number) => string | null) | null>(null);
+  const gpuProjectionActive = camera3dGpuBackend === "active";
+
+  const camera3dProjectionInput = useMemo<MediaGpuCamera3DProjectionInput | null>(() => {
+    if (!camera.calibration || (!effectiveShow3D && effectivePointDensity <= 0)) {
+      return null;
+    }
+    return {
+      calibration: camera.calibration,
+      boxes: sceneBoxes,
+      highlightedIds: highlighted3DBoxIds,
+      showBoxes: effectiveShow3D,
+      sharedPointSnapshot,
+      pointDensity: effectivePointDensity,
+      liveDraftPsrStore,
+    };
+  }, [
+    camera.calibration,
+    effectivePointDensity,
+    effectiveShow3D,
+    highlighted3DBoxIds,
+    liveDraftPsrStore,
+    sceneBoxes,
+    sharedPointSnapshot,
+  ]);
+
+  const fallbackPointPositions = useMemo(() => {
+    if (gpuProjectionActive || effectivePointDensity <= 0) return null;
+    return pointPositions ?? getPointPositions?.() ?? null;
+  }, [effectivePointDensity, getPointPositions, gpuProjectionActive, pointPositions]);
+
   const handleSelectProjection = useCallback(
     (x: number, y: number) => {
       if (!onSelect3DBox || !effectiveShow3D || playbackActive || seedMode) return false;
-      const id = pickProjection.current?.(x, y);
+      const id = gpuProjectionActive
+        ? camera.calibration
+          ? pickNearClippedProjectedBox(
+              sceneBoxes,
+              liveDraftPsrStore?.get() ?? null,
+              camera.calibration,
+              x,
+              y,
+            )
+          : null
+        : (pickProjection.current?.(x, y) ?? null);
       if (!id) return false;
       onSelect3DBox(id);
       return true;
     },
-    [effectiveShow3D, onSelect3DBox, playbackActive, seedMode],
+    [
+      camera.calibration,
+      effectiveShow3D,
+      gpuProjectionActive,
+      liveDraftPsrStore,
+      onSelect3DBox,
+      playbackActive,
+      sceneBoxes,
+      seedMode,
+    ],
   );
 
-  const projectionLayer = useMemo(
-    () => (
+  const projectionLayer = useMemo(() => {
+    if (gpuProjectionActive) return null;
+    return (
       <Camera3DProjectionKonvaLayer
         pickRef={pickProjection}
         calibration={camera.calibration}
         boxes={sceneBoxes}
         highlightedIds={highlighted3DBoxIds}
         showBoxes={effectiveShow3D}
-        pointPositions={pointPositions}
+        pointPositions={fallbackPointPositions}
         pointDensity={effectivePointDensity}
         imageWidth={imgW}
         imageHeight={imgH}
         scale={vp.scale}
         liveDraftPsrStore={liveDraftPsrStore}
       />
-    ),
-    [
-      camera.calibration,
-      effectivePointDensity,
-      effectiveShow3D,
-      highlighted3DBoxIds,
-      imgH,
-      imgW,
-      liveDraftPsrStore,
-      pointPositions,
-      sceneBoxes,
-      vp.scale,
-    ],
-  );
+    );
+  }, [
+    camera.calibration,
+    effectivePointDensity,
+    effectiveShow3D,
+    fallbackPointPositions,
+    gpuProjectionActive,
+    highlighted3DBoxIds,
+    imgH,
+    imgW,
+    liveDraftPsrStore,
+    sceneBoxes,
+    vp.scale,
+  ]);
 
   const activeDraft = pendingDrawing?.creation;
   const pendingClasses = useMemo(
@@ -1642,6 +1850,8 @@ function Camera2DStageImpl({
       <div ref={stageHostRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <ImageStage
           gpuDomain="3d-multimodal"
+          camera3dProjectionInput={camera3dProjectionInput}
+          onCamera3DProjectionBackendChange={setCamera3dGpuBackend}
           fileUrl={cameraImage.url ?? null}
           mediaKey={`${taskId}:${camera.role}:${camera.image_url ?? ""}`}
           imageWidth={camera.width ?? cameraImage.width ?? null}
@@ -1693,6 +1903,20 @@ function Camera2DStageImpl({
             ) : undefined
           }
         />
+
+        {gpuProjectionActive && effectiveShow3D && camera.calibration && (
+          <Camera3DProjectionLabelsOverlay
+            calibration={camera.calibration}
+            boxes={sceneBoxes}
+            highlightedIds={highlighted3DBoxIds}
+            liveDraftPsrStore={liveDraftPsrStore}
+            canvasWidth={stageGeom.vpSize.w}
+            canvasHeight={stageGeom.vpSize.h}
+            panX={vp.tx}
+            panY={vp.ty}
+            scale={vp.scale}
+          />
+        )}
 
         {seedMode && canSeed3D && (
           <div
@@ -1795,6 +2019,8 @@ export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
     prev.liveDraftPsrStore === next.liveDraftPsrStore &&
     prev.highlighted3DBoxIds === next.highlighted3DBoxIds &&
     prev.pointPositions === next.pointPositions &&
+    prev.getPointPositions === next.getPointPositions &&
+    prev.sharedPointSnapshot === next.sharedPointSnapshot &&
     prev.camera2DTemporalScope === next.camera2DTemporalScope &&
     prev.inScene === next.inScene &&
     prev.playbackActive === next.playbackActive &&

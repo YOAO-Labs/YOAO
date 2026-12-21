@@ -1,11 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { SensorCalibration } from "@/types";
 import type { ImageTileScheduler } from "../stage/imageTileScheduler";
+import type { LiveDraftPsrStore } from "../stages/three-d/liveDraftPsrStore";
+import type { SceneBox } from "../stages/three-d/PointCloudScene";
 import {
   needsPixelEnhancementPass,
   type MediaEnhanceFullParams,
   type MediaRasterFrame,
 } from "../stage/shared/mediaImageEnhancer";
 import { MediaEnhancementUnavailable } from "./MediaEnhancementUnavailable";
+import { Camera3DProjectionGpuPass } from "./Camera3DProjectionGpuPass";
 import { WebGpuClaheSurfaceRenderer } from "./clahePipeline";
 import {
   FramePresentationController,
@@ -26,6 +30,7 @@ import {
   type WorkbenchGpuBackendKind,
   type WorkbenchGpuDomain,
 } from "./schemas";
+import type { SharedPointPositionSnapshot } from "./sharedPointPositionBuffer";
 import type {
   GpuDeclutteredLabelViewportQuery,
   GpuStagePickController,
@@ -56,6 +61,16 @@ export type MediaGpuMaskSceneInput = Omit<
   "startingDrawRank" | "startingPickId"
 >;
 
+export interface MediaGpuCamera3DProjectionInput {
+  readonly calibration: SensorCalibration;
+  readonly boxes: readonly SceneBox[];
+  readonly highlightedIds: ReadonlySet<string>;
+  readonly showBoxes: boolean;
+  readonly sharedPointSnapshot: SharedPointPositionSnapshot | null;
+  readonly pointDensity: number;
+  readonly liveDraftPsrStore?: LiveDraftPsrStore | null;
+}
+
 export interface MediaGpuUnderlayProps {
   readonly sourceIdentity: string;
   readonly canvasWidth: number;
@@ -73,6 +88,7 @@ export interface MediaGpuUnderlayProps {
   readonly mediaEnhance: MediaEnhanceFullParams;
   readonly vectorSceneInput?: MediaGpuVectorSceneInput | null;
   readonly maskSceneInput?: MediaGpuMaskSceneInput | null;
+  readonly camera3dProjectionInput?: MediaGpuCamera3DProjectionInput | null;
   readonly className?: string;
   readonly dprOverride?: number;
   readonly forceWebGl2Fallback?: boolean;
@@ -81,6 +97,9 @@ export interface MediaGpuUnderlayProps {
   readonly onPresentingChange?: (presenting: boolean, backend: WorkbenchGpuBackendKind) => void;
   readonly onPickControllerChange?: (controller: GpuStagePickController | null) => void;
   readonly onVectorBackendChange?: (status: "initializing" | "active" | "fallback") => void;
+  readonly onCamera3DProjectionBackendChange?: (
+    status: "initializing" | "active" | "fallback",
+  ) => void;
 }
 
 type ActiveCanvasMode =
@@ -258,6 +277,7 @@ export function MediaGpuUnderlay({
   mediaEnhance,
   vectorSceneInput: requestedVectors = null,
   maskSceneInput: requestedMasks = null,
+  camera3dProjectionInput: requestedCamera3dProjection = null,
   className,
   dprOverride,
   forceWebGl2Fallback = false,
@@ -266,6 +286,7 @@ export function MediaGpuUnderlay({
   onPresentingChange,
   onPickControllerChange,
   onVectorBackendChange,
+  onCamera3DProjectionBackendChange,
 }: MediaGpuUnderlayProps) {
   const runtime = getWorkbenchGpuRuntime();
   const workerEligible =
@@ -281,6 +302,7 @@ export function MediaGpuUnderlay({
   const isWebGpuMode = mode.kind === "webgpu" || mode.kind === "webgpu-worker";
   const vectorSceneInput = isWebGpuMode ? requestedVectors : null;
   const maskSceneInput = isWebGpuMode ? requestedMasks : null;
+  const camera3dProjectionInput = mode.kind === "webgpu" ? requestedCamera3dProjection : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const workerClientRef = useRef<WorkbenchRenderWorkerClient | null>(null);
   const workerEpochRef = useRef(0);
@@ -311,6 +333,17 @@ export function MediaGpuUnderlay({
   const webgpuRendererRef = useRef<WebGpuClaheSurfaceRenderer | null>(null);
   const webgl2RendererRef = useRef<WebGl2ClaheFallbackRenderer | null>(null);
   const vectorMaskPassRef = useRef<VectorMaskGpuPass | null>(null);
+  const camera3dPassRef = useRef<Camera3DProjectionGpuPass | null>(null);
+  const lastCamera3dBackendRef = useRef<"initializing" | "active" | "fallback" | null>(null);
+  const onCamera3dBackendRef = useRef(onCamera3DProjectionBackendChange);
+  onCamera3dBackendRef.current = onCamera3DProjectionBackendChange;
+  const lastCamera3dSyncKeyRef = useRef<{
+    input: MediaGpuCamera3DProjectionInput | null;
+    imageWidth: number;
+    imageHeight: number;
+    pointGeneration: number;
+    pointBuffer: GPUBuffer | null;
+  } | null>(null);
   const gpuPickerRef = useRef<GpuR32UintPicker | null>(null);
   const vectorPackerRef = useRef<IncrementalVectorScenePacker | null>(null);
   const maskPackerRef = useRef<IncrementalBitMaskPacker | null>(null);
@@ -361,6 +394,12 @@ export function MediaGpuUnderlay({
     if (publishedPickRevRef.current === null) return;
     publishedPickRevRef.current = null;
     onPickControllerRef.current?.(null);
+  };
+
+  const reportCamera3dBackend = (status: "initializing" | "active" | "fallback") => {
+    if (lastCamera3dBackendRef.current === status) return;
+    lastCamera3dBackendRef.current = status;
+    onCamera3dBackendRef.current?.(status);
   };
 
   const createPickSummary = (
@@ -581,6 +620,9 @@ export function MediaGpuUnderlay({
   }, [forceWebGl2Fallback, gpuDomain, runtime, workerEligible]);
 
   useLayoutEffect(() => {
+    camera3dPassRef.current?.dispose();
+    camera3dPassRef.current = null;
+    lastCamera3dSyncKeyRef.current = null;
     vectorMaskPassRef.current?.dispose();
     vectorMaskPassRef.current = null;
     gpuPickerRef.current?.dispose();
@@ -694,6 +736,10 @@ export function MediaGpuUnderlay({
             reason: "domain-switch",
           });
           clearPickController();
+          reportCamera3dBackend("fallback");
+          camera3dPassRef.current?.dispose();
+          camera3dPassRef.current = null;
+          lastCamera3dSyncKeyRef.current = null;
           vectorMaskPassRef.current?.dispose();
           vectorMaskPassRef.current = null;
           gpuPickerRef.current?.dispose();
@@ -736,6 +782,9 @@ export function MediaGpuUnderlay({
       unregisterRetirement?.();
       inFlight.current = null;
       clearPickController();
+      camera3dPassRef.current?.dispose();
+      camera3dPassRef.current = null;
+      lastCamera3dSyncKeyRef.current = null;
       vectorMaskPassRef.current?.dispose();
       vectorMaskPassRef.current = null;
       gpuPickerRef.current?.dispose();
@@ -764,6 +813,7 @@ export function MediaGpuUnderlay({
     mediaEnhance,
     vectorSceneInput,
     maskSceneInput,
+    camera3dProjectionInput,
     onVectorBackendChange,
     dprOverride,
   });
@@ -784,6 +834,7 @@ export function MediaGpuUnderlay({
     mediaEnhance,
     vectorSceneInput,
     maskSceneInput,
+    camera3dProjectionInput,
     onVectorBackendChange,
     dprOverride,
   };
@@ -804,8 +855,10 @@ export function MediaGpuUnderlay({
     inFlight.current = null;
     if (args.mode.kind === "webgl2" || args.mode.kind === "disabled") {
       args.onVectorBackendChange?.("fallback");
+      reportCamera3dBackend("fallback");
     } else if (args.mode.kind === "probing") {
       args.onVectorBackendChange?.("initializing");
+      reportCamera3dBackend("initializing");
     }
     if (
       args.canvasWidth <= 0 ||
@@ -1181,6 +1234,50 @@ export function MediaGpuUnderlay({
       };
       const targetVersion = presentation.getTarget();
 
+      const cam3dInput = args.camera3dProjectionInput;
+      let activeCamera3dPass: Camera3DProjectionGpuPass | null = null;
+      if (cam3dInput) {
+        if (!camera3dPassRef.current) {
+          camera3dPassRef.current = new Camera3DProjectionGpuPass(runtime, args.mode.session, {
+            domain: gpuDomain,
+          });
+        }
+        activeCamera3dPass = camera3dPassRef.current;
+        const snap = cam3dInput.sharedPointSnapshot;
+        const prevCamSync = lastCamera3dSyncKeyRef.current;
+        const needsCamSync =
+          !prevCamSync ||
+          prevCamSync.input !== cam3dInput ||
+          prevCamSync.imageWidth !== args.imageWidth ||
+          prevCamSync.imageHeight !== args.imageHeight ||
+          prevCamSync.pointGeneration !== (snap?.generation ?? -1) ||
+          prevCamSync.pointBuffer !== (snap?.buffer ?? null);
+        if (needsCamSync) {
+          activeCamera3dPass.syncScene({
+            calibration: cam3dInput.calibration,
+            imageWidth: args.imageWidth,
+            imageHeight: args.imageHeight,
+            boxes: cam3dInput.boxes,
+            highlightedIds: cam3dInput.highlightedIds,
+            showBoxes: cam3dInput.showBoxes,
+            liveDraft: cam3dInput.liveDraftPsrStore?.get() ?? null,
+            sharedPointSnapshot: snap,
+            pointDensity: cam3dInput.pointDensity,
+          });
+          lastCamera3dSyncKeyRef.current = {
+            input: cam3dInput,
+            imageWidth: args.imageWidth,
+            imageHeight: args.imageHeight,
+            pointGeneration: snap?.generation ?? -1,
+            pointBuffer: snap?.buffer ?? null,
+          };
+        }
+      } else if (camera3dPassRef.current) {
+        camera3dPassRef.current.dispose();
+        camera3dPassRef.current = null;
+        lastCamera3dSyncKeyRef.current = null;
+      }
+
       const ok = webgpuRendererRef.current.renderFrame({
         sourceIdentity: args.sourceIdentity,
         viewport,
@@ -1192,6 +1289,7 @@ export function MediaGpuUnderlay({
         smoothing: args.imageSmoothingEnabled,
         enhanceParams: args.mediaEnhance,
         vectorMaskOverlay: args.vectorSceneInput || args.maskSceneInput ? overlayPass : null,
+        camera3dProjectionOverlay: activeCamera3dPass,
       });
       if (ok) {
         const sessionGeneration = args.mode.session.generation;
@@ -1235,6 +1333,9 @@ export function MediaGpuUnderlay({
           },
         );
         updatePresenting(true, "webgpu");
+        if (cam3dInput) {
+          reportCamera3dBackend("active");
+        }
         if (confirmed && (args.vectorSceneInput || args.maskSceneInput)) {
           publishPickController(combinedRevision);
           args.onVectorBackendChange?.("active");
@@ -1245,6 +1346,7 @@ export function MediaGpuUnderlay({
       }
       presentation.failTarget(targetVersion, "webgpu-render-failed");
       clearPickController();
+      reportCamera3dBackend("fallback");
       const failedGeneration = args.mode.session.generation;
       setSurfaceState((prev) =>
         transitionMediaSurfaceState(
@@ -1320,6 +1422,17 @@ export function MediaGpuUnderlay({
     updatePresenting(false, "legacy-canvas2d");
   };
 
+  const liveDraftPsrStore = camera3dProjectionInput?.liveDraftPsrStore ?? null;
+  useEffect(() => {
+    if (mode.kind !== "webgpu" || !liveDraftPsrStore) return;
+    return liveDraftPsrStore.subscribe(() => {
+      const pass = camera3dPassRef.current;
+      if (!pass) return;
+      pass.updateLiveDraft(liveDraftPsrStore.get());
+      paintCurrentFrameRef.current();
+    });
+  }, [liveDraftPsrStore, mode.kind]);
+
   useLayoutEffect(() => {
     paintCurrentFrameRef.current();
   }, [
@@ -1341,6 +1454,7 @@ export function MediaGpuUnderlay({
     mediaEnhance,
     vectorSceneInput,
     maskSceneInput,
+    camera3dProjectionInput,
     onVectorBackendChange,
     dprOverride,
   ]);

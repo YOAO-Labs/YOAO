@@ -31,6 +31,9 @@ const gpu = vi.hoisted(() => ({
   })),
   webgpuDraw: vi.fn(() => true),
   syncScene: vi.fn(),
+  cam3dSyncScene: vi.fn(),
+  cam3dUpdateLiveDraft: vi.fn(() => true),
+  cam3dDispose: vi.fn(),
   prepareViewport: vi.fn(async () => {}),
   setFallbackBackend: vi.fn(),
   recordFrameTelemetry: vi.fn(),
@@ -60,6 +63,13 @@ vi.mock("./VectorMaskGpuPass", () => ({
       return 1;
     }
     dispose() {}
+  },
+}));
+vi.mock("./Camera3DProjectionGpuPass", () => ({
+  Camera3DProjectionGpuPass: class {
+    syncScene = gpu.cam3dSyncScene;
+    updateLiveDraft = gpu.cam3dUpdateLiveDraft;
+    dispose = gpu.cam3dDispose;
   },
 }));
 vi.mock("./gpuPicker", () => ({
@@ -469,4 +479,78 @@ it("keeps 3d-multimodal strictly on main thread while running 2d-media in render
   } finally {
     HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
   }
+});
+
+it("updates Camera3DProjectionGpuPass and redraws on liveDraftPsrStore changes with zero React re-renders", async () => {
+  const { createLiveDraftPsrStore } = await import("../stages/three-d/liveDraftPsrStore");
+  gpu.acquireSession.mockResolvedValueOnce({
+    generation: 12,
+    adapterInfo: { architecture: "ampere" },
+    device,
+  });
+  const store = createLiveDraftPsrStore();
+  const onCamera3DBackend = vi.fn();
+  let renderCount = 0;
+
+  function Harness() {
+    renderCount += 1;
+    return (
+      <MediaGpuUnderlay
+        {...imageProps()}
+        gpuDomain="3d-multimodal"
+        camera3dProjectionInput={{
+          calibration: {
+            extrinsic: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            intrinsic: [1000, 0, 640, 0, 1000, 360, 0, 0, 1],
+          },
+          boxes: [
+            {
+              id: "box-live-1",
+              label: "car",
+              color: "#38bdf8",
+              selected: true,
+              center: [0, 0, 10],
+              size: [2, 2, 2],
+              rotation: [0, 0, 0],
+            },
+          ],
+          highlightedIds: new Set(["box-live-1"]),
+          showBoxes: true,
+          sharedPointSnapshot: null,
+          pointDensity: 100,
+          liveDraftPsrStore: store,
+        }}
+        onCamera3DProjectionBackendChange={onCamera3DBackend}
+      />
+    );
+  }
+
+  const view = render(<Harness />);
+  await view.findByTestId("workbench-media-gpu-underlay");
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(onCamera3DBackend).toHaveBeenLastCalledWith("active");
+  expect(gpu.cam3dSyncScene).toHaveBeenCalledTimes(1);
+  expect(gpu.webgpuDraw).toHaveBeenCalledTimes(1);
+  const rendersBeforeDrag = renderCount;
+
+  await act(async () => {
+    store.set({
+      id: "box-live-1",
+      psr: { center: [1.5, 0, 10], size: [2, 2, 2], rotation: [0, 0, 0.1] },
+    });
+    await Promise.resolve();
+  });
+
+  expect(renderCount).toBe(rendersBeforeDrag);
+  expect(gpu.cam3dUpdateLiveDraft).toHaveBeenCalledTimes(1);
+  expect(gpu.webgpuDraw).toHaveBeenCalledTimes(2);
+  expect(gpu.webgpuDraw).toHaveBeenLastCalledWith(
+    expect.objectContaining({ camera3dProjectionOverlay: expect.anything() }),
+  );
+
+  view.unmount();
+  expect(gpu.cam3dDispose).toHaveBeenCalled();
 });

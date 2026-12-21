@@ -29,6 +29,7 @@ import {
   type GpuTileDrawEntry,
   type GpuViewportTransform,
 } from "./schemas";
+import type { Camera3DProjectionGpuPass } from "./Camera3DProjectionGpuPass";
 import { GpuTileAtlas } from "./tileAtlas";
 import type { VectorMaskGpuPass } from "./VectorMaskGpuPass";
 import {
@@ -489,6 +490,7 @@ export interface WebGpuClaheFrameRequest {
   readonly smoothing: boolean;
   readonly enhanceParams: MediaEnhanceFullParams;
   readonly vectorMaskOverlay?: VectorMaskGpuPass | null;
+  readonly camera3dProjectionOverlay?: Camera3DProjectionGpuPass | null;
 }
 
 export type WebGpuSurfaceFrame =
@@ -496,7 +498,8 @@ export type WebGpuSurfaceFrame =
   | {
       readonly overlayOnly: true;
       readonly viewport: GpuViewportTransform;
-      readonly vectorMaskOverlay: VectorMaskGpuPass;
+      readonly vectorMaskOverlay?: VectorMaskGpuPass | null;
+      readonly camera3dProjectionOverlay?: Camera3DProjectionGpuPass | null;
       readonly externalVideo?: never;
     };
 
@@ -1537,10 +1540,25 @@ export class WebGpuClaheSurfaceRenderer {
     const useRgba8Format = presentPipeline === this.presentStraightRgbaPipeline;
     if ("overlayOnly" in request) {
       const encoder = device.createCommandEncoder();
-      request.vectorMaskOverlay.encodeColorOverlayPass(encoder, targetView, request.viewport, {
-        useRgba8Format,
-        clear: true,
+      const draw3d = request.camera3dProjectionOverlay?.prepareOverlay(request.viewport) ?? false;
+      const drawVec = request.vectorMaskOverlay?.prepareColorOverlay(request.viewport) ?? false;
+      const outPass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: targetView,
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
       });
+      if (draw3d) {
+        request.camera3dProjectionOverlay!.encodeIntoPass(outPass, useRgba8Format);
+      }
+      if (drawVec) {
+        request.vectorMaskOverlay!.encodeColorOverlayIntoPass(outPass, useRgba8Format);
+      }
+      outPass.end();
       return encoder;
     }
     const {
@@ -1733,6 +1751,7 @@ export class WebGpuClaheSurfaceRenderer {
       cPass.end();
     }
 
+    const draw3dProjection = request.camera3dProjectionOverlay?.prepareOverlay(viewport) ?? false;
     const drawVectorOverlay = request.vectorMaskOverlay?.prepareColorOverlay(viewport) ?? false;
     const outPass = enc.beginRenderPass({
       colorAttachments: [
@@ -1747,6 +1766,9 @@ export class WebGpuClaheSurfaceRenderer {
     outPass.setPipeline(activePresentPipeline);
     outPass.setBindGroup(0, bindings);
     outPass.draw(3);
+    if (draw3dProjection) {
+      request.camera3dProjectionOverlay!.encodeIntoPass(outPass, useRgba8Format);
+    }
     if (drawVectorOverlay) {
       request.vectorMaskOverlay!.encodeColorOverlayIntoPass(outPass, useRgba8Format);
     }

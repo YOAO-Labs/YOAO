@@ -419,6 +419,7 @@ export class PointCloudScene {
   private unsubscribeCompute?: () => void;
   private sharedPointPositions: SharedPointPositionBuffer | null = null;
   private unsubscribeSharedPositions?: () => void;
+  private readonly sharedPointPositionListeners = new Set<() => void>();
   private gpuCuboidCompute: GpuCuboidFitCompute | null = null;
   private gpuOctreePipeline: GpuOctreeCullUnpackPipeline | null = null;
   private pointPositionsGeneration = 0;
@@ -1258,6 +1259,7 @@ export class PointCloudScene {
     this.unsubscribeSharedPositions = undefined;
     this.sharedPointPositions?.invalidate();
     this.sharedPointPositions = null;
+    this.notifySharedPointPositionsListeners();
 
     if (this.recoveryState?.kind === "ready") {
       this.setRecoveryState({
@@ -1671,6 +1673,9 @@ export class PointCloudScene {
         minCapacityPoints: capacity,
       }),
     );
+    if (sharedReady) {
+      this.notifySharedPointPositionsListeners();
+    }
 
     let webGpuLayer: WebGpuPointCloudLayer | null = null;
     let pointRaycastObject: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
@@ -1845,12 +1850,40 @@ export class PointCloudScene {
     return shared;
   }
 
+  private notifySharedPointPositionsListeners(): void {
+    for (const listener of this.sharedPointPositionListeners) {
+      listener();
+    }
+  }
+
   private disposeSharedPointPositions(): void {
     this.unsubscribeSharedPositions?.();
     this.unsubscribeSharedPositions = undefined;
     this.gpuCuboidCompute?.bindSharedPositionBuffer(null);
+    const hadShared = this.sharedPointPositions !== null;
     this.sharedPointPositions?.dispose();
     this.sharedPointPositions = null;
+    if (hadShared) {
+      this.notifySharedPointPositionsListeners();
+    }
+  }
+
+  getSharedPointPositionBuffer(): SharedPointPositionBuffer | null {
+    if (
+      !this.sharedPointPositions ||
+      this.sharedPointPositions.isDisposed() ||
+      this.sharedPointPositions.isInvalidated()
+    ) {
+      return null;
+    }
+    return this.sharedPointPositions;
+  }
+
+  subscribeSharedPointPositions(listener: () => void): () => void {
+    this.sharedPointPositionListeners.add(listener);
+    return () => {
+      this.sharedPointPositionListeners.delete(listener);
+    };
   }
 
   getSharedPointPositionSnapshot(): SharedPointPositionSnapshot | null {
@@ -2039,6 +2072,9 @@ export class PointCloudScene {
             minCapacityPoints: capacity,
           })),
     );
+    if (sharedReady) {
+      this.notifySharedPointPositionsListeners();
+    }
     let webGpuLayer: WebGpuPointCloudLayer | null = null;
     let pointRaycastObject: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
     let pointObject: THREE.Object3D;
@@ -2218,6 +2254,7 @@ export class PointCloudScene {
     if (!snap || !snap.colorBuffer) {
       throw new DOMException("Octree shared GPU buffer commit failed", "AbortError");
     }
+    this.notifySharedPointPositionsListeners();
 
     let webGpuLayer: WebGpuPointCloudLayer | null = null;
     let pointRaycastObject: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
@@ -4028,6 +4065,7 @@ export class PointCloudScene {
     this.pointCloudKind = null;
     this.qualityGroundGrid.visible = false;
     this.sharedPointPositions?.clear();
+    this.notifySharedPointPositionsListeners();
     this.gpuCuboidCompute?.bindSharedPositionBuffer(null);
     this.activePointIdentity = null;
     this.recoveryDescriptor = null;
