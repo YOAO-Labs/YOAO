@@ -42,6 +42,7 @@ import {
   getDecodedPointCloudFrameSync,
   loadDecodedPointCloudFrame,
 } from "./pointCloudAssetCache";
+import type { BinPointLayout, PointCloudFormat } from "./geometry/pointcloudDecoders";
 import { markPointCloudPaint, markPointCloudStage } from "./pointCloudTiming";
 import { publishPointCloudResourceTrace } from "@/utils/pointCloudNavigationDiagnostics";
 
@@ -62,6 +63,8 @@ interface UsePointCloudSceneParams {
   paused?: boolean;
   keyboardEnabled?: boolean;
   pointCloudUrl: string | undefined;
+  pointCloudFormat?: PointCloudFormat;
+  binLayout?: BinPointLayout | null;
   pointCloudTaskId?: string;
   pointCloudLodUrl?: string | null;
   deferPointCloudDisplay?: boolean;
@@ -216,6 +219,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     paused = false,
     keyboardEnabled = true,
     pointCloudUrl,
+    pointCloudFormat,
+    binLayout,
     pointCloudTaskId,
     pointCloudLodUrl,
     deferPointCloudDisplay = false,
@@ -584,9 +589,10 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
           status: "pending",
           pending: true,
         });
-        void loadDecodedPointCloudFrame(pointCloudUrl, axisConvention, pcdDecimate).catch(
-          () => undefined,
-        );
+        void loadDecodedPointCloudFrame(pointCloudUrl, axisConvention, pcdDecimate, {
+          format: pointCloudFormat,
+          binLayout,
+        }).catch(() => undefined);
       }
       return;
     }
@@ -617,6 +623,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       shouldCommit,
       visible: !deferPointCloudDisplayRef.current,
       preserveView: Boolean(runtimeView),
+      pointCloudFormat,
+      binLayout,
       sourceUrl: pointCloudUrl,
       axisConvention,
       sourceIdentity: pointCloudUrl,
@@ -638,7 +646,13 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
 
     const cachedFrame =
       !canRestoreFromRecoveryTransfer && !pointCloudLodUrl
-        ? getDecodedPointCloudFrameSync(pointCloudUrl, axisConvention, pcdDecimate)
+        ? getDecodedPointCloudFrameSync(
+            pointCloudUrl,
+            axisConvention,
+            pcdDecimate,
+            pointCloudFormat,
+            binLayout,
+          )
         : null;
 
     if (cachedFrame) {
@@ -829,6 +843,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   }, [
     originalOwner,
     pointCloudUrl,
+    pointCloudFormat,
+    binLayout,
     pointCloudLodUrl,
     pointCloudTaskId,
     continuityKey,

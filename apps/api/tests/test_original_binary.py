@@ -459,13 +459,14 @@ async def test_reference_and_wrong_dataset_path_never_start_object_io(world):
     assert error.value.status_code == 404
     item.file_path = task.file_path = reference_key(item_id, sha)
     await world.db.commit()
-    with pytest.raises(ContentError, match="reference_requires_verified_content"):
+    with pytest.raises(ContentError) as unverified:
         await read(
             world,
             service.Resource(kind="task", task_id=task_id),
             content_id=content_id,
             sha256=sha,
         )
+    assert unverified.value.code == "content_unverified"
     assert world.provider.calls == []
 
 

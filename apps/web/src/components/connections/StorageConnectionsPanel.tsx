@@ -6,6 +6,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useToastStore } from "@/components/ui/Toast";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -143,6 +144,7 @@ export function StorageConnectionForm({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     const cleanName = name.trim();
     const needsS3Secret = !isEditing || accessKey.trim() || secretKey.trim();
     const needsSftpSecret = !isEditing || password.trim() || privateKey.trim() || passphrase.trim();
@@ -238,27 +240,27 @@ export function StorageConnectionForm({
           </label>
           <label className={styles.field}>
             <span>类型</span>
-            <select
+            <NativeSelect
               value={kind}
               onChange={(event) => setKind(event.target.value as StorageConnectionKind)}
               disabled={isEditing}
-              className={styles.input}
+              wrapperClassName="w-full"
             >
               <option value="s3">S3 / OSS</option>
               <option value="sftp">SFTP</option>
-            </select>
+            </NativeSelect>
           </label>
           <label className={styles.field}>
             <span>范围</span>
-            <select
+            <NativeSelect
               value={effectiveScope}
               onChange={(event) => setScope(event.target.value as StorageConnectionScope)}
               disabled={!isSuper || isEditing}
-              className={styles.input}
+              wrapperClassName="w-full"
             >
               <option value="owner">个人</option>
               {isSuper && <option value="global">全局</option>}
-            </select>
+            </NativeSelect>
           </label>
         </div>
 
@@ -377,14 +379,14 @@ export function StorageConnectionForm({
             </label>
             <label className={styles.field}>
               <span>Auth</span>
-              <select
+              <NativeSelect
                 value={authType}
                 onChange={(event) => setAuthType(event.target.value as "password" | "key")}
-                className={styles.input}
+                wrapperClassName="w-full"
               >
                 <option value="password">Password</option>
                 <option value="key">Private key</option>
-              </select>
+              </NativeSelect>
             </label>
             {authType === "password" ? (
               <label className={styles.field}>
@@ -609,6 +611,39 @@ function StorageConnectionsPanelOwner({
     });
     setShowForm(true);
   };
+
+  if (hideList && showForm && canManage && !storageAccessDenied(connectionsError)) {
+    return (
+      <div className="space-y-3">
+        {isSuper &&
+          !connectionId &&
+          deploymentPreset.data?.enabled &&
+          deploymentPreset.data.host && (
+            <div className="flex justify-end">
+              <Button size="sm" onClick={openDeploymentPreset}>
+                <Icon name="folderOpen" size={12} />
+                填充部署主机预设
+              </Button>
+            </div>
+          )}
+        <StorageConnectionForm
+          key={editing?.id ?? (initialValues ? "deployment-preset" : "new")}
+          connection={editing}
+          initialValues={initialValues}
+          isSuper={isSuper}
+          submitLabel={editing ? "保存" : "新建数据源"}
+          submitting={createMutation.isPending || updateMutation.isPending}
+          saveError={saveError}
+          onSubmit={submitConnection}
+          onCancel={() => {
+            setEditing(null);
+            setInitialValues(null);
+            setShowForm(false);
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <section className={styles.panel}>

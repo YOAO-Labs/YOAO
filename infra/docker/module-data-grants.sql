@@ -1643,6 +1643,7 @@ GRANT EXECUTE ON FUNCTION yoao_labeling_v1.delete_project_owned_records(uuid)
     TO :"workspace_owner";
 GRANT EXECUTE ON FUNCTION yoao_labeling_v1.append_dataset_items(uuid, uuid[], uuid),
     yoao_labeling_v1.accept_dataset_task_creation(uuid, uuid, uuid, uuid, uuid, uuid, text, integer),
+    yoao_labeling_v1.accept_linked_spatial_task_append(uuid, uuid, uuid, uuid, uuid, integer),
     yoao_labeling_v1.prepare_dataset_task_creation(uuid, jsonb),
     yoao_labeling_v1.read_dataset_task_creation(uuid),
     yoao_labeling_v1.advance_dataset_task_creation(uuid, integer)
@@ -2803,6 +2804,9 @@ GRANT EXECUTE ON FUNCTION yoao_labeling_v1.lock_task_original_pointer(uuid,text)
 ALTER FUNCTION yoao_labeling_v1.append_dataset_items(uuid, uuid[], uuid) OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.accept_dataset_task_creation(
     uuid, uuid, uuid, uuid, uuid, uuid, text, integer
+) OWNER TO :"labeling_owner";
+ALTER FUNCTION yoao_labeling_v1.accept_linked_spatial_task_append(
+    uuid, uuid, uuid, uuid, uuid, integer
 ) OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.prepare_dataset_task_creation(uuid, jsonb) OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.read_dataset_task_creation(uuid) OWNER TO :"labeling_owner";
@@ -5656,6 +5660,7 @@ GRANT SELECT (id, owner_kind, owner_id, path_digest, state, storage_ref, input_r
 GRANT SELECT, INSERT, UPDATE ON public.dataset_sources, public.dataset_scan_runs,
     public.dataset_scan_entries, public.dataset_registration_runs, public.dataset_registration_entries,
     public.dataset_source_sync_schedules, public.dataset_source_changes, public.dataset_source_previews,
+    public.dataset_source_media_deliveries,
     public.dataset_reference_replicas, public.dataset_quality_runs, public.dataset_quality_results,
     public.dataset_quality_review_batches, public.dataset_quality_review_members TO :"assets_owner";
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.dataset_source_items TO :"assets_owner";
@@ -5843,6 +5848,14 @@ ALTER FUNCTION yoao_assets_v1.lock_directory_reference_replica_primary(uuid, uui
 ALTER FUNCTION yoao_assets_v1.lock_managed_item_asset_slot(uuid, text) OWNER TO :"assets_owner";
 ALTER FUNCTION yoao_assets_v1.next_dataset_scan_directory(uuid, uuid, text, integer, uuid) OWNER TO :"assets_owner";
 ALTER FUNCTION yoao_assets_v1.next_directory_registration_entry(uuid, uuid, text, integer, uuid) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.renew_directory_registration_lease(uuid, uuid, text, integer, uuid, integer) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.queue_dataset_source_media_delivery(uuid, uuid, uuid, uuid, text) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.claim_dataset_source_media_delivery(uuid, integer) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.complete_dataset_source_media_delivery(uuid, uuid) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.record_registration_sync_handoff(uuid, jsonb) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.handoff_directory_sync_after_registration(uuid, timestamptz) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.read_directory_reference_owner(uuid) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.merge_dataset_item_metadata(uuid, jsonb) OWNER TO :"assets_owner";
 ALTER FUNCTION yoao_assets_v1.note_directory_registration_dispatch_failure(uuid, uuid, text) OWNER TO :"assets_owner";
 ALTER FUNCTION yoao_assets_v1.open_dataset_scan_s3_page(uuid, uuid, text, integer, uuid) OWNER TO :"assets_owner";
 ALTER FUNCTION yoao_assets_v1.open_directory_registration_attempt(uuid, uuid, uuid, uuid, uuid, text) OWNER TO :"assets_owner";

@@ -120,6 +120,14 @@ export function systemHealthPath(tab: SystemHealthTabKey, search = "") {
   return query ? `${NAV.adminHealth.path}?${query}` : NAV.adminHealth.path;
 }
 
+export function isStorageNavVisible(
+  role: PlatformRole | undefined,
+  options?: { desktopMode?: boolean },
+): boolean {
+  if (options?.desktopMode) return false;
+  return role === "super_admin" || role === "project_admin";
+}
+
 export function getSystemHealthNavigation(role: PlatformRole, search = "") {
   const canSeeServices = role === "super_admin";
   const tabs = canSeeServices
@@ -833,10 +841,12 @@ export function buildSectionTreeItems({
       const onStorage = Boolean(matchPath({ path: "/storage", end: false }, cleanPathname));
       const rawTab = params.get("tab");
       const activeTab =
-        rawTab === "bindings" ||
-        rawTab === "migration" ||
         rawTab === "video-failures" ||
-        (isSuperAdmin && (rawTab === "agents" || rawTab === "usage"))
+        (isSuperAdmin &&
+          (rawTab === "agents" ||
+            rawTab === "bindings" ||
+            rawTab === "migration" ||
+            rawTab === "usage"))
           ? rawTab
           : "locations";
       const storageSearch = onStorage ? search : "";
@@ -847,18 +857,6 @@ export function buildSectionTreeItems({
           to: withTabParam("/storage", storageSearch, "tab", "locations", "locations"),
           active: onStorage && activeTab === "locations",
         },
-        {
-          id: "storage-bindings",
-          label: "用途映射",
-          to: withTabParam("/storage", storageSearch, "tab", "bindings", "locations"),
-          active: onStorage && activeTab === "bindings",
-        },
-        {
-          id: "storage-migration",
-          label: "迁移准备",
-          to: withTabParam("/storage", storageSearch, "tab", "migration", "locations"),
-          active: onStorage && activeTab === "migration",
-        },
         ...(isSuperAdmin
           ? [
               {
@@ -866,6 +864,18 @@ export function buildSectionTreeItems({
                 label: "站点与 Agent",
                 to: withTabParam("/storage", storageSearch, "tab", "agents", "locations"),
                 active: onStorage && activeTab === "agents",
+              },
+              {
+                id: "storage-bindings",
+                label: "用途映射",
+                to: withTabParam("/storage", storageSearch, "tab", "bindings", "locations"),
+                active: onStorage && activeTab === "bindings",
+              },
+              {
+                id: "storage-migration",
+                label: "迁移准备",
+                to: withTabParam("/storage", storageSearch, "tab", "migration", "locations"),
+                active: onStorage && activeTab === "migration",
               },
               {
                 id: "storage-usage",

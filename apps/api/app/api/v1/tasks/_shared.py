@@ -348,7 +348,9 @@ def _task_with_url(
     out.storage_mode = "reference" if reference else "managed"
     out.content_sha256 = content_sha256
     out.original_identity_path = (
-        f"/api/v1/files/tasks/{task.id}/original-identity" if not reference else None
+        f"/api/v1/files/tasks/{task.id}/original-identity"
+        if (not reference or task.file_type in {"video", "point_cloud"})
+        else None
     )
     out.thumbnail_url = thumbnail_url
     out.image_width = width

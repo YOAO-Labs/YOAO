@@ -40,21 +40,23 @@ async def prepare_pointcloud_frames(
             scene_id=item.scene_id,
             frame_index=item.frame_index,
             logical_path=source_ingest_logical_path(item.metadata),
+            source_id=item.metadata.get("storage_source_id"),
+            created_at=item.created_at,
         )
         for item in layout.items
     )
-    buckets: dict[uuid.UUID | None, list[PreparedDatasetItem]] = {}
+    buckets: dict[tuple[str | None, uuid.UUID | None], list[PreparedDatasetItem]] = {}
     for item in items:
-        buckets.setdefault(item.scene_id, []).append(item)
+        buckets.setdefault((item.source_id, item.scene_id), []).append(item)
 
     frames = {}
-    for scene_id, scene_items in buckets.items():
+    for (source_id, scene_id), scene_items in buckets.items():
         scene_frames, _ = group_frames(scene_items)
         for frame_id, frame in scene_frames.items():
-            frames[(scene_id, frame_id)] = frame
+            frames[(scene_id, frame_id, source_id)] = frame
 
     prepared: list[PreparedPointCloudFrame] = []
-    for frame_key in sorted(frames, key=lambda key: (str(key[0]), key[1])):
+    for frame_key in sorted(frames, key=lambda key: (str(key[0]), key[1], str(key[2]))):
         frame = frames[frame_key]
         if frame.lidar is None:
             logger.warning(

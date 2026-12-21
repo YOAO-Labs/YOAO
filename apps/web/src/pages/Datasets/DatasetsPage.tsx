@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Database, FolderInput, HardDrive, Plus } from "lucide-react";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Database, HardDrive, Plus } from "lucide-react";
+import { datasetSourcesApi } from "@/api/datasetSources";
+import { useAuthStore } from "@/stores/authStore";
 import { useInfiniteDatasets } from "@/hooks/useDatasets";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { ImportDatasetWizard } from "@/components/datasets/ImportDatasetWizard";
-import { CreateReferenceDatasetModal } from "@/components/datasets/CreateReferenceDatasetModal";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { buttonVariants } from "@/components/shadcn/ui/button";
@@ -28,11 +29,9 @@ import { cn } from "@/lib/utils";
 import { DATASET_TYPE_LABELS, datasetTypeLabel, formatDateZh } from "./datasetPresentation";
 import {
   datasetDetailPath,
-  datasetSectionPath,
   datasetsUrlCodec,
   legacyDatasetDetailPath,
   parseDatasetsUrl,
-  safeDatasetsReturn,
 } from "./datasetsUrlState";
 
 const typeFilterOptions: FilterComboboxOption[] = Object.entries(DATASET_TYPE_LABELS)
@@ -52,16 +51,21 @@ export function DatasetsPage() {
 function DatasetsList() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const navigate = useNavigate();
   const state = parseDatasetsUrl(params);
   const capture = useSessionGuard();
   const currentOwner = capture();
   const { role } = usePermissions();
   const canManage = role === "super_admin" || role === "project_admin";
+  const authOwner = useAuthStore((s) => `${s.user?.id ?? ""}/${s.sessionId ?? ""}`);
   const client = useQueryClient();
-  const [referenceOpen, setReferenceOpen] = useState(false);
+  const activeLocationQuery = useQuery({
+    queryKey: ["dataset-filter-location", authOwner, state.location_id],
+    queryFn: ({ signal }) => datasetSourcesApi.location(state.location_id!, signal),
+    enabled: canManage && Boolean(state.location_id),
+    retry: false,
+  });
+  const activeLocationLabel = activeLocationQuery.data?.name || "指定位置";
   const [filterOpen, setFilterOpen] = useState(false);
-  const createdReference = useRef<string | null>(null);
   const importOpen = ["1", "new"].includes(params.get("import") ?? "");
   const [query, setQuery] = useState(state.query);
   useEffect(() => setQuery(state.query), [state.query]);
@@ -131,16 +135,6 @@ function DatasetsList() {
                 <HardDrive aria-hidden="true" className="size-3.5" />
                 管理存储位置
               </Link>
-              <Button
-                size="sm"
-                onClick={() => {
-                  createdReference.current = null;
-                  setReferenceOpen(true);
-                }}
-              >
-                <FolderInput aria-hidden="true" className="size-3.5" />
-                接入服务器目录
-              </Button>
               <Button size="sm" variant="primary" onClick={() => setImportOpen(true)}>
                 <Plus aria-hidden="true" className="size-3.5" />
                 新建数据集
@@ -172,7 +166,7 @@ function DatasetsList() {
             {state.location_id && (
               <ActiveFilterChip
                 label="存储位置"
-                value="指定位置"
+                value={activeLocationLabel}
                 onRemove={() => patch({ location_id: undefined })}
               />
             )}
@@ -359,26 +353,10 @@ function DatasetsList() {
                           </Button>
                         ) : (
                           canManage && (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                onClick={() => setImportOpen(true)}
-                              >
-                                <Plus aria-hidden="true" className="size-3.5" />
-                                新建数据集
-                              </Button>
-                              <Button
-                                size="sm"
-                                onClick={() => {
-                                  createdReference.current = null;
-                                  setReferenceOpen(true);
-                                }}
-                              >
-                                <FolderInput aria-hidden="true" className="size-3.5" />
-                                接入服务器目录
-                              </Button>
-                            </>
+                            <Button size="sm" variant="primary" onClick={() => setImportOpen(true)}>
+                              <Plus aria-hidden="true" className="size-3.5" />
+                              新建数据集
+                            </Button>
                           )
                         )}
                       </div>
@@ -404,25 +382,6 @@ function DatasetsList() {
         </div>
       </div>
 
-      {referenceOpen && (
-        <CreateReferenceDatasetModal
-          onCreated={(ds) => {
-            if (!currentOwner()) return;
-            createdReference.current = ds.id;
-            void client.invalidateQueries({ queryKey: ["datasets"] });
-          }}
-          onClose={() => {
-            if (!currentOwner()) return;
-            setReferenceOpen(false);
-            if (createdReference.current) {
-              const returnQuery = new URLSearchParams({
-                return: safeDatasetsReturn(`/datasets${location.search}`),
-              });
-              navigate(datasetSectionPath(createdReference.current, "sources", `?${returnQuery}`));
-            }
-          }}
-        />
-      )}
       <ImportDatasetWizard
         open={importOpen && canManage}
         onClose={() => setImportOpen(false)}

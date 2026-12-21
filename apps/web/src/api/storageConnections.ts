@@ -12,6 +12,7 @@ export interface StorageConnection {
   scope: StorageConnectionScope;
   project_id: string | null;
   secret_set: boolean;
+  location_id?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -75,8 +76,12 @@ export const storageConnectionsApi = {
   list: (signal?: AbortSignal) =>
     apiClient.get<StorageConnection[]>("/storage-connections", { signal }),
 
-  create: (payload: StorageConnectionCreatePayload) =>
-    apiClient.post<StorageConnection>("/storage-connections", payload),
+  create: (payload: StorageConnectionCreatePayload, idempotencyKey?: string) =>
+    apiClient.post<StorageConnection>(
+      "/storage-connections",
+      payload,
+      idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
+    ),
 
   get: (id: string, signal?: AbortSignal) =>
     apiClient.get<StorageConnection>(`/storage-connections/${id}`, { signal }),

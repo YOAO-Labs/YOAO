@@ -735,6 +735,7 @@ jobs:
           PYTHONPATH: apps/storage-agent:packages/filesystem-read/src:packages/site-agent-contract/src
         run: >-
           uv run --no-project --with pytest pytest -q --import-mode=importlib
+          packages/filesystem-read/tests
           packages/site-agent-contract/tests
           apps/storage-agent/tests --junitxml=storage-agent-test-results.xml
       - name: Upload storage agent results

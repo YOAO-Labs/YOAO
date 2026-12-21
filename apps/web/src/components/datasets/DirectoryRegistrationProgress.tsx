@@ -31,10 +31,21 @@ const statusLabels: Record<string, { label: string; variant: BadgeStatusVariant 
 const errorLabels: Record<string, string> = {
   invalid_image: "图片损坏或无法解码",
   image_format_unsupported: "不支持的图片格式",
+  invalid_video: "视频文件损坏或缺少有效视频流",
+  video_format_unsupported: "不支持的视频容器格式",
+  video_codec_unsupported: "视频编码无可用播放路径，入库前已拒绝",
+  video_probe_failed: "视频元信息探测失败",
+  invalid_point_cloud: "点云文件头或数据长度无效",
+  point_cloud_format_unsupported: "不支持的点云格式（LAZ 需额外解码插件）",
+  point_cloud_layout_required: "BIN 点云缺少明确的字段布局或坐标约定",
+  invalid_calibration: "标定文件格式无效",
+  dataset_modality_mismatch: "文件类型与当前数据集模态不匹配",
+  agent_capability_unsupported: "站点 Agent 版本不支持当前大文件读取预算，请升级 Agent",
+  modality_registration_not_enabled: "当前模态的登记入口尚未开放",
   source_changed: "文件已变化，请重新扫描；尚未核验的异常项可修复后重试",
   content_mismatch: "与已核验内容不同，请重新扫描，已有样本保持原身份",
   filesystem_unavailable: "文件暂不可读",
-  content_too_large: "图片超过读取大小限制",
+  content_too_large: "文件超过当前模态的读取大小上限",
   image_pixel_budget_exceeded: "图片像素超出限制",
   dataset_busy: "数据集繁忙，可重试",
   snapshot_capacity_exceeded: "读取繁忙，可重试",
@@ -54,21 +65,35 @@ export function DirectoryRegistrationProgress({
   owner,
   sourceRevision,
   readOnly = false,
+  autoPreflightScanId = null,
+  enablePeriodicSyncIntent = false,
+  scheduleRevision = 0,
+  syncTimezone,
 }: {
   scanId: string;
   datasetId: string;
   owner: string;
   sourceRevision: number;
   readOnly?: boolean;
+  autoPreflightScanId?: string | null;
+  enablePeriodicSyncIntent?: boolean;
+  scheduleRevision?: number;
+  syncTimezone?: string;
 }) {
   const client = useQueryClient();
   const capture = useSessionGuard();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const autoPreflightTriggeredRef = useRef<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [changeKind, setChangeKind] = useState("");
+  const [enablePeriodicOnConfirm, setEnablePeriodicOnConfirm] = useState(enablePeriodicSyncIntent);
+
+  useEffect(() => {
+    setEnablePeriodicOnConfirm(enablePeriodicSyncIntent);
+  }, [enablePeriodicSyncIntent, scanId]);
 
   const registration = useQuery({
     queryKey: ["directory-registration", owner, scanId],
@@ -135,6 +160,51 @@ export function DirectoryRegistrationProgress({
   );
   const changesMeta = changes.data?.pages[0];
   const registeredCount = (run?.counts.registered_count ?? 0) + (run?.counts.unchanged_count ?? 0);
+
+  useEffect(() => {
+    if (!autoPreflightScanId || autoPreflightScanId !== scanId) return;
+    if (readOnly || stale || busyRef.current) return;
+    if (!registration.isSuccess || registration.data !== null) return;
+    const dedupKey = `${owner}:${scanId}`;
+    if (autoPreflightTriggeredRef.current.has(dedupKey)) return;
+    autoPreflightTriggeredRef.current.add(dedupKey);
+    void act(() => api.preflight(scanId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    autoPreflightScanId,
+    scanId,
+    owner,
+    readOnly,
+    stale,
+    registration.isSuccess,
+    registration.data,
+  ]);
+
+  const hasNonPureAdditionChanges = Object.entries(changesMeta?.counts ?? {}).some(
+    ([kind, count]) => kind !== "added" && kind !== "unchanged" && Number(count) > 0,
+  );
+  const isServerPureAdditions = Boolean(
+    run &&
+    run.phase === "preflight" &&
+    run.status === "completed" &&
+    run.comparison_complete &&
+    (run.counts.error_count ?? 0) === 0 &&
+    changesMeta?.complete &&
+    (changesMeta.remaining_added_count ?? 0) > 0 &&
+    !hasNonPureAdditionChanges,
+  );
+  const pureAdditionCount = changesMeta?.remaining_added_count ?? 0;
+  const resolvedTz = syncTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+  const confirmPayload = (scope: "all_safe" | "additions_only") =>
+    enablePeriodicOnConfirm
+      ? {
+          scope,
+          enable_periodic_sync: true,
+          expected_schedule_revision: scheduleRevision,
+          sync_timezone: resolvedTz,
+        }
+      : { scope };
 
   useEffect(() => {
     if (!run?.id) return;
@@ -403,47 +473,118 @@ export function DirectoryRegistrationProgress({
               </p>
             )}
           {run.phase === "preflight" && run.status === "completed" && (
-            <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={reviewed}
-                  onChange={(e) => setReviewed(e.target.checked)}
-                />
-                {run.comparison_complete
-                  ? "已核对差异，仅登记新增路径，保留旧样本和标注"
-                  : "已核对影响，先登记通过核验的图片"}
-              </label>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={
-                  !reviewed ||
-                  busy ||
-                  stale ||
-                  (run.comparison_complete && !changesMeta?.remaining_added_count)
-                }
-                onClick={() =>
-                  void act(() =>
-                    api.confirmRegistration(
-                      run.id,
-                      run.comparison_complete ? "additions_only" : "all_safe",
-                    ),
-                  )
-                }
-              >
-                {run.comparison_complete ? "确认仅登记新增" : "确认批量登记"}
-              </Button>
+            <div className="space-y-3 border-t border-border pt-3">
+              {isServerPureAdditions ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-foreground tabular-nums">
+                      预检完成：本次共发现 {pureAdditionCount} 项纯新增样本，无冲突或变更。
+                    </p>
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={enablePeriodicOnConfirm}
+                        onChange={(e) => setEnablePeriodicOnConfirm(e.target.checked)}
+                      />
+                      <span>首次确认入库后，每 24 小时同步并自动入库纯新增项</span>
+                    </label>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy || stale}
+                    onClick={() =>
+                      void act(() =>
+                        api.confirmRegistration(run.id, confirmPayload("additions_only")),
+                      )
+                    }
+                  >
+                    确认入库（{pureAdditionCount} 项）
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={reviewed}
+                        onChange={(e) => setReviewed(e.target.checked)}
+                      />
+                      {run.comparison_complete
+                        ? "已核对差异，仅登记新增路径，保留旧样本和标注"
+                        : "已核对影响，先登记通过核验的样本"}
+                    </label>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={
+                        !reviewed ||
+                        busy ||
+                        stale ||
+                        (run.comparison_complete && !changesMeta?.remaining_added_count)
+                      }
+                      onClick={() =>
+                        void act(() =>
+                          api.confirmRegistration(
+                            run.id,
+                            confirmPayload(run.comparison_complete ? "additions_only" : "all_safe"),
+                          ),
+                        )
+                      }
+                    >
+                      {run.comparison_complete ? "确认仅登记新增" : "确认批量登记"}
+                    </Button>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={enablePeriodicOnConfirm}
+                      onChange={(e) => setEnablePeriodicOnConfirm(e.target.checked)}
+                    />
+                    <span>本轮登记全部成功后，自动开启每 24 小时纯新增增量同步</span>
+                  </label>
+                </div>
+              )}
             </div>
           )}
           {run.phase === "registering" && run.status === "completed" && (
-            <p
+            <div
               role="status"
-              className="border-s-2 border-status-positive bg-status-positive-soft px-3 py-2 text-xs text-status-positive tabular-nums"
+              className="space-y-1 border-s-2 border-status-positive bg-status-positive-soft px-3 py-2 text-xs text-status-positive tabular-nums"
             >
-              本轮登记结束：已登记或保留 {registeredCount}，异常 {run.counts.error_count}
-              。已登记样本可关联项目并开始标注。
-            </p>
+              <p>
+                本轮登记结束：已登记或保留 {registeredCount}，异常 {run.counts.error_count}
+                。已登记样本可关联项目并开始标注。
+              </p>
+              {run.periodic_sync_handoff &&
+                typeof run.periodic_sync_handoff === "object" &&
+                (run.periodic_sync_handoff as Record<string, unknown>).handoff_status ===
+                  "enabled" && (
+                  <p>
+                    已启用每 24 小时纯新增同步，下次计划执行时间：
+                    {formatDateTimeZh(
+                      String(
+                        (run.periodic_sync_handoff as Record<string, unknown>).next_run_at ?? "",
+                      ),
+                    )}
+                    。
+                  </p>
+                )}
+              {run.periodic_sync_handoff &&
+                typeof run.periodic_sync_handoff === "object" &&
+                (run.periodic_sync_handoff as Record<string, unknown>).handoff_status ===
+                  "skipped" && (
+                  <p className="text-status-caution">
+                    已完成样本登记，但自动开启周期同步被跳过（原因：
+                    {String(
+                      (run.periodic_sync_handoff as Record<string, unknown>).handoff_error ??
+                        "条件未满足",
+                    )}
+                    ），可在「规则与计划」中单独开启。
+                  </p>
+                )}
+            </div>
           )}
 
           <details className="border-t border-border pt-3">

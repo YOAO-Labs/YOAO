@@ -132,6 +132,12 @@ class RegisteredReference:
         node_id,
         on_acquired,
         inspect_quality=False,
+        budget=None,
+        modality="image",
+        filename=None,
+        bin_layout=None,
+        axis_convention=None,
+        on_chunk=None,
     ):
         from app.services import content_snapshot as snapshots
 
@@ -158,8 +164,13 @@ class RegisteredReference:
 
                 @contextmanager
                 def content():
+                    read_timeout = (
+                        max(settings.assets_source_timeout_seconds, budget.wait_seconds)
+                        if budget is not None
+                        else None
+                    )
                     try:
-                        with saved_io_client("read").download(
+                        with saved_io_client("read", timeout=read_timeout).download(
                             "reference", action, subject
                         ) as response:
                             receipt = response.metadata
@@ -184,12 +195,21 @@ class RegisteredReference:
                             ) from None
                         raise error(exc) from None
 
-                capture = (
-                    snapshots.capture_for_quality
-                    if inspect_quality
-                    else snapshots.capture
-                )
-                snapshot = await capture(content, expected_sha256)
+                if inspect_quality:
+                    snapshot = await snapshots.capture_for_quality(
+                        content, expected_sha256
+                    )
+                else:
+                    snapshot = await snapshots.capture(
+                        content,
+                        expected_sha256,
+                        budget=budget,
+                        modality=modality,
+                        filename=filename,
+                        bin_layout=bin_layout,
+                        axis_convention=axis_convention,
+                        on_chunk=on_chunk,
+                    )
             return snapshot
         except BaseException as exc:
             if snapshot is not None:

@@ -11,12 +11,13 @@ import asyncio
 import json
 import logging
 from builtins import BaseExceptionGroup
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any, Protocol, TypeVar
 from uuid import UUID, uuid5
 
 from yoao_storage_gateway.frame_layout import (
+    FrameConflict,
     PreparedDatasetItem,
     group_frames,
     source_ingest_logical_path,
@@ -24,6 +25,7 @@ from yoao_storage_gateway.frame_layout import (
 from yoao_storage_gateway.scene_layout import (
     IngestScenePlan,
     SceneLayoutInput,
+    plan_incremental_scenes,
     plan_scenes,
 )
 from pydantic import BaseModel, ValidationError
@@ -539,6 +541,22 @@ class SpatialWorkflow:
         except ValueError as exc:
             raise spatial.SpatialFailure("invalid_request") from exc
 
+        if (
+            planned.scenes
+            and layout.is_temporal
+            and any(item.source_id for item in planner_items)
+        ):
+            primary_ids = {
+                item.id for item in planner_items if item.file_type == "point_cloud"
+            }
+            valid_scenes = {
+                row.scene_id
+                for row in planned.assignments
+                if row.item_id in primary_ids
+            }
+            if len(valid_scenes) != len(planned.scenes):
+                raise spatial.SpatialFailure("invalid_request")
+
         plan = _to_spatial_layout_plan(
             planned,
             dataset_id=request.dataset_id,
@@ -624,33 +642,39 @@ class SpatialWorkflow:
         item_ids_by_scene.update(
             {assignment.item_id: assignment.scene_id for assignment in plan.assignments}
         )
-        grouped_items = tuple(
-            PreparedDatasetItem(
-                id=item.id,
-                file_name=item.file_name,
-                file_path=item.file_path,
-                file_type=item.file_type,
-                scene_id=item_ids_by_scene[item.id],
-                frame_index=item.frame_index,
-                logical_path=source_ingest_logical_path(item.metadata),
-            )
-            for item in layout.items
-        )
-        grouped_frames, calibration_by_role = group_frames(grouped_items)
-        camera_items_by_role: dict[str, list[spatial.SpatialItem]] = {}
+        items_by_scene: dict[
+            tuple[str | None, UUID | None], list[PreparedDatasetItem]
+        ] = {}
+        for item in layout.items:
+            row = replace(_planner_item(item), scene_id=item_ids_by_scene[item.id])
+            items_by_scene.setdefault((row.source_id, row.scene_id), []).append(row)
+
         item_by_id = {item.id: item for item in layout.items}
-        for frame in grouped_frames.values():
-            for role, camera_item in frame.cameras:
-                camera_items_by_role.setdefault(role, []).append(
-                    item_by_id[camera_item.id]
-                )
+        calibration_items: list[tuple[str, spatial.SpatialItem]] = []
+        camera_items_by_role: dict[str, list[spatial.SpatialItem]] = {}
+        for (source_id, scene_id), scene_items in items_by_scene.items():
+            try:
+                grouped_frames, calibration_by_role = group_frames(scene_items)
+            except FrameConflict as exc:
+                raise spatial.SpatialFailure("invalid_request") from exc
+            scene_prefix = f"{source_id}:{scene_id}"
+            for role, calib_item in calibration_by_role.items():
+                scoped_role = f"{scene_prefix}:{role}"
+                calibration_items.append((scoped_role, item_by_id[calib_item.id]))
+            for frame in grouped_frames.values():
+                for role, camera_item in frame.cameras:
+                    spatial_cam = item_by_id[camera_item.id]
+                    if (
+                        isinstance(spatial_cam.metadata, dict)
+                        and spatial_cam.metadata.get("calibration") is not None
+                    ):
+                        continue
+                    scoped_role = f"{scene_prefix}:{role}"
+                    camera_items_by_role.setdefault(scoped_role, []).append(spatial_cam)
         return PointcloudPreparationCapture(
             layout=layout,
             frame_plan=plan,
-            calibration_items=tuple(
-                (role, item_by_id[item.id])
-                for role, item in calibration_by_role.items()
-            ),
+            calibration_items=tuple(calibration_items),
             camera_items_by_role={
                 role: tuple(items) for role, items in camera_items_by_role.items()
             },
@@ -679,7 +703,17 @@ class SpatialWorkflow:
                     facts, body = await self._admitted_calibration_reader(
                         _require_creation_operation_id(capture), source_item
                     )
-                raw = json.loads(body)
+                file_name_lower = (
+                    source_item.file_name or source_item.file_path or ""
+                ).lower()
+                if file_name_lower.endswith((".yaml", ".yml")):
+                    import yaml
+
+                    raw = yaml.safe_load(body.decode("utf-8"))
+                elif file_name_lower.endswith(".txt"):
+                    raw = _parse_kitti_calibration_txt(body.decode("utf-8"))
+                else:
+                    raw = json.loads(body)
                 if not isinstance(raw, dict):
                     continue
                 parsed = SensorCalibration.model_validate(
@@ -940,39 +974,96 @@ def _planner_item(item: spatial.SpatialItem) -> PreparedDatasetItem:
         scene_id=item.scene_id,
         frame_index=item.frame_index,
         logical_path=source_ingest_logical_path(item.metadata),
+        source_id=item.metadata.get("storage_source_id"),
+        created_at=item.created_at,
     )
 
 
 def _plan_preparation_layout(
     layout: SpatialLayoutFacts, operation_id: UUID
 ) -> spatial.SpatialLayoutPlan:
+    planner_items = tuple(_planner_item(item) for item in layout.items)
+    existing_scene_ids: set[UUID] = set()
     try:
-        planned = plan_scenes(
-            SceneLayoutInput(
-                dataset_name=layout.dataset_name,
-                items=tuple(_planner_item(item) for item in layout.items),
-                scene_count=layout.scene_count,
-                assigned_count=layout.assigned_count,
-                item_count=len(layout.items),
-                mode="single",
+        if layout.scene_count > 0:
+            unassigned = tuple(item for item in planner_items if item.scene_id is None)
+            if unassigned:
+                max_frame_by_scene: dict[UUID, int] = {}
+                for item in layout.items:
+                    if item.scene_id is not None and item.frame_index is not None:
+                        prev = max_frame_by_scene.get(item.scene_id, -1)
+                        if item.frame_index > prev:
+                            max_frame_by_scene[item.scene_id] = item.frame_index
+                existing_scenes = {
+                    scene.name: (scene.id, max_frame_by_scene.get(scene.id, -1))
+                    for scene in layout.scenes
+                }
+                existing_scene_ids = {scene.id for scene in layout.scenes}
+                planned = plan_incremental_scenes(
+                    unassigned,
+                    existing_scenes=existing_scenes,
+                    source_scenes={
+                        (
+                            scene.source_metadata["source_id"],
+                            scene.source_metadata["group_key"],
+                        ): scene.name
+                        for scene in layout.scenes
+                        if "source_id" in scene.source_metadata
+                        and "group_key" in scene.source_metadata
+                    },
+                    dataset_name=layout.dataset_name,
+                    mode="auto",
+                )
+            else:
+                planned = plan_scenes(
+                    SceneLayoutInput(
+                        dataset_name=layout.dataset_name,
+                        items=planner_items,
+                        scene_count=layout.scene_count,
+                        assigned_count=layout.assigned_count,
+                        item_count=len(layout.items),
+                        mode="auto",
+                    )
+                )
+        else:
+            planned = plan_scenes(
+                SceneLayoutInput(
+                    dataset_name=layout.dataset_name,
+                    items=planner_items,
+                    scene_count=layout.scene_count,
+                    assigned_count=layout.assigned_count,
+                    item_count=len(layout.items),
+                    mode="auto",
+                )
             )
-        )
     except ValueError as exc:
         raise spatial.SpatialFailure("invalid_request") from exc
     return _to_spatial_layout_plan(
         planned,
         dataset_id=layout.dataset_id,
         operation_id=operation_id,
+        existing_scene_ids=existing_scene_ids,
     )
 
 
 def _to_spatial_layout_plan(
-    planned: IngestScenePlan, *, dataset_id: UUID, operation_id: UUID
+    planned: IngestScenePlan,
+    *,
+    dataset_id: UUID,
+    operation_id: UUID,
+    existing_scene_ids: set[UUID] | None = None,
 ) -> spatial.SpatialLayoutPlan:
+    preserved = existing_scene_ids or set()
     scene_id_map = {
         row.id: uuid5(
             operation_id,
-            f"{dataset_id}:{row.source_metadata.get('group_key', row.name)}",
+            f"{dataset_id}:"
+            + (
+                f"{row.source_metadata['source_id']}:"
+                if "source_id" in row.source_metadata
+                else ""
+            )
+            + str(row.source_metadata.get("group_key", row.name)),
         )
         for row in planned.scenes
     }
@@ -989,7 +1080,11 @@ def _to_spatial_layout_plan(
         assignments=[
             spatial.SceneAssignment(
                 item_id=row.item_id,
-                scene_id=scene_id_map[row.scene_id],
+                scene_id=(
+                    row.scene_id
+                    if row.scene_id in preserved
+                    else scene_id_map[row.scene_id]
+                ),
                 frame_index=row.frame_index,
             )
             for row in planned.assignments
@@ -1055,8 +1150,63 @@ def _metadata_calibration(item: spatial.SpatialItem) -> SensorCalibration | None
         return None
 
 
+def _parse_kitti_calibration_txt(text_body: str) -> dict | None:
+    """Parse KITTI-style key: float... calibration TXT into SensorCalibration-compatible dict."""
+    matrices: dict[str, list[float]] = {}
+    for line in text_body.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or ":" not in stripped:
+            continue
+        key, _, rest = stripped.partition(":")
+        vals = rest.strip().split()
+        if not vals:
+            continue
+        try:
+            matrices[key.strip()] = [float(v) for v in vals]
+        except ValueError:
+            continue
+    p2 = matrices.get("P2") or matrices.get("P0")
+    tr = matrices.get("Tr_velo_to_cam") or matrices.get("Tr_lidar_to_cam")
+    if p2 is None or len(p2) != 12 or tr is None or len(tr) != 12:
+        return None
+    fx, fy, cx, cy = p2[0], p2[5], p2[2], p2[6]
+    if fx == 0.0 or fy == 0.0:
+        return None
+    r0 = matrices.get("R0_rect") or [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    if len(r0) != 9:
+        return None
+    tz_proj = p2[11]
+    tx_proj = (p2[3] - cx * tz_proj) / fx
+    ty_proj = (p2[7] - cy * tz_proj) / fy
+    extrinsic = [
+        r0[0] * tr[0] + r0[1] * tr[4] + r0[2] * tr[8],
+        r0[0] * tr[1] + r0[1] * tr[5] + r0[2] * tr[9],
+        r0[0] * tr[2] + r0[1] * tr[6] + r0[2] * tr[10],
+        r0[0] * tr[3] + r0[1] * tr[7] + r0[2] * tr[11] + tx_proj,
+        r0[3] * tr[0] + r0[4] * tr[4] + r0[5] * tr[8],
+        r0[3] * tr[1] + r0[4] * tr[5] + r0[5] * tr[9],
+        r0[3] * tr[2] + r0[4] * tr[6] + r0[5] * tr[10],
+        r0[3] * tr[3] + r0[4] * tr[7] + r0[5] * tr[11] + ty_proj,
+        r0[6] * tr[0] + r0[7] * tr[4] + r0[8] * tr[8],
+        r0[6] * tr[1] + r0[7] * tr[5] + r0[8] * tr[9],
+        r0[6] * tr[2] + r0[7] * tr[6] + r0[8] * tr[10],
+        r0[6] * tr[3] + r0[7] * tr[7] + r0[8] * tr[11] + tz_proj,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    ]
+    return {
+        "intrinsic": [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0],
+        "extrinsic": extrinsic,
+    }
+
+
 def _camera_role_from_path(item: spatial.SpatialItem) -> str | None:
-    parts = PurePosixPath(item.file_path or item.file_name).parts
+    logical = (
+        source_ingest_logical_path(item.metadata) or item.file_path or item.file_name
+    )
+    parts = PurePosixPath(logical).parts
     for index in range(len(parts) - 1, -1, -1):
         if parts[index] == "camera" and index + 1 < len(parts):
             return f"camera_{parts[index + 1]}"

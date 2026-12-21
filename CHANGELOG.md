@@ -40,6 +40,12 @@
 
 ### Added
 
+- 全模态数据集接入与存储管理体验升级（前向 Alembic 迁移 `bo0572`，详见 [ADR-0220](docs/adr/0220-multimodal-dataset-source-intake-and-execution-ownership.md)）：
+  - **全模态 `DatasetSource` 后端闭环**：新增 `GET /api/v1/dataset-sources/capabilities` 权威能力表与只读 `GET /api/v1/storage-locations/{location_id}/scan-nodes` 扫描节点自动发现接口，`POST /api/v1/storage-connections` 同步返回服务端核验的 `location_id`；将图像、视频（5 GiB）、3D 点云（512 MiB，支持 PCD/PLY/BIN/LAS）与多模态（`lidar/` + `camera/` + `calib/` 增量 Scene 组帧与多视角相机授权读取）统一纳入受控目录、S3 兼容存储、合资格 SFTP 与站点 Agent（`extended_reads` 能力协商）的 `reference` 与 `managed_copy` 链路，并支持视频引用派生播放、Worker 分段续租围栏以及首次人工确认入库后的延迟 24 小时 `pure_additions` 定时同步交接。
+  - **统一新建与追加向导及共享来源体验**：新建向导重构为「基本信息（定模态与坐标系）→ 接入方式（多文件/ZIP/挂载存储源）→ 传输或预检」，追加数据自动继承既有模态与坐标系；收敛数据集顶栏、空态与仪表盘入口为单一「新建数据集」，移除独立「接入服务器目录」弹窗、旧版手填连接器 Tab 与跨页 `sessionStorage` 草稿恢复区（保留后端 `POST /api/v1/datasets/{dataset_id}/import-from-connection` 与 SDK 契约）；共享来源表单自动隐藏并静默绑定单在线节点，按模态生成大小写无关格式胶囊，右侧内联懒加载目录树与原地二级弹窗新建 S3/SFTP/受控目录连接；首次扫描自动只读预检并提供纯新增「确认入库（N 项）」直通按钮。
+  - **存储管理角色分层与界面规范收口**：`/storage` 将日常「存储位置」「视频资产失败」向两类管理员开放，将「站点与 Agent」「用途映射」「迁移准备」「平台对象占用」收归 `super_admin` 并在直访 URL 时阻断无权查询；清理嵌套卡片边框与旧表单间距样式；修复 `/datasets?location_id=...` 筛选标签硬编码「指定位置」，改为展示真实存储位置名称。
+  - **并发读取与引用守卫可靠性修复**：修复工作台首帧加载或快速切换引用视频任务时 `POST/DELETE /lock` 与 `GET /original-identity` / `POST /original-playback` 并发碰撞触发的 `409 content_busy`（`reference_task_guard` 拆分为无锁 I/O 预检加短时 `Task` 锁复核，锁生命周期端点降为 `FOR SHARE`；原件身份与播放准备端点改用 3 秒有界 `FOR SHARE` 等待；前端 `originals.ts` 与 `originalVideo.ts` 仅对瞬时 `409 content_busy` 做短退避重试），并同步修正引用视频回源暂存槽释放时机、工作台引用非图像模态分流与站点 Agent 默认限制下的 `extended_reads` 能力协商。
+
 - 深化工作台 WebGPU 统一渲染架构与桌面直读前置能力（见 `ADR-0219`）：
   - **双域单一 `GPUDevice` 与 3D 零回读显存共享**：收敛生产环境全部 WebGPU 设备创建至统一运行时并注入 `THREE.WebGPURenderer`（保留 MSAA 与跨域 30 秒冷却熔断），将光栅掩码形态学计算迁入共享设备调度；3D 点云渲染、八叉树解包与框拟合共用 `vec4<f32>` 显存，常规视口细化实现零强制 `mapAsync` 回读，并在设备丢失后通过保留的源描述符与压缩节点在 CPU 侧无损恢复视角、选中态与编辑能力。
   - **多相机 GPU 投影与视频硬件拾取闭环**：将 3D 环视相机点云与 3D 框线框投影迁入 `TypeGPU` 单次 Render Pass（直绑共享点位缓冲、解除 10,000 点 CPU 上限、支持 `NEAR_PLANE_Z = 0.1` 近平面裁剪及无 React 重渲染 60 fps 框拖拽联动），多路缩略图复用单一离屏目标并在无 WebGPU 时保留 2D 回退；视频工作台修复矢量与掩码 `startingPickId` 冲突并接入 `GpuR32UintPicker`（播放态零全图 `prepareHover` 读回、暂停态精确命中与带孔穿透拾取）。
@@ -256,6 +262,8 @@
 
 ### Fixed
 
+- 修复引用视频跨节点生成派生文件和播放兼容转码时的校验失败。时序点云挂载后可首次关联场景项目；不同数据源的同名帧和标定不再混用。同步时，迟到相机、传感器冲突和影响已有帧的标定进入人工复核，登记部分失败时不自动建任务。
+- 修复站点 Agent 协商大文件读取时可能突破管理员明确设置的 64 MiB 上限的问题。
 - 修复多模态回放切帧时点云投影与相机画面错位、视频质检定位在精确帧显示前就绪的问题。
 - 修复大图高清瓦片重新加载后无法选中标注，以及快速切换任务后 GPU 渲染无法恢复的问题。
 - 修复工作台讨论面板与 3D 多模态 2D 相机画布的三处回归：虚拟化评论/问题列表挂载时同步应用列表高度、防止弹性布局压缩列表高度误触提前翻页，并在从问题详情返回问题列表时恢复阅读滚动位置；问题详情顶部哨兵在首次停留在顶部或加载出错后不再误触/循环自动拉取较早回复；3D 多模态工作台在浏览器刷新恢复持久化布局时保留活动 2D 相机面板渲染，避免重新加载后相机页签出现空白画布。

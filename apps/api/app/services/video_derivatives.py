@@ -753,7 +753,7 @@ async def ready_output(db, slot, authority, *, expected_output_id=None):
 
 def playback_identity(output):
     video = output.result["video"]
-    if video.get("container") != "imkh" or not video.get("playback_path"):
+    if not video.get("playback_path"):
         return None
     receipt = identity(output, "playback.mp4")
     return {

@@ -15,7 +15,8 @@ import { Button } from "@/components/ui/Button";
 import { InfoHint } from "@/components/ui/InfoHint";
 import type { StorageLocationOut, StorageProbeOut } from "@/api/generated/types.gen";
 
-const field = "rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
+const field =
+  "h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground";
 interface FilesystemLocationsPanelProps {
   locationId?: string;
   showProbe?: boolean;
@@ -94,7 +95,7 @@ function FilesystemLocationsPanelOwner({
   };
   if (!allowed) return null;
   return (
-    <section aria-label="受控目录位置" className="mb-5 rounded-lg border border-border bg-card p-4">
+    <section aria-label="受控目录位置" className="mb-5 border-t border-border pt-4">
       <div className="mb-1 flex items-center gap-1.5">
         <h2 className="text-sm font-semibold">受控目录位置</h2>
         <InfoHint
@@ -160,6 +161,7 @@ function FilesystemLocationsPanelOwner({
               />
             </div>
             <Button
+              type="button"
               size="sm"
               disabled={!name.trim() || !root || busy || !cacheValues.valid}
               onClick={() =>

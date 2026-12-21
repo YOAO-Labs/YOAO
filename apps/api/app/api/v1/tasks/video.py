@@ -370,6 +370,23 @@ async def get_point_cloud_manifest(
         if ext in {"pcd", "ply", "las", "laz", "bin"}:
             point_cloud_format = ext
 
+    primary_item_obj = (
+        items_by_id.get(primary_link.dataset_item_id)
+        if primary_link is not None
+        else None
+    )
+    primary_meta = (
+        getattr(primary_item_obj, "metadata_", None)
+        or getattr(primary_item_obj, "metadata", None)
+        or {}
+    )
+    bin_layout = (
+        primary_meta.get("bin_layout")
+        if isinstance(primary_meta, dict)
+        and isinstance(primary_meta.get("bin_layout"), str)
+        else None
+    )
+
     return TaskPointCloudManifestResponse(
         task_id=task.id,
         original_identity_path=f"/api/v1/files/tasks/{task.id}/original-identity",
@@ -377,6 +394,7 @@ async def get_point_cloud_manifest(
             primary_resource, embedded_identities.get(primary_resource)
         ),
         point_cloud_format=point_cloud_format,
+        bin_layout=bin_layout,
         point_cloud_lod_url=(
             await ready_lod_url(task.id, embedded_identities.get(primary_resource))
             if point_cloud_format == "pcd"

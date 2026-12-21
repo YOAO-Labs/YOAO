@@ -225,7 +225,7 @@ export function useWorkbenchImageSource(
   const awaitingAdmission = admittedTaskId !== undefined && retainedTask?.id !== admittedTaskId;
   const pendingAdmission = awaitingAdmission && retainedTask?.file_type === "image";
   const task = awaitingAdmission ? undefined : retainedTask;
-  const reference = task?.storage_mode === "reference";
+  const reference = task?.storage_mode === "reference" && task?.file_type === "image";
   const verified = useVerifiedImage(
     reference && task?.content_sha256
       ? `/files/tasks/${task.id}/content?sha256=${task.content_sha256}`

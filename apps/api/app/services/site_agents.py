@@ -291,7 +291,9 @@ async def create_agent(db, site_id, payload, actor):
             "site": site_id,
             "id": agent_id,
             "name": payload.name,
-            "limits": payload.limits.model_dump_json(),
+            "limits": payload.limits.model_dump_json(
+                exclude={"max_bytes"} - payload.limits.model_fields_set
+            ),
             "pair_digest": _digest(code, "pair"),
         },
     )

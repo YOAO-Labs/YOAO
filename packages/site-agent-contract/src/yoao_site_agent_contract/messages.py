@@ -14,6 +14,11 @@ MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 MAX_CONTENT_BYTES = 64 * 1024 * 1024
 MAX_COMMAND_LIFETIME_SECONDS = 120
 MAX_TIMEOUT_SECONDS = 60
+CAPABILITY_EXTENDED_READS = "extended_reads"
+SUPPORTED_CAPABILITIES = frozenset({CAPABILITY_EXTENDED_READS})
+EXTENDED_MAX_CONTENT_BYTES = 5 * 1024 * 1024 * 1024
+EXTENDED_MAX_COMMAND_LIFETIME_SECONDS = 900
+EXTENDED_MAX_TIMEOUT_SECONDS = 600
 
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _ROOT_HANDLE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
@@ -196,7 +201,9 @@ def _anchor(value: Any) -> dict | None:
     }
 
 
-def _observation(value: Any) -> dict | None:
+def _observation(
+    value: Any, *, max_content_bytes: int = MAX_CONTENT_BYTES
+) -> dict | None:
     if value is None:
         return None
     code = "invalid_observation"
@@ -217,7 +224,7 @@ def _observation(value: Any) -> dict | None:
     if "mode" in value:
         result["mode"] = _int(value["mode"], code, 0)
     if "size" in value:
-        result["size"] = _int(value["size"], code, 0, MAX_CONTENT_BYTES)
+        result["size"] = _int(value["size"], code, 0, max_content_bytes)
     return result
 
 
@@ -239,7 +246,9 @@ def _fence(value: Any) -> dict:
     return result
 
 
-def _arguments(value: Any, operation: str) -> dict:
+def _arguments(
+    value: Any, operation: str, *, max_content_bytes: int = MAX_CONTENT_BYTES
+) -> dict:
     code = "invalid_arguments"
     _mapping(value, code)
     common = {"relative_path", "expected_anchor"}
@@ -287,7 +296,9 @@ def _arguments(value: Any, operation: str) -> dict:
     else:
         if "source_path" in value:
             result["source_path"] = _path(value["source_path"])
-        result["expected"] = _observation(value.get("expected"))
+        result["expected"] = _observation(
+            value.get("expected"), max_content_bytes=max_content_bytes
+        )
         identity, sha, size = (
             value.get("expected_source_identity"),
             value.get("expected_sha256"),
@@ -300,15 +311,39 @@ def _arguments(value: Any, operation: str) -> dict:
             _match(sha, _SHA256, code) if sha is not None else None
         )
         result["expected_size"] = (
-            _int(size, code, 0, MAX_CONTENT_BYTES) if size is not None else None
+            _int(size, code, 0, max_content_bytes) if size is not None else None
         )
     return result
 
 
-def validate_command(value: dict) -> dict:
+def validate_capabilities(value: Any) -> list[str]:
+    code = "invalid_capabilities"
+    if type(value) is not list or len(value) > 16:
+        raise ProtocolError(code)
+    result: list[str] = []
+    for item in value:
+        if type(item) is not str or item not in SUPPORTED_CAPABILITIES:
+            raise ProtocolError(code)
+        if item not in result:
+            result.append(item)
+    return result
+
+
+def validate_command(value: dict, *, allow_extended_limits: bool = False) -> dict:
     """Validate and detach a command, adding only documented argument defaults."""
     code = "invalid_command"
     value = _copy(value, code)
+    max_content = (
+        EXTENDED_MAX_CONTENT_BYTES if allow_extended_limits else MAX_CONTENT_BYTES
+    )
+    max_lifetime = (
+        EXTENDED_MAX_COMMAND_LIFETIME_SECONDS
+        if allow_extended_limits
+        else MAX_COMMAND_LIFETIME_SECONDS
+    )
+    max_timeout = (
+        EXTENDED_MAX_TIMEOUT_SECONDS if allow_extended_limits else MAX_TIMEOUT_SECONDS
+    )
     _fields(
         value,
         {
@@ -346,18 +381,18 @@ def validate_command(value: dict) -> dict:
         raise ProtocolError(code)
     issued = _int(value["issued_at"], code, 0)
     expires = _int(value["expires_at"], code, 0)
-    if not 0 < expires - issued <= MAX_COMMAND_LIFETIME_SECONDS:
+    if not 0 < expires - issued <= max_lifetime:
         raise ProtocolError(code)
-    result["max_bytes"] = _int(value["max_bytes"], code, 1, MAX_CONTENT_BYTES)
+    result["max_bytes"] = _int(value["max_bytes"], code, 1, max_content)
     if "bandwidth_bytes_per_second" in value:
         result["bandwidth_bytes_per_second"] = _int(
             value["bandwidth_bytes_per_second"], code, 1024, 1024**3
         )
-    result["timeout_seconds"] = _int(
-        value["timeout_seconds"], code, 1, MAX_TIMEOUT_SECONDS
-    )
+    result["timeout_seconds"] = _int(value["timeout_seconds"], code, 1, max_timeout)
     result["fence"] = _fence(value["fence"])
-    result["arguments"] = _arguments(value["arguments"], operation)
+    result["arguments"] = _arguments(
+        value["arguments"], operation, max_content_bytes=max_content
+    )
     if len(canonical_json(result)) > MAX_MESSAGE_BYTES:
         raise ProtocolError("message_too_large")
     return result

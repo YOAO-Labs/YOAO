@@ -3,7 +3,14 @@
 from typing import Literal
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from yoao_site_agent_contract import (
+    CAPABILITY_EXTENDED_READS,
+    EXTENDED_MAX_CONTENT_BYTES,
+    MAX_CONTENT_BYTES,
+    ProtocolError,
+    validate_capabilities,
+)
 
 
 class RootAdvertisement(BaseModel):
@@ -16,7 +23,21 @@ class AgentReportedLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
     max_concurrency: StrictInt = Field(ge=1, le=4)
     bandwidth_bytes_per_second: StrictInt = Field(ge=1024, le=1024**3)
-    max_bytes: StrictInt = Field(ge=1, le=64 * 1024 * 1024)
+    max_bytes: StrictInt = Field(ge=1, le=EXTENDED_MAX_CONTENT_BYTES)
+    capabilities: list[str] = Field(default_factory=list, max_length=16)
+
+    @model_validator(mode="after")
+    def _validate_budget_capability(self):
+        try:
+            self.capabilities = validate_capabilities(self.capabilities)
+        except ProtocolError as exc:
+            raise ValueError(exc.code) from None
+        if (
+            self.max_bytes > MAX_CONTENT_BYTES
+            and CAPABILITY_EXTENDED_READS not in self.capabilities
+        ):
+            raise ValueError("extended_reads capability required above 64 MiB")
+        return self
 
 
 class AgentPollRequest(BaseModel):

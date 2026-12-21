@@ -5,7 +5,9 @@ import { WorkbenchOpening } from "@/components/routing/WorkbenchOpening";
 import { buttonVariants } from "@/components/shadcn/ui/button";
 import type { WorkbenchMode } from "@/pages/Workbench/modes/types";
 import { useUserPreferences } from "@/pages/Workbench/state/useUserPreferences";
-import { WhatsNewDialog } from "@/components/shell/WhatsNewDialog";
+const WhatsNewDialog = lazy(() =>
+  import("@/components/shell/WhatsNewDialog").then((m) => ({ default: m.WhatsNewDialog })),
+);
 import { useNotificationSocket } from "@/hooks/useNotificationSocket";
 import { useHeartbeat } from "@/hooks/useHeartbeat";
 import { Toaster } from "@/components/shadcn/ui/sonner";
@@ -13,10 +15,18 @@ import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { useDecisionDialogStore } from "@/components/ui/decisionDialog";
 import { AuthLayout } from "@/pages/Login/AuthLayout";
 import { LoginPage } from "@/pages/Login/LoginPage";
-import { ForgotPasswordPage } from "@/pages/Login/ForgotPasswordPage";
-import { ResetPasswordPage } from "@/pages/Login/ResetPasswordPage";
-import { VerifyEmailPage } from "@/pages/Login/VerifyEmailPage";
-import { RegisterPage } from "@/pages/Register/RegisterPage";
+const ForgotPasswordPage = lazy(() =>
+  import("@/pages/Login/ForgotPasswordPage").then((m) => ({ default: m.ForgotPasswordPage })),
+);
+const ResetPasswordPage = lazy(() =>
+  import("@/pages/Login/ResetPasswordPage").then((m) => ({ default: m.ResetPasswordPage })),
+);
+const VerifyEmailPage = lazy(() =>
+  import("@/pages/Login/VerifyEmailPage").then((m) => ({ default: m.VerifyEmailPage })),
+);
+const RegisterPage = lazy(() =>
+  import("@/pages/Register/RegisterPage").then((m) => ({ default: m.RegisterPage })),
+);
 import { UnauthorizedPage } from "@/pages/Unauthorized/UnauthorizedPage";
 
 const AppShell = lazy(() =>
@@ -433,15 +443,45 @@ export function App() {
   return (
     <DiscussionDraftProvider {...discussionSession}>
       <DecisionQueueAuthBoundary />
-      <WhatsNewDialog />
+      <Suspense fallback={null}>
+        <WhatsNewDialog />
+      </Suspense>
       <ActiveThemePluginHost />
       <Routes>
         <Route element={<AuthLayout />}>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-          <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route
+            path="/register"
+            element={
+              <Suspense fallback={null}>
+                <RegisterPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/forgot-password"
+            element={
+              <Suspense fallback={null}>
+                <ForgotPasswordPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/reset-password"
+            element={
+              <Suspense fallback={null}>
+                <ResetPasswordPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/verify-email"
+            element={
+              <Suspense fallback={null}>
+                <VerifyEmailPage />
+              </Suspense>
+            }
+          />
         </Route>
         {ReviewQueueStatesPage && (
           <Route

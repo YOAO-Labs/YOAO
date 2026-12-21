@@ -140,7 +140,10 @@ async def build_tasks_for_link(
         select(Dataset.id).where(Dataset.id == dataset_id).with_for_update()
     )
     project = await db.get(Project, project_id)
-    if project and (project.data_type != "image" or project.scene_mode):
+    if project and (
+        project.data_type not in {"image", "video", "lidar"}
+        or (project.data_type in {"image", "video"} and project.scene_mode)
+    ):
         if await db.scalar(
             select(DatasetItem.id)
             .where(
@@ -879,7 +882,13 @@ class DatasetService:
                 select(Project.id)
                 .where(
                     Project.id.in_(project_ids),
-                    (Project.data_type != "image") | Project.scene_mode.is_(True),
+                    (
+                        Project.data_type.notin_(["image", "video", "lidar"])
+                        | (
+                            Project.data_type.in_(["image", "video"])
+                            & Project.scene_mode.is_(True)
+                        )
+                    ),
                 )
                 .limit(1)
             ):

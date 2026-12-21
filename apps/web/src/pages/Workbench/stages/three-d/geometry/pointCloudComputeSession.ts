@@ -3,6 +3,7 @@ import type { SensorCalibration } from "@/types";
 import type { CameraSample } from "./colorize";
 import type { GpuDepthRaster } from "./depthmap";
 import { decodePointCloudFrame, type DecodedPointCloudFrame } from "./pointcloudFrame";
+import type { PointCloudFormat } from "./pointcloudDecoders";
 import {
   processNeighborFramesSync,
   type NeighborProcessRequest,
@@ -22,6 +23,8 @@ type WorkerRequest =
       buffer: ArrayBuffer;
       convention: LidarAxisConvention;
       decimateThreshold: number;
+      format?: PointCloudFormat;
+      binLayout?: string | null;
     }
   | {
       reqId: number;
@@ -183,11 +186,23 @@ export class PointCloudComputeSession {
     buffer: ArrayBuffer,
     convention: LidarAxisConvention,
     decimateThreshold: number,
-    options: { signal?: AbortSignal; terminateWorkerOnAbort?: boolean } = {},
+    options: {
+      signal?: AbortSignal;
+      terminateWorkerOnAbort?: boolean;
+      format?: PointCloudFormat;
+      binLayout?: string | null;
+    } = {},
   ): Promise<DecodedPointCloudFrame> {
     const transferable = buffer.slice(0);
     const response = await this.run(
-      { kind: "decode_pcd", buffer: transferable, convention, decimateThreshold },
+      {
+        kind: "decode_pcd",
+        buffer: transferable,
+        convention,
+        decimateThreshold,
+        format: options.format,
+        binLayout: options.binLayout,
+      },
       [transferable],
       options,
     );
@@ -358,24 +373,43 @@ export async function decodePointCloudFrameAsync(
   buffer: ArrayBuffer,
   convention: LidarAxisConvention,
   decimateThreshold: number,
-  options: { signal?: AbortSignal; lane?: PointCloudDecodeLane } = {},
+  options: {
+    signal?: AbortSignal;
+    lane?: PointCloudDecodeLane;
+    format?: PointCloudFormat;
+    binLayout?: string | null;
+  } = {},
 ): Promise<DecodedPointCloudFrame> {
   if (options.signal?.aborted) {
     throw new DOMException("Point-cloud computation aborted", "AbortError");
   }
   if (typeof Worker === "undefined") {
-    return decodePointCloudFrame(buffer, convention, decimateThreshold);
+    return decodePointCloudFrame(
+      buffer,
+      convention,
+      decimateThreshold,
+      options.format ?? "pcd",
+      options.binLayout ?? null,
+    );
   }
   try {
     const lane = options.lane ?? "shared";
     return await getPointCloudDecodeSession(lane).decodePcd(buffer, convention, decimateThreshold, {
       signal: options.signal,
       terminateWorkerOnAbort: lane !== "shared",
+      format: options.format,
+      binLayout: options.binLayout,
     });
   } catch (error) {
     if (options.signal?.aborted || !(error instanceof PointCloudWorkerStartupError)) throw error;
     console.warn("[pointcloud-worker] PCD decode fallback to main thread", error);
-    return decodePointCloudFrame(buffer, convention, decimateThreshold);
+    return decodePointCloudFrame(
+      buffer,
+      convention,
+      decimateThreshold,
+      options.format ?? "pcd",
+      options.binLayout ?? null,
+    );
   }
 }
 

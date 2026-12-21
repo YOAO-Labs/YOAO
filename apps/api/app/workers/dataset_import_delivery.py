@@ -109,12 +109,97 @@ async def _deliver_source_ingest_one(
     return "delivered" if is_current else "stale"
 
 
+async def _claim_directory_media_delivery(
+    db, *, lease_token: uuid.UUID, lease_seconds: int
+) -> dict | None:
+    from sqlalchemy import text
+
+    return await db.scalar(
+        text(
+            "SELECT yoao_assets_v1.claim_dataset_source_media_delivery("
+            "CAST(:token AS uuid), :seconds)"
+        ),
+        {"token": lease_token, "seconds": lease_seconds},
+    )
+
+
+async def _deliver_directory_media_one(
+    db,
+    delivery: dict,
+    dispatcher: MediaJobDispatcher,
+) -> str:
+    from sqlalchemy import text
+    from app.services import video_derivative_originals as v_orig
+    from app.services import video_derivatives as v_deriv
+
+    item_id = uuid.UUID(str(delivery["dataset_item_id"]))
+    delivery_id = uuid.UUID(str(delivery["delivery_id"]))
+    lease_token = uuid.UUID(str(delivery["lease_token"]))
+    kind = delivery["kind"]
+
+    source = await v_orig.pin(db, "dataset_item", item_id, lock=True)
+    authority = await v_orig.delegated(
+        db, v_orig.system_authorization("dataset_item", item_id, source)
+    )
+    if kind == "video_metadata":
+        output, enqueue = await v_deriv.prepare(db, item_id, authority, "metadata")
+        prepared = await v_deriv.prepare_dispatch(db, [output.id]) if enqueue else []
+        await db.scalar(
+            text(
+                "SELECT yoao_assets_v1.queue_dataset_source_media_delivery("
+                "CAST(:source AS uuid), CAST(:revision AS uuid), "
+                "CAST(:item AS uuid), CAST(:asset AS uuid), 'video_chunk_warmup')"
+            ),
+            {
+                "source": delivery["source_id"],
+                "revision": delivery["revision_id"],
+                "item": delivery["dataset_item_id"],
+                "asset": delivery["asset_id"],
+            },
+        )
+        await db.commit()
+        if prepared:
+            await v_deriv.publish_dispatch(prepared)
+        await db.scalar(
+            text(
+                "SELECT yoao_assets_v1.complete_dataset_source_media_delivery("
+                "CAST(:id AS uuid), CAST(:token AS uuid))"
+            ),
+            {"id": delivery_id, "token": lease_token},
+        )
+        await db.commit()
+        return "delivered"
+
+    item = await v_deriv.item_row(db, item_id)
+    if item is None or item.video_output_id is None:
+        await db.commit()
+        return "deferred"
+    generation = await v_deriv.metadata(db, item, source)
+    chunk_output, enqueue = await v_deriv.prepare(
+        db, item_id, authority, "chunk", spec=v_deriv.chunk_spec(generation, 0)
+    )
+    prepared = await v_deriv.prepare_dispatch(db, [chunk_output.id]) if enqueue else []
+    await db.commit()
+    if prepared:
+        await v_deriv.publish_dispatch(prepared)
+    await db.scalar(
+        text(
+            "SELECT yoao_assets_v1.complete_dataset_source_media_delivery("
+            "CAST(:id AS uuid), CAST(:token AS uuid))"
+        ),
+        {"id": delivery_id, "token": lease_token},
+    )
+    await db.commit()
+    return "delivered"
+
+
 async def _relay_pending() -> dict[str, int]:
     totals = {"claimed": 0, "delivered": 0, "stale": 0, "deferred": 0}
     dispatcher = CeleryMediaJobDispatcher()
     queues = (
         (claim_dataset_import_delivery, _deliver_one),
         (claim_dataset_source_ingest_delivery, _deliver_source_ingest_one),
+        (_claim_directory_media_delivery, _deliver_directory_media_one),
     )
     drained = set()
     turn = 0
@@ -151,11 +236,15 @@ async def _relay_pending() -> dict[str, int]:
                 totals["deferred"] += 1
                 log.exception(
                     "dataset import delivery deferred delivery_id=%s kind=%s target_id=%s",
-                    delivery.id
+                    delivery["delivery_id"]
+                    if isinstance(delivery, dict)
+                    else delivery.id
                     if isinstance(delivery, IngestDeliveryLease)
                     else delivery.delivery_id,
-                    delivery.kind,
-                    delivery.target_id,
+                    delivery["kind"] if isinstance(delivery, dict) else delivery.kind,
+                    delivery["dataset_item_id"]
+                    if isinstance(delivery, dict)
+                    else delivery.target_id,
                 )
                 continue
             totals[outcome] += 1

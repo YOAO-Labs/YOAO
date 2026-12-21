@@ -37,7 +37,7 @@ from app.schemas.storage_connection import (
     StorageConnectionTestResult,
     StorageConnectionUpdate,
 )
-from app.services import connector_guard
+from app.services import connector_guard, storage_location as storage_location_svc
 from app.middleware.request_id import request_id_var
 from app.services.audit import AuditAction, AuditService, audit_origin_from_request
 from app.services.assets_connections import AssetsConnectionsGateway
@@ -63,8 +63,13 @@ def _connection_audit_context(request: Request) -> ProjectDeletionAuditContext:
     )
 
 
-def _connection_out(connection) -> StorageConnectionOut:
-    return StorageConnectionOut.model_validate(connection.model_dump(mode="python"))
+def _connection_out(
+    connection, *, location_id: uuid.UUID | None = None
+) -> StorageConnectionOut:
+    data = connection.model_dump(mode="python")
+    if location_id is not None:
+        data["location_id"] = location_id
+    return StorageConnectionOut.model_validate(data)
 
 
 def _connection_request(model: type[BaseModel], **values):
@@ -155,7 +160,13 @@ async def list_connections(
 ):
     assert_request_scopes(request, "datasets:read")
     connections = await AssetsConnectionsGateway(db).list_connections(user.id)
-    return [_connection_out(connection) for connection in connections]
+    location_map = await storage_location_svc.visible_location_ids_by_connections(
+        db, [connection.id for connection in connections], user
+    )
+    return [
+        _connection_out(connection, location_id=location_map.get(connection.id))
+        for connection in connections
+    ]
 
 
 @router.post("", response_model=StorageConnectionOut, status_code=201)
@@ -187,7 +198,13 @@ async def create_connection(
     )
     response.headers["Idempotency-Key"] = str(result.operation_id)
     assert result.connection is not None
-    return _connection_out(result.connection)
+    location = await storage_location_svc.get_visible_by_connection(
+        db, result.connection.id, user
+    )
+    return _connection_out(
+        result.connection,
+        location_id=location.id if location is not None else None,
+    )
 
 
 @router.get(
@@ -207,7 +224,13 @@ async def get_connection(
             ReadConnectionRequest, actor_id=user.id, connection_id=conn_id
         )
     )
-    return _connection_out(result.connection)
+    location = await storage_location_svc.get_visible_by_connection(
+        db, result.connection.id, user
+    )
+    return _connection_out(
+        result.connection,
+        location_id=location.id if location is not None else None,
+    )
 
 
 @router.patch("/{conn_id}", response_model=StorageConnectionOut)
@@ -265,7 +288,13 @@ async def update_connection(
     )
     response.headers["Idempotency-Key"] = str(result.operation_id)
     assert result.connection is not None
-    return _connection_out(result.connection)
+    location = await storage_location_svc.get_visible_by_connection(
+        db, result.connection.id, user
+    )
+    return _connection_out(
+        result.connection,
+        location_id=location.id if location is not None else None,
+    )
 
 
 @router.delete("/{conn_id}", status_code=204)

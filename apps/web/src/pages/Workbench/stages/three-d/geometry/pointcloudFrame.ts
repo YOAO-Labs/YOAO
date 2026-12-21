@@ -2,6 +2,13 @@ import * as THREE from "three";
 import { PCDLoader } from "three/examples/jsm/loaders/PCDLoader.js";
 
 import { applyConventionToPositions, type LidarAxisConvention } from "./axisConvention";
+import {
+  parseBinPointCloud,
+  parseLasPointCloud,
+  parsePlyPointCloud,
+  PointCloudFormatDecodeError,
+  type PointCloudFormat,
+} from "./pointcloudDecoders";
 import { canUseLegacyPcdLoader, parsePcdPositionsFast, PcdDecodeError } from "./pcdParser";
 
 export type PointCloudColorMode = "height" | "intensity" | "distance" | "native_rgb" | "camera_rgb";
@@ -352,8 +359,9 @@ export function decodePointCloudFrame(
   buffer: ArrayBuffer,
   convention: LidarAxisConvention,
   decimateThreshold: number,
+  format: PointCloudFormat = "pcd",
+  binLayout?: string | null,
 ): DecodedPointCloudFrame {
-  const fast = parsePcdPositionsFast(buffer, decimateThreshold);
   let positions: Float32Array;
   let intensities: Float32Array | null = null;
   let nativeRgb: Float32Array | null = null;
@@ -361,31 +369,63 @@ export function decodePointCloudFrame(
   let renderedPoints: number;
   let decimateStride: number;
 
-  if (fast) {
-    positions = fast.positions;
-    intensities = fast.intensities;
-    nativeRgb = fast.nativeRgb;
-    totalPoints = fast.totalPoints;
-    renderedPoints = fast.renderedPoints;
-    decimateStride = fast.decimateStride;
+  if (format === "ply") {
+    const parsed = parsePlyPointCloud(buffer, decimateThreshold);
+    positions = parsed.positions;
+    intensities = parsed.intensities;
+    nativeRgb = parsed.nativeRgb;
+    totalPoints = parsed.totalPoints;
+    renderedPoints = parsed.renderedPoints;
+    decimateStride = parsed.decimateStride;
+  } else if (format === "bin") {
+    const parsed = parseBinPointCloud(buffer, binLayout, decimateThreshold);
+    positions = parsed.positions;
+    intensities = parsed.intensities;
+    nativeRgb = parsed.nativeRgb;
+    totalPoints = parsed.totalPoints;
+    renderedPoints = parsed.renderedPoints;
+    decimateStride = parsed.decimateStride;
+  } else if (format === "las") {
+    const parsed = parseLasPointCloud(buffer, decimateThreshold);
+    positions = parsed.positions;
+    intensities = parsed.intensities;
+    nativeRgb = parsed.nativeRgb;
+    totalPoints = parsed.totalPoints;
+    renderedPoints = parsed.renderedPoints;
+    decimateStride = parsed.decimateStride;
+  } else if (format === "laz") {
+    throw new PointCloudFormatDecodeError(
+      "LAZ compressed point cloud requires a LAZ decompressor codec",
+      "point_cloud_format_unsupported",
+    );
   } else {
-    if (!canUseLegacyPcdLoader(buffer)) {
-      throw new PcdDecodeError("Unsupported PCD header or data format");
+    const fast = parsePcdPositionsFast(buffer, decimateThreshold);
+    if (fast) {
+      positions = fast.positions;
+      intensities = fast.intensities;
+      nativeRgb = fast.nativeRgb;
+      totalPoints = fast.totalPoints;
+      renderedPoints = fast.renderedPoints;
+      decimateStride = fast.decimateStride;
+    } else {
+      if (!canUseLegacyPcdLoader(buffer)) {
+        throw new PcdDecodeError("Unsupported PCD header or data format");
+      }
+      const loaded = new PCDLoader().parse(buffer);
+      const sourceGeometry = loaded.geometry;
+      const sourcePosition = sourceGeometry.getAttribute("position") as THREE.BufferAttribute;
+      totalPoints = sourcePosition.count;
+      decimateStride =
+        totalPoints > decimateThreshold ? Math.ceil(totalPoints / decimateThreshold) : 1;
+      renderedPoints = decimateStride > 1 ? Math.floor(totalPoints / decimateStride) : totalPoints;
+      positions = new Float32Array(renderedPoints * 3);
+      for (let i = 0, j = 0; i < totalPoints && j < renderedPoints; i += decimateStride, j += 1) {
+        positions[j * 3] = sourcePosition.getX(i);
+        positions[j * 3 + 1] = sourcePosition.getY(i);
+        positions[j * 3 + 2] = sourcePosition.getZ(i);
+      }
+      sourceGeometry.dispose();
     }
-    const loaded = new PCDLoader().parse(buffer);
-    const sourceGeometry = loaded.geometry;
-    const sourcePosition = sourceGeometry.getAttribute("position") as THREE.BufferAttribute;
-    totalPoints = sourcePosition.count;
-    decimateStride =
-      totalPoints > decimateThreshold ? Math.ceil(totalPoints / decimateThreshold) : 1;
-    renderedPoints = decimateStride > 1 ? Math.floor(totalPoints / decimateStride) : totalPoints;
-    positions = new Float32Array(renderedPoints * 3);
-    for (let i = 0, j = 0; i < totalPoints && j < renderedPoints; i += decimateStride, j += 1) {
-      positions[j * 3] = sourcePosition.getX(i);
-      positions[j * 3 + 1] = sourcePosition.getY(i);
-      positions[j * 3 + 2] = sourcePosition.getZ(i);
-    }
-    sourceGeometry.dispose();
   }
 
   applyConventionToPositions(positions, convention);

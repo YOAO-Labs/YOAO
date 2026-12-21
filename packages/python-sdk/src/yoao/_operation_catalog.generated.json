@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 873,
+  "operation_count": 875,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -9200,6 +9200,34 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/dataset-sources/capabilities",
+      "method": "GET",
+      "path": "/api/v1/dataset-sources/capabilities",
+      "operation_id": "source_capabilities_api_v1_dataset_sources_capabilities_get",
+      "summary": "Source Capabilities",
+      "description": null,
+      "tags": [
+        "dataset-sources"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetSourceCapabilitiesOut"
               }
             }
           }
@@ -25862,6 +25890,55 @@
       "reason": "not-implemented"
     },
     {
+      "name": "GET /api/v1/storage-locations/{location_id}/scan-nodes",
+      "method": "GET",
+      "path": "/api/v1/storage-locations/{location_id}/scan-nodes",
+      "operation_id": "scan_nodes_api_v1_storage_locations__location_id__scan_nodes_get",
+      "summary": "Scan Nodes",
+      "description": null,
+      "tags": [
+        "storage-locations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "location_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Location Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageScanNodesOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "GET /api/v1/storage-locations/{location_id}/source-summary",
       "method": "GET",
       "path": "/api/v1/storage-locations/{location_id}/source-summary",
@@ -40433,7 +40510,24 @@
       "status": "uncovered",
       "sdk_methods": [],
       "cli_aliases": [],
-      "parameters": [],
+      "parameters": [
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "Idempotency-Key",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
       "responses": {
         "201": {
           "description": "Successful Response",

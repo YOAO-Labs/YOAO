@@ -2,7 +2,7 @@
 
 from datetime import datetime
 import uuid
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -45,6 +45,16 @@ class DatasetSourceCreate(BaseModel):
     exclude_globs: list[str] = Field(default_factory=list, max_length=20)
     ownership_mode: Literal["reference", "managed_copy"] = "reference"
     cache_policy: CachePolicy = "preview"
+    bin_layout: Literal["xyz_f32", "xyzi_f32", "xyzir_f32", "xyzrgb_f32"] | None = None
+
+    @field_validator("node_id")
+    @classmethod
+    def valid_worker_node_id(cls, value: str) -> str:
+        if value == "api" or value.startswith(("worker:", "agent:")):
+            raise ValueError(
+                "node_id must be a real Celery worker hostname without 'worker:' or 'agent:' prefix"
+            )
+        return value
 
 
 class DatasetSourceUpdate(BaseModel):
@@ -79,6 +89,7 @@ class DatasetSourceOut(BaseModel):
     recursive: bool
     include_globs: list[str]
     exclude_globs: list[str] = Field(default_factory=list)
+    bin_layout: str | None = None
     ownership_mode: Literal["reference", "managed_copy"]
     cache_policy: CachePolicy
     effective_cache_policy: CachePolicy
@@ -110,6 +121,8 @@ class DatasetScanOut(BaseModel):
     counts: dict[str, int]
     created_at: datetime
     completed_at: datetime | None
+    initiator: Literal["manual", "scheduled"] = "manual"
+    created: bool | None = None
 
 
 class DatasetScanList(BaseModel):
@@ -136,8 +149,56 @@ class VerifiedScanContent(BaseModel):
     sha256: str
     size_bytes: int
     media_type: str
-    width: int
-    height: int
+    file_type: str = "image"
+    width: int | None = None
+    height: int | None = None
+    duration_seconds: float | None = None
+    fps: float | None = None
+    codec: str | None = None
+    container: str | None = None
+    point_cloud_format: str | None = None
+    point_count: int | None = None
+    point_fields: list[str] | None = None
+    calib_format: str | None = None
+
+
+class SourceFormatPresetOut(BaseModel):
+    id: str
+    label: str
+    file_kind: Literal["image", "video", "point_cloud", "calib"]
+    extensions: list[str]
+    globs: list[str]
+    default_selected: bool
+    requires_explicit_layout: bool
+
+
+class SourceOwnershipFlagsOut(BaseModel):
+    reference: bool
+    managed_copy: bool
+
+
+class SourceModalityCapabilityOut(BaseModel):
+    data_type: Literal["image", "video", "point_cloud", "multimodal", "other"]
+    mount_supported: bool
+    scan_candidate: bool
+    content_verified: bool
+    registrable: SourceOwnershipFlagsOut
+    renderable: SourceOwnershipFlagsOut
+    supports_temporal_mount: bool
+    max_bytes: int | None = None
+    notes: str | None = None
+    formats: list[SourceFormatPresetOut]
+
+
+class BinPointLayoutOut(BaseModel):
+    id: str
+    stride_bytes: int
+    fields: list[str]
+
+
+class DatasetSourceCapabilitiesOut(BaseModel):
+    modalities: list[SourceModalityCapabilityOut]
+    bin_point_layouts: list[BinPointLayoutOut]
 
 
 class DatasetScanEntryList(BaseModel):
@@ -166,17 +227,23 @@ class DatasetRegistrationOut(BaseModel):
     counts: dict[str, int]
     created_at: datetime
     completed_at: datetime | None
+    initiator: Literal["manual", "scheduled"] = "manual"
+    created: bool | None = None
     ownership_mode: str
     cache_policy: str
     source_revision: int
     comparison_available: bool
     comparison_complete: bool
     registration_scope: str
+    periodic_sync_handoff: dict[str, Any] | None = None
 
 
 class DatasetRegistrationConfirm(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: Literal["all_safe", "additions_only"] = "all_safe"
+    enable_periodic_sync: bool = False
+    expected_schedule_revision: int | None = Field(default=None, ge=0)
+    sync_timezone: str = Field(default="UTC", max_length=64)
 
 
 class DatasetSourceChangeOut(BaseModel):

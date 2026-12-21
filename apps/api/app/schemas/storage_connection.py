@@ -41,6 +41,7 @@ class StorageConnectionOut(BaseModel):
     scope: StorageScope
     project_id: uuid.UUID | None
     secret_set: bool
+    location_id: uuid.UUID | None = None
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime

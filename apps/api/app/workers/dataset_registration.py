@@ -16,7 +16,6 @@ from app.services import filesystem_storage as fs
 from app.services.content_snapshot import ContentError
 from app.services.dataset_content import scan_snapshot
 from app.application.dataset_reference_registration import register_entry
-from app.services.directory_policy import permits_preview
 from app.services.identity_read_relations import read_account_profile
 from app.workers.celery_app import celery_app
 
@@ -102,10 +101,12 @@ async def process_one(db, run_id, task_id, fence, work):
         )
         try:
             estimated, preview_error = 0, None
-            if permits_preview(work["cache_policy"]):
-                try:
-                    from app.services.directory_previews import encode
+            from app.services.directory_previews import encode, is_preview_eligible
 
+            if is_preview_eligible(
+                work["cache_policy"], getattr(snapshot, "file_type", "image")
+            ):
+                try:
                     estimated = len(await encode(snapshot))
                 except Exception:
                     estimated, preview_error = None, "preview_estimate_failed"
@@ -154,13 +155,81 @@ async def process_one(db, run_id, task_id, fence, work):
     bind=True,
     name="app.workers.dataset_registration.run_dataset_registration",
     acks_late=True,
-    soft_time_limit=150,
-    time_limit=180,
+    soft_time_limit=1800,
+    time_limit=1920,
 )
 def run_dataset_registration(self, run_id):
     asyncio.run(
         execute_registration(uuid.UUID(run_id), self.request.id, self.request.hostname)
     )
+
+
+async def _run_with_lease_renewal(
+    engine,
+    run_id,
+    job_id,
+    task_id,
+    fence,
+    coro,
+    *,
+    renew_interval_seconds: float = 20.0,
+    lease_seconds: int = 60,
+):
+    """Renew the fenced registration lease periodically during a long single-file operation.
+
+    If renewal fails (lease superseded or expired), immediately cancel the in-flight
+    operation, wait for it to settle, and raise LostRegistrationLease so no stale
+    attempt can ever publish.
+    """
+    lost = asyncio.Event()
+    work_task = asyncio.create_task(coro)
+
+    async def _heartbeat():
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        while not work_task.done():
+            try:
+                await asyncio.sleep(renew_interval_seconds)
+            except asyncio.CancelledError:
+                return
+            if work_task.done():
+                return
+            try:
+                async with session_factory() as lease_db:
+                    ok = await data.renew_lease(
+                        lease_db,
+                        run_id,
+                        job_id,
+                        task_id,
+                        fence,
+                        lease_seconds=lease_seconds,
+                    )
+                    await lease_db.commit()
+            except Exception:
+                ok = False
+            if not ok:
+                lost.set()
+                work_task.cancel()
+                return
+
+    hb_task = asyncio.create_task(_heartbeat())
+    try:
+        return await work_task
+    except asyncio.CancelledError:
+        if lost.is_set():
+            raise svc.LostRegistrationLease() from None
+        raise
+    finally:
+        hb_task.cancel()
+        try:
+            await hb_task
+        except asyncio.CancelledError:
+            pass
+        if not work_task.done():
+            work_task.cancel()
+            try:
+                await work_task
+            except BaseException:
+                pass
 
 
 async def execute_registration(run_id, task_id, node_id):
@@ -180,7 +249,14 @@ async def execute_registration(run_id, task_id, node_id):
                     if work is None:
                         return
                     try:
-                        await process_one(db, run_id, task_id, fence, work)
+                        await _run_with_lease_renewal(
+                            engine,
+                            run_id,
+                            work["job_id"],
+                            task_id,
+                            fence,
+                            process_one(db, run_id, task_id, fence, work),
+                        )
                     except svc.LostRegistrationLease:
                         raise
                     except Exception as exc:

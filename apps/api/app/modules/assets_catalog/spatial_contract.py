@@ -510,8 +510,6 @@ class SpatialLayoutPlan(_Value):
         item_ids = [entry.item_id for entry in self.assignments]
         if len(set(scene_ids)) != len(scene_ids) or len(set(item_ids)) != len(item_ids):
             raise ValueError("Duplicate Scene or assignment IDs")
-        if any(entry.scene_id not in scene_ids for entry in self.assignments):
-            raise ValueError("Layout assignment escaped its Scene plan")
         if self.created_scenes != len(self.scenes) or (
             not self.dry_run and self.assigned_items != len(self.assignments)
         ):

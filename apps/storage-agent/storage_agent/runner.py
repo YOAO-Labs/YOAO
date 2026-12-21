@@ -15,6 +15,9 @@ from yoao_filesystem_read import (
 )
 from yoao_filesystem_read.stage import stage_content
 from yoao_site_agent_contract import (
+    CAPABILITY_EXTENDED_READS,
+    EXTENDED_MAX_TIMEOUT_SECONDS,
+    MAX_CONTENT_BYTES,
     ProtocolError,
     digest,
     validate_command,
@@ -32,7 +35,10 @@ class Runner:
         self.clock = clock
 
     def execute(self, value):
-        command = validate_command(value)
+        allow_extended = CAPABILITY_EXTENDED_READS in self.config.public_limits().get(
+            "capabilities", []
+        )
+        command = validate_command(value, allow_extended_limits=allow_extended)
         if (
             command["agent_id"] != self.credentials.agent_id
             or command["credential_revision"] != self.credentials.credential_revision
@@ -132,8 +138,18 @@ class Runner:
         return result
 
     def _read(self, command, spec, args):
+        public_limits = self.config.public_limits()
+        allow_extended = CAPABILITY_EXTENDED_READS in public_limits.get(
+            "capabilities", []
+        )
+        extended = allow_extended and (
+            command["max_bytes"] > MAX_CONTENT_BYTES or command["timeout_seconds"] > 10
+        )
+        timeout_cap = EXTENDED_MAX_TIMEOUT_SECONDS if extended else 10
         remaining = min(
-            command["timeout_seconds"], command["expires_at"] - self.clock(), 10
+            command["timeout_seconds"],
+            command["expires_at"] - self.clock(),
+            timeout_cap,
         )
         if remaining <= 0:
             raise AgentError("command_expired")
@@ -147,7 +163,7 @@ class Runner:
         )
         max_bytes = min(
             command["max_bytes"],
-            self.config.public_limits()["max_bytes"],
+            public_limits["max_bytes"],
             available // 2,
         )
         if max_bytes <= 0 or (
@@ -168,6 +184,8 @@ class Runner:
             max_bytes=max_bytes,
             timeout_seconds=remaining,
             directory=self.journal.stages,
+            budget_max_bytes=max_bytes if extended else None,
+            budget_max_seconds=timeout_cap if extended else None,
         )
         name = command["command_id"] + ".bin"
         temporary = self.journal.stages / (name + ".partial")

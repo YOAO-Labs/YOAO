@@ -62,6 +62,7 @@ import {
 } from "../../engine-gpu/sharedPointPositionBuffer";
 import { readUnifiedWebGpuExperiment } from "../../engine-gpu/unifiedGpuExperiment";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
+import type { BinPointLayout, PointCloudFormat } from "./geometry/pointcloudDecoders";
 import {
   computePointCloudModeColors,
   type DecodedPointCloudFrame,
@@ -237,6 +238,8 @@ export interface PointCloudLoadOptions {
   shouldCommit?: () => boolean;
   visible?: boolean;
   preserveView?: boolean;
+  pointCloudFormat?: PointCloudFormat;
+  binLayout?: BinPointLayout | null;
   sourceUrl?: string;
   axisConvention?: LidarAxisConvention;
   sourceIdentity?: string;
@@ -1599,7 +1602,13 @@ export class PointCloudScene {
     this.cancelActiveRecovery();
     this.cancelOctreeLodSession();
     const loadSeq = ++this.activeLoadSeq;
-    const frame = await loadTimedDecodedPointCloudFrame(url, convention, this.decimateThreshold);
+    const frame =
+      options.pointCloudFormat !== undefined || options.binLayout !== undefined
+        ? await loadTimedDecodedPointCloudFrame(url, convention, this.decimateThreshold, {
+            format: options.pointCloudFormat,
+            binLayout: options.binLayout,
+          })
+        : await loadTimedDecodedPointCloudFrame(url, convention, this.decimateThreshold);
     return this.commitDecodedFrameInternal(
       frame,
       {

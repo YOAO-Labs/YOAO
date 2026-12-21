@@ -94,6 +94,26 @@ async def scan_snapshot(
     )
     if require_range_support and location.kind != "agent":
         raise HTTPException(416, "Range is not supported for verified snapshots")
+    from app.services.assets_dataset_data import dataset_metadata
+    from app.services.dataset_source_capabilities import (
+        budget_for_file,
+        classify_extension,
+        is_file_kind_allowed_for_dataset,
+    )
+
+    dataset_meta = await dataset_metadata(db, source.dataset_id)
+    dataset_type = getattr(dataset_meta, "data_type", "image") or "image"
+    file_kind = classify_extension(entry.relative_path)
+    if file_kind is None or not is_file_kind_allowed_for_dataset(
+        dataset_type, file_kind
+    ):
+        raise snapshots.ContentError("dataset_modality_mismatch", 415)
+    read_budget = budget_for_file(dataset_type, entry.relative_path)
+    bin_layout = source.config.get("bin_layout")
+    ds_meta_dict = getattr(dataset_meta, "metadata_", None) or {}
+    axis_convention = ds_meta_dict.get("axis_convention") or source.config.get(
+        "axis_convention"
+    )
     receipt = entry.verified_content
     scope = "datasets:write" if verify else "datasets:read"
     key_proof = await key_authority(db, actor, api_key_id, scope)
@@ -215,6 +235,11 @@ async def scan_snapshot(
                         "run_id": str(run.id),
                         "user_id": str(actor_id),
                     },
+                    budget=read_budget,
+                    modality=file_kind,
+                    filename=path,
+                    bin_layout=bin_layout,
+                    axis_convention=axis_convention,
                 )
             elif isinstance(config, reference_storage.RegisteredReference):
                 snapshot = await config.capture(
@@ -237,6 +262,11 @@ async def scan_snapshot(
                     maintenance_revision=run.snapshot.get("maintenance_revision", 1),
                     node_id=node,
                     on_acquired=reclaimed_guard,
+                    budget=read_budget,
+                    modality=file_kind,
+                    filename=path,
+                    bin_layout=bin_layout,
+                    axis_convention=axis_convention,
                 )
             else:
                 snapshot = await snapshots.capture_from_location(
@@ -255,6 +285,11 @@ async def scan_snapshot(
                     node_id=node,
                     purpose="scan_content",
                     on_acquired=reclaimed_guard,
+                    budget=read_budget,
+                    modality=file_kind,
+                    filename=path,
+                    bin_layout=bin_layout,
+                    axis_convention=axis_convention,
                 )
     except BaseException:
         await rates.finish(db, rate_attempt, None)

@@ -89,7 +89,11 @@
       "skip_policy": "native model qualification remains separate"
     },
     {
-      "paths": ["apps/storage-agent/tests", "packages/site-agent-contract/tests"],
+      "paths": [
+        "apps/storage-agent/tests",
+        "packages/filesystem-read/tests",
+        "packages/site-agent-contract/tests"
+      ],
       "owner": "storage agent and portable filesystem contracts",
       "selection_source": "ci.yml storage-agent-tests",
       "resources": "temporary filesystem and local TLS",

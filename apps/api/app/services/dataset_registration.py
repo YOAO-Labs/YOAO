@@ -34,6 +34,15 @@ FILE_ERRORS = {
     "invalid_image",
     "image_format_unsupported",
     "image_pixel_budget_exceeded",
+    "invalid_video",
+    "video_format_unsupported",
+    "video_codec_unsupported",
+    "video_probe_failed",
+    "invalid_point_cloud",
+    "point_cloud_format_unsupported",
+    "point_cloud_layout_required",
+    "invalid_calibration",
+    "dataset_modality_mismatch",
     "content_too_large",
     "source_changed",
     "content_mismatch",
@@ -110,7 +119,15 @@ async def start_preflight(db, scan_id, actor, *, api_key_id=None, worker_node=No
     key_proof = await key_authority(db, actor, api_key_id, "datasets:write")
     location, source, scan, _ = await scans.run_context(db, scan_id)
     actor = await request_authority(db, actor, api_key_id, key_proof, source)
-    await scans.validate_write_context(db, location, source, snapshot=scan.snapshot)
+    dataset = await scans.validate_write_context(
+        db, location, source, snapshot=scan.snapshot
+    )
+    from app.services.dataset_source_capabilities import require_registration_capability
+    from app.services.project_kind import dataset_has_scenes
+
+    require_registration_capability(
+        dataset, source, has_scenes=await dataset_has_scenes(db, dataset.id)
+    )
     if not scan.complete or scan.status != "completed":
         raise HTTPException(409, detail={"code": "scan_incomplete"})
     existing = await data.for_scan(db, scan_id)
@@ -179,7 +196,20 @@ async def start_preflight(db, scan_id, actor, *, api_key_id=None, worker_node=No
 async def finish(db, run, job, status, code=None):
     if not await data.finish(db, run, job, status, code):
         return
-    await data.read_run(db, run.id)
+    run = await data.read_run(db, run.id)
+    if status == "completed" and run.phase == "registering":
+        if run.counts.get("registered_count") and not run.counts.get("error_count"):
+            from app.application.dataset_reference_registration import (
+                sync_incremental_spatial_tasks,
+            )
+
+            _, source = await scans.source_context(db, run.source_id)
+            await sync_incremental_spatial_tasks(
+                db, source.dataset_id, uuid.UUID(run.snapshot["actor_id"]), run.id
+            )
+        completed_at = run.completed_at or await scans.now(db)
+        await data.complete_sync_handoff(db, run.id, completed_at)
+        await data.read_run(db, run.id)
     if job is not None:
         await lock_job(db, job.id)
         await notify_job_terminal(db, job_id=job.id)
@@ -498,9 +528,24 @@ async def confirm(
     scope="all_safe",
     worker_node=None,
     before_commit=None,
+    enable_periodic_sync: bool = False,
+    expected_schedule_revision: int | None = None,
+    sync_timezone: str = "UTC",
 ):
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     from app.services.dataset_content import scan_snapshot
     from app.services.content_snapshot import ContentError
+
+    if enable_periodic_sync:
+        if expected_schedule_revision is None or expected_schedule_revision < 0:
+            raise HTTPException(
+                422, detail={"code": "expected_schedule_revision_required"}
+            )
+        try:
+            ZoneInfo(sync_timezone)
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
+            raise HTTPException(422, detail={"code": "invalid_timezone"}) from None
+        await key_authority(db, actor, api_key_id, "datasets:read")
 
     key_proof = await key_authority(db, actor, api_key_id, "datasets:write")
     actor_id = _actor_id(actor)
@@ -647,6 +692,25 @@ async def confirm(
         raise HTTPException(409, "Preflight changed; refresh before confirming")
     await data.read_run(db, run.id)
     await attempt(db, run, source, actor, api_key_id=api_key_id, key_proof=key_proof)
+    if enable_periodic_sync:
+        recorded = await data.record_sync_handoff(
+            db,
+            run.id,
+            {
+                "enabled": True,
+                "expected_revision": expected_schedule_revision,
+                "interval_minutes": 1440,
+                "new_file_policy": "pure_additions",
+                "timezone": sync_timezone,
+                "actor_id": str(actor_id),
+                "api_key_id": str(api_key_id) if api_key_id else None,
+                "key_proof": key_proof,
+                "handoff_done": False,
+            },
+        )
+        if not recorded:
+            raise HTTPException(409, detail={"code": "sync_handoff_not_recorded"})
+        await data.read_run(db, run.id)
     return run, True
 
 

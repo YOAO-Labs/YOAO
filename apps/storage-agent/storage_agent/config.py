@@ -9,6 +9,13 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from yoao_filesystem_read import RootSpec
+from yoao_site_agent_contract import (
+    CAPABILITY_EXTENDED_READS,
+    EXTENDED_MAX_CONTENT_BYTES,
+    MAX_CONTENT_BYTES,
+)
+
+MAX_EXTENDED_STATE_BYTES = 12 * 1024 * 1024 * 1024
 
 
 class AgentError(ValueError):
@@ -192,7 +199,7 @@ class Config:
             integer(
                 value.get("max_state_bytes", 256 * 1024 * 1024),
                 1024 * 1024,
-                256 * 1024 * 1024,
+                MAX_EXTENDED_STATE_BYTES,
             ),
             integer(value.get("max_concurrency", 1), 1, 4),
             integer(
@@ -202,8 +209,18 @@ class Config:
         )
 
     def public_limits(self):
+        supports_extended = self.max_state_bytes > 256 * 1024 * 1024
+        max_bytes = min(
+            EXTENDED_MAX_CONTENT_BYTES if supports_extended else MAX_CONTENT_BYTES,
+            self.max_state_bytes // 2,
+        )
         return {
             "max_concurrency": self.max_concurrency,
             "bandwidth_bytes_per_second": self.bandwidth_bytes_per_second,
-            "max_bytes": min(64 * 1024 * 1024, self.max_state_bytes // 2),
+            "max_bytes": max_bytes,
+            **(
+                {"capabilities": [CAPABILITY_EXTENDED_READS]}
+                if supports_extended
+                else {}
+            ),
         }

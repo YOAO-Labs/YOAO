@@ -169,6 +169,7 @@ class TaskPointCloudManifestResponse(BaseModel):
     point_cloud_url: str | None = None
     point_cloud_lod_url: str | None = None
     point_cloud_format: str = "pcd"
+    bin_layout: str | None = None
     cameras: list[PointCloudCameraOut]
     expires_in: int
     axis_convention: LidarAxisConvention | None = None

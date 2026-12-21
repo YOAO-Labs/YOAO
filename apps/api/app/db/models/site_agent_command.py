@@ -4,6 +4,7 @@ from datetime import datetime
 import uuid
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -31,7 +32,7 @@ class SiteAgentCommand(Base):
             name="ck_agent_command_state",
         ),
         CheckConstraint(
-            "credential_revision >= 1 AND received_bytes BETWEEN 0 AND 67108864 AND priority BETWEEN 0 AND 2",
+            "credential_revision >= 1 AND received_bytes BETWEEN 0 AND 5368709120 AND priority BETWEEN 0 AND 2",
             name="ck_agent_command_limits",
         ),
         CheckConstraint(
@@ -39,7 +40,7 @@ class SiteAgentCommand(Base):
             name="ck_agent_command_digest",
         ),
         CheckConstraint(
-            "octet_length(payload::text) <= 16384 AND octet_length(chunks::text) <= 262144 AND (result IS NULL OR octet_length(result::text) <= 2097152)",
+            "octet_length(payload::text) <= 16384 AND octet_length(chunks::text) <= 4194304 AND (result IS NULL OR octet_length(result::text) <= 2097152)",
             name="ck_agent_command_payload",
         ),
         CheckConstraint(
@@ -76,7 +77,7 @@ class SiteAgentCommand(Base):
     priority: Mapped[int]
     lease_session_id: Mapped[uuid.UUID | None]
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    received_bytes: Mapped[int] = mapped_column(default=0)
+    received_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     relay_epoch: Mapped[int] = mapped_column(default=0, server_default="0")
     relay_released: Mapped[bool] = mapped_column(default=True)
     chunks: Mapped[dict] = mapped_column(JSONB, default=dict)

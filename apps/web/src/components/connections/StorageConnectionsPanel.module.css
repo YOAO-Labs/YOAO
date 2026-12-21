@@ -1,8 +1,7 @@
 .panel {
-  margin-bottom: 20px;
-  background: var(--sc-card);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-lg);
+  margin-bottom: 16px;
+  padding-top: var(--sc-pad-panel);
+  border-top: 1px solid var(--sc-border);
 }
 
 .panelHeader {
@@ -10,7 +9,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--sc-border);
 }
 
@@ -38,16 +37,11 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px;
-  background: var(--sc-background);
-  border-bottom: 1px solid var(--sc-border);
+  padding: 0;
 }
 
 .formCompact {
-  padding: 12px;
-  background: var(--sc-card);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
+  gap: 10px;
 }
 
 .formGrid {
@@ -63,7 +57,7 @@
   gap: 4px;
   min-width: 0;
   color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-sm);
+  font-size: var(--sc-text-xs);
 }
 
 .fieldWide {
@@ -78,16 +72,22 @@
 .input,
 .textarea {
   width: 100%;
-  padding: 7px 9px;
   color: var(--sc-foreground);
   font-family: inherit;
   font-size: var(--sc-text-sm);
   background: var(--sc-card);
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
 }
 
+.input {
+  height: var(--sc-ctrl-h-md);
+  padding: 0 var(--sc-ctrl-px-md);
+  line-height: 1;
+}
+
 .textarea {
+  padding: var(--sc-pad-box-y) var(--sc-ctrl-px-md);
   resize: vertical;
 }
 
@@ -95,7 +95,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
+  min-height: var(--sc-ctrl-h-md);
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-sm);
 }
@@ -117,7 +117,7 @@
 }
 
 .empty {
-  padding: 18px 16px;
+  padding: var(--sc-pad-empty-y) var(--sc-pad-empty-x);
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-sm);
   text-align: center;
@@ -128,7 +128,7 @@
   grid-template-columns: 32px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  padding: 12px 16px;
+  padding: var(--sc-pad-box-y) 0;
 }
 
 .connectionRow:not(:last-child) {
@@ -171,9 +171,12 @@
 .badge,
 .secretOk,
 .secretMissing {
+  display: inline-flex;
   flex: 0 0 auto;
-  padding: 2px 6px;
+  align-items: center;
+  padding: 3px 6px;
   font-size: var(--sc-text-xs);
+  line-height: 1;
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
 }

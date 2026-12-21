@@ -47,6 +47,7 @@ _RECEIPT_FIELDS = {
     "maintenance_revision",
     "binding",
 }
+_REFERENCE_RECEIPT_FIELDS = _RECEIPT_FIELDS | {"ownership_mode"}
 _BASE_FIELDS = {
     "schema",
     "mode",
@@ -104,16 +105,14 @@ def key_fingerprint(key):
 def receipt(source):
     if not isinstance(source, original_sources.OriginalSource):
         reject("video_derivative_input_unsupported", 409)
-    if is_reference(source.object_key):
-        reject("reference_operation_not_supported", 409)
+    reference = is_reference(source.object_key)
     if (
         source.owner_kind != "dataset_asset"
         or source.media_type != "video"
         or not isinstance(source.item_id, uuid.UUID)
         or not isinstance(source.content_id, uuid.UUID)
         or not isinstance(source.location_id, uuid.UUID)
-        or source.bucket is None
-        or source.endpoint_url is None
+        or (not reference and (source.bucket is None or source.endpoint_url is None))
         or type(source.size_bytes) is not int
         or not 0 < source.size_bytes <= MAX_SOURCE_BYTES
         or not isinstance(source.sha256, str)
@@ -125,13 +124,14 @@ def receipt(source):
         or not isinstance(source.item_facts, original_sources.ItemFacts)
     ):
         reject("video_derivative_input_unsupported", 409)
-    reader.ObjectSpec(
-        source.endpoint_url,
-        source.bucket,
-        source.object_key,
-        source.sha256,
-        source.size_bytes,
-    )
+    if not reference:
+        reader.ObjectSpec(
+            source.endpoint_url,
+            source.bucket,
+            source.object_key,
+            source.sha256,
+            source.size_bytes,
+        )
     pinned = replace(
         source,
         relation=None,
@@ -141,6 +141,19 @@ def receipt(source):
         binding = digest(asdict(pinned))
     except (TypeError, ValueError):
         reject("video_derivative_input_unsupported", 409)
+    if reference:
+        return {
+            "schema": 2,
+            "ownership_mode": "reference",
+            "owner_kind": source.owner_kind,
+            "content_id": str(source.content_id),
+            "sha256": source.sha256,
+            "size_bytes": source.size_bytes,
+            "location_id": str(source.location_id),
+            "location_revision": source.location_revision,
+            "maintenance_revision": source.maintenance_revision,
+            "binding": binding,
+        }
     return {
         "schema": 1,
         "owner_kind": source.owner_kind,
@@ -155,22 +168,31 @@ def receipt(source):
 
 
 def validate_receipt(value):
+    if not isinstance(value, dict) or type(value.get("schema")) is not int:
+        reject("video_derivative_input_unrecorded", 409)
+    schema = value["schema"]
+    if schema == 1:
+        valid_fields = set(value) == _RECEIPT_FIELDS
+    elif schema == 2:
+        valid_fields = (
+            set(value) == _REFERENCE_RECEIPT_FIELDS
+            and value.get("ownership_mode") == "reference"
+        )
+    else:
+        valid_fields = False
     if not (
-        isinstance(value, dict)
-        and set(value) == _RECEIPT_FIELDS
-        and type(value["schema"]) is int
-        and value["schema"] == 1
-        and value["owner_kind"] == "dataset_asset"
-        and _uuid(value["content_id"]) is not None
-        and _uuid(value["location_id"]) is not None
-        and type(value["size_bytes"]) is int
+        valid_fields
+        and value.get("owner_kind") == "dataset_asset"
+        and _uuid(value.get("content_id")) is not None
+        and _uuid(value.get("location_id")) is not None
+        and type(value.get("size_bytes")) is int
         and 0 < value["size_bytes"] <= MAX_SOURCE_BYTES
         and all(
-            type(value[k]) is int and value[k] >= 1
+            type(value.get(k)) is int and value[k] >= 1
             for k in ("location_revision", "maintenance_revision")
         )
         and all(
-            isinstance(value[k], str) and _SHA.fullmatch(value[k])
+            isinstance(value.get(k), str) and _SHA.fullmatch(value[k])
             for k in ("sha256", "binding")
         )
     ):
@@ -202,7 +224,12 @@ async def pin(
         )
     else:
         source = await original_sources.resolve_item(db, identifier, lock=lock)
-    if await owns_media(db, source.item_id):
+    if is_reference(source.object_key):
+        from app.services.dataset_reference_binding import reference_binding_state
+
+        state = await reference_binding_state(db, source.item_id)
+        source = state.pin_original(source)
+    elif await owns_media(db, source.item_id) and source.media_type != "video":
         reject("directory_cache_not_supported", 409)
     receipt(source)
     return source
@@ -618,7 +645,8 @@ async def _fresh(db, authority, source, guard):
         current = await check_for_generation(owned, authority)
         if receipt(current) != receipt(source):
             reject("content_binding_changed", 409)
-        await original_sources.recheck_read_route(owned, source)
+        if not is_reference(source.object_key):
+            await original_sources.recheck_read_route(owned, source)
         if guard is not None:
             await guard()
         clock(authority)
@@ -722,6 +750,64 @@ async def media(db, authority, source, *, guard=None):
 
     receipt(source)
     await _fresh(db, authority, source, guard)
+    if is_reference(source.object_key):
+        from app.services import dataset_references
+        from app.services.dataset_source_capabilities import READ_BUDGETS
+        from app.services.identity_read_relations import read_account_profile
+        from app.services.managed_original_reader import BinaryStage
+
+        actor = None
+        if authority.actor_id is not None:
+            actor = await read_account_profile(db, authority.actor_id)
+        if actor is None:
+            from sqlalchemy import text as sa_text
+
+            owner_id = await db.scalar(
+                sa_text(
+                    "SELECT yoao_assets_v1.read_directory_reference_owner(CAST(:item AS uuid))"
+                ),
+                {"item": source.item_id},
+            )
+            if owner_id is not None:
+                actor = await read_account_profile(db, owner_id)
+        if actor is None:
+            reject("video_derivative_authority_unrecorded", 403)
+
+        snap = await dataset_references.reference_snapshot(
+            db,
+            source.item_id,
+            actor,
+            expected_sha256=source.sha256,
+            task_id=authority.owner_id if authority.owner_kind == "task" else None,
+            api_key_id=authority.key_id,
+            scope="datasets:read"
+            if authority.owner_kind == "dataset_item"
+            else "tasks:read",
+            budget=READ_BUDGETS["video"],
+            modality="video",
+            bypass_cache=True,
+        )
+        stage = BinaryStage(
+            snap.file,
+            snap.sha256,
+            snap.size,
+            {"observation": snap.observation},
+            _release=snap.close,
+        )
+        failure = None
+        try:
+            yield stage
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            try:
+                await physical(stage.close)
+            finally:
+                if failure is None:
+                    await _fresh(db, authority, source, guard)
+        return
+
     plan = original_sources.read_plan(source)
     if await fixture_original_read.is_fixture(db, source):
         async with fixture_original_read.admitted_system(db, source, plan.spec) as (

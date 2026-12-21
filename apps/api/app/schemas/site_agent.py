@@ -4,7 +4,14 @@ from datetime import datetime
 from typing import Literal
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from yoao_site_agent_contract import (
+    CAPABILITY_EXTENDED_READS,
+    EXTENDED_MAX_CONTENT_BYTES,
+    MAX_CONTENT_BYTES,
+    ProtocolError,
+    validate_capabilities,
+)
 
 
 class StrictInput(BaseModel):
@@ -17,8 +24,25 @@ class AgentLimits(StrictInput):
         default=8 * 1024 * 1024, ge=1024, le=1024**3, strict=True
     )
     max_bytes: int = Field(
-        default=64 * 1024 * 1024, ge=1, le=64 * 1024 * 1024, strict=True
+        default=MAX_CONTENT_BYTES,
+        ge=1,
+        le=EXTENDED_MAX_CONTENT_BYTES,
+        strict=True,
     )
+    capabilities: list[str] = Field(default_factory=list, max_length=16)
+
+    @model_validator(mode="after")
+    def _validate_capabilities(self):
+        try:
+            self.capabilities = validate_capabilities(self.capabilities)
+        except ProtocolError as exc:
+            raise ValueError(exc.code) from None
+        if (
+            self.max_bytes > MAX_CONTENT_BYTES
+            and CAPABILITY_EXTENDED_READS not in self.capabilities
+        ):
+            self.capabilities = [*self.capabilities, CAPABILITY_EXTENDED_READS]
+        return self
 
 
 class SiteCreate(StrictInput):

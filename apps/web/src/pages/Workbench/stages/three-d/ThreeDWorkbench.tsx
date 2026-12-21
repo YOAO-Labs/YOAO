@@ -1585,6 +1585,20 @@ export function ThreeDWorkbench({
     paused: !isThreeDVisible,
     keyboardEnabled: isThreeDSurfaceActive,
     pointCloudUrl: displayManifest?.point_cloud_url ?? undefined,
+    pointCloudFormat: displayManifest?.point_cloud_format as
+      | "pcd"
+      | "ply"
+      | "las"
+      | "laz"
+      | "bin"
+      | undefined,
+    binLayout: displayManifest?.bin_layout as
+      | "xyz_f32"
+      | "xyzi_f32"
+      | "xyzir_f32"
+      | "xyzrgb_f32"
+      | null
+      | undefined,
     pointCloudTaskId: displayManifest?.task_id,
     pointCloudLodUrl:
       pointMasking ||

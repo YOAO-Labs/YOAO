@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.dataset_source import SourceExternalProtectionOut
 
 from app.schemas.storage_cache import CachePolicy, CacheQuota, CacheTTL
@@ -61,6 +61,7 @@ class StorageLocationOut(BaseModel):
     scope: str | None = None
     use_user_ids: list[uuid.UUID] = Field(default_factory=list)
     declared_capabilities: dict[str, bool]
+    reference_denial_code: str | None = None
     cache_policy: CachePolicy = "preview"
     original_cache_quota_bytes: int = 0
     original_cache_ttl_seconds: int = 86400
@@ -272,6 +273,13 @@ class StorageProbeRequest(BaseModel):
     )
     sample_file: str | None = Field(default=None, max_length=1000)
 
+    @field_validator("node_id")
+    @classmethod
+    def valid_probe_node_id(cls, value: str) -> str:
+        if value.startswith(("worker:", "agent:")):
+            raise ValueError("node_id must be 'api' or a bare Celery worker hostname")
+        return value
+
 
 class StorageProbeOut(BaseModel):
     node_id: str
@@ -281,6 +289,66 @@ class StorageProbeOut(BaseModel):
     ok: bool
     code: str
     capabilities: dict[str, str]
+
+
+class StorageScanAccessEndpointOut(BaseModel):
+    kind: Literal["agent"]
+    online: bool
+    state: str
+    reason_code: str
+    root_qualified: bool
+    site_name: str | None = None
+    agent_name: str | None = None
+    last_seen: datetime | None = None
+    measured_at: datetime
+
+
+class StorageScanNodeOut(BaseModel):
+    node_id: str
+    online: bool
+    usable: bool
+    verified: bool
+    needs_probe: bool
+    probe_status: Literal[
+        "verified",
+        "unprobed",
+        "stale",
+        "failed",
+        "missing_list_capability",
+    ]
+    probe_ok: bool
+    probe_code: str | None = None
+    stale_reason: (
+        Literal[
+            "location_disabled",
+            "config_revision_changed",
+            "maintenance_revision_changed",
+            "probe_expired",
+        ]
+        | None
+    ) = None
+    observed_at: datetime | None = None
+    expires_at: datetime | None = None
+    unusable_reason: str | None = None
+
+
+class StorageScanNodesOut(BaseModel):
+    location_id: uuid.UUID
+    location_kind: str
+    status: Literal[
+        "ready",
+        "multiple_unverified",
+        "discovery_unavailable",
+        "no_online_workers",
+        "access_endpoint_offline",
+        "location_not_qualified",
+    ]
+    discovery_status: Literal["ok", "unavailable"]
+    reference_denial_code: str | None = None
+    default_node_id: str | None = None
+    access_endpoint: StorageScanAccessEndpointOut | None = None
+    nodes: list[StorageScanNodeOut]
+    measured_at: datetime
 
 
 class StorageLocationHealth(BaseModel):

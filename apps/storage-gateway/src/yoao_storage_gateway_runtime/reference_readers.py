@@ -241,7 +241,8 @@ class S3Reader:
         }
 
     @contextmanager
-    def content_file(self, base, path, *, expected=None):
+    def content_file(self, base, path, *, expected=None, timeout_seconds=10.0):
+        _ = timeout_seconds
         key = s3_directory_prefix(self.prefix, base) + path
         if "\x00" in key or len(key.encode()) > 1024:
             raise ReferenceError("s3_invalid_key")
@@ -430,20 +431,21 @@ class SftpReader:
         }
 
     @contextmanager
-    def content_file(self, base, path, *, expected=None):
+    def content_file(self, base, path, *, expected=None, timeout_seconds=10.0):
         base, path = sftp_relative_path(base), sftp_relative_path(path)
         if not path:
             raise ReferenceError("invalid_relative_path")
         relative = sftp_relative_path(base + "/" + path if base else path)
+        budget_seconds = max(10.0, float(timeout_seconds))
         with self._client() as sftp:
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + budget_seconds
             before = _sftp_path(sftp, relative, directory=False, deadline=deadline)
             if expected and any(
                 before.get(k) != v for k, v in expected.items() if k != "kind"
             ):
                 raise ReferenceError("source_changed")
             with _closing(sftp.open("/" + relative, "rb", bufsize=0)) as body:
-                body.settimeout(2)
+                body.settimeout(min(30.0, max(2.0, budget_seconds)))
                 if _sftp_observation(body.stat(), "/" + relative) != before:
                     raise ReferenceError("source_changed")
                 yield body, before

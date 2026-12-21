@@ -150,6 +150,37 @@ class DatasetTaskCreationWorkflow:
             commit_task_chunks=commit_task_chunks,
         )
 
+    async def append_linked_spatial_tasks(
+        self,
+        *,
+        dataset_id: uuid.UUID,
+        project_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        chunk_size: int = 5000,
+        commit_calibration: bool = True,
+        commit_task_chunks: bool = True,
+    ) -> TaskCreationCounts:
+        """Append pointcloud tasks for an already linked project without requiring project-manager ownership."""
+        await self.db.flush()
+        association_id = await self.assets.lock_project_association(
+            dataset_id, project_id
+        )
+        if association_id is None:
+            raise TaskCreationFailure("association_changed")
+        operation = await self.labeling.accept_linked_spatial_task_append(
+            operation_id=uuid.uuid4(),
+            actor_id=actor_id,
+            dataset_id=dataset_id,
+            project_id=project_id,
+            association_id=association_id,
+            chunk_size=chunk_size,
+        )
+        return await self._run_operation(
+            operation,
+            commit_calibration=commit_calibration,
+            commit_task_chunks=commit_task_chunks,
+        )
+
     async def resume_creation(
         self,
         operation_id: uuid.UUID,

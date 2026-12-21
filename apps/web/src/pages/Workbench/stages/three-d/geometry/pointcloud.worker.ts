@@ -3,6 +3,7 @@ import type { SensorCalibration } from "@/types";
 import { colorizePoints, type CameraSample } from "./colorize";
 import { buildDepthRaster, buildGpuDepthRaster } from "./depthmap";
 import { decodePointCloudFrame } from "./pointcloudFrame";
+import type { PointCloudFormat } from "./pointcloudDecoders";
 import { processNeighborFramesSync, type NeighborProcessRequest } from "./neighborProcess";
 import type { LidarAxisConvention } from "./axisConvention";
 import type { PointCloudWorkerFailure } from "./pointCloudComputeSession";
@@ -14,6 +15,8 @@ type PointcloudWorkerRequest =
       buffer: ArrayBuffer;
       convention: LidarAxisConvention;
       decimateThreshold: number;
+      format?: PointCloudFormat;
+      binLayout?: string | null;
     }
   | {
       reqId: number;
@@ -49,6 +52,8 @@ ctx.onmessage = (event: MessageEvent<PointcloudWorkerRequest>) => {
         message.buffer,
         message.convention,
         message.decimateThreshold,
+        message.format ?? "pcd",
+        message.binLayout ?? null,
       );
       const transfer: Transferable[] = [frame.positions.buffer, frame.heightColors.buffer];
       if (frame.intensities) transfer.push(frame.intensities.buffer);

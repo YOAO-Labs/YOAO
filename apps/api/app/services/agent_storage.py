@@ -51,10 +51,23 @@ async def capture(
     fence=None,
     on_acquired=None,
     inspect_quality=False,
+    budget=None,
+    modality="image",
+    filename=None,
+    bin_layout=None,
+    axis_convention=None,
+    on_chunk=None,
 ):
     location = await get_location(db, config.location_id)
     if location is None:
         raise FilesystemStorageError("agent_unavailable")
+    exchange_kwargs = {}
+    if budget is not None:
+        exchange_kwargs = {
+            "max_bytes": budget.max_bytes,
+            "timeout_seconds": budget.copy_seconds,
+            "ttl_seconds": max(45, budget.wait_seconds),
+        }
     receipt = await transport.exchange(
         db,
         location,
@@ -73,6 +86,7 @@ async def capture(
         node_id=node_id,
         expected_revision=expected_revision,
         on_acquired=on_acquired,
+        **exchange_kwargs,
     )
     stage = None
     try:
@@ -83,11 +97,19 @@ async def capture(
             stage.file.seek(0)
             yield stage.file, stage.observation
 
-        snapshot = await (
-            snapshots.capture_for_quality(staged_file, expected_sha256)
-            if inspect_quality
-            else snapshots.capture(staged_file, expected_sha256)
-        )
+        if inspect_quality:
+            snapshot = await snapshots.capture_for_quality(staged_file, expected_sha256)
+        else:
+            snapshot = await snapshots.capture(
+                staged_file,
+                expected_sha256,
+                budget=budget,
+                modality=modality,
+                filename=filename or path,
+                bin_layout=bin_layout,
+                axis_convention=axis_convention,
+                on_chunk=on_chunk,
+            )
         snapshot._agent_receipt = receipt
         return snapshot
     except BaseException:

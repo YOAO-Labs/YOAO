@@ -98,6 +98,10 @@ class BoundMediaOriginal:
     def __init__(self, storage: S3MediaStorage, permit: OriginalRead):
         from .additional_original import physical_identity
 
+        if isinstance(permit.object_key, str) and permit.object_key.startswith(
+            "__aap_reference__/"
+        ):
+            raise MediaFailure("reference_operation_not_supported")
         actual_endpoint = getattr(
             getattr(storage._client, "meta", None), "endpoint_url", None
         )

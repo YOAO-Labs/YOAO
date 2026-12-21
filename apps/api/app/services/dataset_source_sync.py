@@ -1,5 +1,6 @@
 """Durable periodic wakeups; existing domain runs own all file work."""
 
+from pathlib import PurePosixPath
 import uuid
 
 from fastapi import HTTPException
@@ -246,7 +247,7 @@ async def choose_action(db, source, row):
     if run.status in {"cancelled", "failed"}:
         return None, "finished_cycle", run.error_code or f"preflight_{run.status}"
     if run.status == "completed":
-        if await pure_additions(db, run, row):
+        if await pure_additions(db, source, run, row):
             return "confirm_additions", "confirmed_additions", None
         if await data.change_kinds(db, run.id) - {"unchanged"}:
             return None, "awaiting_review", None
@@ -275,7 +276,63 @@ def owns_run(run, row):
     )
 
 
-async def pure_additions(db, run, row):
+async def _change_paths(db, run_id, kind):
+    after = None
+    while True:
+        page = await data.changes_page(
+            db, run_id, kind, 200, after_digest=after, include_total=False
+        )
+        for item in page["items"]:
+            yield PurePosixPath(item["relative_path"])
+        if not page["has_more"]:
+            return
+        after = page["items"][-1]["path_digest"]
+
+
+async def _complete_frame_additions(db, run_id):
+    from yoao_storage_gateway.frame_layout import calibration_role, camera_channel
+    from yoao_storage_gateway.scene_layout import directory_scene_key
+
+    from app.services.dataset_source_capabilities import classify_extension
+
+    frames = {}
+    calibrations = set()
+    calibration_scenes = set()
+    async for path in _change_paths(db, run_id, "added"):
+        scene = directory_scene_key(path.parts)
+        kind = classify_extension(path.name)
+        if kind == "calib":
+            role = calibration_role(path)
+            if not role or (scene, role) in calibrations:
+                return False
+            calibrations.add((scene, role))
+            calibration_scenes.add(scene)
+            continue
+        if kind == "point_cloud":
+            channel = None
+        elif kind == "image":
+            channel = camera_channel(path.parts)
+            if not channel:
+                return False
+        else:
+            return False
+        sensors = frames.setdefault((scene, path.stem), set())
+        if channel in sensors:
+            return False
+        sensors.add(channel)
+
+    if not frames or any(None not in sensors for sensors in frames.values()):
+        return False
+    if calibration_scenes - {scene for scene, _ in frames}:
+        return False
+    async for path in _change_paths(db, run_id, "unchanged"):
+        scene = directory_scene_key(path.parts)
+        if scene in calibration_scenes or (scene, path.stem) in frames:
+            return False
+    return True
+
+
+async def pure_additions(db, source, run, row):
     if (
         row.new_file_policy != "pure_additions"
         or run.snapshot.get("sync_new_file_policy") != "pure_additions"
@@ -284,7 +341,14 @@ async def pure_additions(db, run, row):
     ):
         return False
     kinds = await data.change_kinds(db, run.id)
-    return "added" in kinds and kinds <= {"added", "unchanged"}
+    if "added" not in kinds or not kinds <= {"added", "unchanged"}:
+        return False
+    from app.services.assets_dataset_data import dataset_metadata
+
+    dataset = await dataset_metadata(db, source.dataset_id)
+    if dataset.data_type in {"point_cloud", "multimodal"}:
+        return await _complete_frame_additions(db, run.id)
+    return True
 
 
 async def process(db, source_id, revision, token, node):
@@ -320,17 +384,19 @@ async def process(db, source_id, revision, token, node):
         location, source, row, actor = await fenced(
             db, source_id, revision, token, node
         )
-        probe_node = locations.probe_node_id(location, f"worker:{node}")
+        worker_probe_node = f"worker:{node}"
         await locations.store_probe(
-            db, location, probe_node, result, await scans.now(db)
+            db, location, worker_probe_node, result, await scans.now(db)
         )
-        stored = await get_probe(db, location.id, probe_node)
-        if not stored.result["ok"]:
-            raise FilesystemStorageError(stored.result["code"])
-        anchor = await locations.node_anchor(db, location, f"worker:{node}")
+        stored = await get_probe(db, location.id, worker_probe_node)
+        if stored is None or not stored.result["ok"]:
+            raise FilesystemStorageError(
+                stored.result["code"] if stored is not None else "node_not_verified"
+            )
+        anchor = await locations.node_anchor(db, location, worker_probe_node)
         if anchor != row.snapshot["anchor"]:
             raise FilesystemStorageError("root_identity_changed")
-        await locations.require_scan_node(db, location, f"worker:{node}")
+        await locations.require_scan_node(db, location, worker_probe_node)
         operation, outcome, error = await action(db, source, row)
 
     run_id = None
@@ -353,12 +419,14 @@ async def process(db, source_id, revision, token, node):
     elif operation == "confirm_additions":
 
         async def guard(current_db):
-            _, _, current, _ = await fenced(
+            _, current_source, current, _ = await fenced(
                 current_db, source_id, revision, token, node
             )
             current_run = await data.read_run(current_db, current.registration_id)
             await require_run_authority(current_db, current_run, current)
-            if not await pure_additions(current_db, current_run, current):
+            if not await pure_additions(
+                current_db, current_source, current_run, current
+            ):
                 raise LostWakeup()
 
         run, created = await registrations.confirm(
