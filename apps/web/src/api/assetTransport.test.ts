@@ -6,6 +6,7 @@ import {
   buildAuthorizedCacheKey,
   captureAssetAuthorization,
   clearDesktopAssetCapability,
+  computeSha256Hex,
   executeAssetRead,
   readAssetBlobBytes,
   registerAssetCacheInvalidator,
@@ -123,6 +124,7 @@ afterEach(() => {
   resetOpfsBinaryCacheForTests();
   clearMemoryVerifiedBlobs();
   useAuthStore.getState().logout();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -1139,5 +1141,269 @@ describe("revocation, authorization generation, and cross-principal cache isolat
     expect(scheduler.getTiles()).toHaveLength(0);
     expect(released).toBe(1);
     scheduler.dispose();
+  });
+});
+
+describe("SHA-256 non-secure context fallback", () => {
+  function stubUnavailableSubtleCrypto(): void {
+    const existing = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      getRandomValues: existing.getRandomValues.bind(existing),
+      subtle: undefined,
+    });
+  }
+
+  it("matches NIST FIPS 180-4 vectors and large binary payloads when crypto.subtle is unavailable", async () => {
+    const encoder = new TextEncoder();
+    const vectors: ReadonlyArray<{
+      readonly label: string;
+      readonly bytes: Uint8Array;
+      readonly expected: string;
+    }> = [
+      {
+        label: "empty",
+        bytes: encoder.encode(""),
+        expected: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      },
+      {
+        label: "abc",
+        bytes: encoder.encode("abc"),
+        expected: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      },
+      {
+        label: "55-byte single-block boundary",
+        bytes: encoder.encode("a".repeat(55)),
+        expected: sha256Of(encoder.encode("a".repeat(55))),
+      },
+      {
+        label: "56-byte two-block NIST vector",
+        bytes: encoder.encode("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        expected: "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+      },
+      {
+        label: "64-byte exact block",
+        bytes: encoder.encode("b".repeat(64)),
+        expected: sha256Of(encoder.encode("b".repeat(64))),
+      },
+      {
+        label: "112-byte multi-block NIST vector",
+        bytes: encoder.encode(
+          "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+        ),
+        expected: "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
+      },
+    ];
+
+    const binaryPayload = new Uint8Array(5009);
+    for (let i = 0; i < binaryPayload.byteLength; i += 1) {
+      binaryPayload[i] = (i * 131 + 17) & 0xff;
+    }
+    const slicedSubarray = binaryPayload.subarray(37, 4501);
+
+    stubUnavailableSubtleCrypto();
+
+    for (const vector of vectors) {
+      expect(await computeSha256Hex(vector.bytes), vector.label).toBe(vector.expected);
+    }
+    expect(await computeSha256Hex(binaryPayload)).toBe(sha256Of(binaryPayload));
+    expect(await computeSha256Hex(slicedSubarray)).toBe(sha256Of(slicedSubarray));
+    expect(await computeSha256Hex(binaryPayload.buffer)).toBe(sha256Of(binaryPayload));
+
+    vi.stubGlobal("crypto", undefined);
+    expect(await computeSha256Hex(encoder.encode("abc"))).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+  });
+
+  it("uses native crypto.subtle.digest when available", async () => {
+    const payload = new Uint8Array([1, 2, 3, 4, 5]);
+    const digestSpy = vi.spyOn(globalThis.crypto.subtle, "digest");
+
+    const result = await computeSha256Hex(payload);
+
+    expect(result).toBe(sha256Of(payload));
+    expect(digestSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports cold-loading readTaskOriginalImage and executeAssetRead reads without crypto.subtle while still rejecting tampered bytes", async () => {
+    const payload = new Uint8Array(4321);
+    for (let i = 0; i < payload.byteLength; i += 1) {
+      payload[i] = (i * 73 + 9) & 0xff;
+    }
+    const digest = sha256Of(payload);
+    const corrupted = new Uint8Array(payload);
+    corrupted[corrupted.byteLength - 1] ^= 0xff;
+
+    stubUnavailableSubtleCrypto();
+    const principal = captureAssetAuthorization();
+
+    const fullOriginal = await executeAssetRead({
+      kind: "full-original",
+      url: `/api/v1/files/tasks/${TASK_ID}/original?content_id=${CONTENT_ID}&sha256=${digest}`,
+      principal,
+      expected: {
+        contentId: CONTENT_ID,
+        sha256: digest,
+        sizeBytes: payload.byteLength,
+        ownerKind: "dataset_asset",
+        verificationState: "verified",
+      },
+      fetchImpl: async () =>
+        new Response(payload, {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Content-Length": String(payload.byteLength),
+            "X-Original-Owner-Kind": "dataset_asset",
+            "X-Original-Content-Id": CONTENT_ID,
+            "X-Content-SHA256": digest,
+          },
+        }),
+    });
+    expect(fullOriginal.identity.sha256).toBe(digest);
+    expect(fullOriginal.blob.size).toBe(payload.byteLength);
+
+    await expect(
+      executeAssetRead({
+        kind: "full-original",
+        url: `/api/v1/files/tasks/${TASK_ID}/original?content_id=${CONTENT_ID}&sha256=${digest}`,
+        principal,
+        expected: {
+          contentId: CONTENT_ID,
+          sha256: digest,
+          sizeBytes: payload.byteLength,
+          ownerKind: "dataset_asset",
+          verificationState: "verified",
+        },
+        fetchImpl: async () =>
+          new Response(corrupted, {
+            status: 200,
+            headers: {
+              "Content-Type": "image/png",
+              "Content-Length": String(corrupted.byteLength),
+              "X-Original-Owner-Kind": "dataset_asset",
+              "X-Original-Content-Id": CONTENT_ID,
+              "X-Content-SHA256": digest,
+            },
+          }),
+      }),
+    ).rejects.toMatchObject({ code: "content_digest_mismatch", status: 409 });
+
+    const conditional = await executeAssetRead({
+      kind: "conditional-read",
+      url: `/api/v1/files/tasks/${TASK_ID}/original-image`,
+      principal,
+      cached: null,
+      expectedOwnerKinds: ["dataset_asset", "task_original"],
+      fetchImpl: async () =>
+        new Response(payload, {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Content-Length": String(payload.byteLength),
+            "X-Original-Owner-Kind": "dataset_asset",
+            "X-Original-Content-Id": CONTENT_ID,
+            "X-Content-SHA256": digest,
+          },
+        }),
+    });
+    expect(conditional.identity.sha256).toBe(digest);
+    expect(conditional.blob.size).toBe(payload.byteLength);
+
+    await expect(
+      executeAssetRead({
+        kind: "conditional-read",
+        url: `/api/v1/files/tasks/${TASK_ID}/original-image`,
+        principal,
+        cached: null,
+        expectedOwnerKinds: ["dataset_asset", "task_original"],
+        fetchImpl: async () =>
+          new Response(corrupted, {
+            status: 200,
+            headers: {
+              "Content-Type": "image/png",
+              "Content-Length": String(corrupted.byteLength),
+              "X-Original-Owner-Kind": "dataset_asset",
+              "X-Original-Content-Id": CONTENT_ID,
+              "X-Content-SHA256": digest,
+            },
+          }),
+      }),
+    ).rejects.toMatchObject({ code: "content_digest_mismatch", status: 409 });
+
+    const chunkSlice = payload.subarray(0, 256);
+    const chunkDigest = sha256Of(chunkSlice);
+    const byteRange = await executeAssetRead({
+      kind: "byte-range",
+      url: "/chunk.bin",
+      principal,
+      start: 0,
+      end: 255,
+      expectedTotalBytes: payload.byteLength,
+      integrity: { kind: "chunk-sha256", sha256: chunkDigest },
+      fetchImpl: async () =>
+        new Response(chunkSlice, {
+          status: 206,
+          headers: { "Content-Range": `bytes 0-255/${payload.byteLength}` },
+        }),
+    });
+    expect(byteRange.bytes).toEqual(chunkSlice);
+
+    const corruptedChunk = new Uint8Array(chunkSlice);
+    corruptedChunk[0] ^= 0xff;
+    await expect(
+      executeAssetRead({
+        kind: "byte-range",
+        url: "/chunk.bin",
+        principal,
+        start: 0,
+        end: 255,
+        expectedTotalBytes: payload.byteLength,
+        integrity: { kind: "chunk-sha256", sha256: chunkDigest },
+        fetchImpl: async () =>
+          new Response(corruptedChunk, {
+            status: 206,
+            headers: { "Content-Range": `bytes 0-255/${payload.byteLength}` },
+          }),
+      }),
+    ).rejects.toMatchObject({ code: "content_digest_mismatch", status: 409 });
+
+    useAuthStore.getState().setAuth("alice-token", { id: "alice" } as MeResponse);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    fetchSpy.mockResolvedValueOnce(
+      new Response(payload, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/png",
+          "Content-Length": String(payload.byteLength),
+          "X-Original-Owner-Kind": "dataset_asset",
+          "X-Original-Content-Id": CONTENT_ID,
+          "X-Content-SHA256": digest,
+        },
+      }),
+    );
+
+    const originalImage = await readTaskOriginalImage({ kind: "task", taskId: TASK_ID });
+    expect(originalImage.identity.sha256).toBe(digest);
+    expect(originalImage.blob.size).toBe(payload.byteLength);
+
+    clearMemoryVerifiedBlobs();
+    sessionStorage.clear();
+    fetchSpy.mockResolvedValueOnce(
+      new Response(corrupted, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/png",
+          "Content-Length": String(corrupted.byteLength),
+          "X-Original-Owner-Kind": "dataset_asset",
+          "X-Original-Content-Id": CONTENT_ID,
+          "X-Content-SHA256": digest,
+        },
+      }),
+    );
+
+    await expect(readTaskOriginalImage({ kind: "task", taskId: TASK_ID })).rejects.toMatchObject({
+      status: 409,
+    });
   });
 });
