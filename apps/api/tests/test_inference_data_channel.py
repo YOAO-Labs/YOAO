@@ -1679,3 +1679,125 @@ def test_connected_ssh_channel_overrides_global_storage_host_and_rewrites_lan_s3
             s3_client=fake_s3,
         )
     assert stale.value.failure.code == "data_channel_disconnected"
+
+
+@pytest.mark.asyncio
+async def test_admin_inference_data_channels_excludes_retired_plugin_registries(
+    tmp_path, monkeypatch
+):
+    from fastapi import HTTPException
+    from app.api.v1 import admin_inference_data_channels as router_mod
+
+    active_id = uuid.uuid4()
+    disabled_id = uuid.uuid4()
+    retired_id = uuid.uuid4()
+
+    def _row(reg_id: uuid.UUID, name: str, url: str, state: str, status: str):
+        return SimpleNamespace(
+            id=reg_id,
+            name=name,
+            url=url,
+            state=state,
+            extra_params={
+                "plugin": {
+                    "installation_id": str(uuid.uuid4()),
+                    "status": status,
+                }
+            },
+        )
+
+    rows = {
+        active_id: _row(
+            active_id, "rapidocr", "http://172.26.1.17:18106", "connected", "active"
+        ),
+        disabled_id: _row(
+            disabled_id, "rapidocr", "http://172.26.1.17:18105", "error", "disabled"
+        ),
+        retired_id: _row(
+            retired_id,
+            "rapidocr",
+            "http://172.26.1.17:18100",
+            "disconnected",
+            "retired",
+        ),
+    }
+
+    class _StubTopology:
+        def __init__(self, _db):
+            pass
+
+        async def registry_catalog(self):
+            return list(rows.values())
+
+        async def registry_facts(self, registry_id: uuid.UUID):
+            return rows.get(registry_id)
+
+    monkeypatch.setattr(router_mod, "InferenceTopologyData", _StubTopology)
+    store = InferenceDataChannelStore(tmp_path / "channels")
+    deploy_store = PluginDeployJobStore(tmp_path / "deployer")
+    actor = SimpleNamespace(id=uuid.uuid4(), role="super_admin")
+
+    listed = await router_mod.list_inference_data_channels(
+        remote_only=False,
+        db=None,
+        _admin=actor,
+        store=store,
+        deploy_store=deploy_store,
+    )
+    listed_ids = {item.registry_id for item in listed.items}
+    assert listed_ids == {str(active_id), str(disabled_id)}
+    assert str(retired_id) not in listed_ids
+
+    storage_req = router_mod.ConfigureStorageHostIn(
+        target_storage_host="172.26.1.23:9000"
+    )
+    auth_req = router_mod.AuthorizeDataChannelIn(
+        remote_bind_port=18940,
+        ttl_seconds=300,
+        auth_method="password",
+        ssh_password="ephemeral-test-password",
+    )
+    for call in (
+        router_mod.get_inference_data_channel(
+            retired_id,
+            db=None,
+            _actor=actor,
+            store=store,
+            deploy_store=deploy_store,
+        ),
+        router_mod.probe_inference_data_channel(
+            retired_id,
+            db=None,
+            _actor=actor,
+            store=store,
+            deploy_store=deploy_store,
+        ),
+        router_mod.configure_inference_storage_host(
+            retired_id,
+            storage_req,
+            db=None,
+            _admin=actor,
+            store=store,
+            deploy_store=deploy_store,
+        ),
+        router_mod.authorize_inference_data_channel(
+            retired_id,
+            auth_req,
+            db=None,
+            actor=actor,
+            store=store,
+            deploy_store=deploy_store,
+        ),
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            await call
+        assert exc_info.value.status_code == 404
+
+    disconnected = await router_mod.disconnect_inference_data_channel(
+        retired_id,
+        db=None,
+        _actor=actor,
+        store=store,
+        deploy_store=deploy_store,
+    )
+    assert disconnected.registry_id == str(retired_id)

@@ -70,7 +70,6 @@ export interface BuildSelectionCardParams {
   trackerDialogOpen: boolean;
   videoTrackerContentVisible: boolean;
   tool: string;
-  maskEditorTool: string;
   collapseSelectionCard: () => void;
   expandSelectionCard: () => void;
   secondaryBarHidden: boolean;
@@ -138,7 +137,6 @@ export function buildSelectionCard(
     trackerDialogOpen,
     videoTrackerContentVisible,
     tool,
-    maskEditorTool,
     collapseSelectionCard,
     expandSelectionCard,
     secondaryBarHidden,
@@ -147,6 +145,7 @@ export function buildSelectionCard(
   } = params;
 
   if (!selectionCardEligible || selectionCount < 1) return null;
+  if (stageKind === "image" && tool === "mask") return null;
   if (stageKind === "3d" && !threeDSelectionCard && !selectedAiBox) return null;
   const multi = selectionCount > 1;
   const activeAnn =
@@ -232,13 +231,11 @@ export function buildSelectionCard(
     title,
     position: floatingSelectionPosition,
     onPositionChange: onSelectionPositionChange,
-    collapsed:
-      resolveVideoSelectionCardCollapsed(
-        floatingSelectionCollapsed,
-        trackerDialogOpen,
-        videoTrackerContentVisible,
-      ) ||
-      (stageKind === "image" && tool === "mask" && maskEditorTool === "slice_mask"),
+    collapsed: resolveVideoSelectionCardCollapsed(
+      floatingSelectionCollapsed,
+      trackerDialogOpen,
+      videoTrackerContentVisible,
+    ),
     onCollapse: collapseSelectionCard,
     onExpand: expandSelectionCard,
     secondaryBarHidden,

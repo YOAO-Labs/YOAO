@@ -252,6 +252,10 @@
 
 ### Fixed
 
+- 修复受管插件镜像构建、远端部署器运行、训练器试训核验与远端推理数据通道的四项问题：RapidOCR 镜像构建改用 `pretrained_manifest.descriptor()` 公共接口（兼容旧清单），修复升级插件仓库后的导入失败；补齐 `bootstrap-remote-deployer.sh` 缺失的运行辅助模块并跳过独立远端节点无 `app` 时的离线包轮询报错刷屏；修正 `yoao-trainer/v1` 试训固定样例（`imgsz=128`、无 `nc` 的 `data.yaml`、`classes.json`、`classes_digest` 与容器用户映射）以匹配官方 Ultralytics / LibreYOLO 训练器校验契约；`GET /api/v1/admin/inference-data-channels` 及相关单实例接口过滤已退役插件记录，不再在远端推理数据通道面板展示历史退役端点。
+
+- 修复图片工作台进入 Mask 编辑模式时，悬浮的「选中对象」信息卡仍停留在画布右侧遮挡绘制区域并与 Mask 工具面板重叠的问题（退出 Mask 编辑后自动恢复原有展开/收起偏好）。
+
 - 修复进入图片审核后认领已成功，工作台仍显示「正在认领」且无法通过或退回的问题。
 
 - 修复图片标注时「沿已有边界」遮挡多边形工具菜单，导致无法点击「更多设置」开启连续创建的问题。

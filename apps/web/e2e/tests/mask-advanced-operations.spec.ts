@@ -66,6 +66,16 @@ function foregroundArea(rle: CocoRle): number {
   return rle.counts.reduce((area, count, index) => area + (index % 2 === 1 ? count : 0), 0);
 }
 
+function pixelAt(rle: CocoRle, x: number, y: number): number {
+  const offset = x * rle.size[0] + y;
+  let end = 0;
+  for (let index = 0; index < rle.counts.length; index += 1) {
+    end += rle.counts[index];
+    if (offset < end) return index % 2;
+  }
+  throw new Error(`RLE does not cover pixel (${x}, ${y})`);
+}
+
 async function prepareTask(
   page: Page,
   seed: SeedAPI,
@@ -89,6 +99,11 @@ async function openTask(page: Page, seed: SeedAPI, data: SeedData, taskId: strin
 }
 
 async function beginEdit(page: Page, annotationId: string): Promise<void> {
+  if ((await page.getByTestId("mask-tool-capsule").count()) > 0) {
+    await closeMaskSettings(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("mask-tool-capsule")).toHaveCount(0);
+  }
   await page.keyboard.press("Escape");
   await openSelectedMaskEditor(page, annotationId);
   await openMaskSettings(page);
@@ -245,16 +260,23 @@ test.describe("Mask 高级编辑用例", { tag: "@mask-native" }, () => {
     await openMaskSettings(page);
     await expect(toolbar.getByTitle("撤销笔画 (Ctrl+Z)")).toBeEnabled();
 
-    const savedResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith(`/tasks/${taskId}/annotations/${annotationId}`) &&
-        response.request().method() === "PATCH",
+    const savedResponse = waitForApiWrite(
+      page,
+      "PATCH",
+      `/tasks/${taskId}/annotations/${annotationId}`,
     );
     await toolbar.getByTestId("mask-primary-action").click();
-    const saveResult = await savedResponse;
-    expect(saveResult.ok(), `${saveResult.status()} ${await saveResult.text()}`).toBe(true);
+    expect((await savedResponse).status()).toBe(200);
     const saved = await maskContent(request, annotationId, token);
     expect(saved.counts).not.toEqual(before.counts);
+    expect(pixelAt(before, 52, 10)).toBe(0);
+    expect(pixelAt(saved, 52, 10)).toBe(1);
+    expect(pixelAt(before, 22, 18)).toBe(1);
+    expect(pixelAt(saved, 22, 18)).toBe(0);
+    expect(pixelAt(before, 5, 36)).toBe(0);
+    expect(pixelAt(saved, 5, 36)).toBe(1);
+    expect(pixelAt(before, 33, 22)).toBe(1);
+    expect(pixelAt(saved, 33, 22)).toBe(0);
 
     await page.reload();
     await expect(page.getByTestId(`box-list-item-${annotationId}`)).toBeVisible({
@@ -494,10 +516,11 @@ test.describe("Mask 高级编辑用例", { tag: "@mask-native" }, () => {
     const sameBefore = await maskContent(request, sameClass.annotation_id, token);
     const otherBefore = await maskContent(request, otherClass.annotation_id, token);
     await openTask(page, seed, data, taskId);
-    await page.getByTestId(`box-list-item-${primary.annotation_id}`).click();
-    await page.getByRole("button", { name: "收起浮窗", exact: true }).click();
-    await expect(page.getByLabel("展开选中信息卡(可拖动)", { exact: true })).toBeVisible();
     await beginEdit(page, primary.annotation_id);
+    const selectionCard = page.locator("[data-floating-panel]").filter({
+      has: page.getByText("选中对象", { exact: true }),
+    });
+    await expect(selectionCard).toHaveCount(0);
     const toolbar = page.getByTestId("mask-toolbar");
     const radiusSlider = toolbar.getByTestId("mask-radius-slider");
     await radiusSlider.fill("2");
@@ -570,7 +593,9 @@ test.describe("Mask 高级编辑用例", { tag: "@mask-native" }, () => {
     await page.keyboard.press("e");
     await page.keyboard.press("Enter");
     await page.keyboard.press("Delete");
-    await page.waitForTimeout(300);
+    await openMaskSettings(page);
+    await expect(toolbar).toContainText("不可编辑：当前标注已锁定");
+    await expect(toolbar.getByTestId("mask-primary-action")).toBeDisabled();
     expect(mutationRequests).toBe(0);
 
     const [source] = await annotations(request, taskId, token);
