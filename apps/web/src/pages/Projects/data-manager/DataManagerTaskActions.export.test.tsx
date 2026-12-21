@@ -149,15 +149,20 @@ describe("DataManagerTaskActions descriptor-driven export", () => {
 
   it("resets selected targets to the first available format when switching projects", async () => {
     const user = userEvent.setup();
+    const tracks = makeExportFormat("video_json", "视频轨迹 JSON");
+    const native = makeExportFormat("native_json", "原生 JSON");
+    const videoFormats = [tracks, native].map((format) => ({
+      ...format,
+      group: "native-json",
+      group_label: "YOAO 原生 JSON",
+      media_types: ["video"],
+      export_capability: {
+        ...format.export_capability,
+        host_panels: format === tracks ? ["video_frame_mode"] : [],
+      },
+    }));
     listFormats.mockImplementation((projectId: string) =>
-      Promise.resolve(
-        projectId === "p2"
-          ? [
-              makeExportFormat("video_json", "Video JSON"),
-              makeExportFormat("native_json", "原生 JSON"),
-            ]
-          : [makeExportFormat("coco", "COCO")],
-      ),
+      Promise.resolve(projectId === "p2" ? videoFormats : [makeExportFormat("coco", "COCO")]),
     );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { rerender } = render(
@@ -176,9 +181,18 @@ describe("DataManagerTaskActions descriptor-driven export", () => {
     );
 
     await user.click(screen.getByTestId("data-manager-export"));
-    const videoJson = await screen.findByRole("checkbox", { name: /Video JSON/ });
+    const videoJson = await screen.findByRole("checkbox", { name: /视频轨迹 JSON/ });
     expect(videoJson).toBeChecked();
     expect(screen.queryByRole("checkbox", { name: /COCO/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /YOAO 原生 JSON/ })).toHaveTextContent("1/2");
+    await user.click(screen.getByRole("radio", { name: /所有帧/ }));
+    await user.click(screen.getByRole("button", { name: "创建导出作业" }));
+    await waitFor(() => expect(exportTasks).toHaveBeenCalledTimes(1));
+    expect(exportTasks.mock.calls[0][1]).toEqual({
+      task_ids: ["t2"],
+      targets: ["video_json"],
+      video_frame_mode: "all_frames",
+    });
   });
 
   it("does not leak stale exportOptions.formatOptions when switching to an optionless target", async () => {

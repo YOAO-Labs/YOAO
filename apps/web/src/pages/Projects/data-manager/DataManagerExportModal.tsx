@@ -1,3 +1,4 @@
+import { ExportFormatPicker, ExportFrameMode } from "@/components/ExportFormatPicker";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SchemaForm, deriveDefaults } from "@/pages/Workbench/components/SchemaForm";
@@ -45,27 +46,17 @@ export function DataManagerExportModal({
           <div className="text-xs text-status-danger">导出格式列表加载失败，请稍后重试。</div>
         )}
         {!controller.exportFormatsLoading && !controller.exportFormatsError && (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {controller.availableExportFormats.map((format) => (
-              <label
-                key={format.format_id}
-                className="flex cursor-pointer items-start gap-2 rounded-md border border-border px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-sm hover:border-border-strong"
-              >
-                <input
-                  type="checkbox"
-                  className="mt-1"
-                  checked={controller.selectedExportTargets.includes(format.format_id)}
-                  onChange={() => controller.toggleExportTarget(format.format_id)}
-                />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm font-medium text-foreground">{format.label}</span>
-                  {format.description && (
-                    <span className="text-xs text-muted-foreground">{format.description}</span>
-                  )}
-                </span>
-              </label>
-            ))}
-          </div>
+          <ExportFormatPicker
+            formats={controller.availableExportFormats}
+            targets={controller.selectedExportTargets}
+            toggleTarget={controller.toggleExportTarget}
+          />
+        )}
+        {controller.showFrameMode && (
+          <ExportFrameMode
+            videoFrameMode={controller.videoFrameMode}
+            setVideoFrameMode={controller.setVideoFrameMode}
+          />
         )}
         {controller.selectedExportFormatsWithOptions.map(({ format, schema }) => (
           <section
