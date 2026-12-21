@@ -227,6 +227,22 @@ class PluginWeightPlan(BaseModel):
             raise ValueError("unreferenced weight")
         return self
 
+    def selected_weights(
+        self, approved: list[PluginSelectionKey]
+    ) -> list[PluginWeight]:
+        keys = {
+            (item.model_id, tuple(sorted(item.variants.items()))) for item in approved
+        }
+        selected = [
+            s
+            for s in self.selections
+            if (s.model_id, tuple(sorted(s.variants.items()))) in keys
+        ]
+        if len(selected) != len(approved):
+            raise ValueError("所选模型规格重复或不在安装清单内")
+        paths = {a.path for s in selected for a in s.assets}
+        return [w for w in self.weights if w.path in paths]
+
     def descriptor(self, plugin_id: str, version: str) -> PluginAssetDescriptor:
         canonical = json.dumps(
             self.model_dump(mode="json", exclude_none=True),
@@ -251,6 +267,38 @@ class PluginWeightRequest(BaseModel):
     approved: list[PluginSelectionKey] = Field(max_length=1024)
     accepted_licenses: list[StrictStr] = Field(max_length=128)
 
+    @classmethod
+    def for_update(
+        cls,
+        plan: PluginWeightPlan,
+        previous: PluginAssetApprovalState,
+        expected_asset_revision: int,
+        candidate: PluginAssetApprovalState,
+    ) -> PluginWeightRequest:
+        source = previous.decision
+        target = candidate.decision
+        if (
+            previous.revision != expected_asset_revision
+            or source is None
+            or not source.approved
+            or source.weight_job_id is None
+            or candidate.revision != 1
+            or target is None
+            or target.approved
+            or target.inventory
+            or source.descriptor.plugin_id != target.descriptor.plugin_id
+            or source.descriptor.asset_manifest_sha256
+            != target.descriptor.asset_manifest_sha256
+        ):
+            raise ValueError("权重清单或授权已变化，无法沿用原实例授权")
+        weights = plan.selected_weights(source.approved)
+        return cls(
+            expected_asset_revision=candidate.revision,
+            descriptor_sha256=target.descriptor_sha256,
+            approved=source.approved,
+            accepted_licenses=sorted({w.license for w in weights}),
+        )
+
     def resolve(
         self, plan: PluginWeightPlan, state: PluginAssetApprovalState
     ) -> list[PluginWeight]:
@@ -265,19 +313,7 @@ class PluginWeightRequest(BaseModel):
             )
         ):
             raise ValueError("权重清单或授权已变更，请刷新实例后重新确认")
-        keys = {
-            (item.model_id, tuple(sorted(item.variants.items())))
-            for item in self.approved
-        }
-        selected = [
-            s
-            for s in plan.selections
-            if (s.model_id, tuple(sorted(s.variants.items()))) in keys
-        ]
-        if len(selected) != len(self.approved):
-            raise ValueError("所选模型规格重复或不在安装清单内")
-        paths = {a.path for s in selected for a in s.assets}
-        weights = [w for w in plan.weights if w.path in paths]
+        weights = plan.selected_weights(self.approved)
         licenses = {w.license for w in weights}
         if licenses != set(self.accepted_licenses) or len(licenses) != len(
             self.accepted_licenses

@@ -528,23 +528,35 @@ async def set_asset_approval(
                 job = store.read(f"{data.weight_job_id}.json")
             store.validate_job(job, str(data.weight_job_id))
             payload = job["payload"]
-            if not (
-                job["status"] == "running"
-                and (
-                    job["action"] == "prepare_inference_weights"
-                    or (
-                        job["action"] == "manage_inference_ssh"
-                        and payload.get("operation") == "prepare_weights"
-                    )
-                )
-                and payload["installation_id"] == str(installation_id)
-                and payload["expected_revision"] == installation.installation.revision
-            ):
+            if job["status"] != "running":
                 raise _conflict()
-            intent = PluginWeightRequest.model_validate(payload["weights"])
             state = PluginAssetApprovalState.model_validate(
                 await topology.get_plugin_asset_approval(installation_id)
             )
+            if job["action"] == "update_inference_plugin":
+                if payload.get("candidate_installation_id") != str(installation_id):
+                    raise _conflict()
+                previous = PluginAssetApprovalState.model_validate(
+                    await topology.get_plugin_asset_approval(
+                        UUID(payload["installation_id"])
+                    )
+                )
+                intent = PluginWeightRequest.for_update(
+                    plan, previous, payload["expected_asset_revision"], state
+                )
+            elif (
+                job["action"] == "prepare_inference_weights"
+                or (
+                    job["action"] == "manage_inference_ssh"
+                    and payload.get("operation") == "prepare_weights"
+                )
+            ) and (
+                payload["installation_id"] == str(installation_id)
+                and payload["expected_revision"] == installation.installation.revision
+            ):
+                intent = PluginWeightRequest.model_validate(payload["weights"])
+            else:
+                raise _conflict()
             weights = intent.resolve(plan, state)
             if data != intent.approval(
                 state, weights, installation.installation.revision, data.weight_job_id

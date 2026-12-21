@@ -1413,6 +1413,7 @@ def test_remote_uv_launch_and_restart_preserve_identity_and_only_expose_plan_has
             environ = Path(f"/proc/{launch['pid']}/environ").read_text()
             env = dict(line.split("=", 1) for line in environ.split("\0") if line)
             assert env["YOAO_PLUGIN_EXECUTION_MODE"] == "uv_venv"
+            assert env["YOAO_PLUGIN_LOCKFILE"] == "uv.lock"
             assert env["YOAO_PLUGIN_DATA_DIR"] == str(state / "data")
             assert env["YOAO_PLUGIN_REGISTRY_ID"] == "remote"
             assert env["YOAO_PLUGIN_ID"] == "yoao.ocr.rapidocr"

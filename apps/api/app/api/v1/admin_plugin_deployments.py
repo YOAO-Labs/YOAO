@@ -1704,9 +1704,18 @@ async def run_runner_installation_fixed_sample_smoke(
             },
         )
 
-    declared_models = list(inst.installation.manifest.models or [])
-    primary_model = declared_models[0] if declared_models else None
+    manifest = inst.installation.manifest
+    primary_model = manifest.models[0] if manifest.models else None
     predict_ctx: dict[str, Any] = {}
+    if manifest.weight_plan is not None:
+        approval = PluginAssetApprovalState.model_validate(
+            await topology.get_plugin_asset_approval(installation_id)
+        )
+        if not approval.decision or not approval.decision.approved:
+            raise HTTPException(422, detail="固定样本试跑需要已授权的模型规格")
+        selection = approval.decision.approved[0]
+        primary_model = next(m for m in manifest.models if m.id == selection.model_id)
+        predict_ctx["model_variants"] = selection.variants
     if primary_model is not None:
         predict_ctx["model_id"] = primary_model.id
         if primary_model.task:
@@ -2984,6 +2993,14 @@ async def enqueue_plugin_installation_update_job(
         "catalog_verified_official": bool(proof),
         "catalog_expected_identity": cand_expected_identity,
     }
+    if inst.manifest.weight_plan is not None:
+        approval = PluginAssetApprovalState.model_validate(
+            await topology.get_plugin_asset_approval(installation_id)
+        )
+        if not approval.decision or not approval.decision.approved:
+            raise HTTPException(422, detail="更新前请先授权至少一个模型规格供试跑")
+        payload["candidate_installation_id"] = str(uuid.uuid4())
+        payload["expected_asset_revision"] = approval.revision
     if ev.is_ssh_managed:
         assert apply_in.ssh_reauth is not None
         from app.services.ssh_ephemeral_credentials import (

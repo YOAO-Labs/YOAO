@@ -24,6 +24,7 @@ from yoao._plugin_uv import (
     read_host_boot_id,
     read_proc_start_ticks,
     read_uv_plugin_logs,
+    spawn_uv_plugin_process,
     stop_uv_plugin_process,
     uv_process_group_exited,
     validate_uv_package_source,
@@ -98,6 +99,47 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
     (shell_pkg / "yoao-plugin.json").write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(UvPluginError, match="shell"):
         validate_uv_package_source(shell_pkg, source_tier="official")
+
+
+def test_spawn_uses_selected_package_relative_lockfile(tmp_path, monkeypatch):
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    (pkg / "uv.lock").write_bytes(b"selected")
+    (pkg / "server.py").write_text(
+        "from pathlib import Path\n"
+        "import os\n"
+        "print(Path(os.environ['YOAO_PLUGIN_LOCKFILE']).read_text())\n"
+    )
+    validated = validate_uv_package_source(pkg, source_tier="official")
+    state = tmp_path / "state"
+    venv = state / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin/python").symlink_to(sys.executable)
+    monkeypatch.setenv("YOAO_PLUGIN_LOCKFILE", "requirements.lock")
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    processes = []
+
+    def launch(*args, **kwargs):
+        proc = subprocess.Popen(*args, **kwargs)
+        processes.append(proc)
+        return proc
+
+    spawn_uv_plugin_process(
+        installation_id=uuid4(),
+        registry_id=uuid4(),
+        package_dir=pkg,
+        venv_dir=venv,
+        state_dir=state,
+        entrypoint=validated.manifest.entrypoint,
+        lockfile_path=validated.lockfile_path,
+        lockfile_sha256=validated.lockfile_sha256,
+        entrypoint_sha256=validated.entrypoint_sha256,
+        host_port=18105,
+        auth_token="test",
+        resource=PluginResourceBinding(logical_device="cpu"),
+        popen_fn=launch,
+    )
+    assert processes[0].wait(timeout=5) == 0
+    assert (state / "logs/plugin.log").read_text().strip() == "selected"
 
 
 def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(

@@ -84,6 +84,29 @@ def test_on_demand_consent_is_bound_to_plan_revision_and_exact_choices():
     )
     revoked = revoke.approval(approved, revoke.resolve(plan, approved), 2, uuid4())
     assert revoked.inventory == update.inventory and not revoked.approved
+    next_descriptor = plan.descriptor("yolo", "2")
+    candidate = PluginAssetApprovalState(
+        revision=1,
+        decision=decision.model_copy(
+            update={
+                "descriptor": next_descriptor,
+                "descriptor_sha256": next_descriptor.sha256(),
+                "runtime_instance_id": "new-boot",
+            }
+        ),
+    )
+    carry = PluginWeightRequest.for_update(plan, approved, 2, candidate)
+    result = carry.approval(candidate, carry.resolve(plan, candidate), 3, uuid4())
+    assert result.approved == update.approved
+    assert result.runtime_instance_id == "new-boot"
+    assert result.descriptor.plugin_version == "2"
+    for previous, revision, target in (
+        (approved, 1, candidate),
+        (PluginAssetApprovalState(revision=3, decision=revoked), 3, candidate),
+        (approved, 2, approved),
+    ):
+        with pytest.raises(ValueError):
+            PluginWeightRequest.for_update(plan, previous, revision, target)
     for change in (
         {"license": "unverified"},
         {"redistributable": True},
@@ -98,6 +121,13 @@ def test_on_demand_consent_is_bound_to_plan_revision_and_exact_choices():
         changed = decision.model_copy(
             update={"descriptor": desc, "descriptor_sha256": desc.sha256()}
         )
+        with pytest.raises(ValueError):
+            PluginWeightRequest.for_update(
+                other,
+                approved,
+                2,
+                PluginAssetApprovalState(revision=1, decision=changed),
+            )
         acknowledged = request.model_copy(
             update={
                 "descriptor_sha256": desc.sha256(),

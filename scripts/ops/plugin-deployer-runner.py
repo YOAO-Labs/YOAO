@@ -1730,6 +1730,14 @@ class _CatalogIdentity:
             raise DeployerRunnerError(
                 "候选制品 plugin_id 与当前安装插件不一致", rolled_back=True
             )
+        if (
+            previous is not None
+            and uv_package is not None
+            and manifest.weight_plan != previous.weight_plan
+        ):
+            raise DeployerRunnerError(
+                "候选权重清单已变化，请另行安装并确认模型授权", rolled_back=True
+            )
         expected = self.expected
         if not expected:
             return
@@ -4468,6 +4476,7 @@ class PluginDeployerRunner:
                 venv_dir=venv_dir,
                 state_dir=state_dir,
                 entrypoint=validated.manifest.entrypoint or [],
+                lockfile_path=validated.lockfile_path,
                 lockfile_sha256=validated.lockfile_sha256,
                 entrypoint_sha256=validated.entrypoint_sha256,
                 host_port=host_port,
@@ -4713,17 +4722,27 @@ class PluginDeployerRunner:
         payload = job["payload"]
         inst_id = str(inst.installation_id)
         plan = inst.manifest.weight_plan
+        updating = job["action"] == "update_inference_plugin"
         if (
             plan is None
             or inst.status != "active"
-            or inst_id != payload["installation_id"]
-            or inst.revision != payload["expected_revision"]
+            or inst_id
+            != payload["candidate_installation_id" if updating else "installation_id"]
+            or (not updating and inst.revision != payload["expected_revision"])
         ):
             raise DeployerRunnerError(
                 "实例状态或修订已变更，请重新选择权重", rolled_back=True
             )
-        request = PluginWeightRequest.model_validate(payload["weights"])
         state = self.api_client.plugins.asset_approval(inst_id)
+        if updating:
+            previous = self.api_client.plugins.asset_approval(
+                payload["installation_id"]
+            )
+            request = PluginWeightRequest.for_update(
+                plan, previous, payload["expected_asset_revision"], state
+            )
+        else:
+            request = PluginWeightRequest.model_validate(payload["weights"])
         weights = request.resolve(plan, state)
         specs = [WeightArtifactSpec.from_mapping(w.model_dump()) for w in weights]
         scopes = sorted({w.auth_scope for w in weights})
@@ -4890,6 +4909,7 @@ class PluginDeployerRunner:
             venv_dir=venv_dir,
             state_dir=state_dir,
             entrypoint=entrypoint,
+            lockfile_path=lockfile_path,
             lockfile_sha256=lockfile_sha256,
             entrypoint_sha256=entrypoint_sha256,
             host_port=host_port,
@@ -9330,7 +9350,11 @@ class PluginDeployerRunner:
                     else {}
                 ),
             )
-            cand_uuid = uuid.uuid4()
+            cand_uuid = (
+                uuid.UUID(payload["candidate_installation_id"])
+                if validated.manifest.weight_plan is not None
+                else uuid.uuid4()
+            )
             auth_token = secrets.token_urlsafe(48)
             endpoint_url = f"http://{self.endpoint_host}:{cand_port}"
             reg_name = str(
@@ -9387,6 +9411,7 @@ class PluginDeployerRunner:
                 venv_dir=cand_venv_dir,
                 state_dir=cand_state_dir,
                 entrypoint=validated.manifest.entrypoint or [],
+                lockfile_path=validated.lockfile_path,
                 lockfile_sha256=validated.lockfile_sha256,
                 entrypoint_sha256=validated.entrypoint_sha256,
                 host_port=cand_port,
@@ -9448,6 +9473,10 @@ class PluginDeployerRunner:
             cand_activated = True
             cand_receipt["phase"] = "active"
             self._save_uv_receipt(cand_state_dir, cand_receipt)
+            if validated.manifest.weight_plan is not None:
+                self._prepare_weights(
+                    job, activated_uv.installation, reporter, state_dir=cand_state_dir
+                )
 
             reporter.event(
                 "qualifying", f"正在对候选 uv 实例 {cand_id} 执行探活与固定样本真实推理"
@@ -9561,6 +9590,7 @@ class PluginDeployerRunner:
             except Exception:
                 pass
         elif previous_retired:
+            self.artifact_cache.release_owner_refs(f"installation:{normalized}")
             shutil.rmtree(old_state_dir, ignore_errors=True)
 
         return {
@@ -10125,7 +10155,12 @@ class PluginDeployerRunner:
             endpoint_url = f"http://{ssh_host}:{cand_port}"
             prepared = self.api_client.plugins.prepare(
                 PreparePluginInstallation(
-                    installation_id=uuid.uuid4(),
+                    installation_id=(
+                        uuid.UUID(payload["candidate_installation_id"])
+                        if runtime_mode == "uv_venv"
+                        and manifest.weight_plan is not None
+                        else uuid.uuid4()
+                    ),
                     name=reg_name,
                     url=endpoint_url,
                     auth_token=auth_token,
@@ -10327,7 +10362,14 @@ class PluginDeployerRunner:
             cand_receipt_doc.pop("requires_inspection", None)
             self._save_uv_receipt(cand_state_dir, cand_receipt_doc)
 
-            if (
+            if runtime_mode == "uv_venv" and manifest.weight_plan is not None:
+                self._prepare_weights(
+                    reporter.job,
+                    activated_cand.installation,
+                    reporter,
+                    ssh_client=client,
+                )
+            elif (
                 runtime_mode == "container"
                 and manifest.asset_manifest_sha256
                 and current_resp.installation.manifest.asset_manifest_sha256

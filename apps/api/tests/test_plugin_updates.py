@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 from io import BytesIO
 import json
@@ -27,6 +28,11 @@ from app.services.plugin_deploy_operations import DeployerConflict, PluginDeploy
 from app.services.plugin_update_service import (
     PluginUpdateStateStore,
     evaluate_installation_update_status,
+)
+from yoao_inference_contract.plugin_assets import (
+    PluginAssetApprovalState,
+    PluginAssetApprovalUpdate,
+    PluginWeightPlan,
 )
 from yoao_inference_contract.plugin import (
     PluginActivateRequest,
@@ -154,6 +160,7 @@ def _sample_installation(
     digest_char: str = "a",
     device: str = "cpu",
     capabilities: list[str] | None = None,
+    weight_plan: PluginWeightPlan | None = None,
 ) -> PluginInstallationResponse:
     iid = inst_id or uuid.uuid4()
     artifact = (
@@ -175,7 +182,14 @@ def _sample_installation(
         else None,
         artifact=artifact,
         lockfile_sha256=(digest_char * 64) if execution_mode == "uv_venv" else None,
-        asset_manifest_sha256="0" * 64 if execution_mode == "container" else None,
+        weight_plan=weight_plan,
+        asset_manifest_sha256=(
+            weight_plan.descriptor("rapidocr", version).asset_manifest_sha256
+            if weight_plan
+            else "0" * 64
+            if execution_mode == "container"
+            else None
+        ),
         capabilities=capabilities or ["inference"],
         pools={"default": PluginPoolTopology(cap=1)},
         resource=PluginResourceRequirements(
@@ -1114,9 +1128,63 @@ def test_runner_single_gpu_disable_quiesce_exit_order_and_rollback_plus_halted(
     assert halted_state["last_result"]["status"] == "rollback_failed_halted"
 
 
-@pytest.mark.parametrize("lose_ssh_response", [False, True])
+def _ocr_plan():
+    asset = {
+        "path": "models/rec.onnx",
+        "size_bytes": 3,
+        "sha256": hashlib.sha256(b"ocr").hexdigest(),
+    }
+    return PluginWeightPlan(
+        weights=[
+            dict(
+                asset,
+                id="ocr",
+                license="Apache-2.0",
+                auth_scope="public",
+                redistributable=True,
+                source_url="https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v1.0.0/onnx/rec.onnx",
+            )
+        ],
+        selections=[
+            dict(
+                model_id="rapidocr-v4",
+                variants={"lang": lang},
+                asset_free=False,
+                assets=[asset],
+            )
+            for lang in ("zh", "en")
+        ],
+    )
+
+
+def _ocr_assets(version, *, approved):
+    plan = _ocr_plan()
+    descriptor = plan.descriptor("rapidocr", version)
+    return PluginAssetApprovalState(
+        revision=2 if approved else 1,
+        decision=PluginAssetApprovalUpdate(
+            expected_revision=int(approved),
+            expected_installation_revision=2,
+            descriptor=descriptor,
+            descriptor_sha256=descriptor.sha256(),
+            approved=[{"model_id": "rapidocr-v4", "variants": {"lang": "en"}}]
+            if approved
+            else [],
+            inventory=[plan.weights[0].asset()] if approved else [],
+            runtime_instance_id=f"boot-{version}",
+            weight_job_id=uuid.uuid4() if approved else None,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "lose_ssh_response,planned", [(False, False), (True, False), (False, True)]
+)
 def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lose_ssh_response: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lose_ssh_response: bool,
+    planned: bool,
 ) -> None:
     runner_mod = _load_runner_module()
     import plugin_ssh_deployer
@@ -1127,6 +1195,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     pkg_root = tmp_path / "packages"
     pkg_v1 = pkg_root / "ocr-v1"
     pkg_v2 = pkg_root / "ocr-v2"
+    plan = _ocr_plan() if planned else None
     for pdir, ver, lock_body in (
         (pkg_v1, "1.0.0", "pkg==1.0.0\n"),
         (pkg_v2, "1.1.0", "pkg==1.1.0\n"),
@@ -1137,8 +1206,18 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         (pdir / "yoao-plugin.json").write_text(
             json.dumps(
                 {
-                    "plugin_id": "rapidocr-uv",
+                    "plugin_id": "rapidocr",
                     "version": ver,
+                    **(
+                        {
+                            "weight_plan": plan.model_dump(mode="json"),
+                            "asset_manifest_sha256": plan.descriptor(
+                                "rapidocr", ver
+                            ).asset_manifest_sha256,
+                        }
+                        if plan
+                        else {}
+                    ),
                     "display_name": "RapidOCR UV",
                     "publisher": "YOAO Labs",
                     "license": "Apache-2.0",
@@ -1217,6 +1296,21 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         pkg_v1, source_tier="official", allowed_roots=[pkg_root]
     )
     uv_old_id = uuid.uuid4()
+    uv_candidate_id = str(uuid.uuid4())
+    ssh_uv_candidate_id = str(uuid.uuid4())
+    approvals = {
+        str(uv_old_id): _ocr_assets("1.0.0", approved=True),
+        uv_candidate_id: _ocr_assets("1.1.0", approved=False),
+        ssh_uv_candidate_id: _ocr_assets("1.1.0", approved=False),
+    }
+    remote_weights = {}
+
+    def set_approval(iid, decision):
+        approvals[iid] = PluginAssetApprovalState(revision=2, decision=decision)
+        return approvals[iid]
+
+    plugins_api.asset_approval = approvals.__getitem__
+    plugins_api.set_asset_approval = set_approval
     uv_old_resp = PluginInstallationResponse(
         registry_id=uv_old_id,
         installation=PluginInstallation(
@@ -1431,6 +1525,26 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             )
         if path.endswith("/fixed-sample-smoke"):
             inst_id = path.split("/")[-2]
+            if plan and inst_id in {uv_candidate_id, ssh_uv_candidate_id}:
+                remote = inst_id == ssh_uv_candidate_id
+                update_job = ssh_uv_job if remote else uv_job
+                grant = approvals[inst_id].decision
+                assert grant.weight_job_id == uuid.UUID(update_job["id"])
+                assert grant.runtime_instance_id == "boot-1.1.0"
+                assert (
+                    grant.approved
+                    == approvals[
+                        update_job["payload"]["installation_id"]
+                    ].decision.approved
+                )
+                assert grant.inventory == [plan.weights[0].asset()]
+                if remote:
+                    assert (
+                        remote_weights[inst_id][0]["sha256"] == plan.weights[0].sha256
+                    )
+                else:
+                    _, state, _ = runner._require_owned_state(inst_id)
+                    assert (state / "data/models/rec.onnx").read_bytes() == b"ocr"
             return httpx.Response(
                 200,
                 json={
@@ -1508,10 +1622,22 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *a, **kw: None)
     runner.write_heartbeat()
 
+    if plan:
+        blob = runner.artifact_cache.blob_path(plan.weights[0].sha256)
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        blob.write_bytes(b"ocr")
     uv_job = store.reserve(
         action="update_inference_plugin",
         payload={
             "installation_id": str(uv_old_id),
+            **(
+                {
+                    "candidate_installation_id": uv_candidate_id,
+                    "expected_asset_revision": 2,
+                }
+                if planned
+                else {}
+            ),
             "expected_revision": 2,
             "candidate_package_path": str(pkg_v2),
             "cutover_strategy": "drain_and_replace",
@@ -1528,6 +1654,8 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     assert uv_done is not None and uv_done["status"] == "succeeded"
     assert uv_done["result"]["outcome"] == "succeeded"
     assert uv_done["result"]["candidate_installation_id"] != str(uv_old_id)
+    if planned:
+        assert uv_done["result"]["candidate_installation_id"] == uv_candidate_id
     assert 41001 not in live_pids
 
     ssh_job = store.reserve(
@@ -1648,15 +1776,43 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             lockfile_sha256="7" * 64,
             entrypoint=["python", "plugin_main.py"],
             entrypoint_sha256="8" * 64,
-            manifest=ssh_uv_manifest,
+            manifest=uv_mod.validate_uv_package_source(
+                pkg_v2, allowed_roots=[str(pkg_root)], source_tier="official"
+            ).manifest,
         ),
     )
+    if planned:
+        approvals[str(ssh_uv_id)] = _ocr_assets("1.0.0", approved=True)
+        monkeypatch.setattr(
+            plugin_ssh_deployer,
+            "deploy_remote_uv",
+            lambda client, **kw: (
+                ssh_uv_proc.model_dump(mode="json") | {"pid": 51002, "pgid": 51002}
+            ),
+        )
+
+        def prepare_remote(client, *, installation_id, weights, **kw):
+            remote_weights[installation_id] = weights
+            return 1
+
+        monkeypatch.setattr(
+            plugin_ssh_deployer, "prepare_remote_uv_weights", prepare_remote
+        )
     runner.write_heartbeat()
     ssh_uv_job = store.reserve(
         action="update_inference_plugin",
         payload={
             "installation_id": str(ssh_uv_id),
             "expected_revision": 2,
+            **(
+                {
+                    "candidate_installation_id": ssh_uv_candidate_id,
+                    "expected_asset_revision": 2,
+                    "confirm_interruption": True,
+                }
+                if planned
+                else {}
+            ),
             "candidate_package_path": "/opt/yoao/plugins/rapidocr-uv",
             "cutover_strategy": "drain_and_replace",
             "is_ssh_managed": True,
@@ -1671,9 +1827,13 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     )
     store.publish(ssh_uv_job["id"])
     ssh_uv_done = runner.poll_once()
-    assert ssh_uv_done is not None and ssh_uv_done["status"] == "failed"
-    assert "confirm_interruption" in ssh_uv_done["error"]
-    assert plugins_api.get(ssh_uv_id).installation.status == "active"
+    if planned:
+        assert ssh_uv_done["status"] == "succeeded", ssh_uv_done["error"]
+        assert ssh_uv_done["result"]["active_installation_id"] == ssh_uv_candidate_id
+    else:
+        assert ssh_uv_done is not None and ssh_uv_done["status"] == "failed"
+        assert "confirm_interruption" in ssh_uv_done["error"]
+        assert plugins_api.get(ssh_uv_id).installation.status == "active"
     assert len(ssh_clients) == 2 and ssh_clients[1].closed is True
     assert ssh_creds[1] == {}
 
@@ -4454,7 +4614,12 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
 
     store, _, topology, flight = f08_updates
     iid = uuid.UUID(flight.installation_id)
-    inst = _sample_installation(inst_id=iid, execution_mode="uv_venv")
+    inst = _sample_installation(
+        inst_id=iid, execution_mode="uv_venv", weight_plan=_ocr_plan()
+    )
+    topology.get_plugin_asset_approval = AsyncMock(
+        return_value=_ocr_assets("1.0.0", approved=False)
+    )
     topology.list_plugin_installations.return_value = [inst]
     topology.get_plugin_installation.return_value = inst
     hb = store.heartbeat("local")
@@ -4587,8 +4752,17 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
     assert (await check()).upstream_available_version == "1.1.0"
     chosen.package_sha256 = "f" * 64
     entry.version = "1.2.0"
+    with pytest.raises(HTTPException) as unapproved:
+        await apply()
+    assert unapproved.value.status_code == 422
+    assert not store.jobs()
+    topology.get_plugin_asset_approval.return_value = _ocr_assets(
+        "1.0.0", approved=True
+    )
     queued = await apply()
     payload = store.read(f"{queued.id}.json")["payload"]
+    assert uuid.UUID(payload["candidate_installation_id"]) != iid
+    assert payload["expected_asset_revision"] == 2
     assert payload["candidate_version"] == "1.1.0"
     assert payload["candidate_package_url"] == chosen.package_url
     assert payload["candidate_package_sha256"] == expected_sha
@@ -4599,6 +4773,93 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
         from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
 
         ssh_ephemeral_vault.revoke(payload["ephemeral_credential_id"])
+
+
+@pytest.mark.asyncio
+async def test_uv_candidate_approval_is_job_scoped_and_smoke_uses_approved_variant(
+    f08_updates, monkeypatch
+):
+    from app.api.v1 import admin_plugin_installations as installations
+    from fastapi import HTTPException
+
+    store, _, topology, flight = f08_updates
+    source = uuid.UUID(flight.installation_id)
+    target = uuid.uuid4()
+    plan = _ocr_plan()
+    topology.get_plugin_installation.return_value = _sample_installation(
+        inst_id=target, execution_mode="uv_venv", version="1.1.0", weight_plan=plan
+    )
+    states = {
+        source: _ocr_assets("1.0.0", approved=True),
+        target: _ocr_assets("1.1.0", approved=False),
+    }
+    topology.get_plugin_asset_approval = AsyncMock(side_effect=states.__getitem__)
+    monkeypatch.setattr(installations, "InferenceTopologyData", lambda db: topology)
+    monkeypatch.setattr(
+        installations, "plugin_deploy_operations_directory", lambda: store.directory
+    )
+    job = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": str(source),
+            "expected_revision": 2,
+            "candidate_installation_id": str(target),
+            "expected_asset_revision": 2,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id="runner-f08",
+    )
+    store.publish(job["id"])
+    store.claim_next_job(deployment="local", runner_id="runner-f08")
+    actor = SimpleNamespace(role=installations.PLUGIN_DEPLOYER_ROLE)
+    db = AsyncMock()
+    grant = _ocr_assets("1.1.0", approved=True).decision.model_copy(
+        update={"weight_job_id": uuid.UUID(job["id"])}
+    )
+    written = PluginAssetApprovalState(revision=2, decision=grant)
+    topology.set_plugin_asset_approval = AsyncMock(
+        return_value=written.model_dump(mode="json")
+    )
+
+    for iid, data in (
+        (source, grant),
+        (target, grant.model_copy(update={"approved": []})),
+    ):
+        with pytest.raises(HTTPException) as rejected:
+            await installations.set_asset_approval(iid, data, None, db, actor)
+        assert rejected.value.status_code == 409
+    result = await installations.set_asset_approval(target, grant, None, db, actor)
+    states[target] = PluginAssetApprovalState.model_validate(result)
+    port = AsyncMock()
+    port.execute.return_value = SimpleNamespace(
+        results=(SimpleNamespace(result=(), score=None, model_version="1.1.0"),)
+    )
+    with (
+        patch(
+            "app.services.inference_backend_control.backend_control_service",
+            return_value=AsyncMock(),
+        ),
+        patch(
+            "app.services.storage.storage_service.client.put_object",
+            side_effect=OSError,
+        ),
+        patch(
+            "app.services.inference_model_execution.model_execution_port",
+            return_value=port,
+        ),
+    ):
+        await deployments_api.run_runner_installation_fixed_sample_smoke(
+            target,
+            deployments_api.RunnerCandidateSmokeIn(previous_installation_id=source),
+            db,
+            actor,
+        )
+    request = port.execute.await_args.args[0]
+    assert request.required_instance_id == target
+    assert request.context["model_variants"] == {"lang": "en"}
+    assert request.context["model_id"] == "rapidocr-v4"
 
 
 @pytest.mark.asyncio

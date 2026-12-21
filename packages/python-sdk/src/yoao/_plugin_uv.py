@@ -858,6 +858,7 @@ def spawn_uv_plugin_process(
     venv_dir: Path,
     state_dir: Path,
     entrypoint: Sequence[str],
+    lockfile_path: Path,
     lockfile_sha256: str,
     entrypoint_sha256: str,
     host_port: int,
@@ -902,6 +903,7 @@ def spawn_uv_plugin_process(
         "YOAO_PLUGIN_REGISTRY_ID": str(registry_id),
         "ROUTE_REGISTRY_ID": str(registry_id),
         "YOAO_PLUGIN_INSTALLATION_ID": str(installation_id),
+        "YOAO_PLUGIN_LOCKFILE": lockfile_path.relative_to(package_dir).as_posix(),
         "YOAO_PLUGIN_HOST": "127.0.0.1",
         "YOAO_PLUGIN_PORT": str(host_port),
     }

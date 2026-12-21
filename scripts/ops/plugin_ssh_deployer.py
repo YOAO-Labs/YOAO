@@ -2058,6 +2058,7 @@ def deploy_remote_uv(
         "log_file": f"{abs_state}/logs/plugin.log",
         "pid_file": f"{abs_state}/pid",
         "entrypoint": list(pkg_facts.entrypoint),
+        "lockfile": pkg_facts.lockfile_name,
         "host_port": int(host_port),
         "installation_id": installation_id,
         "registry_id": registry_id,
@@ -2102,6 +2103,7 @@ def deploy_remote_uv(
         "    'YOAO_PLUGIN_HOST': '0.0.0.0',\n"
         "    'YOAO_PLUGIN_PORT': str(spec['host_port']),\n"
         "    'YOAO_PLUGIN_EXECUTION_MODE': 'uv_venv',\n"
+        "    'YOAO_PLUGIN_LOCKFILE': spec['lockfile'],\n"
         "    'YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY': spec['managed_model_compatibility'],\n"
         "}\n"
         "if spec['asset_manifest_sha256']:\n"
