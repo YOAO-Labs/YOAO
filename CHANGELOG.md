@@ -40,6 +40,12 @@
 
 ### Added
 
+- 深化工作台 WebGPU 统一渲染架构与桌面直读前置能力（见 `ADR-0219`）：
+  - **双域单一 `GPUDevice` 与 3D 零回读显存共享**：收敛生产环境全部 WebGPU 设备创建至统一运行时并注入 `THREE.WebGPURenderer`（保留 MSAA 与跨域 30 秒冷却熔断），将光栅掩码形态学计算迁入共享设备调度；3D 点云渲染、八叉树解包与框拟合共用 `vec4<f32>` 显存，常规视口细化实现零强制 `mapAsync` 回读，并在设备丢失后通过保留的源描述符与压缩节点在 CPU 侧无损恢复视角、选中态与编辑能力。
+  - **多相机 GPU 投影与视频硬件拾取闭环**：将 3D 环视相机点云与 3D 框线框投影迁入 `TypeGPU` 单次 Render Pass（直绑共享点位缓冲、解除 10,000 点 CPU 上限、支持 `NEAR_PLANE_Z = 0.1` 近平面裁剪及无 React 重渲染 60 fps 框拖拽联动），多路缩略图复用单一离屏目标并在无 WebGPU 时保留 2D 回退；视频工作台修复矢量与掩码 `startingPickId` 冲突并接入 `GpuR32UintPicker`（播放态零全图 `prepareHover` 读回、暂停态精确命中与带孔穿透拾取）。
+  - **独立 2D/视频渲染 Worker 与版本化帧呈现协议**：解耦渲染核 DOM 依赖并建立 `workbenchRender.worker.ts` 与解码 Worker 直连 `MessageChannel`（有界背压与确定性 `VideoFrame` 释放、可选 `SharedArrayBuffer` 视口快照、设备丢失/回退 WebGL2 时通过 `canvasKey` 确定性重建画布）。
+  - **可插拔资产传输层与离屏视觉回归 Oracle**：新增按读取类型校验的 `assetTransport.ts`（支持来源校验的 `yoao-asset:` 传输扩展、零 Web 凭据转发及跨内存/OPFS/在途请求的同步代次撤权）与 `crossOriginIsolation.ts` 能力探测；新增 `pnpm --dir apps/web gpu:visual-oracle` 6 组确定性黄金帧回归套件。
+
 - 重构插件安装、部署、上游更新与宿主机运行闭环（前向 Alembic 迁移 `bo0567`、`bo0568`、`bo0569`，覆盖地址直连、本机一键 Docker / 独立 uv 环境、免预装远端 Runner 的按需 SSH 安装、手动与离线交付包、上游更新与失败自动回滚、训练节点自动配置、训练器真实试训核验及宿主机自定义目录/端口与受限远端数据通道）：
   - **地址直连与真实 LAN 档位**：合并旧直连弹窗为统一 `ConnectInferenceServiceModal`，新增 `POST /api/v1/admin/ml-integrations/connect/inspect`、`POST /api/v1/admin/ml-integrations/connect` 与 `POST /api/v1/admin/ml-integrations/registry/{id}/disconnect` 及前向迁移 `bo0567` / `bo0569`，支持输入 `IP:端口` 自动识别协议与能力、按需认证（插件 `401/403` 不登出平台会话、不降级匿名）、中断续办项目绑定、试跑直达 `/projects/:id/preannotate` 与无侵入解除连接；新增 `PLUGIN_SECURITY_PROFILE=lan` 与 `PLUGIN_LAN_POLICY_ENABLED` 真实档位语义（升级默认保留原严格策略），模型市场收口为仅编辑既有实例。
   - **本机一键容器与独立 uv 环境**：引入受限部署器凭据 `PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE`（隔离给 API 与 `plugin-deployer`，普通 Celery Worker 不可读取），实现非 root Runner 预检、自动空闲端口/GPU 选择、CUDA 无卡拒绝不静默降级 CPU、卸载后残留核查与脱敏日志查看；前向迁移 `bo0568` / `bo0569` 与 `yoao._plugin_uv` 新增 `uv_venv` 模式，持久化类型化 OS 进程身份（`pid`/`pgid`/`start_ticks`/`launch_generation`/`lockfile_sha256`）并在依赖锁未变时跳过重建、拒绝旧代停止指令并完整释放 GPU 显存。

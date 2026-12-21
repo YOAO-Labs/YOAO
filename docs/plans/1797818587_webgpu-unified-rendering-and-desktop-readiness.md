@@ -1,6 +1,6 @@
 # WebGPU 统一渲染深化与 YOAO-P 桌面前置优化计划
 
-> Status: 实施中（见 [验证台账](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)）。基线为 `perf/webgpu-unify` 当前工作树源码。承接 [ADR-0214](../adr/archive/0214-experimental-unified-webgpu-engine.md) 与 [工作台播放优化计划](1797424359_workbench-video-playback-performance.md)（见 [验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)），与 [YOAO-P 个人桌面版计划](1797590641_yoao-personal-desktop.md) 及 [插件修复与桌面交接计划](1797655886_plugin-reliability-and-desktop-handoff.md) 共享接口约束，不预设发布版本。
+> Status: 本轮 Web 交付已完成并经 RTX 3090 合成基准与视觉 Oracle 验证，待真机隔离 `/annotate` 工作台 E2E 复核（见 [验证台账](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md) 与 [ADR-0219](../adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md)）。基线为 `perf/webgpu-unify` 当前工作树源码。承接 [ADR-0214](../adr/archive/0214-experimental-unified-webgpu-engine.md) 与 [工作台播放优化计划](1797424359_workbench-video-playback-performance.md)（见 [验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)），与 [YOAO-P 个人桌面版计划](1797590641_yoao-personal-desktop.md) 及 [插件修复与桌面交接计划](1797655886_plugin-reliability-and-desktop-handoff.md) 共享接口约束，不预设发布版本。
 
 本轮先建立可复现的视觉基线，再让点云渲染、计算和相机投影共用设备，并将独立图片与视频的渲染移入 Worker。任何阶段都不得以丢失标注、错帧编辑或无法恢复场景换取性能。
 
@@ -311,19 +311,29 @@ U2b、U3b 稳定后，先对照 ADR-0214 的薄 Konva 层记录工作台加载�
 
 ### 本轮 Web 交付
 
-- [ ] U0：建立视觉基线、3D 独立参照和黄金帧更新流程。
-- [ ] U2a：修复视频拾取 ID 冲突，验证实际编辑命中。
-- [ ] U1a：统一设备、会话交接、熔断与形态学调度。
-- [ ] U1b-1：共享点位缓冲，保留 CPU 数组。
-- [ ] U1b-2：验证索引、版本与无旧设备恢复。
-- [ ] U1b-3：消除常规细化强制回读，复测恢复矩阵。
-- [ ] U2b：接入多相机投影并验证主画布与缩略图回退。
-- [ ] U3a：定义可传输输入、呈现确认与同步拾取契约。
-- [ ] U3b：接入渲染 Worker，验证乱序、背压、切域与真实响应。
-- [ ] U4a：按读取类型验证传输、缓存撤权与隔离能力。
+- [x] U0：建立视觉基线、3D 独立参照和黄金帧更新流程（`5ae34c8d3`）。
+- [x] U2a：修复视频拾取 ID 冲突，验证实际编辑命中（`50a330e8d`）。
+- [x] U1a：统一设备、会话交接、熔断与形态学调度（`2cf8c3df2`）。
+- [x] U1b-1：共享点位缓冲，保留 CPU 数组（`5993f9afd`）。
+- [x] U1b-2：验证索引、版本与无旧设备恢复（`9528c6660`）。
+- [x] U1b-3：消除常规细化强制回读，复测恢复矩阵（`4a0f9183c`）。
+- [x] U2b：接入多相机投影并验证主画布与缩略图回退（`71fae94aa`）。
+- [x] U3a：定义可传输输入、呈现确认与同步拾取契约（`19a139cf0`）。
+- [x] U3b：接入渲染 Worker，验证乱序、背压、切域与真实响应（`114eda17e`）。
+- [x] U4a：按读取类型验证传输、缓存撤权与隔离能力（`590d1b1b7`、`320d40b3d`）。
 
 ### 独立决策与外部依赖
 
 - U2c：等待 U2b、U3b，先验证编辑层替代收益，再决定是否移除生产依赖。
 - U4b：由桌面 D4a 集成，依赖 U4a 和桌面前置条件。
 - U5a、U5b：独立立项，保留 U3b 呈现契约及 D1c 准入约束。
+
+## Outcome
+
+- Landed commits: `13889a8a3`、`590d1b1b7`、`5ae34c8d3`、`50a330e8d`、`2cf8c3df2`、`19a139cf0`、`5993f9afd`、`320d40b3d`、`114eda17e`、`9528c6660`、`4a0f9183c`、`71fae94aa`（均合入 `perf/webgpu-unify`）
+- Release milestone: Not yet determined
+- User documentation: 见 `CHANGELOG.md` `Unreleased` 节（`YOAO-Labs/YOAO-Docs` 外部文档仓库同步待合入主干时跟进）
+- Developer documentation: [验证台账](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)
+- ADR: [docs/adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md](../adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md)
+- CHANGELOG: Unreleased entry added
+- Remaining work: 在授权隔离后端环境中补跑 `gpu:unified-bench --workbench` 及点云/WebCodecs 全栈 E2E；独立评估 `U2c` 活动编辑层实验；随桌面 D4a 推进 `U4b`；另案评审立项 `U5`。
