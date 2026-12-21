@@ -7,6 +7,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -642,10 +643,11 @@ async def parse_yolo_import(
     staged: StagedObject,
     options: Mapping[str, Any],
     target: FormatImportTarget = "predictions",
+    variant: str | None = None,
 ) -> ParsedImportBatch:
     if target != "predictions":
         raise ValueError(f"format_import_target_unsupported:yolo:{target}")
-    yolo_variant = str(options.get("yolo_variant") or "det")
+    yolo_variant = variant or str(options.get("yolo_variant") or "det")
     if yolo_variant not in YOLO_VARIANTS:
         raise ValueError("yolo_variant must be one of: det, obb, seg")
 
@@ -766,4 +768,8 @@ async def parse_yolo_import(
 IMAGE_IMPORT_BATCH_PARSERS: dict[str, ImportParser] = {
     "coco": parse_coco_import,
     "yolo": parse_yolo_import,
+    **{
+        f"yolo-{variant}": partial(parse_yolo_import, variant=variant)
+        for variant in YOLO_VARIANTS
+    },
 }

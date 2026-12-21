@@ -179,6 +179,35 @@ describe("PredictionImportWizard descriptor-driven UI", () => {
     );
   });
 
+  it("hides the YOLO alias and submits the canonical variant", async () => {
+    const user = userEvent.setup();
+    listFormats.mockResolvedValueOnce([
+      makePredFormat("yolo", "旧版 YOLO"),
+      ...["yolo-det", "yolo-obb", "yolo-seg"].map((id) => ({
+        ...makePredFormat(id, id, { accept: [".zip"] }),
+        group: "yolo",
+        group_label: "YOLO",
+      })),
+    ]);
+    renderWizard();
+    const variant = await screen.findByLabelText("格式变体");
+    expect(screen.queryByText("旧版 YOLO")).toBeNull();
+    expect(screen.getByLabelText("格式")).toHaveDisplayValue("YOLO");
+    await user.selectOptions(variant, "yolo-obb");
+    const zip = new File(["zip"], "preds.zip", { type: "application/zip" });
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [zip] } });
+    await user.click(screen.getByRole("button", { name: "预览" }));
+    await waitFor(() =>
+      expect(importPredictions).toHaveBeenCalledWith(
+        "p1",
+        "yolo-obb",
+        zip,
+        expect.anything(),
+        true,
+      ),
+    );
+  });
+
   it("supports initialTarget='annotations' without fetching prediction formats", async () => {
     const user = userEvent.setup();
     importAnnotations.mockResolvedValueOnce({

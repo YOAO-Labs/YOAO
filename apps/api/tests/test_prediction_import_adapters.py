@@ -30,6 +30,7 @@ from app.modules.labeling.format_adapter_store_postgres import (
 from app.services import raster_mask_storage
 from app.services.mask_formats.catalog import registry
 from app.services.mask_formats.contracts import (
+    FormatImportCommitResult,
     FormatProjectContext,
     ResolvedTaskInfo,
     StagedObject,
@@ -2010,3 +2011,57 @@ async def test_import_predictions_checks_authority_before_parsing(
         )
     assert exc_info.value.status_code == 401
     assert parse_called is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("format_id", "line", "prediction_kind", "annotation_kind"),
+    [
+        ("yolo-det", "0 0.5 0.5 0.4 0.2", "bbox", "bbox"),
+        (
+            "yolo-obb",
+            "0 0.1 0.1 0.3 0.1 0.3 0.4 0.1 0.4",
+            "rotated_bbox",
+            "rotated_bbox",
+        ),
+        ("yolo-seg", "0 0.1 0.1 0.5 0.1 0.5 0.5", "polygon", "raster_mask"),
+    ],
+)
+async def test_yolo_variant_prediction_and_annotation_round_trip(
+    tmp_path: Path,
+    format_id: str,
+    line: str,
+    prediction_kind: str,
+    annotation_kind: str,
+) -> None:
+    task = ResolvedTaskInfo(uuid.uuid4(), "T1", "img.jpg", 200, 100)
+    project = FormatProjectContext(uuid.uuid4(), "image", project_classes=("car",))
+    staged = _stage_bytes(
+        tmp_path, "labels.zip", _zip_bytes({"labels/img.txt": line, "classes.txt": "car"})
+    )
+    adapter = registry.get(format_id)
+    committed = []
+
+    class Host(_StubFormatHost):
+        async def commit_native_json(self, content, **kwargs):
+            committed.extend(json.loads(content)["tasks"][0]["annotations"])
+            return FormatImportCommitResult(imported=1, skipped=0)
+
+    host = Host(by_stem={"img": (task, None)})
+    batch = await adapter.parse_import(
+        host, project=project, staged=staged, options={}, target="predictions"
+    )
+    assert not batch.errors
+    assert batch.records[0].shapes[0].geometry["type"] == prediction_kind
+    params = dict(project=project, staged=staged, options={}, mapping={"car": "vehicle"})
+    plan = await adapter.preflight_import(host, **params)
+    assert plan.estimated_objects == 1
+    assert plan.loss_class == ("lossy" if format_id == "yolo-seg" else "lossless")
+    await adapter.execute_import_item(
+        host, **params, plan=plan, item_index=0, operator_user_id=uuid.uuid4()
+    )
+    assert committed[0]["geometry"]["type"] == annotation_kind
+    assert committed[0]["class_name"] == "vehicle"
+    assert committed[0]["tool_unit_id"] == (
+        "region" if annotation_kind == "raster_mask" else annotation_kind
+    )

@@ -171,6 +171,7 @@ class FormatProjectContext:
     owner_id: uuid.UUID | None = None
     allowed_region_classes: frozenset[str] = frozenset()
     project_classes: tuple[str, ...] = ()
+    box_classes: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

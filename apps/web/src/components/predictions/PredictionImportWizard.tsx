@@ -1,3 +1,4 @@
+import { ImportFormatSelect } from "@/components/mask-formats/ImportFormatSelect";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -124,14 +125,15 @@ export function PredictionImportWizard({
     enabled: open && target === "predictions",
   });
 
-  const predictionFormats = useMemo(
-    () =>
-      (formatsQuery.data ?? []).filter(
-        (item) =>
-          item.import_capability != null && item.import_capability.targets.includes("predictions"),
-      ),
-    [formatsQuery.data],
-  );
+  const predictionFormats = useMemo(() => {
+    const formats = (formatsQuery.data ?? []).filter((item) =>
+      item.import_capability?.targets.includes("predictions"),
+    );
+    // Older servers expose only the configurable YOLO alias.
+    return formats.some((item) => item.format_id === "yolo-det")
+      ? formats.filter((item) => item.format_id !== "yolo")
+      : formats;
+  }, [formatsQuery.data]);
 
   useEffect(() => {
     if (
@@ -370,29 +372,21 @@ export function PredictionImportWizard({
           <>
             {target === "predictions" && (
               <div className={styles.formRow}>
-                <label htmlFor="pi-format" className={styles.formLabel}>
-                  格式
-                </label>
-                <select
+                <ImportFormatSelect
                   id="pi-format"
                   className={styles.input}
+                  labelClassName={styles.formLabel}
+                  formats={predictionFormats}
                   value={format}
                   disabled={formatsQuery.isLoading || predictionFormats.length === 0}
-                  aria-describedby={selectedFormat?.description ? "pi-format-desc" : undefined}
-                  onChange={(e) => {
-                    setFormat(e.target.value);
+                  describedBy={selectedFormat?.description ? "pi-format-desc" : undefined}
+                  onChange={(nextId) => {
+                    setFormat(nextId);
                     setFiles([]);
                     setImageWidth("");
                     setImageHeight("");
                   }}
-                >
-                  {format === "" && <option value="" disabled hidden />}
-                  {predictionFormats.map((item) => (
-                    <option key={item.format_id} value={item.format_id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
+                />
                 {formatsQuery.isError && (
                   <p className="text-xs leading-relaxed text-status-danger">
                     无法加载预测导入格式，请稍后重试。
