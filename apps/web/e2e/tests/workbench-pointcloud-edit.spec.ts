@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { layoutCommand, openLayoutSettings } from "../helpers/workbench-layout";
 import { WORKSPACE_SCHEMA_VERSION } from "../../src/pages/Workbench/layout/workbenchLayoutSnapshot";
 import type { Locator, Page, Request } from "@playwright/test";
@@ -857,24 +858,50 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
         for (const y of [-2, 2]) points.push(`${x} ${y} ${18 + i * 0.25}`);
       }
     }
+    const syntheticPcdBody = [
+      "VERSION .7",
+      "FIELDS x y z",
+      "SIZE 4 4 4",
+      "TYPE F F F",
+      "COUNT 1 1 1",
+      `WIDTH ${points.length}`,
+      "HEIGHT 1",
+      "VIEWPOINT 0 0 0 1 0 0 0",
+      `POINTS ${points.length}`,
+      "DATA ascii",
+      ...points,
+    ].join("\n");
+    const syntheticPcdBytes = Buffer.from(syntheticPcdBody, "utf8");
+    const syntheticPcdSha256 = createHash("sha256").update(syntheticPcdBytes).digest("hex");
+    await page.route(/\/api\/v1\/tasks\/[^/]+\/point-cloud\/manifest$/, async (route) => {
+      const taskId = new URL(route.request().url()).pathname.split("/").at(-3) ?? "";
+      if (!lidar.lidar_task_ids.includes(taskId)) return route.fallback();
+      const response = await route.fetch();
+      const payload = (await response.json()) as {
+        original_identity?: {
+          content_id?: string;
+          sha256?: string;
+          size_bytes?: number;
+          download_path?: string;
+        } | null;
+      };
+      if (payload.original_identity?.content_id) {
+        payload.original_identity = {
+          ...payload.original_identity,
+          sha256: syntheticPcdSha256,
+          size_bytes: syntheticPcdBytes.byteLength,
+          download_path: `/api/v1/files/tasks/${taskId}/original?content_id=${payload.original_identity.content_id}&sha256=${syntheticPcdSha256}`,
+        };
+      }
+      await route.fulfill({ response, json: payload });
+    });
     await page.route(/\/api\/v1\/files\/tasks\/[^/]+\/original\?/, async (route) => {
       const taskId = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
       if (!lidar.lidar_task_ids.includes(taskId)) return route.fallback();
       await route.fulfill({
         contentType: "application/octet-stream",
-        body: [
-          "VERSION .7",
-          "FIELDS x y z",
-          "SIZE 4 4 4",
-          "TYPE F F F",
-          "COUNT 1 1 1",
-          `WIDTH ${points.length}`,
-          "HEIGHT 1",
-          "VIEWPOINT 0 0 0 1 0 0 0",
-          `POINTS ${points.length}`,
-          "DATA ascii",
-          ...points,
-        ].join("\n"),
+        headers: { "X-Content-SHA256": syntheticPcdSha256 },
+        body: syntheticPcdBytes,
       });
     });
 

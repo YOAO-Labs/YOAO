@@ -5,8 +5,12 @@ import {
   type MediaEnhanceFullParams,
   type MediaRasterFrame,
 } from "../stage/shared/mediaImageEnhancer";
-import type { ExternalMediaCacheHandle } from "../stage/shared/workbenchMediaBudget";
-import type { WorkbenchGpuReadySession, WorkbenchGpuRuntime } from "./runtime";
+import type {
+  GpuAtlasRegistrationHandle,
+  GpuBufferRegistrationHandle,
+  GpuCoreReadySession,
+  GpuSessionResourceHost,
+} from "./gpuDeviceSessionCore";
 import {
   CdfTableSchema,
   ClaheUniformsSchema,
@@ -15,14 +19,17 @@ import {
   GPU_MAP_MODE,
   GPU_SHADER_STAGE,
   GPU_TEXTURE_USAGE,
+  isImageBitmapInstance,
   RasterNormalizeUniformsSchema,
   TileQuadInstanceSchema,
   ToneLutSchema,
   ViewportUniformsSchema,
-  type GpuTileDrawEntry,
+  type GpuMediaImageSource,
+  type GpuSurfaceCanvas,
   type GpuViewportTransform,
 } from "./schemas";
-import { GpuTileAtlas } from "./tileAtlas";
+import type { Camera3DProjectionGpuPass } from "./Camera3DProjectionGpuPass";
+import { GpuTileAtlas, type GpuResidentTileDrawEntry } from "./tileAtlas";
 import type { VectorMaskGpuPass } from "./VectorMaskGpuPass";
 import {
   closeVideoFrameDeterministically,
@@ -470,17 +477,20 @@ export interface WebGpuRetainedExternalFrame {
 
 export interface WebGpuClaheFrameRequest {
   readonly sourceIdentity: string;
+  readonly baseImageKey?: string | null;
   readonly viewport: GpuViewportTransform;
-  readonly baseImage: CanvasImageSource | null;
+  readonly baseImage: GpuMediaImageSource | null;
   readonly externalVideo?: WebGpuExternalVideoInput | null;
   readonly retainedExternalFrame?: WebGpuRetainedExternalFrame | null;
+  readonly retainBaseTexture?: boolean;
   readonly rasterFrame?: Extract<MediaRasterFrame, { kind: "scalar16" | "multiband" }> | null;
   readonly imageWidth: number;
   readonly imageHeight: number;
-  readonly tiles: readonly GpuTileDrawEntry[];
+  readonly tiles: readonly GpuResidentTileDrawEntry[];
   readonly smoothing: boolean;
   readonly enhanceParams: MediaEnhanceFullParams;
   readonly vectorMaskOverlay?: VectorMaskGpuPass | null;
+  readonly camera3dProjectionOverlay?: Camera3DProjectionGpuPass | null;
 }
 
 export type WebGpuSurfaceFrame =
@@ -488,15 +498,22 @@ export type WebGpuSurfaceFrame =
   | {
       readonly overlayOnly: true;
       readonly viewport: GpuViewportTransform;
-      readonly vectorMaskOverlay: VectorMaskGpuPass;
+      readonly vectorMaskOverlay?: VectorMaskGpuPass | null;
+      readonly camera3dProjectionOverlay?: Camera3DProjectionGpuPass | null;
       readonly externalVideo?: never;
     };
 
 function measureImageDimensions(
-  source: CanvasImageSource,
+  source: GpuMediaImageSource,
   fallbackW: number,
   fallbackH: number,
 ): { width: number; height: number } {
+  if (isVideoFrameInstance(source)) {
+    return {
+      width: source.displayWidth || source.codedWidth || fallbackW,
+      height: source.displayHeight || source.codedHeight || fallbackH,
+    };
+  }
   if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
     return {
       width: source.naturalWidth || source.width || fallbackW,
@@ -533,18 +550,42 @@ export interface WebGpuUnderlayReadbackResult {
   readonly data: Uint8ClampedArray;
 }
 
-type ReadbackCapableCanvas = HTMLCanvasElement & {
+type ReadbackCapableCanvas = GpuSurfaceCanvas & {
   __readbackUnderlayPixels?: () => Promise<WebGpuUnderlayReadbackResult | null>;
 };
 
+function attachCanvasReadbackHook(
+  canvas: GpuSurfaceCanvas,
+  readback: () => Promise<WebGpuUnderlayReadbackResult | null>,
+): boolean {
+  if (typeof canvas !== "object" || canvas === null || !Object.isExtensible(canvas)) {
+    return false;
+  }
+  try {
+    (canvas as ReadbackCapableCanvas).__readbackUnderlayPixels = readback;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function detachCanvasReadbackHook(canvas: GpuSurfaceCanvas): void {
+  try {
+    delete (canvas as ReadbackCapableCanvas).__readbackUnderlayPixels;
+  } catch {
+    void 0;
+  }
+}
+
 export class WebGpuClaheSurfaceRenderer {
-  private readonly runtime: WorkbenchGpuRuntime;
-  private readonly session: WorkbenchGpuReadySession;
-  private readonly canvas: HTMLCanvasElement;
+  private readonly runtime: GpuSessionResourceHost;
+  private readonly session: GpuCoreReadySession;
+  private readonly canvas: GpuSurfaceCanvas;
+  private readonly hasReadbackHook: boolean;
   private readonly context: GPUCanvasContext;
   private readonly atlas: GpuTileAtlas;
-  private readonly atlasBudget: ExternalMediaCacheHandle;
-  private readonly bufferBudget;
+  private readonly atlasBudget: GpuAtlasRegistrationHandle;
+  private readonly bufferBudget: GpuBufferRegistrationHandle;
 
   private readonly vpUniform;
   private readonly claheUniform;
@@ -572,6 +613,7 @@ export class WebGpuClaheSurfaceRenderer {
   private baseTex: GPUTexture | null = null;
   private baseTexView: GPUTextureView | null = null;
   private baseTexKey = "";
+  private baseTexSourceRef: GpuMediaImageSource | null = null;
   private baseTexWidth = 1;
   private baseTexHeight = 1;
 
@@ -628,15 +670,14 @@ export class WebGpuClaheSurfaceRenderer {
   private disposed = false;
 
   constructor(
-    runtime: WorkbenchGpuRuntime,
-    session: WorkbenchGpuReadySession,
-    canvas: HTMLCanvasElement,
+    runtime: GpuSessionResourceHost,
+    session: GpuCoreReadySession,
+    canvas: GpuSurfaceCanvas,
   ) {
     this.runtime = runtime;
     this.session = session;
     this.canvas = canvas;
-    (this.canvas as ReadbackCapableCanvas).__readbackUnderlayPixels = () =>
-      this.readbackLastFrameRgba();
+    this.hasReadbackHook = attachCanvasReadbackHook(canvas, () => this.readbackLastFrameRgba());
 
     const { root, device, preferredFormat } = session;
     this.context = root.configureContext({
@@ -928,9 +969,10 @@ export class WebGpuClaheSurfaceRenderer {
 
   private ensureBaseTextureForImage(
     sourceIdentity: string,
-    baseImage: CanvasImageSource,
+    baseImage: GpuMediaImageSource,
     fallbackW: number,
     fallbackH: number,
+    baseImageKey?: string | null,
   ): boolean {
     const { device } = this.session;
     const dims = measureImageDimensions(baseImage, fallbackW, fallbackH);
@@ -938,15 +980,17 @@ export class WebGpuClaheSurfaceRenderer {
     if (dims.width <= 0 || dims.height <= 0 || dims.width > maxDim || dims.height > maxDim) {
       return false;
     }
-    const nextKey = `bitmap::${sourceIdentity}::${dims.width}x${dims.height}`;
+    const identity = baseImageKey && baseImageKey.length > 0 ? baseImageKey : sourceIdentity;
+    const nextKey = `bitmap::${identity}::${dims.width}x${dims.height}`;
     if (
       this.baseTex &&
       this.baseTexKey === nextKey &&
+      this.baseTexSourceRef === baseImage &&
       this.baseTexWidth === dims.width &&
       this.baseTexHeight === dims.height
     ) {
       const isImmutable =
-        (typeof ImageBitmap !== "undefined" && baseImage instanceof ImageBitmap) ||
+        isImageBitmapInstance(baseImage) ||
         (typeof HTMLImageElement !== "undefined" && baseImage instanceof HTMLImageElement);
       if (isImmutable) return true;
     }
@@ -978,6 +1022,7 @@ export class WebGpuClaheSurfaceRenderer {
       [dims.width, dims.height],
     );
     this.baseTexKey = nextKey;
+    this.baseTexSourceRef = baseImage;
     this.syncTotalBufferBytes();
     return true;
   }
@@ -1096,6 +1141,7 @@ export class WebGpuClaheSurfaceRenderer {
     for (const buf of tempBuffers) buf.destroy();
 
     this.baseTexKey = paramKey;
+    this.baseTexSourceRef = null;
     this.syncTotalBufferBytes();
     return true;
   }
@@ -1500,10 +1546,25 @@ export class WebGpuClaheSurfaceRenderer {
     const useRgba8Format = presentPipeline === this.presentStraightRgbaPipeline;
     if ("overlayOnly" in request) {
       const encoder = device.createCommandEncoder();
-      request.vectorMaskOverlay.encodeColorOverlayPass(encoder, targetView, request.viewport, {
-        useRgba8Format,
-        clear: true,
+      const draw3d = request.camera3dProjectionOverlay?.prepareOverlay(request.viewport) ?? false;
+      const drawVec = request.vectorMaskOverlay?.prepareColorOverlay(request.viewport) ?? false;
+      const outPass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: targetView,
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
       });
+      if (draw3d) {
+        request.camera3dProjectionOverlay!.encodeIntoPass(outPass, useRgba8Format);
+      }
+      if (drawVec) {
+        request.vectorMaskOverlay!.encodeColorOverlayIntoPass(outPass, useRgba8Format);
+      }
+      outPass.end();
       return encoder;
     }
     const {
@@ -1555,6 +1616,7 @@ export class WebGpuClaheSurfaceRenderer {
         );
         if (blitted) {
           this.baseTexKey = `video-ext::${request.sourceIdentity}::${externalVideo.frameToken}::${this.baseTexWidth}x${this.baseTexHeight}`;
+          this.baseTexSourceRef = null;
           this.syncTotalBufferBytes();
           this.runtime.recordVideoExternalTelemetry({ ingested: 1 });
           hasBaseQuad = true;
@@ -1570,6 +1632,7 @@ export class WebGpuClaheSurfaceRenderer {
           baseImage,
           imageWidth,
           imageHeight,
+          request.baseImageKey,
         );
       }
     } else if (
@@ -1590,7 +1653,20 @@ export class WebGpuClaheSurfaceRenderer {
         baseImage,
         imageWidth,
         imageHeight,
+        request.baseImageKey,
       );
+    } else if (
+      request.retainBaseTexture &&
+      this.baseTex !== null &&
+      (this.baseTexKey.startsWith(
+        request.baseImageKey && request.baseImageKey.length > 0
+          ? `bitmap::${request.baseImageKey}::`
+          : `bitmap::${request.sourceIdentity}::`,
+      ) ||
+        this.baseTexKey.startsWith(`s16::${request.sourceIdentity}::`) ||
+        this.baseTexKey.startsWith(`mb::${request.sourceIdentity}::`))
+    ) {
+      hasBaseQuad = true;
     }
 
     const directRetainedVideo =
@@ -1688,6 +1764,7 @@ export class WebGpuClaheSurfaceRenderer {
       cPass.end();
     }
 
+    const draw3dProjection = request.camera3dProjectionOverlay?.prepareOverlay(viewport) ?? false;
     const drawVectorOverlay = request.vectorMaskOverlay?.prepareColorOverlay(viewport) ?? false;
     const outPass = enc.beginRenderPass({
       colorAttachments: [
@@ -1702,6 +1779,9 @@ export class WebGpuClaheSurfaceRenderer {
     outPass.setPipeline(activePresentPipeline);
     outPass.setBindGroup(0, bindings);
     outPass.draw(3);
+    if (draw3dProjection) {
+      request.camera3dProjectionOverlay!.encodeIntoPass(outPass, useRgba8Format);
+    }
     if (drawVectorOverlay) {
       request.vectorMaskOverlay!.encodeColorOverlayIntoPass(outPass, useRgba8Format);
     }
@@ -1830,7 +1910,9 @@ export class WebGpuClaheSurfaceRenderer {
     this.lastQuadUpload = null;
     this.externalClahe = null;
     this.externalViewportComposite = null;
-    delete (this.canvas as ReadbackCapableCanvas).__readbackUnderlayPixels;
+    if (this.hasReadbackHook) {
+      detachCanvasReadbackHook(this.canvas);
+    }
     this.atlas.dispose();
     this.atlasBudget.dispose();
     this.viewportTex?.destroy();
@@ -1839,6 +1921,8 @@ export class WebGpuClaheSurfaceRenderer {
     this.baseTex?.destroy();
     this.baseTex = null;
     this.baseTexView = null;
+    this.baseTexKey = "";
+    this.baseTexSourceRef = null;
     this.fallback1x1Tex.destroy();
     this.quadBuffer.destroy();
     this.vpUniform.buffer.destroy();

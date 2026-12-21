@@ -1,4 +1,12 @@
 import type { VideoChunkSamplesResponse } from "@/types";
+import {
+  createDirectDecodePortBackpressureController,
+  safeTransferVideoFrame,
+  type DecodeWorkerToRenderWorkerMessage,
+  type DirectDecodePortBackpressureController,
+  type QueuedDirectVideoFrame,
+  type RenderWorkerToDecodeWorkerMessage,
+} from "../engine-gpu/workbenchRenderWorkerProtocol";
 import { ByteLru } from "./videoByteLru";
 import { buildGopPlan, type PreciseFrameFallbackReason } from "./videoChunkDemux";
 import {
@@ -6,6 +14,13 @@ import {
   type VideoGopSessionIdentity,
   type VideoGopSessionStats,
 } from "./videoGopDecoderSession";
+
+export interface VideoDecodeDirectRenderTarget {
+  readonly channelId: string;
+  readonly frameToken: number;
+  readonly sourceIdentity: string;
+  readonly presentationGeneration: number;
+}
 
 export type VideoDecodeWorkerRequest =
   | {
@@ -22,6 +37,7 @@ export type VideoDecodeWorkerRequest =
       generation: number;
       allowReset?: boolean;
       outputFormat?: "bitmap" | "video-frame";
+      directRenderTarget?: VideoDecodeDirectRenderTarget;
     }
   | {
       id: number;
@@ -32,6 +48,15 @@ export type VideoDecodeWorkerRequest =
       targetFrameIndex: number;
       previewWidth: number;
       requestGeneration: number;
+    }
+  | { id: number; op: "attachRenderPort"; channelId: string; port: MessagePort }
+  | { id: number; op: "detachRenderPort"; channelId: string }
+  | {
+      id: number;
+      op: "cancelRenderTarget";
+      channelId: string;
+      sourceIdentity: string;
+      generation: number;
     }
   | { id: number; op: "evictChunk"; chunkKey: string }
   | { id: number; op: "reset" }
@@ -75,6 +100,24 @@ export type VideoDecodeWorkerResponse =
   | {
       id: number;
       ok: true;
+      op: "decodeVideoFrameDirect";
+      channelId: string;
+      presentationGeneration: number;
+      width: number;
+      height: number;
+      frameIndex: number;
+      gopStartDecodeIndex: number;
+      targetTimestampUs: number;
+      codec: string;
+      demuxMs: number;
+      queueMs: number | null;
+      codecMs: number | null;
+      bitmapMs: number;
+      stats: VideoGopSessionStats;
+    }
+  | {
+      id: number;
+      ok: true;
       op: "decodeKeyframePreview";
       bitmap: ImageBitmap;
       width: number;
@@ -102,6 +145,62 @@ const WORKER_CHUNK_BUDGET_BYTES = 256 * 1024 * 1024;
 const chunkCache = new ByteLru<string, ArrayBuffer>(WORKER_CHUNK_BUDGET_BYTES);
 let activeSession: VideoGopDecoderSession | null = null;
 let latestPreviewGeneration = 0;
+
+interface AttachedRenderPortEntry {
+  readonly port: MessagePort;
+  readonly backpressure: DirectDecodePortBackpressureController;
+}
+
+const attachedRenderPorts = new Map<string, AttachedRenderPortEntry>();
+
+function sendFrameToRenderPort(port: MessagePort, item: QueuedDirectVideoFrame): boolean {
+  const message: DecodeWorkerToRenderWorkerMessage = {
+    kind: "decoded-video-frame",
+    requestId: item.requestId,
+    sourceIdentity: item.sourceIdentity,
+    generation: item.generation,
+    frameIndex: item.frameIndex,
+    width: item.width,
+    height: item.height,
+    videoFrame: item.videoFrame,
+  };
+  return safeTransferVideoFrame((transfer) => port.postMessage(message, transfer), item.videoFrame)
+    .ok;
+}
+
+function detachRenderPortById(channelId: string): void {
+  const existing = attachedRenderPorts.get(channelId);
+  if (!existing) return;
+  attachedRenderPorts.delete(channelId);
+  existing.backpressure.closeAll();
+  try {
+    existing.port.onmessage = null;
+    existing.port.onmessageerror = null;
+    existing.port.close();
+  } catch {
+    void 0;
+  }
+}
+
+function attachRenderPortById(channelId: string, port: MessagePort): void {
+  detachRenderPortById(channelId);
+  const backpressure = createDirectDecodePortBackpressureController();
+  const entry: AttachedRenderPortEntry = { port, backpressure };
+  attachedRenderPorts.set(channelId, entry);
+  port.onmessage = (event: MessageEvent<RenderWorkerToDecodeWorkerMessage>) => {
+    const msg = event.data;
+    if (msg.kind === "flow-credit") {
+      backpressure.applyCredit(msg.availableSlots);
+      backpressure.flush((item) => sendFrameToRenderPort(port, item));
+    }
+  };
+  port.onmessageerror = () => {
+    detachRenderPortById(channelId);
+  };
+  if (typeof port.start === "function") {
+    port.start();
+  }
+}
 
 function nowMs(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -239,6 +338,37 @@ workerScope.onmessage = (event: MessageEvent<VideoDecodeWorkerRequest>) => {
 
   serialQueue = serialQueue.then(async () => {
     try {
+      if (req.op === "attachRenderPort") {
+        attachRenderPortById(req.channelId, req.port);
+        workerScope.postMessage({ id: req.id, ok: true, op: "ack" });
+        return;
+      }
+
+      if (req.op === "detachRenderPort") {
+        detachRenderPortById(req.channelId);
+        workerScope.postMessage({ id: req.id, ok: true, op: "ack" });
+        return;
+      }
+
+      if (req.op === "cancelRenderTarget") {
+        const entry = attachedRenderPorts.get(req.channelId);
+        if (entry) {
+          entry.backpressure.cancelTarget(req.sourceIdentity, req.generation);
+          try {
+            const cancelMsg: DecodeWorkerToRenderWorkerMessage = {
+              kind: "cancel-target",
+              sourceIdentity: req.sourceIdentity,
+              generation: req.generation,
+            };
+            entry.port.postMessage(cancelMsg);
+          } catch {
+            detachRenderPortById(req.channelId);
+          }
+        }
+        workerScope.postMessage({ id: req.id, ok: true, op: "ack" });
+        return;
+      }
+
       if (req.op === "evictChunk") {
         chunkCache.delete(req.chunkKey);
         workerScope.postMessage({ id: req.id, ok: true, op: "ack" });
@@ -256,6 +386,9 @@ workerScope.onmessage = (event: MessageEvent<VideoDecodeWorkerRequest>) => {
         activeSession?.dispose();
         activeSession = null;
         chunkCache.clear();
+        for (const channelId of [...attachedRenderPorts.keys()]) {
+          detachRenderPortById(channelId);
+        }
         workerScope.postMessage({ id: req.id, ok: true, op: "ack" });
         return;
       }
@@ -364,6 +497,51 @@ workerScope.onmessage = (event: MessageEvent<VideoDecodeWorkerRequest>) => {
       const width = outcome.frame.displayWidth || plan.config.codedWidth || 0;
       const height = outcome.frame.displayHeight || plan.config.codedHeight || 0;
       const wantVideoFrame = req.op === "decodeVideoFrame" || req.outputFormat === "video-frame";
+      if (wantVideoFrame && req.directRenderTarget) {
+        const directTarget = req.directRenderTarget;
+        const entry = attachedRenderPorts.get(directTarget.channelId);
+        if (!entry) {
+          closeVideoFrame(outcome.frame);
+          workerScope.postMessage({ id: req.id, ok: false, reason: "decode_failed" });
+          return;
+        }
+        const stats = activeSession.getStats();
+        const item: QueuedDirectVideoFrame = {
+          requestId: directTarget.frameToken,
+          sourceIdentity: directTarget.sourceIdentity,
+          generation: directTarget.presentationGeneration,
+          frameIndex: req.targetFrameIndex,
+          width,
+          height,
+          videoFrame: outcome.frame,
+        };
+        const delivery = entry.backpressure.enqueueOrSend(item, (queued) =>
+          sendFrameToRenderPort(entry.port, queued),
+        );
+        if (!delivery.sent && !delivery.queued) {
+          workerScope.postMessage({ id: req.id, ok: false, reason: "decode_failed" });
+          return;
+        }
+        workerScope.postMessage({
+          id: req.id,
+          ok: true,
+          op: "decodeVideoFrameDirect",
+          channelId: directTarget.channelId,
+          presentationGeneration: directTarget.presentationGeneration,
+          width,
+          height,
+          frameIndex: req.targetFrameIndex,
+          gopStartDecodeIndex: plan.gopStartDecodeIndex,
+          targetTimestampUs: targetSample.timestampUs,
+          codec: plan.config.codec ?? "",
+          demuxMs,
+          queueMs: stats.lastQueueMs,
+          codecMs: stats.lastCodecMs,
+          bitmapMs: 0,
+          stats,
+        });
+        return;
+      }
       if (wantVideoFrame) {
         const stats = activeSession.getStats();
         try {

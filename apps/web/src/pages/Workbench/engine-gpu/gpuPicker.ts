@@ -1,5 +1,5 @@
 import type { IncrementalBitMaskPacker } from "./maskBitTileShader";
-import type { WorkbenchGpuReadySession, WorkbenchGpuRuntime } from "./runtime";
+import type { GpuCoreReadySession, GpuSessionResourceHost } from "./gpuDeviceSessionCore";
 import {
   GPU_BUFFER_USAGE,
   GPU_MAP_MODE,
@@ -52,7 +52,7 @@ const SINGLE_PICK_BYTES = PIXEL_TARGET_BYTES + 256;
 
 export class GpuR32UintPicker {
   private readonly bufferBudget;
-  private readonly runtime: WorkbenchGpuRuntime;
+  private readonly runtime: GpuSessionResourceHost;
   private readonly device: GPUDevice;
   private readonly pickColorTex1x1: GPUTexture;
   private readonly pickDepthTex1x1: GPUTexture;
@@ -83,7 +83,7 @@ export class GpuR32UintPicker {
   } | null = null;
   private disposed = false;
 
-  constructor(runtime: WorkbenchGpuRuntime, session: WorkbenchGpuReadySession) {
+  constructor(runtime: GpuSessionResourceHost, session: GpuCoreReadySession) {
     this.runtime = runtime;
     this.device = session.device;
 

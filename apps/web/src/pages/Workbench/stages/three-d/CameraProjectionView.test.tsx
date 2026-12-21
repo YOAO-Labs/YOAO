@@ -523,4 +523,210 @@ describe("CameraProjectionView 2D overlay rendering and click routing", () => {
     fireEvent.click(overlayCanvas, { clientX: 200, clientY: 120 });
     expect(onOpenCamera2D).toHaveBeenCalledWith("camera_CAM_UNCALIB", "cam-uncalib-bbox");
   });
+
+  it("routes 6 surround thumbnails through ONE shared GPU offscreen target without calling CPU getPointPositions", async () => {
+    const projectorMod =
+      await import("@/pages/Workbench/engine-gpu/sharedCameraThumbnailProjector");
+    const { CameraProjectionGpuProvider } = await import("./CameraProjectionView");
+    const { createLiveDraftPsrStore } = await import("./liveDraftPsrStore");
+
+    const projector = projectorMod.getSharedCameraThumbnailProjector();
+    const enqueueSpy = vi.spyOn(projector, "enqueue").mockImplementation((_id, req) => {
+      const ctx = req.targetCanvas.getContext("2d");
+      if (ctx) req.onAfterBlit?.(ctx, req.cssWidth, req.cssHeight);
+    });
+    const ensureSpy = vi.spyOn(projector, "ensureReady").mockResolvedValue(true);
+    const isReadySpy = vi.spyOn(projector, "isReady").mockReturnValue(true);
+
+    const getPointPositions = vi.fn(() => new Float32Array([0, 0, 10]));
+    const liveDraftPsrStore = createLiveDraftPsrStore();
+    const sharedPointSnapshot = {
+      resourceId: Symbol("shared-thumb-points"),
+      sessionGeneration: 1,
+      generation: 1,
+      sceneGeneration: 1,
+      pointVersion: 1,
+      sourceKind: "octree" as const,
+      sourceKey: "octree:1",
+      sourceIdentity: "fp",
+      activeNodeIds: ["r"],
+      pointIndexStride: 1,
+      buffer: {} as GPUBuffer,
+      colorBuffer: null,
+      hasDirectColors: false,
+      device: {} as GPUDevice,
+      pointCount: 300_000,
+      capacityPoints: 300_000,
+      byteLength: 300_000 * 16,
+      colorByteLength: 0,
+      uploadCount: 1,
+      gpuDirectWriteCount: 1,
+    };
+
+    const calibration: SensorCalibration = {
+      extrinsic: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      intrinsic: [640, 0, 640, 0, 640, 360, 0, 0, 1],
+    };
+    const cameras = Array.from({ length: 6 }, (_, idx) => ({
+      role: `camera_${idx}`,
+      name: `CAM_${idx}`,
+      image_url: `/cam/surround-${idx}.jpg`,
+      width: 1280,
+      height: 720,
+      calibration,
+    }));
+
+    const bmp = fakeBitmap(640, 360);
+    getBitmapSyncMock.mockReturnValue({ bitmap: bmp, naturalWidth: 1280, naturalHeight: 720 });
+    acquireBitmapMock.mockResolvedValue({
+      bitmap: bmp,
+      naturalWidth: 1280,
+      naturalHeight: 720,
+      cacheReady: true,
+      release: vi.fn(),
+    });
+
+    const onSelectBox = vi.fn();
+    const { container, unmount } = render(
+      <CameraProjectionGpuProvider value={{ sharedPointSnapshot, liveDraftPsrStore }}>
+        <CameraDockPanel
+          cameras={cameras}
+          boxes={[
+            {
+              id: "box-3d-shared",
+              center: [0, 0, 10],
+              size: [2, 2, 2],
+              rotation: [0, 0, 0],
+              color: "#38bdf8",
+              selected: true,
+            },
+          ]}
+          highlightedIds={new Set(["box-3d-shared"])}
+          onSelectBox={onSelectBox}
+          getPointPositions={getPointPositions}
+          pointDensity={100}
+        />
+      </CameraProjectionGpuProvider>,
+    );
+
+    const figures = container.querySelectorAll("figure");
+    expect(figures).toHaveLength(6);
+    for (const fig of figures) {
+      expect(fig.getAttribute("data-gpu-thumbnail-projection")).toBe("webgpu");
+    }
+    expect(container.querySelectorAll("[data-testid='workbench-media-gpu-underlay']")).toHaveLength(
+      0,
+    );
+    expect(new Set(enqueueSpy.mock.calls.map(([id]) => id)).size).toBe(6);
+    expect(getPointPositions).not.toHaveBeenCalled();
+
+    enqueueSpy.mockClear();
+    act(() => {
+      liveDraftPsrStore.set({
+        id: "box-3d-shared",
+        psr: { center: [1, 0, 10], size: [2, 2, 2], rotation: [0, 0, 0] },
+      });
+    });
+    expect(enqueueSpy).toHaveBeenCalledTimes(6);
+    expect(new Set(enqueueSpy.mock.calls.map(([id]) => id)).size).toBe(6);
+    expect(getPointPositions).not.toHaveBeenCalled();
+
+    unmount();
+    ensureSpy.mockRestore();
+    isReadySpy.mockRestore();
+    enqueueSpy.mockRestore();
+    projectorMod.resetSharedCameraThumbnailProjectorForTest();
+  });
+
+  it("hits projected 3D boxes and 2D camera annotations on pointerdown -> pointerup -> click under deferred WebGPU rAF blits", async () => {
+    const projectorMod =
+      await import("@/pages/Workbench/engine-gpu/sharedCameraThumbnailProjector");
+    const { CameraProjectionGpuProvider } = await import("./CameraProjectionView");
+    const { createLiveDraftPsrStore } = await import("./liveDraftPsrStore");
+
+    const projector = projectorMod.getSharedCameraThumbnailProjector();
+    const deferredBlits: Array<() => void> = [];
+    const enqueueSpy = vi.spyOn(projector, "enqueue").mockImplementation((_id, req) => {
+      deferredBlits.push(() => {
+        const ctx = req.targetCanvas.getContext("2d");
+        if (ctx) req.onAfterBlit?.(ctx, req.cssWidth, req.cssHeight);
+      });
+    });
+    const ensureSpy = vi.spyOn(projector, "ensureReady").mockResolvedValue(true);
+    const isReadySpy = vi.spyOn(projector, "isReady").mockReturnValue(true);
+
+    const liveDraftPsrStore = createLiveDraftPsrStore();
+    const onSelectBox = vi.fn();
+    const onOpenCamera2D = vi.fn();
+    const cameraAnnotations: AnnotationResponse[] = [
+      makeCamAnnotation("cam-2d-gpu-hit", "bbox", {
+        type: "bbox",
+        x: 0.05,
+        y: 0.05,
+        w: 0.2,
+        h: 0.2,
+      }),
+    ];
+
+    const { container, unmount } = render(
+      <CameraProjectionGpuProvider value={{ sharedPointSnapshot: null, liveDraftPsrStore }}>
+        <CameraProjectionView
+          role="camera_CAM_FRONT"
+          name="CAM_FRONT"
+          imageUrl="/cam/0.jpg"
+          imageWidth={1280}
+          imageHeight={720}
+          calibration={TEST_CALIB}
+          boxes={[
+            {
+              id: "box-3d-gpu-hit",
+              center: [10, 0, 0],
+              size: [4, 2, 2],
+              rotation: [0, 0, 0],
+              color: "#00ff00",
+              selected: false,
+            },
+          ]}
+          highlightedIds={new Set()}
+          onSelectBox={onSelectBox}
+          cameraAnnotations={cameraAnnotations}
+          onOpenCamera2D={onOpenCamera2D}
+        />
+      </CameraProjectionGpuProvider>,
+    );
+
+    const figure = container.querySelector("figure")!;
+    expect(figure.getAttribute("data-gpu-thumbnail-projection")).toBe("webgpu");
+    const overlayCanvas = container.querySelectorAll("canvas")[1] as HTMLCanvasElement;
+    expect(deferredBlits.length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.pointerDown(overlayCanvas, { button: 0, pointerId: 1, clientX: 320, clientY: 180 });
+    fireEvent.pointerUp(overlayCanvas, { button: 0, pointerId: 1, clientX: 320, clientY: 180 });
+    fireEvent.click(overlayCanvas, { clientX: 320, clientY: 180 });
+    expect(onSelectBox).toHaveBeenCalledWith("box-3d-gpu-hit", { shift: false });
+
+    while (deferredBlits.length > 0) {
+      deferredBlits.shift()?.();
+    }
+    const enqueuesBeforeClick = enqueueSpy.mock.calls.length;
+
+    onSelectBox.mockClear();
+    fireEvent.pointerDown(overlayCanvas, { button: 0, pointerId: 2, clientX: 320, clientY: 180 });
+    fireEvent.pointerUp(overlayCanvas, { button: 0, pointerId: 2, clientX: 320, clientY: 180 });
+    fireEvent.click(overlayCanvas, { clientX: 320, clientY: 180 });
+    expect(enqueueSpy.mock.calls.length).toBe(enqueuesBeforeClick);
+    expect(onSelectBox).toHaveBeenCalledWith("box-3d-gpu-hit", { shift: false });
+
+    fireEvent.pointerDown(overlayCanvas, { button: 0, pointerId: 3, clientX: 96, clientY: 54 });
+    fireEvent.pointerUp(overlayCanvas, { button: 0, pointerId: 3, clientX: 96, clientY: 54 });
+    fireEvent.click(overlayCanvas, { clientX: 96, clientY: 54 });
+    expect(enqueueSpy.mock.calls.length).toBe(enqueuesBeforeClick);
+    expect(onOpenCamera2D).toHaveBeenCalledWith("camera_CAM_FRONT", "cam-2d-gpu-hit");
+
+    unmount();
+    ensureSpy.mockRestore();
+    isReadySpy.mockRestore();
+    enqueueSpy.mockRestore();
+    projectorMod.resetSharedCameraThumbnailProjectorForTest();
+  });
 });

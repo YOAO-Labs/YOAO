@@ -45,7 +45,7 @@
 
 ### 待决（Proposed / Draft）
 
-- [0219](0219-multimodal-dataset-source-intake-and-execution-ownership.md) — 全模态 DatasetSource 接入能力矩阵、不可变原件与执行所有权（Accepted；切片 1–7 全部完成）
+- [0220](0220-multimodal-dataset-source-intake-and-execution-ownership.md) — 全模态 DatasetSource 接入能力矩阵、不可变原件与执行所有权（Accepted；切片 1–7 全部完成）
 - [0216](0216-tiered-ci-weekly-full-and-rc-verification.md) — 分层按变更选测 CI、周度夜间全量与发布候选制品隔离验证（本地实现与验证完成，待远端 Actions 恢复后线上验收）
 - [0213](0213-point-cloud-chunked-lod-manifest.md) — 3D 点云分块八叉树 LOD 清单协议（`aap-pointcloud-lod/v1`）
 - [0180](0180-installable-inference-plugins.md) — 可安装推理插件与组合式检测开发包（实施与 GPU 验收中）
@@ -278,3 +278,5 @@
 - [0206](0206-scoped-native-video-stages.md) — 原生视频通过路径 Cookie 读取有界完整核验暂存
 - [0217](0217-notification-channel-managed-deploy-and-personal-channels.md) — 通知渠道受管容器一键部署与内置个人免部署通道
 - [0218](0218-format-adapter-unified-registry-and-v2-protocol.md) — 格式适配器统一注册表、内置格式治理与 v2 线协议
+- [0219](0219-dual-domain-webgpu-topology-and-zero-readback-3d.md) — 工作台双域统一 WebGPU 拓扑与 3D 零回读显存共享
+- [0220](0220-multimodal-dataset-source-intake-and-execution-ownership.md) — 全模态 DatasetSource 接入能力矩阵、不可变原件与执行所有权

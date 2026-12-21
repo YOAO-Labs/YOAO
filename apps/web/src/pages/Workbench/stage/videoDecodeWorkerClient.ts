@@ -1,7 +1,11 @@
 import type { VideoChunkSamplesResponse } from "@/types";
 import type { PreciseFrameFallbackReason } from "./videoChunkDemux";
 import type { VideoGopSessionIdentity, VideoGopSessionStats } from "./videoGopDecoderSession";
-import type { VideoDecodeWorkerRequest, VideoDecodeWorkerResponse } from "./videoDecode.worker";
+import type {
+  VideoDecodeDirectRenderTarget,
+  VideoDecodeWorkerRequest,
+  VideoDecodeWorkerResponse,
+} from "./videoDecode.worker";
 
 export interface VideoWorkerLike {
   onmessage: ((event: MessageEvent<VideoDecodeWorkerResponse>) => void) | null;
@@ -49,6 +53,28 @@ export type VideoWorkerDecodeVideoFrameOutcome =
   | {
       ok: true;
       videoFrame: VideoFrame;
+      width: number;
+      height: number;
+      frameIndex: number;
+      gopStartDecodeIndex: number;
+      targetTimestampUs: number;
+      codec: string;
+      demuxMs: number;
+      queueMs: number | null;
+      codecMs: number | null;
+      bitmapMs: number;
+      stats: VideoGopSessionStats;
+    }
+  | {
+      ok: false;
+      reason: PreciseFrameFallbackReason | "worker_unavailable";
+    };
+
+export type VideoWorkerDecodeVideoFrameDirectOutcome =
+  | {
+      ok: true;
+      channelId: string;
+      presentationGeneration: number;
       width: number;
       height: number;
       frameIndex: number;
@@ -128,6 +154,7 @@ export class VideoDecodeWorkerClient {
   private nextId = 1;
   private previewGeneration = 0;
   private readonly knownChunks = new Set<string>();
+  private readonly attachedRenderChannels = new Set<string>();
   private readonly pending = new Map<number, PendingEntry>();
 
   constructor(private readonly createWorker?: () => VideoWorkerLike) {}
@@ -175,6 +202,7 @@ export class VideoDecodeWorkerClient {
   private failWorker(): void {
     this.failed = true;
     this.knownChunks.clear();
+    this.attachedRenderChannels.clear();
     const w = this.worker;
     this.worker = null;
     try {
@@ -386,6 +414,135 @@ export class VideoDecodeWorkerClient {
     };
   }
 
+  hasAttachedRenderPort(channelId: string): boolean {
+    return this.attachedRenderChannels.has(channelId);
+  }
+
+  async attachRenderPort(channelId: string, port: MessagePort): Promise<boolean> {
+    if (!this.available) {
+      try {
+        port.close();
+      } catch {
+        void 0;
+      }
+      return false;
+    }
+    const id = this.nextId++;
+    const response = await this.send({ id, op: "attachRenderPort", channelId, port }, [port]);
+    if (!response || !response.ok) {
+      return false;
+    }
+    this.attachedRenderChannels.add(channelId);
+    return true;
+  }
+
+  detachRenderPort(channelId: string): void {
+    this.attachedRenderChannels.delete(channelId);
+    if (!this.worker || this.disposed || this.failed) return;
+    const id = this.nextId++;
+    void this.send({ id, op: "detachRenderPort", channelId });
+  }
+
+  cancelRenderTarget(channelId: string, sourceIdentity: string, generation: number): void {
+    if (!this.worker || this.disposed || this.failed) return;
+    if (!this.attachedRenderChannels.has(channelId)) return;
+    const id = this.nextId++;
+    void this.send({ id, op: "cancelRenderTarget", channelId, sourceIdentity, generation });
+  }
+
+  async decodeVideoFrameToRenderPort(
+    req: VideoWorkerDecodeFrameRequest & {
+      readonly directRenderTarget: VideoDecodeDirectRenderTarget;
+    },
+  ): Promise<VideoWorkerDecodeVideoFrameDirectOutcome> {
+    if (
+      !this.available ||
+      typeof globalThis.VideoFrame !== "function" ||
+      !this.attachedRenderChannels.has(req.directRenderTarget.channelId)
+    ) {
+      return { ok: false, reason: "worker_unavailable" };
+    }
+
+    const sendWithBytes = async (
+      attachBytes: boolean,
+    ): Promise<VideoDecodeWorkerResponse | null> => {
+      const id = this.nextId++;
+      let copy: ArrayBuffer | undefined;
+      const transfer: Transferable[] = [];
+      if (attachBytes) {
+        copy = req.chunkBytes.slice(0);
+        transfer.push(copy);
+      }
+      return this.send(
+        {
+          id,
+          op: "decodeVideoFrame",
+          outputFormat: "video-frame",
+          directRenderTarget: req.directRenderTarget,
+          chunkKey: req.chunkKey,
+          ...(copy ? { chunkBytes: copy } : {}),
+          expectedSha256: req.expectedSha256,
+          expectedSizeBytes: req.expectedSizeBytes,
+          samples: req.samples,
+          targetFrameIndex: req.targetFrameIndex,
+          identity: req.identity,
+          identitySuffix: req.identitySuffix,
+          generation: req.generation,
+          allowReset: req.allowReset,
+        },
+        transfer,
+        req.signal,
+      );
+    };
+
+    const alreadySent = this.knownChunks.has(req.chunkKey);
+    let response = await sendWithBytes(!alreadySent);
+    if (response && !response.ok && response.reason === "chunk_missing") {
+      this.knownChunks.delete(req.chunkKey);
+      response = await sendWithBytes(true);
+    }
+
+    if (!response) {
+      if (req.signal?.aborted) return { ok: false, reason: "stale_request" };
+      return { ok: false, reason: "worker_unavailable" };
+    }
+    if (req.signal?.aborted || this.disposed) {
+      releaseTransferredResponseMedia(response);
+      return { ok: false, reason: "stale_request" };
+    }
+    if (!response.ok) {
+      if (response.reason === "chunk_missing") {
+        this.knownChunks.delete(req.chunkKey);
+        return { ok: false, reason: "decode_failed" };
+      }
+      if (response.reason === "stale_preview" || response.reason === "preview_failed") {
+        return { ok: false, reason: "decode_failed" };
+      }
+      return { ok: false, reason: response.reason };
+    }
+    if (response.op !== "decodeVideoFrameDirect") {
+      releaseTransferredResponseMedia(response);
+      return { ok: false, reason: "decode_failed" };
+    }
+    this.knownChunks.add(req.chunkKey);
+    return {
+      ok: true,
+      channelId: response.channelId,
+      presentationGeneration: response.presentationGeneration,
+      width: response.width,
+      height: response.height,
+      frameIndex: response.frameIndex,
+      gopStartDecodeIndex: response.gopStartDecodeIndex,
+      targetTimestampUs: response.targetTimestampUs,
+      codec: response.codec,
+      demuxMs: response.demuxMs,
+      queueMs: response.queueMs,
+      codecMs: response.codecMs,
+      bitmapMs: response.bitmapMs,
+      stats: response.stats,
+    };
+  }
+
   async decodeKeyframePreview(args: {
     chunkKey: string;
     chunkBytes: ArrayBuffer;
@@ -459,6 +616,7 @@ export class VideoDecodeWorkerClient {
 
   clear(): void {
     this.knownChunks.clear();
+    this.attachedRenderChannels.clear();
     if (!this.worker || this.disposed || this.failed) return;
     const id = this.nextId++;
     void this.send({ id, op: "clear" });
@@ -468,6 +626,7 @@ export class VideoDecodeWorkerClient {
     if (this.disposed) return;
     this.disposed = true;
     this.knownChunks.clear();
+    this.attachedRenderChannels.clear();
     const w = this.worker;
     this.worker = null;
     try {

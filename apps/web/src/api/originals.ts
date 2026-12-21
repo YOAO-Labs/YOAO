@@ -1,11 +1,26 @@
 import { readOriginalImageBody } from "@/utils/originalImageDisplay";
+import { clearOpfsBinaryCache } from "@/utils/opfsBinaryCache";
 import {
+  clearDecodedOriginalImages,
+  clearMemoryVerifiedBlobs,
   parseContentAddressedQuery,
   readVerifiedCachedBlob,
   readVerifiedResourceHint,
   writeVerifiedCachedBlob,
   writeVerifiedResourceHint,
 } from "@/utils/verifiedAssetCache";
+import {
+  ASSET_TRANSPORT_MAX_FULL_ORIGINAL_BYTES,
+  AssetTransportError,
+  captureAssetAuthorization,
+  executeAssetRead,
+  getAssetAuthorizationSnapshot,
+  isAssetAuthorizationCurrent,
+  isVerifiedDesktopAssetUrl,
+  registerAssetCacheInvalidator,
+  syncAssetTransportPrincipal,
+  type AssetAuthorizationPrincipal,
+} from "./assetTransport";
 import { apiClient, ApiError } from "./client";
 import type { OriginalIdentity } from "./generated";
 import { useAuthStore } from "@/stores/authStore";
@@ -29,7 +44,8 @@ interface ReadOptions {
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const uuid = new RegExp(`^${UUID}$`, "i");
 const sha = /^[0-9a-f]{64}$/;
-const MAX_BYTES = 512 * 1024 ** 2;
+const MAX_BYTES = ASSET_TRANSPORT_MAX_FULL_ORIGINAL_BYTES;
+const VERIFIED_CACHE_GEN_STORAGE_KEY = "yoao:verified-cache-gen";
 
 function invalidPath(): never {
   throw new ApiError(409, "原件身份或读取路径无效，请刷新后重试");
@@ -73,6 +89,107 @@ export function isOriginalOwnerCurrent(owner: OriginalOwner | null): boolean {
 export function originalOwnerKey(): string {
   const auth = useAuthStore.getState();
   return JSON.stringify([auth.user?.id ?? null, auth.sessionId]);
+}
+
+function syncOwnerTransportPrincipal(): AssetAuthorizationPrincipal {
+  const auth = useAuthStore.getState();
+  return syncAssetTransportPrincipal({
+    ownerKey: originalOwnerKey(),
+    sessionId: auth.sessionId ?? "",
+  });
+}
+
+export function resolveCurrentAssetPrincipal(): AssetAuthorizationPrincipal {
+  return captureOriginalOwner() ? syncOwnerTransportPrincipal() : getAssetAuthorizationSnapshot();
+}
+
+function captureAuthorizedOriginal(owner: OriginalOwner): AssetAuthorizationPrincipal {
+  return captureAssetAuthorization({
+    ownerKey: JSON.stringify([owner.userId, owner.sessionId]),
+    sessionId: owner.sessionId,
+  });
+}
+
+function cacheGenerationKey(
+  owner: OriginalOwner,
+  scope: string,
+  contentId: string,
+  sha256: string,
+): string {
+  return `${VERIFIED_CACHE_GEN_STORAGE_KEY}:${owner.userId}:${owner.sessionId}:${scope}:${contentId}:${sha256}`;
+}
+
+function recordVerifiedCacheGeneration(
+  principal: AssetAuthorizationPrincipal,
+  owner: OriginalOwner,
+  scope: string,
+  contentId: string,
+  sha256: string,
+): void {
+  try {
+    sessionStorage.setItem(
+      cacheGenerationKey(owner, scope, contentId, sha256),
+      JSON.stringify([principal.authorizationGeneration, principal.rootHandleRevision]),
+    );
+  } catch {
+    return;
+  }
+}
+
+function isVerifiedCacheEntryCurrent(
+  principal: AssetAuthorizationPrincipal,
+  owner: OriginalOwner,
+  scope: string,
+  contentId: string,
+  sha256: string,
+): boolean {
+  if (!isAssetAuthorizationCurrent(principal)) return false;
+  try {
+    const raw = sessionStorage.getItem(cacheGenerationKey(owner, scope, contentId, sha256));
+    if (!raw) return principal.authorizationGeneration === 1 && principal.rootHandleRevision === 0;
+    const parsed = JSON.parse(raw) as unknown;
+    return (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      parsed[0] === principal.authorizationGeneration &&
+      parsed[1] === principal.rootHandleRevision
+    );
+  } catch {
+    return false;
+  }
+}
+
+function purgeVerifiedCacheGenerationMarkers(): void {
+  try {
+    const prefix = `${VERIFIED_CACHE_GEN_STORAGE_KEY}:`;
+    const toDelete: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key && key.startsWith(prefix)) toDelete.push(key);
+    }
+    for (const key of toDelete) sessionStorage.removeItem(key);
+  } catch {
+    return;
+  }
+}
+
+function mapTransportError(error: unknown): never {
+  if (error instanceof AssetTransportError) {
+    if (error.code === "size_limit_exceeded") {
+      throw new ApiError(413, "原件超过当前完整下载的512MiB限制", { code: "content_too_large" });
+    }
+    if (error.code === "content_length_mismatch" || error.code === "content_digest_mismatch") {
+      throw new ApiError(409, "原件响应大小与身份不符，请刷新后重试", { code: "content_mismatch" });
+    }
+    if (
+      error.code === "desktop_capability_unannounced" ||
+      error.code === "desktop_origin_mismatch"
+    ) {
+      throw new ApiError(403, error.message, { code: error.code });
+    }
+    invalidPath();
+  }
+  throw error;
 }
 
 function requireOwner(options: ReadOptions): OriginalOwner {
@@ -179,8 +296,31 @@ export async function describeOriginal(
   }
 }
 
-function parseDownloadPath(path: string): { path: string; resource: OriginalResource } {
-  if (typeof path !== "string" || !path.startsWith("/api/v1/")) invalidPath();
+interface ParsedDownloadPath {
+  path: string;
+  resource: OriginalResource | null;
+  contentId: string;
+  sha256: string;
+  isDesktopAsset: boolean;
+}
+
+function parseDownloadPath(path: string): ParsedDownloadPath {
+  if (typeof path !== "string") invalidPath();
+  if (/^yoao-asset:/i.test(path)) {
+    if (!isVerifiedDesktopAssetUrl(path)) invalidPath();
+    const parsed = new URL(path);
+    const contentId = parsed.searchParams.get("content_id") ?? "";
+    const digest = parsed.searchParams.get("sha256") ?? "";
+    if (!uuid.test(contentId) || !sha.test(digest)) invalidPath();
+    return {
+      path: parsed.href,
+      resource: null,
+      contentId,
+      sha256: digest,
+      isDesktopAsset: true,
+    };
+  }
+  if (!path.startsWith("/api/v1/")) invalidPath();
   const url = new URL(path, "https://original.invalid");
   if (url.origin !== "https://original.invalid" || url.hash) invalidPath();
   const keys = [...url.searchParams.keys()];
@@ -210,7 +350,13 @@ function parseDownloadPath(path: string): { path: string; resource: OriginalReso
         : invalidPath();
   const expected = `/api/v1${originalResourcePath(resource)}?content_id=${contentId}&sha256=${digest}`;
   if (path !== expected) invalidPath();
-  return { path: expected.slice("/api/v1".length), resource };
+  return {
+    path: expected.slice("/api/v1".length),
+    resource,
+    contentId,
+    sha256: digest,
+    isDesktopAsset: false,
+  };
 }
 
 export function isOriginalDownloadPath(path: string): boolean {
@@ -279,7 +425,14 @@ export function reprioritizeOriginalRead(
 ): void {
   const owner = captureOriginalOwner();
   if (!owner) return;
-  const dedupeKey = JSON.stringify([owner.userId, owner.sessionId, downloadPath]);
+  const principal = captureAuthorizedOriginal(owner);
+  const dedupeKey = JSON.stringify([
+    owner.userId,
+    owner.sessionId,
+    principal.authorizationGeneration,
+    principal.rootHandleRevision,
+    downloadPath,
+  ]);
   const entry = inflightOriginalBytes.get(dedupeKey);
   if (!entry || entry.settled || entry.controller.signal.aborted) return;
   let changed = false;
@@ -298,11 +451,27 @@ export function reprioritizeOriginalRead(
 }
 
 const unbindOwner = useAuthStore.subscribe(() => {
+  syncOwnerTransportPrincipal();
   for (const job of downloads) if (!isOriginalOwnerCurrent(job.owner)) job.cancel();
+});
+if (captureOriginalOwner()) {
+  syncOwnerTransportPrincipal();
+}
+const unbindTransportInvalidator = registerAssetCacheInvalidator((event) => {
+  for (const job of downloads) job.cancel();
+  for (const entry of inflightOriginalBytes.values()) entry.controller.abort();
+  inflightOriginalBytes.clear();
+  if (event.clearCaches) {
+    purgeVerifiedCacheGenerationMarkers();
+    clearMemoryVerifiedBlobs();
+    clearDecodedOriginalImages();
+    void clearOpfsBinaryCache().catch(() => undefined);
+  }
 });
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     unbindOwner();
+    unbindTransportInvalidator();
     for (const job of downloads) {
       job.controller.abort();
       job.cancel();
@@ -397,6 +566,7 @@ function scheduleDownload<T>(
 
 interface InflightOriginalBytes {
   owner: OriginalOwner;
+  principal: AssetAuthorizationPrincipal;
   controller: AbortController;
   consumers: number;
   settled: boolean;
@@ -409,34 +579,89 @@ export async function readOriginalBytes(
   downloadPath: string,
   options: ReadOptions = {},
 ): Promise<Blob> {
-  const { path } = parseDownloadPath(downloadPath);
+  const parsed = parseDownloadPath(downloadPath);
   const owner = requireOwner(options);
+  const principal = captureAuthorizedOriginal(owner);
   const addressed = parseContentAddressedQuery(downloadPath);
-  if (addressed) {
+  if (
+    addressed &&
+    isVerifiedCacheEntryCurrent(
+      principal,
+      owner,
+      "original-bytes",
+      addressed.contentId,
+      addressed.sha256,
+    )
+  ) {
     const cached = await readVerifiedCachedBlob(owner, addressed.contentId, addressed.sha256);
     if (cached) {
-      if (!isOriginalOwnerCurrent(owner)) throw aborted();
+      if (!isOriginalOwnerCurrent(owner) || !isAssetAuthorizationCurrent(principal)) {
+        throw aborted();
+      }
       options.signal?.throwIfAborted();
       return cached;
     }
   }
-  const dedupeKey = JSON.stringify([owner.userId, owner.sessionId, downloadPath]);
+  const dedupeKey = JSON.stringify([
+    owner.userId,
+    owner.sessionId,
+    principal.authorizationGeneration,
+    principal.rootHandleRevision,
+    downloadPath,
+  ]);
   let entry = inflightOriginalBytes.get(dedupeKey);
-  if (!entry || entry.controller.signal.aborted || !isOriginalOwnerCurrent(entry.owner)) {
+  if (
+    !entry ||
+    entry.controller.signal.aborted ||
+    !isOriginalOwnerCurrent(entry.owner) ||
+    !isAssetAuthorizationCurrent(entry.principal)
+  ) {
     const controller = new AbortController();
     const created: InflightOriginalBytes = {
       owner,
+      principal,
       controller,
       consumers: 0,
       settled: false,
       promise: null!,
     };
-    created.promise = scheduleDownload({ ...options, owner, signal: controller.signal }, (signal) =>
-      apiClient.silentGetBlob(path, { signal, cache: "no-store" }),
+    created.promise = scheduleDownload(
+      { ...options, owner, signal: controller.signal },
+      async (signal) => {
+        try {
+          const result = await executeAssetRead({
+            kind: "full-original",
+            url: parsed.isDesktopAsset ? parsed.path : `/api/v1${parsed.path}`,
+            principal,
+            expected: {
+              contentId: parsed.contentId,
+              sha256: parsed.sha256,
+              verificationState: "verified",
+            },
+            maxBytes: MAX_BYTES,
+            signal,
+            ...(parsed.isDesktopAsset
+              ? {}
+              : {
+                  fetchImpl: (_input, init) => apiClient.silentGetResponse(parsed.path, init),
+                }),
+          });
+          return result.blob;
+        } catch (error) {
+          mapTransportError(error);
+        }
+      },
     )
       .then((blob) => {
-        if (addressed) {
+        if (addressed && isOriginalOwnerCurrent(owner) && isAssetAuthorizationCurrent(principal)) {
           writeVerifiedCachedBlob(owner, addressed.contentId, addressed.sha256, blob);
+          recordVerifiedCacheGeneration(
+            principal,
+            owner,
+            "original-bytes",
+            addressed.contentId,
+            addressed.sha256,
+          );
         }
         return blob;
       })
@@ -480,8 +705,11 @@ export async function readOriginalBytes(
     }
     void shared.promise.then(
       (blob) => {
-        if (!isOriginalOwnerCurrent(owner)) finish(aborted());
-        else finish(null, blob);
+        if (!isOriginalOwnerCurrent(owner) || !isAssetAuthorizationCurrent(principal)) {
+          finish(aborted());
+        } else {
+          finish(null, blob);
+        }
       },
       (error) => finish(error),
     );
@@ -507,89 +735,92 @@ export async function readTaskOriginalImage(
   const path = originalResourcePath(resource);
   const imagePath = `${path}-image`;
   const owner = requireOwner(options);
-  const hint = readVerifiedResourceHint(owner, imagePath);
+  const principal = captureAuthorizedOriginal(owner);
+  const rawHint = readVerifiedResourceHint(owner, imagePath);
+  const hint =
+    rawHint &&
+    isVerifiedCacheEntryCurrent(principal, owner, "task-image", rawHint.contentId, rawHint.sha256)
+      ? rawHint
+      : null;
   const cachedBlob = hint
     ? await readVerifiedCachedBlob(owner, hint.contentId, hint.sha256, hint.sizeBytes)
     : null;
-  const conditionalHeaders: Record<string, string> =
-    hint && cachedBlob
-      ? {
-          "If-None-Match": `"sha256:${hint.sha256}"`,
-          "X-If-Original-Content-Id": hint.contentId,
-        }
-      : {};
+  if (!isOriginalOwnerCurrent(owner) || !isAssetAuthorizationCurrent(principal)) {
+    throw aborted();
+  }
+  options.signal?.throwIfAborted();
 
   return scheduleDownload({ ...options, owner }, async (signal) => {
-    const response = await apiClient.silentGetResponse(imagePath, {
-      signal,
-      cache: "no-store",
-      redirect: "error",
-      headers: conditionalHeaders,
-    });
+    let lastRequestId: string | null = null;
     try {
-      const ownerKind = response.headers.get("X-Original-Owner-Kind");
-      const contentId = response.headers.get("X-Original-Content-Id") ?? "";
-      const sha256 = response.headers.get("X-Content-SHA256") ?? "";
-      if (response.status === 304 && hint && cachedBlob) {
-        const sizeHeader = response.headers.get("X-Original-Size-Bytes") ?? String(hint.sizeBytes);
-        if (
-          (ownerKind !== "dataset_asset" && ownerKind !== "task_original") ||
-          contentId !== hint.contentId ||
-          sha256 !== hint.sha256 ||
-          !/^\d+$/.test(sizeHeader)
-        )
-          invalidPath();
-        const identity = validateIdentity(resource, {
-          content_id: contentId,
-          owner_kind: ownerKind,
-          sha256,
-          size_bytes: Number(sizeHeader),
-          media_type: "image",
-          verification_state: "verified",
-          original_availability: "unchecked",
-          download_path: `/api/v1${path}?content_id=${contentId}&sha256=${sha256}`,
-        });
-        checkLength(cachedBlob, identity);
-        return { identity, blob: cachedBlob };
-      }
-      const length = response.headers.get("Content-Length");
-      if (
-        response.status !== 200 ||
-        (ownerKind !== "dataset_asset" && ownerKind !== "task_original") ||
-        length === null ||
-        !/^\d+$/.test(length)
-      )
-        invalidPath();
+      const result = await executeAssetRead({
+        kind: "conditional-read",
+        url: `/api/v1${imagePath}`,
+        principal,
+        cached:
+          hint && cachedBlob
+            ? {
+                blob: cachedBlob,
+                identity: {
+                  ownerKind: hint.ownerKind,
+                  contentId: hint.contentId,
+                  sha256: hint.sha256,
+                  sizeBytes: hint.sizeBytes,
+                  verificationState: "verified",
+                },
+              }
+            : null,
+        expectedOwnerKinds: ["dataset_asset", "task_original"],
+        maxBytes: MAX_BYTES,
+        signal,
+        fetchImpl: async (_input, init) => {
+          const response = await apiClient.silentGetResponse(imagePath, init);
+          lastRequestId = response.headers.get("x-request-id");
+          return response;
+        },
+        readBody: readOriginalImageBody,
+        onVerifiedCacheWrite: ({ blob, identity }) => {
+          if (!isOriginalOwnerCurrent(owner) || !isAssetAuthorizationCurrent(principal)) return;
+          writeVerifiedCachedBlob(owner, identity.contentId, identity.sha256, blob);
+          writeVerifiedResourceHint(owner, imagePath, {
+            contentId: identity.contentId,
+            sha256: identity.sha256,
+            ownerKind: identity.ownerKind,
+            sizeBytes: identity.sizeBytes,
+          });
+          recordVerifiedCacheGeneration(
+            principal,
+            owner,
+            "task-image",
+            identity.contentId,
+            identity.sha256,
+          );
+        },
+      });
       const identity = validateIdentity(resource, {
-        content_id: contentId,
-        owner_kind: ownerKind,
-        sha256,
-        size_bytes: Number(length),
+        content_id: result.identity.contentId,
+        owner_kind: result.identity.ownerKind,
+        sha256: result.identity.sha256,
+        size_bytes: result.identity.sizeBytes,
         media_type: "image",
         verification_state: "verified",
         original_availability: "unchecked",
-        download_path: `/api/v1${path}?content_id=${contentId}&sha256=${sha256}`,
+        download_path: `/api/v1${path}?content_id=${result.identity.contentId}&sha256=${result.identity.sha256}`,
       });
-      requireDownloadSize(identity.size_bytes);
-      const blob = await readOriginalImageBody(response, identity.size_bytes);
-      checkLength(blob, identity);
-      writeVerifiedCachedBlob(owner, identity.content_id, identity.sha256, blob);
-      writeVerifiedResourceHint(owner, imagePath, {
-        contentId: identity.content_id,
-        sha256: identity.sha256,
-        ownerKind: identity.owner_kind as "dataset_asset" | "task_original",
-        sizeBytes: identity.size_bytes,
-      });
-      return { identity, blob };
+      checkLength(result.blob, identity);
+      return { identity, blob: result.blob };
     } catch (error) {
-      if (error instanceof ApiError) {
-        error.requestPath = imagePath;
-        const requestId = response.headers.get("x-request-id");
-        if (requestId) error.headers = { "x-request-id": requestId };
+      let mapped: unknown = error;
+      try {
+        mapTransportError(error);
+      } catch (converted) {
+        mapped = converted;
       }
-      throw error;
-    } finally {
-      if (!response.bodyUsed) await response.body?.cancel();
+      if (mapped instanceof ApiError) {
+        mapped.requestPath = imagePath;
+        if (lastRequestId) mapped.headers = { "x-request-id": lastRequestId };
+      }
+      throw mapped;
     }
   });
 }

@@ -213,7 +213,17 @@ describe("importDatasetWizardReducer (Slice 4 unified metadata-first flow)", () 
     state = importDatasetWizardReducer(state, { type: "BEGIN_MOUNT_SOURCE" });
     state = importDatasetWizardReducer(state, {
       type: "SET_CREATED",
-      dataset: { id: "ds-saved", name: "已创建点云集" },
+      dataset: {
+        id: "ds-saved",
+        display_id: "DS-0001",
+        name: "已创建点云集",
+        description: "",
+        data_type: "point_cloud",
+        file_count: 0,
+        created_by: "u-1",
+        created_at: "2026-12-21T00:00:00Z",
+        updated_at: "2026-12-21T00:00:00Z",
+      },
     });
     state = importDatasetWizardReducer(state, {
       type: "MOUNT_SOURCE_FAILED",

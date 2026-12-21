@@ -26,12 +26,12 @@ import type {
   RasterMaskMorphologyRoiRequest,
   RasterMaskMorphologyRoiResponse,
   RasterMaskWebGpuWorkerSnapshot,
+  RasterMaskWorkerGpuResultMessage,
 } from "./rasterMaskWorkerProtocol";
 import {
   rasterMaskPackedBaseCacheCapBytes,
   RasterMaskPackedBaseCache,
 } from "./rasterMaskPackedBaseCache";
-import type { RasterMaskWebGpuProvider } from "./rasterMaskWebGpu";
 
 type WorkerScope = {
   onmessage: ((event: MessageEvent<RasterMaskWorkerRequest>) => void) | null;
@@ -42,7 +42,8 @@ const workerScope = self as unknown as WorkerScope;
 const sessions = new Map<string, RasterMaskWorkerSession>();
 const packedBaseCache = new RasterMaskPackedBaseCache();
 const webGpuGateEnabled = import.meta.env.VITE_EXPERIMENTAL_RASTER_MASK_WEBGPU !== "false";
-let webGpuProviderPromise: Promise<RasterMaskWebGpuProvider> | null = null;
+const pendingGpuDispatches = new Map<number, (message: RasterMaskWorkerGpuResultMessage) => void>();
+let nextGpuDispatchId = 0;
 
 function disabledWebGpuSnapshot(): RasterMaskWebGpuWorkerSnapshot {
   return {
@@ -61,18 +62,31 @@ function disabledWebGpuSnapshot(): RasterMaskWebGpuWorkerSnapshot {
   };
 }
 
-function webGpuProvider(): Promise<RasterMaskWebGpuProvider> | null {
-  if (!webGpuGateEnabled) return null;
-  webGpuProviderPromise ??= import("./rasterMaskWebGpu").then(
-    ({ RasterMaskWebGpuProvider }) => new RasterMaskWebGpuProvider(),
-  );
-  return webGpuProviderPromise;
-}
-
-async function resetWebGpuProvider(): Promise<void> {
-  const pending = webGpuProviderPromise;
-  webGpuProviderPromise = null;
-  (await pending?.catch(() => null))?.dispose();
+function dispatchSharedSquareDilateXor(request: {
+  id: number;
+  inputWidth: number;
+  inputHeight: number;
+  coreOffsetX: number;
+  coreOffsetY: number;
+  coreWidth: number;
+  coreHeight: number;
+  radius: number;
+  budgetBytes: number;
+  sourceWords: Uint32Array;
+  sourceWordsPerRow: number;
+}): Promise<RasterMaskWorkerGpuResultMessage> {
+  const dispatchId = ++nextGpuDispatchId;
+  return new Promise<RasterMaskWorkerGpuResultMessage>((resolve) => {
+    pendingGpuDispatches.set(dispatchId, resolve);
+    workerScope.postMessage(
+      {
+        kind: "morphology_gpu_dispatch",
+        dispatchId,
+        ...request,
+      },
+      [request.sourceWords.buffer],
+    );
+  });
 }
 
 function sessionFor(sessionId: string, sha256: string): RasterMaskWorkerSession {
@@ -370,68 +384,24 @@ async function runMorphologyRoi(
       : denseCpuMorphologyResult(session, request, totalStarted, routeFailure);
   }
 
-  let provider: RasterMaskWebGpuProvider;
-  try {
-    provider = await webGpuProvider()!;
-  } catch {
-    return packed
-      ? packedCpuMorphologyResult(
-          session,
-          request,
-          packed,
-          totalStarted,
-          "initialization-failed",
-          "cpu",
-          "device-request",
-        )
-      : denseCpuMorphologyResult(
-          session,
-          request,
-          totalStarted,
-          "initialization-failed",
-          "device-request",
-        );
+  if (!packed) {
+    return denseCpuMorphologyResult(session, request, totalStarted, "budget-insufficient");
   }
-  const shape = {
+  const sourceCopy = new Uint32Array(packed.sourceWords);
+  const gpuReply = await dispatchSharedSquareDilateXor({
+    id: request.id,
     inputWidth: request.input.width,
     inputHeight: request.input.height,
+    coreOffsetX: request.core.x - request.input.x,
+    coreOffsetY: request.core.y - request.input.y,
     coreWidth: request.core.width,
     coreHeight: request.core.height,
     radius: request.operation.radius,
     budgetBytes: request.gpuBufferBudgetBytes,
-  };
-  const preflightFailure = provider.preflightSquareDilateXor(shape);
-  if (preflightFailure) {
-    return packed
-      ? packedCpuMorphologyResult(
-          session,
-          request,
-          packed,
-          totalStarted,
-          preflightFailure,
-          "cpu",
-          provider.snapshot().lastFailureStage,
-          provider.snapshot(),
-        )
-      : denseCpuMorphologyResult(
-          session,
-          request,
-          totalStarted,
-          preflightFailure,
-          provider.snapshot().lastFailureStage,
-          provider.snapshot(),
-        );
-  }
-  if (!packed) {
-    return denseCpuMorphologyResult(session, request, totalStarted, "budget-insufficient");
-  }
-  const gpu = await provider.runSquareDilateXor({
-    ...shape,
-    sourceWords: packed.sourceWords,
+    sourceWords: sourceCopy,
     sourceWordsPerRow: packed.wordsPerRow,
-    coreOffsetX: request.core.x - request.input.x,
-    coreOffsetY: request.core.y - request.input.y,
   });
+  const gpu = gpuReply.result;
   if (!gpu.ok) {
     return packedCpuMorphologyResult(
       session,
@@ -441,7 +411,7 @@ async function runMorphologyRoi(
       gpu.reason,
       gpu.attemptedGpu ? "cpu-fallback" : "cpu",
       gpu.failureStage,
-      provider.snapshot(),
+      gpuReply.snapshot,
     );
   }
   let diff: ReturnType<typeof buildRasterMaskMorphologyPatchesFromXorWords>;
@@ -453,7 +423,11 @@ async function runMorphologyRoi(
       gpu.xorWordsPerRow,
     );
   } catch {
-    provider.failAfterReadback("patch-build");
+    workerScope.postMessage({
+      kind: "morphology_gpu_fail",
+      id: request.id,
+      stage: "patch-build",
+    });
     return packedCpuMorphologyResult(
       session,
       request,
@@ -462,7 +436,7 @@ async function runMorphologyRoi(
       "gpu-runtime-failed",
       "cpu-fallback",
       "patch-build",
-      provider.snapshot(),
+      gpuReply.snapshot,
     );
   }
   return {
@@ -546,30 +520,29 @@ workerScope.onmessage = async (event) => {
     if (sessions.size === 0) packedBaseCache.clear();
     return;
   }
+  if (request.kind === "morphology_gpu_result") {
+    const resolve = pendingGpuDispatches.get(request.dispatchId);
+    if (resolve) {
+      pendingGpuDispatches.delete(request.dispatchId);
+      resolve(request);
+    }
+    return;
+  }
   if (request.kind === "reset_webgpu") {
-    await resetWebGpuProvider();
     return;
   }
   if (request.kind === "release_compute") {
     packedBaseCache.clear();
-    await resetWebGpuProvider();
     return;
   }
 
   try {
     if (request.kind === "webgpu_warmup") {
-      const providerPromise = webGpuProvider();
-      let snapshot = disabledWebGpuSnapshot();
-      if (providerPromise) {
-        const provider = await providerPromise;
-        provider.warmup();
-        snapshot = provider.snapshot();
-      }
       workerScope.postMessage({
         kind: "webgpu_warmup",
         id: request.id,
         ok: true,
-        snapshot,
+        snapshot: disabledWebGpuSnapshot(),
       });
       return;
     }

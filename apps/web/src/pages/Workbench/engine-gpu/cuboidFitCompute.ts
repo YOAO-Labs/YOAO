@@ -6,6 +6,11 @@ import type { PointMaskDepthGate } from "../stages/three-d/geometry/pointMaskOps
 import { MIN_SIZE, type Psr } from "../stages/three-d/geometry/triview";
 import type { WorkbenchGpuReadySession, WorkbenchGpuRuntime } from "./runtime";
 import { GPU_BUFFER_USAGE, GPU_MAP_MODE, GPU_SHADER_STAGE } from "./schemas";
+import {
+  SHARED_POINT_POSITION_BYTES_PER_POINT,
+  SHARED_POINT_POSITION_FLOATS_PER_POINT,
+  type SharedPointPositionBuffer,
+} from "./sharedPointPositionBuffer";
 
 export type CuboidFitMode = "size" | "bottom" | "size_and_bottom";
 
@@ -136,7 +141,7 @@ struct DerivedBoxState {
 };
 
 @group(0) @binding(0) var<uniform> params: CuboidFitUniforms;
-@group(0) @binding(1) var<storage, read> positions: array<f32>;
+@group(0) @binding(1) var<storage, read> positions: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> fitAtomics: array<atomic<u32>, 12>;
 @group(0) @binding(3) var<storage, read_write> derivedBox: DerivedBoxState;
 @group(0) @binding(4) var<storage, read_write> chunkBounds: array<f32>;
@@ -190,16 +195,13 @@ fn csBuildChunkBounds(
   for (var step = 0u; step < 8u; step = step + 1u) {
     let idx = baseIdx + step * 256u;
     if (idx < params.pointCount) {
-      let base = idx * 3u;
-      let px = positions[base];
-      let py = positions[base + 1u];
-      let pz = positions[base + 2u];
-      loX = min(loX, px);
-      loY = min(loY, py);
-      loZ = min(loZ, pz);
-      hiX = max(hiX, px);
-      hiY = max(hiY, py);
-      hiZ = max(hiZ, pz);
+      let p = positions[idx];
+      loX = min(loX, p.x);
+      loY = min(loY, p.y);
+      loZ = min(loZ, p.z);
+      hiX = max(hiX, p.x);
+      hiY = max(hiY, p.y);
+      hiZ = max(hiZ, p.z);
     }
   }
 
@@ -293,18 +295,18 @@ fn csReduceObbPass1(
   for (var step = 0u; step < 8u; step = step + 1u) {
     let idx = baseIdx + step * 256u;
     if (idx < params.pointCount) {
-      let base = idx * 3u;
-      let px = positions[base];
+      let p = positions[idx];
+      let px = p.x;
       if (px >= params.aabbMin.x && px <= params.aabbMax.x) {
-        let py = positions[base + 1u];
+        let py = p.y;
         if (py >= params.aabbMin.y && py <= params.aabbMax.y) {
-          let pz = positions[base + 2u];
+          let pz = p.z;
           if (
             (!checkZ || pz >= params.minWorldZCutoff) &&
             pz >= params.aabbMin.z &&
             pz <= params.aabbMax.z
           ) {
-            let dVec = vec3<f32>(px, py, pz) - params.center;
+            let dVec = p.xyz - params.center;
             let lx = dot(params.rotRow0, dVec);
             if (abs(lx) <= params.halfSize.x) {
               let ly = dot(params.rotRow1, dVec);
@@ -455,14 +457,14 @@ fn csReduceBottomPass2(
   for (var step = 0u; step < 8u; step = step + 1u) {
     let idx = baseIdx + step * 256u;
     if (idx < params.pointCount) {
-      let base = idx * 3u;
-      let px = positions[base];
+      let p = positions[idx];
+      let px = p.x;
       if (px >= bMin.x && px <= bMax.x) {
-        let py = positions[base + 1u];
+        let py = p.y;
         if (py >= bMin.y && py <= bMax.y) {
-          let pz = positions[base + 2u];
+          let pz = p.z;
           if ((!checkZ || pz >= params.minWorldZCutoff) && pz >= bMin.z && pz <= bMax.z) {
-            let dVec = vec3<f32>(px, py, pz) - bCenter;
+            let dVec = p.xyz - bCenter;
             let lx = dot(params.rotRow0, dVec);
             if (abs(lx) <= bHalf.x) {
               let ly = dot(params.rotRow1, dVec);
@@ -521,7 +523,7 @@ struct Brush3dUniforms {
 };
 
 @group(0) @binding(0) var<uniform> params: Brush3dUniforms;
-@group(0) @binding(1) var<storage, read> positions: array<f32>;
+@group(0) @binding(1) var<storage, read> positions: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> outCounter: array<atomic<u32>, 4>;
 @group(0) @binding(3) var<storage, read_write> outIndices: array<u32>;
 
@@ -535,10 +537,10 @@ fn csSelectPointMaskDisc(
     return;
   }
 
-  let base = idx * 3u;
-  let px = positions[base];
-  let py = positions[base + 1u];
-  let pz = positions[base + 2u];
+  let p = positions[idx];
+  let px = p.x;
+  let py = p.y;
+  let pz = p.z;
 
   if ((params.flags & 1u) != 0u && pz < params.zFilters.x) {
     return;
@@ -663,6 +665,25 @@ export function fitCuboidLimitsCpuFallback(
 }
 
 const MAX_BRUSH_GPU_OUTPUT_INDICES = 1_048_576;
+const STANDALONE_PACK_CHUNK_POINTS = 262_144;
+
+type PositionBufferBinding =
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "shared";
+      readonly owner: SharedPointPositionBuffer;
+      readonly buffer: GPUBuffer;
+      readonly generation: number;
+      readonly pointCount: number;
+    }
+  | {
+      readonly kind: "owned";
+      readonly buffer: GPUBuffer;
+      readonly capacityPoints: number;
+      readonly pointCount: number;
+      readonly sourceRef: Float32Array;
+      readonly sourceKey: string;
+    };
 
 export class GpuCuboidFitCompute {
   private readonly runtime: WorkbenchGpuRuntime;
@@ -692,16 +713,19 @@ export class GpuCuboidFitCompute {
   private brushReadbackBuf: GPUBuffer | null = null;
   private brushOutCapacity = 0;
 
-  private positionsBuf: GPUBuffer | null = null;
+  private ownedPositionsBuf: GPUBuffer | null = null;
+  private ownedPositionsCapacityPoints = 0;
+  private standalonePackChunk: Float32Array | null = null;
+  private boundSharedOwner: SharedPointPositionBuffer | null = null;
+  private positionBinding: PositionBufferBinding = { kind: "none" };
   private chunkBoundsBuf: GPUBuffer | null = null;
   private fitBindGroup: GPUBindGroup | null = null;
-  private positionsCapacityFloats = 0;
+  private fitBindGroupPositionsBuf: GPUBuffer | null = null;
   private chunkCapacityCount = 0;
-  private syncedPointCount = 0;
-  private syncedSourceRef: Float32Array | null = null;
-  private syncedKey = "";
+  private cpuUploadCount = 0;
   private opChain: Promise<unknown> = Promise.resolve();
   private disposed = false;
+  private invalidated = false;
 
   constructor(runtime: WorkbenchGpuRuntime, session: WorkbenchGpuReadySession) {
     this.runtime = runtime;
@@ -814,8 +838,8 @@ export class GpuCuboidFitCompute {
   }
 
   getAllocatedBytes(): number {
-    if (this.disposed) return 0;
-    const posBytes = this.positionsCapacityFloats * 4;
+    if (this.disposed || this.invalidated) return 0;
+    const posBytes = this.ownedPositionsCapacityPoints * SHARED_POINT_POSITION_BYTES_PER_POINT;
     const chunkBytes = this.chunkCapacityCount * 24;
     const brushBytes = this.brushOutCapacity * 8;
     return (
@@ -823,47 +847,63 @@ export class GpuCuboidFitCompute {
     );
   }
 
-  syncPointPositions(sourceKey: string, positions: Float32Array): boolean {
+  private isDeviceUsable(): boolean {
+    if (this.disposed || this.invalidated) return false;
+    if (this.runtime.getCircuitState().kind !== "open") return false;
+    const activeGen = this.runtime.getActiveGeneration();
+    if (activeGen !== null && activeGen !== this.session.generation) return false;
+    if (this.boundSharedOwner?.isInvalidated()) return false;
+    return true;
+  }
+
+  invalidate(): void {
+    this.invalidated = true;
+    this.dispose();
+  }
+
+  getActivePositionBuffer(): GPUBuffer | null {
+    if (this.disposed || this.invalidated) return null;
+    if (this.positionBinding.kind === "none") return null;
+    return this.positionBinding.buffer;
+  }
+
+  getCpuUploadCount(): number {
+    return this.cpuUploadCount;
+  }
+
+  bindSharedPositionBuffer(shared: SharedPointPositionBuffer | null): boolean {
     if (this.disposed) return false;
-    const pointCount = Math.floor(positions.length / 3);
-    if (pointCount <= 0) {
-      this.syncedPointCount = 0;
-      this.syncedSourceRef = null;
-      this.syncedKey = "";
+    if (!shared) {
+      this.boundSharedOwner = null;
+      if (this.positionBinding.kind === "shared") {
+        this.positionBinding = { kind: "none" };
+        this.fitBindGroup = null;
+        this.fitBindGroupPositionsBuf = null;
+      }
       return false;
     }
-    if (
-      this.positionsBuf &&
-      this.syncedPointCount === pointCount &&
-      (this.syncedSourceRef === positions || (sourceKey.length > 0 && this.syncedKey === sourceKey))
-    ) {
-      return true;
+    if (shared.session.device !== this.session.device) {
+      return false;
     }
+    if (this.ownedPositionsBuf) {
+      this.ownedPositionsBuf.destroy();
+      this.ownedPositionsBuf = null;
+      this.ownedPositionsCapacityPoints = 0;
+      this.standalonePackChunk = null;
+      if (this.positionBinding.kind === "owned") {
+        this.positionBinding = { kind: "none" };
+        this.fitBindGroup = null;
+        this.fitBindGroupPositionsBuf = null;
+      }
+    }
+    this.boundSharedOwner = shared;
+    return this.syncBoundSharedPositionBuffer();
+  }
 
+  private ensureChunkBoundsAndFitBindGroup(positionsBuf: GPUBuffer, pointCount: number): number {
     const { device } = this.session;
-    const neededFloats = pointCount * 3;
-    const neededBytes = neededFloats * 4;
-    const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 134_217_728;
-    const maxBuffer = device.limits?.maxBufferSize ?? 268_435_456;
-    if (neededBytes > maxStorage || neededBytes > maxBuffer) {
-      return false;
-    }
-
     const chunkCount = Math.max(1, Math.ceil(pointCount / 2048));
-    let recreatedBindGroup = false;
-
-    if (!this.positionsBuf || this.positionsCapacityFloats < neededFloats) {
-      this.positionsBuf?.destroy();
-      const capFloats = Math.ceil(neededFloats / 12288) * 12288;
-      const capBytes = Math.min(maxStorage, Math.max(neededBytes, capFloats * 4));
-      this.positionsBuf = device.createBuffer({
-        label: "pointcloud-compute-positions",
-        size: capBytes,
-        usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
-      });
-      this.positionsCapacityFloats = Math.floor(capBytes / 4);
-      recreatedBindGroup = true;
-    }
+    let recreatedBindGroup = this.fitBindGroupPositionsBuf !== positionsBuf;
 
     if (!this.chunkBoundsBuf || this.chunkCapacityCount < chunkCount) {
       this.chunkBoundsBuf?.destroy();
@@ -885,22 +925,20 @@ export class GpuCuboidFitCompute {
             binding: 0,
             resource: { buffer: this.session.root.unwrap(this.fitUniform.buffer) },
           },
-          { binding: 1, resource: { buffer: this.positionsBuf } },
+          { binding: 1, resource: { buffer: positionsBuf } },
           { binding: 2, resource: { buffer: this.fitAtomicsBuf } },
           { binding: 3, resource: { buffer: this.derivedBoxBuf } },
           { binding: 4, resource: { buffer: this.chunkBoundsBuf } },
         ],
       });
+      this.fitBindGroupPositionsBuf = positionsBuf;
     }
 
-    device.queue.writeBuffer(
-      this.positionsBuf,
-      0,
-      positions.buffer,
-      positions.byteOffset,
-      neededBytes,
-    );
+    return chunkCount;
+  }
 
+  private dispatchBuildChunkBounds(pointCount: number, chunkCount: number): void {
+    const { device } = this.session;
     const wgCols = Math.min(32768, chunkCount);
     const wgRows = Math.ceil(chunkCount / wgCols);
     this.fitUniform.write({
@@ -922,14 +960,134 @@ export class GpuCuboidFitCompute {
     const buildEnc = device.createCommandEncoder({ label: "cuboid-build-chunk-bounds" });
     const buildPass = buildEnc.beginComputePass();
     buildPass.setPipeline(this.buildChunksPipeline);
-    buildPass.setBindGroup(0, this.fitBindGroup);
+    buildPass.setBindGroup(0, this.fitBindGroup!);
     buildPass.dispatchWorkgroups(wgCols, wgRows, 1);
     buildPass.end();
     device.queue.submit([buildEnc.finish()]);
+  }
 
-    this.syncedPointCount = pointCount;
-    this.syncedSourceRef = positions;
-    this.syncedKey = sourceKey;
+  private syncBoundSharedPositionBuffer(): boolean {
+    if (this.disposed || !this.boundSharedOwner) return false;
+    const snap = this.boundSharedOwner.getSnapshot();
+    if (!snap || snap.pointCount <= 0) {
+      if (this.positionBinding.kind === "shared") {
+        this.positionBinding = { kind: "none" };
+        this.fitBindGroup = null;
+        this.fitBindGroupPositionsBuf = null;
+      }
+      return false;
+    }
+    if (
+      this.positionBinding.kind === "shared" &&
+      this.positionBinding.owner === this.boundSharedOwner &&
+      this.positionBinding.buffer === snap.buffer &&
+      this.positionBinding.generation === snap.generation &&
+      this.positionBinding.pointCount === snap.pointCount &&
+      this.fitBindGroup
+    ) {
+      return true;
+    }
+
+    const chunkCount = this.ensureChunkBoundsAndFitBindGroup(snap.buffer, snap.pointCount);
+    this.dispatchBuildChunkBounds(snap.pointCount, chunkCount);
+    this.positionBinding = {
+      kind: "shared",
+      owner: this.boundSharedOwner,
+      buffer: snap.buffer,
+      generation: snap.generation,
+      pointCount: snap.pointCount,
+    };
+    return true;
+  }
+
+  private ensureActivePositions(sourceKey: string, positions: Float32Array): boolean {
+    if (this.boundSharedOwner) {
+      return this.syncBoundSharedPositionBuffer();
+    }
+    return this.syncPointPositions(sourceKey, positions);
+  }
+
+  syncPointPositions(sourceKey: string, positions: Float32Array): boolean {
+    if (this.disposed) return false;
+    this.boundSharedOwner = null;
+    const pointCount = Math.floor(positions.length / 3);
+    if (pointCount <= 0) {
+      this.positionBinding = { kind: "none" };
+      return false;
+    }
+    if (
+      this.positionBinding.kind === "owned" &&
+      this.ownedPositionsBuf &&
+      this.positionBinding.pointCount === pointCount &&
+      (this.positionBinding.sourceRef === positions ||
+        (sourceKey.length > 0 && this.positionBinding.sourceKey === sourceKey))
+    ) {
+      return true;
+    }
+
+    const { device } = this.session;
+    const neededBytes = pointCount * SHARED_POINT_POSITION_BYTES_PER_POINT;
+    const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 134_217_728;
+    const maxBuffer = device.limits?.maxBufferSize ?? 268_435_456;
+    const maxBytes = Math.min(maxStorage, maxBuffer);
+    if (neededBytes > maxBytes) {
+      return false;
+    }
+
+    if (!this.ownedPositionsBuf || this.ownedPositionsCapacityPoints < pointCount) {
+      this.ownedPositionsBuf?.destroy();
+      const capPoints = Math.min(
+        Math.floor(maxBytes / SHARED_POINT_POSITION_BYTES_PER_POINT),
+        Math.ceil(pointCount / 4096) * 4096,
+      );
+      const capBytes = Math.max(neededBytes, capPoints * SHARED_POINT_POSITION_BYTES_PER_POINT);
+      this.ownedPositionsBuf = device.createBuffer({
+        label: "pointcloud-compute-positions-vec4",
+        size: capBytes,
+        usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      this.ownedPositionsCapacityPoints = Math.floor(
+        capBytes / SHARED_POINT_POSITION_BYTES_PER_POINT,
+      );
+    }
+
+    const chunkPoints = Math.min(pointCount, STANDALONE_PACK_CHUNK_POINTS);
+    const chunkFloats = chunkPoints * SHARED_POINT_POSITION_FLOATS_PER_POINT;
+    if (!this.standalonePackChunk || this.standalonePackChunk.length < chunkFloats) {
+      this.standalonePackChunk = new Float32Array(chunkFloats);
+    }
+    const staging = this.standalonePackChunk;
+    for (let offsetPoints = 0; offsetPoints < pointCount; offsetPoints += chunkPoints) {
+      const count = Math.min(chunkPoints, pointCount - offsetPoints);
+      for (let i = 0; i < count; i += 1) {
+        const src = (offsetPoints + i) * 3;
+        const dst = i * 4;
+        staging[dst] = positions[src];
+        staging[dst + 1] = positions[src + 1];
+        staging[dst + 2] = positions[src + 2];
+        staging[dst + 3] = 1;
+      }
+      device.queue.writeBuffer(
+        this.ownedPositionsBuf,
+        offsetPoints * SHARED_POINT_POSITION_BYTES_PER_POINT,
+        staging.buffer,
+        staging.byteOffset,
+        count * SHARED_POINT_POSITION_BYTES_PER_POINT,
+      );
+    }
+
+    const chunkCount = this.ensureChunkBoundsAndFitBindGroup(this.ownedPositionsBuf, pointCount);
+    this.dispatchBuildChunkBounds(pointCount, chunkCount);
+
+    this.cpuUploadCount += 1;
+    this.positionBinding = {
+      kind: "owned",
+      buffer: this.ownedPositionsBuf,
+      capacityPoints: this.ownedPositionsCapacityPoints,
+      pointCount,
+      sourceRef: positions,
+      sourceKey,
+    };
     return true;
   }
 
@@ -948,9 +1106,13 @@ export class GpuCuboidFitCompute {
     mode: CuboidFitMode,
     options?: CuboidFitComputeOptions,
     sourceKey = "",
+    signal?: AbortSignal,
   ): Promise<CuboidFitComputeResult> {
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Cuboid fit device invalidated", "AbortError");
+    }
     return this.enqueueOp(() =>
-      this.fitCuboidLimitsSerial(positions, psr, mode, options, sourceKey),
+      this.fitCuboidLimitsSerial(positions, psr, mode, options, sourceKey, signal),
     );
   }
 
@@ -960,11 +1122,20 @@ export class GpuCuboidFitCompute {
     mode: CuboidFitMode,
     options?: CuboidFitComputeOptions,
     sourceKey = "",
+    signal?: AbortSignal,
   ): Promise<CuboidFitComputeResult> {
-    if (this.disposed || !this.syncPointPositions(sourceKey, positions) || !this.fitBindGroup) {
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Cuboid fit device invalidated", "AbortError");
+    }
+    if (
+      !this.ensureActivePositions(sourceKey, positions) ||
+      !this.fitBindGroup ||
+      this.positionBinding.kind === "none"
+    ) {
       return fitCuboidLimitsCpuFallback(positions, psr, mode, options);
     }
 
+    const activePointCount = this.positionBinding.pointCount;
     const t0 = performance.now();
     const { device } = this.session;
     const padding = options?.padding ?? 0.05;
@@ -972,13 +1143,13 @@ export class GpuCuboidFitCompute {
     const hasMinZ = typeof minWorldZ === "number" && Number.isFinite(minWorldZ);
     const boxTf = buildRotationInverseRows(psr);
 
-    const totalWg = Math.max(1, Math.ceil(this.syncedPointCount / 2048));
+    const totalWg = Math.max(1, Math.ceil(activePointCount / 2048));
     const wgCols = Math.min(32768, totalWg);
     const wgRows = Math.ceil(totalWg / wgCols);
 
     this.fitUniform.write({
       center: d.vec3f(psr.center[0], psr.center[1], psr.center[2]),
-      pointCount: this.syncedPointCount,
+      pointCount: activePointCount,
       halfSize: d.vec3f(boxTf.half[0], boxTf.half[1], boxTf.half[2]),
       flags: hasMinZ ? 1 : 0,
       aabbMin: d.vec3f(boxTf.aabbMin[0], boxTf.aabbMin[1], boxTf.aabbMin[2]),
@@ -1058,14 +1229,23 @@ export class GpuCuboidFitCompute {
       enc.resolveQuerySet(tsSet, 0, 2, tsResolve, 0);
       enc.copyBufferToBuffer(tsResolve, 0, this.fitReadbackBuf, 48, 16);
     }
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Cuboid fit device invalidated", "AbortError");
+    }
     device.queue.submit([enc.finish()]);
     const mainSubmitMs = performance.now() - t0;
 
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Cuboid fit device invalidated", "AbortError");
+    }
     const mapLen = tsSet && tsResolve ? 64 : 48;
     await this.fitReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, mapLen);
     let words: Uint32Array;
     let gpuComputeMs: number | null = null;
     try {
+      if (signal?.aborted || !this.isDeviceUsable()) {
+        throw new DOMException("Cuboid fit device invalidated", "AbortError");
+      }
       const mapped = this.fitReadbackBuf.getMappedRange(0, mapLen);
       words = new Uint32Array(mapped, 0, 12).slice();
       if (mapLen === 64) {
@@ -1075,7 +1255,9 @@ export class GpuCuboidFitCompute {
         }
       }
     } finally {
-      this.fitReadbackBuf.unmap();
+      if (!this.invalidated && this.fitReadbackBuf.mapState !== "unmapped") {
+        this.fitReadbackBuf.unmap();
+      }
     }
 
     const count1 = words[0];
@@ -1201,9 +1383,12 @@ export class GpuCuboidFitCompute {
     sourceKey = "",
     signal?: AbortSignal,
   ): Promise<Brush3dComputeResult> {
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+    }
     return this.enqueueOp(() => {
       signal?.throwIfAborted();
-      return this.selectPointMaskInScreenDiscSerial(positions, query, sourceKey);
+      return this.selectPointMaskInScreenDiscSerial(positions, query, sourceKey, signal);
     });
   }
 
@@ -1211,14 +1396,20 @@ export class GpuCuboidFitCompute {
     positions: Float32Array,
     query: Brush3dComputeQuery,
     sourceKey = "",
+    signal?: AbortSignal,
   ): Promise<Brush3dComputeResult> {
-    if (this.disposed || !this.syncPointPositions(sourceKey, positions)) {
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+    }
+    if (!this.ensureActivePositions(sourceKey, positions) || this.positionBinding.kind === "none") {
       return selectPointMaskInScreenDiscCpu(positions, query);
     }
 
+    const activePointCount = this.positionBinding.pointCount;
+    const activePositionsBuf = this.positionBinding.buffer;
     const t0 = performance.now();
     const { device, root } = this.session;
-    const maxOut = this.ensureBrushOutputCapacity(this.syncedPointCount);
+    const maxOut = this.ensureBrushOutputCapacity(activePointCount);
 
     device.queue.writeBuffer(this.brushCounterBuf, 0, new Uint32Array([0, 0, 0, 0]));
 
@@ -1244,13 +1435,13 @@ export class GpuCuboidFitCompute {
     const invRx = query.discRadiusNdc[0] > 1e-6 ? 1 / query.discRadiusNdc[0] : 0;
     const invRy = query.discRadiusNdc[1] > 1e-6 ? 1 / query.discRadiusNdc[1] : 0;
 
-    const totalWg = Math.max(1, Math.ceil(this.syncedPointCount / 256));
+    const totalWg = Math.max(1, Math.ceil(activePointCount / 256));
     const wgCols = Math.min(32768, totalWg);
     const wgRows = Math.ceil(totalWg / wgCols);
 
     this.brushUniform.write({
       camPos: d.vec3f(query.cameraPosition[0], query.cameraPosition[1], query.cameraPosition[2]),
-      pointCount: this.syncedPointCount,
+      pointCount: activePointCount,
       aoiCenter: filter.aoiBox
         ? d.vec3f(filter.aoiBox.center[0], filter.aoiBox.center[1], filter.aoiBox.center[2])
         : d.vec3f(0, 0, 0),
@@ -1279,7 +1470,7 @@ export class GpuCuboidFitCompute {
       layout: this.brushBgl,
       entries: [
         { binding: 0, resource: { buffer: root.unwrap(this.brushUniform.buffer) } },
-        { binding: 1, resource: { buffer: this.positionsBuf! } },
+        { binding: 1, resource: { buffer: activePositionsBuf } },
         { binding: 2, resource: { buffer: this.brushCounterBuf } },
         { binding: 3, resource: { buffer: this.brushOutBuf! } },
       ],
@@ -1294,7 +1485,14 @@ export class GpuCuboidFitCompute {
 
     enc.copyBufferToBuffer(this.brushCounterBuf, 0, this.brushCounterReadbackBuf, 0, 16);
     enc.copyBufferToBuffer(this.brushOutBuf!, 0, this.brushReadbackBuf!, 0, maxOut * 4);
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+    }
     device.queue.submit([enc.finish()]);
+
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+    }
 
     const readback = this.brushReadbackBuf!;
     const pointIndices: number[] = [];
@@ -1303,6 +1501,9 @@ export class GpuCuboidFitCompute {
         this.brushCounterReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, 16),
         readback.mapAsync(GPU_MAP_MODE.READ, 0, maxOut * 4),
       ]);
+      if (signal?.aborted || !this.isDeviceUsable()) {
+        throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+      }
       const count = new Uint32Array(this.brushCounterReadbackBuf.getMappedRange(0, 16))[0];
       if (count > maxOut) return selectPointMaskInScreenDiscCpu(positions, query);
       if (count > 0) {
@@ -1311,9 +1512,11 @@ export class GpuCuboidFitCompute {
         pointIndices.sort((a, b) => a - b);
       }
     } finally {
-      if (this.brushCounterReadbackBuf.mapState !== "unmapped")
-        this.brushCounterReadbackBuf.unmap();
-      if (readback.mapState !== "unmapped") readback.unmap();
+      if (!this.invalidated) {
+        if (this.brushCounterReadbackBuf.mapState !== "unmapped")
+          this.brushCounterReadbackBuf.unmap();
+        if (readback.mapState !== "unmapped") readback.unmap();
+      }
     }
 
     return {
@@ -1326,15 +1529,17 @@ export class GpuCuboidFitCompute {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.positionsBuf?.destroy();
-    this.positionsBuf = null;
+    this.ownedPositionsBuf?.destroy();
+    this.ownedPositionsBuf = null;
+    this.ownedPositionsCapacityPoints = 0;
+    this.standalonePackChunk = null;
+    this.boundSharedOwner = null;
+    this.positionBinding = { kind: "none" };
     this.chunkBoundsBuf?.destroy();
     this.chunkBoundsBuf = null;
     this.fitBindGroup = null;
-    this.positionsCapacityFloats = 0;
+    this.fitBindGroupPositionsBuf = null;
     this.chunkCapacityCount = 0;
-    this.syncedPointCount = 0;
-    this.syncedSourceRef = null;
     this.fitUniform.buffer.destroy();
     this.brushUniform.buffer.destroy();
     this.fitAtomicsBuf.destroy();

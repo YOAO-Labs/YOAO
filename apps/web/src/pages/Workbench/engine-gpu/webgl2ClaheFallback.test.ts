@@ -3,7 +3,7 @@ import {
   DEFAULT_MEDIA_ENHANCE_ADVANCED,
   resolveMediaEnhanceFullParams,
 } from "../stage/shared/mediaImageEnhancer";
-import { WebGl2ClaheFallbackRenderer } from "./webgl2ClaheFallback";
+import { flipAndUnpremultiplyWebGlRgba, WebGl2ClaheFallbackRenderer } from "./webgl2ClaheFallback";
 
 function createFakeWebGl2Context(canvas: HTMLCanvasElement) {
   let nextTex = 1;
@@ -69,6 +69,7 @@ function createFakeWebGl2Context(canvas: HTMLCanvasElement) {
     uniform1f: vi.fn(),
     uniform2f: vi.fn(),
     drawArrays: vi.fn(),
+    readPixels: vi.fn(),
   };
   return gl;
 }
@@ -317,6 +318,63 @@ describe("WebGl2ClaheFallbackRenderer", () => {
     ).toBe(true);
     expect(proxyCtx.getImageData).toHaveBeenCalledTimes(2);
 
+    renderer.dispose();
+  });
+
+  it("flips Y-axis and unpremultiplies premultiplied WebGL RGBA in renderAndReadbackRgba", () => {
+    const { getGl } = installCanvasMocks();
+    const canvas = document.createElement("canvas");
+    const renderer = new WebGl2ClaheFallbackRenderer(canvas);
+    const gl = getGl();
+
+    gl.readPixels.mockImplementation(
+      (
+        _x: number,
+        _y: number,
+        _w: number,
+        _h: number,
+        _format: number,
+        _type: number,
+        pixels: Uint8Array,
+      ) => {
+        pixels.set([100, 50, 25, 128, 0, 0, 0, 0, 10, 20, 30, 255, 64, 32, 16, 128]);
+      },
+    );
+
+    const frame = {
+      viewport: { canvasWidth: 2, canvasHeight: 2, dpr: 1, panX: 0, panY: 0, scale: 1 },
+      baseImage: null,
+      imageWidth: 2,
+      imageHeight: 2,
+      tiles: [],
+      smoothing: false,
+      enhanceParams: { ...baseEnhance, clahe: { ...baseEnhance.clahe, enabled: false } },
+    };
+
+    const rgba = renderer.renderAndReadbackRgba(frame);
+    expect(rgba).toBeInstanceOf(Uint8ClampedArray);
+    expect(Array.from(rgba ?? [])).toEqual([
+      10, 20, 30, 255, 128, 64, 32, 128, 199, 100, 50, 128, 0, 0, 0, 0,
+    ]);
+    expect(gl.readPixels).toHaveBeenCalledWith(
+      0,
+      0,
+      2,
+      2,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      expect.any(Uint8Array),
+    );
+
+    gl.isContextLost.mockReturnValue(true);
+    expect(renderer.renderAndReadbackRgba(frame)).toBeNull();
+
+    const direct = flipAndUnpremultiplyWebGlRgba(
+      new Uint8Array([200, 100, 50, 128, 255, 255, 255, 255]),
+      1,
+      2,
+    );
+    expect(Array.from(direct)).toEqual([255, 255, 255, 255, 255, 199, 100, 128]);
     renderer.dispose();
   });
 });

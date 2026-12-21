@@ -1,4 +1,4 @@
-# 0219 — 全模态 DatasetSource 接入能力矩阵、不可变原件与执行所有权
+# 0220 — 全模态 DatasetSource 接入能力矩阵、不可变原件与执行所有权
 
 - **Status:** Accepted
 - **Date:** 2026-12-21

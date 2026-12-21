@@ -9,8 +9,13 @@ import {
   resolveVideoChunkDecoderEnabled,
   type DecodedVideoFrameBitmap,
 } from "./useVideoChunkDecoder";
-import { captureOriginalOwner } from "@/api/originals";
-import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
+import {
+  assertAssetAuthorizationCurrent,
+  buildAuthorizedCacheKey,
+  registerAssetCacheInvalidator,
+} from "@/api/assetTransport";
+import { captureOriginalOwner, resolveCurrentAssetPrincipal } from "@/api/originals";
+import { clearOpfsBinaryCache, readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import { readVerifiedCachedBlob, writeVerifiedCachedBlob } from "@/utils/verifiedAssetCache";
 import {
   getWorkbenchMediaBudget,
@@ -21,9 +26,9 @@ import {
   assertVideoDerivativeOwner,
   assertVideoSamplesIdentity,
   isVideoGeneration,
+  readVideoChunk,
   useVideoDerivativeOwnerKey,
   videoDerivativeKey,
-  verifyVideoChunkBytes,
   retryPreparingVideoMetadata,
   retryTransientVideoDerivative,
   transientVideoDerivativeRetryDelay,
@@ -485,6 +490,19 @@ export function useVideoPreciseFrame({
     setChunkCacheVersion((v) => v + 1);
   }, [chunkBudgetBytes]);
 
+  useEffect(() => {
+    return registerAssetCacheInvalidator((event) => {
+      chunkBytesCacheRef.current.clear();
+      chunkBudgetHandleRef.current?.syncBytes(0);
+      setChunkCacheVersion((v) => v + 1);
+      setPaintedFrame(null);
+      decoderRef.current.clear();
+      if (event.clearCaches) {
+        void clearOpfsBinaryCache("video-chunks-v1").catch(() => undefined);
+      }
+    });
+  }, []);
+
   const bytesQuery = useQuery({
     queryKey: [
       "video-chunk-bytes",
@@ -497,8 +515,15 @@ export function useVideoPreciseFrame({
     ],
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       assertVideoDerivativeOwner(ownerKey, signal);
+      const principal = resolveCurrentAssetPrincipal();
+      assertAssetAuthorizationCurrent(principal, signal);
       const source = bytesSource as ChunkBytesSource;
-      const cacheKey = JSON.stringify([ownerKey, source.identityKey]);
+      const cacheKey = JSON.stringify([
+        ownerKey,
+        principal.authorizationGeneration,
+        principal.rootHandleRevision,
+        source.identityKey,
+      ]);
       const cached = chunkBytesCacheRef.current.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
         setChunkByteCacheHits((n) => n + 1);
@@ -514,12 +539,17 @@ export function useVideoPreciseFrame({
       let buffer: ArrayBuffer | null = null;
       const opfsKey =
         owner && source.identity.output_id && source.identity.sha256
-          ? `${ownerKey}|${source.identity.output_id}|${source.identity.sha256}`
+          ? buildAuthorizedCacheKey(
+              principal,
+              "video-chunks-v1",
+              `${ownerKey}|${source.identity.output_id}|${source.identity.sha256}`,
+            )
           : null;
       if (opfsKey) {
         const opfsBytes = await readOpfsBinary("video-chunks-v1", opfsKey);
         if (opfsBytes && opfsBytes.byteLength > 0) {
           assertVideoDerivativeOwner(ownerKey, signal);
+          assertAssetAuthorizationCurrent(principal, signal);
           const copy = new Uint8Array(opfsBytes.byteLength);
           copy.set(opfsBytes);
           buffer = copy.buffer;
@@ -533,6 +563,7 @@ export function useVideoPreciseFrame({
         );
         if (persisted) {
           assertVideoDerivativeOwner(ownerKey, signal);
+          assertAssetAuthorizationCurrent(principal, signal);
           buffer = await persisted.arrayBuffer();
           if (opfsKey && buffer.byteLength > 0) {
             void writeOpfsBinary("video-chunks-v1", opfsKey, new Uint8Array(buffer)).catch(
@@ -542,15 +573,10 @@ export function useVideoPreciseFrame({
         }
       }
       if (!buffer) {
-        const res = await fetch(bytesSource?.url as string, { signal });
-        if (!res.ok) {
-          const e = new Error(`chunk bytes HTTP ${res.status}`);
-          (e as { status?: number }).status = res.status;
-          throw e;
-        }
-        buffer = await res.arrayBuffer();
-        await verifyVideoChunkBytes(buffer, source.identity);
+        const blob = await readVideoChunk(source.url, source.identity, principal, signal);
+        buffer = await blob.arrayBuffer();
         assertVideoDerivativeOwner(ownerKey, signal);
+        assertAssetAuthorizationCurrent(principal, signal);
         if (opfsKey && buffer.byteLength > 0) {
           void writeOpfsBinary("video-chunks-v1", opfsKey, new Uint8Array(buffer)).catch(
             () => undefined,
@@ -561,10 +587,12 @@ export function useVideoPreciseFrame({
             owner,
             source.identity.output_id,
             source.identity.sha256,
-            new Blob([buffer], { type: "video/mp4" }),
+            blob.type === "video/mp4" ? blob : blob.slice(0, blob.size, "video/mp4"),
           );
         }
       }
+      assertVideoDerivativeOwner(ownerKey, signal);
+      assertAssetAuthorizationCurrent(principal, signal);
       const fetchMs =
         typeof performance !== "undefined" ? Math.round(performance.now() - startedAt) : 0;
       setBytesFetched((n) => n + buffer.byteLength);

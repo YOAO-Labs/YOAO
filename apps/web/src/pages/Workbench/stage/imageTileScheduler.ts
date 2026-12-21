@@ -1,6 +1,15 @@
+import {
+  buildAuthorizedCacheKey,
+  fetchAssetBlobWithTransport,
+  isAssetAuthorizationCurrent,
+  readAssetBlobBytes,
+  registerAssetCacheInvalidator,
+  type AssetAuthorizationPrincipal,
+} from "@/api/assetTransport";
 import { tasksApi } from "@/api/tasks";
-import { originalOwnerKey } from "@/api/originals";
-import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
+import { originalOwnerKey, resolveCurrentAssetPrincipal } from "@/api/originals";
+import { clearOpfsBinaryCache, readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
+import type { GpuMediaImageSource } from "../engine-gpu/schemas";
 import {
   chooseImagePyramidLevel,
   imageTileGeometry,
@@ -17,7 +26,7 @@ import type {
 } from "./shared/rasterResourceCoordinator";
 
 export interface LoadedImageTile extends ImageTileGeometry {
-  image: CanvasImageSource;
+  image: GpuMediaImageSource;
 }
 
 export interface ImageTileResourceSnapshot {
@@ -54,7 +63,7 @@ export interface ImageTileResourceSnapshot {
 }
 
 export interface DecodedImageTile {
-  image: CanvasImageSource;
+  image: GpuMediaImageSource;
   width: number;
   height: number;
   kind: "bitmap" | "html";
@@ -91,6 +100,7 @@ export interface ImageTileSchedulerOptions {
   resourceCoordinator?: RasterResourceCoordinator;
   resourceOwner?: string;
   usePersistentTileCache?: boolean;
+  requireTransferableBitmap?: boolean;
 }
 
 interface ActiveTileLoad {
@@ -112,10 +122,17 @@ function intersects(left: PixelRect, right: PixelRect): boolean {
   );
 }
 
-async function defaultFetchBlob(url: string, signal: AbortSignal): Promise<Blob> {
-  const response = await fetch(url, { signal, credentials: "same-origin" });
-  if (!response.ok) throw new Error(`tile_fetch_${response.status}`);
-  return response.blob();
+async function defaultFetchBlob(
+  url: string,
+  signal: AbortSignal,
+  principal: AssetAuthorizationPrincipal,
+): Promise<Blob> {
+  const { blob } = await fetchAssetBlobWithTransport(url, {
+    principal,
+    signal,
+    credentials: "same-origin",
+  });
+  return blob;
 }
 
 async function loadHtmlImage(
@@ -158,34 +175,49 @@ async function loadHtmlImage(
   });
 }
 
+export async function decodeBlobToTransferableTile(
+  blob: Blob,
+  signal: AbortSignal,
+): Promise<DecodedImageTile | null> {
+  if (typeof createImageBitmap !== "function") {
+    return null;
+  }
+  const bitmap = await createImageBitmap(blob);
+  if (signal.aborted) {
+    bitmap.close();
+    throw new DOMException("Aborted", "AbortError");
+  }
+  let released = false;
+  return {
+    image: bitmap,
+    width: bitmap.width,
+    height: bitmap.height,
+    kind: "bitmap",
+    hasObjectUrl: false,
+    release: () => {
+      if (released) return;
+      released = true;
+      bitmap.close();
+    },
+  };
+}
+
 async function defaultDecodeBlob(
   blob: Blob,
   _geometry: ImageTileGeometry,
   signal: AbortSignal,
+  requireTransferableBitmap = false,
 ): Promise<DecodedImageTile> {
   if (typeof createImageBitmap === "function") {
     try {
-      const bitmap = await createImageBitmap(blob);
-      if (signal.aborted) {
-        bitmap.close();
-        throw new DOMException("Aborted", "AbortError");
-      }
-      let released = false;
-      return {
-        image: bitmap,
-        width: bitmap.width,
-        height: bitmap.height,
-        kind: "bitmap",
-        hasObjectUrl: false,
-        release: () => {
-          if (released) return;
-          released = true;
-          bitmap.close();
-        },
-      };
+      const transferable = await decodeBlobToTransferableTile(blob, signal);
+      if (transferable) return transferable;
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted || requireTransferableBitmap) throw error;
     }
+  }
+  if (requireTransferableBitmap) {
+    throw new Error("transferable_bitmap_unavailable");
   }
   const { image, objectUrl } = await loadHtmlImage(blob, signal);
   let released = false;
@@ -244,12 +276,17 @@ export class ImageTileScheduler {
   private urlRefreshes = 0;
   private readonly resourceOwner: string;
   private unregisterResourceEvictor: (() => void) | null = null;
+  private unregisterTransportInvalidator: (() => void) | null = null;
+  private principal: AssetAuthorizationPrincipal = resolveCurrentAssetPrincipal();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryAt = 0;
 
   constructor(options: ImageTileSchedulerOptions) {
     this.options = options;
     this.resourceOwner = options.resourceOwner ?? "background";
+    this.unregisterTransportInvalidator = registerAssetCacheInvalidator((event) => {
+      this.handleAuthorizationRevoked(event.clearCaches);
+    });
     if (options.resourceCoordinator) {
       this.unregisterResourceEvictor = options.resourceCoordinator.registerEvictor({
         owner: this.resourceOwner,
@@ -539,17 +576,46 @@ export class ImageTileScheduler {
     return resource ? { resource } : {};
   }
 
+  private handleAuthorizationRevoked(clearCaches: boolean): void {
+    this.principal = resolveCurrentAssetPrincipal();
+    this.signController?.abort();
+    this.signController = null;
+    for (const active of this.active.values()) {
+      active.controller.abort();
+      this.aborted += 1;
+    }
+    for (const key of [...this.cache.keys()]) {
+      this.releaseCacheEntry(key);
+    }
+    for (const queued of this.queue) {
+      queued.url = undefined;
+    }
+    this.drawableTiles = null;
+    if (clearCaches) {
+      void clearOpfsBinaryCache("image-tiles-v1").catch(() => undefined);
+    }
+    this.notify();
+  }
+
   private async fetchAndDecode(item: QueueEntry, controller: AbortController): Promise<void> {
     let decoded: DecodedImageTile | null = null;
+    const principal = this.principal;
     try {
+      if (!isAssetAuthorizationCurrent(principal)) {
+        throw new DOMException("Asset transport authorization revoked", "AbortError");
+      }
       const useOpfs = this.options.usePersistentTileCache ?? !this.options.fetchBlob;
       const opfsKey = useOpfs
-        ? `${originalOwnerKey()}|${this.options.taskId}|${this.options.sourceIdentity}|${this.options.generation}|${item.geometry.key}`
+        ? buildAuthorizedCacheKey(
+            principal,
+            "image-tiles-v1",
+            `${originalOwnerKey()}|${this.options.taskId}|${this.options.sourceIdentity}|${this.options.generation}|${item.geometry.key}`,
+          )
         : null;
       let blob: Blob | null = null;
       if (opfsKey) {
         const cachedBytes = await readOpfsBinary("image-tiles-v1", opfsKey);
-        if (cachedBytes && !controller.signal.aborted) {
+        if (cachedBytes && !controller.signal.aborted && isAssetAuthorizationCurrent(principal)) {
           const copy = new Uint8Array(cachedBytes.byteLength);
           copy.set(cachedBytes);
           blob = new Blob([copy.buffer]);
@@ -557,20 +623,33 @@ export class ImageTileScheduler {
         }
       }
       if (!blob) {
+        if (!isAssetAuthorizationCurrent(principal)) {
+          throw new DOMException("Asset transport authorization revoked", "AbortError");
+        }
         blob = this.options.fetchBlob
           ? await this.options.fetchBlob(item.url!, controller.signal)
-          : await defaultFetchBlob(item.url!, controller.signal);
+          : await defaultFetchBlob(item.url!, controller.signal, principal);
+        if (!isAssetAuthorizationCurrent(principal)) {
+          throw new DOMException("Asset transport authorization revoked", "AbortError");
+        }
         this.requestedBytes += blob.size;
         if (opfsKey && !controller.signal.aborted && blob.size > 0) {
-          void blob
-            .arrayBuffer()
-            .then((buf) => writeOpfsBinary("image-tiles-v1", opfsKey, new Uint8Array(buf)))
+          void readAssetBlobBytes(blob)
+            .then((bytes) => {
+              if (!isAssetAuthorizationCurrent(principal)) return;
+              return writeOpfsBinary("image-tiles-v1", opfsKey, bytes);
+            })
             .catch(() => undefined);
         }
       }
       decoded = this.options.decodeBlob
         ? await this.options.decodeBlob(blob, item.geometry, controller.signal)
-        : await defaultDecodeBlob(blob, item.geometry, controller.signal);
+        : await defaultDecodeBlob(
+            blob,
+            item.geometry,
+            controller.signal,
+            this.options.requireTransferableBitmap ?? false,
+          );
       if (decoded.kind === "bitmap") this.bitmapsCreated += 1;
       if (
         decoded.width !== item.geometry.decodedWidth ||
@@ -578,7 +657,12 @@ export class ImageTileScheduler {
       ) {
         throw new Error("tile_dimension_mismatch");
       }
-      if (controller.signal.aborted || !this.desired.has(item.geometry.key) || this.disposed) {
+      if (
+        controller.signal.aborted ||
+        !isAssetAuthorizationCurrent(principal) ||
+        !this.desired.has(item.geometry.key) ||
+        this.disposed
+      ) {
         this.staleCommits += 1;
         this.releaseUncommitted(decoded);
         decoded = null;
@@ -834,6 +918,8 @@ export class ImageTileScheduler {
     this.retryTimer = null;
     this.retryAt = 0;
     this.reservedBytes = 0;
+    this.unregisterTransportInvalidator?.();
+    this.unregisterTransportInvalidator = null;
     this.unregisterResourceEvictor?.();
     this.unregisterResourceEvictor = null;
     this.listeners.clear();
