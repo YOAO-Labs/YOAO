@@ -10,6 +10,7 @@ import {
 import {
   GpuOctreeCullUnpackPipeline,
   OCTREE_UNPACK_CULL_WGSL,
+  OCTREE_UNPACK_DIRECT_WGSL,
   decodePackedOctreeNodeV1,
   encodePackedOctreeNodeV1,
   type AapPointCloudLodManifestV1,
@@ -343,6 +344,69 @@ function createMockWebGpuHarness() {
                   outColF32[slot * 3 + 1] = decoded.heightColors[i * 3 + 1];
                   outColF32[slot * 3 + 2] = decoded.heightColors[i * 3 + 2];
                 }
+              } else if (step.entryPoint === "csUnpackOctreeNodeDirect") {
+                const uniformBuf = step.bg.entries.get(0);
+                const packedBuf = step.bg.entries.get(1);
+                const outPosBuf = step.bg.entries.get(3);
+                const outColBuf = step.bg.entries.get(4);
+                if (!uniformBuf || !packedBuf || !outPosBuf || !outColBuf) continue;
+                const uf32 = new Float32Array(
+                  uniformBuf.data.buffer,
+                  uniformBuf.data.byteOffset,
+                  16,
+                );
+                const uu32 = new Uint32Array(
+                  uniformBuf.data.buffer,
+                  uniformBuf.data.byteOffset,
+                  16,
+                );
+                const pointCount = uu32[3];
+                const flags = uu32[7];
+                const outputOffset = uu32[11];
+                const maxOutPoints = uu32[14];
+                const bounds: [number, number, number, number, number, number] = [
+                  uf32[0],
+                  uf32[1],
+                  uf32[2],
+                  uf32[0] + uf32[4],
+                  uf32[1] + uf32[5],
+                  uf32[2] + uf32[6],
+                ];
+                const hasRgb = (flags & 2) !== 0;
+                const preferRgb = (flags & 16) !== 0;
+                const attrs = hasRgb ? (["xyz", "rgb"] as const) : (["xyz"] as const);
+                const zMin = uf32[12];
+                const invZSpan = uf32[13];
+                const zMax = invZSpan > 0 ? zMin + 1 / invZSpan : zMin;
+                const decoded = decodePackedOctreeNodeV1(
+                  packedBuf.data,
+                  { point_count: pointCount, bounds },
+                  attrs,
+                  { zMin, zMax },
+                );
+                const outPosF32 = new Float32Array(
+                  outPosBuf.data.buffer,
+                  outPosBuf.data.byteOffset,
+                  outPosBuf.data.byteLength / 4,
+                );
+                const outColF32 = new Float32Array(
+                  outColBuf.data.buffer,
+                  outColBuf.data.byteOffset,
+                  outColBuf.data.byteLength / 4,
+                );
+                const srcColors =
+                  preferRgb && decoded.nativeRgb ? decoded.nativeRgb : decoded.heightColors;
+                for (let i = 0; i < decoded.pointCount && outputOffset + i < maxOutPoints; i += 1) {
+                  const slot = outputOffset + i;
+                  outPosF32[slot * 4] = decoded.positions[i * 3];
+                  outPosF32[slot * 4 + 1] = decoded.positions[i * 3 + 1];
+                  outPosF32[slot * 4 + 2] = decoded.positions[i * 3 + 2];
+                  outPosF32[slot * 4 + 3] = 1;
+                  outColF32[slot * 4] = srcColors[i * 3];
+                  outColF32[slot * 4 + 1] = srcColors[i * 3 + 1];
+                  outColF32[slot * 4 + 2] = srcColors[i * 3 + 2];
+                  outColF32[slot * 4 + 3] = 1;
+                }
               }
             }
           }
@@ -674,6 +738,129 @@ describe("SharedPointPositionBuffer and vec4<f32> compute unification", () => {
     for (const spy of mapAsyncSpies) {
       expect(spy).not.toHaveBeenCalled();
     }
+    expect(harness.runtime.getStatus(true).pointCloudVramBytes).toBe(0);
+  });
+
+  it("unpacks octree nodes directly into shared vec4 position and color GPUBuffers with zero mapAsync readbacks", () => {
+    expect(OCTREE_UNPACK_DIRECT_WGSL).toContain(
+      "var<storage, read_write> outPositions: array<vec4<f32>>",
+    );
+    expect(OCTREE_UNPACK_DIRECT_WGSL).toContain(
+      "var<storage, read_write> outColors: array<vec4<f32>>",
+    );
+    const harness = createMockWebGpuHarness();
+    const shared = new SharedPointPositionBuffer(harness.runtime, harness.session, {
+      label: "test-direct-octree",
+    });
+    const pipeline = new GpuOctreeCullUnpackPipeline(harness.runtime, harness.session);
+
+    const boundsA: [number, number, number, number, number, number] = [0, 0, 0, 10, 10, 10];
+    const boundsB: [number, number, number, number, number, number] = [10, 0, 0, 20, 10, 10];
+    const posA = new Float32Array([1, 2, 3, 4, 5, 6]);
+    const posB = new Float32Array([12, 3, 4, 18, 7, 8]);
+    const rgbA = new Float32Array([1, 0, 0, 0, 1, 0]);
+    const rgbB = new Float32Array([0, 0, 1, 1, 1, 0]);
+    const packedA = encodePackedOctreeNodeV1({ bounds: boundsA, positions: posA, nativeRgb: rgbA });
+    const packedB = encodePackedOctreeNodeV1({ bounds: boundsB, positions: posB, nativeRgb: rgbB });
+    const manifest: AapPointCloudLodManifestV1 = {
+      schema_version: "aap-pointcloud-lod/v1",
+      generation: 1,
+      source_fingerprint: "octree-direct-v1",
+      total_points: 4,
+      axis_convention: "iso_8855",
+      bounds: { min: [0, 0, 0], max: [20, 10, 10] },
+      attributes: ["xyz", "rgb"],
+      node_format: "aap-pcnode-packed-v1",
+      chunk_file: {
+        content_id: "direct-c",
+        sha256: "direct-s",
+        size_bytes: packedA.byteLength + packedB.byteLength,
+      },
+      nodes: [
+        {
+          id: "n0",
+          parent: null,
+          depth: 0,
+          point_count: 2,
+          spacing: 1,
+          bounds: boundsA,
+          byte_offset: 0,
+          byte_length: packedA.byteLength,
+        },
+        {
+          id: "n1",
+          parent: "n0",
+          depth: 1,
+          point_count: 2,
+          spacing: 0.5,
+          bounds: boundsB,
+          byte_offset: packedA.byteLength,
+          byte_length: packedB.byteLength,
+        },
+      ],
+    };
+
+    const target = shared.prepareDirectGpuWrite(4, { withColorBuffer: true });
+    expect(target?.colorBuffer).not.toBeNull();
+    const mapAsyncSpies = harness.createdBuffers.map((buf) => vi.spyOn(buf, "mapAsync"));
+
+    const direct = pipeline.unpackBatchDirectToGpu({
+      manifest,
+      nodes: [
+        { node: manifest.nodes[0], packedBytes: packedA },
+        { node: manifest.nodes[1], packedBytes: packedB },
+      ],
+      maxPoints: 4,
+      targetPositionBuffer: target!.positionBuffer,
+      targetColorBuffer: target!.colorBuffer!,
+      targetCapacityPoints: target!.capacityPoints,
+      preferNativeRgb: true,
+    });
+    expect(direct).not.toBeNull();
+    expect(direct!.backend).toBe("webgpu");
+    expect(direct!.pointCount).toBe(4);
+    expect(direct!.readbackCount).toBe(0);
+    expect(pipeline.getReadbackCounters()).toEqual({
+      directGpuUnpackCount: 1,
+      normalRefinementReadbackCount: 0,
+      diagnosticReadbackCount: 0,
+    });
+
+    const snap = shared.commitDirectGpuWrite({
+      sourceKind: "octree",
+      sourceKey: "octree:direct:1",
+      sourceIdentity: manifest.source_fingerprint,
+      sceneGeneration: 1,
+      pointVersion: 1,
+      activeNodeIds: ["n0", "n1"],
+      pointCount: direct!.pointCount,
+      hasDirectColors: true,
+    });
+    expect(snap?.buffer).toBe(target!.positionBuffer);
+    expect(snap?.colorBuffer).toBe(target!.colorBuffer);
+    expect(snap?.hasDirectColors).toBe(true);
+    expect(snap?.gpuDirectWriteCount).toBe(1);
+
+    const posRec = target!.positionBuffer as unknown as MockGpuBufferRecord;
+    const colRec = target!.colorBuffer as unknown as MockGpuBufferRecord;
+    const posF32 = new Float32Array(posRec.data.buffer, posRec.data.byteOffset, 16);
+    const colF32 = new Float32Array(colRec.data.buffer, colRec.data.byteOffset, 16);
+    expect(posF32[0]).toBeCloseTo(1, 3);
+    expect(posF32[4]).toBeCloseTo(4, 3);
+    expect(posF32[8]).toBeCloseTo(12, 3);
+    expect(posF32[12]).toBeCloseTo(18, 3);
+    expect(colF32[0]).toBeCloseTo(1, 2);
+    expect(colF32[5]).toBeCloseTo(1, 2);
+    expect(colF32[10]).toBeCloseTo(1, 2);
+    expect(colF32[12]).toBeCloseTo(1, 2);
+
+    for (const spy of mapAsyncSpies) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+    expect(harness.copyBufferCalls).toHaveLength(0);
+
+    pipeline.dispose();
+    shared.dispose();
     expect(harness.runtime.getStatus(true).pointCloudVramBytes).toBe(0);
   });
 });

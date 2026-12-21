@@ -330,4 +330,132 @@ describe("webgpuPointCloudLayer", () => {
     layer.dispose();
     geometry.dispose();
   });
+
+  it("binds both shared vec4 position and color GPUBuffers for GPU-direct octree layers with updateGpuDirectPointCount and color upload support", () => {
+    const createdBuffers: Array<{
+      label: string;
+      destroy: ReturnType<typeof vi.fn>;
+      size: number;
+    }> = [];
+    const writeBuffer = vi.fn();
+    const device = {
+      limits: {
+        maxStorageBufferBindingSize: 134_217_728,
+        maxBufferSize: 268_435_456,
+      },
+      createBuffer: vi.fn((desc: GPUBufferDescriptor) => {
+        const buf = {
+          label: desc.label ?? "",
+          size: desc.size,
+          usage: desc.usage,
+          destroy: vi.fn(),
+        };
+        createdBuffers.push(buf);
+        return buf as unknown as GPUBuffer;
+      }),
+      queue: {
+        writeBuffer,
+      },
+    } as unknown as GPUDevice;
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator: new RasterResourceCoordinator(),
+      gpu: null,
+    });
+    const session: WorkbenchGpuReadySession = {
+      generation: 1,
+      workbenchId: "direct-layer-wb",
+      domain: "3d-multimodal",
+      root: {} as WorkbenchGpuReadySession["root"],
+      device,
+      adapterInfo: {
+        vendor: "nvidia",
+        architecture: "ampere",
+        device: "rtx-3090",
+        description: "RTX 3090",
+        isFallbackAdapter: false,
+      },
+      hasTimestampQuery: false,
+      hasCoreFeaturesAndLimits: true,
+      negotiatedFeatures: ["core-features-and-limits"],
+      preferredFormat: "bgra8unorm",
+    };
+
+    const shared = new SharedPointPositionBuffer(runtime, session);
+    const target = shared.prepareDirectGpuWrite(8, { withColorBuffer: true });
+    expect(target?.colorBuffer).not.toBeNull();
+    const snap = shared.commitDirectGpuWrite({
+      sourceKind: "octree",
+      sourceKey: "octree:direct:1",
+      pointCount: 4,
+      hasDirectColors: true,
+    });
+    expect(snap).not.toBeNull();
+
+    const backendMap = new WeakMap<object, { buffer?: GPUBuffer }>();
+    const fakeRenderer = {
+      backend: {
+        isWebGPUBackend: true,
+        device,
+        get(attr: object) {
+          let entry = backendMap.get(attr);
+          if (!entry) {
+            entry = {};
+            backendMap.set(attr, entry);
+          }
+          return entry;
+        },
+        delete(attr: object) {
+          backendMap.delete(attr);
+        },
+      },
+    } as unknown as PointCloudRenderer;
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setDrawRange(0, 4);
+    const layer = createWebGpuPointCloudLayer(geometry, {
+      pointSize: 0.06,
+      sizeAttenuation: true,
+      selection: true,
+      clipping: true,
+      spreadPointBudget: true,
+      pointCapacity: snap!.capacityPoints,
+      initialPointCount: 4,
+      sharedPositions: { renderer: fakeRenderer, sharedPositions: shared },
+    });
+
+    expect(layer.getSharedPositionBuffer()).toBe(snap!.buffer);
+    expect(layer.getSharedColorBuffer()).toBe(snap!.colorBuffer);
+    expect((layer.object as THREE.Object3D & { isClippingGroup?: boolean }).isClippingGroup).toBe(
+      true,
+    );
+    expect(createdBuffers).toHaveLength(2);
+
+    shared.commitDirectGpuWrite({
+      sourceKind: "octree",
+      sourceKey: "octree:direct:2",
+      pointCount: 8,
+      hasDirectColors: true,
+    });
+    expect(layer.updateGpuDirectPointCount(8)).toBe(true);
+    expect(geometry.drawRange.count).toBe(8);
+
+    layer.setPointCount(4);
+    expect(layer.getDrawSlotMapping().interleaved).toBe(true);
+
+    const customRgb = new Float32Array(8 * 3).fill(0.5);
+    layer.updateColors(customRgb);
+    expect(writeBuffer).toHaveBeenCalled();
+
+    layer.dispose();
+    expect(createdBuffers[0].destroy).not.toHaveBeenCalled();
+    expect(createdBuffers[1].destroy).not.toHaveBeenCalled();
+    expect(layer.getSharedPositionBuffer()).toBeNull();
+    expect(layer.getSharedColorBuffer()).toBeNull();
+
+    shared.dispose();
+    expect(createdBuffers[0].destroy).toHaveBeenCalledTimes(1);
+    expect(createdBuffers[1].destroy).toHaveBeenCalledTimes(1);
+    expect(runtime.getStatus(true).pointCloudVramBytes).toBe(0);
+    geometry.dispose();
+  });
 });

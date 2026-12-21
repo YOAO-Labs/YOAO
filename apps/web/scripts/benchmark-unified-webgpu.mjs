@@ -908,6 +908,7 @@ window.__runUnifiedGpuBench = async ({
       octRefined.renderedPoints > pointBudget || !octreeRanges.some((r) => r.nodeId === focus.nodeId)) {
     throw new Error("Octree TriView refinement did not load its focus leaf within the point budget");
   }
+  const octreeReadbackCounters = octScene.getReadbackCounters();
 
   const pcdUrls = [0, 1, 2, 3].map((i) => window.location.origin + "/__pcd/frame-" + i + ".pcd");
   const pcdHost = document.createElement("div");
@@ -1211,6 +1212,8 @@ window.__runUnifiedGpuBench = async ({
       octreeTriViewLeaves: octRefined.triViewLeafCount,
       octreeRootUnpackBackend: octCold.unpackBackend,
       octreeRefinedUnpackBackend: octRefined.unpackBackend,
+      normalRefinementReadbackCount: octreeReadbackCounters.normalRefinementReadbackCount,
+      octreeDirectGpuUnpackCount: octreeReadbackCounters.directGpuUnpackCount,
       singleFilePcdColdLoad: summarize(pcdCold),
       singleFilePcdWarmLoad: summarize(pcdWarm),
       cuboidFitCpuMedianP95Ms: medianOf(cpuFitP95s),

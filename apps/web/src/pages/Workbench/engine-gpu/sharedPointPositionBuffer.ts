@@ -3,6 +3,8 @@ import { GPU_BUFFER_USAGE } from "./schemas";
 
 export const SHARED_POINT_POSITION_FLOATS_PER_POINT = 4;
 export const SHARED_POINT_POSITION_BYTES_PER_POINT = 16;
+export const SHARED_POINT_COLOR_FLOATS_PER_POINT = 4;
+export const SHARED_POINT_COLOR_BYTES_PER_POINT = 16;
 
 const CAPACITY_ALIGNMENT_POINTS = 4096;
 const PACK_STAGING_CHUNK_POINTS = 262_144;
@@ -21,11 +23,33 @@ export interface SharedPointPositionSnapshot {
   readonly activeNodeIds: readonly string[];
   readonly pointIndexStride: number;
   readonly buffer: GPUBuffer;
+  readonly colorBuffer: GPUBuffer | null;
+  readonly hasDirectColors: boolean;
   readonly device: GPUDevice;
   readonly pointCount: number;
   readonly capacityPoints: number;
   readonly byteLength: number;
+  readonly colorByteLength: number;
   readonly uploadCount: number;
+  readonly gpuDirectWriteCount: number;
+}
+
+export interface SharedPointDirectGpuWriteTarget {
+  readonly positionBuffer: GPUBuffer;
+  readonly colorBuffer: GPUBuffer | null;
+  readonly capacityPoints: number;
+}
+
+export interface SharedPointDirectGpuWriteCommitOptions {
+  readonly sourceKind: SharedPointPositionSourceKind;
+  readonly sourceKey: string;
+  readonly sourceIdentity?: string;
+  readonly sceneGeneration?: number;
+  readonly pointVersion?: number;
+  readonly activeNodeIds?: readonly string[];
+  readonly pointIndexStride?: number;
+  readonly pointCount: number;
+  readonly hasDirectColors?: boolean;
 }
 
 export interface SharedPointPositionUploadOptions {
@@ -146,15 +170,22 @@ export class SharedPointPositionBuffer {
   readonly session: WorkbenchGpuReadySession;
 
   private readonly label: string;
+  private readonly colorLabel: string;
   private readonly budgetHandle: ReturnType<WorkbenchGpuRuntime["registerBuffers"]>;
   private buffer: GPUBuffer | null = null;
+  private colorBuffer: GPUBuffer | null = null;
   private capacityPoints = 0;
+  private colorCapacityPoints = 0;
   private byteLength = 0;
+  private colorByteLength = 0;
+  private hasDirectColors = false;
   private pointCount = 0;
   private generation = 0;
   private sceneGeneration = 0;
   private pointVersion = 0;
   private uploadCount = 0;
+  private cpuUploadCount = 0;
+  private gpuDirectWriteCount = 0;
   private sourceKind: SharedPointPositionSourceKind = "raw";
   private sourceKey = "";
   private sourceIdentity = "";
@@ -171,6 +202,7 @@ export class SharedPointPositionBuffer {
   ) {
     this.session = session;
     this.label = options?.label ?? "pointcloud-shared-positions-vec4";
+    this.colorLabel = `${this.label}-colors`;
     this.budgetHandle = runtime.registerBuffers("point-cloud", session.domain, session.generation);
   }
 
@@ -186,12 +218,24 @@ export class SharedPointPositionBuffer {
     return this.disposed || this.invalidated ? null : this.buffer;
   }
 
+  getColorBuffer(): GPUBuffer | null {
+    return this.disposed || this.invalidated || !this.hasDirectColors ? null : this.colorBuffer;
+  }
+
   getGeneration(): number {
     return this.generation;
   }
 
   getUploadCount(): number {
     return this.uploadCount;
+  }
+
+  getCpuUploadCount(): number {
+    return this.cpuUploadCount;
+  }
+
+  getGpuDirectWriteCount(): number {
+    return this.gpuDirectWriteCount;
   }
 
   getPointCount(): number {
@@ -203,11 +247,12 @@ export class SharedPointPositionBuffer {
   }
 
   getAllocatedBytes(): number {
-    return this.disposed || this.invalidated ? 0 : this.byteLength;
+    return this.disposed || this.invalidated ? 0 : this.byteLength + this.colorByteLength;
   }
 
   getSnapshot(): SharedPointPositionSnapshot | null {
     if (this.disposed || this.invalidated || !this.buffer || this.pointCount <= 0) return null;
+    const activeColorBuffer = this.hasDirectColors ? this.colorBuffer : null;
     return {
       resourceId: this.resourceId,
       sessionGeneration: this.session.generation,
@@ -220,12 +265,39 @@ export class SharedPointPositionBuffer {
       activeNodeIds: this.activeNodeIds,
       pointIndexStride: this.pointIndexStride,
       buffer: this.buffer,
+      colorBuffer: activeColorBuffer,
+      hasDirectColors: Boolean(activeColorBuffer),
       device: this.session.device,
       pointCount: this.pointCount,
       capacityPoints: this.capacityPoints,
       byteLength: this.byteLength,
+      colorByteLength: activeColorBuffer ? this.colorByteLength : 0,
       uploadCount: this.uploadCount,
+      gpuDirectWriteCount: this.gpuDirectWriteCount,
     };
+  }
+
+  private syncBudget(): void {
+    this.budgetHandle.sync({
+      kind: "point-cloud",
+      bytes: this.byteLength + this.colorByteLength,
+      nodes: 0,
+      points: 0,
+    });
+  }
+
+  private destroyColorBuffer(): void {
+    const colorBuf = this.colorBuffer;
+    this.colorBuffer = null;
+    this.colorCapacityPoints = 0;
+    this.colorByteLength = 0;
+    this.hasDirectColors = false;
+    this.syncBudget();
+    try {
+      colorBuf?.destroy();
+    } catch {
+      return;
+    }
   }
 
   private ensureCapacity(neededPoints: number, minCapacityPoints?: number): boolean {
@@ -251,12 +323,135 @@ export class SharedPointPositionBuffer {
     });
     this.capacityPoints = nextCapacity;
     this.byteLength = nextBytes;
-    this.budgetHandle.sync({
-      kind: "point-cloud",
-      bytes: nextBytes,
-      nodes: 0,
-      points: 0,
+    this.syncBudget();
+    return true;
+  }
+
+  private ensureColorCapacity(neededPoints: number, minCapacityPoints?: number): boolean {
+    const { device } = this.session;
+    const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 134_217_728;
+    const maxBuffer = device.limits?.maxBufferSize ?? 268_435_456;
+    const maxBytes = Math.min(maxStorage, maxBuffer);
+    const maxPoints = Math.floor(maxBytes / SHARED_POINT_COLOR_BYTES_PER_POINT);
+    if (neededPoints > maxPoints) return false;
+    if (this.colorBuffer && this.colorCapacityPoints >= neededPoints) return true;
+
+    this.colorBuffer?.destroy();
+    const nextCapacity = alignPointCapacity(neededPoints, minCapacityPoints, maxPoints);
+    const nextBytes = nextCapacity * SHARED_POINT_COLOR_BYTES_PER_POINT;
+    this.colorBuffer = device.createBuffer({
+      label: this.colorLabel,
+      size: nextBytes,
+      usage:
+        GPU_BUFFER_USAGE.STORAGE |
+        GPU_BUFFER_USAGE.VERTEX |
+        GPU_BUFFER_USAGE.COPY_SRC |
+        GPU_BUFFER_USAGE.COPY_DST,
     });
+    this.colorCapacityPoints = nextCapacity;
+    this.colorByteLength = nextBytes;
+    this.syncBudget();
+    return true;
+  }
+
+  prepareDirectGpuWrite(
+    neededPoints: number,
+    options?: {
+      readonly minCapacityPoints?: number;
+      readonly withColorBuffer?: boolean;
+    },
+  ): SharedPointDirectGpuWriteTarget | null {
+    if (this.disposed || this.invalidated || neededPoints <= 0) return null;
+    if (!this.ensureCapacity(neededPoints, options?.minCapacityPoints) || !this.buffer) {
+      return null;
+    }
+    if (options?.withColorBuffer) {
+      if (
+        !this.ensureColorCapacity(this.capacityPoints, this.capacityPoints) ||
+        !this.colorBuffer
+      ) {
+        return null;
+      }
+      return {
+        positionBuffer: this.buffer,
+        colorBuffer: this.colorBuffer,
+        capacityPoints: this.capacityPoints,
+      };
+    }
+    return {
+      positionBuffer: this.buffer,
+      colorBuffer: null,
+      capacityPoints: this.capacityPoints,
+    };
+  }
+
+  commitDirectGpuWrite(
+    options: SharedPointDirectGpuWriteCommitOptions,
+  ): SharedPointPositionSnapshot | null {
+    if (this.disposed || this.invalidated || !this.buffer) return null;
+    const pointCount = Math.max(0, Math.min(Math.floor(options.pointCount), this.capacityPoints));
+    if (pointCount <= 0) {
+      this.clear();
+      return null;
+    }
+    const directColorsReady = Boolean(options.hasDirectColors && this.colorBuffer);
+    if (!directColorsReady && this.colorBuffer) {
+      this.destroyColorBuffer();
+    }
+    this.pointCount = pointCount;
+    this.sourceKind = options.sourceKind;
+    this.sourceKey = options.sourceKey;
+    this.sourceIdentity = options.sourceIdentity ?? options.sourceKey;
+    this.sceneGeneration = options.sceneGeneration ?? this.sceneGeneration;
+    this.pointVersion = options.pointVersion ?? this.generation + 1;
+    this.activeNodeIds = options.activeNodeIds ? [...options.activeNodeIds] : [];
+    this.pointIndexStride = Math.max(1, Math.floor(options.pointIndexStride ?? 1));
+    this.hasDirectColors = directColorsReady;
+    this.generation += 1;
+    this.gpuDirectWriteCount += 1;
+    this.uploadCount += 1;
+    return this.getSnapshot();
+  }
+
+  uploadColorsFromRgb(
+    colorsRgb: Float32Array,
+    pointCount = Math.floor(colorsRgb.length / 3),
+  ): boolean {
+    if (this.disposed || this.invalidated || !this.buffer) return false;
+    const safeCount = Math.max(0, Math.min(pointCount, Math.floor(colorsRgb.length / 3)));
+    if (safeCount <= 0) return false;
+    if (
+      !this.ensureColorCapacity(Math.max(safeCount, this.capacityPoints), this.capacityPoints) ||
+      !this.colorBuffer
+    ) {
+      return false;
+    }
+    const chunkPoints = Math.min(safeCount, PACK_STAGING_CHUNK_POINTS);
+    const neededChunkFloats = chunkPoints * SHARED_POINT_COLOR_FLOATS_PER_POINT;
+    if (!this.stagingChunk || this.stagingChunk.length < neededChunkFloats) {
+      this.stagingChunk = new Float32Array(neededChunkFloats);
+    }
+    const { queue } = this.session.device;
+    const staging = this.stagingChunk;
+    for (let offsetPoints = 0; offsetPoints < safeCount; offsetPoints += chunkPoints) {
+      const count = Math.min(chunkPoints, safeCount - offsetPoints);
+      for (let i = 0; i < count; i += 1) {
+        const src = (offsetPoints + i) * 3;
+        const dst = i * 4;
+        staging[dst] = colorsRgb[src];
+        staging[dst + 1] = colorsRgb[src + 1];
+        staging[dst + 2] = colorsRgb[src + 2];
+        staging[dst + 3] = 1;
+      }
+      queue.writeBuffer(
+        this.colorBuffer,
+        offsetPoints * SHARED_POINT_COLOR_BYTES_PER_POINT,
+        staging.buffer,
+        staging.byteOffset,
+        count * SHARED_POINT_COLOR_BYTES_PER_POINT,
+      );
+    }
+    this.hasDirectColors = true;
     return true;
   }
 
@@ -307,6 +502,11 @@ export class SharedPointPositionBuffer {
       );
     }
 
+    if (this.colorBuffer) {
+      this.destroyColorBuffer();
+    } else {
+      this.hasDirectColors = false;
+    }
     this.pointCount = pointCount;
     this.sourceKind = options.sourceKind;
     this.sourceKey = options.sourceKey;
@@ -316,6 +516,7 @@ export class SharedPointPositionBuffer {
     this.activeNodeIds = options.activeNodeIds ? [...options.activeNodeIds] : [];
     this.pointIndexStride = Math.max(1, Math.floor(options.pointIndexStride ?? 1));
     this.generation += 1;
+    this.cpuUploadCount += 1;
     this.uploadCount += 1;
     return this.getSnapshot();
   }
@@ -348,6 +549,11 @@ export class SharedPointPositionBuffer {
       pointCount * SHARED_POINT_POSITION_BYTES_PER_POINT,
     );
 
+    if (this.colorBuffer) {
+      this.destroyColorBuffer();
+    } else {
+      this.hasDirectColors = false;
+    }
     this.pointCount = pointCount;
     this.sourceKind = options.sourceKind;
     this.sourceKey = options.sourceKey;
@@ -357,6 +563,7 @@ export class SharedPointPositionBuffer {
     this.activeNodeIds = options.activeNodeIds ? [...options.activeNodeIds] : [];
     this.pointIndexStride = Math.max(1, Math.floor(options.pointIndexStride ?? 1));
     this.generation += 1;
+    this.cpuUploadCount += 1;
     this.uploadCount += 1;
     return this.getSnapshot();
   }
@@ -367,6 +574,7 @@ export class SharedPointPositionBuffer {
       this.pointCount = 0;
       this.generation += 1;
     }
+    this.hasDirectColors = false;
     this.sourceKey = "";
     this.sourceIdentity = "";
     this.activeNodeIds = [];
@@ -382,10 +590,15 @@ export class SharedPointPositionBuffer {
     if (this.disposed) return;
     this.disposed = true;
     const bufferToDestroy = this.buffer;
+    const colorBufferToDestroy = this.colorBuffer;
     this.buffer = null;
+    this.colorBuffer = null;
     this.stagingChunk = null;
     this.capacityPoints = 0;
+    this.colorCapacityPoints = 0;
     this.byteLength = 0;
+    this.colorByteLength = 0;
+    this.hasDirectColors = false;
     this.pointCount = 0;
     this.sourceKey = "";
     this.sourceIdentity = "";
@@ -394,6 +607,11 @@ export class SharedPointPositionBuffer {
     this.budgetHandle.dispose();
     try {
       bufferToDestroy?.destroy();
+    } catch {
+      void 0;
+    }
+    try {
+      colorBufferToDestroy?.destroy();
     } catch {
       return;
     }

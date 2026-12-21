@@ -739,6 +739,85 @@ fn csUnpackAndCullOctreeNode(
 }
 `;
 
+export const OCTREE_UNPACK_DIRECT_WGSL = `
+struct OctreeDirectUnpackUniforms {
+  boundsMin: vec3<f32>,
+  pointCount: u32,
+  boundsSpan: vec3<f32>,
+  flags: u32,
+  byteOffsets: vec4<u32>,
+  zRange: vec2<f32>,
+  maxOutPoints: u32,
+  workgroupCols: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: OctreeDirectUnpackUniforms;
+@group(0) @binding(1) var<storage, read> packedWords: array<u32>;
+@group(0) @binding(2) var<storage, read> heightLut: array<vec4<f32>, 256>;
+@group(0) @binding(3) var<storage, read_write> outPositions: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> outColors: array<vec4<f32>>;
+
+fn readU8(byteIndex: u32) -> u32 {
+  let word = packedWords[byteIndex >> 2u];
+  let shift = (byteIndex & 3u) * 8u;
+  return (word >> shift) & 0xffu;
+}
+
+fn readU16Le(byteIndex: u32) -> u32 {
+  return readU8(byteIndex) | (readU8(byteIndex + 1u) << 8u);
+}
+
+@compute @workgroup_size(256)
+fn csUnpackOctreeNodeDirect(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+  let idx = (wid.y * params.workgroupCols + wid.x) * 256u + lid.x;
+  if (idx >= params.pointCount) {
+    return;
+  }
+
+  let slot = params.byteOffsets.w + idx;
+  if (slot >= params.maxOutPoints) {
+    return;
+  }
+
+  let xyzBase = params.byteOffsets.x + idx * 6u;
+  let qx = f32(readU16Le(xyzBase));
+  let qy = f32(readU16Le(xyzBase + 2u));
+  let qz = f32(readU16Le(xyzBase + 4u));
+  let inv65535 = 1.0 / 65535.0;
+  let px = params.boundsMin.x + qx * inv65535 * params.boundsSpan.x;
+  let py = params.boundsMin.y + qy * inv65535 * params.boundsSpan.y;
+  let pz = params.boundsMin.z + qz * inv65535 * params.boundsSpan.z;
+
+  outPositions[slot] = vec4<f32>(px, py, pz, 1.0);
+
+  let hasRgb = (params.flags & 2u) != 0u;
+  let preferRgb = (params.flags & 16u) != 0u;
+  if (hasRgb && preferRgb) {
+    let rgbBase = params.byteOffsets.z + idx * 3u;
+    let inv255 = 1.0 / 255.0;
+    outColors[slot] = vec4<f32>(
+      f32(readU8(rgbBase)) * inv255,
+      f32(readU8(rgbBase + 1u)) * inv255,
+      f32(readU8(rgbBase + 2u)) * inv255,
+      1.0,
+    );
+    return;
+  }
+
+  let normZ = select(
+    0.5,
+    clamp((pz - params.zRange.x) * params.zRange.y, 0.0, 1.0),
+    params.zRange.y > 0.0,
+  );
+  let lutIdx = min(255u, u32(floor(normZ * 255.0 + 0.5)));
+  let rgb = heightLut[lutIdx];
+  outColors[slot] = vec4<f32>(rgb.x, rgb.y, rgb.z, 1.0);
+}
+`;
+
 export interface GpuOctreeBatchUnpackRequest {
   readonly manifest: AapPointCloudLodManifestV1;
   readonly nodes: readonly {
@@ -749,6 +828,7 @@ export interface GpuOctreeBatchUnpackRequest {
   readonly frustumCullPoints?: boolean;
   readonly viewProjMatrix?: Float32Array | null;
   readonly preferNativeRgb?: boolean;
+  readonly readbackKind?: "normal" | "diagnostic";
   readonly signal?: AbortSignal;
 }
 
@@ -761,11 +841,40 @@ export interface GpuOctreeBatchUnpackResult {
   readonly gpuElapsedMs: number;
 }
 
+export interface GpuOctreeDirectUnpackRequest {
+  readonly manifest: AapPointCloudLodManifestV1;
+  readonly nodes: readonly {
+    readonly node: AapPointCloudLodNodeV1;
+    readonly packedBytes: Uint8Array;
+  }[];
+  readonly maxPoints: number;
+  readonly targetPositionBuffer: GPUBuffer;
+  readonly targetColorBuffer: GPUBuffer;
+  readonly targetCapacityPoints: number;
+  readonly preferNativeRgb?: boolean;
+  readonly signal?: AbortSignal;
+}
+
+export interface GpuOctreeDirectUnpackResult {
+  readonly backend: "webgpu";
+  readonly pointCount: number;
+  readonly gpuElapsedMs: number;
+  readonly readbackCount: 0;
+}
+
+export interface OctreePipelineReadbackCounters {
+  readonly directGpuUnpackCount: number;
+  readonly normalRefinementReadbackCount: number;
+  readonly diagnosticReadbackCount: number;
+}
+
 export class GpuOctreeCullUnpackPipeline {
   private readonly runtime: WorkbenchGpuRuntime;
   private readonly session: WorkbenchGpuReadySession;
   private readonly bgl: GPUBindGroupLayout;
   private readonly pipeline: GPUComputePipeline;
+  private readonly directBgl: GPUBindGroupLayout;
+  private readonly directPipeline: GPUComputePipeline;
   private readonly heightLutBuf: GPUBuffer;
   private readonly counterBuf: GPUBuffer;
   private readonly counterReadbackBuf: GPUBuffer;
@@ -775,6 +884,9 @@ export class GpuOctreeCullUnpackPipeline {
   private outReadbackColBuf: GPUBuffer | null = null;
   private outCapacityPoints = 0;
   private allocatedBytes = 0;
+  private directGpuUnpackCount = 0;
+  private normalRefinementReadbackCount = 0;
+  private diagnosticReadbackCount = 0;
   private unpackChain: Promise<unknown> = Promise.resolve();
   private disposed = false;
   private invalidated = false;
@@ -834,6 +946,51 @@ export class GpuOctreeCullUnpackPipeline {
       },
     });
 
+    this.directBgl = device.createBindGroupLayout({
+      label: "octree-unpack-direct-bgl",
+      entries: [
+        {
+          binding: 0,
+          visibility: GPU_SHADER_STAGE.COMPUTE,
+          buffer: { type: "uniform" },
+        },
+        {
+          binding: 1,
+          visibility: GPU_SHADER_STAGE.COMPUTE,
+          buffer: { type: "read-only-storage" },
+        },
+        {
+          binding: 2,
+          visibility: GPU_SHADER_STAGE.COMPUTE,
+          buffer: { type: "read-only-storage" },
+        },
+        {
+          binding: 3,
+          visibility: GPU_SHADER_STAGE.COMPUTE,
+          buffer: { type: "storage" },
+        },
+        {
+          binding: 4,
+          visibility: GPU_SHADER_STAGE.COMPUTE,
+          buffer: { type: "storage" },
+        },
+      ],
+    });
+
+    const directShaderModule = device.createShaderModule({
+      label: "octree-unpack-direct-wgsl",
+      code: OCTREE_UNPACK_DIRECT_WGSL,
+    });
+
+    this.directPipeline = device.createComputePipeline({
+      label: "octree-unpack-direct-pipeline",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.directBgl] }),
+      compute: {
+        module: directShaderModule,
+        entryPoint: "csUnpackOctreeNodeDirect",
+      },
+    });
+
     this.heightLutBuf = device.createBuffer({
       label: "octree-height-lut",
       size: OCTREE_HEIGHT_LUT_VEC4.byteLength,
@@ -862,6 +1019,168 @@ export class GpuOctreeCullUnpackPipeline {
 
   getAllocatedBytes(): number {
     return this.disposed || this.invalidated ? 0 : this.allocatedBytes;
+  }
+
+  getReadbackCounters(): OctreePipelineReadbackCounters {
+    return {
+      directGpuUnpackCount: this.directGpuUnpackCount,
+      normalRefinementReadbackCount: this.normalRefinementReadbackCount,
+      diagnosticReadbackCount: this.diagnosticReadbackCount,
+    };
+  }
+
+  unpackBatchDirectToGpu(
+    request: GpuOctreeDirectUnpackRequest,
+  ): GpuOctreeDirectUnpackResult | null {
+    request.signal?.throwIfAborted();
+    const t0 = performance.now();
+    if (!this.isDeviceUsable()) {
+      throw new DOMException("Octree compute device invalidated", "AbortError");
+    }
+    if (request.nodes.length === 0 || request.maxPoints <= 0 || request.targetCapacityPoints <= 0) {
+      return {
+        backend: "webgpu",
+        pointCount: 0,
+        gpuElapsedMs: 0,
+        readbackCount: 0,
+      };
+    }
+
+    const totalCandidatePoints = request.nodes.reduce(
+      (acc, entry) => acc + entry.node.point_count,
+      0,
+    );
+    const capPoints = Math.min(
+      request.maxPoints,
+      request.targetCapacityPoints,
+      Math.max(0, totalCandidatePoints),
+    );
+    if (capPoints <= 0) {
+      return {
+        backend: "webgpu",
+        pointCount: 0,
+        gpuElapsedMs: 0,
+        readbackCount: 0,
+      };
+    }
+
+    const { device } = this.session;
+    const packedLimit = Math.min(
+      device.limits.maxStorageBufferBindingSize,
+      device.limits.maxBufferSize,
+    );
+    if (
+      request.nodes.some(
+        ({ packedBytes }) => Math.max(16, align4(packedBytes.byteLength)) > packedLimit,
+      )
+    ) {
+      return null;
+    }
+
+    const hasIntensity = request.manifest.attributes.includes("intensity");
+    const hasRgb = request.manifest.attributes.includes("rgb");
+    const zMin = request.manifest.bounds.min[2];
+    const zSpan = request.manifest.bounds.max[2] - zMin;
+    const invZSpan = zSpan > 1e-6 ? 1 / zSpan : 0;
+    const flags =
+      (hasIntensity ? 1 : 0) | (hasRgb ? 2 : 0) | (request.preferNativeRgb && hasRgb ? 16 : 0);
+
+    const enc = device.createCommandEncoder({ label: "octree-unpack-direct-encoder" });
+    const tempBuffers: GPUBuffer[] = [];
+    let outputOffsetPoints = 0;
+
+    for (const entry of request.nodes) {
+      if (outputOffsetPoints >= capPoints) break;
+      const { node, packedBytes } = entry;
+      const takePoints = Math.min(node.point_count, capPoints - outputOffsetPoints);
+      if (takePoints <= 0 || packedBytes.byteLength === 0) continue;
+
+      const layout = computePackedOctreeNodeByteLayout(node.point_count, hasIntensity, hasRgb);
+      const alignedSize = Math.max(16, align4(packedBytes.byteLength));
+      const packedBuf = device.createBuffer({
+        size: alignedSize,
+        usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      if ((packedBytes.byteLength & 3) === 0) {
+        device.queue.writeBuffer(
+          packedBuf,
+          0,
+          packedBytes.buffer,
+          packedBytes.byteOffset,
+          packedBytes.byteLength,
+        );
+      } else {
+        const padded = new Uint8Array(alignedSize);
+        padded.set(packedBytes);
+        device.queue.writeBuffer(packedBuf, 0, padded);
+      }
+      tempBuffers.push(packedBuf);
+
+      const totalWg = Math.max(1, Math.ceil(takePoints / 256));
+      const wgCols = Math.min(32768, totalWg);
+      const wgRows = Math.ceil(totalWg / wgCols);
+
+      const rawUniformBytes = new ArrayBuffer(64);
+      const uf32 = new Float32Array(rawUniformBytes);
+      const uu32 = new Uint32Array(rawUniformBytes);
+      uf32[0] = node.bounds[0];
+      uf32[1] = node.bounds[1];
+      uf32[2] = node.bounds[2];
+      uu32[3] = takePoints;
+      uf32[4] = node.bounds[3] - node.bounds[0];
+      uf32[5] = node.bounds[4] - node.bounds[1];
+      uf32[6] = node.bounds[5] - node.bounds[2];
+      uu32[7] = flags;
+      uu32[8] = layout.xyzByteOffset;
+      uu32[9] = layout.intensityByteOffset;
+      uu32[10] = layout.rgbByteOffset;
+      uu32[11] = outputOffsetPoints;
+      uf32[12] = zMin;
+      uf32[13] = invZSpan;
+      uu32[14] = capPoints;
+      uu32[15] = wgCols;
+
+      const rawUniformBuf = device.createBuffer({
+        size: 64,
+        usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      device.queue.writeBuffer(rawUniformBuf, 0, rawUniformBytes);
+      tempBuffers.push(rawUniformBuf);
+
+      const bg = device.createBindGroup({
+        layout: this.directBgl,
+        entries: [
+          { binding: 0, resource: { buffer: rawUniformBuf } },
+          { binding: 1, resource: { buffer: packedBuf } },
+          { binding: 2, resource: { buffer: this.heightLutBuf } },
+          { binding: 3, resource: { buffer: request.targetPositionBuffer } },
+          { binding: 4, resource: { buffer: request.targetColorBuffer } },
+        ],
+      });
+
+      const pass = enc.beginComputePass();
+      pass.setPipeline(this.directPipeline);
+      pass.setBindGroup(0, bg);
+      pass.dispatchWorkgroups(wgCols, wgRows, 1);
+      pass.end();
+      outputOffsetPoints += takePoints;
+    }
+
+    if (request.signal?.aborted || !this.isDeviceUsable()) {
+      for (const buf of tempBuffers) buf.destroy();
+      throw new DOMException("Octree compute device invalidated", "AbortError");
+    }
+
+    device.queue.submit([enc.finish()]);
+    for (const buf of tempBuffers) buf.destroy();
+    this.directGpuUnpackCount += 1;
+
+    return {
+      backend: "webgpu",
+      pointCount: outputOffsetPoints,
+      gpuElapsedMs: performance.now() - t0,
+      readbackCount: 0,
+    };
   }
 
   private isDeviceUsable(): boolean {
@@ -1091,6 +1410,11 @@ export class GpuOctreeCullUnpackPipeline {
 
     const readPos = this.outReadbackPosBuf!;
     const readCol = this.outReadbackColBuf!;
+    if (request.readbackKind === "normal") {
+      this.normalRefinementReadbackCount += 1;
+    } else {
+      this.diagnosticReadbackCount += 1;
+    }
     try {
       await Promise.all([
         this.counterReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, 16),

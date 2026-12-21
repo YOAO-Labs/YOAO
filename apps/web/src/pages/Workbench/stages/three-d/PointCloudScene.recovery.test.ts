@@ -363,6 +363,58 @@ function createRecoveryWebGpuHarness(options?: {
                   outColF32[slot * 3 + 1] = decoded.heightColors[i * 3 + 1];
                   outColF32[slot * 3 + 2] = decoded.heightColors[i * 3 + 2];
                 }
+              } else if (step.entryPoint === "csUnpackOctreeNodeDirect") {
+                const uniformBuf = step.bg.entries.get(0);
+                const packedBuf = step.bg.entries.get(1);
+                const outPosBuf = step.bg.entries.get(3);
+                const outColBuf = step.bg.entries.get(4);
+                if (!uniformBuf || !packedBuf || !outPosBuf || !outColBuf) continue;
+                const uf32 = new Float32Array(
+                  uniformBuf.data.buffer,
+                  uniformBuf.data.byteOffset,
+                  16,
+                );
+                const uu32 = new Uint32Array(
+                  uniformBuf.data.buffer,
+                  uniformBuf.data.byteOffset,
+                  16,
+                );
+                const outputOffset = uu32[11];
+                const maxOutPoints = uu32[14];
+                const bounds: [number, number, number, number, number, number] = [
+                  uf32[0],
+                  uf32[1],
+                  uf32[2],
+                  uf32[0] + uf32[4],
+                  uf32[1] + uf32[5],
+                  uf32[2] + uf32[6],
+                ];
+                const decoded = decodePackedOctreeNodeV1(
+                  packedBuf.data,
+                  { point_count: uu32[3], bounds },
+                  ["xyz"],
+                );
+                const outPosF32 = new Float32Array(
+                  outPosBuf.data.buffer,
+                  outPosBuf.data.byteOffset,
+                  outPosBuf.data.byteLength / 4,
+                );
+                const outColF32 = new Float32Array(
+                  outColBuf.data.buffer,
+                  outColBuf.data.byteOffset,
+                  outColBuf.data.byteLength / 4,
+                );
+                for (let i = 0; i < decoded.pointCount && outputOffset + i < maxOutPoints; i += 1) {
+                  const slot = outputOffset + i;
+                  outPosF32[slot * 4] = decoded.positions[i * 3];
+                  outPosF32[slot * 4 + 1] = decoded.positions[i * 3 + 1];
+                  outPosF32[slot * 4 + 2] = decoded.positions[i * 3 + 2];
+                  outPosF32[slot * 4 + 3] = 1;
+                  outColF32[slot * 4] = decoded.heightColors[i * 3];
+                  outColF32[slot * 4 + 1] = decoded.heightColors[i * 3 + 1];
+                  outColF32[slot * 4 + 2] = decoded.heightColors[i * 3 + 2];
+                  outColF32[slot * 4 + 3] = 1;
+                }
               }
             }
           }
@@ -840,6 +892,8 @@ describe("U1b-2 Point identity, version contract, and CPU recovery matrix", () =
       expect(recoveredState.kind).toBe("ready");
       expect(harness.getMapAsyncCallsAfterLoss()).toBe(0);
       expect(scene.getSharedPointPositionSnapshot()).toBeNull();
+      expect(scene.getReadbackCounters().normalRefinementReadbackCount).toBe(0);
+      expect(scene.getReadbackCounters().recoveryCpuRebuildCount).toBe(1);
 
       const restoredView = scene.getViewState();
       expect(restoredView.position[0]).toBeCloseTo(customView.position[0], 4);
@@ -1337,6 +1391,111 @@ describe("U1b-2 Point identity, version contract, and CPU recovery matrix", () =
       expect(sceneRef.current!.getPointPositions()).toBeNull();
     } finally {
       unmount();
+    }
+  });
+
+  it("recovers picking, tri-view, depth raster, and cuboid fit from retained compressed nodes when device is lost after zero-readback refinement without prior CPU materialization", async () => {
+    const harness = createRecoveryWebGpuHarness();
+    const runtime = getWorkbenchGpuRuntime();
+    let gpuLost = false;
+    vi.spyOn(runtime, "getActiveSession").mockImplementation(() =>
+      gpuLost ? null : harness.session,
+    );
+    vi.spyOn(runtime, "acquireSession").mockImplementation(async () =>
+      gpuLost ? null : harness.session,
+    );
+    vi.spyOn(runtime, "isCurrentSession").mockImplementation(
+      (s) => !gpuLost && s === harness.session,
+    );
+    mockCreatePointCloudRenderer.mockImplementation(async (opts) => {
+      harness.setOnDeviceLost(opts.onDeviceLost);
+      return harness.makeSurface("webgpu");
+    });
+
+    const octree = makeTwoLevelOctreeFixture("octree-zero-readback-loss", 0);
+    const scene = await PointCloudScene.create(makeContainer(), { rendererMode: "webgpu" });
+    try {
+      await scene.loadOctreeLodManifest(octree.manifest, {
+        fetchImpl: makeRangeFetch(octree.combined),
+      });
+      expect(scene.isCpuPointDataMaterialized()).toBe(false);
+      expect(scene.getReadbackCounters()).toMatchObject({
+        normalRefinementReadbackCount: 0,
+        toolExplicitReadbackCount: 0,
+        diagnosticReadbackCount: 0,
+        recoveryCpuRebuildCount: 0,
+        directGpuUnpackCount: 1,
+        cpuMaterializationCount: 0,
+      });
+
+      scene.applyViewState({
+        position: [0, -2, 2],
+        target: [0, 0, 1.5],
+        up: [0, 0, 1],
+        mode: "orbit",
+      });
+      const refined = await scene.refineOctreeLodForCurrentView();
+      expect(refined?.unpackBackend).toBe("webgpu");
+      expect(refined?.activeNodeCount).toBe(2);
+      expect(scene.isCpuPointDataMaterialized()).toBe(false);
+      expect(scene.getReadbackCounters()).toMatchObject({
+        normalRefinementReadbackCount: 0,
+        directGpuUnpackCount: 2,
+        cpuMaterializationCount: 0,
+      });
+
+      const totalMapAsyncBeforeLoss = harness.createdBuffers.reduce(
+        (sum, b) => sum + b.mapAsyncCalls,
+        0,
+      );
+      expect(totalMapAsyncBeforeLoss).toBe(0);
+
+      gpuLost = true;
+      harness.markDeviceLost();
+      const recovered = await scene.recoverFromDeviceLoss("lost-after-zero-readback-refine");
+      expect(recovered.kind).toBe("ready");
+      expect(harness.getMapAsyncCallsAfterLoss()).toBe(0);
+      expect(scene.getReadbackCounters()).toMatchObject({
+        normalRefinementReadbackCount: 0,
+        recoveryCpuRebuildCount: 1,
+      });
+      expect(scene.getPointPositions()?.length).toBe(24);
+
+      const box = {
+        center: [0, 0, 1.5] as [number, number, number],
+        size: [4, 4, 4] as [number, number, number],
+        rotation: [0, 0, 0] as [number, number, number],
+      };
+      const cpuFit = await scene.fitCuboidLimitsAsync(box, "size", { padding: 0.05 });
+      expect(cpuFit?.backend).toBe("cpu");
+      expect(scene.getReadbackCounters().toolExplicitReadbackCount).toBe(0);
+
+      scene.applyViewState({
+        position: [0, 0, 8],
+        target: [0, 0, 1],
+        up: [0, 1, 0],
+        mode: "orbit",
+      });
+      const picked = scene.pickPoint(400, 300);
+      expect(picked).not.toBeNull();
+      expect(picked!.pointIndex).toBeNull();
+
+      scene.setTriViewBox(box);
+      expect(scene.getTriViewOverviewBox()).not.toBeNull();
+
+      const depthRaster = buildDepthRaster(
+        scene.getPointPositions()!,
+        {
+          extrinsic: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1],
+          intrinsic: [400, 0, 320, 0, 400, 240, 0, 0, 1],
+        },
+        640,
+        480,
+      );
+      expect(Number.isFinite(depthRaster.minDepth)).toBe(true);
+      expect(harness.getMapAsyncCallsAfterLoss()).toBe(0);
+    } finally {
+      scene.dispose();
     }
   });
 });

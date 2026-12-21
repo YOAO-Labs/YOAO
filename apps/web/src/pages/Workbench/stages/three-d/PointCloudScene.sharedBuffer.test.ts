@@ -306,6 +306,58 @@ function createSharedSceneWebGpuHarness() {
                   outColF32[slot * 3 + 1] = decoded.heightColors[i * 3 + 1];
                   outColF32[slot * 3 + 2] = decoded.heightColors[i * 3 + 2];
                 }
+              } else if (step.entryPoint === "csUnpackOctreeNodeDirect") {
+                const uniformBuf = step.bg.entries.get(0);
+                const packedBuf = step.bg.entries.get(1);
+                const outPosBuf = step.bg.entries.get(3);
+                const outColBuf = step.bg.entries.get(4);
+                if (!uniformBuf || !packedBuf || !outPosBuf || !outColBuf) continue;
+                const uf32 = new Float32Array(
+                  uniformBuf.data.buffer,
+                  uniformBuf.data.byteOffset,
+                  16,
+                );
+                const uu32 = new Uint32Array(
+                  uniformBuf.data.buffer,
+                  uniformBuf.data.byteOffset,
+                  16,
+                );
+                const outputOffset = uu32[11];
+                const maxOutPoints = uu32[14];
+                const bounds: [number, number, number, number, number, number] = [
+                  uf32[0],
+                  uf32[1],
+                  uf32[2],
+                  uf32[0] + uf32[4],
+                  uf32[1] + uf32[5],
+                  uf32[2] + uf32[6],
+                ];
+                const decoded = decodePackedOctreeNodeV1(
+                  packedBuf.data,
+                  { point_count: uu32[3], bounds },
+                  ["xyz"],
+                );
+                const outPosF32 = new Float32Array(
+                  outPosBuf.data.buffer,
+                  outPosBuf.data.byteOffset,
+                  outPosBuf.data.byteLength / 4,
+                );
+                const outColF32 = new Float32Array(
+                  outColBuf.data.buffer,
+                  outColBuf.data.byteOffset,
+                  outColBuf.data.byteLength / 4,
+                );
+                for (let i = 0; i < decoded.pointCount && outputOffset + i < maxOutPoints; i += 1) {
+                  const slot = outputOffset + i;
+                  outPosF32[slot * 4] = decoded.positions[i * 3];
+                  outPosF32[slot * 4 + 1] = decoded.positions[i * 3 + 1];
+                  outPosF32[slot * 4 + 2] = decoded.positions[i * 3 + 2];
+                  outPosF32[slot * 4 + 3] = 1;
+                  outColF32[slot * 4] = decoded.heightColors[i * 3];
+                  outColF32[slot * 4 + 1] = decoded.heightColors[i * 3 + 1];
+                  outColF32[slot * 4 + 2] = decoded.heightColors[i * 3 + 2];
+                  outColF32[slot * 4 + 3] = 1;
+                }
               }
             }
           }
@@ -575,11 +627,16 @@ describe("PointCloudScene shared vec4<f32> position buffer (PCD and Octree)", ()
 
       const buffers = scene.getSharedPositionGpuBuffers();
       expect(buffers.ownerBuffer).not.toBeNull();
+      expect(buffers.ownerColorBuffer).not.toBeNull();
       expect(buffers.renderBuffer).toBe(buffers.ownerBuffer);
+      expect(buffers.renderColorBuffer).toBe(buffers.ownerColorBuffer);
       expect(buffers.computeBuffer).toBe(buffers.ownerBuffer);
       expect(buffers.renderBuffer).toBe(buffers.computeBuffer);
       expect(buffers.uploadCount).toBe(1);
       expect(buffers.computeCpuUploadCount).toBe(0);
+      expect(scene.getReadbackCounters().normalRefinementReadbackCount).toBe(0);
+      expect(scene.getReadbackCounters().directGpuUnpackCount).toBe(1);
+      expect(scene.getReadbackCounters().toolExplicitReadbackCount).toBe(1);
       expect(
         harness.copyCalls.some(
           (c) =>
