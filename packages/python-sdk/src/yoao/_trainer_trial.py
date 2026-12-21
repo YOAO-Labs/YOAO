@@ -255,7 +255,7 @@ def write_fixed_trial_fixture(
         (lbl_dir / f"{stem}.txt").write_bytes(label_bytes)
 
     classes = ["object"]
-    classes_digest = canonical_json_digest({"classes": classes})
+    classes_digest = canonical_json_digest(classes)
     samples = [
         {
             "task_id": _TRIAL_TRAIN_TASK_UUID,
@@ -295,6 +295,7 @@ def write_fixed_trial_fixture(
         "validation_digest": validation_digest,
     }
     atomic_write_json(dataset_dir / "manifest.json", fixture_manifest)
+    atomic_write_json(dataset_dir / "classes.json", classes)
 
     annotations = {
         "images": [
@@ -319,7 +320,7 @@ def write_fixed_trial_fixture(
     }
     atomic_write_json(dataset_dir / "annotations.json", annotations)
     (dataset_dir / "data.yaml").write_text(
-        "train: images/train\nval: images/val\nnc: 1\nnames: ['object']\n",
+        "train: images/train\nval: images/val\nnames: ['object']\n",
         encoding="utf-8",
     )
 
@@ -335,7 +336,7 @@ def write_fixed_trial_fixture(
     parameters: dict[str, Any] = {
         "epochs": int(epochs),
         "batch": 1,
-        "imgsz": 32,
+        "imgsz": 128,
         "seed": 42,
     }
     trial_config: dict[str, Any] = {
@@ -850,6 +851,7 @@ def run_trainer_trial_qualification(
                         readonly=False,
                     ),
                 )
+                container_user = f"{os.getuid()}:{os.getgid()}"
                 validate_spec = OneShotContainerSpec(
                     image=image,
                     command=(
@@ -861,6 +863,7 @@ def run_trainer_trial_qualification(
                     network="none",
                     memory_mb=memory_mb,
                     cpus=cpus,
+                    user=container_user,
                     pids_limit=pids_limit,
                     mounts=mounts,
                 )
@@ -885,6 +888,7 @@ def run_trainer_trial_qualification(
                     network="none",
                     memory_mb=memory_mb,
                     cpus=cpus,
+                    user=container_user,
                     pids_limit=pids_limit,
                     mounts=mounts,
                 )
