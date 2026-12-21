@@ -14,6 +14,7 @@ import {
   AssetTransportError,
   captureAssetAuthorization,
   executeAssetRead,
+  getAssetAuthorizationSnapshot,
   isAssetAuthorizationCurrent,
   isVerifiedDesktopAssetUrl,
   registerAssetCacheInvalidator,
@@ -96,6 +97,10 @@ function syncOwnerTransportPrincipal(): AssetAuthorizationPrincipal {
     ownerKey: originalOwnerKey(),
     sessionId: auth.sessionId ?? "",
   });
+}
+
+export function resolveCurrentAssetPrincipal(): AssetAuthorizationPrincipal {
+  return captureOriginalOwner() ? syncOwnerTransportPrincipal() : getAssetAuthorizationSnapshot();
 }
 
 function captureAuthorizedOriginal(owner: OriginalOwner): AssetAuthorizationPrincipal {
@@ -425,6 +430,9 @@ const unbindOwner = useAuthStore.subscribe(() => {
   syncOwnerTransportPrincipal();
   for (const job of downloads) if (!isOriginalOwnerCurrent(job.owner)) job.cancel();
 });
+if (captureOriginalOwner()) {
+  syncOwnerTransportPrincipal();
+}
 const unbindTransportInvalidator = registerAssetCacheInvalidator((event) => {
   for (const job of downloads) job.cancel();
   for (const entry of inflightOriginalBytes.values()) entry.controller.abort();

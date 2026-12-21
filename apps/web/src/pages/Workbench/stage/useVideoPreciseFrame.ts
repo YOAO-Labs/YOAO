@@ -12,10 +12,9 @@ import {
 import {
   assertAssetAuthorizationCurrent,
   buildAuthorizedCacheKey,
-  getAssetAuthorizationSnapshot,
   registerAssetCacheInvalidator,
 } from "@/api/assetTransport";
-import { captureOriginalOwner } from "@/api/originals";
+import { captureOriginalOwner, resolveCurrentAssetPrincipal } from "@/api/originals";
 import { clearOpfsBinaryCache, readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import { readVerifiedCachedBlob, writeVerifiedCachedBlob } from "@/utils/verifiedAssetCache";
 import {
@@ -516,7 +515,7 @@ export function useVideoPreciseFrame({
     ],
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       assertVideoDerivativeOwner(ownerKey, signal);
-      const principal = getAssetAuthorizationSnapshot();
+      const principal = resolveCurrentAssetPrincipal();
       assertAssetAuthorizationCurrent(principal, signal);
       const source = bytesSource as ChunkBytesSource;
       const cacheKey = JSON.stringify([

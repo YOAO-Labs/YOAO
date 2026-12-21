@@ -3,7 +3,6 @@ import {
   buildAuthorizedCacheKey,
   executeAssetRead,
   fetchAssetBlobWithTransport,
-  getAssetAuthorizationSnapshot,
   isAssetAuthorizationCurrent,
   performAuthorizedTransportFetch,
   registerAssetCacheInvalidator,
@@ -21,6 +20,7 @@ import {
   promoteOriginalRead,
   readOriginalBytes,
   reprioritizeOriginalRead,
+  resolveCurrentAssetPrincipal,
   type OriginalOwner,
 } from "@/api/originals";
 import { authSessionToken, useAuthStore } from "@/stores/authStore";
@@ -268,7 +268,7 @@ function retire(state: OwnerCache) {
 function stateForOwner(): OwnerCache {
   const key = originalOwnerKey();
   const owner = captureOriginalOwner();
-  const principal = getAssetAuthorizationSnapshot();
+  const principal = resolveCurrentAssetPrincipal();
   if (
     !current ||
     current.key !== key ||
@@ -1550,7 +1550,7 @@ export function createTaskPointCloudLodFetcher(
   taskId: string,
 ): OctreeLodFetch {
   const binding = validateTaskLodManifestUrl(manifestUrl, taskId);
-  const principal = getAssetAuthorizationSnapshot();
+  const principal = resolveCurrentAssetPrincipal();
   const owner = binding.transport.kind === "web" ? captureOriginalOwner() : null;
   if (binding.transport.kind === "web" && !owner) throw abortError();
   return async (input, init) => {
@@ -1604,7 +1604,7 @@ export async function loadPointCloudLodManifestV1(
     }
     return parsed;
   }
-  const principal = getAssetAuthorizationSnapshot();
+  const principal = resolveCurrentAssetPrincipal();
   if (options?.taskId) {
     const result = await executeAssetRead({
       kind: "lod-manifest",

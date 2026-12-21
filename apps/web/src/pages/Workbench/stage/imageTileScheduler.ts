@@ -1,14 +1,13 @@
 import {
   buildAuthorizedCacheKey,
   fetchAssetBlobWithTransport,
-  getAssetAuthorizationSnapshot,
   isAssetAuthorizationCurrent,
   readAssetBlobBytes,
   registerAssetCacheInvalidator,
   type AssetAuthorizationPrincipal,
 } from "@/api/assetTransport";
 import { tasksApi } from "@/api/tasks";
-import { originalOwnerKey } from "@/api/originals";
+import { originalOwnerKey, resolveCurrentAssetPrincipal } from "@/api/originals";
 import { clearOpfsBinaryCache, readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import type { GpuMediaImageSource } from "../engine-gpu/schemas";
 import {
@@ -278,7 +277,7 @@ export class ImageTileScheduler {
   private readonly resourceOwner: string;
   private unregisterResourceEvictor: (() => void) | null = null;
   private unregisterTransportInvalidator: (() => void) | null = null;
-  private principal: AssetAuthorizationPrincipal = getAssetAuthorizationSnapshot();
+  private principal: AssetAuthorizationPrincipal = resolveCurrentAssetPrincipal();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryAt = 0;
 
@@ -578,7 +577,7 @@ export class ImageTileScheduler {
   }
 
   private handleAuthorizationRevoked(clearCaches: boolean): void {
-    this.principal = getAssetAuthorizationSnapshot();
+    this.principal = resolveCurrentAssetPrincipal();
     this.signController?.abort();
     this.signController = null;
     for (const active of this.active.values()) {

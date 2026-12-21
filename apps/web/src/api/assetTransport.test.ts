@@ -1529,4 +1529,87 @@ describe("SHA-256 non-secure context fallback", () => {
     expect(blobSignal?.aborted).toBe(true);
     expect(blobCancelled).toBe(true);
   });
+
+  it("syncs restored auth principal in ImageTileScheduler before originals read so pyramid tiles load without revoking cache", async () => {
+    useAuthStore.getState().setAuth("alice-token", { id: "alice" } as MeResponse);
+    localStorage.setItem("token", "alice-token");
+    rehydrateAssetTransportAuthorization();
+
+    const revocations: string[] = [];
+    const unsubscribe = registerAssetCacheInvalidator((event) => {
+      revocations.push(event.reason);
+    });
+    const payload = new Uint8Array([1, 2, 3, 4]);
+    const digest = sha256Of(payload);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/original-image")) {
+        return new Response(payload, {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Content-Length": String(payload.byteLength),
+            "X-Original-Owner-Kind": "dataset_asset",
+            "X-Original-Content-Id": CONTENT_ID,
+            "X-Content-SHA256": digest,
+          },
+        });
+      }
+      return new Response(payload, {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      });
+    });
+
+    const manifest: ImagePyramidManifestV1 = {
+      schema: "aap-image-pyramid/v1",
+      generation: 1,
+      sourceFingerprint: "sha256:cold-reload-pyramid",
+      normalizationVersion: "exif-autorotate-srgb-v1",
+      width: 512,
+      height: 512,
+      tileSize: 512,
+      overlap: 0,
+      format: "webp",
+      levels: [{ level: 0, scaleFactor: 1, width: 512, height: 512, columns: 1, rows: 1 }],
+      overview: { width: 512, height: 512, contentDigest: "sha256:overview" },
+    };
+
+    const scheduler = new ImageTileScheduler({
+      taskId: TASK_ID,
+      sourceIdentity: "source/cold-reload-pyramid",
+      generation: 1,
+      manifest,
+      budget: { retainedBytes: 4 * 1024 * 1024, concurrency: 1, overscanTiles: 0 },
+      usePersistentTileCache: false,
+      sign: async (coords) =>
+        new Map(
+          coords.map((c) => [
+            `${c.level}/${c.x}/${c.y}`,
+            `/api/v1/tasks/${TASK_ID}/tiles/${c.level}/${c.x}/${c.y}.webp`,
+          ]),
+        ),
+      decodeBlob: async (_blob, geometry) => ({
+        image: {} as HTMLCanvasElement,
+        width: geometry.decodedWidth,
+        height: geometry.decodedHeight,
+        kind: "bitmap",
+        hasObjectUrl: false,
+        release: () => undefined,
+      }),
+    });
+
+    try {
+      const original = await readTaskOriginalImage({ kind: "task", taskId: TASK_ID });
+      expect(original.blob.size).toBe(payload.byteLength);
+
+      scheduler.update({ x: 0, y: 0, width: 512, height: 512 }, 1, 1);
+      await vi.waitFor(() => expect(scheduler.getSnapshot().ready).toBe(1));
+      expect(revocations).toHaveLength(0);
+      expect(fetchSpy).toHaveBeenCalled();
+    } finally {
+      scheduler.dispose();
+      unsubscribe();
+    }
+  });
 });
