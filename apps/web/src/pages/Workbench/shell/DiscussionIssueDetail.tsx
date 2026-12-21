@@ -176,6 +176,10 @@ export function DiscussionIssueDetail({
   }, [ownerKey, thread]);
 
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
+  const seenTopSentinelHiddenRef = useRef(false);
+  useEffect(() => {
+    seenTopSentinelHiddenRef.current = false;
+  }, [ownerKey]);
   useEffect(() => {
     const sentinel = topSentinelRef.current;
     const root = threadScrollRef.current;
@@ -183,13 +187,19 @@ export function DiscussionIssueDetail({
       !sentinel ||
       !thread.hasNextPage ||
       thread.isFetchingNextPage ||
+      thread.paginationError ||
       thread.replies.length === 0
     )
       return;
     if (typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+        const intersecting = entries.some((entry) => entry.isIntersecting);
+        if (!intersecting) {
+          seenTopSentinelHiddenRef.current = true;
+          return;
+        }
+        if (seenTopSentinelHiddenRef.current) {
           requestEarlierReplies();
         }
       },
@@ -197,7 +207,13 @@ export function DiscussionIssueDetail({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [requestEarlierReplies, thread.hasNextPage, thread.isFetchingNextPage, thread.replies.length]);
+  }, [
+    requestEarlierReplies,
+    thread.hasNextPage,
+    thread.isFetchingNextPage,
+    thread.paginationError,
+    thread.replies.length,
+  ]);
 
   const runAction = useCallback(
     async (action: PendingAction) => {

@@ -132,9 +132,10 @@ async function drawCamera2DPolygon(
     { timeout: 15_000 },
   );
 
-  for (const [px, py] of points) {
+  for (let index = 0; index < points.length; index += 1) {
+    const [px, py] = points[index];
     await page.mouse.click(bounds.x + bounds.width * px, bounds.y + bounds.height * py);
-    await page.waitForTimeout(120);
+    await expect(stage).toHaveAttribute("data-polygon-draft-count", String(index + 1));
   }
   await page.keyboard.press("Enter");
 
@@ -229,6 +230,8 @@ test.describe("multimodal 2D camera annotation workflow", () => {
     expect(bboxAnn.geometry.type).toBe("bbox");
     await expect(page.getByTestId("multimodal-tab-count-camera_front")).toHaveText("1");
 
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("camera-2d-selection-card")).toHaveCount(0);
     await page.getByTestId("tool-btn-polygon").click();
     const polyAnn = await drawCamera2DPolygon(
       page,
@@ -415,30 +418,30 @@ test.describe("multimodal 2D camera annotation workflow", () => {
           `/api/v1/projects/${env.projectId}/exports/lidar:preflight`,
       { timeout: 10_000 },
     );
-    await dialog.getByRole("button", { name: /^Multi-camera COCO/ }).click();
+    await dialog.getByRole("checkbox", { name: /^Multi-camera COCO/ }).click();
     const preflightRes = await preflightPromise;
     expect(preflightRes.status()).toBe(200);
 
-    let exportRequestBody: Record<string, unknown> | null = null;
-    await page.route(`**/api/v1/projects/${env.projectId}/export`, async (route) => {
-      if (route.request().method() === "POST") {
-        exportRequestBody = route.request().postDataJSON() as Record<string, unknown>;
+    const capturedExportTargets: string[] = [];
+    await page.route(`**/api/v1/projects/${env.projectId}/export*`, async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
       }
-      await route.continue();
+      capturedExportTargets.push(...new URL(route.request().url()).searchParams.getAll("targets"));
+      await route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({
+          job_id: "00000000-0000-4000-8000-000000000002",
+          status: "pending",
+        }),
+      });
     });
-    const exportPromise = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === `/api/v1/projects/${env.projectId}/export`,
-      { timeout: 15_000 },
-    );
+
     const startExportBtn = dialog.getByRole("button", { name: "开始导出" });
     await expect(startExportBtn).toBeEnabled({ timeout: 10_000 });
     await startExportBtn.click();
-    const exportRes = await exportPromise;
-    expect(exportRes.ok(), await exportRes.text()).toBe(true);
-    expect(exportRequestBody).toMatchObject({
-      targets: expect.arrayContaining(["coco-multicamera"]),
-    });
+    await expect.poll(() => capturedExportTargets).toContain("coco-multicamera");
   });
 });

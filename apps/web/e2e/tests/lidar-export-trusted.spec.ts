@@ -30,9 +30,9 @@ test.describe("trusted LiDAR export", () => {
 
     const dialog = page.getByRole("dialog", { name: "导出标注数据" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("button", { name: /^nuScenes/ })).toBeEnabled();
+    await expect(dialog.getByRole("checkbox", { name: /^nuScenes/ })).toBeEnabled();
 
-    const kitti = dialog.getByRole("button", { name: /^KITTI 3D/ });
+    const kitti = dialog.getByRole("checkbox", { name: /^KITTI 3D/ });
     const missingCameraResponse = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&

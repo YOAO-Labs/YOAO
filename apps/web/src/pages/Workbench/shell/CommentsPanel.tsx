@@ -1037,7 +1037,7 @@ export function CommentsPanel({
             estimateSize={96}
             pinnedKey={focusedCommentKey ?? highlightedComment ?? undefined}
             ariaLabel="讨论列表"
-            className={commentsContentClass}
+            className="min-h-0 flex-1"
             listClassName="flex flex-col gap-1.5 px-0.5"
             scrollElementRef={contentRef}
             handleRef={listHandleRef}

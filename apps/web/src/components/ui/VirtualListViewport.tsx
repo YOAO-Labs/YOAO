@@ -43,6 +43,7 @@ export interface VirtualListViewportProps<T> {
   footer?: ReactNode;
   sentinelRef?: Ref<HTMLDivElement>;
   scrollElementRef?: RefObject<HTMLDivElement | null>;
+  initialScrollTop?: number;
   scrollTestId?: string;
   onScroll?: (event: UIEvent<HTMLDivElement>) => void;
   handleRef?: Ref<VirtualListHandle>;
@@ -99,6 +100,7 @@ export function VirtualListViewport<T>({
   footer,
   sentinelRef,
   scrollElementRef,
+  initialScrollTop,
   scrollTestId,
   onScroll,
   handleRef,
@@ -178,6 +180,7 @@ export function VirtualListViewport<T>({
     measureElement,
     observeElementRect: observeNonZeroElementRect,
     overscan,
+    initialOffset: initialScrollTop,
     initialRect: { width: 440, height: 480 },
     rangeExtractor,
   });
@@ -252,7 +255,7 @@ export function VirtualListViewport<T>({
           ref={listRef}
           role={listRole}
           aria-label={ariaLabel}
-          className={cn("relative m-0 list-none p-0", listClassName)}
+          className={cn("relative m-0 shrink-0 list-none p-0", listClassName)}
         >
           {windowed
             ? virtualItems.map(({ index, start }) => renderRow(index, start))

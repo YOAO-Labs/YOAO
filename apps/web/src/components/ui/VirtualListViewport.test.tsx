@@ -1,3 +1,4 @@
+import { StrictMode, useLayoutEffect, useRef } from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { VirtualListViewport } from "./VirtualListViewport";
@@ -143,5 +144,104 @@ describe("VirtualListViewport & VirtualListFooter", () => {
     );
     expect(screen.getByText("条目 0")).toBeInTheDocument();
     expect(screen.queryByText("条目 999")).not.toBeInTheDocument();
+  });
+
+  it("applies virtualized list height synchronously on mount before parent useLayoutEffect runs", () => {
+    const items: Row[] = Array.from({ length: 50 }, (_, i) => ({
+      id: `issue-${i}`,
+      label: `问题 ${i + 1}`,
+    }));
+    let observedHeight = "";
+
+    function Host() {
+      const scrollRef = useRef<HTMLDivElement | null>(null);
+      useLayoutEffect(() => {
+        const list = scrollRef.current?.querySelector<HTMLOListElement>("ol");
+        observedHeight = list?.style.height ?? "";
+      }, []);
+      return (
+        <VirtualListViewport
+          items={items}
+          getItemKey={(item) => item.id}
+          estimateSize={96}
+          ariaLabel="问题列表"
+          scrollElementRef={scrollRef}
+        >
+          {(item) => <div>{item.label}</div>}
+        </VirtualListViewport>
+      );
+    }
+
+    render(<Host />);
+    expect(parseFloat(observedHeight)).toBeGreaterThanOrEqual(50 * 96);
+    expect(screen.getByRole("list", { name: "问题列表" })).toHaveClass("shrink-0");
+  });
+
+  it("restores initialScrollTop on mount without resetting to 0 in StrictMode", () => {
+    const items: Row[] = Array.from({ length: 50 }, (_, i) => ({
+      id: `issue-${i}`,
+      label: `问题 ${i + 1}`,
+    }));
+    const scrollTo = vi.fn();
+    const originalScrollTo = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = scrollTo;
+    try {
+      render(
+        <StrictMode>
+          <VirtualListViewport
+            items={items}
+            getItemKey={(item) => item.id}
+            estimateSize={96}
+            initialScrollTop={3200}
+            ariaLabel="恢复滚动列表"
+          >
+            {(item) => <div>{item.label}</div>}
+          </VirtualListViewport>
+        </StrictMode>,
+      );
+      expect(scrollTo).toHaveBeenCalled();
+      for (const call of scrollTo.mock.calls) {
+        const arg = call[0] as ScrollToOptions;
+        expect(arg.top).toBe(3200);
+      }
+    } finally {
+      Element.prototype.scrollTo = originalScrollTo;
+    }
+  });
+
+  it("clears managed transform styles when rows shrink below the virtualization threshold", () => {
+    const fullItems: Row[] = Array.from({ length: 24 }, (_, i) => ({
+      id: `row-${i}`,
+      label: `条目 ${i}`,
+    }));
+    const { rerender } = render(
+      <VirtualListViewport
+        items={fullItems}
+        getItemKey={(item) => item.id}
+        estimateSize={48}
+        ariaLabel="收缩列表"
+      >
+        {(item) => <div>{item.label}</div>}
+      </VirtualListViewport>,
+    );
+    const secondBefore = screen
+      .getAllByRole("listitem")
+      .find((item) => item.textContent === "条目 1");
+    expect(secondBefore?.style.transform).toContain("translateY");
+
+    rerender(
+      <VirtualListViewport
+        items={fullItems.slice(0, 4)}
+        getItemKey={(item) => item.id}
+        estimateSize={48}
+        ariaLabel="收缩列表"
+      >
+        {(item) => <div>{item.label}</div>}
+      </VirtualListViewport>,
+    );
+    const secondAfter = screen
+      .getAllByRole("listitem")
+      .find((item) => item.textContent === "条目 1");
+    expect(secondAfter?.style.transform).toBe("");
   });
 });
