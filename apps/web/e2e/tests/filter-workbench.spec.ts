@@ -4,9 +4,15 @@ import { resetFiltering } from "../fixtures/filtering";
 import { annotationPaintedPixels } from "../fixtures/annotation-canvas-pixels";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:18110";
-const test = base.extend<{ filtering: FilteringSeedManifest }>({
+const test = base.extend<{
+  filtering: FilteringSeedManifest;
+  imageFiltering: FilteringSeedManifest;
+}>({
   filtering: async ({ seed }, provideFixture) => {
     await provideFixture(await resetFiltering(seed, { videoReady: true }));
+  },
+  imageFiltering: async ({ seed }, provideFixture) => {
+    await provideFixture(await resetFiltering(seed));
   },
 });
 test.setTimeout(120_000);
@@ -190,9 +196,12 @@ test("source and frame display filters reset on task switch without annotation w
   });
   await page
     .locator('[aria-label="帧过滤"]')
-    .getByRole("button", { name: "全部", exact: true })
+    .getByRole("radio", { name: "全部", exact: true })
     .click();
   await expect(page.locator('[data-testid^="box-list-item-pred-"]')).toHaveCount(2);
+  const filterToggle = page.getByTestId("inspector-filter-toggle");
+  await filterToggle.click();
+  await expect(filterToggle).toHaveAttribute("aria-expanded", "true");
   await page
     .locator('[aria-label="预测来源筛选"]')
     .getByRole("checkbox", { name: /导入/ })
@@ -204,6 +213,9 @@ test("source and frame display filters reset on task switch without annotation w
     .click();
   await expect(page).toHaveURL(new RegExp("task=" + nextId));
   await expect(page.locator('[data-testid^="box-list-item-pred-"]')).toHaveCount(1);
+  await expect(filterToggle).toHaveAttribute("aria-expanded", "false");
+  await filterToggle.click();
+  await expect(filterToggle).toHaveAttribute("aria-expanded", "true");
   await expect(
     page.locator('[aria-label="预测来源筛选"]').getByRole("checkbox", { name: /导入/ }),
   ).toBeChecked();
@@ -214,7 +226,7 @@ test("persisted image hide remains restorable and does not change geometry", asy
   page,
   request,
   seed,
-  filtering,
+  imageFiltering: filtering,
 }) => {
   const taskId = filtering.image.task_ids.same_object;
   const annotationId = filtering.image.object_ids.same_object[0];

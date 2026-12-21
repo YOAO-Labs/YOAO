@@ -864,9 +864,14 @@ export function MultimodalCanvasDockview({
             readyApi.fromJSON(saved);
             const threeD = readyApi.getPanel(CANVAS_DOCK_3D_PANEL_ID);
             if (threeD) {
-              threeD.api.setRenderer("always");
+              if (threeD.api.renderer !== "always") {
+                threeD.api.setRenderer("always");
+              }
               for (const panel of readyApi.panels) {
-                if (panel.id !== CANVAS_DOCK_3D_PANEL_ID) {
+                if (
+                  panel.id !== CANVAS_DOCK_3D_PANEL_ID &&
+                  panel.api.renderer !== "onlyWhenVisible"
+                ) {
                   panel.api.setRenderer("onlyWhenVisible");
                 }
               }

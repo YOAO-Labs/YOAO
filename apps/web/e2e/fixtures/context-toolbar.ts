@@ -45,9 +45,11 @@ export async function closeContextToolbar(page: Page, id: ToolbarId) {
         name:
           id === "geometry"
             ? /^收起 .+ 设置$/
-            : id === "tracker-review"
-              ? "收起"
-              : `收起 ${labels[id]} 设置`,
+            : id === "secondary"
+              ? "收起二次推理设置"
+              : id === "tracker-review"
+                ? "收起"
+                : `收起 ${labels[id]} 设置`,
         exact: true,
       })
       .click();

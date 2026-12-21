@@ -417,6 +417,7 @@ export function DiscussionIssuesTab({
               className="min-h-0 flex-1 px-3 pb-2.5"
               listClassName="flex flex-col gap-2"
               scrollElementRef={listScrollRef}
+              initialScrollTop={listScrollTopRef.current}
               scrollTestId="discussion-issue-list-scroll"
               onScroll={(e) => {
                 listScrollTopRef.current = e.currentTarget.scrollTop;

@@ -493,4 +493,57 @@ describe("MultimodalCanvasDockview", () => {
     expect(document.querySelectorAll("[data-workbench-gpu-group]")).toHaveLength(1);
     expect(window.sessionStorage.getItem(CANVAS_DOCK_STORAGE_KEY)).toBeNull();
   });
+
+  it("preserves an active camera panel when restoring a persisted layout from sessionStorage", async () => {
+    const onDockStateChange = vi.fn();
+    const { unmount } = render(
+      <MultimodalCanvasDockview
+        cameras={CAMERAS}
+        countsByRole={{}}
+        canSplit
+        contextKey="scene:restore-camera"
+        taskId="t1"
+        sceneId="restore-camera"
+        isFrameLoaded
+        onDockStateChange={onDockStateChange}
+        renderThreeDPanel={() => <div data-testid="three-d-body">3D</div>}
+        renderCameraPanel={({ camera }) => (
+          <div data-testid={`camera-body-${camera.role}`}>{camera.name}</div>
+        )}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("multimodal-add-camera-trigger"));
+    fireEvent.click(await screen.findByTestId("multimodal-add-camera-item-camera_front"));
+    expect(screen.getByTestId("camera-body-camera_front")).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(window.sessionStorage.getItem(CANVAS_DOCK_STORAGE_KEY)).not.toBeNull();
+    });
+    unmount();
+
+    render(
+      <MultimodalCanvasDockview
+        cameras={CAMERAS}
+        countsByRole={{}}
+        canSplit
+        contextKey="scene:restore-camera"
+        taskId="t1"
+        sceneId="restore-camera"
+        isFrameLoaded
+        onDockStateChange={onDockStateChange}
+        renderThreeDPanel={() => <div data-testid="three-d-body">3D</div>}
+        renderCameraPanel={({ camera }) => (
+          <div data-testid={`camera-body-${camera.role}`}>{camera.name}</div>
+        )}
+      />,
+    );
+
+    expect(screen.getByTestId("multimodal-canvas-split-container")).toHaveAttribute(
+      "data-canvas-mode",
+      "camera-2d",
+    );
+    expect(screen.getByTestId("camera-body-camera_front")).toBeInTheDocument();
+    expect(screen.getByTestId("three-d-body")).toBeInTheDocument();
+  });
 });

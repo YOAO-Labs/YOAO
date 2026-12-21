@@ -376,6 +376,7 @@ export function sanitizeSerializedCanvasDockLayout(
         id: CANVAS_DOCK_3D_PANEL_ID,
         contentComponent: CANVAS_DOCK_COMPONENT_3D,
         title: CANVAS_DOCK_3D_TITLE,
+        renderer: "always",
       };
     } else {
       const camera = cameraByRole.get(parsed.role);
@@ -384,6 +385,7 @@ export function sanitizeSerializedCanvasDockLayout(
         id: panelId,
         contentComponent: CANVAS_DOCK_COMPONENT_CAMERA,
         title: camera.name || camera.role,
+        renderer: "onlyWhenVisible",
         params: { role: camera.role },
       };
     }

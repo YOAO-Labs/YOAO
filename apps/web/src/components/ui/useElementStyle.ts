@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { CSSProperties, MutableRefObject, Ref } from "react";
 
 const UNITLESS_NUMBER_PROPS = new Set([
@@ -58,45 +58,61 @@ function setRef<T>(ref: Ref<T> | undefined, value: T | null) {
   }
 }
 
+function applyElementStyle<T extends HTMLElement | SVGElement>(
+  element: T,
+  style: CSSProperties | undefined,
+  appliedKeys: Set<string>,
+): Set<string> {
+  const nextKeys = new Set(Object.keys(style ?? {}));
+  for (const key of appliedKeys) {
+    if (!nextKeys.has(key)) {
+      element.style.removeProperty(key.startsWith("--") ? key : toKebabCase(key));
+    }
+  }
+
+  if (style) {
+    for (const [key, rawValue] of Object.entries(style)) {
+      const value = rawValue as string | number | null | undefined;
+      const propertyName = key.startsWith("--") ? key : toKebabCase(key);
+      if (value == null || value === "") {
+        element.style.removeProperty(propertyName);
+      } else {
+        element.style.setProperty(propertyName, serializeStyleValue(key, value));
+      }
+    }
+  }
+
+  return nextKeys;
+}
+
 export function useElementStyle<T extends HTMLElement | SVGElement>(
   style: CSSProperties | undefined,
   forwardedRef?: Ref<T>,
 ) {
-  const [element, setElement] = useState<T | null>(null);
+  const elementRef = useRef<T | null>(null);
+  const styleRef = useRef<CSSProperties | undefined>(style);
+  styleRef.current = style;
   const appliedKeysRef = useRef<Set<string>>(new Set());
 
   const ref = useCallback(
     (el: T | null) => {
-      setElement(el);
+      if (elementRef.current !== el) {
+        elementRef.current = el;
+        appliedKeysRef.current = new Set();
+        if (el) {
+          appliedKeysRef.current = applyElementStyle(el, styleRef.current, appliedKeysRef.current);
+        }
+      }
       setRef(forwardedRef, el);
     },
     [forwardedRef],
   );
 
   useLayoutEffect(() => {
+    const element = elementRef.current;
     if (!element) return;
-
-    const nextKeys = new Set(Object.keys(style ?? {}));
-    for (const key of appliedKeysRef.current) {
-      if (!nextKeys.has(key)) {
-        element.style.removeProperty(key.startsWith("--") ? key : toKebabCase(key));
-      }
-    }
-
-    if (style) {
-      for (const [key, rawValue] of Object.entries(style)) {
-        const value = rawValue as string | number | null | undefined;
-        const propertyName = key.startsWith("--") ? key : toKebabCase(key);
-        if (value == null || value === "") {
-          element.style.removeProperty(propertyName);
-        } else {
-          element.style.setProperty(propertyName, serializeStyleValue(key, value));
-        }
-      }
-    }
-
-    appliedKeysRef.current = nextKeys;
-  }, [style, element]);
+    appliedKeysRef.current = applyElementStyle(element, style, appliedKeysRef.current);
+  }, [style]);
 
   return ref;
 }
