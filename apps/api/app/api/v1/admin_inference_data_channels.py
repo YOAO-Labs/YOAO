@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
-from typing import Literal
+from typing import Any, Literal
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -107,6 +107,14 @@ class ConfigureStorageHostIn(BaseModel):
     target_storage_host: StrictStr | None = Field(default=None, max_length=255)
 
 
+def _is_retired_plugin_registry(backend: Any) -> bool:
+    extra = getattr(backend, "extra_params", None)
+    if not isinstance(extra, Mapping):
+        return False
+    plugin = extra.get("plugin")
+    return isinstance(plugin, Mapping) and plugin.get("status") == "retired"
+
+
 def _build_status_item(
     backend,
     *,
@@ -182,7 +190,8 @@ async def list_inference_data_channels(
     items = [
         _build_status_item(row, store=store, deploy_store=deploy_store)
         for row in catalog
-        if not remote_only or not endpoint_is_colocated(row.url)
+        if not _is_retired_plugin_registry(row)
+        and (not remote_only or not endpoint_is_colocated(row.url))
     ]
     return InferenceDataChannelListOut(items=items)
 
@@ -196,7 +205,7 @@ async def get_inference_data_channel(
     deploy_store: PluginDeployJobStore = Depends(get_deploy_job_store),
 ) -> InferenceDataChannelStatusOut:
     backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None:
+    if backend is None or _is_retired_plugin_registry(backend):
         raise HTTPException(status_code=404, detail="推理服务实例不存在")
     return _build_status_item(backend, store=store, deploy_store=deploy_store)
 
@@ -211,7 +220,7 @@ async def probe_inference_data_channel(
 ) -> InferenceDataChannelStatusOut:
     """Separately probe platform -> model and model -> input reachability."""
     backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None:
+    if backend is None or _is_retired_plugin_registry(backend):
         raise HTTPException(status_code=404, detail="推理服务实例不存在")
     p2m_ok, p2m_detail = await probe_platform_to_model(backend.url)
     channel_doc = store.get_channel(registry_id)
@@ -253,7 +262,7 @@ async def configure_inference_storage_host(
 ) -> InferenceDataChannelStatusOut:
     """Configure or clear the target-reachable object storage host:port for direct short-lived signing."""
     backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None:
+    if backend is None or _is_retired_plugin_registry(backend):
         raise HTTPException(status_code=404, detail="推理服务实例不存在")
     try:
         store.configure_direct_storage_host(
@@ -278,7 +287,7 @@ async def authorize_inference_data_channel(
 ) -> InferenceDataChannelStatusOut:
     """Authorize an isolated time-bounded restricted data forward for a remote inference backend."""
     backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None:
+    if backend is None or _is_retired_plugin_registry(backend):
         raise HTTPException(status_code=404, detail="推理服务实例不存在")
     extra = backend.extra_params if isinstance(backend.extra_params, Mapping) else None
     inst_id = channel_installation_id(extra)
@@ -321,7 +330,7 @@ async def get_batch_input_route(
     store: InferenceDataChannelStore = Depends(get_data_channel_store),
 ) -> BatchChannelRoute:
     backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None:
+    if backend is None or _is_retired_plugin_registry(backend):
         raise HTTPException(status_code=404, detail="推理服务实例不存在")
     try:
         return batch_channel_route(backend, store.get_channel(registry_id))
@@ -341,7 +350,7 @@ async def grant_batch_input(
     store: InferenceDataChannelStore = Depends(get_data_channel_store),
 ) -> dict[str, str]:
     backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None:
+    if backend is None or _is_retired_plugin_registry(backend):
         raise HTTPException(status_code=404, detail="推理服务实例不存在")
     try:
         return {"url": await issue_batch_input_grant(db, backend, store, data)}
