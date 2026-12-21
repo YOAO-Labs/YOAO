@@ -43,8 +43,17 @@ const leases = new WeakMap<
 const attemptedRetirements = new Map<string, Promise<void> | null>();
 
 export function originalVideoBusyMessage(error: unknown): string | undefined {
-  if (!(error instanceof ApiError) || error.status !== 429) return;
-  switch (error.code) {
+  if (!(error instanceof ApiError)) return;
+  const detail =
+    error.detailRaw && typeof error.detailRaw === "object" && "code" in error.detailRaw
+      ? String((error.detailRaw as { code?: unknown }).code ?? "")
+      : "";
+  const code = error.code || detail;
+  if (error.status === 409 && (code === "content_busy" || code === "storage_original_busy")) {
+    return "原视频记录暂时繁忙，请稍后点击「重新准备视频」。";
+  }
+  if (error.status !== 429) return;
+  switch (code) {
     case "video_playback_preparing":
       return "服务器正在核验这个视频，请稍后点击「重新准备视频」。";
     case "video_playback_capacity_exceeded":
@@ -342,7 +351,8 @@ export async function prepareOriginalVideo(
     }
     if (failure !== undefined) {
       if (originalVideoBusyMessage(failure) && capacityRetries < 3) {
-        await delay(options.signal, 1000 * 2 ** capacityRetries++);
+        const baseDelayMs = failure instanceof ApiError && failure.status === 409 ? 150 : 1000;
+        await delay(options.signal, baseDelayMs * 2 ** capacityRetries++);
         continue;
       }
       throw failure;

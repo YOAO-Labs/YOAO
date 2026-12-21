@@ -76,14 +76,24 @@ async def _source(db, resource, actor):
             if source.item_facts.dataset_id != resource.dataset_id:
                 raise ContentError("content_binding_changed")
         else:
-            await access.visible_task(db, resource.task_id, actor, lock=True)
+            await access.visible_task(
+                db, resource.task_id, actor, lock=True, wait_for_task=True
+            )
             source = await (
                 original_sources.resolve_task_link(
-                    db, resource.task_id, resource.link_id, lock=True
+                    db,
+                    resource.task_id,
+                    resource.link_id,
+                    lock=True,
+                    wait_for_task=True,
                 )
                 if resource.kind == "camera"
                 else original_sources.resolve_task(
-                    db, resource.task_id, lock=True, wait_for_item=True
+                    db,
+                    resource.task_id,
+                    lock=True,
+                    wait_for_item=True,
+                    wait_for_task=True,
                 )
             )
     if source.bucket is None:
@@ -273,7 +283,7 @@ async def public_identities(db, resources, actor, request, api_key_id=None):
     last_key = None
     actor_by_scope = {}
     visible_tasks = set()
-    resolver = original_sources.CachedResolver(db, lock=True)
+    resolver = original_sources.CachedResolver(db, lock=True, wait_for_task=True)
     for resource in resources:
         try:
             scope = resource.scope
@@ -299,7 +309,11 @@ async def public_identities(db, resources, actor, request, api_key_id=None):
                 else:
                     if resource.task_id not in visible_tasks:
                         await access.visible_task(
-                            db, resource.task_id, current_actor, lock=True
+                            db,
+                            resource.task_id,
+                            current_actor,
+                            lock=True,
+                            wait_for_task=True,
                         )
                         visible_tasks.add(resource.task_id)
                     source = await (

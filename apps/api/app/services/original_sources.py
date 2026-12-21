@@ -788,15 +788,27 @@ async def _task_source(
 
 
 async def resolve_task(
-    db, task_id, *, lock=False, compact_relation=False, wait_for_item=False
+    db,
+    task_id,
+    *,
+    lock=False,
+    compact_relation=False,
+    wait_for_item=False,
+    wait_for_task=False,
 ):
     """Freeze a TaskOriginal or the exact direct/primary DatasetItem source.
 
     Compact guards retain only primary links; the default freezes every link.
-    Task video reads can wait on the same Item SHARE fence within one second.
+    Task video reads can wait on the same Item/Task SHARE fence within one second.
     """
     async with _reads(db, lock):
-        relation = await _relation(db, task_id, lock, compact_relation=compact_relation)
+        relation = await _relation(
+            db,
+            task_id,
+            lock,
+            compact_relation=compact_relation,
+            wait_for_task=wait_for_task,
+        )
         return await _task_source(db, relation, lock, wait_for_item=wait_for_item)
 
 
@@ -815,7 +827,13 @@ def _camera_source(source, relation):
 
 
 async def resolve_task_link(
-    db, task_id, link_id, *, lock=False, compact_relation=False
+    db,
+    task_id,
+    link_id,
+    *,
+    lock=False,
+    compact_relation=False,
+    wait_for_task=False,
 ):
     """Resolve an exact camera link without borrowing the primary file's path.
 
@@ -831,6 +849,7 @@ async def resolve_task_link(
             allow_missing=True,
             compact_relation=compact_relation,
             link_id=link_id,
+            wait_for_task=wait_for_task,
         )
         selected = _camera_link(
             next((link for link in relation.links if link.id == link_id), None)
@@ -847,12 +866,13 @@ class CachedResolver:
     max_links optionally bounds all hydrated relation links across this collect.
     """
 
-    def __init__(self, db, *, lock=False, max_links=None):
+    def __init__(self, db, *, lock=False, max_links=None, wait_for_task=False):
         if max_links is not None and (type(max_links) is not int or max_links < 0):
             raise ValueError("max_links must be a non-negative integer or None")
         self.db = db
         self.lock = lock
         self.max_links = max_links
+        self.wait_for_task = wait_for_task
         self._relations = {}
         self._links = {}
         self._items = {}
@@ -884,7 +904,11 @@ class CachedResolver:
                 relation = self._relations.get(task_id)
                 if relation is None:
                     relation = await _relation(
-                        self.db, task_id, self.lock, **self._link_budget()
+                        self.db,
+                        task_id,
+                        self.lock,
+                        wait_for_task=self.wait_for_task,
+                        **self._link_budget(),
                     )
                 source = await _task_source(
                     self.db,
@@ -910,6 +934,7 @@ class CachedResolver:
                     task_id,
                     self.lock,
                     allow_missing=True,
+                    wait_for_task=self.wait_for_task,
                     **self._link_budget(),
                 )
                 selected = next(

@@ -141,18 +141,42 @@ function validateIdentity(
   return identity;
 }
 
+function isTransientContentBusy(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  const { detailRaw: detail, status } = error;
+  const code = detail && typeof detail === "object" && "code" in detail ? detail.code : error.code;
+  return (
+    (status === 429 && code === "snapshot_capacity_exceeded") ||
+    (status === 409 && code === "content_busy")
+  );
+}
+
 export async function describeOriginal(
   resource: OriginalResource,
   options: ReadOptions = {},
 ): Promise<OriginalIdentity> {
   const owner = requireOwner(options);
-  const identity = await requestForOwner(owner, options.signal, () =>
-    apiClient.silentGet<OriginalIdentity>(`${originalResourcePath(resource)}-identity`, {
-      signal: options.signal,
-      cache: "no-store",
-    }),
-  );
-  return validateIdentity(resource, identity);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const identity = await requestForOwner(owner, options.signal, () =>
+        apiClient.silentGet<OriginalIdentity>(`${originalResourcePath(resource)}-identity`, {
+          signal: options.signal,
+          cache: "no-store",
+        }),
+      );
+      return validateIdentity(resource, identity);
+    } catch (error) {
+      if (
+        attempt >= 3 ||
+        options.signal?.aborted ||
+        !isOriginalOwnerCurrent(owner) ||
+        !isTransientContentBusy(error)
+      ) {
+        throw error;
+      }
+      await delay(options.signal, 150 * 2 ** attempt);
+    }
+  }
 }
 
 function parseDownloadPath(path: string): { path: string; resource: OriginalResource } {
@@ -286,19 +310,19 @@ if (import.meta.hot) {
   });
 }
 
-function delay(signal: AbortSignal, milliseconds: number): Promise<void> {
+function delay(signal: AbortSignal | undefined, milliseconds: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const abort = () => {
       clearTimeout(timer);
-      signal.removeEventListener("abort", abort);
+      signal?.removeEventListener("abort", abort);
       reject(aborted());
     };
     const timer = setTimeout(() => {
-      signal.removeEventListener("abort", abort);
+      signal?.removeEventListener("abort", abort);
       resolve();
     }, milliseconds);
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
   });
 }
 
@@ -313,13 +337,7 @@ async function fetchBinary<T>(
     try {
       return await requestForOwner(owner, signal, () => read(signal));
     } catch (error) {
-      if (attempt >= 3 || abandoned() || !(error instanceof ApiError)) throw error;
-      const { detailRaw: detail, status } = error;
-      const code = detail && typeof detail === "object" && "code" in detail ? detail.code : null;
-      const retryable =
-        (status === 429 && code === "snapshot_capacity_exceeded") ||
-        (status === 409 && code === "content_busy");
-      if (!retryable) throw error;
+      if (attempt >= 3 || abandoned() || !isTransientContentBusy(error)) throw error;
       await delay(signal, 250 * 2 ** attempt);
     }
   }

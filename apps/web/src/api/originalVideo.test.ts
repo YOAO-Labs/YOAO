@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MeResponse } from "./auth";
 import type { OriginalIdentity } from "./originals";
-import { captureOriginalOwner } from "./originals";
+import { captureOriginalOwner, describeOriginal } from "./originals";
 import {
+  originalVideoBusyMessage,
   prepareOriginalVideo,
   probeOriginalVideo,
   type VideoOriginalResource,
@@ -583,4 +584,73 @@ it("treats an installed old credential proof as expired only during an explicit 
   useAuthStore.getState().setAuth("bob-token", { id: "bob" } as MeResponse);
   await expect(probeOriginalVideo(lease)).rejects.toMatchObject({ name: "AbortError" });
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("retries transient 409 content_busy on describeOriginal and stops on non-busy 409", async () => {
+  vi.useFakeTimers();
+  try {
+    const busy = () =>
+      new Response(JSON.stringify({ detail: { code: "content_busy" } }), {
+        status: 409,
+        headers: { "Content-Type": "application/json" },
+      });
+    fetchMock
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(identity()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    const pending = describeOriginal(resource);
+    await vi.advanceTimersByTimeAsync(1000);
+    const resolved = await pending;
+    expect(resolved.sha256).toBe(digest);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: "content_binding_changed" } }), {
+        status: 409,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await expect(describeOriginal(resource)).rejects.toMatchObject({ status: 409 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("retries transient 409 content_busy on prepareOriginalVideo and formats readable busy copy on exhaustion", async () => {
+  vi.useFakeTimers();
+  try {
+    const busy = () =>
+      new Response(JSON.stringify({ detail: { code: "content_busy" } }), {
+        status: 409,
+        headers: { "Content-Type": "application/json" },
+      });
+    fetchMock.mockResolvedValueOnce(busy()).mockResolvedValueOnce(prepared());
+    const pending = prepareOriginalVideo(resource, { identity: identity() });
+    await vi.advanceTimersByTimeAsync(500);
+    const lease = await pending;
+    expect(lease.mediaPath).toBe(mediaPath);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockClear();
+    fetchMock
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy());
+    const failing = prepareOriginalVideo(resource, { identity: identity() }).catch((err) => err);
+    await vi.advanceTimersByTimeAsync(2000);
+    const error = await failing;
+    expect(error).toMatchObject({ status: 409 });
+    expect(originalVideoBusyMessage(error)).toContain("原视频记录暂时繁忙");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
 });
