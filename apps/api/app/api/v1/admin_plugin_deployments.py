@@ -1901,9 +1901,16 @@ async def _cutover_evidence(
     prev, cand, old_pool, new_pool = targets
     if cand.installation.status != "active":
         return pending
-    previous_bindings = (
-        await plugin_cutover.project_bindings(db, old_pool.id) if old_pool else {}
-    )
+    if old_pool is not None:
+        previous_pool_id = old_pool.id
+    elif decision is not None:
+        try:
+            previous_pool_id = uuid.UUID(str(decision[1].get("previous_pool_id")))
+        except ValueError:
+            return pending
+    else:
+        return pending
+    previous_bindings = await plugin_cutover.project_bindings(db, previous_pool_id)
     candidate_bindings = await plugin_cutover.project_bindings(db, new_pool.id)
     pending.previous_status = prev.installation.status
     pending.previous_revision = prev.installation.revision
@@ -1962,20 +1969,20 @@ async def _cutover_evidence(
         if (
             pending.previous_referenced_project_ids
             or detail.get("candidate_bindings") != candidate_bindings
-            or detail.get("previous_revision") != prev.installation.revision
-            or detail.get("previous_status") != prev.installation.status
+            or not await plugin_cutover.previous_matches_commit(db, targets, detail)
         ):
             return pending
         pending.committed = True
-        pending.cutover_result = _cutover_out_from_committed_detail(detail)
+        pending.cutover_result = _cutover_out_from_committed_detail(detail, targets)
         pending.message = "平台已确认切流提交且项目绑定一致。"
     pending.evidence_consistent = True
     return pending
 
 
 def _cutover_out_from_committed_detail(
-    detail: Mapping[str, Any], *, already_committed: bool = True
+    detail: Mapping[str, Any], targets: plugin_cutover.Targets
 ) -> RunnerCutoverOut:
+    previous = targets.previous.installation
     return RunnerCutoverOut(
         previous_installation_id=str(detail["previous_installation_id"]),
         candidate_installation_id=str(detail["candidate_installation_id"]),
@@ -1983,11 +1990,11 @@ def _cutover_out_from_committed_detail(
             str(pid) for pid in (detail.get("migrated_project_ids") or [])
         ],
         replaced_primary_bindings=int(detail.get("replaced_primary_bindings") or 0),
-        previous_status=str(detail.get("previous_status") or "disabled"),
-        previous_revision=int(detail.get("previous_revision") or 1),
-        previous_retired=bool(detail.get("previous_retired", False)),
-        job_id=(str(detail["job_id"]) if detail.get("job_id") else None),
-        already_committed=already_committed,
+        previous_status=previous.status,
+        previous_revision=previous.revision,
+        previous_retired=previous.status == "retired",
+        job_id=str(detail["job_id"]),
+        already_committed=True,
     )
 
 

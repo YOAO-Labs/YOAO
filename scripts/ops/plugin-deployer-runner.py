@@ -672,6 +672,17 @@ class JobTransport(Protocol):
     ) -> dict[str, Any]: ...
 
 
+def _valid_cutover_previous(result: Mapping[str, Any]) -> bool:
+    status = result.get("previous_status")
+    revision = result.get("previous_revision")
+    return (
+        status in ("active", "disabled", "retired")
+        and type(revision) is int
+        and revision > 0
+        and result.get("previous_retired") is (status == "retired")
+    )
+
+
 class _InstallationControlClient:
     """Authorized platform control-plane client shared by local and HTTP transports."""
 
@@ -862,11 +873,7 @@ class _InstallationControlClient:
             or not isinstance(data.get("migrated_project_ids"), list)
             or not isinstance(data.get("replaced_primary_bindings"), int)
             or isinstance(data.get("replaced_primary_bindings"), bool)
-            or not isinstance(data.get("previous_status"), str)
-            or not str(data.get("previous_status") or "").strip()
-            or not isinstance(data.get("previous_revision"), int)
-            or isinstance(data.get("previous_revision"), bool)
-            or not isinstance(data.get("previous_retired"), bool)
+            or not _valid_cutover_previous(data)
         ):
             raise DeployerRunnerError(
                 "平台返回的切流结果不完整，拒绝基于不完整回执继续清理旧实例"
@@ -2881,6 +2888,43 @@ class PluginDeployerRunner:
             f"Runner 重启对账：动作 {action} 中断于 {phase} 阶段，保留 requires_inspection 等待人工核实。",
         )
 
+    def _finish_blue_green_retirement(
+        self, inst_id: str, state_dir: Path, execution_mode: str, revision: int
+    ) -> None:
+        if (
+            execution_mode not in {"container", "uv_venv"}
+            or state_dir.parent != self.state_root
+            or state_dir.resolve() != state_dir
+            or inst_id in self.discover_owned_installations()
+        ):
+            raise DeployerRunnerError("平台退役记录与旧实例本地收据不符，保留核查锁。")
+        if not state_dir.exists():
+            return
+
+        receipt_path = state_dir / "receipt.json"
+        if receipt_path.is_symlink():
+            raise DeployerRunnerError("旧实例退役收据不能是符号链接。")
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        if (
+            receipt.get("installation_id") != inst_id
+            or receipt.get("phase") != "retired"
+            or receipt.get("requires_inspection")
+            or receipt.get("delivery_mode") == "ssh"
+            or receipt.get("execution_mode", "container") != execution_mode
+        ):
+            raise DeployerRunnerError("无法确认旧实例已在本地退役，保留核查锁。")
+        if execution_mode == "container":
+            proof = receipt["quiescence"]
+            if (
+                proof["revision"] != revision - 1
+                or proof["launch"] != receipt["launch"]
+            ):
+                raise DeployerRunnerError("旧容器停止凭据与退役修订不符，保留核查锁。")
+            owner = f"installation:{inst_id}"
+            if owner in self.artifact_cache.list_owner_refs():
+                self.artifact_cache.release_owner_refs(owner)
+        shutil.rmtree(state_dir)
+
     def _reconcile_update(
         self, job: Mapping[str, Any]
     ) -> tuple[bool, str, dict[str, Any] | None]:
@@ -2916,7 +2960,11 @@ class PluginDeployerRunner:
                 candidate_installation_id=cand_id,
                 abandon=phase in {"switching_routing", "cutover_uncertain"},
             )
-            if not status["evidence_consistent"]:
+            if (
+                not status["evidence_consistent"]
+                or (phase == "cutover_committed" and not status["committed"])
+                or (phase == "cutover_abandoned" and not status["abandoned"])
+            ):
                 return False, f"切流 {phase} 仍未决，保留两个实例与核查锁。", None
             identity = {
                 "job_id": job_id,
@@ -2984,10 +3032,17 @@ class PluginDeployerRunner:
                     self._make_deployment(old_dir).uninstall(
                         expected_revision=result["previous_revision"]
                     )
+                    self.artifact_cache.release_owner_refs(f"installation:{prev_id}")
                 else:
                     return False, "无法确认原实例运行方式，保留核查锁。", committed
-                self.artifact_cache.release_owner_refs(f"installation:{prev_id}")
                 shutil.rmtree(old_dir)
+            elif ledger.get("strategy") == "blue_green":
+                self._finish_blue_green_retirement(
+                    prev_id,
+                    Path(ledger["previous_state_dir"]),
+                    ledger["execution_mode"],
+                    result["previous_revision"],
+                )
             message = "已核实切流提交并完成原实例退役，未重复切流。"
             return (
                 True,
@@ -8201,8 +8256,9 @@ class PluginDeployerRunner:
                     or status["previous_referenced_project_ids"]
                     or not isinstance(result, Mapping)
                     or any(result.get(key) != value for key, value in identity.items())
-                    or not isinstance(result.get("previous_retired"), bool)
-                    or not isinstance(result.get("previous_revision"), int)
+                    or not _valid_cutover_previous(result)
+                    or result["previous_status"] != status.get("previous_status")
+                    or result["previous_revision"] != status.get("previous_revision")
                     or not isinstance(result.get("migrated_project_ids"), list)
                     or not set(result["migrated_project_ids"]).issubset(
                         status["candidate_referenced_project_ids"]
@@ -9090,7 +9146,11 @@ class PluginDeployerRunner:
             )
 
         previous_retired = bool(cutover_res.get("previous_retired"))
-        if strategy == "blue_green":
+        if strategy == "blue_green" and previous_retired:
+            self._finish_blue_green_retirement(
+                normalized, old_state_dir, "container", cutover_res["previous_revision"]
+            )
+        elif strategy == "blue_green":
             try:
                 idle_check = self._check_installation_in_flight(normalized)
                 if (

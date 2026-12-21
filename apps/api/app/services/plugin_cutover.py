@@ -151,6 +151,43 @@ async def locked_targets(db: AsyncSession, identity: CutoverIdentity) -> Targets
     return after
 
 
+async def previous_matches_commit(
+    db: AsyncSession, targets: Targets, detail: Mapping[str, Any]
+) -> bool:
+    current = targets.previous.installation
+    status = detail.get("previous_status")
+    revision = detail.get("previous_revision")
+    if (
+        type(revision) is not int
+        or revision < 1
+        or detail.get("previous_retired") is not (status == "retired")
+        or (current.status == "retired" and targets.old_pool is not None)
+    ):
+        return False
+    if (status, revision) == (current.status, current.revision):
+        return True
+
+    if current.status != "retired" or not (
+        (status == "active" and current.revision == revision + 3)
+        or (status == "disabled" and current.revision - revision in (1, 2))
+    ):
+        return False
+    evidence = await InferenceTopologyData(db).get_plugin_installation_evidence(
+        current.installation_id
+    )
+    if not evidence:
+        return False
+    proof = evidence.get("proof")
+    launch = evidence.get("launch")
+    return (
+        isinstance(proof, Mapping)
+        and isinstance(launch, Mapping)
+        and launch.get("installation_id") == str(current.installation_id)
+        and proof.get("revision") == current.revision - 1
+        and all(proof.get(key) == value for key, value in launch.items())
+    )
+
+
 async def project_bindings(db: AsyncSession, pool_id: UUID) -> dict[str, list[str]]:
     rows = await db.execute(
         text(

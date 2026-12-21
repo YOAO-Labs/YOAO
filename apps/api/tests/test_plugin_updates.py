@@ -1013,6 +1013,111 @@ def test_runner_blue_green_new_identity_cache_reuse_single_cutover_and_old_task_
     assert len(cutovers) == 1
 
 
+@pytest.mark.parametrize(
+    "interruption",
+    ["before_report", "after_retire", "conflicting_status", "live_receipt"],
+)
+def test_runner_recovers_blue_green_retirement_without_repeating_cleanup(
+    tmp_path: Path, interruption: str
+) -> None:
+    plugins = _InMemoryPluginsApi()
+    in_flight: dict[str, int] = {}
+    cutovers = []
+    runner, store, old, _, image, live = _setup_local_container_runner(
+        tmp_path, plugins_api=plugins, in_flight_map=in_flight, cutover_calls=cutovers
+    )
+    old_id = str(old.installation.installation_id)
+    old_dir = runner.discover_owned_installations()[old_id]
+    if interruption == "live_receipt":
+        in_flight[old_id] = 1
+    job = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": old_id,
+            "expected_revision": old.installation.revision,
+            "candidate_image": image,
+            "cutover_strategy": "blue_green",
+            "defer_when_busy": False,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(job["id"])
+    report = runner.transport.report_progress
+
+    def interrupt_report(*args, **kwargs):
+        if kwargs.get("status") == "succeeded":
+            raise SystemExit
+        return report(*args, **kwargs)
+
+    crash = (
+        patch.object(
+            runner.artifact_cache, "release_owner_refs", side_effect=SystemExit
+        )
+        if interruption == "after_retire"
+        else patch.object(
+            runner.transport, "report_progress", side_effect=interrupt_report
+        )
+    )
+    with crash, pytest.raises(SystemExit):
+        runner.poll_once()
+
+    cand_id = cutovers[0][1]
+    revision = plugins.get(old_id).installation.revision
+    identity = {
+        "job_id": job["id"],
+        "previous_installation_id": old_id,
+        "candidate_installation_id": cand_id,
+    }
+    status = {
+        **identity,
+        "committed": True,
+        "abandoned": False,
+        "evidence_consistent": True,
+        "previous_status": "retired",
+        "previous_revision": revision,
+        "previous_referenced_project_ids": [],
+        "candidate_referenced_project_ids": ["proj-alpha"],
+        "cutover_result": {
+            **identity,
+            "previous_status": "retired",
+            "previous_revision": revision,
+            "previous_retired": True,
+            "migrated_project_ids": ["proj-alpha"],
+        },
+    }
+    if interruption == "conflicting_status":
+        status["previous_status"] = "disabled"
+    with (
+        patch.object(runner.transport, "get_cutover_status", return_value=status),
+        patch.object(
+            runner.artifact_cache,
+            "release_owner_refs",
+            wraps=runner.artifact_cache.release_owner_refs,
+        ) as release,
+    ):
+        runner.recover()
+        runner.recover()
+    recovered = store.read(f"{job['id']}.json")
+    assert cutovers == [(old_id, cand_id, False)]
+    assert f"yoao-plugin-{cand_id}" in live
+    release.assert_not_called()
+    if interruption in {"conflicting_status", "live_receipt"}:
+        assert recovered["requires_inspection"]
+        if interruption == "live_receipt":
+            assert f"yoao-plugin-{old_id}" in live and old_dir.is_dir()
+        return
+    assert not recovered["requires_inspection"]
+    assert recovered["status"] == "succeeded"
+    assert recovered["result"]["previous_retired"]
+    assert recovered["result"]["active_installation_id"] == cand_id
+    assert plugins.calls.count(("retire", old_id)) == 1
+    assert not old_dir.exists()
+    assert not (runner.state_root / "update-jobs" / f"{job['id']}.json").exists()
+
+
 def test_runner_single_gpu_disable_quiesce_exit_order_and_rollback_plus_halted(
     tmp_path: Path,
 ) -> None:
@@ -3462,6 +3567,8 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
                             "abandoned": False,
                             "committed": True,
                             "evidence_consistent": True,
+                            "previous_status": "disabled",
+                            "previous_revision": revision,
                             "cutover_result": {
                                 "previous_installation_id": prev_q,
                                 "candidate_installation_id": prev_q
@@ -3800,7 +3907,15 @@ def test_r2_single_gpu_drain_and_replace_requires_confirm_interruption(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "ordering", ["commit", "rollback", "abandon_first", "lost_response"]
+    "ordering",
+    [
+        "commit",
+        "rollback",
+        "abandon_first",
+        "lost_response",
+        "retire_idle",
+        "retire_busy",
+    ],
 )
 async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_failures(
     test_engine,
@@ -4089,6 +4204,21 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
         )
         assert prim_before == old_pool_id
 
+    if ordering == "retire_busy":
+        from app.config import settings
+        from app.services.ml_routing.authority import RoutingAuthority
+
+        monkeypatch.setattr(settings, "inference_routing_url", "http://routing.invalid")
+        monkeypatch.setattr(
+            RoutingAuthority,
+            "runtime_snapshot",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    registries=[SimpleNamespace(open_scopes=1)]
+                )
+            ),
+        )
+
     async with test_engine.connect() as writer:
         transaction = await writer.begin()
         async with async_session_factory(
@@ -4153,6 +4283,65 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
         assert status_out.cutover_result.migrated_project_ids == [str(project_id)]
         assert status_out.candidate_referenced_project_ids == [str(project_id)]
         assert status_out.previous_referenced_project_ids == []
+
+    if ordering in {"retire_idle", "retire_busy"}:
+        from app.api.v1 import admin_plugin_installations as installations_api
+
+        revision = first_cut.previous_revision
+        async with async_session_factory() as retire_db:
+            topology = InferenceTopologyData(retire_db)
+            if ordering == "retire_busy":
+                assert first_cut.previous_status == "active"
+                disabled = await topology.command_plugin_installation(
+                    old_id, revision, "disable"
+                )
+                revision = disabled.installation.revision
+            else:
+                assert first_cut.previous_status == "disabled"
+            lifecycle = await topology.get_plugin_installation_evidence(old_id)
+            quiesced = await topology.command_plugin_installation(
+                old_id,
+                revision,
+                "quiesce",
+                {
+                    **lifecycle["activation"],
+                    "generation": None,
+                    "operation_id": str(uuid.uuid4()),
+                    "pool_ids": ["default"],
+                },
+            )
+            await retire_db.commit()
+            assert not (await resolve()).evidence_consistent
+            retired = await installations_api.retire(
+                old_id,
+                installations_api.PluginInstallationCommand(
+                    expected_revision=quiesced.installation.revision
+                ),
+                request=fake_req,
+                db=retire_db,
+                admin=actor,
+            )
+        recovered = await resolve()
+        assert recovered.committed and recovered.evidence_consistent
+        assert recovered.previous_status == "retired"
+        assert recovered.previous_revision == retired.installation.revision
+        result = recovered.cutover_result
+        assert result is not None and result.previous_retired
+        assert result.previous_status == "retired"
+        assert result.previous_revision == retired.installation.revision
+        assert result.migrated_project_ids == [str(project_id)]
+        assert (await resolve(abandon=True)).cutover_result == result
+        async with async_session_factory() as replay_db:
+            replayed = await deployments_api.cutover_runner_plugin_installation(
+                cutover, request=fake_req, db=replay_db, admin=actor
+            )
+            assert replayed == result
+        with patch.object(
+            InferenceTopologyData,
+            "get_plugin_installation_evidence",
+            return_value=lifecycle,
+        ):
+            assert not (await resolve()).evidence_consistent
 
     async with async_session_factory() as drift_db:
         await drift_db.execute(
