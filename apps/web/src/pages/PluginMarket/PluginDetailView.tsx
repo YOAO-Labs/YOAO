@@ -1559,8 +1559,7 @@ export function PluginDetailView({
                               <>
                                 {" "}
                                 适用项目模态：
-                                <FormatMediaBadges mediaTypes={builtinMediaTypes} />
-                                。
+                                <FormatMediaBadges mediaTypes={builtinMediaTypes} />。
                               </>
                             )}
                           </p>

@@ -1110,7 +1110,9 @@ export function GovernanceInstanceDetailModal({
                 </span>
               </div>
             )}
-            {entry.raw.mode === "builtin" && <BuiltinFormatVariants variants={entry.raw.variants} />}
+            {entry.raw.mode === "builtin" && (
+              <BuiltinFormatVariants variants={entry.raw.variants} />
+            )}
             <div className="flex flex-wrap gap-1.5">
               {entry.raw.mode === "builtin" ? (
                 <FormatMediaBadges mediaTypes={entry.raw.media_types} />
