@@ -35,7 +35,6 @@ import {
 } from "./vectorPacker";
 import { isHtmlVideoReadyForExternalImport } from "./videoExternalPipeline";
 import {
-  allocateVideoFrameResidencyToken,
   getDirectVideoRenderChannel,
   getVideoFrameGpuSink,
   registerDirectVideoRenderChannel,
@@ -267,7 +266,12 @@ export function VideoGpuUnderlay({
   const workerUploadSeqRef = useRef(0);
   const workerOverlayRevRef = useRef(0);
   const lastWorkerOverlaySyncedRevRef = useRef(-1);
-  const lastWorkerSubmittedKeyRef = useRef<string | null>(null);
+  const workerPausedFrameRef = useRef<{
+    key: string;
+    source: ImageBitmap | HTMLVideoElement | null;
+    token: string | number;
+    notify: () => void;
+  } | null>(null);
   const directResidencyRef = useRef<VideoFrameGpuResidency | null>(null);
   const directResidencyMetaRef = useRef<{
     readonly sourceIdentity: string;
@@ -956,7 +960,7 @@ export function VideoGpuUnderlay({
         maskPackerRef.current = new IncrementalBitMaskPacker();
       }
       lastWorkerOverlaySyncedRevRef.current = -1;
-      lastWorkerSubmittedKeyRef.current = null;
+      workerPausedFrameRef.current = null;
       let workerFallbackTriggered = false;
       const fallbackFromWorker = (generationOffset: number, rejectedSoftwareAdapter = false) => {
         if (workerDisposed || workerFallbackTriggered) return;
@@ -998,53 +1002,54 @@ export function VideoGpuUnderlay({
             const cur = latestRenderStateRef.current;
             const presentation = presentationControllerRef.current;
             if (!presentation) return;
+            const pausedFrame = workerPausedFrameRef.current;
+            const matchesPausedFrame = pausedFrame?.token === confirmation.residentToken;
+            if (!meta.overlayOnly && !matchesPausedFrame) {
+              const direct = directResidencyRef.current;
+              if (
+                typeof confirmation.residentToken !== "number" ||
+                (direct && direct.frameToken !== confirmation.residentToken)
+              ) {
+                return;
+              }
+            }
             const hasOverlay = meta.overlayOnly
               ? Boolean(cur.playbackVectors || cur.playbackMasks)
               : Boolean(cur.videoVectorInput || cur.videoMaskInput);
             const confirmed = presentation.acceptConfirmation(confirmation, {
               pickSummary: hasOverlay ? createPickSummary(confirmation) : null,
             });
+            if (!confirmed) return;
+            if (!meta.overlayOnly && !matchesPausedFrame) workerPausedFrameRef.current = null;
             const nextPresentation: VideoGpuPresentation = meta.overlayOnly
               ? "webgpu-overlay"
               : "webgpu";
             updatePresenting(nextPresentation);
-            if (confirmed && hasOverlay) {
+            if (hasOverlay) {
               publishPickController(confirmation.overlayRevision);
             } else {
               clearPickController();
             }
-            if (confirmed && !meta.overlayOnly && !cur.isPlaybackActive) {
-              const matchedDisplay =
-                cur.displayFrame && cur.displayFrame.frameIndex === cur.frameIndex
-                  ? cur.displayFrame
-                  : null;
-              if (matchedDisplay && cur.preciseFrameIndex === cur.frameIndex) {
-                onPrecisePaintedRef.current?.(cur.frameIndex);
-              }
-              if (
-                cur.framePresentation?.frameIndex === cur.frameIndex &&
-                cur.framePresentation.isCurrent() &&
-                lastConfirmedFramePresentationRef.current !== cur.framePresentation
-              ) {
-                lastConfirmedFramePresentationRef.current = cur.framePresentation;
-                onFramePresentedRef.current?.(cur.framePresentation);
-              }
+            if (matchesPausedFrame && !meta.overlayOnly && !cur.isPlaybackActive) {
+              pausedFrame.notify();
             }
           },
           onResidentInvalidated: (
             invSourceIdentity,
-            _residentToken,
+            residentToken,
             invGeneration,
             invFrameIndex,
           ) => {
             if (workerDisposed) return;
             const meta = directResidencyMetaRef.current;
             const matchesDirect =
-              invGeneration === undefined ||
-              (meta !== null &&
-                meta.sourceIdentity === invSourceIdentity &&
-                meta.generation === invGeneration &&
-                (invFrameIndex === undefined || meta.frameIndex === invFrameIndex));
+              (residentToken === null ||
+                residentToken === directResidencyRef.current?.frameToken) &&
+              (invGeneration === undefined ||
+                (meta !== null &&
+                  meta.sourceIdentity === invSourceIdentity &&
+                  meta.generation === invGeneration &&
+                  (invFrameIndex === undefined || meta.frameIndex === invFrameIndex)));
             if (matchesDirect) {
               invalidateDirectResidency();
             }
@@ -1055,13 +1060,18 @@ export function VideoGpuUnderlay({
                 activeTarget.sourceIdentity === invSourceIdentity &&
                 activeTarget.generation === invGeneration);
             if (matchesActiveTarget) {
-              lastWorkerSubmittedKeyRef.current = null;
+              workerPausedFrameRef.current = null;
               clearPickController();
               updatePresenting("none");
             }
           },
           onFrameFailed: (failedTarget) => {
             if (workerDisposed) return;
+            if (
+              presentationControllerRef.current?.getTarget().generation === failedTarget.generation
+            ) {
+              workerPausedFrameRef.current = null;
+            }
             const meta = directResidencyMetaRef.current;
             if (
               meta &&
@@ -1106,7 +1116,7 @@ export function VideoGpuUnderlay({
             frameIndex: target.frameIndex,
           };
         },
-        registerDirectResidency(resFrameIndex, resGeneration) {
+        registerDirectResidency(resFrameIndex, resGeneration, frameToken) {
           const cur = latestRenderStateRef.current;
           const presentation = presentationControllerRef.current;
           if (
@@ -1120,7 +1130,7 @@ export function VideoGpuUnderlay({
           }
           invalidateDirectResidency();
           const activeTarget = presentation.getTarget();
-          const frameToken = allocateVideoFrameResidencyToken();
+          workerPausedFrameRef.current = null;
           const listeners = new Set<() => void>();
           const residency: VideoFrameGpuResidency = {
             frameToken,
@@ -1329,6 +1339,7 @@ export function VideoGpuUnderlay({
     return () => {
       workerDisposed = true;
       unregisterDirectChannel?.();
+      workerPausedFrameRef.current = null;
       invalidateDirectResidency();
       if (activeWorkerClient) {
         if (workerClientRef.current === activeWorkerClient) {
@@ -1775,7 +1786,7 @@ export function VideoGpuUnderlay({
       : gpuResidentFrame
         ? `resident:${gpuResidentFrame.frameToken}`
         : nativeVideo && nativeFrame
-          ? `native:${nativeFrame.mediaTime}`
+          ? `native:${nativeFrame.ownerEpoch}:${nativeFrame.mediaTime}`
           : "";
 
     if (
@@ -1818,7 +1829,7 @@ export function VideoGpuUnderlay({
       if (
         cur.framePresentation?.frameIndex === cur.frameIndex &&
         (residentDisplay
-          ? cur.framePresentation.gpuResident
+          ? cur.framePresentation.gpuResident && residentDisplay.residency.isCurrent()
           : cur.framePresentation.image === (bitmapSource ?? nativeVideo)) &&
         cur.framePresentation.isCurrent() &&
         lastConfirmedFramePresentationRef.current !== cur.framePresentation
@@ -1924,59 +1935,61 @@ export function VideoGpuUnderlay({
         });
       }
 
-      const presentation = presentationControllerRef.current;
-      const alreadyConfirmedOnGpu =
-        presentingRef.current === "webgpu" &&
-        presentation !== null &&
-        presentation.isCacheValidForVersion(targetVersion) &&
-        presentation.getResidentBase() !== null;
-
-      if (residentDisplay) {
-        if (!residentDisplay.residency.isCurrent()) {
-          presentation?.invalidateResident();
-          clearPickController();
-          updatePresenting("none");
-          residentDisplay.residency.invalidate();
-          return;
-        }
-        if (alreadyConfirmedOnGpu) {
-          notifyPresentedIfApplicable();
-        }
+      const presentation = presentationControllerRef.current!;
+      const pausedSource = bitmapSource ?? nativeVideo;
+      if (residentDisplay && !residentDisplay.residency.isCurrent()) {
+        workerPausedFrameRef.current = null;
+        presentation.invalidateResident();
+        clearPickController();
+        updatePresenting("none");
         return;
       }
-
-      const pausedSource = bitmapSource ?? nativeVideo;
-      if (!pausedSource || !frameSourceKey) {
+      if (!residentDisplay && !pausedSource) {
+        workerPausedFrameRef.current = null;
         clearPickController();
         updatePresenting("none");
         return;
       }
 
-      const submitKey = `${targetVersion.sourceIdentity}|g${targetVersion.generation}|f${cur.frameIndex}|${frameSourceKey}`;
-      if (
-        !genChanged &&
-        lastWorkerSubmittedKeyRef.current === submitKey &&
-        presentation?.getResidentBase() !== null
-      ) {
-        if (alreadyConfirmedOnGpu) {
+      const key = `${targetVersion.generation}:${frameSourceKey}`;
+      const previous = workerPausedFrameRef.current;
+      const sameUpload = previous?.key === key && previous.source === pausedSource;
+      const token = residentDisplay
+        ? residentDisplay.residency.frameToken
+        : sameUpload
+          ? previous.token
+          : `paused-video:${++workerUploadSeqRef.current}`;
+      workerPausedFrameRef.current = {
+        key,
+        source: pausedSource,
+        token,
+        notify: notifyPresentedIfApplicable,
+      };
+
+      if (presentation.canReuseResidentBase(token)) {
+        if (
+          presentingRef.current === "webgpu" &&
+          presentation.isCacheValidForVersion(targetVersion)
+        ) {
           notifyPresentedIfApplicable();
         }
         return;
       }
-      lastWorkerSubmittedKeyRef.current = submitKey;
-      const uploadSeq = ++workerUploadSeqRef.current;
+      clearPickController();
+      if (sameUpload || !pausedSource) return;
       void (async () => {
         if (typeof globalThis.createImageBitmap !== "function") return;
         let cloned: ImageBitmap | null = null;
         try {
-          cloned = await globalThis.createImageBitmap(pausedSource as ImageBitmapSource);
+          cloned = await globalThis.createImageBitmap(pausedSource);
         } catch {
+          if (workerPausedFrameRef.current?.token === token) workerPausedFrameRef.current = null;
           return;
         }
         const activeClient = workerClientRef.current;
         const activeTarget = presentationControllerRef.current?.getTarget();
         if (
-          uploadSeq !== workerUploadSeqRef.current ||
+          workerPausedFrameRef.current?.token !== token ||
           activeClient !== workerClient ||
           !activeClient ||
           activeClient.getState() !== "ready" ||
@@ -2001,7 +2014,7 @@ export function VideoGpuUnderlay({
           imageHeight: cur.imageHeight,
           tiles: [],
           rasterFrame: null,
-          residentToken: `paused-video:${targetVersion.generation}:${frameSourceKey}`,
+          residentToken: token,
         });
       })();
       return;

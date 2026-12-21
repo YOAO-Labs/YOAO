@@ -1634,6 +1634,7 @@ describe("WorkbenchRenderWorker U3b pipeline", () => {
     expect(controller.isEditable()).toBe(true);
     expect(presented).toHaveLength(2);
     expect(presented[1]?.overlayOnly).toBe(false);
+    expect(presented[1]?.confirmation.residentToken).toBe(1);
     expect(tracker.liveCount()).toBe(0);
 
     await client.retire("done");
@@ -2322,6 +2323,39 @@ describe("WorkbenchRenderWorker U3b pipeline", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("returns a late lease without transferring the canvas or starting a retired worker", async () => {
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const rig = createInProcessWorkerRig();
+    const runtime = new WorkbenchGpuRuntime({ coordinator, gpu: rig.gpuHarness.gpu });
+    const createWorker = vi.fn(() => rig.workerHandle);
+    const client = new WorkbenchRenderWorkerClient({ runtime, createWorker });
+    const { port1 } = createPairedFakeMessageChannel();
+    const start = client.start({
+      canvas: createFakeOffscreenCanvas(),
+      domain: "2d-media",
+      surfaceKind: "video",
+      decodePort: port1.port,
+    });
+    const retirement = client.retire("unmounted");
+    expect(await start).toMatchObject({ ok: false });
+    expect(await retirement).toBe(true);
+    expect(port1.closed).toBe(true);
+    expect(createWorker).not.toHaveBeenCalled();
+    expect(client.getState()).toBe("retired");
+    expect(runtime.getHandoffTelemetry().activeDeviceCount).toBe(0);
+
+    const next = new WorkbenchRenderWorkerClient({ runtime, createWorker });
+    const result = await next.start({
+      canvas: createFakeOffscreenCanvas(),
+      domain: "2d-media",
+      surfaceKind: "image",
+    });
+    expect(result.ok).toBe(true);
+    await next.retire("done");
+    runtime.dispose();
+    coordinator.dispose();
   });
 
   it("blocks a second same-domain worker from spawning a concurrent device while Worker A is retiring", async () => {

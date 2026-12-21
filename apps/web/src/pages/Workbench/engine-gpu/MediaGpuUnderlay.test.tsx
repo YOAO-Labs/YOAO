@@ -658,12 +658,32 @@ it("resubmits pyramid tiles to the render worker when tile keys or tileRevision 
       world: { x: wx, y: 0, width: 512, height: 512 },
     });
 
+    const publish = vi.fn<NonNullable<MediaGpuUnderlayProps["onPickControllerChange"]>>();
     let activeTiles = [makeTile("L2:0:0", 0), makeTile("L2:1:0", 512)];
     const scheduler = {
       getTiles: () => activeTiles,
     } as unknown as NonNullable<MediaGpuUnderlayProps["scheduler"]>;
 
-    const base = imageProps();
+    const base = {
+      ...imageProps(),
+      onPickControllerChange: publish,
+      vectorSceneInput: {
+        ...vectorInput(),
+        visibleSortedUserBoxes: [
+          {
+            id: "car",
+            cls: "car",
+            source: "manual" as const,
+            conf: 1,
+            x: 0.1,
+            y: 0.1,
+            w: 0.1,
+            h: 0.1,
+            zOrder: 0,
+          },
+        ],
+      },
+    };
     const view = render(
       <MediaGpuUnderlay
         {...base}
@@ -707,6 +727,27 @@ it("resubmits pyramid tiles to the render worker when tile keys or tileRevision 
     );
     expect(allSubmits).toHaveLength(2);
     expect(allSubmits[1]?.tiles.map((t) => t.key)).toEqual(["L2:2:0", "L2:3:0"]);
+
+    const pick = () =>
+      publish.mock.lastCall?.[0]?.pickImmediateAtClient(512, 270, new DOMRect(0, 0, 800, 600));
+    expect(pick()).toBe("car");
+    const last = allSubmits[1];
+    const worker = workerFactory.mock.results[0].value;
+    await act(async () => {
+      worker.onmessage?.({
+        data: {
+          kind: "resident-invalidated",
+          leaseGeneration: last.leaseGeneration,
+          sourceIdentity: last.sourceIdentity,
+          generation: last.generation,
+          frameIndex: last.frameIndex,
+          residentToken: last.residentToken,
+        },
+      } as MessageEvent<RenderWorkerToMainMessage>);
+      expect(pick()).toBeNull();
+    });
+    expect(workerMessages.filter((msg) => msg.kind === "submit-image-frame")).toHaveLength(3);
+    expect(pick()).toBe("car");
   } finally {
     HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
     globalThis.createImageBitmap = originalCreateImageBitmap;

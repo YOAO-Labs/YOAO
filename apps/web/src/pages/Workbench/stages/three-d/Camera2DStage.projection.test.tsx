@@ -20,14 +20,11 @@ vi.mock("@/hooks/useTasks", () => ({
   useDeleteAnnotation: () => ({ mutate: vi.fn() }),
 }));
 
-vi.mock("./useCameraOriginalImage", () => ({
-  useCameraOriginalImage: () => ({
-    key: "test-camera-image",
-    url: "blob:test-camera-image",
-    width: 1280,
-    height: 720,
-    preDecoded: true,
-  }),
+vi.mock("./pointCloudAssetCache", () => ({
+  getReadyCameraImageAddressSync: (source: string) =>
+    source === "/next.jpg" ? null : { url: `blob:${source}`, width: 1280, height: 720 },
+  acquireReadyCameraImageAddress: (source: string) =>
+    Promise.resolve({ url: `blob:${source}`, width: 1280, height: 720, release: vi.fn() }),
 }));
 
 vi.mock("react-konva", () => ({
@@ -60,12 +57,18 @@ vi.mock("../../stage/ImageStage", async () => {
   const React = await import("react");
   return {
     ImageStage: ({
+      fileUrl,
+      mediaKey = fileUrl,
+      onImageLoadedIdentityChange,
       underlayLayers,
       onSelectUnderlay,
       camera3dProjectionInput,
       onCamera3DProjectionBackendChange,
       onStageGeometry,
     }: {
+      fileUrl: string | null;
+      mediaKey?: string | null;
+      onImageLoadedIdentityChange?: (identity: string | null) => void;
       underlayLayers?: ReactNode;
       onSelectUnderlay?: (x: number, y: number) => boolean;
       camera3dProjectionInput?: unknown;
@@ -82,7 +85,14 @@ vi.mock("../../stage/ImageStage", async () => {
       React.useEffect(() => {
         onStageGeometry?.({ imgW: 1280, imgH: 720, vpSize: { w: 1280, h: 720 } });
       }, [onStageGeometry]);
-      return <div data-testid="mock-image-stage">{underlayLayers}</div>;
+      React.useEffect(() => {
+        onImageLoadedIdentityChange?.(fileUrl ? mediaKey : null);
+      }, [fileUrl, mediaKey, onImageLoadedIdentityChange]);
+      return (
+        <div data-testid="mock-image-stage" data-media-key={mediaKey} data-url={fileUrl}>
+          {underlayLayers}
+        </div>
+      );
     },
   };
 });
@@ -143,7 +153,7 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
     HTMLCanvasElement.prototype.getContext = originalGetContext;
   });
 
-  it("detaches Camera3DProjectionKonvaLayer on active WebGPU without CPU point materialization and restores fallback on loss", () => {
+  it("detaches Camera3DProjectionKonvaLayer on active WebGPU without CPU point materialization and restores fallback on loss", async () => {
     const getPointPositions = vi.fn(() => new Float32Array([0, 0, 10]));
     const onSelect3DBox = vi.fn();
     const liveDraftPsrStore = createLiveDraftPsrStore();
@@ -203,6 +213,7 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
     );
 
     expect(screen.getByTestId("konva-3d-projection-layer")).toBeInTheDocument();
+    await act(async () => {});
     expect(mockCamera3dInput).toMatchObject({
       calibration: PINHOLE_CALIBRATION,
       sharedPointSnapshot,
@@ -242,7 +253,7 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
     expect(onSelect3DBox).toHaveBeenLastCalledWith("konva-fallback-box");
   });
 
-  it("refreshes Konva fallback pointPositions when switching to a reallocated Float32Array via pointCloudRevision with constant getPointPositions ref", () => {
+  it("keeps the retained RGB identity and shows points only after both frame sources match", async () => {
     const frameAPositions = new Float32Array([0, 0, 10, 1, 0, 10, -1, 0, 10]);
     const frameBPositions = new Float32Array([
       2, 0, 12, 3, 0, 12, 4, 0, 12, 5, 0, 12, 6, 0, 12, 7, 0, 12,
@@ -260,14 +271,15 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
     const selected2DIds: string[] = [];
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-    const renderStage = (revision: number) => (
+    const renderStage = (revision: number, camera = CALIBRATED_CAMERA) => (
       <QueryClientProvider client={queryClient}>
         <Camera2DStage
           active
           keyboardEnabled
-          taskId="task-1"
+          taskId={camera.dataset_item_id}
           projectId="proj-1"
-          camera={CALIBRATED_CAMERA}
+          playbackActive
+          camera={camera}
           tool="select"
           activeClass="car"
           onSetActiveClass={onSetActiveClass}
@@ -292,7 +304,7 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
 
     const { rerender } = render(renderStage(1));
 
-    act(() => {
+    await act(async () => {
       mockBackendTrigger?.("fallback");
     });
 
@@ -302,11 +314,32 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
     expect(lastKonvaPointPositions).toBe(frameAPositions);
     expect(lastKonvaPointPositions?.length).toBe(9);
 
+    const stage = screen.getByTestId("mock-image-stage");
+    const firstKey = stage.dataset.mediaKey;
+    const cameraB = { ...CALIBRATED_CAMERA, dataset_item_id: "next", image_url: "/next.jpg" };
     currentPositions = frameBPositions;
-    rerender(renderStage(2));
+    rerender(renderStage(2, cameraB));
+    expect(stage.dataset.mediaKey).toBe(firstKey);
+    expect(stage.dataset.url).toBe(`blob:${CALIBRATED_CAMERA.image_url}`);
+    expect(mockCamera3dInput).toBeNull();
+    expect(screen.queryByTestId("konva-3d-projection-layer")).toBeNull();
+
+    await act(async () => {});
+    expect(stage.dataset.mediaKey).not.toBe(firstKey);
+    expect(stage.dataset.url).toBe("blob:/next.jpg");
+    expect(lastKonvaPointPositions).toBe(frameBPositions);
+
+    rerender(renderStage(-1, cameraB));
+    expect(lastKonvaPointPositions).toBeNull();
+    expect(mockCamera3dInput).toMatchObject({ pointDensity: 0 });
+    rerender(renderStage(3, cameraB));
 
     expect(lastKonvaPointPositions).toBe(frameBPositions);
     expect(lastKonvaPointPositions?.length).toBe(18);
     expect(Array.from(lastKonvaPointPositions ?? [])).toEqual(Array.from(frameBPositions));
+
+    currentPositions = new Float32Array([3, 0, 12]);
+    rerender(renderStage(4, cameraB));
+    expect(lastKonvaPointPositions).toBe(currentPositions);
   });
 });

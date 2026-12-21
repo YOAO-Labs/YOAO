@@ -37,8 +37,7 @@ export interface DirectVideoRenderChannel {
   registerDirectResidency(
     frameIndex: number,
     generation: number,
-    width: number,
-    height: number,
+    frameToken: number,
   ): VideoFrameGpuResidency | null;
   invalidateFrame(): void;
 }

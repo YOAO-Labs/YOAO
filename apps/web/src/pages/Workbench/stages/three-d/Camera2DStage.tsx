@@ -425,6 +425,8 @@ function Camera2DStageImpl({
     lane: "active",
     retainPrevious: playbackActive && sameCameraRole,
   });
+  const [loadedImageUrl, setLoadedImageUrl] = useState<string | null>(null);
+  const currentImageReady = !cameraImage.retained && loadedImageUrl === cameraImage.url;
   useEffect(() => {
     prevCameraRoleRef.current = camera.role;
   }, [camera.role]);
@@ -1355,7 +1357,8 @@ function Camera2DStageImpl({
   const gpuProjectionActive = camera3dGpuBackend === "active";
 
   const camera3dProjectionInput = useMemo<MediaGpuCamera3DProjectionInput | null>(() => {
-    if (!camera.calibration || (!effectiveShow3D && effectivePointDensity <= 0)) {
+    const density = pointCloudRevision === -1 ? 0 : effectivePointDensity;
+    if (!currentImageReady || !camera.calibration || (!effectiveShow3D && density <= 0)) {
       return null;
     }
     return {
@@ -1364,23 +1367,26 @@ function Camera2DStageImpl({
       highlightedIds: highlighted3DBoxIds,
       showBoxes: effectiveShow3D,
       sharedPointSnapshot,
-      pointDensity: effectivePointDensity,
+      pointDensity: density,
       liveDraftPsrStore,
     };
   }, [
     camera.calibration,
+    currentImageReady,
     effectivePointDensity,
     effectiveShow3D,
     highlighted3DBoxIds,
     liveDraftPsrStore,
+    pointCloudRevision,
     sceneBoxes,
     sharedPointSnapshot,
   ]);
 
   const fallbackPointPositions = useMemo(() => {
-    if (gpuProjectionActive || effectivePointDensity <= 0) return null;
+    if (!currentImageReady || gpuProjectionActive || effectivePointDensity <= 0) return null;
     return pointCloudRevision === -1 ? null : (pointPositions ?? getPointPositions?.() ?? null);
   }, [
+    currentImageReady,
     effectivePointDensity,
     getPointPositions,
     gpuProjectionActive,
@@ -1390,7 +1396,9 @@ function Camera2DStageImpl({
 
   const handleSelectProjection = useCallback(
     (x: number, y: number) => {
-      if (!onSelect3DBox || !effectiveShow3D || playbackActive || seedMode) return false;
+      if (!currentImageReady || !onSelect3DBox || !effectiveShow3D || playbackActive || seedMode) {
+        return false;
+      }
       const id = gpuProjectionActive
         ? camera.calibration
           ? pickNearClippedProjectedBox(
@@ -1408,6 +1416,7 @@ function Camera2DStageImpl({
     },
     [
       camera.calibration,
+      currentImageReady,
       effectiveShow3D,
       gpuProjectionActive,
       liveDraftPsrStore,
@@ -1419,7 +1428,7 @@ function Camera2DStageImpl({
   );
 
   const projectionLayer = useMemo(() => {
-    if (gpuProjectionActive) return null;
+    if (!currentImageReady || gpuProjectionActive) return null;
     return (
       <Camera3DProjectionKonvaLayer
         pickRef={pickProjection}
@@ -1437,6 +1446,7 @@ function Camera2DStageImpl({
     );
   }, [
     camera.calibration,
+    currentImageReady,
     effectivePointDensity,
     effectiveShow3D,
     fallbackPointPositions,
@@ -1861,7 +1871,7 @@ function Camera2DStageImpl({
           camera3dProjectionInput={camera3dProjectionInput}
           onCamera3DProjectionBackendChange={setCamera3dGpuBackend}
           fileUrl={cameraImage.url ?? null}
-          mediaKey={`${taskId}:${camera.role}:${camera.image_url ?? ""}`}
+          onImageLoadedIdentityChange={setLoadedImageUrl}
           imageWidth={camera.width ?? cameraImage.width ?? null}
           imageHeight={camera.height ?? cameraImage.height ?? null}
           tool={seedMode ? "select" : tool}
@@ -1912,7 +1922,7 @@ function Camera2DStageImpl({
           }
         />
 
-        {gpuProjectionActive && effectiveShow3D && camera.calibration && (
+        {currentImageReady && gpuProjectionActive && effectiveShow3D && camera.calibration && (
           <Camera3DProjectionLabelsOverlay
             calibration={camera.calibration}
             boxes={sceneBoxes}

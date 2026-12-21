@@ -1619,12 +1619,13 @@ export function ThreeDWorkbench({
   }, [dockState.groupCount, isThreeDVisible]);
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
-  const pointCloudReadyForTool =
+  const pointCloudReadyForDisplay =
     !!stats &&
     !pointCloudLoading &&
     !!activePointCloudUrl &&
     loadedPointCloudUrl === activePointCloudUrl &&
-    displayManifest?.task_id === taskId;
+    displayManifest?.task_id === effectiveTaskId;
+  const pointCloudReadyForTool = pointCloudReadyForDisplay && effectiveTaskId === taskId;
   useEffect(() => {
     if (taskId && stats && !pointCloudLoading && loadedPointCloudUrl === activePointCloudUrl) {
       markWorkbenchPrimaryAssetReady(taskId);
@@ -4949,8 +4950,8 @@ export function ThreeDWorkbench({
             liveDraftPsrStore={liveDraftPsrStore}
             highlighted3DBoxIds={highlightedIds}
             getPointPositions={getCamera2DPointPositions}
-            pointCloudRevision={pointCloudRevision}
-            sharedPointSnapshot={sharedPointSnapshot}
+            pointCloudRevision={pointCloudReadyForDisplay ? pointCloudRevision : -1}
+            sharedPointSnapshot={pointCloudReadyForDisplay ? sharedPointSnapshot : null}
             camera2DTemporalScope={camera2DTemporalScope}
             inScene={inScene}
             playbackActive={playbackActive}
@@ -5005,6 +5006,7 @@ export function ThreeDWorkbench({
       boxPlaceClass,
       camera2DHistory.push,
       getCamera2DPointPositions,
+      pointCloudReadyForDisplay,
       pointCloudRevision,
       sharedPointSnapshot,
       camera2DTemporalScope,

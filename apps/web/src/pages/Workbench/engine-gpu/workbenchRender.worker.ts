@@ -856,7 +856,6 @@ export class WorkbenchRenderWorkerHost {
 
     const promotedVideo = this.promotePendingVideoFrameForActiveTarget();
     if (promotedVideo) {
-      const token = `worker-vf-${++this.nextResidentToken}`;
       const staged = this.compositor.stageDecodedFrame({
         sourceIdentity: promotedVideo.sourceIdentity,
         generation: promotedVideo.generation,
@@ -864,7 +863,7 @@ export class WorkbenchRenderWorkerHost {
         width: promotedVideo.width,
         height: promotedVideo.height,
         source: { kind: "video-frame", item: promotedVideo },
-        residentToken: token,
+        residentToken: promotedVideo.requestId,
       });
       if (!staged) {
         this.videoQueue.completeInFlight(promotedVideo.requestId, "stale");
@@ -914,7 +913,7 @@ export class WorkbenchRenderWorkerHost {
         }
         if (media.kind === "video-frame") {
           videoConsumedItem = media.item;
-          const token = matched.base.frame.residentToken ?? `worker-vf-${++this.nextResidentToken}`;
+          const token = media.item.requestId;
           let ok = false;
           try {
             ok = renderer.renderFrame({

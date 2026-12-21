@@ -9,6 +9,7 @@ import { ByteLru } from "./videoByteLru";
 import { VideoGopDecoderSession, type VideoGopSessionIdentity } from "./videoGopDecoderSession";
 import { VideoDecodeWorkerClient, canUseVideoDecodeWorker } from "./videoDecodeWorkerClient";
 import {
+  allocateVideoFrameResidencyToken,
   getDirectVideoRenderChannel,
   getVideoFrameGpuSink,
   type VideoFrameGpuResidency,
@@ -738,6 +739,7 @@ export function useVideoChunkDecoder({
               }
             }
             if (portReady) {
+              const frameToken = allocateVideoFrameResidencyToken();
               const directResult = await workerClient.decodeVideoFrameToRenderPort({
                 chunkKey: args.chunkKey,
                 chunkBytes: args.chunkBytes,
@@ -750,6 +752,7 @@ export function useVideoChunkDecoder({
                 signal: args.signal,
                 directRenderTarget: {
                   channelId: directChannel.channelId,
+                  frameToken,
                   sourceIdentity: activeTarget.sourceIdentity,
                   presentationGeneration: activeTarget.generation,
                 },
@@ -766,8 +769,7 @@ export function useVideoChunkDecoder({
                 const residency = directChannel.registerDirectResidency(
                   normalizedFrame,
                   activeTarget.generation,
-                  directResult.width,
-                  directResult.height,
+                  frameToken,
                 );
                 if (residency?.isCurrent()) {
                   const entry: DecodedVideoFrameBitmap = {

@@ -1128,7 +1128,7 @@ export function MediaGpuUnderlay({
             imageHeight: args.imageHeight,
             tiles: clonedTiles,
             rasterFrame: args.rasterFrame ?? null,
-            residentToken: `img-res:${targetVersion.generation}`,
+            residentToken: `img-res:${targetVersion.generation}:${uploadSeq}`,
           });
         })();
       }

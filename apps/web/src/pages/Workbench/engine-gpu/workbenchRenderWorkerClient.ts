@@ -232,6 +232,11 @@ export class WorkbenchRenderWorkerClient {
     const lease = await this.runtime.acquireExternalDomainLease("2d-media", {
       workbenchId: params.workbenchId,
     });
+    if (this.getState() === "retired") {
+      this.closePortSafely(params.decodePort);
+      if (lease) this.runtime.confirmExternalDomainRetirement(lease.generation, lease.leaseId);
+      return { ok: false, reason: "retired-before-worker-start" };
+    }
     if (!lease) {
       this.closePortSafely(params.decodePort);
       this.state = "failed";

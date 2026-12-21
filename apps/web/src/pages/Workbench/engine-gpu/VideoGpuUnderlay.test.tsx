@@ -1415,7 +1415,7 @@ describe("GPU video presentation", () => {
       const targetA = channel!.getActiveTarget();
       expect(targetA?.frameIndex).toBe(4);
 
-      const residencyA = channel!.registerDirectResidency(4, targetA!.generation, 1280, 720);
+      const residencyA = channel!.registerDirectResidency(4, targetA!.generation, 123);
       expect(residencyA).not.toBeNull();
       const onInvalidated = vi.fn();
       residencyA!.subscribe(onInvalidated);
@@ -1440,33 +1440,51 @@ describe("GPU video presentation", () => {
       view.rerender(
         <VideoGpuUnderlay {...base} displayFrame={displayA} framePresentation={presentationA1} />,
       );
+      expect(notifyPresented).not.toHaveBeenCalled();
       const lastTargetMsgA = [...workerMessages]
         .reverse()
         .find(
           (m): m is Extract<MainToRenderWorkerMessage, { kind: "set-target" }> =>
             m.kind === "set-target",
         )!;
-      act(() => {
-        activeWorker?.onmessage?.({
-          data: {
-            kind: "presented",
-            leaseGeneration: lastTargetMsgA.leaseGeneration,
-            confirmation: {
-              ...lastTargetMsgA.target,
-              residentToken: "worker-vf-1",
-              backend: "webgpu",
+      const confirm = (residentToken: number) =>
+        act(() => {
+          activeWorker?.onmessage?.({
+            data: {
+              kind: "presented",
+              leaseGeneration: lastTargetMsgA.leaseGeneration,
+              confirmation: {
+                ...lastTargetMsgA.target,
+                residentToken,
+                backend: "webgpu",
+              },
+              mainSubmitMs: 0.4,
+              gpuPassMs: 0.2,
+              overlayOnly: false,
+              allocatedVramBytes: 1024,
+              presentedNewContentFrames: 1,
+              rafIntervalMs: 16,
             },
-            mainSubmitMs: 0.4,
-            gpuPassMs: 0.2,
-            overlayOnly: false,
-            allocatedVramBytes: 1024,
-            presentedNewContentFrames: 1,
-            rafIntervalMs: 16,
-          },
-        } as MessageEvent<RenderWorkerToMainMessage>);
-      });
+          } as MessageEvent<RenderWorkerToMainMessage>);
+        });
+      confirm(122);
+      expect(notifyPresented).not.toHaveBeenCalled();
+      confirm(123);
       expect(residencyA!.isCurrent()).toBe(true);
       expect(notifyPresented).toHaveBeenCalledWith(presentationA1);
+
+      residencyA!.invalidate();
+      confirm(124);
+      const early = channel!.registerDirectResidency(4, targetA!.generation, 124)!;
+      const earlyRequest = { ...presentationA1, requestId: 3, isCurrent: early.isCurrent };
+      view.rerender(
+        <VideoGpuUnderlay
+          {...base}
+          displayFrame={{ ...displayA, residency: early }}
+          framePresentation={earlyRequest}
+        />,
+      );
+      expect(notifyPresented).toHaveBeenLastCalledWith(earlyRequest);
 
       view.rerender(
         <VideoGpuUnderlay
@@ -1477,7 +1495,7 @@ describe("GPU video presentation", () => {
           framePresentation={null}
         />,
       );
-      expect(residencyA!.isCurrent()).toBe(false);
+      expect(early.isCurrent()).toBe(false);
       expect(onInvalidated).toHaveBeenCalledTimes(1);
 
       const recoveredBitmap = {
@@ -1640,6 +1658,35 @@ describe("GPU video presentation", () => {
       expect(notifyPresented).toHaveBeenCalledWith(presentation2);
       expect(notifyPresented).toHaveBeenCalledTimes(2);
       expect(submitCount).toBe(1);
+
+      const replacement = { ...bitmap } as ImageBitmap;
+      const presentation3 = { ...presentation2, requestId: 3, image: replacement };
+      view.rerender(
+        <VideoGpuUnderlay
+          {...base}
+          displayFrame={{ ...displayFrame, bitmap: replacement }}
+          framePresentation={presentation3}
+        />,
+      );
+      expect(notifyPresented).not.toHaveBeenCalledWith(presentation3);
+      await waitFor(() => expect(notifyPresented).toHaveBeenCalledWith(presentation3));
+      expect(submitCount).toBe(2);
+
+      const channel = getDirectVideoRenderChannel(base.gpuSinkScopeKey)!;
+      const residency = channel.registerDirectResidency(
+        27,
+        channel.getActiveTarget()!.generation,
+        39,
+      )!;
+      const direct = { ...presentation3, requestId: 4, image: null, gpuResident: true };
+      view.rerender(
+        <VideoGpuUnderlay
+          {...base}
+          displayFrame={{ ...displayFrame, bitmap: null, gpuResident: true, residency }}
+          framePresentation={direct}
+        />,
+      );
+      expect(notifyPresented).not.toHaveBeenCalledWith(direct);
     } finally {
       HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
       globalThis.createImageBitmap = originalCreateImageBitmap;

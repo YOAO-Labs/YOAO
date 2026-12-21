@@ -17,6 +17,7 @@ import {
 
 export interface VideoDecodeDirectRenderTarget {
   readonly channelId: string;
+  readonly frameToken: number;
   readonly sourceIdentity: string;
   readonly presentationGeneration: number;
 }
@@ -506,7 +507,7 @@ workerScope.onmessage = (event: MessageEvent<VideoDecodeWorkerRequest>) => {
         }
         const stats = activeSession.getStats();
         const item: QueuedDirectVideoFrame = {
-          requestId: req.id,
+          requestId: directTarget.frameToken,
           sourceIdentity: directTarget.sourceIdentity,
           generation: directTarget.presentationGeneration,
           frameIndex: req.targetFrameIndex,
