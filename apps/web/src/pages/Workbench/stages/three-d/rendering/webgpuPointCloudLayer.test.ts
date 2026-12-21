@@ -1,6 +1,10 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { RasterResourceCoordinator } from "../../../stage/shared/rasterResourceCoordinator";
+import { WorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "../../../engine-gpu/runtime";
+import { SharedPointPositionBuffer } from "../../../engine-gpu/sharedPointPositionBuffer";
+import type { PointCloudRenderer } from "./pointCloudRenderer";
 import { createWebGpuPointCloudLayer } from "./webgpuPointCloudLayer";
 
 describe("webgpuPointCloudLayer", () => {
@@ -133,6 +137,124 @@ describe("webgpuPointCloudLayer", () => {
     expect(material.customProgramCacheKey()).toBe(perspKey);
 
     layer.dispose();
+    geometry.dispose();
+  });
+
+  it("binds a shared vec4 GPUBuffer directly without duplicating position memory or destroying the owner buffer", () => {
+    const createdBuffers: Array<{ destroy: ReturnType<typeof vi.fn>; size: number }> = [];
+    const device = {
+      limits: {
+        maxStorageBufferBindingSize: 134_217_728,
+        maxBufferSize: 268_435_456,
+      },
+      createBuffer: vi.fn((desc: GPUBufferDescriptor) => {
+        const buf = {
+          label: desc.label,
+          size: desc.size,
+          usage: desc.usage,
+          destroy: vi.fn(),
+        };
+        createdBuffers.push(buf);
+        return buf as unknown as GPUBuffer;
+      }),
+      queue: {
+        writeBuffer: vi.fn(),
+      },
+    } as unknown as GPUDevice;
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator: new RasterResourceCoordinator(),
+      gpu: null,
+    });
+    const session: WorkbenchGpuReadySession = {
+      generation: 1,
+      workbenchId: "layer-wb",
+      domain: "3d-multimodal",
+      root: {} as WorkbenchGpuReadySession["root"],
+      device,
+      adapterInfo: {
+        vendor: "nvidia",
+        architecture: "ampere",
+        device: "rtx-3090",
+        description: "RTX 3090",
+        isFallbackAdapter: false,
+      },
+      hasTimestampQuery: false,
+      hasCoreFeaturesAndLimits: true,
+      negotiatedFeatures: ["core-features-and-limits"],
+      preferredFormat: "bgra8unorm",
+    };
+
+    const shared = new SharedPointPositionBuffer(runtime, session);
+    const positions = new Float32Array([0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const colors = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0]);
+    const snap = shared.uploadFromXyz(positions, {
+      sourceKind: "pcd",
+      sourceKey: "pcd:1",
+      pointCount: 4,
+    });
+    expect(snap).not.toBeNull();
+
+    const backendMap = new WeakMap<object, { buffer?: GPUBuffer }>();
+    const fakeRenderer = {
+      backend: {
+        isWebGPUBackend: true,
+        device,
+        get(attr: object) {
+          let entry = backendMap.get(attr);
+          if (!entry) {
+            entry = {};
+            backendMap.set(attr, entry);
+          }
+          return entry;
+        },
+        delete(attr: object) {
+          backendMap.delete(attr);
+        },
+      },
+    } as unknown as PointCloudRenderer;
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions.slice(), 3));
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors.slice(), 3));
+    geometry.setDrawRange(0, 4);
+
+    const layer = createWebGpuPointCloudLayer(geometry, {
+      pointSize: 0.06,
+      sizeAttenuation: true,
+      selection: true,
+      spreadPointBudget: true,
+      sharedPositions: { renderer: fakeRenderer, sharedPositions: shared },
+    });
+
+    expect(layer.getSharedPositionBuffer()).toBe(snap!.buffer);
+    expect(createdBuffers.length).toBe(1);
+    expect(layer.getAllocatedBufferBytes()).toBeLessThan(shared.getAllocatedBytes());
+
+    layer.setPointCount(2);
+    expect((layer.object as THREE.Sprite).count).toBe(2);
+    layer.setSelection([0, 2], 1);
+    expect(
+      Array.from(geometry.getAttribute("pointSelection").array).filter((v) => v === 1).length,
+    ).toBe(2);
+
+    const nextPositions = new Float32Array([10, 10, 10, 20, 20, 20]);
+    const nextColors = new Float32Array([0.5, 0.5, 0.5, 0.2, 0.4, 0.6]);
+    shared.uploadFromXyz(nextPositions, {
+      sourceKind: "pcd",
+      sourceKey: "pcd:2",
+      pointCount: 2,
+    });
+    expect(layer.updatePointData(nextPositions, nextColors)).toBe(true);
+    expect(layer.getSharedPositionBuffer()).toBe(snap!.buffer);
+    expect((layer.object as THREE.Sprite).count).toBe(2);
+
+    layer.dispose();
+    expect(createdBuffers[0].destroy).not.toHaveBeenCalled();
+    expect(layer.getSharedPositionBuffer()).toBeNull();
+
+    shared.dispose();
+    expect(createdBuffers[0].destroy).toHaveBeenCalledTimes(1);
+    expect(runtime.getStatus(true).pointCloudVramBytes).toBe(0);
     geometry.dispose();
   });
 });

@@ -52,6 +52,11 @@ import {
 } from "../../engine-gpu/octreeCullCompute";
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "../../engine-gpu/runtime";
 import { isSoftwareAdapter } from "../../engine-gpu/schemas";
+import {
+  getThreeWebGpuBackend,
+  SharedPointPositionBuffer,
+  type SharedPointPositionSnapshot,
+} from "../../engine-gpu/sharedPointPositionBuffer";
 import { readUnifiedWebGpuExperiment } from "../../engine-gpu/unifiedGpuExperiment";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
 import {
@@ -371,6 +376,8 @@ export class PointCloudScene {
   private suppressClickAfterDrag = false;
   private computeSession: WorkbenchGpuReadySession | null = null;
   private unsubscribeCompute?: () => void;
+  private sharedPointPositions: SharedPointPositionBuffer | null = null;
+  private unsubscribeSharedPositions?: () => void;
   private gpuCuboidCompute: GpuCuboidFitCompute | null = null;
   private gpuOctreePipeline: GpuOctreeCullUnpackPipeline | null = null;
   private pointPositionsGeneration = 0;
@@ -997,6 +1004,18 @@ export class PointCloudScene {
     const initialColors =
       computePointCloudModeColors(this.activeBaseColorMode, frame) ?? frame.heightColors;
 
+    const capacity = webGpuPointCapacity(rendered);
+    const sharedPositions = this.ensureSharedPointPositions();
+    const sharedReady = Boolean(
+      sharedPositions &&
+      sharedPositions.uploadFromXyz(positions, {
+        sourceKind: "pcd",
+        sourceKey: `pcd:${this.pointPositionsGeneration + 1}`,
+        pointCount: rendered,
+        minCapacityPoints: capacity,
+      }),
+    );
+
     let webGpuLayer: WebGpuPointCloudLayer | null = null;
     let pointRaycastObject: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
     let pointObject: THREE.Object3D;
@@ -1007,6 +1026,7 @@ export class PointCloudScene {
       this.pointGeometry &&
       this.points &&
       this.pointRaycastObject &&
+      Boolean(this.webGpuPointLayer.getSharedPositionBuffer()) === sharedReady &&
       this.webGpuPointLayer.updatePointData(positions, initialColors)
     ) {
       geom = this.pointGeometry;
@@ -1015,7 +1035,6 @@ export class PointCloudScene {
       pointRaycastObject = this.pointRaycastObject;
       reusedWebGpuLayer = true;
     } else {
-      const capacity = webGpuPointCapacity(rendered);
       const positionBuffer = new Float32Array(capacity * 3);
       const colorBuffer = new Float32Array(capacity * 3);
       positionBuffer.set(positions);
@@ -1034,6 +1053,8 @@ export class PointCloudScene {
         selection: true,
         clipping: true,
         spreadPointBudget: capacity > POINT_BUDGET_MIN_POINTS,
+        sharedPositions:
+          sharedReady && sharedPositions ? { renderer: this.renderer, sharedPositions } : null,
       });
       pointObject = webGpuLayer.object;
       pointRaycastObject = new THREE.Points(
@@ -1060,6 +1081,11 @@ export class PointCloudScene {
     this.pointRaycastObject = pointRaycastObject;
     this.points = pointObject;
     this.pointPositionsGeneration += 1;
+    if (this.gpuCuboidCompute) {
+      this.gpuCuboidCompute.bindSharedPositionBuffer(
+        sharedReady && sharedPositions ? sharedPositions : null,
+      );
+    }
     this.applyPointBudgetDrawCount();
     this.points.visible = options.visible ?? true;
     this.triViewPass.setVisible(options.visible ?? true);
@@ -1080,6 +1106,74 @@ export class PointCloudScene {
       this.frameView();
     }
     return stats;
+  }
+
+  private ensureSharedPointPositions(): SharedPointPositionBuffer | null {
+    if (this.disposed || this.rendererStatus.actualBackend !== "webgpu") return null;
+    const backend = getThreeWebGpuBackend(this.renderer);
+    if (!backend) return null;
+    const runtime = getWorkbenchGpuRuntime();
+    const session = this.computeSession ?? runtime.getActiveSession();
+    if (!session || !runtime.isCurrentSession(session) || isSoftwareAdapter(session.adapterInfo)) {
+      return null;
+    }
+    if (backend.device && backend.device !== session.device) {
+      return null;
+    }
+    if (
+      this.sharedPointPositions &&
+      !this.sharedPointPositions.isDisposed() &&
+      this.sharedPointPositions.session === session
+    ) {
+      return this.sharedPointPositions;
+    }
+    this.disposeSharedPointPositions();
+    const shared = new SharedPointPositionBuffer(runtime, session, {
+      label: "pointcloud-shared-positions-vec4",
+    });
+    this.sharedPointPositions = shared;
+    const unsubState = runtime.subscribe(() => {
+      if (runtime.isCurrentSession(session)) return;
+      this.disposeSharedPointPositions();
+      this.syncPointCloudRuntimeBudget();
+    });
+    const unsubRetire = runtime.registerDomainRetirementHandler?.("3d-multimodal", () => {
+      this.disposeSharedPointPositions();
+      this.syncPointCloudRuntimeBudget();
+    });
+    this.unsubscribeSharedPositions = () => {
+      unsubState();
+      unsubRetire?.();
+    };
+    return shared;
+  }
+
+  private disposeSharedPointPositions(): void {
+    this.unsubscribeSharedPositions?.();
+    this.unsubscribeSharedPositions = undefined;
+    this.gpuCuboidCompute?.bindSharedPositionBuffer(null);
+    this.sharedPointPositions?.dispose();
+    this.sharedPointPositions = null;
+  }
+
+  getSharedPointPositionSnapshot(): SharedPointPositionSnapshot | null {
+    return this.sharedPointPositions?.getSnapshot() ?? null;
+  }
+
+  getSharedPositionGpuBuffers(): {
+    readonly renderBuffer: GPUBuffer | null;
+    readonly computeBuffer: GPUBuffer | null;
+    readonly ownerBuffer: GPUBuffer | null;
+    readonly uploadCount: number;
+    readonly computeCpuUploadCount: number;
+  } {
+    return {
+      renderBuffer: this.webGpuPointLayer?.getSharedPositionBuffer() ?? null,
+      computeBuffer: this.gpuCuboidCompute?.getActivePositionBuffer() ?? null,
+      ownerBuffer: this.sharedPointPositions?.getBuffer() ?? null,
+      uploadCount: this.sharedPointPositions?.getUploadCount() ?? 0,
+      computeCpuUploadCount: this.gpuCuboidCompute?.getCpuUploadCount() ?? 0,
+    };
   }
 
   private isGpuComputePreferred(): boolean {
@@ -1191,9 +1285,29 @@ export class PointCloudScene {
     activeNodeCount: number,
     visible: boolean,
     frameCamera: boolean,
+    positionsVec4?: Float32Array,
   ): void {
     const rendered = Math.floor(positions.length / 3);
     const total = Math.max(rendered, manifest.total_points);
+    const capacity = webGpuPointCapacity(rendered);
+    const sharedPositions = this.ensureSharedPointPositions();
+    const sharedSourceKey = `octree:${this.pointPositionsGeneration + 1}`;
+    const sharedReady = Boolean(
+      sharedPositions &&
+      (positionsVec4 && positionsVec4.length >= rendered * 4
+        ? sharedPositions.uploadFromVec4(positionsVec4, {
+            sourceKind: "octree",
+            sourceKey: sharedSourceKey,
+            pointCount: rendered,
+            minCapacityPoints: capacity,
+          })
+        : sharedPositions.uploadFromXyz(positions, {
+            sourceKind: "octree",
+            sourceKey: sharedSourceKey,
+            pointCount: rendered,
+            minCapacityPoints: capacity,
+          })),
+    );
     let webGpuLayer: WebGpuPointCloudLayer | null = null;
     let pointRaycastObject: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
     let pointObject: THREE.Object3D;
@@ -1205,6 +1319,7 @@ export class PointCloudScene {
       this.pointGeometry &&
       this.points &&
       this.pointRaycastObject &&
+      Boolean(this.webGpuPointLayer.getSharedPositionBuffer()) === sharedReady &&
       this.webGpuPointLayer.updatePointData(positions, colors)
     ) {
       geom = this.pointGeometry;
@@ -1213,7 +1328,6 @@ export class PointCloudScene {
       pointRaycastObject = this.pointRaycastObject;
       reusedWebGpuLayer = true;
     } else {
-      const capacity = webGpuPointCapacity(rendered);
       const positionBuffer = new Float32Array(capacity * 3);
       const colorBuffer = new Float32Array(capacity * 3);
       positionBuffer.set(positions);
@@ -1232,6 +1346,8 @@ export class PointCloudScene {
         selection: true,
         clipping: true,
         spreadPointBudget: capacity > POINT_BUDGET_MIN_POINTS,
+        sharedPositions:
+          sharedReady && sharedPositions ? { renderer: this.renderer, sharedPositions } : null,
       });
       pointObject = webGpuLayer.object;
       pointRaycastObject = new THREE.Points(
@@ -1259,6 +1375,11 @@ export class PointCloudScene {
     this.pointRaycastObject = pointRaycastObject;
     this.points = pointObject;
     this.pointPositionsGeneration += 1;
+    if (this.gpuCuboidCompute) {
+      this.gpuCuboidCompute.bindSharedPositionBuffer(
+        sharedReady && sharedPositions ? sharedPositions : null,
+      );
+    }
     if (this.octreeSession) {
       this.octreeSession.activeNodeCount = activeNodeCount;
     }
@@ -1415,6 +1536,7 @@ export class PointCloudScene {
         roots.length,
         options.visible ?? true,
         !options.preserveView,
+        unpacked.positionsVec4,
       );
       const rootFirstFrameMs = performance.now() - tStart;
       if (options.awaitInitialRefinement) {
@@ -1516,6 +1638,7 @@ export class PointCloudScene {
         selection.selectedNodes.length,
         this.points?.visible ?? options.visible ?? true,
         false,
+        unpacked.positionsVec4,
       );
       const refined = stats(unpacked.backend);
       options.onRefined?.(refined);
@@ -1552,6 +1675,14 @@ export class PointCloudScene {
     if (session) {
       try {
         this.gpuCuboidCompute ??= new GpuCuboidFitCompute(getWorkbenchGpuRuntime(), session);
+        const shared =
+          this.sharedPointPositions &&
+          !this.sharedPointPositions.isDisposed() &&
+          this.sharedPointPositions.session === session &&
+          this.sharedPointPositions.getSnapshot()
+            ? this.sharedPointPositions
+            : null;
+        this.gpuCuboidCompute.bindSharedPositionBuffer(shared);
         const result = await this.gpuCuboidCompute.fitCuboidLimits(
           positions,
           psr,
@@ -1634,6 +1765,14 @@ export class PointCloudScene {
     if (session) {
       try {
         this.gpuCuboidCompute ??= new GpuCuboidFitCompute(getWorkbenchGpuRuntime(), session);
+        const shared =
+          this.sharedPointPositions &&
+          !this.sharedPointPositions.isDisposed() &&
+          this.sharedPointPositions.session === session &&
+          this.sharedPointPositions.getSnapshot()
+            ? this.sharedPointPositions
+            : null;
+        this.gpuCuboidCompute.bindSharedPositionBuffer(shared);
         const result = await this.gpuCuboidCompute.selectPointMaskInScreenDisc(
           positions,
           query,
@@ -2713,6 +2852,8 @@ export class PointCloudScene {
     this.cancelOctreeLodSession();
     this.pointCloudKind = null;
     this.qualityGroundGrid.visible = false;
+    this.sharedPointPositions?.clear();
+    this.gpuCuboidCompute?.bindSharedPositionBuffer(null);
     if (this.webGpuPointLayer && this.points) {
       if (this.renderedPointCount > 0) this.pointPositionsGeneration += 1;
       this.points.visible = false;
@@ -2740,6 +2881,8 @@ export class PointCloudScene {
     this.qualityGroundGrid.visible = false;
     this.setCameraTextureColorization(null);
     this.removePoints();
+    this.disposeSharedPointPositions();
+    this.syncPointCloudRuntimeBudget();
     this.triViewPass.setGeometry(null);
     this.triViewOverviewBox = null;
     this.triViewPass.setOverviewBox(null);
@@ -3597,6 +3740,7 @@ export class PointCloudScene {
     this.cancelOctreeLodSession();
     this.disposeCompute();
     this.removePoints();
+    this.disposeSharedPointPositions();
     this.gpuBudget.dispose();
     this.triViewPass.dispose();
     for (const group of this.boxGroups.values()) this.disposeBoxGroup(group);

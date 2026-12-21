@@ -3,6 +3,10 @@ import * as d from "typegpu/data";
 import type { LidarAxisConvention } from "../stages/three-d/geometry/axisConvention";
 import type { WorkbenchGpuReadySession, WorkbenchGpuRuntime } from "./runtime";
 import { GPU_BUFFER_USAGE, GPU_MAP_MODE, GPU_SHADER_STAGE } from "./schemas";
+import {
+  SHARED_POINT_POSITION_BYTES_PER_POINT,
+  unpackVec4PositionsToXyz,
+} from "./sharedPointPositionBuffer";
 
 export type AapPointCloudAttribute = "xyz" | "intensity" | "rgb";
 
@@ -654,7 +658,7 @@ struct OctreeUnpackUniforms {
 @group(0) @binding(1) var<storage, read> packedWords: array<u32>;
 @group(0) @binding(2) var<storage, read> heightLut: array<vec4<f32>, 256>;
 @group(0) @binding(3) var<storage, read_write> outCounter: array<atomic<u32>, 4>;
-@group(0) @binding(4) var<storage, read_write> outPositions: array<f32>;
+@group(0) @binding(4) var<storage, read_write> outPositions: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> outColors: array<f32>;
 
 fn readU8(byteIndex: u32) -> u32 {
@@ -708,10 +712,8 @@ fn csUnpackAndCullOctreeNode(
     return;
   }
 
+  outPositions[slot] = vec4<f32>(px, py, pz, 1.0);
   let outBase = slot * 3u;
-  outPositions[outBase] = px;
-  outPositions[outBase + 1u] = py;
-  outPositions[outBase + 2u] = pz;
 
   let hasRgb = (params.flags & 2u) != 0u;
   let preferRgb = (params.flags & 16u) != 0u;
@@ -754,6 +756,7 @@ export interface GpuOctreeBatchUnpackResult {
   readonly backend: "webgpu" | "cpu";
   readonly pointCount: number;
   readonly positions: Float32Array;
+  readonly positionsVec4?: Float32Array;
   readonly colors: Float32Array;
   readonly gpuElapsedMs: number;
 }
@@ -861,10 +864,11 @@ export class GpuOctreeCullUnpackPipeline {
   private ensureOutputCapacity(maxPoints: number): boolean {
     const { device } = this.session;
     const needed = Math.max(1024, Math.ceil(maxPoints / 4096) * 4096);
-    const bytesPerFloat3Array = needed * 12;
+    const posBytes = needed * SHARED_POINT_POSITION_BYTES_PER_POINT;
+    const colBytes = needed * 12;
     const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 134_217_728;
     const maxBuffer = device.limits?.maxBufferSize ?? 268_435_456;
-    if (bytesPerFloat3Array > maxStorage || bytesPerFloat3Array > maxBuffer) {
+    if (posBytes > maxStorage || posBytes > maxBuffer) {
       return false;
     }
     if (this.outCapacityPoints >= needed && this.outPosBuf && this.outColBuf) {
@@ -876,27 +880,27 @@ export class GpuOctreeCullUnpackPipeline {
     this.outReadbackColBuf?.destroy();
 
     this.outPosBuf = device.createBuffer({
-      label: "octree-out-positions",
-      size: bytesPerFloat3Array,
+      label: "octree-out-positions-vec4",
+      size: posBytes,
       usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC,
     });
     this.outColBuf = device.createBuffer({
       label: "octree-out-colors",
-      size: bytesPerFloat3Array,
+      size: colBytes,
       usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC,
     });
     this.outReadbackPosBuf = device.createBuffer({
-      label: "octree-readback-positions",
-      size: bytesPerFloat3Array,
+      label: "octree-readback-positions-vec4",
+      size: posBytes,
       usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST,
     });
     this.outReadbackColBuf = device.createBuffer({
       label: "octree-readback-colors",
-      size: bytesPerFloat3Array,
+      size: colBytes,
       usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST,
     });
     this.outCapacityPoints = needed;
-    this.allocatedBytes = OCTREE_HEIGHT_LUT_VEC4.byteLength + 32 + bytesPerFloat3Array * 4;
+    this.allocatedBytes = OCTREE_HEIGHT_LUT_VEC4.byteLength + 32 + posBytes * 2 + colBytes * 2;
     return true;
   }
 
@@ -1048,10 +1052,11 @@ export class GpuOctreeCullUnpackPipeline {
       pass.end();
     }
 
-    const copyBytes = capPoints * 12;
+    const copyPosBytes = capPoints * SHARED_POINT_POSITION_BYTES_PER_POINT;
+    const copyColBytes = capPoints * 12;
     enc.copyBufferToBuffer(this.counterBuf, 0, this.counterReadbackBuf, 0, 16);
-    enc.copyBufferToBuffer(this.outPosBuf!, 0, this.outReadbackPosBuf!, 0, copyBytes);
-    enc.copyBufferToBuffer(this.outColBuf!, 0, this.outReadbackColBuf!, 0, copyBytes);
+    enc.copyBufferToBuffer(this.outPosBuf!, 0, this.outReadbackPosBuf!, 0, copyPosBytes);
+    enc.copyBufferToBuffer(this.outColBuf!, 0, this.outReadbackColBuf!, 0, copyColBytes);
     device.queue.submit([enc.finish()]);
     for (const buf of tempBuffers) buf.destroy();
 
@@ -1060,21 +1065,26 @@ export class GpuOctreeCullUnpackPipeline {
     try {
       await Promise.all([
         this.counterReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, 16),
-        readPos.mapAsync(GPU_MAP_MODE.READ, 0, copyBytes),
-        readCol.mapAsync(GPU_MAP_MODE.READ, 0, copyBytes),
+        readPos.mapAsync(GPU_MAP_MODE.READ, 0, copyPosBytes),
+        readCol.mapAsync(GPU_MAP_MODE.READ, 0, copyColBytes),
       ]);
       request.signal?.throwIfAborted();
       const count = new Uint32Array(this.counterReadbackBuf.getMappedRange(0, 16))[0];
       const pointCount = Math.min(capPoints, count);
-      const byteLength = pointCount * 12;
+      const posByteLength = pointCount * SHARED_POINT_POSITION_BYTES_PER_POINT;
+      const colByteLength = pointCount * 12;
+      const positionsVec4 = pointCount
+        ? new Float32Array(readPos.getMappedRange(0, posByteLength)).slice()
+        : new Float32Array(0);
       return {
         backend: "webgpu",
         pointCount,
         positions: pointCount
-          ? new Float32Array(readPos.getMappedRange(0, byteLength)).slice()
+          ? unpackVec4PositionsToXyz(positionsVec4, pointCount)
           : new Float32Array(0),
+        positionsVec4,
         colors: pointCount
-          ? new Float32Array(readCol.getMappedRange(0, byteLength)).slice()
+          ? new Float32Array(readCol.getMappedRange(0, colByteLength)).slice()
           : new Float32Array(0),
         gpuElapsedMs: performance.now() - t0,
       };
