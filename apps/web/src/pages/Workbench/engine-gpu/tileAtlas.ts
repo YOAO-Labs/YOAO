@@ -1,10 +1,10 @@
-import { GPU_TEXTURE_USAGE, type GpuTileDrawEntry } from "./schemas";
+import { GPU_TEXTURE_USAGE, type GpuMediaImageSource, type GpuTileDrawEntry } from "./schemas";
 
 interface AtlasSlot {
   layer: number;
   sourceIdentity: string | null;
   tileKey: string | null;
-  sourceRef: CanvasImageSource | null;
+  sourceRef: GpuMediaImageSource | null;
   decodedWidth: number;
   decodedHeight: number;
   lastUsedTick: number;

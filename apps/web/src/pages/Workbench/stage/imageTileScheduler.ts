@@ -9,6 +9,7 @@ import {
 import { tasksApi } from "@/api/tasks";
 import { originalOwnerKey } from "@/api/originals";
 import { clearOpfsBinaryCache, readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
+import type { GpuMediaImageSource } from "../engine-gpu/schemas";
 import {
   chooseImagePyramidLevel,
   imageTileGeometry,
@@ -25,7 +26,7 @@ import type {
 } from "./shared/rasterResourceCoordinator";
 
 export interface LoadedImageTile extends ImageTileGeometry {
-  image: CanvasImageSource;
+  image: GpuMediaImageSource;
 }
 
 export interface ImageTileResourceSnapshot {
@@ -62,7 +63,7 @@ export interface ImageTileResourceSnapshot {
 }
 
 export interface DecodedImageTile {
-  image: CanvasImageSource;
+  image: GpuMediaImageSource;
   width: number;
   height: number;
   kind: "bitmap" | "html";
@@ -99,6 +100,7 @@ export interface ImageTileSchedulerOptions {
   resourceCoordinator?: RasterResourceCoordinator;
   resourceOwner?: string;
   usePersistentTileCache?: boolean;
+  requireTransferableBitmap?: boolean;
 }
 
 interface ActiveTileLoad {
@@ -173,34 +175,49 @@ async function loadHtmlImage(
   });
 }
 
+export async function decodeBlobToTransferableTile(
+  blob: Blob,
+  signal: AbortSignal,
+): Promise<DecodedImageTile | null> {
+  if (typeof createImageBitmap !== "function") {
+    return null;
+  }
+  const bitmap = await createImageBitmap(blob);
+  if (signal.aborted) {
+    bitmap.close();
+    throw new DOMException("Aborted", "AbortError");
+  }
+  let released = false;
+  return {
+    image: bitmap,
+    width: bitmap.width,
+    height: bitmap.height,
+    kind: "bitmap",
+    hasObjectUrl: false,
+    release: () => {
+      if (released) return;
+      released = true;
+      bitmap.close();
+    },
+  };
+}
+
 async function defaultDecodeBlob(
   blob: Blob,
   _geometry: ImageTileGeometry,
   signal: AbortSignal,
+  requireTransferableBitmap = false,
 ): Promise<DecodedImageTile> {
   if (typeof createImageBitmap === "function") {
     try {
-      const bitmap = await createImageBitmap(blob);
-      if (signal.aborted) {
-        bitmap.close();
-        throw new DOMException("Aborted", "AbortError");
-      }
-      let released = false;
-      return {
-        image: bitmap,
-        width: bitmap.width,
-        height: bitmap.height,
-        kind: "bitmap",
-        hasObjectUrl: false,
-        release: () => {
-          if (released) return;
-          released = true;
-          bitmap.close();
-        },
-      };
+      const transferable = await decodeBlobToTransferableTile(blob, signal);
+      if (transferable) return transferable;
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted || requireTransferableBitmap) throw error;
     }
+  }
+  if (requireTransferableBitmap) {
+    throw new Error("transferable_bitmap_unavailable");
   }
   const { image, objectUrl } = await loadHtmlImage(blob, signal);
   let released = false;
@@ -628,7 +645,12 @@ export class ImageTileScheduler {
       }
       decoded = this.options.decodeBlob
         ? await this.options.decodeBlob(blob, item.geometry, controller.signal)
-        : await defaultDecodeBlob(blob, item.geometry, controller.signal);
+        : await defaultDecodeBlob(
+            blob,
+            item.geometry,
+            controller.signal,
+            this.options.requireTransferableBitmap ?? false,
+          );
       if (decoded.kind === "bitmap") this.bitmapsCreated += 1;
       if (
         decoded.width !== item.geometry.decodedWidth ||

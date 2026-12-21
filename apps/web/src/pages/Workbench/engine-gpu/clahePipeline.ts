@@ -5,8 +5,12 @@ import {
   type MediaEnhanceFullParams,
   type MediaRasterFrame,
 } from "../stage/shared/mediaImageEnhancer";
-import type { ExternalMediaCacheHandle } from "../stage/shared/workbenchMediaBudget";
-import type { WorkbenchGpuReadySession, WorkbenchGpuRuntime } from "./runtime";
+import type {
+  GpuAtlasRegistrationHandle,
+  GpuBufferRegistrationHandle,
+  GpuCoreReadySession,
+  GpuSessionResourceHost,
+} from "./gpuDeviceSessionCore";
 import {
   CdfTableSchema,
   ClaheUniformsSchema,
@@ -15,10 +19,13 @@ import {
   GPU_MAP_MODE,
   GPU_SHADER_STAGE,
   GPU_TEXTURE_USAGE,
+  isImageBitmapInstance,
   RasterNormalizeUniformsSchema,
   TileQuadInstanceSchema,
   ToneLutSchema,
   ViewportUniformsSchema,
+  type GpuMediaImageSource,
+  type GpuSurfaceCanvas,
   type GpuTileDrawEntry,
   type GpuViewportTransform,
 } from "./schemas";
@@ -471,7 +478,7 @@ export interface WebGpuRetainedExternalFrame {
 export interface WebGpuClaheFrameRequest {
   readonly sourceIdentity: string;
   readonly viewport: GpuViewportTransform;
-  readonly baseImage: CanvasImageSource | null;
+  readonly baseImage: GpuMediaImageSource | null;
   readonly externalVideo?: WebGpuExternalVideoInput | null;
   readonly retainedExternalFrame?: WebGpuRetainedExternalFrame | null;
   readonly rasterFrame?: Extract<MediaRasterFrame, { kind: "scalar16" | "multiband" }> | null;
@@ -493,10 +500,16 @@ export type WebGpuSurfaceFrame =
     };
 
 function measureImageDimensions(
-  source: CanvasImageSource,
+  source: GpuMediaImageSource,
   fallbackW: number,
   fallbackH: number,
 ): { width: number; height: number } {
+  if (isVideoFrameInstance(source)) {
+    return {
+      width: source.displayWidth || source.codedWidth || fallbackW,
+      height: source.displayHeight || source.codedHeight || fallbackH,
+    };
+  }
   if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
     return {
       width: source.naturalWidth || source.width || fallbackW,
@@ -533,18 +546,42 @@ export interface WebGpuUnderlayReadbackResult {
   readonly data: Uint8ClampedArray;
 }
 
-type ReadbackCapableCanvas = HTMLCanvasElement & {
+type ReadbackCapableCanvas = GpuSurfaceCanvas & {
   __readbackUnderlayPixels?: () => Promise<WebGpuUnderlayReadbackResult | null>;
 };
 
+function attachCanvasReadbackHook(
+  canvas: GpuSurfaceCanvas,
+  readback: () => Promise<WebGpuUnderlayReadbackResult | null>,
+): boolean {
+  if (typeof canvas !== "object" || canvas === null || !Object.isExtensible(canvas)) {
+    return false;
+  }
+  try {
+    (canvas as ReadbackCapableCanvas).__readbackUnderlayPixels = readback;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function detachCanvasReadbackHook(canvas: GpuSurfaceCanvas): void {
+  try {
+    delete (canvas as ReadbackCapableCanvas).__readbackUnderlayPixels;
+  } catch {
+    void 0;
+  }
+}
+
 export class WebGpuClaheSurfaceRenderer {
-  private readonly runtime: WorkbenchGpuRuntime;
-  private readonly session: WorkbenchGpuReadySession;
-  private readonly canvas: HTMLCanvasElement;
+  private readonly runtime: GpuSessionResourceHost;
+  private readonly session: GpuCoreReadySession;
+  private readonly canvas: GpuSurfaceCanvas;
+  private readonly hasReadbackHook: boolean;
   private readonly context: GPUCanvasContext;
   private readonly atlas: GpuTileAtlas;
-  private readonly atlasBudget: ExternalMediaCacheHandle;
-  private readonly bufferBudget;
+  private readonly atlasBudget: GpuAtlasRegistrationHandle;
+  private readonly bufferBudget: GpuBufferRegistrationHandle;
 
   private readonly vpUniform;
   private readonly claheUniform;
@@ -628,15 +665,14 @@ export class WebGpuClaheSurfaceRenderer {
   private disposed = false;
 
   constructor(
-    runtime: WorkbenchGpuRuntime,
-    session: WorkbenchGpuReadySession,
-    canvas: HTMLCanvasElement,
+    runtime: GpuSessionResourceHost,
+    session: GpuCoreReadySession,
+    canvas: GpuSurfaceCanvas,
   ) {
     this.runtime = runtime;
     this.session = session;
     this.canvas = canvas;
-    (this.canvas as ReadbackCapableCanvas).__readbackUnderlayPixels = () =>
-      this.readbackLastFrameRgba();
+    this.hasReadbackHook = attachCanvasReadbackHook(canvas, () => this.readbackLastFrameRgba());
 
     const { root, device, preferredFormat } = session;
     this.context = root.configureContext({
@@ -928,7 +964,7 @@ export class WebGpuClaheSurfaceRenderer {
 
   private ensureBaseTextureForImage(
     sourceIdentity: string,
-    baseImage: CanvasImageSource,
+    baseImage: GpuMediaImageSource,
     fallbackW: number,
     fallbackH: number,
   ): boolean {
@@ -946,7 +982,7 @@ export class WebGpuClaheSurfaceRenderer {
       this.baseTexHeight === dims.height
     ) {
       const isImmutable =
-        (typeof ImageBitmap !== "undefined" && baseImage instanceof ImageBitmap) ||
+        isImageBitmapInstance(baseImage) ||
         (typeof HTMLImageElement !== "undefined" && baseImage instanceof HTMLImageElement);
       if (isImmutable) return true;
     }
@@ -1830,7 +1866,9 @@ export class WebGpuClaheSurfaceRenderer {
     this.lastQuadUpload = null;
     this.externalClahe = null;
     this.externalViewportComposite = null;
-    delete (this.canvas as ReadbackCapableCanvas).__readbackUnderlayPixels;
+    if (this.hasReadbackHook) {
+      detachCanvasReadbackHook(this.canvas);
+    }
     this.atlas.dispose();
     this.atlasBudget.dispose();
     this.viewportTex?.destroy();

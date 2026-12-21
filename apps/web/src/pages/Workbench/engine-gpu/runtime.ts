@@ -1,14 +1,21 @@
-import tgpu, { type TgpuRoot } from "typegpu";
 import {
   getWorkbenchMediaBudget,
   registerExternalMediaCache,
   type ExternalMediaCacheHandle,
 } from "../stage/shared/workbenchMediaBudget";
 import type { RasterResourceCoordinator } from "../stage/shared/rasterResourceCoordinator";
+import {
+  destroyGpuSessionResources,
+  GpuDeviceSessionCore,
+  type GpuAtlasRegistrationHandle,
+  type GpuBufferAllocation,
+  type GpuBufferRegistrationHandle,
+  type GpuCoreReadySession,
+  type GpuDeviceNavigatorLike,
+  type GpuSessionResourceHost,
+} from "./gpuDeviceSessionCore";
 import { readUnifiedWebGpuExperiment } from "./unifiedGpuExperiment";
 import {
-  isSoftwareAdapter,
-  type WorkbenchGpuAdapterInfo,
   type WorkbenchGpuBackendKind,
   type WorkbenchGpuCircuitState,
   type WorkbenchGpuDomain,
@@ -21,36 +28,15 @@ import {
 
 const DEFAULT_COOLDOWN_MS = 30_000;
 const DEFAULT_WORKBENCH_ID = "default-workbench";
-const MAX_REQUESTED_BUFFER_SIZE = 1024 * 1024 * 1024;
-const MAX_REQUESTED_STORAGE_BINDING_SIZE = 1024 * 1024 * 1024;
-const MAX_REQUESTED_TEXTURE_DIM_2D = 16_384;
-const MAX_REQUESTED_TEXTURE_ARRAY_LAYERS = 256;
-const MAX_REQUESTED_COMPUTE_WORKGROUPS = 65_535;
 const MAX_GENERATION_HISTORY = 64;
-
-const REQUESTED_ADAPTER_FEATURES: readonly string[] = [
-  "core-features-and-limits",
-  "float32-filterable",
-  "depth32float-stencil8",
-  "depth-clip-control",
-  "timestamp-query",
-];
 
 const GPU_DIAGNOSTICS_ENABLED =
   typeof import.meta !== "undefined" &&
   Boolean(import.meta.env?.DEV || import.meta.env?.MODE === "e2e");
 
-export interface WorkbenchGpuReadySession {
-  readonly generation: number;
+export interface WorkbenchGpuReadySession extends GpuCoreReadySession {
   readonly workbenchId: string;
   readonly domain: WorkbenchGpuDomain;
-  readonly root: TgpuRoot;
-  readonly device: GPUDevice;
-  readonly adapterInfo: WorkbenchGpuAdapterInfo;
-  readonly hasTimestampQuery: boolean;
-  readonly hasCoreFeaturesAndLimits: boolean;
-  readonly negotiatedFeatures: readonly string[];
-  readonly preferredFormat: GPUTextureFormat;
 }
 
 export interface AcquireWorkbenchGpuSessionOptions {
@@ -130,8 +116,7 @@ export type WorkbenchGpuLifecycleState =
       readonly reason: string;
     };
 
-export type WorkbenchGpuNavigatorLike = Pick<GPU, "requestAdapter"> &
-  Partial<Pick<GPU, "getPreferredCanvasFormat">>;
+export type WorkbenchGpuNavigatorLike = GpuDeviceNavigatorLike;
 
 export interface WorkbenchGpuRuntimeOptions {
   readonly coordinator?: RasterResourceCoordinator;
@@ -154,119 +139,6 @@ declare global {
   }
 }
 
-function extractAdapterInfo(adapter: GPUAdapter): WorkbenchGpuAdapterInfo {
-  const info = (
-    adapter as GPUAdapter & {
-      info?: {
-        vendor?: string;
-        architecture?: string;
-        device?: string;
-        description?: string;
-        isFallbackAdapter?: boolean;
-      };
-      isFallbackAdapter?: boolean;
-    }
-  ).info;
-  const fallbackFlag =
-    typeof info?.isFallbackAdapter === "boolean"
-      ? info.isFallbackAdapter
-      : typeof (adapter as GPUAdapter & { isFallbackAdapter?: boolean }).isFallbackAdapter ===
-          "boolean"
-        ? Boolean((adapter as GPUAdapter & { isFallbackAdapter?: boolean }).isFallbackAdapter)
-        : null;
-  return {
-    vendor: info?.vendor ? String(info.vendor) : null,
-    architecture: info?.architecture ? String(info.architecture) : null,
-    device: info?.device ? String(info.device) : null,
-    description: info?.description ? String(info.description) : null,
-    isFallbackAdapter: fallbackFlag,
-  };
-}
-
-function negotiateRequiredFeatures(adapter: GPUAdapter): GPUFeatureName[] {
-  const features = adapter.features;
-  if (!features || typeof features.has !== "function") return [];
-  const requested: GPUFeatureName[] = [];
-  for (const name of REQUESTED_ADAPTER_FEATURES) {
-    if (features.has(name)) {
-      requested.push(name as GPUFeatureName);
-    }
-  }
-  return requested;
-}
-
-function readFinitePositiveLimit(
-  limits: GPUSupportedLimits | undefined,
-  key: string,
-): number | null {
-  if (!limits) return null;
-  const raw = (limits as unknown as Record<string, unknown>)[key];
-  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return null;
-  return Math.floor(raw);
-}
-
-function negotiateRequiredLimits(adapter: GPUAdapter): Record<string, number> | undefined {
-  const adapterLimits = (adapter as GPUAdapter & { limits?: GPUSupportedLimits }).limits;
-  if (!adapterLimits) return undefined;
-  const required: Record<string, number> = {};
-
-  const maxBufferSize = readFinitePositiveLimit(adapterLimits, "maxBufferSize");
-  if (maxBufferSize !== null) {
-    required.maxBufferSize = Math.min(MAX_REQUESTED_BUFFER_SIZE, maxBufferSize);
-  }
-
-  const maxStorageBinding = readFinitePositiveLimit(adapterLimits, "maxStorageBufferBindingSize");
-  if (maxStorageBinding !== null) {
-    const bufferCap = required.maxBufferSize ?? maxStorageBinding;
-    const clamped = Math.min(MAX_REQUESTED_STORAGE_BINDING_SIZE, maxStorageBinding, bufferCap);
-    const aligned = Math.floor(clamped / 4) * 4;
-    if (aligned > 0) {
-      required.maxStorageBufferBindingSize = aligned;
-    }
-  }
-
-  const maxTex2D = readFinitePositiveLimit(adapterLimits, "maxTextureDimension2D");
-  if (maxTex2D !== null) {
-    required.maxTextureDimension2D = Math.min(MAX_REQUESTED_TEXTURE_DIM_2D, maxTex2D);
-  }
-
-  const maxTexLayers = readFinitePositiveLimit(adapterLimits, "maxTextureArrayLayers");
-  if (maxTexLayers !== null) {
-    required.maxTextureArrayLayers = Math.min(MAX_REQUESTED_TEXTURE_ARRAY_LAYERS, maxTexLayers);
-  }
-
-  const maxWorkgroups = readFinitePositiveLimit(adapterLimits, "maxComputeWorkgroupsPerDimension");
-  if (maxWorkgroups !== null) {
-    required.maxComputeWorkgroupsPerDimension = Math.min(
-      MAX_REQUESTED_COMPUTE_WORKGROUPS,
-      maxWorkgroups,
-    );
-  }
-
-  return Object.keys(required).length > 0 ? required : undefined;
-}
-
-type BufferAllocation =
-  | { readonly kind: "media"; readonly bytes: number }
-  | {
-      readonly kind: "vectors";
-      readonly bytes: number;
-      readonly shapes: number;
-      readonly tiles: number;
-    }
-  | {
-      readonly kind: "point-cloud";
-      readonly bytes: number;
-      readonly nodes: number;
-      readonly points: number;
-    };
-
-interface TrackedBufferAllocation {
-  allocation: BufferAllocation;
-  readonly domain: WorkbenchGpuDomain;
-  readonly generation: number | null;
-}
-
 interface MutableGenerationRecord {
   readonly generation: number;
   readonly workbenchId: string;
@@ -284,14 +156,7 @@ interface MutableGenerationRecord {
   reason: string | null;
 }
 
-interface TrackedAtlasEntry {
-  readonly evict: (targetBytes: number) => number;
-  readonly domain: WorkbenchGpuDomain | null;
-  readonly generation: number | null;
-  bytes: number;
-}
-
-export class WorkbenchGpuRuntime {
+export class WorkbenchGpuRuntime implements GpuSessionResourceHost {
   private state: WorkbenchGpuLifecycleState = { kind: "idle", generation: 0 };
   private workbenchId: string;
   private desiredWorkbenchId: string;
@@ -305,7 +170,7 @@ export class WorkbenchGpuRuntime {
   private readonly now: () => number;
   private readonly cooldownMs: number;
   private readonly coordinator: RasterResourceCoordinator;
-  private readonly explicitGpu: WorkbenchGpuNavigatorLike | null | undefined;
+  private readonly core: GpuDeviceSessionCore;
   private readonly listeners = new Set<() => void>();
   private readonly retirementHandlers = new Map<
     WorkbenchGpuDomain,
@@ -316,35 +181,35 @@ export class WorkbenchGpuRuntime {
   ]);
   private readonly generationRecords = new Map<number, MutableGenerationRecord>();
   private readonly generationOrder: number[] = [];
-  private readonly tileAtlases = new Set<TrackedAtlasEntry>();
 
   private bufferBudgetHandle: ExternalMediaCacheHandle | null = null;
   private atlasBudgetHandle: ExternalMediaCacheHandle | null = null;
-  private readonly allocations = new Map<symbol, TrackedBufferAllocation>();
-  private bufferBytes = 0;
-  private activeBackend: WorkbenchGpuBackendKind = "legacy-canvas2d";
-  private renderedFrames = 0;
-  private lastGpuPassMs: number | null = null;
-  private lastMainSubmitMs: number | null = null;
-  private ingestedVideoFrames = 0;
-  private closedVideoFrames = 0;
-  private externalImportFailures = 0;
-  private lastPickLatencyMs: number | null = null;
-  private lastCuboidFitMs: number | null = null;
 
   constructor(options?: WorkbenchGpuRuntimeOptions) {
     this.now = options?.now ?? (() => performance.now());
     this.cooldownMs = options?.cooldownMs ?? DEFAULT_COOLDOWN_MS;
     this.coordinator = options?.coordinator ?? getWorkbenchMediaBudget();
-    this.explicitGpu = options?.gpu;
     this.workbenchId = options?.workbenchId ?? DEFAULT_WORKBENCH_ID;
     this.desiredWorkbenchId = this.workbenchId;
+    this.core = new GpuDeviceSessionCore({
+      gpu: options?.gpu,
+      onBufferBytesChange: (bytes) => {
+        this.bufferBudgetHandle?.syncBytes(bytes);
+      },
+      onAtlasBytesChange: (bytes) => {
+        this.atlasBudgetHandle?.syncBytes(bytes);
+      },
+      onLedgerChange: () => {
+        this.syncGenerationByteLedger();
+      },
+      onBackendChange: () => {
+        this.emit();
+      },
+    });
   }
 
   private getGpuNavigator(): WorkbenchGpuNavigatorLike | null {
-    if (this.explicitGpu !== undefined) return this.explicitGpu;
-    if (typeof navigator === "undefined" || !("gpu" in navigator)) return null;
-    return navigator.gpu ?? null;
+    return this.core.getGpuNavigator();
   }
 
   private allocateGeneration(
@@ -394,15 +259,8 @@ export class WorkbenchGpuRuntime {
         owner: "workbench-gpu-core:tile-atlas",
         category: "background-detail",
         priority: 3,
-        evictableBytes: () => this.allocatedAtlasBytes,
-        evict: (targetBytes) => {
-          let freed = 0;
-          for (const atlas of this.tileAtlases) {
-            freed += atlas.evict(Math.max(0, targetBytes - freed));
-            if (freed >= targetBytes) break;
-          }
-          return freed;
-        },
+        evictableBytes: () => this.core.allocatedAtlasBytes,
+        evict: (targetBytes) => this.core.evictAtlases(targetBytes),
       });
     }
   }
@@ -512,54 +370,19 @@ export class WorkbenchGpuRuntime {
     };
   }
 
-  registerTileAtlas(evict: (targetBytes: number) => number): ExternalMediaCacheHandle {
+  registerTileAtlas(
+    evict: (targetBytes: number) => number,
+    domain?: WorkbenchGpuDomain | null,
+    generation?: number | null,
+  ): GpuAtlasRegistrationHandle {
     this.ensureBudgetHandles();
-    const atlas: TrackedAtlasEntry = {
-      evict,
-      domain: this.getActiveDomain(),
-      generation: this.getActiveGeneration(),
-      bytes: 0,
-    };
-    this.tileAtlases.add(atlas);
-    return {
-      syncBytes: (bytes) => {
-        if (!this.tileAtlases.has(atlas) || atlas.bytes === bytes) return;
-        atlas.bytes = bytes;
-        this.atlasBudgetHandle?.syncBytes(this.allocatedAtlasBytes);
-        this.syncGenerationByteLedger();
-      },
-      dispose: () => {
-        if (this.tileAtlases.delete(atlas) && atlas.bytes > 0) {
-          this.atlasBudgetHandle?.syncBytes(this.allocatedAtlasBytes);
-          this.syncGenerationByteLedger();
-        }
-      },
-    };
-  }
-
-  private get allocatedAtlasBytes(): number {
-    let bytes = 0;
-    for (const atlas of this.tileAtlases) bytes += atlas.bytes;
-    return bytes;
+    const resolvedDomain = domain !== undefined ? domain : this.getActiveDomain();
+    const resolvedGeneration = generation !== undefined ? generation : this.getActiveGeneration();
+    return this.core.registerTileAtlas(evict, resolvedDomain, resolvedGeneration);
   }
 
   private clearAtlasBudget(): void {
-    this.tileAtlases.clear();
-    this.atlasBudgetHandle?.syncBytes(0);
-    this.syncGenerationByteLedger();
-  }
-
-  private clearGenerationAtlases(generation: number, domain: WorkbenchGpuDomain): void {
-    let changed = false;
-    for (const atlas of [...this.tileAtlases]) {
-      if (atlas.generation === generation || atlas.domain === domain) {
-        this.tileAtlases.delete(atlas);
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.atlasBudgetHandle?.syncBytes(this.allocatedAtlasBytes);
-    }
+    this.core.clearAtlasBudget();
   }
 
   private emit(): void {
@@ -570,9 +393,8 @@ export class WorkbenchGpuRuntime {
     owner: "media" | "point-cloud" = "media",
     domain?: WorkbenchGpuDomain,
     generation?: number | null,
-  ) {
+  ): GpuBufferRegistrationHandle {
     this.ensureBudgetHandles();
-    const id = Symbol();
     const resolvedDomain: WorkbenchGpuDomain =
       domain ?? this.getActiveDomain() ?? (owner === "point-cloud" ? "3d-multimodal" : "2d-media");
     const resolvedGeneration =
@@ -581,108 +403,40 @@ export class WorkbenchGpuRuntime {
         : this.state.kind === "ready" || this.state.kind === "external-active"
           ? this.state.generation
           : null;
-    this.allocations.set(id, {
-      allocation:
-        owner === "point-cloud"
-          ? { kind: owner, bytes: 0, nodes: 0, points: 0 }
-          : { kind: owner, bytes: 0 },
-      domain: resolvedDomain,
-      generation: resolvedGeneration,
-    });
+    const handle = this.core.registerBuffers(owner, resolvedDomain, resolvedGeneration);
     return {
-      sync: (allocation: BufferAllocation) => {
-        const previous = this.allocations.get(id);
-        if (!previous) return;
-        const prevBytes = previous.allocation.bytes;
-        previous.allocation = allocation;
-        if (allocation.bytes === prevBytes) return;
-        this.bufferBytes += allocation.bytes - prevBytes;
-        this.bufferBudgetHandle?.syncBytes(this.bufferBytes);
-        this.syncGenerationByteLedger();
-      },
-      dispose: () => {
-        const previous = this.allocations.get(id);
-        if (!previous) return;
-        this.allocations.delete(id);
-        this.bufferBytes -= previous.allocation.bytes;
-        this.bufferBudgetHandle?.syncBytes(this.bufferBytes);
-        this.syncGenerationByteLedger();
-      },
+      sync: (allocation: GpuBufferAllocation) => handle.sync(allocation),
+      dispose: () => handle.dispose(),
     };
   }
 
   private computeRetiredDomainBufferBytes(): number {
-    const activeDomain = this.getActiveDomain();
-    const activeGen = this.getActiveGeneration();
-    let retired = 0;
-    for (const tracked of this.allocations.values()) {
-      const isRetiredGen =
-        tracked.generation !== null && (activeGen === null || tracked.generation !== activeGen);
-      const isRetiredDomain = activeDomain !== null && tracked.domain !== activeDomain;
-      if (isRetiredGen || isRetiredDomain) {
-        retired += tracked.allocation.bytes;
-      }
-    }
-    for (const atlas of this.tileAtlases) {
-      const isRetiredGen =
-        atlas.generation !== null && (activeGen === null || atlas.generation !== activeGen);
-      const isRetiredDomain =
-        activeDomain !== null && atlas.domain !== null && atlas.domain !== activeDomain;
-      if (isRetiredGen || isRetiredDomain) {
-        retired += atlas.bytes;
-      }
-    }
-    return retired;
+    return this.core.computeRetiredDomainBufferBytes(
+      this.getActiveDomain(),
+      this.getActiveGeneration(),
+    );
   }
 
   private syncGenerationByteLedger(): void {
     const activeGen = this.getActiveGeneration();
+    const totals = this.core.collectGenerationByteTotals(activeGen);
     for (const record of this.generationRecords.values()) {
-      record.allocatedBytes = 0;
-      record.retiredBytes = 0;
-    }
-    for (const tracked of this.allocations.values()) {
-      if (tracked.generation === null) continue;
-      const record = this.generationRecords.get(tracked.generation);
-      if (!record) continue;
-      record.allocatedBytes += tracked.allocation.bytes;
-      if (activeGen !== tracked.generation) {
-        record.retiredBytes += tracked.allocation.bytes;
-      }
-    }
-    for (const atlas of this.tileAtlases) {
-      if (atlas.generation === null) continue;
-      const record = this.generationRecords.get(atlas.generation);
-      if (!record) continue;
-      record.allocatedBytes += atlas.bytes;
-      if (activeGen !== atlas.generation) {
-        record.retiredBytes += atlas.bytes;
-      }
+      const entry = totals.get(record.generation);
+      record.allocatedBytes = entry?.allocatedBytes ?? 0;
+      record.retiredBytes = entry?.retiredBytes ?? 0;
     }
   }
 
   private clearGenerationAllocations(generation: number, domain: WorkbenchGpuDomain): void {
-    let freed = 0;
-    for (const [id, tracked] of this.allocations) {
-      if (tracked.generation === generation || tracked.domain === domain) {
-        this.allocations.delete(id);
-        freed += tracked.allocation.bytes;
-      }
-    }
-    if (freed !== 0) {
-      this.bufferBytes -= freed;
-      this.bufferBudgetHandle?.syncBytes(this.bufferBytes);
-    }
-    this.clearGenerationAtlases(generation, domain);
-    this.syncGenerationByteLedger();
+    this.core.clearGenerationAllocations(generation, domain);
   }
 
   recordCuboidFitTelemetry(latencyMs: number): void {
-    this.lastCuboidFitMs = latencyMs;
+    this.core.recordCuboidFitTelemetry(latencyMs);
   }
 
   recordPickTelemetry(latencyMs: number): void {
-    this.lastPickLatencyMs = latencyMs;
+    this.core.recordPickTelemetry(latencyMs);
   }
 
   recordFrameTelemetry(metrics: {
@@ -697,16 +451,7 @@ export class WorkbenchGpuRuntime {
     ) {
       return;
     }
-    const prevBackend = this.activeBackend;
-    this.activeBackend = metrics.backend;
-    this.renderedFrames += 1;
-    this.lastMainSubmitMs = metrics.mainSubmitMs;
-    if (metrics.gpuPassMs !== undefined) {
-      this.lastGpuPassMs = metrics.gpuPassMs;
-    }
-    if (prevBackend !== metrics.backend) {
-      this.emit();
-    }
+    this.core.recordFrameTelemetry(metrics);
   }
 
   recordVideoExternalTelemetry(delta: {
@@ -714,16 +459,11 @@ export class WorkbenchGpuRuntime {
     closed?: number;
     failures?: number;
   }): void {
-    if (delta.ingested) this.ingestedVideoFrames += delta.ingested;
-    if (delta.closed) this.closedVideoFrames += delta.closed;
-    if (delta.failures) this.externalImportFailures += delta.failures;
+    this.core.recordVideoExternalTelemetry(delta);
   }
 
   setFallbackBackend(backend: WorkbenchGpuBackendKind): void {
-    if (this.activeBackend !== backend) {
-      this.activeBackend = backend;
-      this.emit();
-    }
+    this.core.setActiveBackend(backend, true);
   }
 
   getHandoffTelemetry(): WorkbenchGpuHandoffTelemetry {
@@ -745,45 +485,31 @@ export class WorkbenchGpuRuntime {
   }
 
   getStatus(requested = readUnifiedWebGpuExperiment()): WorkbenchGpuStatus {
-    const allocatedVramBytes = this.bufferBytes + this.allocatedAtlasBytes;
-    const retiredDomainBufferBytes = this.computeRetiredDomainBufferBytes();
-    let gpuVectorShapeCount = 0;
-    let gpuMaskTileCount = 0;
-    let pointCloudVramBytes = 0;
-    let octreeActiveNodeCount = 0;
-    let octreeActivePointCount = 0;
-    for (const tracked of this.allocations.values()) {
-      const { allocation } = tracked;
-      if (allocation.kind === "vectors") {
-        gpuVectorShapeCount += allocation.shapes;
-        gpuMaskTileCount += allocation.tiles;
-      } else if (allocation.kind === "point-cloud") {
-        pointCloudVramBytes += allocation.bytes;
-        octreeActiveNodeCount += allocation.nodes;
-        octreeActivePointCount += allocation.points;
-      }
-    }
+    const activeDomain = this.getActiveDomain();
+    const activeGeneration = this.getActiveGeneration();
+    const accounting = this.core.getAccountingSnapshot(activeDomain, activeGeneration);
+    const activeBackend = this.core.getActiveBackend();
     const baseCommon = {
       workbenchId: this.workbenchId,
-      activeDomain: this.getActiveDomain(),
-      activeGeneration: this.getActiveGeneration(),
+      activeDomain,
+      activeGeneration,
       activeDeviceCount: this.activeDeviceCount,
       peakActiveDevices: this.peakActiveDevices,
-      retiredDomainBufferBytes,
-      allocatedVramBytes,
-      renderedFrames: this.renderedFrames,
-      lastGpuPassMs: this.lastGpuPassMs,
-      lastMainSubmitMs: this.lastMainSubmitMs,
-      ingestedVideoFrames: this.ingestedVideoFrames,
-      closedVideoFrames: this.closedVideoFrames,
-      externalImportFailures: this.externalImportFailures,
-      gpuVectorShapeCount,
-      gpuMaskTileCount,
-      lastPickLatencyMs: this.lastPickLatencyMs,
-      pointCloudVramBytes,
-      octreeActiveNodeCount,
-      octreeActivePointCount,
-      lastCuboidFitMs: this.lastCuboidFitMs,
+      retiredDomainBufferBytes: accounting.retiredDomainBufferBytes,
+      allocatedVramBytes: accounting.allocatedVramBytes,
+      renderedFrames: accounting.renderedFrames,
+      lastGpuPassMs: accounting.lastGpuPassMs,
+      lastMainSubmitMs: accounting.lastMainSubmitMs,
+      ingestedVideoFrames: accounting.ingestedVideoFrames,
+      closedVideoFrames: accounting.closedVideoFrames,
+      externalImportFailures: accounting.externalImportFailures,
+      gpuVectorShapeCount: accounting.gpuVectorShapeCount,
+      gpuMaskTileCount: accounting.gpuMaskTileCount,
+      lastPickLatencyMs: accounting.lastPickLatencyMs,
+      pointCloudVramBytes: accounting.pointCloudVramBytes,
+      octreeActiveNodeCount: accounting.octreeActiveNodeCount,
+      octreeActivePointCount: accounting.octreeActivePointCount,
+      lastCuboidFitMs: accounting.lastCuboidFitMs,
     };
 
     if (this.state.kind === "ready") {
@@ -791,8 +517,8 @@ export class WorkbenchGpuRuntime {
       return {
         ...baseCommon,
         requested,
-        active: requested && this.activeBackend === "webgpu",
-        backend: requested ? this.activeBackend : "legacy-canvas2d",
+        active: requested && activeBackend === "webgpu",
+        backend: requested ? activeBackend : "legacy-canvas2d",
         adapterVendor: adapterInfo.vendor,
         adapterArchitecture: adapterInfo.architecture,
         isFallbackAdapter: adapterInfo.isFallbackAdapter,
@@ -813,7 +539,7 @@ export class WorkbenchGpuRuntime {
       ...baseCommon,
       requested,
       active: false,
-      backend: requested ? this.activeBackend : "legacy-canvas2d",
+      backend: requested ? activeBackend : "legacy-canvas2d",
       adapterVendor: null,
       adapterArchitecture: null,
       isFallbackAdapter: null,
@@ -1161,8 +887,8 @@ export class WorkbenchGpuRuntime {
     ) {
       this.workbenchId = this.desiredWorkbenchId;
       this.state = { kind: "idle", generation };
-      if (this.activeBackend === "webgpu") {
-        this.activeBackend = "legacy-canvas2d";
+      if (this.core.getActiveBackend() === "webgpu") {
+        this.core.setActiveBackend("legacy-canvas2d", false);
       }
     }
     this.syncGenerationByteLedger();
@@ -1311,8 +1037,24 @@ export class WorkbenchGpuRuntime {
     markSettled: () => void,
   ): Promise<WorkbenchGpuReadySession | null> {
     try {
-      const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" });
-      if (!this.isInitializingGeneration(generation) || abortController.signal.aborted) {
+      const result = await this.core.requestReadySession({
+        generation,
+        gpu,
+        signal: abortController.signal,
+        isStillCurrent: () => this.isInitializingGeneration(generation),
+        onDeviceLost: (formattedReason) => {
+          if (this.state.kind === "ready" && this.state.generation === generation) {
+            this.tripCircuitBreaker(generation, formattedReason, false);
+          }
+        },
+        onUncapturedError: (formattedReason) => {
+          if (this.state.kind === "ready" && this.state.generation === generation) {
+            this.tripCircuitBreaker(generation, formattedReason, true);
+          }
+        },
+      });
+
+      if (result.kind === "aborted") {
         const record = this.generationRecords.get(generation);
         if (record && record.state !== "destroyed") {
           record.state = "destroyed";
@@ -1322,98 +1064,42 @@ export class WorkbenchGpuRuntime {
         return null;
       }
 
-      if (!adapter) {
+      if (result.kind === "unavailable") {
+        const record = this.generationRecords.get(generation);
+        if (record) {
+          record.state = result.rejectedSoftwareAdapter ? "rejected" : "failed";
+          record.reason = result.reason;
+        }
+        this.state = {
+          kind: "unavailable",
+          generation,
+          reason: result.reason,
+        };
+        this.emit();
+        return null;
+      }
+
+      if (result.kind === "failed") {
         const record = this.generationRecords.get(generation);
         if (record) {
           record.state = "failed";
-          record.reason = "webgpu-adapter-unavailable";
+          record.reason = result.reason;
         }
         this.state = {
-          kind: "unavailable",
+          kind: "cooldown",
           generation,
-          reason: "webgpu-adapter-unavailable",
+          reason: result.reason,
+          retryAtMs: this.now() + this.cooldownMs,
         };
         this.emit();
         return null;
       }
-
-      const adapterInfo = extractAdapterInfo(adapter);
-      if (isSoftwareAdapter(adapterInfo)) {
-        const record = this.generationRecords.get(generation);
-        if (record) {
-          record.state = "rejected";
-          record.reason = "webgpu-software-adapter";
-        }
-        this.state = {
-          kind: "unavailable",
-          generation,
-          reason: "webgpu-software-adapter",
-        };
-        this.emit();
-        return null;
-      }
-
-      const requiredFeatures = negotiateRequiredFeatures(adapter);
-      const requiredLimits = negotiateRequiredLimits(adapter);
-      const deviceDescriptor: GPUDeviceDescriptor = requiredLimits
-        ? { requiredFeatures, requiredLimits }
-        : { requiredFeatures };
-      const device = await adapter.requestDevice(deviceDescriptor);
-
-      if (!this.isInitializingGeneration(generation) || abortController.signal.aborted) {
-        device.destroy();
-        const record = this.generationRecords.get(generation);
-        if (record) {
-          record.state = "destroyed";
-          record.destroyedAtMs = this.now();
-          record.reason = record.reason ?? "superseded-during-init";
-        }
-        return null;
-      }
-
-      const root = tgpu.initFromDevice({ device });
-      const preferredFormat =
-        typeof gpu.getPreferredCanvasFormat === "function"
-          ? gpu.getPreferredCanvasFormat()
-          : "rgba8unorm";
-      const hasTimestampQuery =
-        typeof device.features?.has === "function"
-          ? device.features.has("timestamp-query")
-          : requiredFeatures.includes("timestamp-query");
-      const hasCoreFeaturesAndLimits =
-        typeof device.features?.has === "function"
-          ? device.features.has("core-features-and-limits")
-          : requiredFeatures.includes("core-features-and-limits" as GPUFeatureName);
 
       const session: WorkbenchGpuReadySession = {
-        generation,
+        ...result.session,
         workbenchId,
         domain,
-        root,
-        device,
-        adapterInfo,
-        hasTimestampQuery,
-        hasCoreFeaturesAndLimits,
-        negotiatedFeatures: [...requiredFeatures],
-        preferredFormat,
       };
-
-      void device.lost.then((info) => {
-        if (this.state.kind === "ready" && this.state.generation === generation) {
-          const reason = [info.reason, info.message].filter(Boolean).join(": ") || "device-lost";
-          this.tripCircuitBreaker(generation, `webgpu-device-lost: ${reason}`, false);
-        }
-      });
-
-      if (typeof device.addEventListener === "function") {
-        device.addEventListener("uncapturederror", (event) => {
-          if (this.state.kind === "ready" && this.state.generation === generation) {
-            const gpuErr = (event as GPUUncapturedErrorEvent).error;
-            const msg = gpuErr?.message || "uncaptured-gpu-error";
-            this.tripCircuitBreaker(generation, `webgpu-uncaptured-error: ${msg}`, true);
-          }
-        });
-      }
 
       this.ensureBudgetHandles();
       this.activeDeviceCount += 1;
@@ -1424,50 +1110,16 @@ export class WorkbenchGpuRuntime {
         record.readyAtMs = this.now();
       }
       this.state = { kind: "ready", generation, domain, session, abortController };
-      this.activeBackend = "webgpu";
+      this.core.setActiveBackend("webgpu", false);
       this.emit();
       return session;
-    } catch (error) {
-      if (this.isInitializingGeneration(generation) && !abortController.signal.aborted) {
-        const msg = error instanceof Error ? error.message : String(error);
-        const record = this.generationRecords.get(generation);
-        if (record) {
-          record.state = "failed";
-          record.reason = `webgpu-init-failed: ${msg}`;
-        }
-        this.state = {
-          kind: "cooldown",
-          generation,
-          reason: `webgpu-init-failed: ${msg}`,
-          retryAtMs: this.now() + this.cooldownMs,
-        };
-        this.emit();
-      } else {
-        const record = this.generationRecords.get(generation);
-        if (record && record.state !== "destroyed") {
-          record.state = "destroyed";
-          record.destroyedAtMs = this.now();
-          record.reason = record.reason ?? "superseded-during-init";
-        }
-      }
-      return null;
     } finally {
       markSettled();
     }
   }
 
   private destroySessionResources(session: WorkbenchGpuReadySession): void {
-    try {
-      session.root.destroy();
-    } catch {
-      void 0;
-    } finally {
-      try {
-        session.device.destroy();
-      } catch {
-        void 0;
-      }
-    }
+    destroyGpuSessionResources(session);
   }
 
   private tripCircuitBreaker(generation: number, reason: string, destroyDevice: boolean): void {
@@ -1500,15 +1152,10 @@ export class WorkbenchGpuRuntime {
       retryAtMs: this.now() + this.cooldownMs,
     };
 
-    for (const [id, tracked] of this.allocations) {
-      if (tracked.allocation.kind === "point-cloud" && tracked.generation === null) continue;
-      this.allocations.delete(id);
-      this.bufferBytes -= tracked.allocation.bytes;
-    }
-    this.bufferBudgetHandle?.syncBytes(this.bufferBytes);
+    this.core.clearAllNonDetachedAllocations();
     this.clearAtlasBudget();
-    if (this.activeBackend === "webgpu") {
-      this.activeBackend = "legacy-canvas2d";
+    if (this.core.getActiveBackend() === "webgpu") {
+      this.core.setActiveBackend("legacy-canvas2d", false);
     }
 
     if (hadLiveMainDevice) {
@@ -1544,15 +1191,9 @@ export class WorkbenchGpuRuntime {
     this.lastGeneration = Math.max(this.lastGeneration, prevGen) + 1;
     this.state = { kind: "idle", generation: this.lastGeneration };
     this.desiredDomain = null;
-    this.allocations.clear();
-    this.bufferBytes = 0;
+    this.core.clearAllAllocations();
     this.clearAtlasBudget();
-    this.ingestedVideoFrames = 0;
-    this.closedVideoFrames = 0;
-    this.externalImportFailures = 0;
-    this.lastPickLatencyMs = null;
-    this.lastCuboidFitMs = null;
-    this.activeBackend = "legacy-canvas2d";
+    this.core.resetTelemetry();
     this.bufferBudgetHandle?.dispose();
     this.bufferBudgetHandle = null;
     this.atlasBudgetHandle?.dispose();

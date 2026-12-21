@@ -90,7 +90,11 @@ import {
   type GpuStagePickController,
 } from "../engine-gpu/unifiedGpuExperiment";
 import { useObjectColorMode } from "../state/objectColorModeStore";
-import type { WorkbenchGpuDomain } from "../engine-gpu/schemas";
+import {
+  isImageBitmapInstance,
+  type GpuMediaImageSource,
+  type WorkbenchGpuDomain,
+} from "../engine-gpu/schemas";
 import type { WorkbenchImageSource } from "./imagePyramid";
 import { useImageStageFit } from "./useImageStageFit";
 import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
@@ -438,6 +442,65 @@ export function ImageStage({
     vpSize,
     resourceCoordinator,
   });
+  const rawGpuBaseImage = rasterPreview ?? displayImage ?? null;
+  const workerTransferableBaseEligible = unifiedGpuEnabled && gpuDomain === "2d-media";
+  const [transferableBaseState, setTransferableBaseState] = useState<{
+    source: GpuMediaImageSource;
+    bitmap: ImageBitmap;
+  } | null>(null);
+  useEffect(() => {
+    if (
+      !workerTransferableBaseEligible ||
+      !rawGpuBaseImage ||
+      isImageBitmapInstance(rawGpuBaseImage) ||
+      typeof createImageBitmap !== "function"
+    ) {
+      setTransferableBaseState((prev) => {
+        prev?.bitmap.close();
+        return null;
+      });
+      return;
+    }
+    const width =
+      typeof HTMLImageElement !== "undefined" && rawGpuBaseImage instanceof HTMLImageElement
+        ? rawGpuBaseImage.naturalWidth
+        : rawGpuBaseImage.width;
+    const height =
+      typeof HTMLImageElement !== "undefined" && rawGpuBaseImage instanceof HTMLImageElement
+        ? rawGpuBaseImage.naturalHeight
+        : rawGpuBaseImage.height;
+    if (width <= 0 || height <= 0) {
+      return;
+    }
+    let cancelled = false;
+    let createdBitmap: ImageBitmap | null = null;
+    void createImageBitmap(rawGpuBaseImage)
+      .then((bitmap) => {
+        if (cancelled) {
+          bitmap.close();
+          return;
+        }
+        createdBitmap = bitmap;
+        setTransferableBaseState((prev) => {
+          if (prev && prev.bitmap !== bitmap) prev.bitmap.close();
+          return { source: rawGpuBaseImage, bitmap };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (createdBitmap) {
+        createdBitmap.close();
+        createdBitmap = null;
+      }
+    };
+  }, [rawGpuBaseImage, workerTransferableBaseEligible]);
+  const gpuUnderlayBaseImage: GpuMediaImageSource | null =
+    workerTransferableBaseEligible &&
+    rawGpuBaseImage !== null &&
+    transferableBaseState?.source === rawGpuBaseImage
+      ? transferableBaseState.bitmap
+      : rawGpuBaseImage;
   useEffect(() => {
     onImageLoadedIdentityChange?.(imageLoaded && imageIdentity ? imageIdentity : null);
   }, [imageIdentity, imageLoaded, onImageLoadedIdentityChange]);
@@ -1489,7 +1552,7 @@ export function ImageStage({
           panX={vp.tx}
           panY={vp.ty}
           scale={vp.scale}
-          baseImage={rasterPreview ?? displayImage ?? null}
+          baseImage={gpuUnderlayBaseImage}
           imageWidth={imgW}
           imageHeight={imgH}
           scheduler={resolvedImageSource?.kind === "pyramid" ? imageTiles.scheduler : null}

@@ -187,9 +187,31 @@ export interface GpuViewportTransform {
   readonly scale: number;
 }
 
+export type GpuSurfaceCanvas = HTMLCanvasElement | OffscreenCanvas;
+export type GpuTransferableMediaSource = ImageBitmap | OffscreenCanvas | VideoFrame;
+export type GpuMediaImageSource = GpuTransferableMediaSource | CanvasImageSource;
+
+export function isOffscreenCanvasInstance(value: unknown): value is OffscreenCanvas {
+  return (
+    typeof globalThis.OffscreenCanvas === "function" && value instanceof globalThis.OffscreenCanvas
+  );
+}
+
+export function isImageBitmapInstance(value: unknown): value is ImageBitmap {
+  return typeof globalThis.ImageBitmap === "function" && value instanceof globalThis.ImageBitmap;
+}
+
+export function isTransferableMediaSource(value: unknown): value is GpuTransferableMediaSource {
+  return (
+    isImageBitmapInstance(value) ||
+    isOffscreenCanvasInstance(value) ||
+    (typeof globalThis.VideoFrame === "function" && value instanceof globalThis.VideoFrame)
+  );
+}
+
 export interface GpuTileDrawEntry {
   readonly key: string;
-  readonly image: CanvasImageSource;
+  readonly image: GpuMediaImageSource;
   readonly decodedWidth: number;
   readonly decodedHeight: number;
   readonly crop: {

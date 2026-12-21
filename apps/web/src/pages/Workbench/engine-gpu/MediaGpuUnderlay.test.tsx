@@ -292,3 +292,49 @@ it("skips scene repack during pans when vectorSceneInput wrapper is recreated wi
   expect(gpu.syncScene).toHaveBeenCalledTimes(1);
   expect(publish).toHaveBeenCalledTimes(1);
 });
+
+it("increments canvasKey deterministically and replaces the canvas element on WebGPU fallback and recovery", async () => {
+  const adapterInfo = { architecture: "ampere" };
+  gpu.acquireSession.mockResolvedValueOnce({ generation: 10, adapterInfo, device });
+  let rejectSubmit!: (error: Error) => void;
+  device.queue.onSubmittedWorkDone.mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectSubmit = reject;
+      }),
+  );
+
+  const props = imageProps();
+  const view = render(<MediaGpuUnderlay {...props} />);
+  const firstCanvas = await view.findByTestId("workbench-media-gpu-underlay");
+  expect(firstCanvas).toHaveAttribute("data-gpu-backend", "webgpu");
+  const firstKey = Number(firstCanvas.getAttribute("data-canvas-key"));
+  expect(firstKey).toBeGreaterThan(0);
+
+  await act(async () => {
+    rejectSubmit(new Error("device-lost-mid-submit"));
+    await Promise.resolve();
+  });
+
+  const fallbackCanvas = view.getByTestId("workbench-media-gpu-underlay");
+  expect(fallbackCanvas).not.toBe(firstCanvas);
+  expect(fallbackCanvas).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+  const secondKey = Number(fallbackCanvas.getAttribute("data-canvas-key"));
+  expect(secondKey).toBeGreaterThan(firstKey);
+
+  gpu.getStatus.mockReturnValue({ active: false, fallbackReason: "webgpu-device-lost" });
+  act(() => {
+    gpu.listeners.forEach((listener) => listener());
+  });
+  gpu.acquireSession.mockResolvedValueOnce({ generation: 11, adapterInfo, device });
+  gpu.getStatus.mockReturnValue({ active: true, fallbackReason: null });
+  await act(async () => {
+    gpu.listeners.forEach((listener) => listener());
+  });
+
+  const recoveredCanvas = view.getByTestId("workbench-media-gpu-underlay");
+  expect(recoveredCanvas).not.toBe(fallbackCanvas);
+  expect(recoveredCanvas).toHaveAttribute("data-gpu-backend", "webgpu");
+  expect(Number(recoveredCanvas.getAttribute("data-canvas-key"))).toBeGreaterThan(secondKey);
+  device.queue.onSubmittedWorkDone.mockResolvedValue(undefined);
+});

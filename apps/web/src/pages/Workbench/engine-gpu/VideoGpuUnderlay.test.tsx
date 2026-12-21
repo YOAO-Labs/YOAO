@@ -1065,4 +1065,62 @@ describe("GPU video presentation", () => {
       vi.useRealTimers();
     }
   });
+
+  it("increments canvasKey deterministically and mounts a fresh canvas across WebGPU -> WebGL2 -> WebGPU loss cycles", async () => {
+    const base = props({
+      isPlaybackActive: false,
+      mediaEnhance: resolveMediaEnhanceFullParams("", {
+        ...DEFAULT_MEDIA_ENHANCE_ADVANCED,
+        gamma: 1.5,
+      }),
+    });
+    const video = base.videoEl!;
+    const pausedProps: VideoGpuUnderlayProps = {
+      ...base,
+      getPausedNativeFrame: () => ({ frameIndex: 27, mediaTime: 0.9, video, ownerEpoch: 1 }),
+    };
+
+    const view = render(<VideoGpuUnderlay {...pausedProps} />);
+    const firstCanvas = await view.findByTestId("workbench-video-gpu-underlay");
+    expect(firstCanvas).toHaveAttribute("data-gpu-backend", "webgpu");
+    const firstKey = Number(firstCanvas.getAttribute("data-canvas-key"));
+    expect(firstKey).toBeGreaterThan(0);
+
+    await act(async () => {
+      gpu.session = null;
+      gpu.listeners.forEach((listener) => listener());
+    });
+    const fallbackCanvas = view.getByTestId("workbench-video-gpu-underlay");
+    expect(fallbackCanvas).not.toBe(firstCanvas);
+    expect(fallbackCanvas).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+    const secondKey = Number(fallbackCanvas.getAttribute("data-canvas-key"));
+    expect(secondKey).toBeGreaterThan(firstKey);
+
+    await act(async () => {
+      gpu.session = { generation: 4, device, adapterInfo: {} };
+      gpu.listeners.forEach((listener) => listener());
+    });
+    const recoveredCanvas = view.getByTestId("workbench-video-gpu-underlay");
+    expect(recoveredCanvas).not.toBe(fallbackCanvas);
+    expect(recoveredCanvas).toHaveAttribute("data-gpu-backend", "webgpu");
+    const thirdKey = Number(recoveredCanvas.getAttribute("data-canvas-key"));
+    expect(thirdKey).toBeGreaterThan(secondKey);
+
+    let rejectSubmit!: (error: Error) => void;
+    device.queue.onSubmittedWorkDone.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSubmit = reject;
+        }),
+    );
+    view.rerender(<VideoGpuUnderlay {...pausedProps} panX={12} />);
+    await act(async () => {
+      rejectSubmit(new Error("device-lost-mid-submit"));
+      await Promise.resolve();
+    });
+    const secondFallbackCanvas = view.getByTestId("workbench-video-gpu-underlay");
+    expect(secondFallbackCanvas).not.toBe(recoveredCanvas);
+    expect(secondFallbackCanvas).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+    expect(Number(secondFallbackCanvas.getAttribute("data-canvas-key"))).toBeGreaterThan(thirdKey);
+  });
 });
