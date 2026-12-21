@@ -9596,6 +9596,40 @@
         "title": "BuildPluginImagePayload",
         "type": "object"
       },
+      "BuiltinFormatVariant": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "format_id": {
+            "title": "Format Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "media_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "format_id",
+          "label",
+          "media_types",
+          "capabilities"
+        ],
+        "title": "BuiltinFormatVariant",
+        "type": "object"
+      },
       "BulkBatchActionItem": {
         "properties": {
           "batch_id": {
@@ -23520,6 +23554,13 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinFormatVariant"
+            },
+            "title": "Variants",
+            "type": "array"
           }
         },
         "required": [
@@ -54661,6 +54702,13 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinFormatVariant"
+            },
+            "title": "Variants",
+            "type": "array"
           },
           "version": {
             "title": "Version",

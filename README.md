@@ -41,6 +41,7 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 - **数据 → 训练 → 模型回流闭环**：支持按筛选条件冻结训练数据版本，接入受控 GPU 训练执行器（YOLOv8 / YOLO11 / YOLO26、LibreYOLO9）完成实验对比、逐样本评估、自动训练与主动学习选样，并将训练模型回流发布为项目预标模型。
 - **生产级数据集与灵活存储**：提供独立数据集工作台与质量复核（异常图与重复检测），支持本地受控目录、S3、SFTP 原地引用或托管导入，并可通过跨网络只读站点 Agent 接入远端存储。
 - **协作审核与开放交付**：内置 Data Manager 多维视图、角色与项目职责分离、批次分派、审阅工作台与问题讨论线程，支持导出 COCO、YOLO、DAVIS、MOT、KITTI、NuScenes 等主流格式。
+- **格式家族**：插件市场将内置格式归为 11 个家族，按图像、视频和 3D 点云标明适用范围。项目按模态列出可用变体，支持同时导出多个目标。详见[导入与导出格式](https://yoao-labs.github.io/YOAO-Docs/user-guide/reference/export-formats)。
 - **插件化推理与开放生态**：推理后端与核心平台解耦，可按需安装官方插件或基于插件 SDK 扩展自定义模型；提供完整 OpenAPI 契约与 `yoao-sdk`（Python SDK / CLI / TUI），便于接入自动化流水线。
   - SSH 受管实例失联后，查看日志和预检不会启用实例。仅在确认原启动作业后选择[恢复并启用远程实例](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#停用重启升级与卸载)。
 

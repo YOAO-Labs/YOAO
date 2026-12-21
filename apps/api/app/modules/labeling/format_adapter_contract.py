@@ -67,7 +67,7 @@ BUILTIN_FORMAT_IDS = frozenset(
         "voc",
     }
 )
-BUILTIN_FORMAT_GROUPS = frozenset({"yolo"})
+BUILTIN_FORMAT_GROUPS = frozenset({"yolo", "coco", "png-mask", "native-json", "mot"})
 
 SOURCE_TIERS = ("official", "third_party")
 PLUGIN_STATUSES = ("prepared", "active", "disabled", "retired")
@@ -1125,6 +1125,13 @@ class BuiltinFormatState(BaseModel):
     disabled_at: datetime | None = None
 
 
+class BuiltinFormatVariant(BaseModel):
+    format_id: str
+    label: str
+    media_types: list[str]
+    capabilities: list[str]
+
+
 class FormatAdapterPluginRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1150,6 +1157,7 @@ class FormatAdapterPluginRecord(BaseModel):
     import_spec: dict[str, Any] | None = None
     export_spec: dict[str, Any] | None = None
     manifest: dict[str, Any] | None = None
+    variants: list[BuiltinFormatVariant] = Field(default_factory=list)
     required_by: list[str] = Field(default_factory=list)
     can_disable: bool = True
     disable_blocker_reason: str | None = None

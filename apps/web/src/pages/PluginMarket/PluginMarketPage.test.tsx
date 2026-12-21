@@ -1,3 +1,4 @@
+import { transferableAbortController } from "node:util";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -520,6 +521,7 @@ describe("PluginMarketPage", () => {
   });
 
   it("restores a retired deep link through A → B → C and blocks writes until C is visible", async () => {
+    vi.stubGlobal("AbortController", transferableAbortController().constructor);
     useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
     vi.mocked(adminInferencePluginsApi.list)
       .mockResolvedValueOnce([buildInstallation("A", 1, "retired")])

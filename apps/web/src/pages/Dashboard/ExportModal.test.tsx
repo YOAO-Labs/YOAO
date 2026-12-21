@@ -101,6 +101,8 @@ describe("ExportModal descriptor-driven formats", () => {
         sourceTier: "builtin",
         runtime: "in_process",
         description: "通用 COCO JSON",
+        group: "coco",
+        groupLabel: "COCO",
       }),
       descriptor("yolo-det", "YOLO 检测", {
         sourceTier: "builtin",
@@ -116,7 +118,15 @@ describe("ExportModal descriptor-driven formats", () => {
         groupLabel: "YOLO",
         groupDescription: "按标注几何选变体，可多选。",
       }),
+      descriptor("binary-png", "Binary PNG", {
+        group: "png-mask",
+        groupLabel: "PNG Mask",
+        sourceTier: "builtin",
+        runtime: "in_process",
+      }),
       descriptor("indexed-png", "Indexed PNG", {
+        group: "png-mask",
+        groupLabel: "PNG Mask",
         sourceTier: "builtin",
         runtime: "in_process",
         exportOptions: {
@@ -181,8 +191,12 @@ describe("ExportModal descriptor-driven formats", () => {
     await user.click(screen.getByRole("button", { name: /YOLO/ }));
     const yoloDet = await screen.findByRole("checkbox", { name: /YOLO 检测/ });
     await user.click(yoloDet);
+    await user.click(screen.getByRole("checkbox", { name: /YOLO 分割/ }));
+    expect(screen.getByRole("button", { name: /YOLO/ })).toHaveTextContent("2/2");
 
-    await user.click(screen.getByRole("checkbox", { name: /Indexed PNG/ }));
+    await user.click(screen.getByRole("button", { name: /PNG Mask/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Indexed PNG/ }));
+    await user.click(screen.getByRole("checkbox", { name: /Binary PNG/ }));
     const indexedSection = screen.getByTestId("export-format-options-indexed-png");
     await user.selectOptions(within(indexedSection).getByLabelText("实例重叠处理"), "z_order");
 
@@ -199,12 +213,12 @@ describe("ExportModal descriptor-driven formats", () => {
     };
     expect(preflightExport).toHaveBeenCalledWith(
       "p1",
-      ["coco", "yolo-det", "indexed-png", "labelme-json"],
+      ["coco", "yolo-det", "yolo-seg", "indexed-png", "binary-png", "labelme-json"],
       expect.objectContaining({ formatOptions: expectedFormatOptions }),
     );
     expect(exportProject).toHaveBeenCalledWith(
       "p1",
-      ["coco", "yolo-det", "indexed-png", "labelme-json"],
+      ["coco", "yolo-det", "yolo-seg", "indexed-png", "binary-png", "labelme-json"],
       expect.objectContaining({ formatOptions: expectedFormatOptions }),
     );
   });
@@ -240,8 +254,26 @@ describe("ExportModal descriptor-driven formats", () => {
         runtime: "in_process",
         mediaTypes: ["video"],
         hostPanels: ["video_frame_mode"],
+        group: "native-json",
+        groupLabel: "YOAO 原生 JSON",
+      }),
+      descriptor("native_json", "原生 JSON", {
+        sourceTier: "builtin",
+        runtime: "in_process",
+        mediaTypes: ["video"],
+        group: "native-json",
+        groupLabel: "YOAO 原生 JSON",
+      }),
+      descriptor("mot", "MOT", {
+        sourceTier: "builtin",
+        runtime: "in_process",
+        mediaTypes: ["video"],
+        group: "mot",
+        groupLabel: "MOTChallenge",
       }),
       descriptor("mots", "MOTS", {
+        group: "mot",
+        groupLabel: "MOTChallenge",
         sourceTier: "builtin",
         runtime: "in_process",
         mediaTypes: ["video"],
@@ -265,9 +297,17 @@ describe("ExportModal descriptor-driven formats", () => {
     const videoJson = await screen.findByRole("checkbox", { name: /Video JSON/ });
     expect(videoJson).toBeChecked();
     expect(listFormats).toHaveBeenCalledWith("p1", { direction: "export" });
-    expect(screen.getByText("帧模式（单选）")).toBeInTheDocument();
+    expect(screen.getByText("视频轨迹 JSON 帧模式（单选）")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("checkbox", { name: /MOTS/ }));
+    expect(screen.getByRole("button", { name: /YOAO 原生 JSON/ })).toHaveTextContent("1/2");
+    await user.click(videoJson);
+    expect(screen.queryByText("视频轨迹 JSON 帧模式（单选）")).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: /原生 JSON/ }));
+    expect(screen.queryByText("视频轨迹 JSON 帧模式（单选）")).toBeNull();
+    await user.click(videoJson);
+    await user.click(screen.getByRole("radio", { name: /所有帧/ }));
+    await user.click(screen.getByRole("button", { name: /MOTChallenge/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /MOTS/ }));
     const motsSection = screen.getByTestId("export-format-options-mots");
     await user.selectOptions(within(motsSection).getByLabelText("MOTS 导出帧号基准"), "1");
 
@@ -275,9 +315,9 @@ describe("ExportModal descriptor-driven formats", () => {
     await waitFor(() => expect(exportProject).toHaveBeenCalledTimes(1));
     expect(exportProject).toHaveBeenCalledWith(
       "p1",
-      ["video_json", "mots"],
+      ["native_json", "video_json", "mots"],
       expect.objectContaining({
-        videoFrameMode: "keyframes",
+        videoFrameMode: "all_frames",
         formatOptions: { mots: { mots_frame_base: 1 } },
       }),
     );
@@ -340,7 +380,8 @@ describe("ExportModal descriptor-driven formats", () => {
     renderModal("image");
 
     await screen.findByRole("checkbox", { name: /^COCO/ });
-    await user.click(screen.getByRole("checkbox", { name: /Indexed PNG/ }));
+    await user.click(screen.getByRole("button", { name: /PNG Mask/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Indexed PNG/ }));
     await user.click(screen.getByRole("button", { name: "开始导出" }));
 
     expect(await screen.findByTestId("mask-format-preflight")).toBeInTheDocument();

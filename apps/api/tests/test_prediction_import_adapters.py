@@ -30,6 +30,7 @@ from app.modules.labeling.format_adapter_store_postgres import (
 from app.services import raster_mask_storage
 from app.services.mask_formats.catalog import registry
 from app.services.mask_formats.contracts import (
+    FormatImportCommitResult,
     FormatProjectContext,
     ResolvedTaskInfo,
     StagedObject,
@@ -701,11 +702,18 @@ async def test_coco_annotation_and_prediction_import_geometry_parity(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [True, False])
 async def test_yolo_prediction_import_variants_fallback_ambiguity_dry_run_and_overwrite(
     db_session: AsyncSession,
     httpx_client,
     super_admin,
+    legacy: bool,
 ) -> None:
+    def params(variant: str):
+        if legacy:
+            return {"format": "yolo", "yolo_variant": variant}
+        return {"format": f"yolo-{variant}"}
+
     user, token = super_admin
     headers = {"Authorization": f"Bearer {token}"}
     project, tasks = await _seed_image_project_with_tasks(
@@ -755,7 +763,7 @@ async def test_yolo_prediction_import_variants_fallback_ambiguity_dry_run_and_ov
 
     dry = await httpx_client.post(
         f"/api/v1/projects/{project.id}/predictions/import",
-        params={"format": "yolo", "yolo_variant": "det", "dry_run": "true"},
+        params={**params("det"), "dry_run": "true"},
         files={"file": ("det.zip", io.BytesIO(det_zip), "application/zip")},
         headers=headers,
     )
@@ -768,7 +776,7 @@ async def test_yolo_prediction_import_variants_fallback_ambiguity_dry_run_and_ov
 
     first = await httpx_client.post(
         f"/api/v1/projects/{project.id}/predictions/import",
-        params={"format": "yolo", "yolo_variant": "det"},
+        params=params("det"),
         data={"overwrite_existing": "false", "model_version": "yolo-v1"},
         files={"file": ("det.zip", io.BytesIO(det_zip), "application/zip")},
         headers=headers,
@@ -792,7 +800,7 @@ async def test_yolo_prediction_import_variants_fallback_ambiguity_dry_run_and_ov
 
     overwrite_resp = await httpx_client.post(
         f"/api/v1/projects/{project.id}/predictions/import",
-        params={"format": "yolo", "yolo_variant": "det"},
+        params=params("det"),
         data={"overwrite_existing": "true", "model_version": "yolo-v2"},
         files={"file": ("det.zip", io.BytesIO(det_zip), "application/zip")},
         headers=headers,
@@ -818,7 +826,7 @@ async def test_yolo_prediction_import_variants_fallback_ambiguity_dry_run_and_ov
     )
     seg_resp = await httpx_client.post(
         f"/api/v1/projects/{project.id}/predictions/import",
-        params={"format": "yolo", "yolo_variant": "seg"},
+        params=params("seg"),
         data={"overwrite_existing": "true"},
         files={"file": ("seg.zip", io.BytesIO(seg_zip), "application/zip")},
         headers=headers,
@@ -844,7 +852,7 @@ async def test_yolo_prediction_import_variants_fallback_ambiguity_dry_run_and_ov
     )
     obb_resp = await httpx_client.post(
         f"/api/v1/projects/{project.id}/predictions/import",
-        params={"format": "yolo", "yolo_variant": "obb"},
+        params=params("obb"),
         data={"overwrite_existing": "true"},
         files={"file": ("obb.zip", io.BytesIO(obb_rect_zip), "application/zip")},
         headers=headers,
@@ -873,7 +881,7 @@ async def test_yolo_prediction_import_variants_fallback_ambiguity_dry_run_and_ov
     )
     non_rect_resp = await httpx_client.post(
         f"/api/v1/projects/{project.id}/predictions/import",
-        params={"format": "yolo", "yolo_variant": "obb"},
+        params=params("obb"),
         data={"overwrite_existing": "true"},
         files={
             "file": ("obb_quad.zip", io.BytesIO(obb_non_rect_zip), "application/zip")
@@ -1201,7 +1209,7 @@ async def test_prediction_import_endpoint_rejects_unsupported_formats_and_media_
     db_session.add(video_project)
     await db_session.flush()
 
-    for bad_format in ("voc", "yolo-det", "yolo-seg", "unknown_fmt"):
+    for bad_format in ("voc", "yolo-frames-det", "yolo-frames-seg", "unknown_fmt"):
         resp = await httpx_client.post(
             f"/api/v1/projects/{image_project.id}/predictions/import",
             params={"format": bad_format},
@@ -1210,7 +1218,7 @@ async def test_prediction_import_endpoint_rejects_unsupported_formats_and_media_
         )
         assert resp.status_code == 422, f"{bad_format}: {resp.text}"
 
-    for image_only_format in ("coco", "yolo"):
+    for image_only_format in ("coco", "yolo", "yolo-det", "yolo-obb", "yolo-seg"):
         resp = await httpx_client.post(
             f"/api/v1/projects/{video_project.id}/predictions/import",
             params={"format": image_only_format},
@@ -2010,3 +2018,98 @@ async def test_import_predictions_checks_authority_before_parsing(
         )
     assert exc_info.value.status_code == 401
     assert parse_called is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("format_id", "line", "prediction_kind", "annotation_kind"),
+    [
+        ("yolo-det", "0 0.5 0.5 0.4 0.2", "bbox", "bbox"),
+        (
+            "yolo-obb",
+            "0 0.1 0.1 0.3 0.1 0.3 0.4 0.1 0.4",
+            "rotated_bbox",
+            "rotated_bbox",
+        ),
+        ("yolo-seg", "0 0.1 0.1 0.5 0.1 0.5 0.5", "polygon", "raster_mask"),
+    ],
+)
+async def test_yolo_variant_prediction_and_annotation_round_trip(
+    tmp_path: Path,
+    format_id: str,
+    line: str,
+    prediction_kind: str,
+    annotation_kind: str,
+) -> None:
+    task = ResolvedTaskInfo(uuid.uuid4(), "T1", "img.jpg", 200, 100)
+    project = FormatProjectContext(uuid.uuid4(), "image", project_classes=("car",))
+    staged = _stage_bytes(
+        tmp_path,
+        "labels.zip",
+        _zip_bytes({"labels/img.txt": line, "classes.txt": "car"}),
+    )
+    adapter = registry.get(format_id)
+    committed = []
+
+    class Host(_StubFormatHost):
+        async def commit_native_json(self, content, **kwargs):
+            committed.extend(json.loads(content)["tasks"][0]["annotations"])
+            return FormatImportCommitResult(imported=1, skipped=0)
+
+    host = Host(by_stem={"img": (task, None)})
+    batch = await adapter.parse_import(
+        host, project=project, staged=staged, options={}, target="predictions"
+    )
+    assert not batch.errors
+    assert batch.records[0].shapes[0].geometry["type"] == prediction_kind
+    params = dict(
+        project=project, staged=staged, options={}, mapping={"car": "vehicle"}
+    )
+    plan = await adapter.preflight_import(host, **params)
+    assert plan.estimated_objects == 1
+    assert plan.loss_class == ("lossy" if format_id == "yolo-seg" else "lossless")
+    await adapter.execute_import_item(
+        host, **params, plan=plan, item_index=0, operator_user_id=uuid.uuid4()
+    )
+    assert committed[0]["geometry"]["type"] == annotation_kind
+    assert committed[0]["class_name"] == "vehicle"
+    assert committed[0]["tool_unit_id"] == (
+        "region" if annotation_kind == "raster_mask" else annotation_kind
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("format_id", "unit", "line"),
+    [
+        ("yolo-det", "bbox", "0 0.5 0.5 0.4 0.2"),
+        ("yolo-obb", "rotated_bbox", "0 0.1 0.1 0.3 0.1 0.3 0.4 0.1 0.4"),
+    ],
+)
+async def test_yolo_box_annotation_persistence(
+    tmp_path, db_session, super_admin, format_id, unit, line
+):
+    user, _ = super_admin
+    project, tasks = await _seed_image_project_with_tasks(
+        db_session, user.id, file_paths=["ds/img.jpg"]
+    )
+    project.tool_bindings = build_tool_bindings(["vehicle"], unit=unit)
+    await db_session.flush()
+    host, context = format_host(db_session, project)
+    staged = _stage_bytes(
+        tmp_path,
+        "labels.zip",
+        _zip_bytes({"labels/img.txt": line, "classes.txt": "car"}),
+    )
+    adapter = registry.get(format_id)
+    args = dict(project=context, staged=staged, options={}, mapping={"car": "vehicle"})
+    plan = await adapter.preflight_import(host, **args)
+    assert plan.loss_class == "lossless", plan
+    await adapter.execute_import_item(
+        host, **args, plan=plan, item_index=0, operator_user_id=user.id
+    )
+    annotation = await db_session.scalar(
+        select(Annotation).where(Annotation.task_id == tasks[0].id)
+    )
+    assert annotation.class_name == "vehicle"
+    assert annotation.tool_unit_id == annotation.geometry["type"] == unit

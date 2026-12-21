@@ -206,7 +206,7 @@ def _minimal_prediction_payload(format_id: str) -> tuple[str, bytes]:
                 }
             ).encode(),
         )
-    if format_id == "yolo":
+    if format_id in {"yolo", "yolo-det", "yolo-obb", "yolo-seg"}:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("classes.txt", "car\n")
@@ -223,6 +223,9 @@ async def test_every_prediction_capable_builtin_adapter_implements_parse_import(
         "coco",
         "native_json",
         "yolo",
+        "yolo-det",
+        "yolo-obb",
+        "yolo-seg",
     }
     host = _EmptyFormatHost()
     project = FormatProjectContext(
