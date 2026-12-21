@@ -1953,6 +1953,7 @@ class PluginDeployerRunner:
         self._deployment_factory = deployment_factory
         self._image_puller = image_puller or _default_image_puller
         self.runner_id = runner_id or str(uuid.uuid4())
+        self._bundle_export_available = True
 
         normalized_build_roots: set[str] = set()
         for raw_root in allowed_build_roots:
@@ -11158,8 +11159,16 @@ class PluginDeployerRunner:
             deployment=self.deployment, runner_id=self.runner_id
         )
         if claimed is None:
-            from plugin_bundle_exporter import poll_and_execute_bundle_export_once
-
+            if not self._bundle_export_available:
+                return None
+            try:
+                from plugin_bundle_exporter import poll_and_execute_bundle_export_once
+            except ModuleNotFoundError as exc:
+                missing = exc.name or ""
+                if missing == "app" or missing.startswith("app."):
+                    self._bundle_export_available = False
+                    return None
+                raise
             return poll_and_execute_bundle_export_once(self)
         return self.run_job(claimed)
 

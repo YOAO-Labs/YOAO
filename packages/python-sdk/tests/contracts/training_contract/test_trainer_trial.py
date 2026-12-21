@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -18,6 +19,7 @@ from yoao._trainer_trial import (
     TrainerTrialOomError,
     run_trainer_trial_qualification,
     verify_trial_output_directory,
+    write_fixed_trial_fixture,
 )
 from yoao.container_runtime import OneShotContainerSpec
 
@@ -280,6 +282,7 @@ def test_container_v1_trial_enforces_network_none_and_train_spec_cli(
         def run_oneshot(self, spec: OneShotContainerSpec) -> str:
             seen_specs.append(spec)
             assert spec.network == "none"
+            assert spec.user == f"{os.getuid()}:{os.getgid()}"
             in_mount = next(m for m in spec.mounts if m.target == "/work/input")
             out_mount = next(m for m in spec.mounts if m.target == "/work/output")
             assert in_mount.readonly is True
@@ -437,3 +440,34 @@ def test_verify_trial_output_rejects_legacy_type_events_and_symlink_escape(
     )
     with pytest.raises(TrainerTrialError, match="符号链接"):
         verify_trial_output_directory(esc_dir)
+
+
+def test_fixed_trial_fixture_satisfies_frozen_dataset_and_min_imgsz_contract(
+    tmp_path: Path,
+) -> None:
+    fixture = write_fixed_trial_fixture(
+        tmp_path,
+        framework_id="ultralytics",
+        architecture="yolo11n",
+        task="detect",
+        dataset_contract="ultralytics-bbox-1",
+    )
+
+    assert fixture.trial_config["parameters"]["imgsz"] >= 128
+    validate_cfg = json.loads(fixture.validate_config_path.read_text(encoding="utf-8"))
+    assert validate_cfg["parameters"]["imgsz"] >= 128
+
+    classes_path = fixture.dataset_dir / "classes.json"
+    assert classes_path.is_file()
+    classes = json.loads(classes_path.read_text(encoding="utf-8"))
+    assert classes == ["object"]
+    assert fixture.classes_digest == canonical_json_digest(classes)
+
+    yaml_keys = {
+        line.split(":", 1)[0].strip()
+        for line in (fixture.dataset_dir / "data.yaml")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    assert yaml_keys == {"train", "val", "names"}

@@ -80,7 +80,7 @@ if [[ "$(realpath "${RUNNER_SCRIPT}")" != "$(realpath "${INSTALL_DIR}/plugin-dep
   cp "${RUNNER_SCRIPT}" "${INSTALL_DIR}/plugin-deployer-runner.py"
 fi
 chmod 0755 "${INSTALL_DIR}/plugin-deployer-runner.py"
-for helper in yoao_runtime_config.py plugin_ssh_deployer.py plugin_data_channel.py training_data_channel.py plugin_bundle_exporter.py; do
+for helper in yoao_runtime_config.py yoao_credentials.py yoao_host.py plugin_image_recipes.py plugin_ssh_deployer.py plugin_data_channel.py training_data_channel.py plugin_bundle_exporter.py; do
   src="$(dirname "${RUNNER_SCRIPT}")/${helper}"
   if [[ ! "${src}" -ef "${INSTALL_DIR}/${helper}" ]]; then
     install -m 0644 "${src}" "${INSTALL_DIR}/${helper}"
