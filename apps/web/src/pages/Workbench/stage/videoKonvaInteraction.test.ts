@@ -1,12 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AnnotationResponse, VideoBboxGeometry, VideoTrackGeometry } from "@/types";
+import type { AiBox } from "../state/transforms";
 import {
   advanceDrag,
   isSamCandidateNavTool,
   isSamProbeTool,
   resolveDragCommit,
+  resolveVideoPointerHit,
   samProbeMode,
   type ResolveDragCommitCtx,
+  type VideoPickable,
 } from "./videoKonvaInteraction";
 import type { VideoDragState } from "./videoStageTypes";
 
@@ -678,5 +681,174 @@ describe("samProbe · exemplar", () => {
     expect(isSamCandidateNavTool("exemplar")).toBe(true);
     expect(isSamCandidateNavTool("magic-box")).toBe(false);
     expect(isSamCandidateNavTool("box")).toBe(false);
+  });
+});
+
+describe("resolveVideoPointerHit", () => {
+  const rect = { left: 0, top: 0, width: 1000, height: 1000 } as DOMRect;
+  const size = { w: 1000, h: 1000 };
+
+  const selectedHolePolygon: VideoPickable = {
+    id: "selected-poly",
+    geom: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+    points: [
+      [0.1, 0.1],
+      [0.9, 0.1],
+      [0.9, 0.9],
+      [0.1, 0.9],
+    ],
+    holes: [
+      [
+        [0.3, 0.3],
+        [0.7, 0.3],
+        [0.7, 0.7],
+        [0.3, 0.7],
+      ],
+    ],
+  };
+
+  const innerTrack: VideoPickable = {
+    id: "inner-track",
+    geom: { x: 0.4, y: 0.4, w: 0.2, h: 0.2 },
+  };
+
+  const aiCandidate: AiBox = {
+    id: "ai-box-1",
+    cls: "car",
+    source: "prediction_based",
+    conf: 0.88,
+    x: 0.12,
+    y: 0.12,
+    w: 0.15,
+    h: 0.15,
+    predictionId: "pred-1",
+    shapeIndex: 0,
+    predictionSource: "ml_backend",
+  };
+
+  it("prioritizes frameAiBoxes and excluded selected entries above GPU picking", () => {
+    const pickImmediateAtClient = vi.fn(() => "inner-track");
+    const gpuPickController = { pickImmediateAtClient };
+
+    const aiHit = resolveVideoPointerHit({
+      point: { x: 0.15, y: 0.15 },
+      clientX: 150,
+      clientY: 150,
+      containerRect: rect,
+      size,
+      scale: 1,
+      gpuPickController,
+      excludedIds: new Set(["selected-poly"]),
+      entries: [innerTrack, selectedHolePolygon],
+      maskEntries: [],
+      ghost: null,
+      carryOverGhosts: [],
+      frameAiBoxes: [aiCandidate],
+      includeAiBoxes: true,
+      includeCarryOverGhosts: true,
+    });
+    expect(aiHit).toEqual({ kind: "ai", id: "ai-box-1" });
+    expect(pickImmediateAtClient).not.toHaveBeenCalled();
+
+    const selectedHit = resolveVideoPointerHit({
+      point: { x: 0.2, y: 0.8 },
+      clientX: 200,
+      clientY: 800,
+      containerRect: rect,
+      size,
+      scale: 1,
+      gpuPickController,
+      excludedIds: new Set(["selected-poly"]),
+      entries: [innerTrack, selectedHolePolygon],
+      maskEntries: [],
+      ghost: null,
+      carryOverGhosts: [],
+      frameAiBoxes: [aiCandidate],
+      includeAiBoxes: true,
+      includeCarryOverGhosts: true,
+    });
+    expect(selectedHit).toEqual({ kind: "entry", hit: selectedHolePolygon });
+    expect(pickImmediateAtClient).not.toHaveBeenCalled();
+  });
+
+  it("penetrates a selected excluded polygon's hole to hit the underlying GPU track", () => {
+    const pickImmediateAtClient = vi.fn(() => "inner-track");
+    const hit = resolveVideoPointerHit({
+      point: { x: 0.5, y: 0.5 },
+      clientX: 500,
+      clientY: 500,
+      containerRect: rect,
+      size,
+      scale: 1,
+      gpuPickController: { pickImmediateAtClient },
+      excludedIds: new Set(["selected-poly"]),
+      entries: [innerTrack, selectedHolePolygon],
+      maskEntries: [],
+      ghost: null,
+      carryOverGhosts: [],
+      includeAiBoxes: false,
+      includeCarryOverGhosts: true,
+    });
+    expect(pickImmediateAtClient).toHaveBeenCalledWith(500, 500, rect);
+    expect(hit).toEqual({ kind: "entry", hit: innerTrack });
+  });
+
+  it("resolves GPU-picked active ghost and respects includeCarryOverGhosts for context menus", () => {
+    const ghost: VideoPickable = { id: "ghost-1", geom: { x: 0.2, y: 0.2, w: 0.2, h: 0.2 } };
+    const carry: VideoPickable = { id: "carry-1", geom: { x: 0.6, y: 0.6, w: 0.2, h: 0.2 } };
+
+    const ghostHit = resolveVideoPointerHit({
+      point: { x: 0.3, y: 0.3 },
+      clientX: 300,
+      clientY: 300,
+      containerRect: rect,
+      size,
+      scale: 1,
+      gpuPickController: { pickImmediateAtClient: () => "ghost-1" },
+      excludedIds: new Set(["ghost-1"]),
+      entries: [],
+      maskEntries: [],
+      ghost,
+      carryOverGhosts: [carry],
+      includeAiBoxes: false,
+      includeCarryOverGhosts: false,
+    });
+    expect(ghostHit).toEqual({ kind: "entry", hit: ghost });
+
+    const carryLeftClick = resolveVideoPointerHit({
+      point: { x: 0.7, y: 0.7 },
+      clientX: 700,
+      clientY: 700,
+      containerRect: rect,
+      size,
+      scale: 1,
+      gpuPickController: { pickImmediateAtClient: () => "carry-1" },
+      excludedIds: new Set(),
+      entries: [],
+      maskEntries: [],
+      ghost: null,
+      carryOverGhosts: [carry],
+      includeAiBoxes: false,
+      includeCarryOverGhosts: true,
+    });
+    expect(carryLeftClick).toEqual({ kind: "carryOver", hit: carry });
+
+    const carryContextMenu = resolveVideoPointerHit({
+      point: { x: 0.7, y: 0.7 },
+      clientX: 700,
+      clientY: 700,
+      containerRect: rect,
+      size,
+      scale: 1,
+      gpuPickController: { pickImmediateAtClient: () => "carry-1" },
+      excludedIds: new Set(),
+      entries: [],
+      maskEntries: [],
+      ghost: null,
+      carryOverGhosts: [carry],
+      includeAiBoxes: false,
+      includeCarryOverGhosts: false,
+    });
+    expect(carryContextMenu).toBeNull();
   });
 });

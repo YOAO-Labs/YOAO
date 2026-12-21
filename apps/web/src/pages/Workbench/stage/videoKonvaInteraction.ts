@@ -12,6 +12,8 @@ import type {
   VideoTrackPolygonGeometry,
   VideoTrackPolylineGeometry,
 } from "@/types";
+import type { GpuStagePickController } from "../engine-gpu/unifiedGpuExperiment";
+import type { AiBox } from "../state/transforms";
 import type { Viewport } from "../state/useViewportTransform";
 import type { VideoTool } from "../state/useWorkbenchState";
 import type { VideoDrawingDraft } from "./videoStageControls";
@@ -34,7 +36,7 @@ import {
   upsertPointsKeyframe,
 } from "./videoStageGeometry";
 import { moveVertex } from "./shared/geometry/polygon";
-import { pickTopVideoEntryAt, pickTopVideoMaskAt } from "./videoStagePicking";
+import { pickTopAiBoxAt, pickTopVideoEntryAt, pickTopVideoMaskAt } from "./videoStagePicking";
 import type { VideoMaskRenderRecord } from "./videoMaskFrames";
 import { clientToVideoNorm, videoNormToClient, type VideoPixelSize } from "./videoKonvaCoordinates";
 import type {
@@ -350,9 +352,116 @@ function pointsAtFrame(
 export type VideoPickable = {
   id: string;
   geom: VideoStageGeom;
+  points?: readonly (readonly [number, number])[];
+  holes?: readonly (readonly (readonly [number, number])[])[];
+  open?: boolean;
   rotatedBbox?: VideoRotatedBboxGeometry;
   keypoints?: Keypoint[];
 };
+
+export type VideoPointerHit =
+  | { readonly kind: "ai"; readonly id: string }
+  | { readonly kind: "mask"; readonly hit: VideoMaskRenderRecord }
+  | { readonly kind: "entry"; readonly hit: VideoPickable }
+  | { readonly kind: "carryOver"; readonly hit: VideoPickable };
+
+export interface ResolveVideoPointerHitInput {
+  readonly point: { readonly x: number; readonly y: number };
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly containerRect: DOMRect | null;
+  readonly size: VideoPixelSize;
+  readonly scale: number;
+  readonly gpuPickController?: Pick<GpuStagePickController, "pickImmediateAtClient"> | null;
+  readonly excludedIds?: ReadonlySet<string>;
+  readonly entries: readonly VideoPickable[];
+  readonly maskEntries: readonly VideoMaskRenderRecord[];
+  readonly ghost: VideoPickable | null;
+  readonly carryOverGhosts: readonly VideoPickable[];
+  readonly frameAiBoxes?: readonly AiBox[];
+  readonly includeAiBoxes: boolean;
+  readonly includeCarryOverGhosts: boolean;
+}
+
+export function resolveVideoPointerHit(input: ResolveVideoPointerHitInput): VideoPointerHit | null {
+  const {
+    point,
+    clientX,
+    clientY,
+    containerRect,
+    size,
+    scale,
+    gpuPickController,
+    excludedIds,
+    entries,
+    maskEntries,
+    ghost,
+    carryOverGhosts,
+    frameAiBoxes,
+    includeAiBoxes,
+    includeCarryOverGhosts,
+  } = input;
+
+  if (includeAiBoxes && frameAiBoxes && frameAiBoxes.length > 0) {
+    const aiHit = pickTopAiBoxAt(frameAiBoxes, point, { size, scale });
+    if (aiHit) return { kind: "ai", id: aiHit.id };
+  }
+
+  if (gpuPickController && containerRect) {
+    if (excludedIds && excludedIds.size > 0) {
+      const excludedEntries = entries.filter((entry) => excludedIds.has(entry.id));
+      if (excludedEntries.length > 0) {
+        const excludedEntryHit = pickTopVideoEntryAt(excludedEntries, point, { size, scale });
+        if (excludedEntryHit) return { kind: "entry", hit: excludedEntryHit };
+      }
+      const excludedMasks = maskEntries.filter(
+        (mask) => excludedIds.has(mask.id) || mask.source === "tracker",
+      );
+      if (excludedMasks.length > 0) {
+        const excludedMaskHit = pickTopVideoMaskAt(excludedMasks, point);
+        if (excludedMaskHit) return { kind: "mask", hit: excludedMaskHit };
+      }
+    } else {
+      const trackerMasks = maskEntries.filter((mask) => mask.source === "tracker");
+      if (trackerMasks.length > 0) {
+        const trackerMaskHit = pickTopVideoMaskAt(trackerMasks, point);
+        if (trackerMaskHit) return { kind: "mask", hit: trackerMaskHit };
+      }
+    }
+
+    const gpuHitId = gpuPickController.pickImmediateAtClient(clientX, clientY, containerRect);
+    if (gpuHitId) {
+      const entryHit = entries.find(
+        (entry) => entry.id === gpuHitId && !(excludedIds?.has(entry.id) ?? false),
+      );
+      if (entryHit) return { kind: "entry", hit: entryHit };
+      if (ghost && ghost.id === gpuHitId) return { kind: "entry", hit: ghost };
+      const maskHit = maskEntries.find(
+        (mask) => mask.id === gpuHitId && !(excludedIds?.has(mask.id) ?? false),
+      );
+      if (maskHit) return { kind: "mask", hit: maskHit };
+      if (includeCarryOverGhosts) {
+        const carryHit = carryOverGhosts.find((carry) => carry.id === gpuHitId);
+        if (carryHit) return { kind: "carryOver", hit: carryHit };
+      }
+    }
+    return null;
+  }
+
+  const maskHit = pickTopVideoMaskAt(maskEntries, point);
+  if (maskHit) return { kind: "mask", hit: maskHit };
+  const pickables: VideoPickable[] = [
+    ...(includeCarryOverGhosts ? carryOverGhosts : []),
+    ...entries,
+    ...(ghost ? [ghost] : []),
+  ];
+  const hit = pickTopVideoEntryAt(pickables, point, { size, scale });
+  if (!hit) return null;
+  if (includeCarryOverGhosts && carryOverGhosts.some((g) => g.id === hit.id)) {
+    return { kind: "carryOver", hit };
+  }
+  return { kind: "entry", hit };
+}
 
 export interface UseVideoKonvaInteractionParams {
   containerRef: React.RefObject<HTMLElement | null>;
@@ -363,6 +472,9 @@ export interface UseVideoKonvaInteractionParams {
   maskEntries: VideoMaskRenderRecord[];
   ghost: VideoPickable | null;
   carryOverGhosts: VideoPickable[];
+  frameAiBoxes?: readonly AiBox[];
+  gpuPickController?: Pick<GpuStagePickController, "pickImmediateAtClient"> | null;
+  gpuExcludedIds?: ReadonlySet<string>;
   selectedTrack: (AnnotationResponse & { geometry: VideoTrackGeometry }) | null;
   videoTool: VideoTool;
   readOnly: boolean;
@@ -716,24 +828,34 @@ export function useVideoKonvaInteraction(
       const native = e.evt;
       if (native.button !== 0) return;
       const p = paramsRef.current;
-      const pt = pointFromClient(native.clientX, native.clientY);
+      const rect = p.containerRef.current?.getBoundingClientRect() ?? null;
+      const pt = rect
+        ? clientToVideoNorm(native.clientX, native.clientY, rect, p.vpRef.current, p.size)
+        : null;
       if (!pt) return;
       if (isSamProbeTool(p.videoTool)) {
         beginDraw(native);
         return;
       }
-      const maskHit = pickTopVideoMaskAt(p.maskEntries, pt);
-      if (maskHit) {
-        p.onSelect(maskHit.id, { shift: native.shiftKey || native.metaKey || native.ctrlKey });
-        return;
-      }
-      const pickables: VideoPickable[] = [
-        ...p.carryOverGhosts,
-        ...p.entries,
-        ...(p.ghost ? [p.ghost] : []),
-      ];
-      const hit = pickTopVideoEntryAt(pickables, pt, { size: p.size });
-      if (!hit) {
+      const toggle = native.shiftKey || native.metaKey || native.ctrlKey;
+      const resolved = resolveVideoPointerHit({
+        point: pt,
+        clientX: native.clientX,
+        clientY: native.clientY,
+        containerRect: rect,
+        size: p.size,
+        scale: p.vpRef.current.scale,
+        gpuPickController: p.gpuPickController ?? null,
+        excludedIds: p.gpuExcludedIds,
+        entries: p.entries,
+        maskEntries: p.maskEntries,
+        ghost: p.ghost,
+        carryOverGhosts: p.carryOverGhosts,
+        frameAiBoxes: p.frameAiBoxes,
+        includeAiBoxes: p.videoTool === "select",
+        includeCarryOverGhosts: true,
+      });
+      if (!resolved) {
         if (p.videoTool === "select") {
           p.onSelect(null);
           return;
@@ -741,13 +863,21 @@ export function useVideoKonvaInteraction(
         beginDraw(native);
         return;
       }
-      if (p.carryOverGhosts.some((g) => g.id === hit.id)) {
-        p.onSelect(hit.id, { shift: native.shiftKey || native.metaKey || native.ctrlKey });
+      if (resolved.kind === "ai") {
+        p.onSelect(resolved.id, { shift: toggle });
         return;
       }
-      beginMove(hit, native);
+      if (resolved.kind === "mask") {
+        p.onSelect(resolved.hit.id, { shift: toggle });
+        return;
+      }
+      if (resolved.kind === "carryOver") {
+        p.onSelect(resolved.hit.id, { shift: toggle });
+        return;
+      }
+      beginMove(resolved.hit, native);
     },
-    [beginDraw, beginMove, pointFromClient],
+    [beginDraw, beginMove],
   );
 
   const commit = useCallback((finalDrag: VideoDragState, finalPt: { x: number; y: number }) => {

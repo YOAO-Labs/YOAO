@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_ANNOTATION_VISUAL } from "../stage/annotationVisual";
 import type { VideoEntryView, VideoTrackPreviewView } from "../stage/videoFrameViews";
 import type { AiBox } from "../state/transforms";
+import { IncrementalBitMaskPacker } from "./maskBitTileShader";
 import {
   IncrementalVectorScenePacker,
   selectDeclutteredLabels,
@@ -246,5 +247,148 @@ describe("incremental vector scenes", () => {
     );
     expect(next.recompiledShapeCount).toBe(1);
     expect(next.obbData).toBe(first.obbData);
+  });
+
+  it("offsets video vector pick IDs and draw ranks above packed video masks", () => {
+    const maskPacker = new IncrementalBitMaskPacker();
+    const packedMasks = maskPacker.packMaskScene({
+      imgW: 4,
+      imgH: 4,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      fadedOpacity: 0.35,
+      objectColorState: { mode: "class", seed: 1 },
+      videoMaskRecords: [
+        {
+          id: "mask-1",
+          source: "annotation",
+          image: {} as CanvasImageSource,
+          alpha: Uint8Array.from([255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+          width: 4,
+          height: 4,
+          geom: { x: 0, y: 0, w: 0.5, h: 0.5 },
+          color: "#22c55e",
+          zOrder: 0,
+          selected: false,
+          isTrack: true,
+          cacheKey: "mask-1",
+        },
+      ],
+      excludedIds: new Set(),
+      startingDrawRank: 0,
+      startingPickId: 1,
+    });
+    expect(packedMasks.pickIdToAnnotationId).toEqual(["", "mask-1"]);
+    expect(packedMasks.nextPickId).toBe(2);
+
+    const vectorPacker = new IncrementalVectorScenePacker();
+    const entry: VideoEntryView = {
+      key: "track-1",
+      id: "track-1",
+      geom: { x: 0, y: 0, w: 0.5, h: 0.5 },
+      color: "#ef4444",
+      selected: false,
+      dashed: false,
+      occluded: false,
+      predicted: false,
+      labelText: "",
+      className: "car",
+    };
+    const packedVectors = vectorPacker.packVideoScene({
+      imgW: 4,
+      imgH: 4,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      entries: [entry],
+      previews: [],
+      ghost: null,
+      occludedDotFillHex: "#ffffff",
+      excludedIds: new Set(),
+      startingDrawRank: packedMasks.nextDrawRank,
+      startingPickId: packedMasks.nextPickId,
+    });
+    expect(packedVectors.pickIdToAnnotationId).toEqual(["", "", "track-1"]);
+    const vecHit = vectorPacker.pickExactAtNormalizedPoint(0.2, 0.2, 4, 4, 1);
+    const maskHit = maskPacker.pickExactAtNormalizedPoint(0.2, 0.2, 4, 4);
+    expect(vecHit?.annotationId).toBe("track-1");
+    expect(vecHit?.pickId).toBe(2);
+    expect(maskHit?.annotationId).toBe("mask-1");
+    expect(maskHit?.pickId).toBe(1);
+    expect(vecHit!.drawRank).toBeGreaterThan(maskHit!.drawRank);
+  });
+
+  it("assigns deterministic pick IDs to carry-over ghosts, entries, and active ghost in priority order", () => {
+    const packer = new IncrementalVectorScenePacker();
+    const overlapGeom = { x: 0.2, y: 0.2, w: 0.4, h: 0.4 };
+    const entry: VideoEntryView = {
+      key: "entry-1",
+      id: "entry-1",
+      geom: overlapGeom,
+      color: "#22c55e",
+      selected: false,
+      dashed: false,
+      occluded: false,
+      predicted: false,
+      labelText: "",
+      className: "car",
+    };
+    const carryBox = {
+      id: "carry-box",
+      color: "#94a3b8",
+      labelText: "",
+      geom: { x: 0.05, y: 0.05, w: 0.1, h: 0.1 },
+    };
+    const carryPoly = {
+      id: "carry-poly",
+      color: "#64748b",
+      labelText: "",
+      geom: overlapGeom,
+      points: [
+        [0.2, 0.2],
+        [0.6, 0.2],
+        [0.6, 0.6],
+        [0.2, 0.6],
+      ] as [number, number][],
+      open: false,
+    };
+    const activeGhost = {
+      id: "active-ghost",
+      color: "#3b82f6",
+      labelText: "",
+      geom: { x: 0.3, y: 0.3, w: 0.2, h: 0.2 },
+    };
+    const packed = packer.packVideoScene({
+      imgW: 1000,
+      imgH: 1000,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      entries: [entry],
+      previews: [],
+      ghost: activeGhost,
+      carryOverGhosts: [carryBox, carryPoly],
+      occludedDotFillHex: "#ffffff",
+      excludedIds: new Set(),
+      startingDrawRank: 0,
+      startingPickId: 3,
+    });
+
+    expect(packed.pickIdToAnnotationId).toEqual([
+      "",
+      "",
+      "",
+      "carry-box",
+      "carry-poly",
+      "entry-1",
+      "active-ghost",
+    ]);
+    expect(packer.pickExactAtNormalizedPoint(0.1, 0.1, 1000, 1000, 1)).toMatchObject({
+      annotationId: "carry-box",
+      pickId: 3,
+    });
+    expect(packer.pickExactAtNormalizedPoint(0.25, 0.25, 1000, 1000, 1)).toMatchObject({
+      annotationId: "entry-1",
+      pickId: 5,
+    });
+    expect(packer.pickExactAtNormalizedPoint(0.4, 0.4, 1000, 1000, 1)).toMatchObject({
+      annotationId: "active-ghost",
+      pickId: 6,
+    });
   });
 });

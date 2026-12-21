@@ -94,7 +94,11 @@ import type {
   VideoGpuPresentation,
   VideoGpuVectorOverlayInput,
 } from "../engine-gpu/VideoGpuUnderlay";
-import { useUnifiedWebGpuExperiment } from "../engine-gpu/unifiedGpuExperiment";
+import {
+  useUnifiedWebGpuExperiment,
+  type GpuStagePickController,
+} from "../engine-gpu/unifiedGpuExperiment";
+import { useImageGpuHover } from "./image/useImageGpuHover";
 import { VideoKonvaMediaLayer, pickMediaImageSource } from "./VideoKonvaMediaLayer";
 import { VideoKonvaTracksLayer } from "./VideoKonvaTracksLayer";
 import { VideoKonvaMaskLayer } from "./VideoKonvaMaskLayer";
@@ -140,7 +144,11 @@ import type {
   VideoTimelineChapterControls,
 } from "./videoTimelineTypes";
 import { VideoQcWarnings } from "./VideoQcWarnings";
-import { useVideoKonvaInteraction, isSamProbeTool } from "./videoKonvaInteraction";
+import {
+  useVideoKonvaInteraction,
+  isSamProbeTool,
+  resolveVideoPointerHit,
+} from "./videoKonvaInteraction";
 import { videoIntrinsicSize, clientToVideoNorm, videoNormToClient } from "./videoKonvaCoordinates";
 import { deriveVideoFrameViews, visibleInReviewMode, type VideoLabelView } from "./videoFrameViews";
 import { useVideoReferenceConfig } from "./videoReferencePredict";
@@ -176,7 +184,6 @@ import {
 } from "./videoTrackTimeline";
 import { deriveVideoTrackContext } from "./videoTrackContext";
 import { removeOutsideFrame } from "./videoTrackOutside";
-import { pickTopVideoEntryAt, pickTopVideoMaskAt } from "./videoStagePicking";
 import {
   useVideoMaskFrames,
   type VideoMaskCandidate,
@@ -931,10 +938,12 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     const { resolved: theme } = useTheme();
     const occludedDotFillHex = useMemo(() => cssVarToHex("--sc-canvas-surface", theme), [theme]);
     const [videoPresentation, setVideoPresentation] = useState<VideoGpuPresentation>("none");
+    const [gpuPickController, setGpuPickController] = useState<GpuStagePickController | null>(null);
     const videoGpuPresenting =
       videoPresentation === "webgpu" || videoPresentation === "webgl2-media-fallback";
     const videoGpuVectorActive =
       videoPresentation === "webgpu" || videoPresentation === "webgpu-overlay";
+    const activeVideoGpuPickController = videoGpuVectorActive ? gpuPickController : null;
     const [showTrackTrajectories, setShowTrackTrajectories] = useState(true);
     const referenceConfig = useVideoReferenceConfig();
     const frameViews = useMemo(
@@ -1304,6 +1313,12 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       return [...new Set(warnings)].slice(0, 3);
     }, [frameViews.entries, isPlaybackActive, timebase.fps, videoTracks]);
 
+    const selectedExcludedIds = useMemo(() => {
+      const ids = new Set<string>(selectedIds);
+      if (selectedId) ids.add(selectedId);
+      return ids;
+    }, [selectedId, selectedIds]);
+
     const interaction = useVideoKonvaInteraction({
       containerRef,
       vpRef,
@@ -1313,6 +1328,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       maskEntries: selectableMaskRecords,
       ghost: frameViews.ghost,
       carryOverGhosts: frameViews.carryOverGhosts,
+      frameAiBoxes,
+      gpuPickController: activeVideoGpuPickController,
+      gpuExcludedIds: selectedExcludedIds,
       selectedTrack,
       videoTool,
       creationEnabled:
@@ -1353,6 +1371,15 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         color: entry.color,
       };
     }, [frameViews.entries, pointDrag]);
+    const videoGpuExcludedIds = useMemo(() => {
+      const activeDragId =
+        polyEditPreview?.id ??
+        (drag && "id" in drag && typeof drag.id === "string" ? drag.id : null);
+      if (!activeDragId || selectedExcludedIds.has(activeDragId)) return selectedExcludedIds;
+      const ids = new Set<string>(selectedExcludedIds);
+      ids.add(activeDragId);
+      return ids;
+    }, [drag, polyEditPreview?.id, selectedExcludedIds]);
     const editLayerRef = useRef<Konva.Layer>(null);
     const polyVertexRefs = useRef<(Konva.Circle | null)[]>([]);
     const creationScopeHintRef = useRef<HTMLDivElement>(null);
@@ -1423,6 +1450,27 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       keypointOwnerRef.current = null;
       setKeypointDraft([]);
     }, [frameIndex, keypointSchema?.nodes.length, videoTool]);
+
+    const videoGpuHoverController =
+      !isPlaybackActive &&
+      !spacePan &&
+      !panning &&
+      !isDragging &&
+      videoTool === "select" &&
+      !pointsDrawEnabled &&
+      !keypointDrawEnabled &&
+      !maskToolActive &&
+      !issuePinDropArmed &&
+      !issueNavigationPending
+        ? activeVideoGpuPickController
+        : null;
+    const { hoveredGpuId, probeHover, clearHover } = useImageGpuHover(
+      videoGpuHoverController,
+      containerRef,
+      `${gpuSourceIdentity}#f${frameIndex}`,
+      vp,
+      viewportSize,
+    );
 
     useEffect(() => {
       if (
@@ -2038,27 +2086,40 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         if (!rect) return;
         const point = clientToVideoNorm(evt.clientX, evt.clientY, rect, vpRef.current, size);
         if (!point) return;
-        const pickables = frameViews.ghost
-          ? [...frameViews.entries, frameViews.ghost]
-          : frameViews.entries;
-        const hit =
-          pickTopVideoMaskAt(committedMaskRecords, point) ??
-          pickTopVideoEntryAt(pickables, point, { size });
-        if (!hit) return;
-        const hitAnn = annotations.find((a) => a.id === hit.id);
+        const resolved = resolveVideoPointerHit({
+          point,
+          clientX: evt.clientX,
+          clientY: evt.clientY,
+          containerRect: rect,
+          size,
+          scale: vpRef.current.scale,
+          gpuPickController: activeVideoGpuPickController,
+          excludedIds: videoGpuExcludedIds,
+          entries: frameViews.entries,
+          maskEntries: committedMaskRecords,
+          ghost: frameViews.ghost,
+          carryOverGhosts: EMPTY_ENTRIES,
+          includeAiBoxes: false,
+          includeCarryOverGhosts: false,
+        });
+        const hitId =
+          resolved?.kind === "entry" || resolved?.kind === "mask" ? resolved.hit.id : null;
+        if (!hitId) return;
+        const hitAnn = annotations.find((a) => a.id === hitId);
         if (!hitAnn || (!isAnyVideoSingleFrame(hitAnn) && !isAnyVideoTrack(hitAnn))) {
-          if (hitAnn) onSelect?.(hit.id);
+          if (hitAnn) onSelect?.(hitId);
           return;
         }
-        setContextMenuTargetId(hit.id);
-        if (isVideoBbox(hitAnn) && selectedIds.includes(hit.id) && selectedVideoBboxes.length > 1) {
+        setContextMenuTargetId(hitId);
+        if (isVideoBbox(hitAnn) && selectedIds.includes(hitId) && selectedVideoBboxes.length > 1) {
           contextMenu.openAt(evt.clientX, evt.clientY);
           return;
         }
-        onSelect?.(hit.id);
+        onSelect?.(hitId);
         contextMenu.openAt(evt.clientX, evt.clientY);
       },
       [
+        activeVideoGpuPickController,
         annotations,
         closeContextMenu,
         committedMaskRecords,
@@ -2073,6 +2134,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         selectedIds,
         selectedVideoBboxes.length,
         size,
+        videoGpuExcludedIds,
         vpRef,
       ],
     );
@@ -2575,6 +2637,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             }
             maskStrokeRef.current = { lastX: x, lastY: y };
           }
+        } else {
+          probeHover(evt.clientX, evt.clientY);
         }
       },
       [
@@ -2585,6 +2649,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         onCursorMove,
         pointFromClientEvt,
         pointsDrawEnabled,
+        probeHover,
         readOnly,
         selectedMaskAnnotation,
         selectedManagedTrack,
@@ -2627,11 +2692,12 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     }, [maskCompareActive, maskEditor]);
 
     const onPointerLeave = useCallback(() => {
+      clearHover();
       onCursorMove?.(null);
       setPointsCursor(null);
       setMaskCursor(null);
       schedulePlaybackOverlayHide();
-    }, [onCursorMove, schedulePlaybackOverlayHide]);
+    }, [clearHover, onCursorMove, schedulePlaybackOverlayHide]);
 
     const creationEnabled =
       (videoTool === "box" || videoTool === "track" || videoTool === "rotated-box") &&
@@ -2648,7 +2714,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       (maskToolActive && !videoMaskBrushRing);
     const videoStageCursor = videoCrosshairActive
       ? WORKBENCH_CROSSHAIR_CURSOR
-      : WORKBENCH_SELECT_CURSOR;
+      : videoTool === "select" && hoveredGpuId && !isDragging && !isPlaybackActive
+        ? "pointer"
+        : WORKBENCH_SELECT_CURSOR;
 
     useEffect(() => {
       const el = containerRef.current;
@@ -2806,15 +2874,6 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [displayedMaskRecords],
     );
     const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-    const videoGpuExcludedIds = useMemo(() => {
-      const ids = new Set<string>(selectedIds);
-      if (selectedId) ids.add(selectedId);
-      if (polyEditPreview?.id) ids.add(polyEditPreview.id);
-      if (drag && "id" in drag && typeof drag.id === "string") {
-        ids.add(drag.id);
-      }
-      return ids;
-    }, [drag, polyEditPreview?.id, selectedId, selectedIds]);
     const videoGpuCompareTiles = useMaskCompareViewportTiles(
       maskCompareStore,
       maskCompareViewport,
@@ -3085,6 +3144,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             videoVectorInput={videoGpuVectorInput}
             videoMaskInput={videoGpuMaskInput}
             onPresentingChange={setVideoPresentation}
+            onPickControllerChange={setGpuPickController}
           />
           <Stage
             ref={stageRef}

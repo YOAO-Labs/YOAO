@@ -1,20 +1,49 @@
+import { useRef, useState } from "react";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_ANNOTATION_VISUAL } from "../stage/annotationVisual";
+import { useImageGpuHover } from "../stage/image/useImageGpuHover";
 import {
   DEFAULT_MEDIA_ENHANCE_ADVANCED,
   resolveMediaEnhanceFullParams,
 } from "../stage/shared/mediaImageEnhancer";
+import type { VideoMaskRenderRecord } from "../stage/videoMaskFrames";
+import { LazyVideoGpuUnderlay } from "./LazyVideoGpuUnderlay";
 import { VideoGpuUnderlay, type VideoGpuUnderlayProps } from "./VideoGpuUnderlay";
 import type { WebGpuSurfaceFrame } from "./clahePipeline";
+import type { PackedBitMaskSceneBuffers } from "./maskBitTileShader";
+import type { GpuStagePickController } from "./unifiedGpuExperiment";
+import type { PackedVectorSceneBuffers } from "./vectorPacker";
 import { getVideoFrameGpuSink } from "./videoFrameSinkRegistry";
+
+const device = vi.hoisted(() => ({
+  queue: { onSubmittedWorkDone: vi.fn(async () => {}) },
+}));
 
 const gpu = vi.hoisted(() => ({
   renderWebGpu: vi.fn((_frame: WebGpuSurfaceFrame) => true),
   renderWebGl2: vi.fn(() => true),
+  syncScene: vi.fn(
+    (_scene: {
+      masks: PackedBitMaskSceneBuffers | null;
+      vectors: PackedVectorSceneBuffers | null;
+      imageWidth: number;
+      imageHeight: number;
+    }) => {},
+  ),
+  prepareViewport: vi.fn(async () => {}),
+  pickAtScreenPoint: vi.fn(async () => ({
+    annotationId: "hover-hit" as string | null,
+    rawPickId: 2,
+    latencyMs: 0.2,
+    source: "r32uint-gpu" as const,
+  })),
+  invalidateHoverCache: vi.fn(),
+  disposePicker: vi.fn(),
   listeners: new Set<() => void>(),
   session: null as {
     generation: number;
+    device: typeof device;
     adapterInfo: { isFallbackAdapter?: boolean; architecture?: string };
   } | null,
 }));
@@ -56,8 +85,107 @@ vi.mock("./clahePipeline", () => ({
 }));
 vi.mock("./VectorMaskGpuPass", () => ({
   VectorMaskGpuPass: class {
-    syncScene() {}
+    private revision = 0;
+    private masks: PackedBitMaskSceneBuffers | null = null;
+    private vectors: PackedVectorSceneBuffers | null = null;
+
+    syncScene(scene: {
+      masks: PackedBitMaskSceneBuffers | null;
+      vectors: PackedVectorSceneBuffers | null;
+      imageWidth: number;
+      imageHeight: number;
+    }) {
+      gpu.syncScene(scene);
+      this.masks = scene.masks;
+      this.vectors = scene.vectors;
+      this.revision += 1;
+    }
+
+    getSceneRevisionKey() {
+      return this.revision;
+    }
+
+    hasDrawablePrimitives() {
+      return Boolean(this.masks?.tileCount || this.vectors?.shapeCount);
+    }
+
+    isActivePick(layer: "vectors" | "masks", pickId: number, annotationId: string) {
+      return this[layer]?.pickIdToAnnotationId[pickId] === annotationId;
+    }
+
     dispose() {}
+  },
+}));
+vi.mock("./gpuPicker", () => ({
+  GpuR32UintPicker: class {
+    prepareViewport = gpu.prepareViewport;
+    pickAtScreenPoint = gpu.pickAtScreenPoint;
+    invalidateHoverCache = gpu.invalidateHoverCache;
+
+    pickImmediateForPointerEvent(options: {
+      normX: number;
+      normY: number;
+      imgW: number;
+      imgH: number;
+      scale: number;
+      pass?: {
+        isActivePick(layer: "vectors" | "masks", pickId: number, annotationId: string): boolean;
+      } | null;
+      vectorPacker: {
+        pickExactAtNormalizedPoint(
+          x: number,
+          y: number,
+          w: number,
+          h: number,
+          scale: number,
+        ): { annotationId: string; pickId: number; drawRank: number } | null;
+      };
+      maskPacker: {
+        pickExactAtNormalizedPoint(
+          x: number,
+          y: number,
+          w: number,
+          h: number,
+        ): { annotationId: string; pickId: number; drawRank: number } | null;
+      };
+    }) {
+      const vecHit = options.vectorPacker.pickExactAtNormalizedPoint(
+        options.normX,
+        options.normY,
+        options.imgW,
+        options.imgH,
+        options.scale,
+      );
+      const maskHit = options.maskPacker.pickExactAtNormalizedPoint(
+        options.normX,
+        options.normY,
+        options.imgW,
+        options.imgH,
+      );
+      let winner =
+        vecHit &&
+        (!options.pass || options.pass.isActivePick("vectors", vecHit.pickId, vecHit.annotationId))
+          ? vecHit
+          : null;
+      if (
+        maskHit &&
+        (!options.pass ||
+          options.pass.isActivePick("masks", maskHit.pickId, maskHit.annotationId)) &&
+        (!winner || maskHit.drawRank >= winner.drawRank)
+      ) {
+        winner = maskHit;
+      }
+      return {
+        annotationId: winner?.annotationId ?? null,
+        rawPickId: winner?.pickId ?? 0,
+        latencyMs: 0.1,
+        source: "packed-table-sync" as const,
+      };
+    }
+
+    dispose() {
+      gpu.disposePicker();
+    }
   },
 }));
 vi.mock("./webgl2ClaheFallback", () => ({
@@ -114,9 +242,15 @@ beforeEach(() => {
     return nextRaf;
   });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => rafs.delete(id));
-  gpu.session = { generation: 1, adapterInfo: {} };
+  gpu.session = { generation: 1, device, adapterInfo: {} };
   gpu.renderWebGpu.mockReset().mockReturnValue(true);
   gpu.renderWebGl2.mockReset().mockReturnValue(true);
+  gpu.syncScene.mockClear();
+  gpu.prepareViewport.mockReset().mockResolvedValue(undefined);
+  gpu.pickAtScreenPoint.mockClear();
+  gpu.invalidateHoverCache.mockClear();
+  gpu.disposePicker.mockClear();
+  device.queue.onSubmittedWorkDone.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -144,7 +278,7 @@ describe("GPU video presentation", () => {
   it.each([{ isFallbackAdapter: true }, { architecture: "swiftshader" }])(
     "keeps software adapters off the video path and still honors Gamma (%o)",
     async (adapterInfo) => {
-      gpu.session = { generation: 1, adapterInfo };
+      gpu.session = { generation: 1, device, adapterInfo };
       const input = props();
       const view = render(<VideoGpuUnderlay {...input} />);
       await act(async () => {});
@@ -243,7 +377,7 @@ describe("GPU video presentation", () => {
     expect(view.getByTestId("workbench-video-gpu-underlay")).not.toBeVisible();
     expect(gpu.renderWebGl2).not.toHaveBeenCalled();
     await act(async () => {
-      gpu.session = { generation: 3, adapterInfo: {} };
+      gpu.session = { generation: 3, device, adapterInfo: {} };
       gpu.listeners.forEach((listener) => listener());
     });
     stepPlayback();
@@ -397,7 +531,7 @@ describe("GPU video presentation", () => {
 
     gpu.renderWebGpu.mockClear();
     await act(async () => {
-      gpu.session = { generation: 3, adapterInfo: {} };
+      gpu.session = { generation: 3, device, adapterInfo: {} };
       gpu.listeners.forEach((listener) => listener());
     });
     expect(view.getByTestId("workbench-video-gpu-underlay")).toHaveAttribute(
@@ -554,5 +688,381 @@ describe("GPU video presentation", () => {
     stepPlayback();
     expect(gpu.renderWebGpu.mock.lastCall?.[0].externalVideo?.frameToken).toBe("live:29");
     expect(canvas).toBeVisible();
+  });
+
+  it("repacks video vectors with startingPickId = packedMasks.nextPickId and invalidates cache when masks change", async () => {
+    const base = props({ isPlaybackActive: false, canvasWidth: 400, canvasHeight: 400 });
+    const video = base.videoEl!;
+    const maskRecord: VideoMaskRenderRecord = {
+      id: "mask-a",
+      source: "annotation",
+      image: {} as CanvasImageSource,
+      alpha: Uint8Array.from([255, 255, 255, 255]),
+      width: 2,
+      height: 2,
+      geom: { x: 0, y: 0, w: 1, h: 1 },
+      color: "#22c55e",
+      zOrder: 0,
+      selected: false,
+      isTrack: true,
+      cacheKey: "mask-a",
+    };
+    const vectorInput: VideoGpuUnderlayProps["videoVectorInput"] = {
+      imgW: 1280,
+      imgH: 720,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      entries: [
+        {
+          key: "trk-1",
+          id: "trk-1",
+          geom: { x: 0.2, y: 0.2, w: 0.4, h: 0.4 },
+          color: "#ef4444",
+          selected: false,
+          dashed: false,
+          occluded: false,
+          predicted: false,
+          labelText: "",
+          className: "car",
+        },
+      ],
+      previews: [],
+      ghost: null,
+      occludedDotFillHex: "#ffffff",
+      excludedIds: new Set(),
+    };
+    const pausedProps: VideoGpuUnderlayProps = {
+      ...base,
+      getPausedNativeFrame: () => ({ frameIndex: 27, mediaTime: 0.9, video, ownerEpoch: 1 }),
+      videoVectorInput: vectorInput,
+      videoMaskInput: null,
+    };
+    const view = render(<VideoGpuUnderlay {...pausedProps} />);
+    await view.findByTestId("workbench-video-gpu-underlay");
+    expect(gpu.syncScene).toHaveBeenCalledTimes(1);
+    expect(gpu.syncScene.mock.lastCall?.[0].vectors?.pickIdToAnnotationId).toEqual(["", "trk-1"]);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    gpu.invalidateHoverCache.mockClear();
+    view.rerender(
+      <VideoGpuUnderlay
+        {...pausedProps}
+        videoMaskInput={{
+          imgW: 1280,
+          imgH: 720,
+          visual: DEFAULT_ANNOTATION_VISUAL,
+          fadedOpacity: 0.35,
+          objectColorState: { mode: "class", seed: 1 },
+          videoMaskRecords: [maskRecord],
+          excludedIds: new Set(),
+        }}
+      />,
+    );
+    expect(gpu.syncScene).toHaveBeenCalledTimes(2);
+    const synced = gpu.syncScene.mock.lastCall?.[0];
+    expect(synced?.masks?.pickIdToAnnotationId).toEqual(["", "mask-a"]);
+    expect(synced?.vectors?.pickIdToAnnotationId).toEqual(["", "", "trk-1"]);
+    expect(gpu.invalidateHoverCache).toHaveBeenCalled();
+  });
+
+  it("forbids prepareHover and probeHoverAtClient GPU readbacks during playback while preserving pickImmediateAtClient", async () => {
+    const publish = vi.fn<NonNullable<VideoGpuUnderlayProps["onPickControllerChange"]>>();
+    const input = props({
+      isPlaybackActive: true,
+      canvasWidth: 1000,
+      canvasHeight: 1000,
+      imageWidth: 1000,
+      imageHeight: 1000,
+      scale: 1,
+      onPickControllerChange: publish,
+      videoVectorInput: {
+        imgW: 1000,
+        imgH: 1000,
+        visual: DEFAULT_ANNOTATION_VISUAL,
+        entries: [
+          {
+            key: "v-1",
+            id: "v-1",
+            geom: { x: 0.2, y: 0.2, w: 0.4, h: 0.4 },
+            color: "#ef4444",
+            selected: false,
+            dashed: false,
+            occluded: false,
+            predicted: false,
+            labelText: "",
+            className: "car",
+          },
+        ],
+        previews: [],
+        ghost: null,
+        occludedDotFillHex: "#ffffff",
+        excludedIds: new Set(),
+      },
+    });
+    const view = render(<VideoGpuUnderlay {...input} />);
+    await view.findByTestId("workbench-video-gpu-underlay");
+    stepPlayback();
+    const controller = publish.mock.lastCall?.[0];
+    expect(controller).not.toBeNull();
+
+    await controller!.prepareHover(new AbortController().signal);
+    const rect = { left: 0, top: 0, width: 1000, height: 1000 } as DOMRect;
+    const hoverHit = await controller!.probeHoverAtClient(400, 400, rect);
+    expect(gpu.prepareViewport).not.toHaveBeenCalled();
+    expect(gpu.pickAtScreenPoint).not.toHaveBeenCalled();
+    expect(hoverHit).toBeNull();
+    expect(controller!.pickImmediateAtClient(400, 400, rect)).toBe("v-1");
+    expect(controller!.pickImmediateAtClient(50, 50, rect)).toBeNull();
+  });
+
+  it("waits on the inFlight GPU fence for paused prepareHover, skips playback transitions, and cleans up on fallback or unmount", async () => {
+    let finishFrame!: () => void;
+    device.queue.onSubmittedWorkDone.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFrame = resolve;
+        }),
+    );
+    const publish = vi.fn<NonNullable<VideoGpuUnderlayProps["onPickControllerChange"]>>();
+    const base = props({
+      isPlaybackActive: false,
+      canvasWidth: 800,
+      canvasHeight: 600,
+      imageWidth: 800,
+      imageHeight: 600,
+      panX: 24,
+      onPickControllerChange: publish,
+      videoVectorInput: {
+        imgW: 800,
+        imgH: 600,
+        visual: DEFAULT_ANNOTATION_VISUAL,
+        entries: [
+          {
+            key: "v-1",
+            id: "v-1",
+            geom: { x: 0.1, y: 0.1, w: 0.3, h: 0.3 },
+            color: "#ef4444",
+            selected: false,
+            dashed: false,
+            occluded: false,
+            predicted: false,
+            labelText: "",
+            className: "car",
+          },
+        ],
+        previews: [],
+        ghost: null,
+        occludedDotFillHex: "#ffffff",
+        excludedIds: new Set(),
+      },
+    });
+    const video = base.videoEl!;
+    const pausedProps: VideoGpuUnderlayProps = {
+      ...base,
+      getPausedNativeFrame: () => ({ frameIndex: 27, mediaTime: 0.9, video, ownerEpoch: 1 }),
+    };
+    const view = render(<VideoGpuUnderlay {...pausedProps} />);
+    await view.findByTestId("workbench-video-gpu-underlay");
+    const controller = publish.mock.lastCall?.[0] ?? null;
+    if (!controller) throw new Error("Expected pick controller");
+
+    const aborted = new AbortController();
+    const canceledPrep = controller.prepareHover(aborted.signal);
+    aborted.abort();
+    const activePrep = controller.prepareHover(new AbortController().signal);
+    expect(gpu.prepareViewport).not.toHaveBeenCalled();
+
+    finishFrame();
+    await Promise.all([canceledPrep, activePrep]);
+    expect(gpu.prepareViewport).toHaveBeenCalledOnce();
+    expect(gpu.prepareViewport).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ panX: 24 }),
+    );
+
+    gpu.prepareViewport.mockClear();
+    let finishSecond!: () => void;
+    device.queue.onSubmittedWorkDone.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSecond = resolve;
+        }),
+    );
+    view.rerender(<VideoGpuUnderlay {...pausedProps} panX={48} />);
+    const interruptedPrep = controller.prepareHover(new AbortController().signal);
+    view.rerender(<VideoGpuUnderlay {...pausedProps} panX={48} isPlaybackActive={true} />);
+    finishSecond();
+    await interruptedPrep;
+    expect(gpu.prepareViewport).not.toHaveBeenCalled();
+
+    act(() => {
+      gpu.session = null;
+      gpu.listeners.forEach((listener) => listener());
+    });
+    expect(publish).toHaveBeenLastCalledWith(null);
+    expect(gpu.disposePicker).toHaveBeenCalled();
+
+    view.unmount();
+  });
+
+  it("invalidates picker cache across paused Effect, WebCodecs sink, and playback rAF paths", async () => {
+    const publish = vi.fn<NonNullable<VideoGpuUnderlayProps["onPickControllerChange"]>>();
+    const base = props({
+      isPlaybackActive: false,
+      onPickControllerChange: publish,
+      videoVectorInput: {
+        imgW: 1280,
+        imgH: 720,
+        visual: DEFAULT_ANNOTATION_VISUAL,
+        entries: [],
+        previews: [],
+        ghost: {
+          id: "g-1",
+          color: "#ff0000",
+          labelText: "",
+          geom: { x: 0.2, y: 0.2, w: 0.3, h: 0.3 },
+        },
+        occludedDotFillHex: "#ffffff",
+        excludedIds: new Set(),
+      },
+    });
+    const view = render(<VideoGpuUnderlay {...base} />);
+    await view.findByTestId("workbench-video-gpu-underlay");
+
+    vi.stubGlobal(
+      "VideoFrame",
+      class {
+        close = vi.fn();
+      },
+    );
+    const sink = getVideoFrameGpuSink(base.gpuSinkScopeKey);
+    expect(sink).toBeDefined();
+    gpu.invalidateHoverCache.mockClear();
+    const frame = new VideoFrame(document.createElement("canvas"), { timestamp: 900_000 });
+    sink!.ingest({ frameIndex: 27, videoFrame: frame, width: 1280, height: 720 });
+    expect(gpu.invalidateHoverCache).toHaveBeenCalled();
+    expect(publish.mock.lastCall?.[0]).not.toBeNull();
+
+    gpu.invalidateHoverCache.mockClear();
+    view.rerender(<VideoGpuUnderlay {...base} isPlaybackActive={true} frameIndex={28} />);
+    stepPlayback();
+    expect(gpu.invalidateHoverCache).toHaveBeenCalled();
+
+    gpu.invalidateHoverCache.mockClear();
+    const video = base.videoEl!;
+    view.rerender(
+      <VideoGpuUnderlay
+        {...base}
+        isPlaybackActive={false}
+        frameIndex={29}
+        panX={15}
+        getPausedNativeFrame={() => ({ frameIndex: 29, mediaTime: 1.0, video, ownerEpoch: 1 })}
+      />,
+    );
+    expect(gpu.invalidateHoverCache).toHaveBeenCalled();
+  });
+
+  it("clears the pick controller when LazyVideoGpuUnderlay is disabled", () => {
+    const onPickControllerChange = vi.fn();
+    const onPresentingChange = vi.fn();
+    render(
+      <LazyVideoGpuUnderlay
+        {...props({ onPresentingChange, onPickControllerChange })}
+        enabled={false}
+      />,
+    );
+    expect(onPresentingChange).toHaveBeenCalledWith("none");
+    expect(onPickControllerChange).toHaveBeenCalledWith(null);
+  });
+
+  it("warms hover pick map only in paused state after 100ms settle and never during playback", async () => {
+    vi.useFakeTimers();
+    try {
+      const base = props({
+        isPlaybackActive: true,
+        canvasWidth: 800,
+        canvasHeight: 600,
+        imageWidth: 800,
+        imageHeight: 600,
+        videoVectorInput: {
+          imgW: 800,
+          imgH: 600,
+          visual: DEFAULT_ANNOTATION_VISUAL,
+          entries: [
+            {
+              key: "v-1",
+              id: "v-1",
+              geom: { x: 0.1, y: 0.1, w: 0.3, h: 0.3 },
+              color: "#ef4444",
+              selected: false,
+              dashed: false,
+              occluded: false,
+              predicted: false,
+              labelText: "",
+              className: "car",
+            },
+          ],
+          previews: [],
+          ghost: null,
+          occludedDotFillHex: "#ffffff",
+          excludedIds: new Set(),
+        },
+      });
+      const video = base.videoEl!;
+
+      function Harness({ playing }: { readonly playing: boolean }) {
+        const containerRef = useRef<HTMLDivElement>(null);
+        const [controller, setController] = useState<GpuStagePickController | null>(null);
+        useImageGpuHover(
+          playing ? null : controller,
+          containerRef,
+          `${base.sourceIdentity}#f${base.frameIndex}`,
+          { scale: 1, tx: 0, ty: 0 },
+          { w: 800, h: 600 },
+        );
+        return (
+          <div ref={containerRef}>
+            <VideoGpuUnderlay
+              {...base}
+              isPlaybackActive={playing}
+              getPausedNativeFrame={() => ({
+                frameIndex: 27,
+                mediaTime: 0.9,
+                video,
+                ownerEpoch: 1,
+              })}
+              onPickControllerChange={setController}
+            />
+          </div>
+        );
+      }
+
+      const view = render(<Harness playing={true} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      stepPlayback();
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+        await Promise.resolve();
+      });
+      expect(gpu.prepareViewport).not.toHaveBeenCalled();
+
+      view.rerender(<Harness playing={false} />);
+      await act(async () => {
+        vi.advanceTimersByTime(50);
+        await Promise.resolve();
+      });
+      expect(gpu.prepareViewport).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(60);
+        await Promise.resolve();
+      });
+      expect(gpu.prepareViewport).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

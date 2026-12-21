@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { pickTopVideoEntryAt, pickTopVideoMaskAt } from "./videoStagePicking";
+import { pickTopAiBoxAt, pickTopVideoEntryAt, pickTopVideoMaskAt } from "./videoStagePicking";
+import type { AiBox } from "../state/transforms";
 import type { VideoFrameEntry } from "./videoStageTypes";
 import type { AnnotationResponse } from "@/types";
 
@@ -61,6 +62,101 @@ describe("videoStagePicking", () => {
     const size = { w: 1000, h: 1000 };
     expect(pickTopVideoEntryAt([points], { x: 0.202, y: 0.2 }, { size })?.id).toBe("kp");
     expect(pickTopVideoEntryAt([points], { x: 0.4, y: 0.4 }, { size })).toBeNull();
+  });
+
+  it("uses exact point-in-polygon-with-holes so clicks inside a hole penetrate to underlying entries", () => {
+    const size = { w: 1000, h: 1000 };
+    const inner = entry("inner-box", 0.35);
+    const outerPolyWithHole = {
+      id: "poly-hole",
+      geom: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+      points: [
+        [0.1, 0.1],
+        [0.9, 0.1],
+        [0.9, 0.9],
+        [0.1, 0.9],
+      ] as [number, number][],
+      holes: [
+        [
+          [0.3, 0.3],
+          [0.7, 0.3],
+          [0.7, 0.7],
+          [0.3, 0.7],
+        ] as [number, number][],
+      ],
+    };
+    const entries = [inner, outerPolyWithHole];
+    expect(pickTopVideoEntryAt(entries, { x: 0.2, y: 0.2 }, { size })?.id).toBe("poly-hole");
+    expect(pickTopVideoEntryAt(entries, { x: 0.5, y: 0.35 }, { size })?.id).toBe("inner-box");
+    expect(pickTopVideoEntryAt([outerPolyWithHole], { x: 0.5, y: 0.5 }, { size })).toBeNull();
+  });
+
+  it("misses empty AABB corners of open polylines and concave polygons", () => {
+    const size = { w: 1000, h: 1000 };
+    const polyline = {
+      id: "line-1",
+      geom: { x: 0.1, y: 0.1, w: 0.6, h: 0.6 },
+      points: [
+        [0.1, 0.1],
+        [0.7, 0.7],
+      ] as [number, number][],
+      open: true,
+    };
+    expect(pickTopVideoEntryAt([polyline], { x: 0.4, y: 0.4 }, { size })?.id).toBe("line-1");
+    expect(pickTopVideoEntryAt([polyline], { x: 0.65, y: 0.15 }, { size })).toBeNull();
+  });
+});
+
+describe("pickTopAiBoxAt", () => {
+  it("hits AI boxes with exact geometry and skips video_track_mask entries", () => {
+    const size = { w: 1000, h: 1000 };
+    const polyAi: AiBox = {
+      id: "ai-poly",
+      cls: "car",
+      source: "prediction_based",
+      conf: 0.9,
+      x: 0.1,
+      y: 0.1,
+      w: 0.8,
+      h: 0.8,
+      predictionId: "p1",
+      shapeIndex: 0,
+      predictionSource: "ml_backend",
+      polygon: [
+        [0.1, 0.1],
+        [0.9, 0.1],
+        [0.9, 0.9],
+        [0.1, 0.9],
+      ],
+      holes: [
+        [
+          [0.3, 0.3],
+          [0.7, 0.3],
+          [0.7, 0.7],
+          [0.3, 0.7],
+        ],
+      ],
+    };
+    const maskAi: AiBox = {
+      id: "ai-mask",
+      cls: "car",
+      source: "prediction_based",
+      conf: 0.9,
+      x: 0,
+      y: 0,
+      w: 1,
+      h: 1,
+      predictionId: "p2",
+      shapeIndex: 1,
+      predictionSource: "ml_backend",
+      geometry: {
+        type: "video_track_mask",
+        track_id: "tm-1",
+        keyframes: [],
+      },
+    };
+    expect(pickTopAiBoxAt([polyAi, maskAi], { x: 0.2, y: 0.2 }, { size })?.id).toBe("ai-poly");
+    expect(pickTopAiBoxAt([polyAi, maskAi], { x: 0.5, y: 0.5 }, { size })).toBeNull();
   });
 });
 

@@ -8,6 +8,7 @@ import type { CachedVideoBitmap } from "../stage/useVideoBitmapCache";
 import type { DecodedVideoFrameBitmap } from "../stage/useVideoChunkDecoder";
 import type { VideoFramePresentation } from "../stage/videoStageControls";
 import { WebGpuClaheSurfaceRenderer } from "./clahePipeline";
+import { GpuR32UintPicker } from "./gpuPicker";
 import { MediaEnhancementUnavailable } from "./MediaEnhancementUnavailable";
 import {
   IncrementalBitMaskPacker,
@@ -15,10 +16,15 @@ import {
   type PackedBitMaskSceneBuffers,
 } from "./maskBitTileShader";
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "./runtime";
-import { isSoftwareAdapter, type GpuTileDrawEntry } from "./schemas";
+import { isSoftwareAdapter, type GpuTileDrawEntry, type GpuViewportTransform } from "./schemas";
+import type {
+  GpuDeclutteredLabelViewportQuery,
+  GpuStagePickController,
+} from "./unifiedGpuExperiment";
 import { VectorMaskGpuPass } from "./VectorMaskGpuPass";
 import {
   IncrementalVectorScenePacker,
+  selectDeclutteredLabels,
   type PackedVectorSceneBuffers,
   type VideoVectorScenePackInput,
 } from "./vectorPacker";
@@ -63,6 +69,7 @@ export interface VideoGpuUnderlayProps {
   readonly dprOverride?: number;
   readonly forceWebGl2Fallback?: boolean;
   readonly onPresentingChange?: (presentation: VideoGpuPresentation) => void;
+  readonly onPickControllerChange?: (controller: GpuStagePickController | null) => void;
 }
 
 type ActiveCanvasMode =
@@ -111,6 +118,7 @@ function isSameVideoVectorInput(
     a.keypointSchema === b.keypointSchema &&
     a.occludedDotFillHex === b.occludedDotFillHex &&
     a.ghost === b.ghost &&
+    a.startingPickId === b.startingPickId &&
     isSameEmptyableArray(a.entries, b.entries) &&
     isSameEmptyableArray(a.previews, b.previews) &&
     isSameEmptyableArray(a.carryOverGhosts, b.carryOverGhosts) &&
@@ -175,6 +183,7 @@ export function VideoGpuUnderlay({
   dprOverride,
   forceWebGl2Fallback = false,
   onPresentingChange,
+  onPickControllerChange,
 }: VideoGpuUnderlayProps) {
   const runtime = getWorkbenchGpuRuntime();
   const needsEnhancement = needsPixelEnhancementPass(mediaEnhance);
@@ -183,24 +192,59 @@ export function VideoGpuUnderlay({
   const failedWebGpuGenerationRef = useRef<number | null>(null);
   const failedPlaybackFrame = useRef(false);
   const pendingPlaybackRafRef = useRef<number | null>(null);
+  const inFlightRef = useRef<{
+    sourceIdentity: string;
+    frameIndex: number;
+    frameSourceKey: string;
+    redraw: boolean;
+    done: Promise<void>;
+  } | null>(null);
   const webgpuRendererRef = useRef<WebGpuClaheSurfaceRenderer | null>(null);
   const webgl2RendererRef = useRef<WebGl2ClaheFallbackRenderer | null>(null);
   const vectorMaskPassRef = useRef<VectorMaskGpuPass | null>(null);
+  const gpuPickerRef = useRef<GpuR32UintPicker | null>(null);
   const vectorPackerRef = useRef<IncrementalVectorScenePacker | null>(null);
   const maskPackerRef = useRef<IncrementalBitMaskPacker | null>(null);
   const lastVideoVecInputRef = useRef<VideoGpuVectorOverlayInput | null>(null);
   const lastVideoMaskInputRef = useRef<VideoGpuMaskOverlayInput | null>(null);
-  const lastVideoVecStartRankRef = useRef(-1);
+  const lastVideoVecSeedRef = useRef<{ drawRank: number; pickId: number }>({
+    drawRank: -1,
+    pickId: -1,
+  });
   const latestPackedVideoVecsRef = useRef<PackedVectorSceneBuffers | null>(null);
   const latestPackedVideoMasksRef = useRef<PackedBitMaskSceneBuffers | null>(null);
+  const latestViewportRef = useRef<{
+    sourceIdentity: string;
+    frameIndex: number;
+    viewport: GpuViewportTransform;
+    imageWidth: number;
+    imageHeight: number;
+  }>({
+    sourceIdentity: "",
+    frameIndex: -1,
+    viewport: {
+      canvasWidth: 1,
+      canvasHeight: 1,
+      dpr: 1,
+      panX: 0,
+      panY: 0,
+      scale: 1,
+    },
+    imageWidth: 1,
+    imageHeight: 1,
+  });
 
   const presentingRef = useRef<VideoGpuPresentation>("none");
   const onPresentingRef = useRef(onPresentingChange);
   onPresentingRef.current = onPresentingChange;
+  const publishedPickRevRef = useRef<number | null>(null);
+  const onPickControllerRef = useRef(onPickControllerChange);
+  onPickControllerRef.current = onPickControllerChange;
   const onPrecisePaintedRef = useRef(onPreciseFramePainted);
   onPrecisePaintedRef.current = onPreciseFramePainted;
   const onFramePresentedRef = useRef(onFramePresented);
   onFramePresentedRef.current = onFramePresented;
+  const paintPausedFrameRef = useRef<() => void>(() => {});
 
   const needsGpuOverlay =
     mode.kind === "webgpu" &&
@@ -225,6 +269,10 @@ export function VideoGpuUnderlay({
     panY,
     scale,
     videoEl,
+    getPausedNativeFrame,
+    displayFrame,
+    preciseFrameIndex,
+    framePresentation,
     imageWidth,
     imageHeight,
     imageSmoothingEnabled,
@@ -249,18 +297,212 @@ export function VideoGpuUnderlay({
     }
   }, []);
 
+  const clearPickController = useCallback(() => {
+    if (publishedPickRevRef.current === null) return;
+    publishedPickRevRef.current = null;
+    onPickControllerRef.current?.(null);
+  }, []);
+
+  const publishPickController = useCallback((sceneRevision: number) => {
+    if (publishedPickRevRef.current === sceneRevision) return;
+    publishedPickRevRef.current = sceneRevision;
+    const controller: GpuStagePickController = {
+      backend: "webgpu",
+      sceneRevision,
+      async prepareHover(signal) {
+        if (signal.aborted || document.hidden || latestRenderStateRef.current.isPlaybackActive) {
+          return;
+        }
+        const frame = inFlightRef.current;
+        if (frame) await frame.done;
+        if (
+          signal.aborted ||
+          document.hidden ||
+          latestRenderStateRef.current.isPlaybackActive ||
+          frame?.redraw ||
+          inFlightRef.current
+        ) {
+          return;
+        }
+        const picker = gpuPickerRef.current;
+        const pass = vectorMaskPassRef.current;
+        if (!picker || !pass || publishedPickRevRef.current !== sceneRevision) return;
+        await picker.prepareViewport(pass, latestViewportRef.current.viewport);
+      },
+      pickImmediateAtClient(clientX: number, clientY: number, containerRect: DOMRect) {
+        const picker = gpuPickerRef.current;
+        const vecPacker = vectorPackerRef.current;
+        const maskPacker = maskPackerRef.current;
+        const cur = latestViewportRef.current;
+        if (!picker || !vecPacker || !maskPacker || cur.imageWidth <= 0 || cur.imageHeight <= 0) {
+          return null;
+        }
+        const cssX = clientX - containerRect.left;
+        const cssY = clientY - containerRect.top;
+        if (
+          cssX < 0 ||
+          cssY < 0 ||
+          cssX > cur.viewport.canvasWidth ||
+          cssY > cur.viewport.canvasHeight
+        ) {
+          return null;
+        }
+        const denomW = cur.imageWidth * cur.viewport.scale;
+        const denomH = cur.imageHeight * cur.viewport.scale;
+        if (denomW <= 0 || denomH <= 0) return null;
+        const normX = (cssX - cur.viewport.panX) / denomW;
+        const normY = (cssY - cur.viewport.panY) / denomH;
+        const res = picker.pickImmediateForPointerEvent({
+          cssX,
+          cssY,
+          normX,
+          normY,
+          imgW: cur.imageWidth,
+          imgH: cur.imageHeight,
+          scale: cur.viewport.scale,
+          pass: vectorMaskPassRef.current,
+          viewport: cur.viewport,
+          vectorPacker: vecPacker,
+          maskPacker,
+        });
+        return res.annotationId;
+      },
+      async probeHoverAtClient(clientX: number, clientY: number, containerRect: DOMRect) {
+        if (latestRenderStateRef.current.isPlaybackActive) return null;
+        const picker = gpuPickerRef.current;
+        const pass = vectorMaskPassRef.current;
+        const cur = latestViewportRef.current;
+        if (!picker || !pass || !pass.hasDrawablePrimitives()) return null;
+        const cssX = clientX - containerRect.left;
+        const cssY = clientY - containerRect.top;
+        if (
+          cssX < 0 ||
+          cssY < 0 ||
+          cssX >= cur.viewport.canvasWidth ||
+          cssY >= cur.viewport.canvasHeight
+        ) {
+          return null;
+        }
+        const res = await picker.pickAtScreenPoint(pass, cur.viewport, cssX, cssY);
+        return res.annotationId;
+      },
+      getDeclutteredLabels(query: GpuDeclutteredLabelViewportQuery) {
+        const packed = latestPackedVideoVecsRef.current;
+        const cur = latestViewportRef.current;
+        if (!packed || packed.candidateLabels.length === 0) return [];
+        return selectDeclutteredLabels({
+          candidates: packed.candidateLabels,
+          imgW: cur.imageWidth,
+          imgH: cur.imageHeight,
+          panX: query.panX,
+          panY: query.panY,
+          scale: query.scale,
+          canvasWidth: query.canvasWidth,
+          canvasHeight: query.canvasHeight,
+          hoveredId: query.hoveredId,
+        });
+      },
+    };
+    onPickControllerRef.current?.(controller);
+  }, []);
+
+  const syncViewportForPick = useCallback(
+    (
+      nextSourceIdentity: string,
+      nextFrameIndex: number,
+      viewport: GpuViewportTransform,
+      effW: number,
+      effH: number,
+    ): boolean => {
+      const prev = latestViewportRef.current;
+      const imageSizeChanged = prev.imageWidth !== effW || prev.imageHeight !== effH;
+      const changed =
+        prev.sourceIdentity !== nextSourceIdentity ||
+        prev.frameIndex !== nextFrameIndex ||
+        imageSizeChanged ||
+        prev.viewport.panX !== viewport.panX ||
+        prev.viewport.panY !== viewport.panY ||
+        prev.viewport.scale !== viewport.scale ||
+        prev.viewport.canvasWidth !== viewport.canvasWidth ||
+        prev.viewport.canvasHeight !== viewport.canvasHeight ||
+        prev.viewport.dpr !== viewport.dpr;
+      if (changed) {
+        gpuPickerRef.current?.invalidateHoverCache();
+      }
+      latestViewportRef.current = {
+        sourceIdentity: nextSourceIdentity,
+        frameIndex: nextFrameIndex,
+        viewport,
+        imageWidth: effW,
+        imageHeight: effH,
+      };
+      return imageSizeChanged;
+    },
+    [],
+  );
+
+  const trackGpuSubmission = useCallback(
+    (
+      session: WorkbenchGpuReadySession,
+      submittedSourceIdentity: string,
+      submittedFrameIndex: number,
+      frameSourceKey: string,
+      repaintPausedOnRedraw: boolean,
+    ) => {
+      const sessionGeneration = session.generation;
+      const submitted = {
+        sourceIdentity: submittedSourceIdentity,
+        frameIndex: submittedFrameIndex,
+        frameSourceKey,
+        redraw: false,
+        done: session.device.queue.onSubmittedWorkDone(),
+      };
+      inFlightRef.current = submitted;
+      void submitted.done.then(
+        () => {
+          if (inFlightRef.current !== submitted) return;
+          inFlightRef.current = null;
+          if (
+            submitted.redraw &&
+            repaintPausedOnRedraw &&
+            !latestRenderStateRef.current.isPlaybackActive
+          ) {
+            paintPausedFrameRef.current();
+          }
+        },
+        () => {
+          if (inFlightRef.current !== submitted) return;
+          inFlightRef.current = null;
+          clearPickController();
+          failedWebGpuGenerationRef.current = sessionGeneration;
+          setMode({ kind: "webgl2", generation: sessionGeneration });
+        },
+      );
+    },
+    [clearPickController],
+  );
+
   const syncOverlayForFrame = useCallback(
     (
       effW: number,
       effH: number,
       vecInput: VideoGpuVectorOverlayInput | null,
       maskInput: VideoGpuMaskOverlayInput | null,
+      imageSizeChanged: boolean,
     ): VectorMaskGpuPass | null => {
       const pass = vectorMaskPassRef.current;
       if (!pass) return null;
       if (!vecInput && !maskInput) {
+        if (
+          lastVideoVecInputRef.current !== null ||
+          lastVideoMaskInputRef.current !== null ||
+          imageSizeChanged
+        ) {
+          gpuPickerRef.current?.invalidateHoverCache();
+        }
         lastVideoVecInputRef.current = null;
         lastVideoMaskInputRef.current = null;
+        lastVideoVecSeedRef.current = { drawRank: -1, pickId: -1 };
         latestPackedVideoVecsRef.current = null;
         latestPackedVideoMasksRef.current = null;
         pass.syncScene({ masks: null, vectors: null, imageWidth: effW, imageHeight: effH });
@@ -272,6 +514,8 @@ export function VideoGpuUnderlay({
       if (!vectorPackerRef.current) {
         vectorPackerRef.current = new IncrementalVectorScenePacker();
       }
+      const prevVecRev = latestPackedVideoVecsRef.current?.revision ?? -1;
+      const prevMaskRev = latestPackedVideoMasksRef.current?.revision ?? -1;
       const maskUnchanged =
         isSameVideoMaskInput(maskInput, lastVideoMaskInputRef.current) &&
         (maskInput === null || latestPackedVideoMasksRef.current !== null);
@@ -287,9 +531,14 @@ export function VideoGpuUnderlay({
       lastVideoMaskInputRef.current = maskInput;
 
       const nextVideoVecStartRank = packedMasks?.nextDrawRank ?? 0;
+      const nextVideoVecStartPickId = Math.max(
+        vecInput?.startingPickId ?? 1,
+        packedMasks?.nextPickId ?? 1,
+      );
       const vecUnchanged =
         isSameVideoVectorInput(vecInput, lastVideoVecInputRef.current) &&
-        nextVideoVecStartRank === lastVideoVecStartRankRef.current &&
+        nextVideoVecStartRank === lastVideoVecSeedRef.current.drawRank &&
+        nextVideoVecStartPickId === lastVideoVecSeedRef.current.pickId &&
         (vecInput === null || latestPackedVideoVecsRef.current !== null);
       const packedVectors = vecUnchanged
         ? latestPackedVideoVecsRef.current
@@ -297,14 +546,26 @@ export function VideoGpuUnderlay({
           ? vectorPackerRef.current.packVideoScene({
               ...vecInput,
               startingDrawRank: nextVideoVecStartRank,
+              startingPickId: nextVideoVecStartPickId,
             })
           : null;
       lastVideoVecInputRef.current = vecInput;
-      lastVideoVecStartRankRef.current = nextVideoVecStartRank;
+      lastVideoVecSeedRef.current = {
+        drawRank: nextVideoVecStartRank,
+        pickId: nextVideoVecStartPickId,
+      };
 
-      if (!maskUnchanged || !vecUnchanged) {
-        latestPackedVideoMasksRef.current = packedMasks;
-        latestPackedVideoVecsRef.current = packedVectors;
+      latestPackedVideoMasksRef.current = packedMasks;
+      latestPackedVideoVecsRef.current = packedVectors;
+
+      if (
+        imageSizeChanged ||
+        !maskUnchanged ||
+        !vecUnchanged ||
+        (packedVectors?.revision ?? -1) !== prevVecRev ||
+        (packedMasks?.revision ?? -1) !== prevMaskRev
+      ) {
+        gpuPickerRef.current?.invalidateHoverCache();
         pass.syncScene({
           masks: packedMasks,
           vectors: packedVectors,
@@ -336,13 +597,18 @@ export function VideoGpuUnderlay({
           : { kind: "webgl2", generation: request },
       );
     if (forceWebGl2Fallback) {
+      clearPickController();
       selectFallback();
-      return;
+      return () => {
+        cancelled = true;
+        clearPickController();
+      };
     }
 
     const syncFromRuntime = async () => {
       const nextRequest = ++request;
       if (runtime.getStatus(true).fallbackReason !== null) {
+        clearPickController();
         getVideoFrameGpuSink(gpuSinkScopeKey)?.invalidateFrame();
         if (presentingRef.current === "webgpu" || presentingRef.current === "webgpu-overlay") {
           updatePresenting("none");
@@ -353,10 +619,12 @@ export function VideoGpuUnderlay({
       const session = await runtime.acquireSession();
       if (cancelled || request !== nextRequest) return;
       if (!session || session.generation === failedWebGpuGenerationRef.current) {
+        clearPickController();
         selectFallback();
         return;
       }
       if (isSoftwareAdapter(session.adapterInfo)) {
+        clearPickController();
         if (needsEnhancement) selectFallback();
         else setMode((prev) => (prev.kind === "native" ? prev : { kind: "native" }));
         return;
@@ -373,17 +641,29 @@ export function VideoGpuUnderlay({
     return () => {
       cancelled = true;
       unsubscribe();
+      clearPickController();
     };
-  }, [forceWebGl2Fallback, gpuSinkScopeKey, needsEnhancement, runtime, updatePresenting]);
+  }, [
+    clearPickController,
+    forceWebGl2Fallback,
+    gpuSinkScopeKey,
+    needsEnhancement,
+    runtime,
+    updatePresenting,
+  ]);
 
   useLayoutEffect(() => {
     lastVideoVecInputRef.current = null;
     lastVideoMaskInputRef.current = null;
+    lastVideoVecSeedRef.current = { drawRank: -1, pickId: -1 };
     latestPackedVideoVecsRef.current = null;
     latestPackedVideoMasksRef.current = null;
 
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) {
+      clearPickController();
+      return;
+    }
 
     let unregisterSink: (() => void) | null = null;
 
@@ -392,6 +672,7 @@ export function VideoGpuUnderlay({
         const renderer = new WebGpuClaheSurfaceRenderer(runtime, mode.session, canvas);
         webgpuRendererRef.current = renderer;
         vectorMaskPassRef.current = new VectorMaskGpuPass(runtime, mode.session);
+        gpuPickerRef.current = new GpuR32UintPicker(runtime, mode.session);
         if (!vectorPackerRef.current) {
           vectorPackerRef.current = new IncrementalVectorScenePacker();
         }
@@ -416,22 +697,31 @@ export function VideoGpuUnderlay({
             const effH = cur.imageHeight > 0 ? cur.imageHeight : payload.height;
             if (effW <= 0 || effH <= 0) return false;
             const dpr = resolveDpr(cur.dprOverride);
+            const viewport: GpuViewportTransform = {
+              canvasWidth: cur.canvasWidth,
+              canvasHeight: cur.canvasHeight,
+              dpr,
+              panX: cur.panX,
+              panY: cur.panY,
+              scale: cur.scale,
+            };
+            const imageSizeChanged = syncViewportForPick(
+              cur.sourceIdentity,
+              payload.frameIndex,
+              viewport,
+              effW,
+              effH,
+            );
             const overlay = syncOverlayForFrame(
               effW,
               effH,
               cur.videoVectorInput ?? null,
               cur.videoMaskInput ?? null,
+              imageSizeChanged,
             );
-            return renderer.renderFrame({
+            const ok = renderer.renderFrame({
               sourceIdentity: cur.sourceIdentity,
-              viewport: {
-                canvasWidth: cur.canvasWidth,
-                canvasHeight: cur.canvasHeight,
-                dpr,
-                panX: cur.panX,
-                panY: cur.panY,
-                scale: cur.scale,
-              },
+              viewport,
               baseImage: null,
               externalVideo: {
                 source: payload.videoFrame,
@@ -447,14 +737,33 @@ export function VideoGpuUnderlay({
               enhanceParams: cur.mediaEnhance,
               vectorMaskOverlay: overlay,
             });
+            if (ok) {
+              trackGpuSubmission(
+                mode.session,
+                cur.sourceIdentity,
+                payload.frameIndex,
+                "sink",
+                false,
+              );
+              if (overlay && (cur.videoVectorInput || cur.videoMaskInput)) {
+                publishPickController(overlay.getSceneRevisionKey());
+              } else {
+                clearPickController();
+              }
+            } else {
+              clearPickController();
+            }
+            return ok;
           },
           () => runtime.recordVideoExternalTelemetry({ closed: 1 }),
         );
       } catch {
+        clearPickController();
         failedWebGpuGenerationRef.current = mode.session.generation;
         setMode({ kind: "webgl2", generation: mode.session.generation });
       }
     } else if (mode.kind === "webgl2") {
+      clearPickController();
       try {
         webgl2RendererRef.current = new WebGl2ClaheFallbackRenderer(canvas);
         runtime.setFallbackBackend("webgl2-media-fallback");
@@ -462,12 +771,18 @@ export function VideoGpuUnderlay({
         runtime.setFallbackBackend("legacy-canvas2d");
         setMode({ kind: "disabled" });
       }
+    } else {
+      clearPickController();
     }
 
     return () => {
+      inFlightRef.current = null;
       cancelPendingPlaybackRaf();
       unregisterSink?.();
+      clearPickController();
       updatePresenting("none");
+      gpuPickerRef.current?.dispose();
+      gpuPickerRef.current = null;
       vectorMaskPassRef.current?.dispose();
       vectorMaskPassRef.current = null;
       webgpuRendererRef.current?.dispose();
@@ -477,10 +792,14 @@ export function VideoGpuUnderlay({
     };
   }, [
     cancelPendingPlaybackRaf,
+    clearPickController,
     mode,
+    publishPickController,
     runtime,
     sourceIdentity,
     syncOverlayForFrame,
+    syncViewportForPick,
+    trackGpuSubmission,
     gpuSinkScopeKey,
     updatePresenting,
   ]);
@@ -488,6 +807,7 @@ export function VideoGpuUnderlay({
   useLayoutEffect(() => {
     failedPlaybackFrame.current = false;
     if (!isPlaybackActive) return;
+    gpuPickerRef.current?.invalidateHoverCache();
     getVideoFrameGpuSink(gpuSinkScopeKey)?.invalidateFrame();
   }, [isPlaybackActive, gpuSinkScopeKey, sourceIdentity, mode]);
 
@@ -499,11 +819,13 @@ export function VideoGpuUnderlay({
     if (!needsEnhancement && !needsGpuOverlay) {
       cancelPendingPlaybackRaf();
       failedPlaybackFrame.current = false;
+      clearPickController();
       updatePresenting("none");
       return;
     }
     if (mode.kind !== "webgpu" && mode.kind !== "webgl2") {
       cancelPendingPlaybackRaf();
+      clearPickController();
       return;
     }
     if (pendingPlaybackRafRef.current !== null) return;
@@ -513,6 +835,7 @@ export function VideoGpuUnderlay({
       if (!cur.isPlaybackActive) return;
       if (!cur.needsEnhancement && !cur.needsGpuOverlay) {
         failedPlaybackFrame.current = false;
+        clearPickController();
         updatePresenting("none");
         return;
       }
@@ -521,6 +844,7 @@ export function VideoGpuUnderlay({
       const webgl2 = webgl2RendererRef.current;
       const vid = cur.videoEl;
       let presentation: VideoGpuPresentation = "none";
+      let publishedPlaybackOverlay: VectorMaskGpuPass | null = null;
       if (
         vid &&
         isHtmlVideoReadyForExternalImport(vid) &&
@@ -530,7 +854,7 @@ export function VideoGpuUnderlay({
         cur.imageHeight > 0
       ) {
         const dpr = resolveDpr(cur.dprOverride);
-        const viewport = {
+        const viewport: GpuViewportTransform = {
           canvasWidth: cur.canvasWidth,
           canvasHeight: cur.canvasHeight,
           dpr,
@@ -538,16 +862,25 @@ export function VideoGpuUnderlay({
           panY: cur.panY,
           scale: cur.scale,
         };
-        if (webgpu) {
+        const imageSizeChanged = syncViewportForPick(
+          cur.sourceIdentity,
+          cur.frameIndex,
+          viewport,
+          cur.imageWidth,
+          cur.imageHeight,
+        );
+        if (webgpu && cur.mode.kind === "webgpu") {
           const overlay = syncOverlayForFrame(
             cur.imageWidth,
             cur.imageHeight,
             cur.playbackVectors,
             cur.playbackMasks,
+            imageSizeChanged,
           );
           if (!cur.needsEnhancement && overlay) {
             if (webgpu.renderFrame({ overlayOnly: true, viewport, vectorMaskOverlay: overlay })) {
               presentation = "webgpu-overlay";
+              publishedPlaybackOverlay = overlay;
             }
           } else {
             const ok = webgpu.renderFrame({
@@ -569,7 +902,19 @@ export function VideoGpuUnderlay({
               enhanceParams: cur.mediaEnhance,
               vectorMaskOverlay: overlay,
             });
-            if (ok) presentation = "webgpu";
+            if (ok) {
+              presentation = "webgpu";
+              publishedPlaybackOverlay = overlay;
+            }
+          }
+          if (presentation !== "none") {
+            trackGpuSubmission(
+              cur.mode.session,
+              cur.sourceIdentity,
+              cur.frameIndex,
+              `playback:${cur.frameIndex}`,
+              false,
+            );
           }
         } else if (webgl2) {
           const t0 = performance.now();
@@ -591,6 +936,7 @@ export function VideoGpuUnderlay({
           }
         }
         if (presentation === "none" && failedPlaybackFrame.current) {
+          clearPickController();
           if (cur.mode.kind === "webgpu") {
             failedWebGpuGenerationRef.current = cur.mode.session.generation;
             setMode({ kind: "webgl2", generation: cur.mode.session.generation });
@@ -601,10 +947,20 @@ export function VideoGpuUnderlay({
         }
         failedPlaybackFrame.current = presentation === "none";
       }
+      if (
+        (presentation === "webgpu" || presentation === "webgpu-overlay") &&
+        publishedPlaybackOverlay &&
+        (cur.playbackVectors || cur.playbackMasks)
+      ) {
+        publishPickController(publishedPlaybackOverlay.getSceneRevisionKey());
+      } else {
+        clearPickController();
+      }
       updatePresenting(presentation);
     });
   }, [
     cancelPendingPlaybackRaf,
+    clearPickController,
     isPlaybackActive,
     needsEnhancement,
     needsGpuOverlay,
@@ -623,38 +979,48 @@ export function VideoGpuUnderlay({
     playbackVectors,
     playbackMasks,
     mode,
+    publishPickController,
     runtime,
     sourceIdentity,
     syncOverlayForFrame,
+    syncViewportForPick,
+    trackGpuSubmission,
     updatePresenting,
   ]);
 
-  useLayoutEffect(() => {
-    if (isPlaybackActive) return;
+  paintPausedFrameRef.current = () => {
+    const cur = latestRenderStateRef.current;
+    if (cur.isPlaybackActive) return;
 
-    if (canvasWidth <= 0 || canvasHeight <= 0 || imageWidth <= 0 || imageHeight <= 0) {
+    if (
+      cur.canvasWidth <= 0 ||
+      cur.canvasHeight <= 0 ||
+      cur.imageWidth <= 0 ||
+      cur.imageHeight <= 0
+    ) {
+      clearPickController();
       updatePresenting("none");
       return;
     }
 
-    const dpr = resolveDpr(dprOverride);
-    const viewport = {
-      canvasWidth,
-      canvasHeight,
+    const dpr = resolveDpr(cur.dprOverride);
+    const viewport: GpuViewportTransform = {
+      canvasWidth: cur.canvasWidth,
+      canvasHeight: cur.canvasHeight,
       dpr,
-      panX,
-      panY,
-      scale,
+      panX: cur.panX,
+      panY: cur.panY,
+      scale: cur.scale,
     };
 
     const matchedDisplay =
-      displayFrame && displayFrame.frameIndex === frameIndex ? displayFrame : null;
+      cur.displayFrame && cur.displayFrame.frameIndex === cur.frameIndex ? cur.displayFrame : null;
     const bitmapSource = matchedDisplay?.bitmap ?? null;
     const residentDisplay =
       matchedDisplay && "gpuResident" in matchedDisplay && matchedDisplay.gpuResident
         ? matchedDisplay
         : null;
-    const nativeFrame = matchedDisplay ? null : getPausedNativeFrame(frameIndex);
+    const nativeFrame = matchedDisplay ? null : cur.getPausedNativeFrame(cur.frameIndex);
     const nativeVideo = nativeFrame?.video ?? null;
     const gpuResidentFrame = residentDisplay
       ? {
@@ -664,18 +1030,59 @@ export function VideoGpuUnderlay({
         }
       : null;
 
+    const frameSourceKey = bitmapSource
+      ? `bmp:${cur.frameIndex}`
+      : gpuResidentFrame
+        ? `resident:${gpuResidentFrame.frameToken}`
+        : nativeVideo && nativeFrame
+          ? `native:${nativeFrame.mediaTime}`
+          : "";
+
+    if (
+      cur.mode.kind === "webgpu" &&
+      frameSourceKey &&
+      inFlightRef.current?.sourceIdentity === cur.sourceIdentity &&
+      inFlightRef.current.frameIndex === cur.frameIndex &&
+      inFlightRef.current.frameSourceKey === frameSourceKey
+    ) {
+      syncViewportForPick(
+        cur.sourceIdentity,
+        cur.frameIndex,
+        viewport,
+        cur.imageWidth,
+        cur.imageHeight,
+      );
+      inFlightRef.current.redraw = true;
+      if (
+        !isSameVideoVectorInput(cur.videoVectorInput, lastVideoVecInputRef.current) ||
+        !isSameVideoMaskInput(cur.videoMaskInput, lastVideoMaskInputRef.current)
+      ) {
+        clearPickController();
+      }
+      return;
+    }
+    inFlightRef.current = null;
+
+    const imageSizeChanged = syncViewportForPick(
+      cur.sourceIdentity,
+      cur.frameIndex,
+      viewport,
+      cur.imageWidth,
+      cur.imageHeight,
+    );
+
     const notifyPresentedIfApplicable = () => {
-      if (matchedDisplay && preciseFrameIndex === frameIndex) {
-        onPrecisePaintedRef.current?.(frameIndex);
+      if (matchedDisplay && cur.preciseFrameIndex === cur.frameIndex) {
+        onPrecisePaintedRef.current?.(cur.frameIndex);
       }
       if (
-        framePresentation?.frameIndex === frameIndex &&
+        cur.framePresentation?.frameIndex === cur.frameIndex &&
         (residentDisplay
-          ? framePresentation.gpuResident
-          : framePresentation.image === (bitmapSource ?? nativeVideo)) &&
-        framePresentation.isCurrent()
+          ? cur.framePresentation.gpuResident
+          : cur.framePresentation.image === (bitmapSource ?? nativeVideo)) &&
+        cur.framePresentation.isCurrent()
       ) {
-        onFramePresentedRef.current?.(framePresentation);
+        onFramePresentedRef.current?.(cur.framePresentation);
       }
     };
 
@@ -684,58 +1091,61 @@ export function VideoGpuUnderlay({
       (!residentDisplay.residency.isCurrent() ||
         !gpuResidentFrame ||
         !webgpuRendererRef.current?.hasRetainedExternalVideoFrame(
-          sourceIdentity,
+          cur.sourceIdentity,
           gpuResidentFrame.frameToken,
           gpuResidentFrame.width,
           gpuResidentFrame.height,
         ))
     ) {
+      clearPickController();
       updatePresenting("none");
       residentDisplay.residency.invalidate();
       return;
     }
 
-    if (mode.kind === "webgpu" && webgpuRendererRef.current) {
+    if (cur.mode.kind === "webgpu" && webgpuRendererRef.current) {
       const renderer = webgpuRendererRef.current;
       if (!bitmapSource && !gpuResidentFrame && !nativeVideo) {
+        clearPickController();
         updatePresenting("none");
         return;
       }
       const overlay = syncOverlayForFrame(
-        imageWidth,
-        imageHeight,
-        videoVectorInput,
-        videoMaskInput,
+        cur.imageWidth,
+        cur.imageHeight,
+        cur.videoVectorInput,
+        cur.videoMaskInput,
+        imageSizeChanged,
       );
       let ok = false;
       if (bitmapSource) {
         ok = renderer.renderFrame({
-          sourceIdentity: `${sourceIdentity}::bmp:${frameIndex}`,
+          sourceIdentity: `${cur.sourceIdentity}::bmp:${cur.frameIndex}`,
           viewport,
           baseImage: bitmapSource,
-          imageWidth,
-          imageHeight,
+          imageWidth: cur.imageWidth,
+          imageHeight: cur.imageHeight,
           tiles: EMPTY_TILES,
-          smoothing: imageSmoothingEnabled,
-          enhanceParams: mediaEnhance,
+          smoothing: cur.imageSmoothingEnabled,
+          enhanceParams: cur.mediaEnhance,
           vectorMaskOverlay: overlay,
         });
       } else if (gpuResidentFrame) {
         ok = renderer.renderFrame({
-          sourceIdentity,
+          sourceIdentity: cur.sourceIdentity,
           viewport,
           baseImage: null,
           retainedExternalFrame: gpuResidentFrame,
-          imageWidth,
-          imageHeight,
+          imageWidth: cur.imageWidth,
+          imageHeight: cur.imageHeight,
           tiles: EMPTY_TILES,
-          smoothing: imageSmoothingEnabled,
-          enhanceParams: mediaEnhance,
+          smoothing: cur.imageSmoothingEnabled,
+          enhanceParams: cur.mediaEnhance,
           vectorMaskOverlay: overlay,
         });
       } else if (nativeVideo && nativeFrame) {
         ok = renderer.renderFrame({
-          sourceIdentity,
+          sourceIdentity: cur.sourceIdentity,
           viewport,
           baseImage: null,
           externalVideo: {
@@ -745,28 +1155,43 @@ export function VideoGpuUnderlay({
             frameToken: `paused:${nativeFrame.mediaTime}`,
             closeSourceAfterSubmit: false,
           },
-          imageWidth,
-          imageHeight,
+          imageWidth: cur.imageWidth,
+          imageHeight: cur.imageHeight,
           tiles: EMPTY_TILES,
-          smoothing: imageSmoothingEnabled,
-          enhanceParams: mediaEnhance,
+          smoothing: cur.imageSmoothingEnabled,
+          enhanceParams: cur.mediaEnhance,
           vectorMaskOverlay: overlay,
         });
       }
 
       if (ok) {
+        trackGpuSubmission(
+          cur.mode.session,
+          cur.sourceIdentity,
+          cur.frameIndex,
+          frameSourceKey,
+          true,
+        );
         updatePresenting("webgpu");
+        if (overlay && (cur.videoVectorInput || cur.videoMaskInput)) {
+          publishPickController(overlay.getSceneRevisionKey());
+        } else {
+          clearPickController();
+        }
         notifyPresentedIfApplicable();
         return;
       }
+      clearPickController();
       updatePresenting("none");
       residentDisplay?.residency.invalidate();
-      failedWebGpuGenerationRef.current = mode.session.generation;
-      setMode({ kind: "webgl2", generation: mode.session.generation });
+      failedWebGpuGenerationRef.current = cur.mode.session.generation;
+      setMode({ kind: "webgl2", generation: cur.mode.session.generation });
       return;
     }
 
-    if (mode.kind === "webgl2" && webgl2RendererRef.current) {
+    clearPickController();
+
+    if (cur.mode.kind === "webgl2" && webgl2RendererRef.current) {
       const fallbackImage = bitmapSource ?? nativeVideo;
       if (!fallbackImage) {
         updatePresenting("none");
@@ -776,11 +1201,11 @@ export function VideoGpuUnderlay({
       const ok = webgl2RendererRef.current.renderFrame({
         viewport,
         baseImage: fallbackImage,
-        imageWidth,
-        imageHeight,
+        imageWidth: cur.imageWidth,
+        imageHeight: cur.imageHeight,
         tiles: EMPTY_TILES,
-        smoothing: imageSmoothingEnabled,
-        enhanceParams: mediaEnhance,
+        smoothing: cur.imageSmoothingEnabled,
+        enhanceParams: cur.mediaEnhance,
       });
       if (ok) {
         runtime.recordFrameTelemetry({
@@ -798,6 +1223,10 @@ export function VideoGpuUnderlay({
     }
 
     updatePresenting("none");
+  };
+
+  useLayoutEffect(() => {
+    paintPausedFrameRef.current();
   }, [
     mode,
     runtime,
@@ -820,7 +1249,11 @@ export function VideoGpuUnderlay({
     videoVectorInput,
     videoMaskInput,
     dprOverride,
+    clearPickController,
+    publishPickController,
     syncOverlayForFrame,
+    syncViewportForPick,
+    trackGpuSubmission,
     updatePresenting,
   ]);
 
