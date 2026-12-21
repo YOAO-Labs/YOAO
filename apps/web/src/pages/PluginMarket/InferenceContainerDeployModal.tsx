@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Hammer, Search, ShieldCheck } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   adminPluginDeploymentsApi,
@@ -8,9 +8,9 @@ import {
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
   type ResolvePluginImageOut,
-  type ResolvePluginTargetOut,
+  type ResolvePluginTargetIn,
   type SshFingerprintProbeOut,
-  type SshManageOperation,
+  type SshManageRequest,
 } from "@/api/adminPluginDeployments";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
@@ -26,8 +26,15 @@ import {
   DeployJobProgressPanel,
   type InferenceContainerDeployPrefill,
 } from "./PluginDeployJobViews";
+import { installsWithoutWeights, isWeightPlugin, type WeightSubmission } from "./inferenceWeights";
 import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 import { OCI_DIGEST_RE } from "./pluginRegisterFormHelpers";
+import {
+  isTargetUnsupportedError,
+  selectUvPackage,
+  useInferenceDeployTarget,
+  type UvChoice,
+} from "./useInferenceDeployTarget";
 
 interface InferenceDeployDraft {
   deployment?: string;
@@ -39,7 +46,6 @@ interface InferenceDeployDraft {
   prepareAssets?: boolean;
   runQualify?: boolean;
   installRuntimeMode?: "container" | "uv_venv";
-  uvPackagePath?: string;
   installLocation?: "local" | "ssh";
   sshHost?: string;
   sshPort?: string;
@@ -130,20 +136,6 @@ function rewriteLoopbackRegistryForNode(imageRef: string, allowedHosts: readonly
   return `${replacement}${trimmed.slice(slashIdx)}`;
 }
 
-function isTargetUnsupportedError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const rec = err as { code?: unknown; detailRaw?: unknown };
-  if (rec.code === "plugin_target_unsupported") return true;
-  if (
-    rec.detailRaw &&
-    typeof rec.detailRaw === "object" &&
-    (rec.detailRaw as { error_code?: unknown }).error_code === "plugin_target_unsupported"
-  ) {
-    return true;
-  }
-  return false;
-}
-
 function formatCatalogImageOption(item: PluginCatalogImageOut): string {
   const title = item.repo_tag ?? `${item.registry_host}/${item.repository}`;
   const parts: string[] = [title];
@@ -153,7 +145,7 @@ function formatCatalogImageOption(item: PluginCatalogImageOut): string {
   return parts.join(" · ");
 }
 
-export interface SshManageTargetPrefill {
+export type SshManageTargetPrefill = SshManageRequest & {
   installationId: string;
   displayName: string;
   expectedRevision: number;
@@ -165,17 +157,19 @@ export interface SshManageTargetPrefill {
   authMethod?: "password" | "private_key";
   runtimeMode: "container" | "uv_venv";
   hostPort: number;
-  operation: SshManageOperation;
-  reconcileJobId?: string | null;
-}
+  runnerId?: string;
+  pendingStartJobId?: string | null;
+};
 
-const SSH_MANAGE_OPERATION_ITEMS: Array<{ value: SshManageOperation; label: string }> = [
-  { value: "logs", label: "查看脱敏运行日志" },
-  { value: "restart", label: "安全排空并重启实例" },
-  { value: "stop", label: "安全排空并停止实例" },
-  { value: "reauth_preflight", label: "更新预授权核验" },
-  { value: "uninstall", label: "卸载远端实例并退役" },
-];
+const SSH_MANAGE_LABELS: Record<SshManageRequest["operation"], string> = {
+  prepare_weights: "远程模型权重授权",
+  logs: "查看脱敏运行日志",
+  restart: "启动或重启远程实例",
+  recover: "恢复并启用远程实例",
+  stop: "停止远程实例",
+  reauth_preflight: "更新预授权核验",
+  uninstall: "卸载远程实例并退役",
+};
 
 export interface InferenceContainerDeployModalProps {
   open: boolean;
@@ -185,6 +179,7 @@ export interface InferenceContainerDeployModalProps {
   statusLoading: boolean;
   onRefreshStatus: () => void;
   onClose: () => void;
+  onWeightSubmission?: (result: WeightSubmission) => void;
   onJobCompleted: (job: PluginDeployJobOut) => void;
   onOpenInstallationDetail?: (installationId: string) => void;
   onOpenBuildImage?: (catalogId?: string, displayName?: string) => void;
@@ -192,18 +187,41 @@ export interface InferenceContainerDeployModalProps {
 
 export function InferenceContainerDeployModal({
   open,
-  prefill,
+  prefill: initialPrefill,
   sshManageTarget = null,
   deployerStatus,
   statusLoading,
   onRefreshStatus,
   onClose,
+  onWeightSubmission,
   onJobCompleted,
   onOpenInstallationDetail,
   onOpenBuildImage,
 }: InferenceContainerDeployModalProps): ReactNode {
   const idPrefix = useId();
+  const [failedJob, setFailedJob] = useState<PluginDeployJobOut | null>(null);
+  const retryJob = failedJob ?? initialPrefill?.retryJob;
+  const prefill = useMemo<InferenceContainerDeployPrefill | null>(() => {
+    if (!retryJob) return initialPrefill;
+    const summary = retryJob.request_summary ?? {};
+    const uv = retryJob.action === "deploy_inference_uv" || summary.runtime_mode === "uv_venv";
+    return {
+      displayName: initialPrefill?.displayName,
+      deployment: retryJob.deployment,
+      catalogId: typeof summary.catalog_id === "string" ? summary.catalog_id : undefined,
+      name: typeof summary.name === "string" ? summary.name : undefined,
+      image: typeof summary.image === "string" ? summary.image : undefined,
+      sourceTier:
+        summary.source_tier === "official" || summary.source_tier === "third_party"
+          ? summary.source_tier
+          : uv
+            ? "official"
+            : undefined,
+      retryJob,
+    };
+  }, [initialPrefill, retryJob]);
 
+  const [draftFor, setDraftFor] = useState<InferenceContainerDeployPrefill | null>();
   const [selectedDeployment, setSelectedDeployment] = useState<string>("");
   const [name, setName] = useState("");
   const [image, setImage] = useState("");
@@ -214,18 +232,16 @@ export function InferenceContainerDeployModal({
   const [runQualify, setRunQualify] = useState(false);
   const [resolvingImage, setResolvingImage] = useState(false);
   const [resolvedMeta, setResolvedMeta] = useState<ResolvePluginImageOut | null>(null);
-  const [resolvedTargetArtifact, setResolvedTargetArtifact] =
-    useState<ResolvePluginTargetOut | null>(null);
-  const [targetUnsupportedReason, setTargetUnsupportedReason] = useState<string | null>(null);
+  const [imageUnsupportedReason, setImageUnsupportedReason] = useState<string | null>(null);
   const [rewriteNotice, setRewriteNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [installRuntimeMode, setInstallRuntimeMode] = useState<"container" | "uv_venv">(
+  const [preferredRuntimeMode, setPreferredRuntimeMode] = useState<"container" | "uv_venv">(
     "container",
   );
-  const [uvPackagePath, setUvPackagePath] = useState("");
+  const [uvChoice, setUvChoice] = useState<UvChoice>({ kind: "official" });
   const [installLocation, setInstallLocation] = useState<"local" | "ssh">("local");
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState("22");
@@ -237,15 +253,17 @@ export function InferenceContainerDeployModal({
   const [sshTargetPort, setSshTargetPort] = useState("8005");
   const [sshGpuUuid, setSshGpuUuid] = useState("");
   const [sshRuntimeMode, setSshRuntimeMode] = useState<"container" | "uv_venv">("container");
+  const fingerprintProbe = useRef<symbol | null>(null);
   const [probingFingerprint, setProbingFingerprint] = useState(false);
   const [sshFingerprint, setSshFingerprint] = useState<SshFingerprintProbeOut | null>(null);
   const [sshFingerprintConfirmed, setSshFingerprintConfirmed] = useState(false);
-  const [sshManageOperation, setSshManageOperation] = useState<SshManageOperation>("logs");
+  const sshManageOperation = sshManageTarget?.operation;
   const [sshHostKeyDriftAlert, setSshHostKeyDriftAlert] = useState<string | null>(null);
   const [completedReachabilityWarning, setCompletedReachabilityWarning] = useState<string | null>(
     null,
   );
   const isSshManageMode = Boolean(sshManageTarget);
+  const editing = open && !activeJobId && !isSshManageMode && draftFor === prefill;
 
   const nodes = useMemo(() => {
     const raw = resolveDeployerNodes(deployerStatus);
@@ -266,12 +284,16 @@ export function InferenceContainerDeployModal({
   }, [open, onRefreshStatus]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setFailedJob(null);
+      setDraftFor(undefined);
+      return;
+    }
+    setDraftFor(prefill);
     setErrorMsg(null);
     setSubmitting(false);
     setResolvedMeta(null);
-    setResolvedTargetArtifact(null);
-    setTargetUnsupportedReason(null);
+    setImageUnsupportedReason(null);
     setRewriteNotice(null);
     setSshPassword("");
     setSshPrivateKey("");
@@ -290,7 +312,6 @@ export function InferenceContainerDeployModal({
       setSshAuthMethod(sshManageTarget.authMethod ?? "password");
       setSshRuntimeMode(sshManageTarget.runtimeMode);
       setSshTargetPort(String(sshManageTarget.hostPort));
-      setSshManageOperation(sshManageTarget.operation);
       setSshFingerprint({
         host: sshManageTarget.sshHost,
         port: sshManageTarget.sshPort || 22,
@@ -301,78 +322,75 @@ export function InferenceContainerDeployModal({
       return;
     }
 
-    if (prefill?.isRetry) {
-      const retryDraft = readDeployDraft(prefill.catalogId);
-      setActiveJobId(null);
-      saveActiveJobId(prefill.catalogId, null);
-      setShowAdvanced(true);
-      setName(prefill.name ?? retryDraft?.name ?? "");
-      setImage(prefill.image ?? "");
-      setCpus(prefill.cpus ? String(prefill.cpus) : "2");
-      setHostPort(prefill.hostPort ? String(prefill.hostPort) : (retryDraft?.hostPort ?? ""));
-      const retryGpu = prefill.gpuResourceId ?? retryDraft?.gpuChoice ?? "cpu";
-      setGpuChoice(retryGpu);
-      setPrepareAssets(prefill.prepareAssets ?? true);
-      setRunQualify(prefill.runQualify ?? retryGpu !== "cpu");
-      if (retryDraft?.installLocation === "ssh") {
-        setInstallLocation("ssh");
-        setSshHost(retryDraft.sshHost ?? "");
-        setSshPort(retryDraft.sshPort ?? "22");
-        setSshUsername(retryDraft.sshUsername ?? "");
-        setSshAuthMethod(retryDraft.sshAuthMethod === "private_key" ? "private_key" : "password");
-        setSshRuntimeMode(retryDraft.sshRuntimeMode === "uv_venv" ? "uv_venv" : "container");
-        setSshTargetPort(
-          retryDraft.sshTargetPort ?? (prefill.hostPort ? String(prefill.hostPort) : "8005"),
-        );
-        setSshGpuUuid(retryDraft.sshGpuUuid ?? "");
-        setUvPackagePath(retryDraft.uvPackagePath ?? "");
-        if (retryDraft.expectedHostKeyFingerprint && retryDraft.sshHost) {
-          setSshFingerprint({
-            host: retryDraft.sshHost,
-            port: Number.parseInt(retryDraft.sshPort ?? "22", 10) || 22,
-            key_type: "pinned-host-key",
-            fingerprint: retryDraft.expectedHostKeyFingerprint,
-          });
-        }
-      } else if (retryDraft?.installRuntimeMode === "uv_venv" && !prefill.image) {
-        setInstallLocation("local");
-        setInstallRuntimeMode("uv_venv");
-        setUvPackagePath(retryDraft.uvPackagePath ?? "");
-      } else {
-        setInstallLocation("local");
-        setInstallRuntimeMode("container");
-      }
-      if (prefill.deployment) setSelectedDeployment(prefill.deployment);
-      return;
-    }
-
-    const resumedJobId = readActiveJobId(prefill?.catalogId);
-    setActiveJobId(resumedJobId);
-    const savedDraft = readDeployDraft(prefill?.catalogId);
-
+    const retry = prefill?.retryJob;
+    const summary = retry?.request_summary ?? {};
+    const savedDraft = retry ? null : readDeployDraft(prefill?.catalogId);
+    if (retry) saveActiveJobId(prefill?.catalogId, null);
+    setActiveJobId(retry ? null : readActiveJobId(prefill?.catalogId));
+    setSelectedDeployment(prefill?.deployment ?? savedDraft?.deployment ?? "");
     const initialImage = prefill?.image || savedDraft?.image || "";
     setName(savedDraft?.name || prefill?.name || prefill?.catalogId || "");
     setImage(initialImage);
-    setCpus(savedDraft?.cpus || "2");
-    setHostPort(savedDraft?.hostPort || "");
-    const initialGpu = savedDraft?.gpuChoice || "cpu";
+    setCpus(typeof summary.cpus === "number" ? String(summary.cpus) : savedDraft?.cpus || "2");
+    const port = typeof summary.host_port === "number" ? String(summary.host_port) : "";
+    setHostPort(port || savedDraft?.hostPort || "");
+    const initialGpu =
+      typeof summary.gpu_resource_id === "string"
+        ? summary.gpu_resource_id
+        : savedDraft?.gpuChoice || "cpu";
     setGpuChoice(initialGpu);
-    setPrepareAssets(savedDraft?.prepareAssets ?? true);
-    setRunQualify(savedDraft?.runQualify ?? initialGpu !== "cpu");
-    if (savedDraft?.uvPackagePath) {
-      setUvPackagePath(savedDraft.uvPackagePath);
-    }
-    setShowAdvanced(!initialImage);
-    if (prefill?.deployment) {
-      setSelectedDeployment(prefill.deployment);
-    } else if (savedDraft?.deployment) {
-      setSelectedDeployment(savedDraft.deployment);
-    } else {
-      setSelectedDeployment("");
+    setPrepareAssets(
+      typeof summary.prepare_assets === "boolean"
+        ? summary.prepare_assets
+        : (savedDraft?.prepareAssets ?? true),
+    );
+    setRunQualify(
+      typeof summary.run_qualify === "boolean"
+        ? summary.run_qualify
+        : (savedDraft?.runQualify ?? initialGpu !== "cpu"),
+    );
+    setShowAdvanced(Boolean(retry) || !initialImage);
+    const remote = retry?.action === "deploy_inference_ssh";
+    const uv = remote
+      ? summary.runtime_mode === "uv_venv"
+      : retry?.action === "deploy_inference_uv";
+    setInstallLocation(remote ? "ssh" : "local");
+    setPreferredRuntimeMode(
+      !remote && (uv || savedDraft?.installRuntimeMode === "uv_venv") ? "uv_venv" : "container",
+    );
+    setSshRuntimeMode(remote && uv ? "uv_venv" : "container");
+    setUvChoice(
+      uv && typeof summary.package_path === "string" && summary.package_path.trim()
+        ? { kind: "directory", path: summary.package_path }
+        : { kind: "official" },
+    );
+    const host = typeof summary.ssh_host === "string" ? summary.ssh_host : "";
+    const portNumber = typeof summary.ssh_port === "number" ? summary.ssh_port : 22;
+    setSshHost(host);
+    setSshPort(String(portNumber));
+    setSshUsername(typeof summary.ssh_username === "string" ? summary.ssh_username : "");
+    setSshAuthMethod(summary.auth_method === "private_key" ? "private_key" : "password");
+    setSshGpuUuid(typeof summary.gpu_uuid === "string" ? summary.gpu_uuid : "");
+    setSshTargetPort(remote && port ? port : "8005");
+    if (remote && host && typeof summary.expected_host_key_fingerprint === "string") {
+      setSshFingerprint({
+        host,
+        port: portNumber,
+        key_type: "pinned-host-key",
+        fingerprint: summary.expected_host_key_fingerprint,
+      });
     }
   }, [open, prefill, sshManageTarget]);
 
   const selectedNode = useMemo(() => {
+    if (sshManageTarget)
+      return (
+        nodes.find(
+          (node) =>
+            node.deployment === sshManageTarget.deployment &&
+            (!sshManageTarget.runnerId || node.runner_id === sshManageTarget.runnerId),
+        ) ?? null
+      );
     const hasOnlineNode = nodes.some((n) => n.online);
     if (selectedDeployment) {
       const match = nodes.find((n) => n.deployment === selectedDeployment);
@@ -380,7 +398,7 @@ export function InferenceContainerDeployModal({
     }
     if (prefill?.deployment) {
       const prefillMatch = nodes.find((n) => n.deployment === prefill.deployment);
-      if (prefillMatch && (prefillMatch.online || prefill.isRetry || !hasOnlineNode)) {
+      if (prefillMatch && (prefillMatch.online || prefill.retryJob || !hasOnlineNode)) {
         return prefillMatch;
       }
     }
@@ -390,7 +408,27 @@ export function InferenceContainerDeployModal({
       nodes[0] ??
       null
     );
-  }, [nodes, selectedDeployment, prefill?.deployment, prefill?.isRetry]);
+  }, [nodes, selectedDeployment, prefill?.deployment, prefill?.retryJob, sshManageTarget]);
+
+  const pendingStart = sshManageTarget?.pendingStartJobId;
+  const canManageNode =
+    selectedNode?.online &&
+    !selectedNode.active_job_id &&
+    (sshManageTarget?.operation !== "prepare_weights" ||
+      selectedNode.ssh_targets?.some(
+        (target) => target.installation_id === sshManageTarget.installationId,
+      )) &&
+    (pendingStart
+      ? selectedNode.requires_inspection &&
+        sshManageOperation !== "restart" &&
+        selectedNode.ssh_targets?.some(
+          (target) =>
+            target.installation_id === sshManageTarget.installationId &&
+            target.pending_start_job_id === pendingStart,
+        )
+      : selectedNode.available &&
+        !selectedNode.requires_inspection &&
+        sshManageOperation !== "recover");
 
   const supportsContainer = selectedNode
     ? Array.isArray(selectedNode.execution_modes)
@@ -405,22 +443,12 @@ export function InferenceContainerDeployModal({
       ? `节点 ${selectedNode.deployment} 既未启用 Docker 也未检测到 uv，无法在本机部署推理插件。`
       : null;
   const configuredBuildRoots = selectedNode?.allowed_build_roots;
-  const uvRootsMissingReason =
-    installLocation === "local" &&
-    installRuntimeMode === "uv_venv" &&
-    Array.isArray(configuredBuildRoots) &&
-    configuredBuildRoots.length === 0
-      ? `节点 ${selectedNode?.deployment ?? ""} 未初始化受控插件包根目录（PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS），已阻止任意磁盘路径执行。`
-      : null;
-
-  useEffect(() => {
-    if (!open || !selectedNode) return;
-    if (!supportsContainer && supportsUv) {
-      setInstallRuntimeMode("uv_venv");
-    } else if (!supportsUv && installRuntimeMode === "uv_venv") {
-      setInstallRuntimeMode("container");
-    }
-  }, [open, selectedNode, supportsContainer, supportsUv, installRuntimeMode]);
+  const installRuntimeMode = !supportsUv
+    ? "container"
+    : !supportsContainer
+      ? "uv_venv"
+      : preferredRuntimeMode;
+  const runtimeMode = installLocation === "local" ? installRuntimeMode : sshRuntimeMode;
 
   const occupiedPortSet = useMemo(
     () => new Set<number>(selectedNode?.occupied_ports ?? []),
@@ -464,21 +492,10 @@ export function InferenceContainerDeployModal({
 
   const effectiveSourceTier = useMemo<ExternalPluginSourceTier>(() => {
     const catalogId = prefill?.catalogId?.trim();
-    if (prefill?.sourceTier !== "official" || !catalogId || prefill.isRetry) {
-      if (
-        prefill?.isRetry &&
-        prefill.sourceTier === "official" &&
-        catalogId &&
-        ((installLocation === "local" ? installRuntimeMode : sshRuntimeMode) === "uv_venv" ||
-          (prefill.image && image.trim() === prefill.image.trim()))
-      ) {
-        return "official";
-      }
-      return "third_party";
-    }
-    const activeRuntimeMode = installLocation === "ssh" ? sshRuntimeMode : installRuntimeMode;
-    if (activeRuntimeMode === "uv_venv") {
-      return "official";
+    if (prefill?.sourceTier !== "official" || !catalogId) return "third_party";
+    if (runtimeMode === "uv_venv") return "official";
+    if (prefill.retryJob) {
+      return prefill.image && image.trim() === prefill.image.trim() ? "official" : "third_party";
     }
     const currentImage = image.trim();
     const prefillImage = prefill.image?.trim() ?? "";
@@ -510,22 +527,21 @@ export function InferenceContainerDeployModal({
     prefill?.catalogId,
     prefill?.sourceTier,
     prefill?.image,
-    prefill?.isRetry,
-    installLocation,
-    sshRuntimeMode,
-    installRuntimeMode,
+    prefill?.retryJob,
+    runtimeMode,
     image,
     selectedNode,
     matchedCatalogImage,
   ]);
 
   const requiredDevice = useMemo(() => {
+    if (installRuntimeMode === "uv_venv") return null;
     const raw = resolvedMeta?.device ?? matchedCatalogImage?.device ?? null;
     if (raw) return raw.toLowerCase();
     const loweredImage = image.trim().toLowerCase();
     if (loweredImage.includes("cuda") || loweredImage.includes("-gpu")) return "cuda";
     return null;
-  }, [resolvedMeta?.device, matchedCatalogImage?.device, image]);
+  }, [installRuntimeMode, resolvedMeta?.device, matchedCatalogImage?.device, image]);
 
   const cudaGpuMissingReason = useMemo(() => {
     if (requiredDevice !== "cuda" || !selectedNode) return null;
@@ -536,7 +552,7 @@ export function InferenceContainerDeployModal({
   }, [requiredDevice, selectedNode]);
 
   useEffect(() => {
-    if (!open || !selectedNode || prefill?.isRetry) return;
+    if (!open || !selectedNode || prefill?.retryJob) return;
     if (!image.trim() && !prefill?.image && catalogImageOptions.length > 0) {
       const first = catalogImageOptions[0];
       setImage(first.image);
@@ -601,7 +617,7 @@ export function InferenceContainerDeployModal({
   }, [open, selectedNode, image]);
 
   useEffect(() => {
-    if (!open || activeJobId || isSshManageMode) return;
+    if (!editing) return;
     saveDeployDraft(prefill?.catalogId, {
       deployment: selectedNode?.deployment ?? selectedDeployment,
       name,
@@ -612,7 +628,6 @@ export function InferenceContainerDeployModal({
       prepareAssets,
       runQualify,
       installRuntimeMode,
-      uvPackagePath,
       installLocation,
       sshHost,
       sshPort,
@@ -624,8 +639,7 @@ export function InferenceContainerDeployModal({
       expectedHostKeyFingerprint: sshFingerprint?.fingerprint,
     });
   }, [
-    open,
-    activeJobId,
+    editing,
     prefill?.catalogId,
     selectedNode?.deployment,
     selectedDeployment,
@@ -637,7 +651,6 @@ export function InferenceContainerDeployModal({
     prepareAssets,
     runQualify,
     installRuntimeMode,
-    uvPackagePath,
     installLocation,
     sshHost,
     sshPort,
@@ -647,7 +660,6 @@ export function InferenceContainerDeployModal({
     sshTargetPort,
     sshGpuUuid,
     sshFingerprint?.fingerprint,
-    isSshManageMode,
   ]);
 
   const selectedGpuSlot = useMemo(() => {
@@ -686,63 +698,86 @@ export function InferenceContainerDeployModal({
     }
   };
 
-  useEffect(() => {
+  const catalogId = prefill?.catalogId?.trim() ?? "";
+  const officialCatalogId = effectiveSourceTier === "official" ? catalogId : "";
+  const installWithoutWeights = runtimeMode === "uv_venv" && isWeightPlugin(officialCatalogId);
+  const autoUv = runtimeMode === "uv_venv" && uvChoice.kind === "official";
+  const remoteUv = installLocation === "ssh" && autoUv;
+  const ssh = useMemo<ResolvePluginTargetIn["ssh"]>(() => {
+    const port = Number(sshPort);
     if (
-      !open ||
-      isSshManageMode ||
-      installLocation !== "local" ||
-      !prefill?.catalogId ||
-      !selectedNode ||
-      (!selectedNode.host_os && !selectedNode.host_arch)
-    ) {
-      setResolvedTargetArtifact(null);
-      setTargetUnsupportedReason(null);
+      !remoteUv ||
+      !sshHost.trim() ||
+      !sshUsername.trim() ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535 ||
+      !sshFingerprintConfirmed ||
+      !sshFingerprint
+    )
       return;
+    const identity = {
+      host: sshHost.trim(),
+      port,
+      username: sshUsername.trim(),
+      expected_host_key_fingerprint: sshFingerprint.fingerprint,
+    };
+    if (sshAuthMethod === "password") {
+      if (!sshPassword) return;
+      return { ...identity, auth_method: "password", password: sshPassword };
     }
-    let cancelled = false;
-    const requestedDevice = gpuChoice === "cpu" ? "cpu" : "cuda";
-    void adminPluginDeploymentsApi
-      .resolveTarget({
-        plugin_id: prefill.catalogId,
-        deployment: selectedNode.deployment,
-        execution_mode: installRuntimeMode,
-        device: requestedDevice,
-        target_os: selectedNode.host_os ?? "linux",
-        target_arch: selectedNode.host_arch ?? "amd64",
-        python_version: selectedNode.python_version ?? null,
-        image_ref: installRuntimeMode === "container" ? image.trim() || null : null,
-      })
-      .then((res) => {
-        if (cancelled) return;
-        setResolvedTargetArtifact(res);
-        setTargetUnsupportedReason(null);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setResolvedTargetArtifact(null);
-        if (isTargetUnsupportedError(err)) {
-          setTargetUnsupportedReason(
-            err instanceof Error
-              ? err.message
-              : `当前目标机（${selectedNode.host_os ?? "linux"}/${selectedNode.host_arch ?? "unknown"}）无匹配插件包。`,
-          );
-        } else {
-          setTargetUnsupportedReason(null);
-        }
-      });
-    return () => {
-      cancelled = true;
+    if (!sshPrivateKey.trim()) return;
+    return {
+      ...identity,
+      auth_method: "private_key",
+      private_key: sshPrivateKey,
+      ...(sshPassphrase && { passphrase: sshPassphrase }),
     };
   }, [
-    open,
-    isSshManageMode,
-    installLocation,
-    prefill?.catalogId,
-    selectedNode,
-    installRuntimeMode,
-    gpuChoice,
-    image,
+    remoteUv,
+    sshHost,
+    sshPort,
+    sshUsername,
+    sshFingerprintConfirmed,
+    sshFingerprint,
+    sshAuthMethod,
+    sshPassword,
+    sshPrivateKey,
+    sshPassphrase,
   ]);
+  const deviceId =
+    installLocation === "ssh" ? sshGpuUuid.trim() : gpuChoice === "cpu" ? "" : gpuChoice;
+  const { resolution, resolve } = useInferenceDeployTarget({
+    node: editing && selectedNode?.online ? selectedNode : null,
+    catalogId: runtimeMode === "container" ? catalogId : autoUv ? officialCatalogId : "",
+    mode: runtimeMode,
+    location: installLocation,
+    deviceId: deviceId || null,
+    image: runtimeMode === "container" ? image.trim() : "",
+    ssh,
+    sshTargetPort: remoteUv ? sshTargetPort : undefined,
+  });
+  const uvSource =
+    runtimeMode === "uv_venv"
+      ? selectUvPackage({
+          choice: uvChoice,
+          catalogId: officialCatalogId,
+          roots: configuredBuildRoots,
+          device: deviceId ? "cuda" : "cpu",
+          resolution,
+        })
+      : null;
+  const targetUnsupportedReason =
+    resolution?.status === "failed" && resolution.unsupported
+      ? resolution.message
+      : runtimeMode === "container"
+        ? imageUnsupportedReason
+        : null;
+  const resolvedTargetArtifact = resolution?.status === "resolved" ? resolution.artifact : null;
+
+  useEffect(() => {
+    setImageUnsupportedReason(null);
+  }, [image, selectedNode?.deployment, gpuChoice, installLocation]);
 
   const handleResolveImage = async (): Promise<string | null> => {
     const raw = image.trim();
@@ -762,7 +797,7 @@ export function InferenceContainerDeployModal({
       });
       setImage(resolved.resolved_image);
       setResolvedMeta(resolved);
-      setTargetUnsupportedReason(null);
+      setImageUnsupportedReason(null);
       if (
         resolved.device === "cuda" &&
         selectedNode?.available_gpus.length &&
@@ -775,9 +810,9 @@ export function InferenceContainerDeployModal({
     } catch (err) {
       const msg = err instanceof Error ? err.message : "解析镜像摘要失败，请检查仓库与标签。";
       if (isTargetUnsupportedError(err)) {
-        setTargetUnsupportedReason(msg);
+        setImageUnsupportedReason(msg);
       } else {
-        setTargetUnsupportedReason(null);
+        setImageUnsupportedReason(null);
         setErrorMsg(msg);
       }
       return null;
@@ -795,6 +830,11 @@ export function InferenceContainerDeployModal({
     }
   };
 
+  useEffect(() => {
+    fingerprintProbe.current = null;
+    setProbingFingerprint(false);
+  }, [open, sshHost, sshPort, sshManageTarget]);
+
   const handleProbeSshFingerprint = async () => {
     const cleanedHost = sshHost.trim();
     const parsedSshPort = Number.parseInt(sshPort, 10);
@@ -808,6 +848,8 @@ export function InferenceContainerDeployModal({
     }
     setErrorMsg(null);
     setSshHostKeyDriftAlert(null);
+    const request = Symbol();
+    fingerprintProbe.current = request;
     setProbingFingerprint(true);
     if (!isSshManageMode) {
       setSshFingerprint(null);
@@ -818,6 +860,7 @@ export function InferenceContainerDeployModal({
         host: cleanedHost,
         port: parsedSshPort,
       });
+      if (fingerprintProbe.current !== request) return;
       if (sshManageTarget && probed.fingerprint !== sshManageTarget.expectedHostKeyFingerprint) {
         setSshFingerprint(probed);
         setSshFingerprintConfirmed(false);
@@ -831,21 +874,22 @@ export function InferenceContainerDeployModal({
         setSshFingerprintConfirmed(true);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "获取远程 SSH 主机指纹失败。");
+      if (fingerprintProbe.current === request) {
+        setErrorMsg(err instanceof Error ? err.message : "获取远程 SSH 主机指纹失败。");
+      }
     } finally {
-      setProbingFingerprint(false);
+      if (fingerprintProbe.current === request) setProbingFingerprint(false);
     }
   };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
-    const allowReconcileLockedNode = Boolean(
-      isSshManageMode && sshManageTarget?.reconcileJobId && selectedNode?.online,
-    );
     if (
       !selectedNode?.online ||
-      (!allowReconcileLockedNode && (!selectedNode.available || selectedNode.requires_inspection))
+      (sshManageTarget
+        ? !canManageNode
+        : !selectedNode.available || selectedNode.requires_inspection)
     ) {
       setErrorMsg(
         selectedNode?.reason ?? "所选部署节点当前离线、心跳已过期或待核查，请刷新在线节点后重试。",
@@ -884,7 +928,7 @@ export function InferenceContainerDeployModal({
           manage_ssh: {
             installation_id: sshManageTarget.installationId,
             expected_revision: sshManageTarget.expectedRevision,
-            reconcile_job_id: sshManageTarget.reconcileJobId ?? null,
+            ...(sshManageOperation === "recover" ? { reconcile_job_id: pendingStart } : {}),
             ssh_host: sshManageTarget.sshHost,
             ssh_port: parsedSshPort,
             ssh_username: cleanedUser,
@@ -894,19 +938,28 @@ export function InferenceContainerDeployModal({
             ssh_private_key: sshAuthMethod === "private_key" ? sshPrivateKey : null,
             ssh_passphrase: sshAuthMethod === "private_key" && sshPassphrase ? sshPassphrase : null,
             runtime_mode: sshManageTarget.runtimeMode,
-            operation: sshManageOperation,
-            tail: 120,
+            ...(sshManageTarget.operation === "prepare_weights"
+              ? { operation: sshManageTarget.operation, weights: sshManageTarget.weights }
+              : { operation: sshManageTarget.operation, tail: 120 }),
           },
         });
         setSshPassword("");
         setSshPrivateKey("");
         setSshPassphrase("");
-        setActiveJobId(created.id);
-        onRefreshStatus();
+        if (sshManageTarget.operation === "prepare_weights" && onWeightSubmission) {
+          onWeightSubmission({ kind: "tracking", id: created.id });
+        } else {
+          setActiveJobId(created.id);
+          onRefreshStatus();
+        }
       } catch (err) {
-        setErrorMsg(
-          err instanceof Error ? err.message : "提交远程 SSH 受管操作失败，请检查凭据后重试。",
-        );
+        const message =
+          err instanceof Error ? err.message : "提交远程 SSH 受管操作失败，请检查凭据后重试。";
+        if (sshManageTarget.operation === "prepare_weights" && onWeightSubmission) {
+          onWeightSubmission({ kind: "failed", message });
+        } else {
+          setErrorMsg(message);
+        }
       } finally {
         setSubmitting(false);
       }
@@ -920,8 +973,8 @@ export function InferenceContainerDeployModal({
     if (installLocation === "ssh") {
       const cleanedHost = sshHost.trim();
       const cleanedUser = sshUsername.trim();
-      const parsedSshPort = Number.parseInt(sshPort, 10);
-      const parsedTargetPort = Number.parseInt(sshTargetPort, 10);
+      const parsedSshPort = Number(sshPort);
+      const parsedTargetPort = Number(sshTargetPort);
       if (!cleanedHost || !cleanedUser) {
         setErrorMsg("请填写远程主机地址与 SSH 登录账号。");
         return;
@@ -946,11 +999,11 @@ export function InferenceContainerDeployModal({
         setErrorMsg("请粘贴本次安装用的一次性 SSH 私钥（仅内存转发，不落盘）。");
         return;
       }
-      let finalSshImage: string | null = null;
-      let finalSshPkg: string | null = null;
-      let finalSshPkgUrl: string | null = null;
-      let finalSshPkgSha: string | null = null;
-      if (sshRuntimeMode === "container") {
+      let source;
+      if (uvSource) {
+        if (!uvSource.payload) return;
+        source = { runtime_mode: "uv_venv", source_tier: "official", ...uvSource.payload } as const;
+      } else {
         let candidate = image.trim();
         if (!candidate) {
           setErrorMsg("请展开高级设置或填写要部署的容器镜像。");
@@ -961,24 +1014,12 @@ export function InferenceContainerDeployModal({
           if (!resolved) return;
           candidate = resolved;
         }
-        finalSshImage = candidate;
-      } else {
-        if (effectiveSourceTier !== "official") {
-          setErrorMsg("远程独立 uv 环境仅允许部署受信任的官方插件包。");
-          return;
-        }
-        const trimmedPkg = uvPackagePath.trim();
-        const resolvedUvUrl = resolvedTargetArtifact?.package_url?.trim() || null;
-        const resolvedUvSha = resolvedTargetArtifact?.package_sha256?.trim() || null;
-        if (trimmedPkg) {
-          finalSshPkg = trimmedPkg;
-        } else if (resolvedUvUrl && resolvedUvSha) {
-          finalSshPkgUrl = resolvedUvUrl;
-          finalSshPkgSha = resolvedUvSha;
-        } else {
-          setErrorMsg("请填写远端主机上受信任官方插件包的绝对路径，或选择含官方下载包的目录插件。");
-          return;
-        }
+        source = {
+          runtime_mode: "container",
+          catalog_id: prefill?.catalogId ?? null,
+          source_tier: effectiveSourceTier,
+          image: candidate,
+        } as const;
       }
       setSubmitting(true);
       try {
@@ -987,7 +1028,7 @@ export function InferenceContainerDeployModal({
           expected_deployment: selectedNode.deployment,
           expected_runner_id: selectedNode.runner_id,
           deploy_ssh: {
-            catalog_id: prefill?.catalogId ?? null,
+            ...source,
             name: trimmedName,
             ssh_host: cleanedHost,
             ssh_port: parsedSshPort,
@@ -997,14 +1038,8 @@ export function InferenceContainerDeployModal({
             ssh_password: sshAuthMethod === "password" ? sshPassword : null,
             ssh_private_key: sshAuthMethod === "private_key" ? sshPrivateKey : null,
             ssh_passphrase: sshAuthMethod === "private_key" && sshPassphrase ? sshPassphrase : null,
-            runtime_mode: sshRuntimeMode,
-            image: finalSshImage,
-            package_path: finalSshPkg,
-            package_url: finalSshPkgUrl,
-            package_sha256: finalSshPkgSha,
             host_port: parsedTargetPort,
             gpu_uuid: sshGpuUuid.trim() || null,
-            source_tier: effectiveSourceTier,
           },
         });
         setSshPassword("");
@@ -1022,52 +1057,8 @@ export function InferenceContainerDeployModal({
       }
       return;
     }
-    if (installRuntimeMode === "uv_venv") {
-      if (noExecutionModeReason) {
-        setErrorMsg(noExecutionModeReason);
-        return;
-      }
-      const resolvedUvUrl = resolvedTargetArtifact?.package_url?.trim() || null;
-      const resolvedUvSha = resolvedTargetArtifact?.package_sha256?.trim() || null;
-      const trimmedPkg = uvPackagePath.trim();
-      const usingOfficialPackageUrl = !trimmedPkg && Boolean(resolvedUvUrl && resolvedUvSha);
-      if (!usingOfficialPackageUrl && uvRootsMissingReason) {
-        setErrorMsg(uvRootsMissingReason);
-        return;
-      }
-      if (cudaGpuMissingReason) {
-        setErrorMsg(cudaGpuMissingReason);
-        return;
-      }
-      if (requiredDevice === "cuda" && !selectedGpuSlot) {
-        setErrorMsg("该插件需要 CUDA GPU，请选择可用 GPU 槽位（不会静默改为 CPU）。");
-        return;
-      }
-      if (!trimmedPkg && !usingOfficialPackageUrl) {
-        setErrorMsg(
-          "请填写受信任官方插件包在目标机上的目录路径（含 uv.lock 与 yoao-plugin.json），或选择含官方下载包的目录插件。",
-        );
-        return;
-      }
-      if (
-        trimmedPkg &&
-        Array.isArray(configuredBuildRoots) &&
-        configuredBuildRoots.length > 0 &&
-        (trimmedPkg.split("/").includes("..") ||
-          !configuredBuildRoots.some((root) => {
-            const cleanRoot = root.replace(/\/+$/, "");
-            return trimmedPkg === cleanRoot || trimmedPkg.startsWith(`${cleanRoot}/`);
-          }))
-      ) {
-        setErrorMsg(
-          `插件包路径必须位于节点受控包根目录内（允许目录：${configuredBuildRoots.join(", ")}）。`,
-        );
-        return;
-      }
-      if (effectiveSourceTier !== "official") {
-        setErrorMsg("独立 uv 环境仅隔离依赖而不隔离不可信代码，仅支持受信任官方插件包。");
-        return;
-      }
+    if (uvSource) {
+      if (!uvSource.payload) return;
       const parsedPort = Number.parseInt(hostPort, 10);
       if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
         setErrorMsg("请选择有效的宿主端口。");
@@ -1084,11 +1075,8 @@ export function InferenceContainerDeployModal({
           expected_deployment: selectedNode.deployment,
           expected_runner_id: selectedNode.runner_id,
           deploy_uv: {
-            catalog_id: prefill?.catalogId ?? null,
+            ...uvSource.payload,
             name: trimmedName,
-            package_path: trimmedPkg || null,
-            package_url: usingOfficialPackageUrl ? resolvedUvUrl : null,
-            package_sha256: usingOfficialPackageUrl ? resolvedUvSha : null,
             host_port: parsedPort,
             gpu_resource_id: selectedGpuSlot?.gpu_resource_id ?? null,
             physical_gpu_uuid: selectedGpuSlot?.physical_gpu_uuid ?? null,
@@ -1181,45 +1169,8 @@ export function InferenceContainerDeployModal({
       );
       return;
     }
-    const summary = job.request_summary;
-    if (summary) {
-      if (typeof summary.name === "string") setName(summary.name);
-      if (typeof summary.image === "string") setImage(summary.image);
-      if (typeof summary.host_port === "number") setHostPort(String(summary.host_port));
-      if (typeof summary.cpus === "number") setCpus(String(summary.cpus));
-      const gpuId = typeof summary.gpu_resource_id === "string" ? summary.gpu_resource_id : "cpu";
-      setGpuChoice(gpuId);
-      if (typeof summary.prepare_assets === "boolean") setPrepareAssets(summary.prepare_assets);
-      if (typeof summary.run_qualify === "boolean") setRunQualify(summary.run_qualify);
-      if (job.action === "deploy_inference_ssh") {
-        setInstallLocation("ssh");
-        if (typeof summary.ssh_host === "string") setSshHost(summary.ssh_host);
-        if (typeof summary.ssh_port === "number") setSshPort(String(summary.ssh_port));
-        if (typeof summary.ssh_username === "string") setSshUsername(summary.ssh_username);
-        if (summary.auth_method === "private_key" || summary.auth_method === "password") {
-          setSshAuthMethod(summary.auth_method);
-        }
-        if (summary.runtime_mode === "uv_venv" || summary.runtime_mode === "container") {
-          setSshRuntimeMode(summary.runtime_mode);
-        }
-        if (typeof summary.host_port === "number") setSshTargetPort(String(summary.host_port));
-        if (typeof summary.package_path === "string") setUvPackagePath(summary.package_path);
-        setSshPassword("");
-        setSshPrivateKey("");
-        setSshPassphrase("");
-      } else if (job.action === "deploy_inference_uv" || typeof summary.package_path === "string") {
-        setInstallLocation("local");
-        setInstallRuntimeMode("uv_venv");
-        if (typeof summary.package_path === "string") {
-          setUvPackagePath(summary.package_path);
-        }
-      }
-    }
-    setSelectedDeployment(job.deployment);
-    setActiveJobId(null);
     saveActiveJobId(prefill?.catalogId, null);
-    setShowAdvanced(true);
-    setErrorMsg(null);
+    setFailedJob(job);
     onRefreshStatus();
   };
 
@@ -1235,7 +1186,10 @@ export function InferenceContainerDeployModal({
       saveActiveJobId(prefill?.catalogId, null);
     }
     const resultObj = job.result;
-    if (resultObj && resultObj.trial_ready === false) {
+    if (
+      resultObj?.trial_ready === false &&
+      (!installsWithoutWeights(job) || resultObj.failed_direction)
+    ) {
       const dir =
         typeof resultObj.failed_direction === "string"
           ? resultObj.failed_direction
@@ -1259,6 +1213,7 @@ export function InferenceContainerDeployModal({
   const imageId = `${idPrefix}-image`;
   const imageHintId = `${idPrefix}-image-hint`;
   const cpusId = `${idPrefix}-cpus`;
+  const uvSourceHintId = `${idPrefix}-uv-source-hint`;
   const uvPackageId = `${idPrefix}-uv-package`;
   const uvPackageHintId = `${idPrefix}-uv-package-hint`;
   const sshHostId = `${idPrefix}-ssh-host`;
@@ -1269,17 +1224,16 @@ export function InferenceContainerDeployModal({
   const sshPassphraseId = `${idPrefix}-ssh-passphrase`;
   const sshTargetPortId = `${idPrefix}-ssh-target-port`;
   const sshGpuUuidId = `${idPrefix}-ssh-gpu-uuid`;
-  const sshManageOpHintId = `${idPrefix}-ssh-manage-op-hint`;
 
   const modalTitle = activeJobId
     ? isSshManageMode
       ? "SSH 远程受管实例任务进度与日志"
-      : "推理容器部署进度与日志"
+      : "推理服务部署进度与日志"
     : sshManageTarget
-      ? `SSH 远程实例重新授权 · ${sshManageTarget.displayName}`
+      ? `${SSH_MANAGE_LABELS[sshManageTarget.operation]} · ${sshManageTarget.displayName}`
       : prefill?.displayName
-        ? `部署推理容器 · ${prefill.displayName}`
-        : "部署推理容器";
+        ? `部署推理服务 · ${prefill.displayName}`
+        : "部署推理服务";
 
   return (
     <Modal open={open} onClose={handleCloseModal} title={modalTitle} width={760}>
@@ -1289,8 +1243,16 @@ export function InferenceContainerDeployModal({
           statusLoading={statusLoading}
           showOfflineGuide={!activeJobId}
           selectedDeployment={selectedNode?.deployment ?? null}
-          onSelectDeployment={activeJobId ? undefined : setSelectedDeployment}
-          showRemoteGuide={!activeJobId}
+          onSelectDeployment={
+            activeJobId || isSshManageMode
+              ? undefined
+              : (deployment) => {
+                  setSelectedDeployment(deployment);
+                  setUvChoice({ kind: "official" });
+                  setErrorMsg(null);
+                }
+          }
+          showRemoteGuide={!activeJobId && !isSshManageMode}
           onRefreshStatus={onRefreshStatus}
         />
 
@@ -1322,9 +1284,7 @@ export function InferenceContainerDeployModal({
                 handleCloseModal();
               }}
               onJobCompleted={handleJobCompletedAndClear}
-              onOpenInstallationDetail={
-                completedReachabilityWarning ? undefined : onOpenInstallationDetail
-              }
+              onOpenInstallationDetail={onOpenInstallationDetail}
               onRetryJob={isSshManageMode ? undefined : handleRetryFailedJob}
             />
           </div>
@@ -1349,31 +1309,22 @@ export function InferenceContainerDeployModal({
               </Badge>
             </div>
 
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-foreground">受管运维动作</span>
-              <Select
-                label="受管运维动作"
-                className="w-full"
-                value={sshManageOperation}
-                aria-describedby={sshManageOpHintId}
-                onValueChange={(next) => {
-                  if (
-                    next === "logs" ||
-                    next === "restart" ||
-                    next === "stop" ||
-                    next === "reauth_preflight" ||
-                    next === "uninstall"
-                  ) {
-                    setSshManageOperation(next);
-                    setErrorMsg(null);
-                  }
-                }}
-                items={SSH_MANAGE_OPERATION_ITEMS}
-              />
-              <span id={sshManageOpHintId} className="text-xs text-muted-foreground">
-                仅允许对已登记的受管实例执行固定生命周期动作，核对启动身份后立即断开 SSH。
-              </span>
-            </div>
+            {sshManageTarget.operation === "prepare_weights" && (
+              <p className="m-0 text-sm text-foreground">
+                {sshManageTarget.weights.approved.length === 0
+                  ? "本次将撤销此实例的全部模型授权，保留已下载的文件。"
+                  : `本次仅授权所选的 ${sshManageTarget.weights.approved.length} 个模型组合，按需下载并校验权重。`}
+              </p>
+            )}
+            <p className="m-0 text-xs text-muted-foreground">
+              {!canManageNode
+                ? "节点或实例状态已变化，当前无法执行此操作。请刷新后从实例菜单重新选择。"
+                : sshManageOperation === "recover"
+                  ? "核对原启动作业和远端进程后启用流量，不会再启动一个实例。"
+                  : sshManageOperation === "logs" || sshManageOperation === "reauth_preflight"
+                    ? "只读核验，不会启用实例或解除待核查状态。"
+                    : "核对启动身份后执行操作，完成后断开 SSH。"}
+            </p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1">
@@ -1528,9 +1479,7 @@ export function InferenceContainerDeployModal({
                 variant={sshManageOperation === "uninstall" ? "danger" : "primary"}
                 disabled={
                   submitting ||
-                  !selectedNode?.online ||
-                  (!sshManageTarget.reconcileJobId &&
-                    (!selectedNode.available || selectedNode.requires_inspection)) ||
+                  !canManageNode ||
                   Boolean(sshHostKeyDriftAlert) ||
                   !sshFingerprintConfirmed
                 }
@@ -1539,7 +1488,11 @@ export function InferenceContainerDeployModal({
                   ? "执行中…"
                   : sshManageOperation === "uninstall"
                     ? "授权并卸载远端实例"
-                    : "授权并执行远程动作"}
+                    : sshManageOperation === "recover"
+                      ? "授权并恢复启用"
+                      : sshManageOperation === "prepare_weights"
+                        ? "确认并执行权重任务"
+                        : "授权并执行远程动作"}
               </Button>
             </div>
           </form>
@@ -1553,6 +1506,8 @@ export function InferenceContainerDeployModal({
                 value={installLocation}
                 onValueChange={(next) => {
                   setInstallLocation(next === "ssh" ? "ssh" : "local");
+                  if (next === "ssh") setSshRuntimeMode(installRuntimeMode);
+                  setUvChoice({ kind: "official" });
                   setErrorMsg(null);
                 }}
                 items={[
@@ -1579,6 +1534,8 @@ export function InferenceContainerDeployModal({
                       value={sshHost}
                       onChange={(e) => {
                         setSshHost(e.target.value);
+                        if (uvChoice.kind === "directory")
+                          setUvChoice({ kind: "directory", path: "" });
                         setSshFingerprint(null);
                         setSshFingerprintConfirmed(false);
                       }}
@@ -1599,6 +1556,8 @@ export function InferenceContainerDeployModal({
                       value={sshPort}
                       onChange={(e) => {
                         setSshPort(e.target.value);
+                        if (uvChoice.kind === "directory")
+                          setUvChoice({ kind: "directory", path: "" });
                         setSshFingerprint(null);
                         setSshFingerprintConfirmed(false);
                       }}
@@ -1683,9 +1642,11 @@ export function InferenceContainerDeployModal({
                       label="远端运行方式"
                       className="w-full"
                       value={sshRuntimeMode}
-                      onValueChange={(next) =>
-                        setSshRuntimeMode(next === "uv_venv" ? "uv_venv" : "container")
-                      }
+                      onValueChange={(next) => {
+                        setSshRuntimeMode(next === "uv_venv" ? "uv_venv" : "container");
+                        setUvChoice({ kind: "official" });
+                        setErrorMsg(null);
+                      }}
                       items={[
                         { value: "container", label: "Docker 容器（复用 / 直拉 / SSH 推送）" },
                         { value: "uv_venv", label: "独立 uv 环境（无 Docker，官方包）" },
@@ -1710,7 +1671,7 @@ export function InferenceContainerDeployModal({
                       required
                     />
                     <span id={sshSecretHintId} className="text-xs text-muted-foreground">
-                      凭据仅在内存中单次转发给本机部署器，安装完成后立即清除并断开 SSH。
+                      仅在你点击预检或安装时发送密码，不写入队列或浏览器存储。
                     </span>
                   </div>
                 ) : (
@@ -1730,7 +1691,7 @@ export function InferenceContainerDeployModal({
                         required
                       />
                       <span id={sshSecretHintId} className="text-xs text-muted-foreground">
-                        私钥仅内存解析一次，不落盘、不写队列、不保存在浏览器存储中。
+                        仅在你点击预检或安装时发送私钥和口令，不写入队列或浏览器存储。
                       </span>
                     </div>
                     <div className="flex flex-col gap-1">
@@ -1793,9 +1754,11 @@ export function InferenceContainerDeployModal({
                   label="运行方式"
                   className="w-full"
                   value={installRuntimeMode}
-                  onValueChange={(next) =>
-                    setInstallRuntimeMode(next === "uv_venv" ? "uv_venv" : "container")
-                  }
+                  onValueChange={(next) => {
+                    setPreferredRuntimeMode(next === "uv_venv" ? "uv_venv" : "container");
+                    setUvChoice({ kind: "official" });
+                    setErrorMsg(null);
+                  }}
                   items={[
                     ...(supportsContainer ? [{ value: "container", label: "Docker 容器" }] : []),
                     { value: "uv_venv", label: "独立 uv 环境（无 Docker）" },
@@ -1810,41 +1773,114 @@ export function InferenceContainerDeployModal({
               </div>
             )}
 
-            {(installLocation === "local"
-              ? installRuntimeMode === "uv_venv" && !targetUnsupportedReason
-              : sshRuntimeMode === "uv_venv") && (
-              <div className="flex flex-col gap-1">
-                <label htmlFor={uvPackageId} className="text-xs font-medium text-foreground">
-                  官方插件包目录（目标机路径）
-                </label>
-                <Input
-                  id={uvPackageId}
-                  value={uvPackagePath}
-                  onChange={(e) => setUvPackagePath(e.target.value)}
-                  placeholder={
-                    installLocation === "local" && configuredBuildRoots?.length
-                      ? `${configuredBuildRoots[0].replace(/\/+$/, "")}/${prefill?.catalogId || "rapidocr"}`
-                      : "/opt/yoao-plugins/rapidocr"
-                  }
-                  aria-describedby={uvPackageHintId}
-                  className="font-mono"
-                  required
-                />
-                <span id={uvPackageHintId} className="text-xs text-muted-foreground">
-                  目录内须包含锁定依赖（<span className="font-mono">uv.lock</span> 或{" "}
-                  <span className="font-mono">requirements.lock</span>）与{" "}
-                  <span className="font-mono">yoao-plugin.json</span>
-                  。uv 仅隔离依赖，不隔离不可信代码；进程以非 root 受限身份运行。
-                  {installLocation === "local" &&
-                    Array.isArray(configuredBuildRoots) &&
-                    configuredBuildRoots.length > 0 && (
-                      <>
-                        {" "}
-                        受控包根目录：
-                        <span className="font-mono">{configuredBuildRoots.join(", ")}</span>
-                      </>
-                    )}
+            {installWithoutWeights && (
+              <div className="flex flex-col gap-1 border-l-2 border-primary pl-3">
+                <span className="text-sm font-medium text-foreground">
+                  带按需权重清单的插件包只安装推理服务，不下载模型权重
                 </span>
+                <p className="m-0 text-xs text-muted-foreground">
+                  安装后打开「实例详情」中的「模型权重」，选择需要的模型和变体，确认许可后再下载。未授权的组合不能用于推理。
+                </p>
+              </div>
+            )}
+
+            {uvSource && (
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-foreground">插件包来源</span>
+                <Select
+                  label="插件包来源"
+                  className="w-full"
+                  value={uvSource.kind}
+                  aria-describedby={uvSourceHintId}
+                  items={[
+                    { value: "official", label: "官方自动取包" },
+                    { value: "directory", label: "目标机受控目录" },
+                  ]}
+                  onValueChange={(next) => {
+                    setUvChoice(
+                      next === "directory" ? { kind: "directory", path: "" } : { kind: "official" },
+                    );
+                    setErrorMsg(null);
+                  }}
+                />
+                <span id={uvSourceHintId} className="text-xs text-muted-foreground">
+                  {uvSource.kind === "directory"
+                    ? "仅安装目标机受控目录中的官方插件。uv 隔离依赖，不隔离不可信代码。"
+                    : remoteUv
+                      ? "填写 SSH 凭据并核对指纹后，预检远端系统、架构和 Python 版本。安装时会再次核对。"
+                      : "按本机系统、架构、设备和 Python 版本下载并校验官方插件包。"}
+                </span>
+                {uvSource.kind === "directory" ? (
+                  <>
+                    <label
+                      htmlFor={uvPackageId}
+                      className="mt-2 text-xs font-medium text-foreground"
+                    >
+                      官方插件包目录（目标机路径）
+                    </label>
+                    <Input
+                      id={uvPackageId}
+                      value={uvSource.path}
+                      onChange={(e) => {
+                        setUvChoice({ kind: "directory", path: e.target.value });
+                        setErrorMsg(null);
+                      }}
+                      aria-describedby={uvPackageHintId}
+                      aria-invalid={Boolean(uvSource.error)}
+                      className="font-mono"
+                      required
+                    />
+                    <span id={uvPackageHintId} className="text-xs text-muted-foreground">
+                      目录须包含 yoao-plugin.json 和 uv.lock 或 requirements.lock。
+                      {configuredBuildRoots?.length
+                        ? `受控包根目录：${configuredBuildRoots.join("、")}`
+                        : null}
+                    </span>
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    {remoteUv && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={
+                          !ssh ||
+                          !officialCatalogId ||
+                          !selectedNode?.online ||
+                          resolution?.status === "pending" ||
+                          submitting
+                        }
+                        onClick={() => {
+                          setErrorMsg(null);
+                          void resolve();
+                        }}
+                      >
+                        预检远端并匹配插件包
+                      </Button>
+                    )}
+                    {resolution?.status === "pending" && (
+                      <span role="status">
+                        {remoteUv ? "正在预检远端主机…" : "正在匹配官方插件包…"}
+                      </span>
+                    )}
+                    {uvSource.payload && (
+                      <span role="status" className="text-status-positive">
+                        已匹配官方插件包
+                      </span>
+                    )}
+                    {!remoteUv &&
+                      officialCatalogId &&
+                      !resolution &&
+                      (!selectedNode?.host_os || !selectedNode.host_arch) && (
+                        <span>尚未收到目标机系统和架构，请刷新部署节点信息。</span>
+                      )}
+                    {!remoteUv && uvSource.error && officialCatalogId && (
+                      <Button type="button" size="sm" onClick={() => void resolve()}>
+                        重新匹配插件包
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1858,7 +1894,7 @@ export function InferenceContainerDeployModal({
               </div>
             )}
 
-            {resolvedTargetArtifact && !targetUnsupportedReason && (
+            {resolvedTargetArtifact && !targetUnsupportedReason && !uvSource?.error && (
               <div className="flex flex-wrap items-center gap-3 border-t border-border pt-2 text-xs text-muted-foreground">
                 <span>
                   目标制品解析：
@@ -1877,7 +1913,8 @@ export function InferenceContainerDeployModal({
                 )}
                 {resolvedTargetArtifact.weights.length > 0 && (
                   <span className="font-sans tabular-nums">
-                    关联权重：{resolvedTargetArtifact.weights.length} 项（已启用共享缓存复用）
+                    关联权重：{resolvedTargetArtifact.weights.length} 项
+                    {installWithoutWeights ? "（按需下载）" : "（已启用共享缓存复用）"}
                   </span>
                 )}
               </div>
@@ -1892,12 +1929,12 @@ export function InferenceContainerDeployModal({
               </div>
             )}
 
-            {uvRootsMissingReason && (
+            {uvSource?.error && !targetUnsupportedReason && (
               <div
                 role="alert"
                 className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
               >
-                {uvRootsMissingReason}
+                {uvSource.error}
               </div>
             )}
 
@@ -1950,84 +1987,87 @@ export function InferenceContainerDeployModal({
               </div>
             )}
 
-            {rewriteNotice && <span className="text-xs text-status-info">{rewriteNotice}</span>}
+            {!uvSource && rewriteNotice && (
+              <span className="text-xs text-status-info">{rewriteNotice}</span>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-center gap-3">
                 <span>
-                  自动端口：<span className="font-mono text-foreground">{hostPort || "-"}</span>
+                  {installLocation === "ssh" ? "远端端口" : "自动端口"}：
+                  <span className="font-mono text-foreground">
+                    {(installLocation === "ssh" ? sshTargetPort : hostPort) || "-"}
+                  </span>
                 </span>
-                <span>
-                  CPU：<span className="font-sans tabular-nums text-foreground">{cpus}</span>
-                </span>
+                {!uvSource && (
+                  <span>
+                    CPU：<span className="font-sans tabular-nums text-foreground">{cpus}</span>
+                  </span>
+                )}
                 <span>
                   来源：
                   <span className="text-foreground">
                     {effectiveSourceTier === "official" ? "官方认证（目录校验）" : "第三方 / 自建"}
                   </span>
                 </span>
-                {(selectedNode?.host_os || selectedNode?.host_arch) && (
-                  <span>
-                    目标平台：
-                    <span className="font-mono text-foreground">
-                      {selectedNode.host_os ?? "linux"}/{selectedNode.host_arch ?? "amd64"}
+                {installLocation === "local" &&
+                  (selectedNode?.host_os || selectedNode?.host_arch) && (
+                    <span>
+                      目标平台：
+                      <span className="font-mono text-foreground">
+                        {selectedNode.host_os ?? "linux"}/{selectedNode.host_arch ?? "amd64"}
+                      </span>
                     </span>
-                  </span>
-                )}
+                  )}
               </div>
-              <button
-                type="button"
-                aria-expanded={showAdvanced}
-                onClick={() => setShowAdvanced((prev) => !prev)}
-                className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
-              >
-                {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                <span>端口、镜像与高级设置</span>
-              </button>
+              {(!uvSource || installLocation === "local") && (
+                <button
+                  type="button"
+                  aria-expanded={showAdvanced}
+                  onClick={() => setShowAdvanced((prev) => !prev)}
+                  className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                >
+                  {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <span>{uvSource ? "端口设置" : "端口、镜像与高级设置"}</span>
+                </button>
+              )}
             </div>
 
-            {showAdvanced && (
+            {showAdvanced && (!uvSource || installLocation === "local") && (
               <div className="flex flex-col gap-3">
-                {(installLocation === "local"
-                  ? installRuntimeMode === "container"
-                  : sshRuntimeMode === "container") &&
-                  catalogImageOptions.length > 0 && (
-                    <div className="flex flex-col gap-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-foreground">
-                          节点已有镜像（自动锁定摘要）
-                        </span>
-                        {onOpenBuildImage && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            onClick={() =>
-                              onOpenBuildImage(prefill?.catalogId, prefill?.displayName)
-                            }
-                          >
-                            <Hammer size={12} />
-                            现场构建新镜像
-                          </Button>
-                        )}
-                      </div>
-                      <Select
-                        label="快速选择节点已有镜像"
-                        className="w-full"
-                        placeholder="从节点私有仓库或本地缓存选择插件镜像…"
-                        value={catalogImageOptions.some((o) => o.image === image) ? image : null}
-                        onValueChange={handleSelectCatalogImage}
-                        items={catalogImageOptions.map((item) => ({
-                          value: item.image,
-                          label: formatCatalogImageOption(item),
-                        }))}
-                      />
+                {!uvSource && catalogImageOptions.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-foreground">
+                        节点已有镜像（自动锁定摘要）
+                      </span>
+                      {onOpenBuildImage && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => onOpenBuildImage(prefill?.catalogId, prefill?.displayName)}
+                        >
+                          <Hammer size={12} />
+                          现场构建新镜像
+                        </Button>
+                      )}
                     </div>
-                  )}
+                    <Select
+                      label="快速选择节点已有镜像"
+                      className="w-full"
+                      placeholder="从节点私有仓库或本地缓存选择插件镜像…"
+                      value={catalogImageOptions.some((o) => o.image === image) ? image : null}
+                      onValueChange={handleSelectCatalogImage}
+                      items={catalogImageOptions.map((item) => ({
+                        value: item.image,
+                        label: formatCatalogImageOption(item),
+                      }))}
+                    />
+                  </div>
+                )}
 
-                {(installLocation === "local"
-                  ? installRuntimeMode === "container"
-                  : sshRuntimeMode === "container") && (
+                {!uvSource && (
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor={imageId} className="text-xs font-medium text-foreground">
@@ -2084,41 +2124,36 @@ export function InferenceContainerDeployModal({
                   </div>
                 )}
 
-                {(installLocation === "local"
-                  ? installRuntimeMode === "container"
-                  : sshRuntimeMode === "container") &&
-                  resolvedMeta && (
-                    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs">
-                      <Badge variant="success" dot>
-                        摘要已锁定
-                      </Badge>
-                      {resolvedMeta.plugin_id && (
-                        <span className="font-mono font-medium text-foreground">
-                          {resolvedMeta.plugin_id}
-                          {resolvedMeta.version ? ` v${resolvedMeta.version}` : ""}
-                        </span>
-                      )}
-                      {resolvedMeta.device && (
-                        <Badge variant="outline">{resolvedMeta.device.toUpperCase()}</Badge>
-                      )}
-                      {resolvedMeta.gpu_memory_mb ? (
-                        <span className="font-sans tabular-nums text-muted-foreground">
-                          显存预算 {resolvedMeta.gpu_memory_mb} MB
-                        </span>
-                      ) : null}
-                      {resolvedMeta.models.length > 0 && (
-                        <span className="text-muted-foreground">
-                          模型：<span className="font-mono">{resolvedMeta.models.join(", ")}</span>
-                        </span>
-                      )}
-                      {resolvedMeta.has_prepare_assets && (
-                        <Badge variant="outline">含资产准备</Badge>
-                      )}
-                      {resolvedMeta.has_qualification && (
-                        <Badge variant="outline">含 CUDA 资格校验</Badge>
-                      )}
-                    </div>
-                  )}
+                {!uvSource && resolvedMeta && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs">
+                    <Badge variant="success" dot>
+                      摘要已锁定
+                    </Badge>
+                    {resolvedMeta.plugin_id && (
+                      <span className="font-mono font-medium text-foreground">
+                        {resolvedMeta.plugin_id}
+                        {resolvedMeta.version ? ` v${resolvedMeta.version}` : ""}
+                      </span>
+                    )}
+                    {resolvedMeta.device && (
+                      <Badge variant="outline">{resolvedMeta.device.toUpperCase()}</Badge>
+                    )}
+                    {resolvedMeta.gpu_memory_mb ? (
+                      <span className="font-sans tabular-nums text-muted-foreground">
+                        显存预算 {resolvedMeta.gpu_memory_mb} MB
+                      </span>
+                    ) : null}
+                    {resolvedMeta.models.length > 0 && (
+                      <span className="text-muted-foreground">
+                        模型：<span className="font-mono">{resolvedMeta.models.join(", ")}</span>
+                      </span>
+                    )}
+                    {resolvedMeta.has_prepare_assets && <Badge variant="outline">含资产准备</Badge>}
+                    {resolvedMeta.has_qualification && (
+                      <Badge variant="outline">含 CUDA 资格校验</Badge>
+                    )}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="flex flex-col gap-1">
@@ -2143,22 +2178,24 @@ export function InferenceContainerDeployModal({
                     />
                   </div>
 
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor={cpusId} className="text-xs font-medium text-foreground">
-                      CPU 配额
-                    </label>
-                    <Input
-                      id={cpusId}
-                      type="number"
-                      min={0.5}
-                      max={256}
-                      step={0.5}
-                      value={cpus}
-                      onChange={(e) => setCpus(e.target.value)}
-                      className="tabular-nums"
-                      required
-                    />
-                  </div>
+                  {!uvSource && (
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor={cpusId} className="text-xs font-medium text-foreground">
+                        CPU 配额
+                      </label>
+                      <Input
+                        id={cpusId}
+                        type="number"
+                        min={0.5}
+                        max={256}
+                        step={0.5}
+                        value={cpus}
+                        onChange={(e) => setCpus(e.target.value)}
+                        className="tabular-nums"
+                        required
+                      />
+                    </div>
+                  )}
 
                   <div className="flex flex-col gap-1">
                     <span className="text-xs font-medium text-foreground">来源信任层级</span>
@@ -2170,25 +2207,27 @@ export function InferenceContainerDeployModal({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-foreground">
-                  <label className="inline-flex cursor-pointer items-center gap-2">
-                    <Checkbox
-                      checked={prepareAssets}
-                      onCheckedChange={(v) => setPrepareAssets(Boolean(v))}
-                    />
-                    <span>镜像声明了权重准备命令时自动执行资产准备</span>
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-2">
-                    <Checkbox
-                      checked={runQualify}
-                      disabled={!selectedGpuSlot}
-                      onCheckedChange={(v) => setRunQualify(Boolean(v))}
-                    />
-                    <span className={!selectedGpuSlot ? "text-muted-foreground" : undefined}>
-                      部署时自动运行 GPU 生命周期资格测试（选择 GPU 时默认开启）
-                    </span>
-                  </label>
-                </div>
+                {!uvSource && (
+                  <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-foreground">
+                    <label className="inline-flex cursor-pointer items-center gap-2">
+                      <Checkbox
+                        checked={prepareAssets}
+                        onCheckedChange={(v) => setPrepareAssets(Boolean(v))}
+                      />
+                      <span>镜像声明了权重准备命令时自动执行资产准备</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-2">
+                      <Checkbox
+                        checked={runQualify}
+                        disabled={!selectedGpuSlot}
+                        onCheckedChange={(v) => setRunQualify(Boolean(v))}
+                      />
+                      <span className={!selectedGpuSlot ? "text-muted-foreground" : undefined}>
+                        部署时自动运行 GPU 生命周期资格测试（选择 GPU 时默认开启）
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2211,12 +2250,13 @@ export function InferenceContainerDeployModal({
                 variant="primary"
                 disabled={
                   submitting ||
+                  !editing ||
                   resolvingImage ||
                   !selectedNode?.online ||
                   !selectedNode.available ||
                   selectedNode.requires_inspection ||
                   Boolean(noExecutionModeReason) ||
-                  Boolean(uvRootsMissingReason) ||
+                  (uvSource !== null && !uvSource.payload) ||
                   Boolean(targetUnsupportedReason) ||
                   (installLocation === "local" && Boolean(cudaGpuMissingReason)) ||
                   (installLocation === "ssh" && (!sshFingerprint || !sshFingerprintConfirmed))

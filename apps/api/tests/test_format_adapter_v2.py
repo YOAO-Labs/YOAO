@@ -1645,8 +1645,9 @@ def test_review_fixes_manifest_spec_parity_reserved_group_and_version_validation
     with pytest.raises(ValueError, match="manifest extension.export does not match"):
         validate_manifest_matches_setup(mismatched_export, v2_setup)
 
-    with pytest.raises(ValueError, match="built-in format group"):
-        validate_group_id("yolo")
+    for group in ("yolo", "coco", "mot", "native-json", "png-mask"):
+        with pytest.raises(ValueError, match="built-in format group"):
+            validate_group_id(group)
     with pytest.raises(ValidationError):
         parse_format_adapter_setup_response(
             {**_v2_setup_payload(), "group": "yolo", "group_label": "YOLO"}

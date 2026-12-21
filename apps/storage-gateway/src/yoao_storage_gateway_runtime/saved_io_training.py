@@ -152,17 +152,21 @@ def _same_receipt(response, expected):
 
 def _validate_metadata(fact, head):
     size = head.get("ContentLength")
+    metadata = head.get("Metadata", {})
     if (
         type(size) is not int
         or not 0 <= size <= 24 * 1024**3
         or (fact["size_bytes"] is not None and size != fact["size_bytes"])
         or not isinstance(head.get("ETag"), str)
         or not head["ETag"]
-        or any(
-            head.get("Metadata", {}).get(key) != value
-            for key, value in fact.get("meta", {}).items()
+        or any(metadata.get(key) != value for key, value in fact["meta"].items())
+        or ("preview-id" in fact["meta"] and metadata.get("sha256") != fact["sha256"])
+        or (
+            fact["etag"] is not None
+            and (
+                fact["etag"] != head["ETag"] or fact["version"] != head.get("VersionId")
+            )
         )
-        or (fact["etag"] is not None and fact["etag"] != head["ETag"])
         or head.get("DeleteMarker")
         or head.get("ContentRange") is not None
     ):
@@ -235,13 +239,17 @@ class _VerifiedBody:
         self.download.close()
 
 
-async def _verified_download(pin, fact, head):
+async def _verified_download(context, pin, fact, head):
     opened = await pin.get(if_match=head["ETag"])
-    if opened.length != head["ContentLength"] or not _same_receipt(
-        opened.metadata, head
-    ):
-        opened.close()
-        raise _invalid()
+    try:
+        _validate_metadata(fact, opened.metadata)
+        if opened.length != head["ContentLength"] or not _same_receipt(
+            opened.metadata, head
+        ):
+            raise _invalid()
+    except BaseException:
+        await context.run(opened.close)
+        raise
     return _VerifiedBody(opened, fact)
 
 
@@ -251,7 +259,7 @@ async def _download(context, subject, _body=None):
     pin, head = await _exact(context, fact)
     if args[-1]["if_match"] not in (None, head["ETag"]):
         raise _denied()
-    verified = await _verified_download(pin, fact, head)
+    verified = await _verified_download(context, pin, fact, head)
 
     async def after_body():
         verified.verify()
@@ -268,13 +276,27 @@ async def _download(context, subject, _body=None):
 
 
 async def _drain(context, pin, fact, head):
-    verified = await _verified_download(pin, fact, head)
+    verified = await _verified_download(context, pin, fact, head)
     try:
         while await context.run(verified.read, 1024 * 1024):
             pass
         verified.verify()
     finally:
         await context.run(verified.close)
+
+
+async def _verify_upload(context, subject, _body=None):
+    """Reconcile a channel write without creating a receipt or returning its bytes."""
+    args = _arguments(subject, "upload")
+    if args[1] not in {"run", "preview"}:
+        raise _denied()
+    fact = await _capture(context, args)
+    if fact["etag"] is None:
+        raise _invalid()
+    pin, head = await _exact(context, fact)
+    await _drain(context, pin, fact, head)
+    await _recheck(context, args, fact)
+    return _receipt(fact, head)
 
 
 async def _upload(context, subject, body):
@@ -286,13 +308,15 @@ async def _upload(context, subject, body):
         raise _invalid()
     await context.run(body.seek, 0)
     await _recheck(context, args, fact)
-    fact = await _record(context, args, None)
-    pin = await _pin(context, fact)
+    channel = args[1] in {"run", "preview"}
     written = None
     if fact["etag"] is None:
+        if await _record(context, args, None) != fact:
+            raise _denied()
+        pin = await _pin(context, fact)
         options = args[-1]
         metadata = dict(fact["meta"])
-        if args[1] == "dataset" and args[4].startswith("media:"):
+        if channel or (args[1] == "dataset" and args[4].startswith("media:")):
             metadata["sha256"] = fact["sha256"]
         try:
             written = await pin.put(
@@ -304,7 +328,11 @@ async def _upload(context, subject, body):
                 multipart=options["multipart"],
             )
         except SavedIOError as exc:
-            if exc.unsettled or exc.storage_code not in _CONDITIONAL_CONFLICT:
+            if (
+                channel
+                or exc.unsettled
+                or exc.storage_code not in _CONDITIONAL_CONFLICT
+            ):
                 raise
     try:
         if written is not None:
@@ -317,7 +345,14 @@ async def _upload(context, subject, body):
             pin, head = await _exact(context, fact)
         await _drain(context, pin, fact, head)
         await _recheck(context, args, fact)
-        await _record(context, args, _receipt(fact, head))
+        if fact["etag"] is None:
+            recorded = await _record(context, args, _receipt(fact, head))
+            if recorded != {
+                **fact,
+                "etag": head["ETag"],
+                "version": head.get("VersionId"),
+            }:
+                raise _denied()
     except Exception:
         if written is not None:
             raise _invalid(unsettled=True) from None
@@ -329,7 +364,10 @@ async def _upload(context, subject, body):
             current = _same_receipt(after, head)
         except SavedIOError:
             pass
-    return {"created": written is not None, "receipt": written, "current": current}
+    result = {"created": written is not None, "receipt": written, "current": current}
+    if channel:
+        result["verified"] = _receipt(fact, head)
+    return result
 
 
 async def _sign_download(context, subject, _body=None):
@@ -434,6 +472,7 @@ def register(registry):
     registry.add("training", "sign_download", "command", _sign_download, access="read")
     registry.add("training", "sign_upload", "command", _sign_upload, access="write")
     registry.add("training", "upload", "upload", _upload, access="write")
+    registry.add("training", "verify_upload", "command", _verify_upload, access="write")
     registry.add(
         "training", "discard_report", "command", _discard_report, access="cleanup"
     )

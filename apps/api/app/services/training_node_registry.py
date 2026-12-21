@@ -30,9 +30,10 @@ _GPU_UUID_RE = re.compile(
 )
 _CONTROL_CHAR_RE = re.compile(r"[\r\n\x00]")
 _SCOPED_TOKEN_PREFIX = "yoao_tn_"
-_REPO_ROOT = Path(__file__).resolve().parents[4]
+_PARENTS = Path(__file__).resolve().parents
+TRAINING_PROGRAM_ROOT = _PARENTS[4] if len(_PARENTS) > 4 else Path("/opt/yoao")
 _SYSTEMD_TEMPLATE_PATH = (
-    _REPO_ROOT / "infra" / "systemd" / "yoao-training-executor@.service.in"
+    TRAINING_PROGRAM_ROOT / "infra" / "systemd" / "yoao-training-executor@.service.in"
 )
 
 
@@ -90,7 +91,15 @@ def normalize_api_base_url(api_base_url: str) -> str:
     return cleaned
 
 
-def resolve_executor_api_url(api_base_url: str) -> str:
+def resolve_executor_api_url(
+    api_base_url: str, *, control_channel_port: int | None = None
+) -> str:
+    if control_channel_port is not None:
+        if not isinstance(control_channel_port, int) or not (
+            1024 <= control_channel_port <= 65535
+        ):
+            raise TrainingNodeError(f"受限控制通道端口非法：{control_channel_port!r}")
+        api_base_url = f"http://127.0.0.1:{control_channel_port}"
     return f"{normalize_api_base_url(api_base_url)}/api/v1/internal/training"
 
 
@@ -209,18 +218,9 @@ def build_slot_supervisor_env_lines(
     token_file_path: str,
     control_channel_port: int | None = None,
 ) -> list[str]:
-    if control_channel_port is not None:
-        if (
-            isinstance(control_channel_port, bool)
-            or not isinstance(control_channel_port, int)
-            or not (1024 <= control_channel_port <= 65535)
-        ):
-            raise TrainingNodeError(f"受限控制通道端口非法：{control_channel_port!r}")
-        executor_api_url = (
-            f"http://127.0.0.1:{control_channel_port}/api/v1/internal/training"
-        )
-    else:
-        executor_api_url = resolve_executor_api_url(api_base_url)
+    executor_api_url = resolve_executor_api_url(
+        api_base_url, control_channel_port=control_channel_port
+    )
     purpose = str(slot["purpose"]).strip()
     if purpose not in {"training", "preview"}:
         raise TrainingNodeError(f"未知的槽位用途：{purpose!r}")
@@ -274,7 +274,7 @@ def build_slot_supervisor_env_lines(
     return lines
 
 
-def _resolve_training_systemd_template() -> Path:
+def resolve_training_systemd_template() -> Path:
     program_dir = os.environ.get("YOAO_PROGRAM_DIR", "").strip()
     if program_dir:
         candidate = (
@@ -295,7 +295,7 @@ def render_training_executor_systemd_unit(
     slot_env_dir: str = "/etc/yoao/training-slots",
     executor_python: str = "/opt/yoao/apps/training-executor/.venv/bin/python",
 ) -> str:
-    template = _resolve_training_systemd_template().read_text(encoding="utf-8")
+    template = resolve_training_systemd_template().read_text(encoding="utf-8")
     return (
         template.replace("@REPO_ROOT@", repo_root.rstrip("/"))
         .replace("@STATE_ROOT@", state_root.rstrip("/"))
@@ -380,6 +380,60 @@ def render_redacted_status_command(node_id: str, *, user_systemd: bool = True) -
     scope_flag = "--user " if user_systemd else ""
     pattern = shlex.quote(f"yoao-training-executor@{node_id}-*.service")
     return f"systemctl {scope_flag}list-units {pattern}"
+
+
+def _channel_slots(node: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if node.get("revoked"):
+        return []
+    return [
+        {
+            "slot_id": slot["slot_id"],
+            "token_sha256": slot["token_sha256"],
+            "purpose": slot["purpose"],
+        }
+        for slot in node.get("slots", ())
+        if slot.get("installed") and not slot.get("revoked")
+    ]
+
+
+def channel_slots_sha256(slots: list[dict[str, Any]]) -> str:
+    canonical = sorted(
+        (slot["slot_id"], slot["purpose"], slot["token_sha256"]) for slot in slots
+    )
+    return hashlib.sha256(
+        json.dumps(canonical, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _verified_control_channel_port(node: Mapping[str, Any]) -> int | None:
+    target = node.get("ssh_target")
+    if node["install_mode"] != "ssh" or node.get("revoked") or not target:
+        return None
+    from app.services.training_remote_channel import (
+        get_training_channel_store,
+        training_channel_is_active_and_usable,
+    )
+
+    channel = get_training_channel_store().get_channel(node["node_id"])
+    if not channel or not training_channel_is_active_and_usable(channel)[0]:
+        return None
+    if (
+        channel.get("node_id") != node["node_id"]
+        or channel.get("ssh_host") != node["host"]
+        or channel.get("ssh_port") != target["port"]
+        or channel.get("ssh_username") != target["username"]
+        or channel.get("expected_host_key_fingerprint")
+        != target["host_key_fingerprint"]
+    ):
+        return None
+    slots = _channel_slots(node)
+    if (
+        not slots
+        or any(not s["installed"] and not s["revoked"] for s in node["slots"])
+        or channel.get("slots_sha256") != channel_slots_sha256(slots)
+    ):
+        return None
+    return channel["remote_bind_port"]
 
 
 class TrainingNodeRegistry:
@@ -527,12 +581,16 @@ class TrainingNodeRegistry:
         )
         draining_any = any(s["draining"] for s in slots if not s["revoked"])
         api_base = normalize_api_base_url(str(node["api_base_url"]))
+        port = _verified_control_channel_port(node)
         return {
             "node_id": str(node["node_id"]),
             "host": str(node["host"]),
             "install_mode": node["install_mode"],
             "api_base_url": api_base,
-            "executor_api_url": resolve_executor_api_url(api_base),
+            "executor_api_url": resolve_executor_api_url(
+                api_base, control_channel_port=port
+            ),
+            "control_channel_port": port,
             "preview_slot_id": str(node.get("preview_slot_id") or PREVIEW_SLOT_ID),
             "lifecycle_state": node_state,
             "draining": draining_any,
@@ -586,6 +644,11 @@ class TrainingNodeRegistry:
             now_dt=now_dt,
             preview_runtime_qualifier=preview_runtime_qualifier,
         )
+
+    def channel_slots(self, node_id: str) -> list[dict[str, Any]]:
+        """Keep draining supervisors authenticated until their lease ends."""
+        node = self._read_raw()["nodes"].get(node_id)
+        return _channel_slots(node) if node else []
 
     def active_training_slots(
         self, *, include_draining: bool = False
@@ -791,6 +854,7 @@ class TrainingNodeRegistry:
                 str(existing["host"]).strip() != cleaned_host
                 or existing_api != cleaned_api
                 or existing.get("install_mode") != install_mode
+                or (install_mode == "ssh" and existing.get("ssh_target") != ssh_target)
             )
             removed_slot_ids = set(active_existing.keys()) - set(
                 desired_by_slot_id.keys()

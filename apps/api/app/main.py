@@ -89,7 +89,9 @@ async def lifespan(app: FastAPI):
             "error tracking is disabled. Set SENTRY_DSN in .env to enable."
         )
     from app.services.managed_inference_auth import initialize_default_credentials
+    from app.services.plugin_control_access import initialize_control_capabilities
 
+    initialize_control_capabilities()
     credential_states = initialize_default_credentials()
     if "invalid" in credential_states.values():
         logger.warning("Some managed inference credential stores are unavailable")

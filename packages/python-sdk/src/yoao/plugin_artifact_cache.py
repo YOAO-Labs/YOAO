@@ -1272,10 +1272,16 @@ class PluginArtifactCache:
         offline: bool = False,
     ) -> list[MaterializedWeight]:
         """Ensure and hardlink/copy all verified weights into an installation's data dir."""
-        resolved_data = Path(target_data_dir).expanduser().resolve()
+        resolved_data = Path(target_data_dir).expanduser().absolute()
+        if resolved_data.resolve() != resolved_data:
+            raise ArtifactCacheError("权重目录不得使用符号链接")
         resolved_data.mkdir(mode=0o700, parents=True, exist_ok=True)
         results: list[MaterializedWeight] = []
         for spec in weights:
+            rel = validate_safe_artifact_relpath(spec.path)
+            dest = resolved_data / rel
+            if dest.resolve() != dest:
+                raise ArtifactCacheError(f"权重落盘路径不得使用符号链接：{rel}")
             cached = self.ensure_weight(
                 spec,
                 owner_ref=owner_ref,
@@ -1288,26 +1294,24 @@ class PluginArtifactCache:
                 enforce_license_acceptance=enforce_license_acceptance,
                 offline=offline,
             )
-            rel = validate_safe_artifact_relpath(spec.path)
-            dest = (resolved_data / rel).resolve()
-            if dest != resolved_data and resolved_data not in dest.parents:
-                raise ArtifactCacheError(f"权重落盘路径越出目标数据目录：{rel}")
-            dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-            if dest.exists() or dest.is_symlink():
-                dest.unlink()
-            linked = False
-            try:
-                os.link(cached.blob_path, dest)
-                linked = True
-            except OSError as exc:
-                if exc.errno not in {
-                    errno.EXDEV,
-                    errno.EPERM,
-                    errno.EACCES,
-                    errno.EOPNOTSUPP,
-                }:
-                    raise
-                shutil.copy2(cached.blob_path, dest)
+            linked = dest.exists() and dest.samefile(cached.blob_path)
+            if not linked:
+                dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=dest.parent) as staging:
+                    staged = Path(staging) / dest.name
+                    try:
+                        os.link(cached.blob_path, staged)
+                        linked = True
+                    except OSError as exc:
+                        if exc.errno not in {
+                            errno.EXDEV,
+                            errno.EPERM,
+                            errno.EACCES,
+                            errno.EOPNOTSUPP,
+                        }:
+                            raise
+                        shutil.copy2(cached.blob_path, staged)
+                    os.replace(staged, dest)
             results.append(
                 MaterializedWeight(
                     weight_id=cached.weight_id,

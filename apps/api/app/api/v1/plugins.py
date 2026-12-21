@@ -17,6 +17,7 @@ from app.api.v1.admin_plugin_installations import (
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db, require_roles
+from app.modules.labeling.format_adapter_contract import BuiltinFormatVariant
 from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
@@ -29,7 +30,11 @@ from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.mask_formats.catalog import registry as format_registry
-from app.services.mask_formats.dynamic_registry import builtin_format_record
+from app.services.mask_formats.dynamic_registry import (
+    get_builtin_record,
+    list_builtin_format_records,
+    transition_builtin_family,
+)
 from app.services.plugin_catalog_sync import (
     PluginCatalogSyncError,
     RemotePluginCatalogResponse,
@@ -78,6 +83,7 @@ class PublicPluginCatalogStatusItem(BaseModel):
     ]
     capabilities: list[str] = Field(default_factory=list)
     media_types: list[str] = Field(default_factory=list)
+    variants: list[BuiltinFormatVariant] = Field(default_factory=list)
     required_by: list[str] = Field(default_factory=list)
     can_disable: bool = True
     disable_blocker_reason: str | None = None
@@ -170,6 +176,7 @@ async def _enqueue_inference_container_start(
     actor: IdentityActorFacts,
     request: Request,
     installation_id: UUID,
+    execution_mode: str,
     expected_revision: int,
 ) -> PluginInstanceStartResponse:
     """Queue a controlled container restart/start job on the host plugin deployer runner."""
@@ -178,6 +185,7 @@ async def _enqueue_inference_container_start(
             DeployerConflict,
             DeployerUnavailable,
             PluginDeployJobStore,
+            launch_identity_snapshot,
             plugin_deploy_operations_directory,
         )
     except ImportError:
@@ -209,12 +217,18 @@ async def _enqueue_inference_container_start(
             },
         )
 
+    evidence = await InferenceTopologyData(db).get_plugin_installation_evidence(
+        installation_id
+    )
     try:
         job = store.reserve(
             action="start_inference_container",
             payload={
                 "installation_id": str(installation_id),
                 "expected_revision": expected_revision,
+                "expected_launch_identity": launch_identity_snapshot(
+                    execution_mode, evidence
+                ),
             },
             requested_by_id=str(actor.id),
             requested_by_role=actor.role,
@@ -378,14 +392,7 @@ async def get_plugin_catalog_status(
 
     try:
         fmt_store = FormatAdapterStorePostgresData(db)
-        builtin_states = {
-            state.format_id: state for state in await fmt_store.list_builtin_states()
-        }
-        for builtin_adapter in format_registry.list():
-            record = builtin_format_record(
-                builtin_adapter.descriptor,
-                builtin_states.get(builtin_adapter.descriptor.format_id),
-            )
+        for record in await list_builtin_format_records(db, store=fmt_store):
             items.append(
                 PublicPluginCatalogStatusItem(
                     extension_point="format_adapter",
@@ -398,6 +405,7 @@ async def get_plugin_catalog_status(
                     status=record.status,
                     capabilities=list(record.capabilities),
                     media_types=list(record.media_types),
+                    variants=record.variants,
                     required_by=list(record.required_by),
                     can_disable=record.can_disable,
                     disable_blocker_reason=record.disable_blocker_reason,
@@ -600,14 +608,7 @@ async def list_manageable_plugin_instances(
 
     try:
         fmt_store = FormatAdapterStorePostgresData(db)
-        builtin_states = {
-            state.format_id: state for state in await fmt_store.list_builtin_states()
-        }
-        for builtin_adapter in format_registry.list():
-            record = builtin_format_record(
-                builtin_adapter.descriptor,
-                builtin_states.get(builtin_adapter.descriptor.format_id),
-            )
+        for record in await list_builtin_format_records(db, store=fmt_store):
             items.append(
                 ManageablePluginInstanceOut(
                     extension_point="format_adapter",
@@ -880,6 +881,7 @@ async def start_manageable_plugin_instance(
             actor=actor,
             request=request,
             installation_id=inst_uuid,
+            execution_mode=inst.execution_mode,
             expected_revision=body.expected_revision,
         )
         response.status_code = 202
@@ -892,8 +894,8 @@ async def start_manageable_plugin_instance(
         except ValueError:
             builtin_adapter = None
         if builtin_adapter is not None:
-            existing_state = await store.get_builtin_state(instance_id)
-            current_status = existing_state.status if existing_state else "active"
+            record = await get_builtin_record(store, builtin_adapter.descriptor)
+            current_status = record.status
             if current_status == "active":
                 raise HTTPException(
                     status_code=409,
@@ -903,12 +905,8 @@ async def start_manageable_plugin_instance(
                     },
                 )
             try:
-                state = await store.transition_builtin_state(
-                    {
-                        "format_id": instance_id,
-                        "expected_revision": body.expected_revision,
-                        "target_status": "active",
-                    }
+                state = await transition_builtin_family(
+                    store, builtin_adapter.descriptor, body.expected_revision, "active"
                 )
             except FormatAdapterStoreError as exc:
                 raise HTTPException(

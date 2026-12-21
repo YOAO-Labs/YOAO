@@ -35095,65 +35095,6 @@
       "reason": "not-implemented"
     },
     {
-      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/forwarder-state",
-      "method": "POST",
-      "path": "/api/v1/admin/inference-data-channels/{registry_id}/forwarder-state",
-      "operation_id": "report_forwarder_state_api_v1_admin_inference_data_channels__registry_id__forwarder_state_post",
-      "summary": "Report Forwarder State",
-      "description": null,
-      "tags": [
-        "admin-inference-data-channels"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "registry_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Registry Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ForwarderStateUpdateIn"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/probe",
       "method": "POST",
       "path": "/api/v1/admin/inference-data-channels/{registry_id}/probe",
@@ -35884,7 +35825,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/PluginInstallationCommand"
+              "$ref": "#/components/schemas/PluginQuiesceRequest"
             }
           }
         }
@@ -37224,6 +37165,56 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/runners/channel-state",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/runners/channel-state",
+      "operation_id": "report_runner_channel_state_api_v1_admin_plugin_deployments_runners_channel_state_post",
+      "summary": "Report Runner Channel State",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Report Runner Channel State Api V1 Admin Plugin Deployments Runners Channel State Post",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RunnerChannelState"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/plugin-deployments/runners/claim",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/runners/claim",
@@ -38291,7 +38282,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/TrainingNodeDataChannelAuthorizeIn"
+              "$ref": "#/components/schemas/ChannelAuthorization"
             }
           }
         }
@@ -38360,66 +38351,6 @@
                   "type": "null"
                 }
               ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/training/nodes/{node_id}/data-channel/forwarder-state",
-      "method": "POST",
-      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/forwarder-state",
-      "operation_id": "update_training_node_data_channel_forwarder_state_api_v1_admin_training_nodes__node_id__data_channel_forwarder_state_post",
-      "summary": "Update Training Node Data Channel Forwarder State",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "node_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Node Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response Update Training Node Data Channel Forwarder State Api V1 Admin Training Nodes  Node Id  Data Channel Forwarder State Post",
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/TrainingNodeDataChannelForwarderStateIn"
             }
           }
         }
@@ -43171,6 +43102,58 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ExecutorUpload"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/internal/training/channel/probe",
+      "method": "POST",
+      "path": "/api/v1/internal/training/channel/probe",
+      "operation_id": "channel_control_probe_api_v1_internal_training_channel_probe_post",
+      "summary": "Channel Control Probe",
+      "description": null,
+      "tags": [
+        "training-executor"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "x-training-executor-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Training-Executor-Token",
+            "type": "string",
+            "default": ""
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ChannelProbeIn"
             }
           }
         }
@@ -55599,7 +55582,14 @@
       ],
       "responses": {
         "200": {
-          "description": "Successful Response"
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskLockHeartbeatResponse"
+              }
+            }
+          }
         },
         "422": {
           "description": "Validation Error",
@@ -72560,12 +72550,19 @@
           "annotation": "int",
           "required": true,
           "default": null
+        },
+        {
+          "name": "process_exit",
+          "kind": "keyword_only",
+          "annotation": "PluginProcessExit | None",
+          "required": false,
+          "default": null
         }
       ],
       "return_type": "PluginQuiesceResponse",
       "python_only": false,
       "constructed_models": [
-        "PluginInstallationCommand"
+        "PluginQuiesceRequest"
       ],
       "direct_api_operations": [
         "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/quiesce"

@@ -8,7 +8,9 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.labeling.format_adapter_contract import (
+    BUILTIN_FORMAT_GROUPS,
     BuiltinFormatState,
+    BuiltinFormatVariant,
     FORMAT_ADAPTER_PROTOCOL_V2,
     FormatAdapterPluginRecord,
     FormatAdapterPluginSecret,
@@ -19,6 +21,7 @@ from app.modules.labeling.format_adapter_security import (
     decrypt_adapter_token,
 )
 from app.modules.labeling.format_adapter_store_postgres import (
+    FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
 )
 
@@ -84,7 +87,7 @@ def descriptor_from_plugin(
     if plugin.protocol_version == FORMAT_ADAPTER_PROTOCOL_V2:
         import_spec = plugin.import_spec or {}
         export_spec = plugin.export_spec or {}
-        group = plugin.group
+        group = None if plugin.group in BUILTIN_FORMAT_GROUPS else plugin.group
         group_label = (plugin.group_label or plugin.group) if group else None
         group_description = plugin.group_description if group else None
         import_capability = (
@@ -173,23 +176,70 @@ def _builtin_option_schema(descriptor: FormatDescriptor) -> dict[str, Any]:
     return schema
 
 
-def builtin_format_record(
-    descriptor: FormatDescriptor,
-    state: BuiltinFormatState | None,
-) -> FormatAdapterPluginRecord:
-    required_by = sorted(descriptor.required_by)
-    capabilities = [
+_REPRESENTATIVES = {"png-mask": "indexed-png", "native-json": "native_json"}
+
+
+def _family_id(descriptor: FormatDescriptor) -> str:
+    key = descriptor.group or descriptor.format_id
+    return _REPRESENTATIVES.get(key, key)
+
+
+_FAMILIES: dict[str, list[FormatDescriptor]] = {}
+for _adapter in registry.list():
+    _descriptor = _adapter.descriptor
+    _FAMILIES.setdefault(_family_id(_descriptor), []).append(_descriptor)
+
+
+def _capabilities(descriptor: FormatDescriptor) -> list[str]:
+    return [
         *(["import"] if descriptor.import_capability is not None else []),
         *(["export"] if descriptor.export_capability is not None else []),
     ]
+
+
+def _family_state(
+    members: list[FormatDescriptor], states: dict[str, BuiltinFormatState]
+) -> BuiltinFormatState | None:
+    rows = [states[d.format_id] for d in members if d.format_id in states]
+    if any(d.required_by for d in members):
+        rows = [row for row in rows if row.status == "active"]
+    return max(
+        rows,
+        key=lambda row: (row.status == "disabled", row.revision, row.updated_at),
+        default=None,
+    )
+
+
+def builtin_format_record(
+    descriptor: FormatDescriptor,
+    states: dict[str, BuiltinFormatState],
+) -> FormatAdapterPluginRecord:
+    members = _FAMILIES[_family_id(descriptor)]
+    state = _family_state(members, states)
+    required_by = sorted({item for d in members for item in d.required_by})
+    variants = [
+        BuiltinFormatVariant(
+            format_id=d.format_id,
+            label=d.label,
+            media_types=sorted(d.media_types),
+            capabilities=_capabilities(d),
+        )
+        for d in members
+        if len(members) > 1 and d.format_id != "yolo"
+    ]
+    capabilities = sorted(
+        {cap for d in members for cap in _capabilities(d)}, reverse=True
+    )
     updated_at = state.updated_at if state is not None else _BUILTIN_EPOCH
     return FormatAdapterPluginRecord(
         id=uuid.uuid5(
             uuid.NAMESPACE_URL, f"yoao:builtin-format:{descriptor.format_id}"
         ),
         format_id=descriptor.format_id,
-        display_name=descriptor.label,
-        description=descriptor.description,
+        display_name="Ultralytics YOLO"
+        if descriptor.group == "yolo"
+        else descriptor.group_label or descriptor.label,
+        description=descriptor.group_description or descriptor.description,
         homepage=None,
         source_tier="builtin",
         mode="builtin",
@@ -199,7 +249,8 @@ def builtin_format_record(
         protocol_version="yoao-format-adapter/builtin",
         adapter_version=descriptor.adapter_version,
         manifest_version=descriptor.manifest_version,
-        media_types=sorted(descriptor.media_types),
+        media_types=sorted({m for d in members for m in d.media_types}),
+        variants=variants,
         capabilities=capabilities,
         option_schema=_builtin_option_schema(descriptor),
         manifest=None,
@@ -213,14 +264,24 @@ def builtin_format_record(
     )
 
 
+async def _builtin_states(
+    store: FormatAdapterStorePostgresData,
+) -> dict[str, BuiltinFormatState]:
+    return {row.format_id: row for row in await store.list_builtin_states()}
+
+
 async def list_disabled_builtin_format_ids(db: AsyncSession) -> frozenset[str]:
-    states = await FormatAdapterStorePostgresData(db).list_builtin_states()
-    return frozenset(state.format_id for state in states if state.status == "disabled")
+    states = await _builtin_states(FormatAdapterStorePostgresData(db))
+    return frozenset(
+        d.format_id
+        for members in _FAMILIES.values()
+        if (state := _family_state(members, states)) and state.status == "disabled"
+        for d in members
+    )
 
 
 async def is_builtin_format_disabled(db: AsyncSession, format_id: str) -> bool:
-    state = await FormatAdapterStorePostgresData(db).get_builtin_state(format_id)
-    return state is not None and state.status == "disabled"
+    return format_id in await list_disabled_builtin_format_ids(db)
 
 
 async def list_builtin_format_records(
@@ -229,15 +290,48 @@ async def list_builtin_format_records(
     store: FormatAdapterStorePostgresData | None = None,
 ) -> list[FormatAdapterPluginRecord]:
     resolved_store = store or FormatAdapterStorePostgresData(db)
-    states = {
-        state.format_id: state for state in await resolved_store.list_builtin_states()
-    }
+    states = await _builtin_states(resolved_store)
     return [
-        builtin_format_record(
-            adapter.descriptor, states.get(adapter.descriptor.format_id)
-        )
-        for adapter in registry.list()
+        builtin_format_record(registry.get(key).descriptor, states)
+        for key in _FAMILIES
+        if key != "voc"
     ]
+
+
+async def get_builtin_record(
+    store: FormatAdapterStorePostgresData,
+    descriptor: FormatDescriptor,
+) -> FormatAdapterPluginRecord:
+    return builtin_format_record(descriptor, await _builtin_states(store))
+
+
+async def transition_builtin_family(
+    store: FormatAdapterStorePostgresData,
+    descriptor: FormatDescriptor,
+    expected_revision: int,
+    target_status: str,
+) -> FormatAdapterPluginRecord:
+    states = await _builtin_states(store)
+    current = builtin_format_record(descriptor, states)
+    if target_status == "disabled" and not current.can_disable:
+        raise FormatAdapterStoreError("builtin_format_required")
+    if current.revision != expected_revision:
+        raise FormatAdapterStoreError("format_adapter_revision_conflict")
+    if current.status == target_status:
+        raise FormatAdapterStoreError("format_adapter_status_unchanged")
+    for member in _FAMILIES[_family_id(descriptor)]:
+        key = member.format_id
+        previous = states.get(key)
+        if (previous.status if previous else "active") == target_status:
+            continue
+        states[key] = await store.transition_builtin_state(
+            {
+                "format_id": key,
+                "expected_revision": previous.revision if previous else 1,
+                "target_status": target_status,
+            }
+        )
+    return builtin_format_record(descriptor, states)
 
 
 def _matches_filters(

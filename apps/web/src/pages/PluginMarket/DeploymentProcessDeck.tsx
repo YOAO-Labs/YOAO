@@ -346,6 +346,67 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: Rocket,
       },
     ];
+  } else if (action.endsWith("_data_channel")) {
+    stages = action.startsWith("open_")
+      ? [
+          {
+            id: "validating",
+            label: "校验目标和授权",
+            estimateMs: 3000,
+            accent: STAGE_ACCENTS.sky,
+            icon: ShieldCheck,
+          },
+          {
+            id: "preparing",
+            label: "建立受限 SSH 通道",
+            estimateMs: 5000,
+            accent: STAGE_ACCENTS.amber,
+            icon: Package,
+          },
+          {
+            id: "activating",
+            label: "验证消费端回程",
+            estimateMs: 5000,
+            accent: STAGE_ACCENTS.emerald,
+            icon: ShieldCheck,
+          },
+        ]
+      : [
+          {
+            id: "stopping",
+            label: "关闭受限 SSH 通道",
+            estimateMs: 3000,
+            accent: STAGE_ACCENTS.sky,
+            icon: ShieldCheck,
+          },
+        ];
+  } else if (
+    action === "prepare_inference_weights" ||
+    (action === "manage_inference_ssh" && job?.request_summary?.operation === "prepare_weights")
+  ) {
+    stages = [
+      {
+        id: "validating",
+        label: "核对实例和授权范围",
+        estimateMs: 3000,
+        accent: STAGE_ACCENTS.sky,
+        icon: ShieldCheck,
+      },
+      {
+        id: "preparing",
+        label: "按需准备并校验权重",
+        estimateMs: 12000,
+        accent: STAGE_ACCENTS.amber,
+        icon: Download,
+      },
+      {
+        id: "activating",
+        label: "更新模型授权",
+        estimateMs: 3000,
+        accent: STAGE_ACCENTS.emerald,
+        icon: ShieldCheck,
+      },
+    ];
   } else if (action === "manage_inference_ssh") {
     stages = [
       {

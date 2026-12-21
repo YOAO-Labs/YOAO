@@ -1,8 +1,4 @@
-import {
-  imageWorkbenchAborts,
-  isExpectedRequestAbort,
-  type RequestErrorSignal,
-} from "../helpers/request-errors";
+import { observeImageWorkbench } from "../helpers/image-workbench";
 import type { APIRequestContext, APIResponse, Page, Response } from "@playwright/test";
 import { expect, test as base, type SeedData } from "../fixtures/seed";
 
@@ -77,48 +73,11 @@ const test = base.extend<{ boundaryCase: Case }>({
     await seed.advanceTask({ taskId, toStatus: "pending", annotatorEmail: data.annotator_email });
     const fixture: Case = { data, taskId, headers, writes: [], evidence: [] };
     await seed.injectToken(page, data.annotator_email);
-    const errors: RequestErrorSignal[] = [];
-    page.on("pageerror", (error) => errors.push({ kind: "page", message: error.message }));
-    page.on("console", (message) => {
-      if (message.type() === "error")
-        errors.push({
-          kind: "console",
-          message: message.text(),
-          path: message.location().url ? pathOf(message.location().url) : undefined,
-        });
-    });
-    page.on("response", (response) => {
-      if (response.status() >= 400 && pathOf(response.url()).startsWith("/api/v1/"))
-        errors.push({
-          kind: "http",
-          path: pathOf(response.url()),
-          message: String(response.status()),
-          method: response.request().method(),
-        });
-    });
-    page.on("requestfailed", (request) => {
-      if (pathOf(request.url()).startsWith("/api/v1/"))
-        errors.push({
-          kind: "request",
-          path: pathOf(request.url()),
-          method: request.method(),
-          message: request.failure()?.errorText ?? "unknown",
-        });
-    });
-    page.on("request", (request) => {
-      const path = pathOf(request.url());
-      if (
-        request.method() !== "GET" &&
-        /^\/api\/v1\/tasks\/[^/]+\/(annotations|ai-mask-candidates\/accept)(\/|$)/.test(path)
-      )
-        fixture.writes.push({ method: request.method(), path, body: request.postDataJSON() });
-    });
+    const { errors, expectedAbort, dispose } = observeImageWorkbench(page, fixture);
     let passed = false;
     try {
       await provideFixture(fixture);
-      const expectedAborts = errors.filter((error) =>
-        isExpectedRequestAbort(error, imageWorkbenchAborts),
-      );
+      const expectedAborts = errors.filter(expectedAbort);
       const unexpected = errors.filter((error) => !expectedAborts.includes(error));
       fixture.evidence.push({ expectedAborts, unexpectedErrors: unexpected });
       expect(unexpected).toEqual([]);
@@ -149,11 +108,7 @@ const test = base.extend<{ boundaryCase: Case }>({
           ),
         });
       } finally {
-        page.removeAllListeners("pageerror");
-        page.removeAllListeners("console");
-        page.removeAllListeners("response");
-        page.removeAllListeners("requestfailed");
-        page.removeAllListeners("request");
+        dispose();
         await page.unrouteAll({ behavior: "ignoreErrors" });
       }
     }
@@ -163,6 +118,7 @@ const test = base.extend<{ boundaryCase: Case }>({
 async function open(page: Page, fixture: Case) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/projects/${fixture.data.project_id}/annotate?task=${fixture.taskId}`);
+  await expect(stage(page)).toBeVisible({ timeout: 25_000 });
   await page.getByRole("button", { name: "布局", exact: true }).click();
   await page.getByRole("button", { name: "标准标注布局", exact: true }).click();
   await expect(stage(page)).toHaveAttribute("data-image-ready", "true", { timeout: 20_000 });
@@ -187,8 +143,9 @@ async function save(page: Page, fixture: Case) {
       pathOf(r.url()) === `/api/v1/tasks/${fixture.taskId}/annotations` &&
       r.request().method() === "POST",
   );
-  await picker(page).locator("span").filter({ hasText: /^car$/ }).click();
+  await page.keyboard.press("1");
   const annotation = await json<Annotation>(await response);
+  expect(annotation.class_name).toBe("car");
   await expect(picker(page)).toBeHidden();
   await expect(stage(page)).toHaveAttribute("data-pending-drawing", "false");
   return annotation;

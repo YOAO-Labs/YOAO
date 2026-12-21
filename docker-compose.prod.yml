@@ -148,6 +148,9 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
   PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
   PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
+  PLUGIN_CONTROL_API_URL: ""
+  PLUGIN_SCHEDULE_CAPABILITY_DIR: ""
+  PLUGIN_CHANNEL_CAPABILITY_DIR: ""
 
 x-jobs-publication-env: &jobs-publication-env
   JOBS_PUBLICATION_DATABASE_URL: ${JOBS_PUBLICATION_DATABASE_URL:-}
@@ -183,8 +186,14 @@ x-assets-source-write-env: &assets-source-write-env
 x-assets-source-cleanup-env: &assets-source-cleanup-env
   ASSETS_SOURCE_SAVED_IO_CLEANUP_TOKEN_FILE: ${ASSETS_SOURCE_CLIENT_CLEANUP_TOKEN_FILE:+/run/secrets/assets_source_saved_io_cleanup_token}
 
+x-worker-source: &worker-source ./apps/api:/app:ro
+
 x-prod-infra-env: &prod-infra-env
   <<: *private-env
+  PLUGIN_DEPLOY_OPERATIONS_DIR: ""
+  PLUGIN_DEPLOYER_STATE_ROOT: ""
+  PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS: ""
+  PLUGIN_CATALOG_GITHUB_TOKEN: ""
   DATABASE_URL: ${DATABASE_URL:?.env.production 必须设置 DATABASE_URL}
   MIGRATION_DATABASE_URL: ""
   ALEMBIC_AUTO_UPGRADE: "false"
@@ -284,10 +293,14 @@ services:
       GPU_LIFECYCLE_ACTIVE_SIGNING_KID: ${GPU_LIFECYCLE_ACTIVE_SIGNING_KID:-}
       PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
       PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
+      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
+      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
       ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://yolo-backend:8003","onnxtools":"http://onnxtools-backend:8004","rapidocr":"http://rapidocr-backend:8005"}}'
       ML_MANAGED_AUTH_DIR: /run/aap-inference-auth
       ML_BACKEND_OPERATIONS_DIR: /run/aap-backend-manager
     volumes:
+      - plugin_schedule_capability:/run/yoao-plugin-schedule
+      - plugin_channel_capability:/run/yoao-plugin-channel
       - *notification-publication-secret
       - *format-adapter-key-secret
       - *notification-channel-key-secret
@@ -412,6 +425,8 @@ services:
       <<: [*assets-source-read-env, *assets-source-write-env, *prod-infra-env]
       DATABASE_URL: ${MIGRATION_DATABASE_URL:-${DATABASE_URL:?.env.production 必须设置 DATABASE_URL}}
       INSIGHTS_REFRESH_DATABASE_URL_FILE: ${INSIGHTS_REFRESH_DATABASE_URL_FILE:+/run/secrets/insights_refresh_database_url}
+    volumes:
+      - *worker-source
     depends_on:
       api:
         condition: service_healthy
@@ -439,6 +454,11 @@ services:
       NOTIFICATION_PUBLISH_REDIS_URL: ${NOTIFICATION_PUBLISH_REDIS_URL:-}
       NOTIFICATION_PUBLISH_REDIS_URL_FILE: ${NOTIFICATION_PUBLISH_REDIS_URL_FILE:+/run/secrets/notification_publish_redis_url}
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      PLUGIN_CONTROL_API_URL: http://api:8000
+      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
+    volumes:
+      - *worker-source
+      - plugin_schedule_capability:/run/yoao-plugin-schedule:ro
 
   celery-worker-image-pyramid:
     env_file:
@@ -451,12 +471,16 @@ services:
           *assets-source-write-env,
           *prod-infra-env,
         ]
+    volumes:
+      - *worker-source
 
   celery-worker-gpu-control:
     env_file:
       - .env.production
     environment:
       <<: [*inference-plugin-key-env, *prod-infra-env]
+    volumes:
+      - *worker-source
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -478,6 +502,11 @@ services:
       ASSETS_MASK_CLEANUP_TOKEN: ""
       ASSETS_MASK_CLEANUP_TOKEN_FILE: ""
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      PLUGIN_CONTROL_API_URL: http://api:8000
+      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
+    volumes:
+      - *worker-source
+      - plugin_channel_capability:/run/yoao-plugin-channel:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -496,6 +525,11 @@ services:
           *prod-infra-env,
         ]
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      PLUGIN_CONTROL_API_URL: http://api:8000
+      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
+    volumes:
+      - *worker-source
+      - plugin_channel_capability:/run/yoao-plugin-channel:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -515,6 +549,8 @@ services:
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+    volumes:
+      - *worker-source
 
   celery-worker-jobs-recovery:
     environment:
@@ -529,6 +565,8 @@ services:
     environment:
       <<: *prod-infra-env
       NOTIFICATION_PUBLICATION_URL: ${NOTIFICATION_PUBLICATION_URL:-}
+    volumes:
+      - *worker-source
 
   alertmanager:
     volumes:
@@ -544,3 +582,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+volumes:
+  plugin_schedule_capability:
+  plugin_channel_capability:

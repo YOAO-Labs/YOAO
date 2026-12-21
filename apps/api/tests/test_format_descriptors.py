@@ -459,7 +459,7 @@ async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
     ann_ids = [row["format_id"] for row in ann_import.json()]
     assert "yolo" not in ann_ids
     assert "zeta-json" not in ann_ids
-    assert "yolo-seg" in ann_ids
+    assert {"yolo-det", "yolo-obb", "yolo-seg"} <= set(ann_ids)
     assert "labelme-json" in ann_ids
 
     pred_import = await httpx_client.get(
@@ -471,6 +471,9 @@ async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
     pred_rows = pred_import.json()
     assert [row["format_id"] for row in pred_rows] == [
         "coco",
+        "yolo-det",
+        "yolo-obb",
+        "yolo-seg",
         "native_json",
         "yolo",
     ]
@@ -487,6 +490,9 @@ async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
     assert target_only.status_code == 200
     assert [row["format_id"] for row in target_only.json()] == [
         "coco",
+        "yolo-det",
+        "yolo-obb",
+        "yolo-seg",
         "native_json",
         "yolo",
     ]
@@ -499,6 +505,8 @@ async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
     assert all_import.status_code == 200
     assert [row["format_id"] for row in all_import.json()] == [
         "coco",
+        "yolo-det",
+        "yolo-obb",
         "yolo-seg",
         "native_json",
         "label-studio-brush",

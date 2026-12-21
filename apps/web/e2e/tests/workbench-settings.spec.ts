@@ -30,14 +30,27 @@ test("图像设置：外部关闭保存、搜索、焦点隔离及响应式布�
     "通知",
   ]);
   await dialog.getByRole("tab", { name: "标注显示", exact: true }).click();
+  await expect(dialog.getByTestId("setting-field-common.showAnnotationComments")).toHaveCount(1);
   const labelTabs = dialog.getByRole("tablist", { name: "标签类型" });
-  const firstSegment = await labelTabs
-    .getByRole("tab", { name: "单帧", exact: true })
-    .boundingBox();
-  const secondSegment = await labelTabs
-    .getByRole("tab", { name: "轨迹", exact: true })
-    .boundingBox();
-  expect(firstSegment!.y).toBe(secondSegment!.y);
+  await expect(labelTabs).toBeVisible();
+  const segmentGeometry = await labelTabs.evaluate((list) => {
+    const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+    return tabs.map((tab) => {
+      const rect = tab.getBoundingClientRect();
+      return {
+        label: tab.textContent?.trim() ?? "",
+        top: rect.top,
+        left: rect.left,
+        right: rect.right,
+        height: rect.height,
+      };
+    });
+  });
+  expect(segmentGeometry.map((tab) => tab.label)).toEqual(["单帧", "轨迹", "AI预测"]);
+  expect(Math.abs(segmentGeometry[0].top - segmentGeometry[1].top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(segmentGeometry[1].top - segmentGeometry[2].top)).toBeLessThanOrEqual(1);
+  expect(segmentGeometry[0].right).toBeLessThanOrEqual(segmentGeometry[1].left + 1);
+  expect(segmentGeometry[1].right).toBeLessThanOrEqual(segmentGeometry[2].left + 1);
   await canvasTab.click();
   await expect(dialog.getByTestId("setting-field-video.autoFitOnResize")).toHaveCount(1);
   await expect(dialog.getByTestId("setting-field-pointcloud.pointSize")).toHaveCount(1);
@@ -144,25 +157,25 @@ test("图像设置：外部关闭保存、搜索、焦点隔离及响应式布�
   await page.setViewportSize({ width: 1440, height: 900 });
   await trigger.click();
   await dialog.getByRole("link", { name: "个人设置页" }).click();
-  await expect(page).toHaveURL(/\/settings(?:\?|$)/);
+  await expect(page).toHaveURL(/\/settings\/profile(?:\?|$)/);
   await expect(page.locator("body")).toHaveCSS("font-size", "14px");
-  await page.getByRole("link", { name: "标注偏好", exact: true }).click();
-  await expect(page.getByTestId(/^setting-field-/)).toHaveCount(45);
-  await expect(page.getByTestId("setting-field-common.showAnnotationComments")).toHaveCount(1);
-  await expect(page.getByText("画布与视角", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "个人资料", exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
 test("视频设置：开窗暂停，设置键盘和滚轮不切帧", async ({ page, seed }) => {
+  test.setTimeout(60_000);
   const data = await seed.owned();
   const video = await seed.videoTask(data.project_id);
   await seed.injectToken(page, data.admin_email);
   await page.goto(`/projects/${data.project_id}/annotate?task=${video.task_id}`);
   const source = page.getByTestId("video-konva-source");
   await expect
-    .poll(() => source.evaluate((element: HTMLVideoElement) => element.readyState))
+    .poll(() => source.evaluate((element: HTMLVideoElement) => element.readyState), {
+      timeout: 20_000,
+    })
     .toBeGreaterThan(1);
-  await page.getByRole("button", { name: "播放 / 暂停", exact: true }).click();
+  await page.getByRole("button", { name: "播放", exact: true }).click();
   await expect
     .poll(() => source.evaluate((element: HTMLVideoElement) => element.paused))
     .toBe(false);

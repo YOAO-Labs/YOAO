@@ -12,6 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1 import data_channel_jobs as channels
+from app.services.plugin_deploy_operations import (
+    PluginDeployJobStore,
+    plugin_deploy_operations_directory,
+)
 from app.config import settings
 from app.core.cursor import (
     decode_created_uuid_cursor,
@@ -779,6 +784,27 @@ async def checkpoints(
     return result
 
 
+class ChannelProbeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    probe_token: StrictStr = Field(min_length=16, max_length=128, repr=False)
+
+
+@executor_router.post("/channel/probe", response_class=Response)
+async def channel_control_probe(
+    body: ChannelProbeIn, identity=Depends(channel_executor_auth)
+) -> Response:
+    from app.services.training_remote_channel import get_training_channel_store
+
+    return channels.probe_response(
+        get_training_channel_store(),
+        identity.node_id,
+        body.probe_token,
+        slot_id=identity.slot_id,
+        control=True,
+    )
+
+
 @executor_router.get("/channel/inputs/{grant_token}", response_class=Response)
 async def channel_read_input(
     grant_token: str,
@@ -788,6 +814,13 @@ async def channel_read_input(
 ) -> Response:
     from app.services import training_remote_channel as remote_channel
 
+    if grant_token.startswith("probe_"):
+        return channels.probe_response(
+            remote_channel.get_training_channel_store(),
+            identity.node_id,
+            grant_token,
+            slot_id=identity.slot_id,
+        )
     try:
         (
             status_code,
@@ -1218,29 +1251,6 @@ class TrainingNodeDataChannelStorageHostIn(BaseModel):
     target_storage_host: StrictStr | None = Field(default=None, max_length=255)
 
 
-class TrainingNodeDataChannelAuthorizeIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    remote_bind_port: StrictInt = Field(ge=1024, le=65535)
-    ttl_seconds: StrictInt = Field(default=3600, ge=60, le=86400)
-    ssh_host: StrictStr | None = Field(default=None, max_length=255)
-    ssh_port: StrictInt | None = Field(default=None, ge=1, le=65535)
-    ssh_username: StrictStr | None = Field(default=None, max_length=64)
-    expected_host_key_fingerprint: StrictStr | None = Field(
-        default=None, max_length=128
-    )
-    forwarder_pid: StrictInt | None = Field(default=None, ge=1)
-
-
-class TrainingNodeDataChannelForwarderStateIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    channel_epoch: StrictInt = Field(ge=1)
-    state: Literal["connected", "disconnected"]
-    forwarder_pid: StrictInt | None = Field(default=None, ge=1)
-    reason: StrictStr | None = Field(default=None, max_length=255)
-
-
 class TrainingNodeDataChannelDisconnectIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1289,61 +1299,38 @@ async def set_training_node_storage_host(
 @admin_router.post("/nodes/{node_id}/data-channel/authorize")
 async def authorize_training_node_data_channel(
     node_id: str,
-    body: TrainingNodeDataChannelAuthorizeIn,
+    body: channels.ChannelAuthorization,
+    actor=Depends(get_current_user),
 ) -> dict[str, Any]:
     from app.services import training_remote_channel as remote_channel
 
-    store = remote_channel.get_training_channel_store()
     try:
-        doc = store.authorize_channel(
+        return channels.open_channel(
+            PluginDeployJobStore(plugin_deploy_operations_directory()),
+            remote_channel.get_training_channel_store(),
             node_id,
-            remote_bind_port=body.remote_bind_port,
-            ttl_seconds=body.ttl_seconds,
-            ssh_host=body.ssh_host,
-            ssh_port=body.ssh_port,
-            ssh_username=body.ssh_username,
-            expected_host_key_fingerprint=body.expected_host_key_fingerprint,
-            forwarder_pid=body.forwarder_pid,
+            body,
+            actor,
         )
     except remote_channel.TrainingChannelError as exc:
         raise exc.to_http_exception() from None
-    return doc
-
-
-@admin_router.post("/nodes/{node_id}/data-channel/forwarder-state")
-async def update_training_node_data_channel_forwarder_state(
-    node_id: str,
-    body: TrainingNodeDataChannelForwarderStateIn,
-) -> dict[str, Any]:
-    from app.services import training_remote_channel as remote_channel
-
-    store = remote_channel.get_training_channel_store()
-    try:
-        doc = store.update_forwarder_state(
-            node_id,
-            channel_epoch=body.channel_epoch,
-            state=body.state,
-            forwarder_pid=body.forwarder_pid,
-            reason=body.reason,
-        )
-    except remote_channel.TrainingChannelError as exc:
-        raise exc.to_http_exception() from None
-    if doc is None:
-        raise HTTPException(status_code=404, detail="训练节点数据通道不存在")
-    return doc
 
 
 @admin_router.post("/nodes/{node_id}/data-channel/disconnect")
 async def disconnect_training_node_data_channel(
     node_id: str,
     body: TrainingNodeDataChannelDisconnectIn | None = None,
+    actor=Depends(get_current_user),
 ) -> dict[str, Any]:
     from app.services import training_remote_channel as remote_channel
 
     store = remote_channel.get_training_channel_store()
     try:
-        return store.disconnect_channel(
+        return channels.close_channel(
+            PluginDeployJobStore(plugin_deploy_operations_directory()),
+            store,
             node_id,
+            actor,
             reason=body.reason if body is not None else "operator_disconnected",
         )
     except remote_channel.TrainingChannelError as exc:

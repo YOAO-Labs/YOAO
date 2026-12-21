@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -10,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
 
 from fastapi.testclient import TestClient
+from PIL import Image
 import pytest
 from sqlalchemy import text
 
@@ -19,10 +23,16 @@ from app.deps import get_current_user, get_db
 from app.main import app
 from app.services import plugin_update_service
 from app.services.identity_contracts import IdentityActorFacts
-from app.services.plugin_deploy_operations import PluginDeployJobStore
+from app.services.plugin_cutover import CutoverIdentity
+from app.services.plugin_deploy_operations import DeployerConflict, PluginDeployJobStore
 from app.services.plugin_update_service import (
     PluginUpdateStateStore,
     evaluate_installation_update_status,
+)
+from yoao_inference_contract.plugin_assets import (
+    PluginAssetApprovalState,
+    PluginAssetApprovalUpdate,
+    PluginWeightPlan,
 )
 from yoao_inference_contract.plugin import (
     PluginActivateRequest,
@@ -54,6 +64,52 @@ def _load_runner_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _pending_cutover_job(tmp_path, monkeypatch, old_id, cand_id, revision):
+    directory = tmp_path / "cutover-queue"
+    monkeypatch.setattr(
+        deployments_api, "plugin_deploy_operations_directory", lambda: directory
+    )
+    store = PluginDeployJobStore(directory)
+    node = {"deployment": "local", "runner_id": "cutover-runner"}
+    store.record_node_heartbeat(
+        {
+            **node,
+            "docker_network": "yoao-plugins",
+            "allowed_image_hosts": ["ghcr.io"],
+            "allowed_ports": [18401, 18402],
+            "occupied_ports": [18401, 18402],
+            "available_gpus": [],
+            "owned_installations": [str(old_id), str(cand_id)],
+        }
+    )
+    job = store.reserve(
+        action="update_inference_plugin",
+        payload={"installation_id": str(old_id), "expected_revision": 3},
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment=node["deployment"],
+        expected_runner_id=node["runner_id"],
+    )
+    store.publish(job["id"])
+    store.claim_next_job(**node)
+    identity = CutoverIdentity(
+        job_id=job["id"],
+        previous_installation_id=old_id,
+        candidate_installation_id=cand_id,
+    )
+    store.append_progress(
+        **node,
+        job_id=job["id"],
+        phase="activating",
+        result={
+            **identity.model_dump(mode="json"),
+            "outcome": "switching_routing",
+            "candidate_expected_revision": revision,
+        },
+    )
+    return identity
 
 
 def _container_manifest_dict(
@@ -104,6 +160,7 @@ def _sample_installation(
     digest_char: str = "a",
     device: str = "cpu",
     capabilities: list[str] | None = None,
+    weight_plan: PluginWeightPlan | None = None,
 ) -> PluginInstallationResponse:
     iid = inst_id or uuid.uuid4()
     artifact = (
@@ -125,7 +182,14 @@ def _sample_installation(
         else None,
         artifact=artifact,
         lockfile_sha256=(digest_char * 64) if execution_mode == "uv_venv" else None,
-        asset_manifest_sha256="0" * 64 if execution_mode == "container" else None,
+        weight_plan=weight_plan,
+        asset_manifest_sha256=(
+            weight_plan.descriptor("rapidocr", version).asset_manifest_sha256
+            if weight_plan
+            else "0" * 64
+            if execution_mode == "container"
+            else None
+        ),
         capabilities=capabilities or ["inference"],
         pools={"default": PluginPoolTopology(cap=1)},
         resource=PluginResourceRequirements(
@@ -917,6 +981,9 @@ def test_runner_blue_green_new_identity_cache_reuse_single_cutover_and_old_task_
         "Dual-instance mode must not drop an in-flight request accepted on the old version"
     )
     assert f"yoao-plugin-{cand_id}" in live_containers
+    updates = PluginUpdateStateStore(store.directory)
+    assert updates.read(old_id)["superseded_by_installation_id"] == cand_id
+    assert updates.read(cand_id)["supersedes_installation_id"] == old_id
 
     cand_cfg = configs_seen[-1]
     assert cand_cfg.cpus == 2.0
@@ -944,6 +1011,111 @@ def test_runner_blue_green_new_identity_cache_reuse_single_cutover_and_old_task_
     assert noop_done is not None and noop_done["result"]["outcome"] == "no_change"
     assert pulls == []
     assert len(cutovers) == 1
+
+
+@pytest.mark.parametrize(
+    "interruption",
+    ["before_report", "after_retire", "conflicting_status", "live_receipt"],
+)
+def test_runner_recovers_blue_green_retirement_without_repeating_cleanup(
+    tmp_path: Path, interruption: str
+) -> None:
+    plugins = _InMemoryPluginsApi()
+    in_flight: dict[str, int] = {}
+    cutovers = []
+    runner, store, old, _, image, live = _setup_local_container_runner(
+        tmp_path, plugins_api=plugins, in_flight_map=in_flight, cutover_calls=cutovers
+    )
+    old_id = str(old.installation.installation_id)
+    old_dir = runner.discover_owned_installations()[old_id]
+    if interruption == "live_receipt":
+        in_flight[old_id] = 1
+    job = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": old_id,
+            "expected_revision": old.installation.revision,
+            "candidate_image": image,
+            "cutover_strategy": "blue_green",
+            "defer_when_busy": False,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(job["id"])
+    report = runner.transport.report_progress
+
+    def interrupt_report(*args, **kwargs):
+        if kwargs.get("status") == "succeeded":
+            raise SystemExit
+        return report(*args, **kwargs)
+
+    crash = (
+        patch.object(
+            runner.artifact_cache, "release_owner_refs", side_effect=SystemExit
+        )
+        if interruption == "after_retire"
+        else patch.object(
+            runner.transport, "report_progress", side_effect=interrupt_report
+        )
+    )
+    with crash, pytest.raises(SystemExit):
+        runner.poll_once()
+
+    cand_id = cutovers[0][1]
+    revision = plugins.get(old_id).installation.revision
+    identity = {
+        "job_id": job["id"],
+        "previous_installation_id": old_id,
+        "candidate_installation_id": cand_id,
+    }
+    status = {
+        **identity,
+        "committed": True,
+        "abandoned": False,
+        "evidence_consistent": True,
+        "previous_status": "retired",
+        "previous_revision": revision,
+        "previous_referenced_project_ids": [],
+        "candidate_referenced_project_ids": ["proj-alpha"],
+        "cutover_result": {
+            **identity,
+            "previous_status": "retired",
+            "previous_revision": revision,
+            "previous_retired": True,
+            "migrated_project_ids": ["proj-alpha"],
+        },
+    }
+    if interruption == "conflicting_status":
+        status["previous_status"] = "disabled"
+    with (
+        patch.object(runner.transport, "get_cutover_status", return_value=status),
+        patch.object(
+            runner.artifact_cache,
+            "release_owner_refs",
+            wraps=runner.artifact_cache.release_owner_refs,
+        ) as release,
+    ):
+        runner.recover()
+        runner.recover()
+    recovered = store.read(f"{job['id']}.json")
+    assert cutovers == [(old_id, cand_id, False)]
+    assert f"yoao-plugin-{cand_id}" in live
+    release.assert_not_called()
+    if interruption in {"conflicting_status", "live_receipt"}:
+        assert recovered["requires_inspection"]
+        if interruption == "live_receipt":
+            assert f"yoao-plugin-{old_id}" in live and old_dir.is_dir()
+        return
+    assert not recovered["requires_inspection"]
+    assert recovered["status"] == "succeeded"
+    assert recovered["result"]["previous_retired"]
+    assert recovered["result"]["active_installation_id"] == cand_id
+    assert plugins.calls.count(("retire", old_id)) == 1
+    assert not old_dir.exists()
+    assert not (runner.state_root / "update-jobs" / f"{job['id']}.json").exists()
 
 
 def test_runner_single_gpu_disable_quiesce_exit_order_and_rollback_plus_halted(
@@ -1018,7 +1190,6 @@ def test_runner_single_gpu_disable_quiesce_exit_order_and_rollback_plus_halted(
     )
     assert configs_seen[0].gpu_uuid == "GPU-11111111-2222-3333-4444-555555555555"
 
-    deployments_api._sync_update_state_on_job_progress(store, rb_done)
     state_store = PluginUpdateStateStore(store.directory)
     assert state_store.read(old_id)["last_result"]["status"] == "rolled_back"
     assert state_store.read(old_id)["traffic_halted"] is False
@@ -1057,24 +1228,79 @@ def test_runner_single_gpu_disable_quiesce_exit_order_and_rollback_plus_halted(
     assert plugins_api.get(old_id).installation.status == "disabled", (
         "Traffic must be halted (disabled) when rollback re-test fails"
     )
-    deployments_api._sync_update_state_on_job_progress(store, halt_done)
     halted_state = state_store.read(old_id)
     assert halted_state["traffic_halted"] is True
     assert halted_state["last_result"]["status"] == "rollback_failed_halted"
 
 
+def _ocr_plan():
+    asset = {
+        "path": "models/rec.onnx",
+        "size_bytes": 3,
+        "sha256": hashlib.sha256(b"ocr").hexdigest(),
+    }
+    return PluginWeightPlan(
+        weights=[
+            dict(
+                asset,
+                id="ocr",
+                license="Apache-2.0",
+                auth_scope="public",
+                redistributable=True,
+                source_url="https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v1.0.0/onnx/rec.onnx",
+            )
+        ],
+        selections=[
+            dict(
+                model_id="rapidocr-v4",
+                variants={"lang": lang},
+                asset_free=False,
+                assets=[asset],
+            )
+            for lang in ("zh", "en")
+        ],
+    )
+
+
+def _ocr_assets(version, *, approved):
+    plan = _ocr_plan()
+    descriptor = plan.descriptor("rapidocr", version)
+    return PluginAssetApprovalState(
+        revision=2 if approved else 1,
+        decision=PluginAssetApprovalUpdate(
+            expected_revision=int(approved),
+            expected_installation_revision=2,
+            descriptor=descriptor,
+            descriptor_sha256=descriptor.sha256(),
+            approved=[{"model_id": "rapidocr-v4", "variants": {"lang": "en"}}]
+            if approved
+            else [],
+            inventory=[plan.weights[0].asset()] if approved else [],
+            runtime_instance_id=f"boot-{version}",
+            weight_job_id=uuid.uuid4() if approved else None,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "lose_ssh_response,planned", [(False, False), (True, False), (False, True)]
+)
 def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lose_ssh_response: bool,
+    planned: bool,
 ) -> None:
+    runner_mod = _load_runner_module()
     import plugin_ssh_deployer
 
-    runner_mod = _load_runner_module()
     plugins_api = _InMemoryPluginsApi()
     store = PluginDeployJobStore(tmp_path / "queue")
     state_root = tmp_path / "state"
     pkg_root = tmp_path / "packages"
     pkg_v1 = pkg_root / "ocr-v1"
     pkg_v2 = pkg_root / "ocr-v2"
+    plan = _ocr_plan() if planned else None
     for pdir, ver, lock_body in (
         (pkg_v1, "1.0.0", "pkg==1.0.0\n"),
         (pkg_v2, "1.1.0", "pkg==1.1.0\n"),
@@ -1085,8 +1311,18 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         (pdir / "yoao-plugin.json").write_text(
             json.dumps(
                 {
-                    "plugin_id": "rapidocr-uv",
+                    "plugin_id": "rapidocr",
                     "version": ver,
+                    **(
+                        {
+                            "weight_plan": plan.model_dump(mode="json"),
+                            "asset_manifest_sha256": plan.descriptor(
+                                "rapidocr", ver
+                            ).asset_manifest_sha256,
+                        }
+                        if plan
+                        else {}
+                    ),
                     "display_name": "RapidOCR UV",
                     "publisher": "YOAO Labs",
                     "license": "Apache-2.0",
@@ -1165,6 +1401,21 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         pkg_v1, source_tier="official", allowed_roots=[pkg_root]
     )
     uv_old_id = uuid.uuid4()
+    uv_candidate_id = str(uuid.uuid4())
+    ssh_uv_candidate_id = str(uuid.uuid4())
+    approvals = {
+        str(uv_old_id): _ocr_assets("1.0.0", approved=True),
+        uv_candidate_id: _ocr_assets("1.1.0", approved=False),
+        ssh_uv_candidate_id: _ocr_assets("1.1.0", approved=False),
+    }
+    remote_weights = {}
+
+    def set_approval(iid, decision):
+        approvals[iid] = PluginAssetApprovalState(revision=2, decision=decision)
+        return approvals[iid]
+
+    plugins_api.asset_approval = approvals.__getitem__
+    plugins_api.set_asset_approval = set_approval
     uv_old_resp = PluginInstallationResponse(
         registry_id=uv_old_id,
         installation=PluginInstallation(
@@ -1357,6 +1608,8 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
 
     import httpx
 
+    ssh_cutovers = []
+
     def _control_mock_handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/in-flight"):
@@ -1377,6 +1630,26 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             )
         if path.endswith("/fixed-sample-smoke"):
             inst_id = path.split("/")[-2]
+            if plan and inst_id in {uv_candidate_id, ssh_uv_candidate_id}:
+                remote = inst_id == ssh_uv_candidate_id
+                update_job = ssh_uv_job if remote else uv_job
+                grant = approvals[inst_id].decision
+                assert grant.weight_job_id == uuid.UUID(update_job["id"])
+                assert grant.runtime_instance_id == "boot-1.1.0"
+                assert (
+                    grant.approved
+                    == approvals[
+                        update_job["payload"]["installation_id"]
+                    ].decision.approved
+                )
+                assert grant.inventory == [plan.weights[0].asset()]
+                if remote:
+                    assert (
+                        remote_weights[inst_id][0]["sha256"] == plan.weights[0].sha256
+                    )
+                else:
+                    _, state, _ = runner._require_owned_state(inst_id)
+                    assert (state / "data/models/rec.onnx").read_bytes() == b"ocr"
             return httpx.Response(
                 200,
                 json={
@@ -1392,9 +1665,14 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             prev_id = str(body["previous_installation_id"])
             cand_id = str(body["candidate_installation_id"])
             retire_prev = bool(body.get("retire_previous_when_quiescent"))
+            if prev_id == str(ssh_old_id):
+                ssh_cutovers.append(body)
+                if lose_ssh_response:
+                    raise httpx.ReadTimeout("SSH update response lost", request=request)
             return httpx.Response(
                 200,
                 json={
+                    "job_id": body["job_id"],
                     "previous_installation_id": prev_id,
                     "candidate_installation_id": cand_id,
                     "migrated_project_ids": ["proj-uv-ssh"],
@@ -1404,6 +1682,8 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
                     "previous_retired": retire_prev,
                 },
             )
+        if path.endswith("/cutover-abandon"):
+            raise httpx.ReadTimeout("control plane timeout", request=request)
         return httpx.Response(404, json={"detail": "not found"})
 
     mock_control_client = httpx.Client(
@@ -1425,7 +1705,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         allowed_image_hosts=["ghcr.io"],
         docker_network="yoao-plugins",
         allowed_ports=[18100, 18101],
-        allowed_build_roots=[str(pkg_root)],
+        allowed_build_roots=[str(pkg_root), "/opt/yoao/plugins"],
         api_client=SimpleNamespace(plugins=plugins_api),
         runtime=SimpleNamespace(),
         docker_prober=lambda: True,
@@ -1447,10 +1727,22 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *a, **kw: None)
     runner.write_heartbeat()
 
+    if plan:
+        blob = runner.artifact_cache.blob_path(plan.weights[0].sha256)
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        blob.write_bytes(b"ocr")
     uv_job = store.reserve(
         action="update_inference_plugin",
         payload={
             "installation_id": str(uv_old_id),
+            **(
+                {
+                    "candidate_installation_id": uv_candidate_id,
+                    "expected_asset_revision": 2,
+                }
+                if planned
+                else {}
+            ),
             "expected_revision": 2,
             "candidate_package_path": str(pkg_v2),
             "cutover_strategy": "drain_and_replace",
@@ -1467,6 +1759,8 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     assert uv_done is not None and uv_done["status"] == "succeeded"
     assert uv_done["result"]["outcome"] == "succeeded"
     assert uv_done["result"]["candidate_installation_id"] != str(uv_old_id)
+    if planned:
+        assert uv_done["result"]["candidate_installation_id"] == uv_candidate_id
     assert 41001 not in live_pids
 
     ssh_job = store.reserve(
@@ -1488,6 +1782,19 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     )
     store.publish(ssh_job["id"])
     ssh_done = runner.poll_once()
+    if lose_ssh_response:
+        assert ssh_done["result"]["outcome"] == "cutover_uncertain"
+        assert ssh_done["result"]["traffic_halted"] is False
+        assert ssh_done["requires_inspection"] is True
+        assert ssh_clients[0].closed and ssh_creds[0] == {}
+        candidate = ssh_done["result"]["candidate_installation_id"]
+        for iid in (str(ssh_old_id), candidate):
+            assert plugins_api.get(iid).installation.status == "active"
+            assert iid in runner.discover_owned_installations()
+        runner.recover()
+        assert len(ssh_cutovers) == 1
+        assert store.read(f"{ssh_job['id']}.json")["requires_inspection"] is True
+        return
     assert ssh_done is not None and ssh_done["status"] == "succeeded"
     assert ssh_done["result"]["outcome"] == "succeeded"
     assert ssh_done["result"]["ssh_disconnected"] is True
@@ -1574,20 +1881,48 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             lockfile_sha256="7" * 64,
             entrypoint=["python", "plugin_main.py"],
             entrypoint_sha256="8" * 64,
-            manifest=ssh_uv_manifest,
+            manifest=uv_mod.validate_uv_package_source(
+                pkg_v2, allowed_roots=[str(pkg_root)], source_tier="official"
+            ).manifest,
         ),
     )
+    if planned:
+        approvals[str(ssh_uv_id)] = _ocr_assets("1.0.0", approved=True)
+        monkeypatch.setattr(
+            plugin_ssh_deployer,
+            "deploy_remote_uv",
+            lambda client, **kw: (
+                ssh_uv_proc.model_dump(mode="json") | {"pid": 51002, "pgid": 51002}
+            ),
+        )
+
+        def prepare_remote(client, *, installation_id, weights, **kw):
+            remote_weights[installation_id] = weights
+            return 1
+
+        monkeypatch.setattr(
+            plugin_ssh_deployer, "prepare_remote_uv_weights", prepare_remote
+        )
     runner.write_heartbeat()
-    ssh_uv_noop_job = store.reserve(
+    ssh_uv_job = store.reserve(
         action="update_inference_plugin",
         payload={
             "installation_id": str(ssh_uv_id),
             "expected_revision": 2,
+            **(
+                {
+                    "candidate_installation_id": ssh_uv_candidate_id,
+                    "expected_asset_revision": 2,
+                    "confirm_interruption": True,
+                }
+                if planned
+                else {}
+            ),
             "candidate_package_path": "/opt/yoao/plugins/rapidocr-uv",
-            "cutover_strategy": "blue_green",
+            "cutover_strategy": "drain_and_replace",
             "is_ssh_managed": True,
             "runtime_mode": "uv_venv",
-            "ephemeral_credential_id": "cred-uv-noop",
+            "ephemeral_credential_id": "cred-uv-manual",
             "defer_when_busy": True,
         },
         requested_by_id=str(uuid.uuid4()),
@@ -1595,11 +1930,15 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         expected_deployment="local",
         expected_runner_id="runner-all-modes",
     )
-    store.publish(ssh_uv_noop_job["id"])
-    ssh_uv_noop_done = runner.poll_once()
-    assert ssh_uv_noop_done is not None and ssh_uv_noop_done["status"] == "succeeded"
-    assert ssh_uv_noop_done["result"]["outcome"] == "no_change"
-    assert ssh_uv_noop_done["result"]["ssh_disconnected"] is True
+    store.publish(ssh_uv_job["id"])
+    ssh_uv_done = runner.poll_once()
+    if planned:
+        assert ssh_uv_done["status"] == "succeeded", ssh_uv_done["error"]
+        assert ssh_uv_done["result"]["active_installation_id"] == ssh_uv_candidate_id
+    else:
+        assert ssh_uv_done is not None and ssh_uv_done["status"] == "failed"
+        assert "confirm_interruption" in ssh_uv_done["error"]
+        assert plugins_api.get(ssh_uv_id).installation.status == "active"
     assert len(ssh_clients) == 2 and ssh_clients[1].closed is True
     assert ssh_creds[1] == {}
 
@@ -1684,7 +2023,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     after_crash = store.read(f"{claimed['id']}.json")
     assert after_crash["status"] == "interrupted"
     assert after_crash["requires_inspection"] is True
-    assert any("switching_routing" in ev["message"] for ev in after_crash["events"])
+    assert store.status()["available"] is False
 
 
 def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_apply(
@@ -1704,6 +2043,8 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
         {
             "deployment": "local",
             "runner_id": "runner-local-1",
+            "host_os": "linux",
+            "host_arch": "amd64",
             "allowed_image_hosts": ["ghcr.io"],
             "docker_network": "yoao-plugins",
             "allowed_ports": [18100, 18101],
@@ -1731,6 +2072,8 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
             "ssh_targets": [
                 {
                     "installation_id": str(ssh_id),
+                    "host_os": "linux",
+                    "host_arch": "arm64",
                     "ssh_host": "10.20.0.15",
                     "ssh_port": 22,
                     "ssh_username": "yoao",
@@ -1812,7 +2155,7 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                 ),
             ),
             patch(
-                "app.api.v1.admin_plugin_deployments.resolve_oci_image_reference",
+                "app.services.plugin_image_resolver.resolve_oci_image_reference",
                 new=AsyncMock(
                     return_value={
                         "resolved_image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'c' * 64}",
@@ -1960,6 +2303,10 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                 assert stored_scheduled is not None
                 assert stored_scheduled["payload"]["installation_id"] == str(cpu_id)
                 assert stored_scheduled["payload"]["trigger"] == "scheduled"
+                assert (
+                    stored_scheduled["payload"]["candidate_image"]
+                    == f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'c' * 64}"
+                )
 
                 dup_apply = client.post(
                     f"/api/v1/admin/plugin-deployments/updates/{cpu_id}/apply",
@@ -1975,6 +2322,97 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                 )
                 assert cpu_st["active_job"]["id"] == scheduled_job_id
                 assert cpu_st["active_job"]["trigger"] == "scheduled"
+
+                successor = uuid.uuid4()
+                by_id[successor] = _sample_installation(
+                    inst_id=successor, version="1.2.0", digest_char="c"
+                )
+                fake_topology.list_plugin_installations.return_value = list(
+                    by_id.values()
+                )
+                updates = "/api/v1/admin/plugin-deployments/updates"
+
+                def statuses():
+                    response = client.get(f"{updates}/status")
+                    assert response.status_code == 200
+                    return {
+                        item["installation_id"]: item
+                        for item in response.json()["items"]
+                    }
+
+                operation = {
+                    "job_id": ssh_job_id,
+                    "deployment": "ssh-gateway",
+                    "runner_id": "runner-ssh-1",
+                }
+                pair = {
+                    "job_id": ssh_job_id,
+                    "previous_installation_id": str(ssh_id),
+                    "candidate_installation_id": str(successor),
+                }
+                store.append_progress(
+                    **operation,
+                    status="failed",
+                    message="lost response",
+                    uncertain=True,
+                    result={**pair, "outcome": "cutover_uncertain"},
+                )
+                store.reconcile_job(
+                    **operation,
+                    verified_clean=False,
+                    message="manual retirement required",
+                    result={
+                        **pair,
+                        "outcome": "cutover_committed",
+                        "active_installation_id": str(successor),
+                        "requires_inspection": True,
+                    },
+                )
+                pending = statuses()[str(successor)]
+                assert pending["active_job"]["phase"] == "requires_inspection"
+                assert pending["last_result"] is None
+                original = store.acknowledge(ssh_job_id)
+                assert original["status"] == "failed"
+                assert original["error"] == "lost response"
+                store.delete_job(ssh_job_id)
+                settled = statuses()
+                assert settled[str(ssh_id)]["superseded_by_installation_id"] == str(
+                    successor
+                )
+                assert settled[str(successor)]["last_result"]["status"] == "succeeded"
+                assert settled[str(successor)]["last_result"]["job_id"] == ssh_job_id
+                assert settled[str(successor)]["active_job"] is None
+                assert (
+                    client.put(
+                        f"{updates}/{ssh_id}/policy", json={"policy": "pinned"}
+                    ).status_code
+                    == 422
+                )
+
+                ssh_sample = ssh_sample.model_copy(
+                    update={
+                        "installation": ssh_sample.installation.model_copy(
+                            update={"status": "retired"}
+                        )
+                    }
+                )
+                by_id[ssh_id] = ssh_sample
+                fake_topology.list_plugin_installations.return_value = list(
+                    by_id.values()
+                )
+                retired = statuses()[str(ssh_id)]
+                assert retired["can_platform_update"] is False
+                assert retired["superseded_by_installation_id"] == str(successor)
+                assert (
+                    client.put(
+                        f"{updates}/{ssh_id}/policy", json={"policy": "pinned"}
+                    ).status_code
+                    == 404
+                )
+                assert (
+                    client.post(f"{updates}/{ssh_id}/apply", json={}).status_code == 404
+                )
+                assert state_store.read(str(ssh_id))["policy"] == "auto_compatible_idle"
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_db, None)
@@ -1983,6 +2421,8 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
 @pytest.mark.asyncio
 async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
     db_session,
+    tmp_path,
+    monkeypatch,
 ) -> None:
     from app.db.models.project import Project
     from app.db.models.user import User
@@ -2148,9 +2588,15 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
         )
     )
 
-    with patch(
-        "app.services.inference_backend_control.backend_control_service",
-        return_value=fake_ctrl,
+    with (
+        patch(
+            "app.services.inference_backend_control.backend_control_service",
+            return_value=fake_ctrl,
+        ),
+        patch(
+            "app.services.storage.storage_service.client.put_object",
+            side_effect=OSError,
+        ),
     ):
         with patch(
             "app.services.inference_model_execution.model_execution_port",
@@ -2192,27 +2638,36 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
             assert smoke_ok.ok is True
             assert smoke_ok.fixed_sample_ok is True
             assert smoke_ok.shape_count == 1
+            sample = good_port.execute.await_args.args[0].task_inputs[0]["file_path"]
+            header, encoded = sample.split(",", 1)
+            assert header == "data:image/png;base64"
+            with Image.open(BytesIO(base64.b64decode(encoded, validate=True))) as image:
+                image.load()
+                assert image.format == "PNG"
 
+    from app.config import settings
+    from app.services.ml_routing.authority import RoutingAuthority
+
+    candidate = await topo.get_plugin_installation(cand_id)
+    identity = _pending_cutover_job(
+        tmp_path, monkeypatch, old_id, cand_id, candidate.installation.revision
+    )
+    monkeypatch.setattr(settings, "inference_routing_url", "http://routing.invalid")
     with (
         patch("app.api.v1.admin_plugin_deployments.AuditService.log", new=AsyncMock()),
-        patch(
-            "app.api.v1.admin_plugin_deployments._inspect_installation_in_flight",
-            new=AsyncMock(
-                return_value=deployments_api.RunnerInstallationInFlightOut(
-                    installation_id=str(old_id),
-                    registry_id=str(old_prep.registry_id),
-                    status="active",
-                    revision=3,
-                    in_flight_jobs=1,
-                    idle=False,
-                )
-            ),
-        ),
+        patch.object(RoutingAuthority, "runtime_snapshot") as runtime,
     ):
+        runtime.return_value = SimpleNamespace(registries=[])
+        with pytest.raises(deployments_api.HTTPException) as missing:
+            await deployments_api._inspect_installation_in_flight(db_session, old_id)
+        assert missing.value.status_code == 503
+
+        runtime.return_value = SimpleNamespace(
+            registries=[SimpleNamespace(open_scopes=1)]
+        )
         cut_busy = await deployments_api.cutover_runner_plugin_installation(
             deployments_api.RunnerCutoverIn(
-                previous_installation_id=old_id,
-                candidate_installation_id=cand_id,
+                **identity.model_dump(),
                 retire_previous_when_quiescent=False,
             ),
             request=MagicMock(),
@@ -2229,11 +2684,17 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
     assert cut_busy.replaced_primary_bindings == 1
     assert cut_busy.previous_status == "active"
 
-    with patch("app.api.v1.admin_plugin_deployments.AuditService.log", new=AsyncMock()):
+    with (
+        patch("app.api.v1.admin_plugin_deployments.AuditService.log", new=AsyncMock()),
+        patch.object(
+            RoutingAuthority,
+            "runtime_snapshot",
+            return_value=SimpleNamespace(registries=[SimpleNamespace(open_scopes=0)]),
+        ),
+    ):
         cut = await deployments_api.cutover_runner_plugin_installation(
             deployments_api.RunnerCutoverIn(
-                previous_installation_id=old_id,
-                candidate_installation_id=cand_id,
+                **identity.model_dump(),
                 retire_previous_when_quiescent=False,
             ),
             request=MagicMock(),
@@ -2573,6 +3034,19 @@ def test_r1_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
                     },
                 )
                 return
+            if path.endswith("/cutover-abandon"):
+                self._send_json(
+                    200,
+                    {
+                        **body,
+                        "committed": False,
+                        "abandoned": True,
+                        "evidence_consistent": True,
+                        "candidate_referenced_project_ids": [],
+                        "previous_referenced_project_ids": ["proj-r1"],
+                    },
+                )
+                return
             if path == "/api/v1/admin/plugin-deployments/runners/installations/cutover":
                 prev_id = str(body["previous_installation_id"])
                 cand_id = str(body["candidate_installation_id"])
@@ -2601,6 +3075,7 @@ def test_r1_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
                 self._send_json(
                     200,
                     {
+                        "job_id": body["job_id"],
                         "previous_installation_id": prev_id,
                         "candidate_installation_id": cand_id,
                         "migrated_project_ids": ["proj-r1"],
@@ -2837,6 +3312,7 @@ def test_r1_local_transport_fails_closed_on_missing_credentials_unreachable_or_i
             installation_id=inst_b, previous_installation_id=inst_a
         ),
         lambda: bare_transport.cutover_plugin_installation(
+            job_id=str(uuid.uuid4()),
             previous_installation_id=inst_a,
             candidate_installation_id=inst_b,
             retire_previous_when_quiescent=False,
@@ -2879,6 +3355,7 @@ def test_r1_local_transport_fails_closed_on_missing_credentials_unreachable_or_i
             )
         with pytest.raises(runner_mod.DeployerRunnerError):
             incomplete_transport.cutover_plugin_installation(
+                job_id=str(uuid.uuid4()),
                 previous_installation_id=inst_a,
                 candidate_installation_id=inst_b,
                 retire_previous_when_quiescent=False,
@@ -3061,29 +3538,46 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
             if path == "/api/v1/admin/plugin-deployments/runners/installations/cutover":
                 body = json.loads(request.content.decode("utf-8"))
                 seen_cutover_payloads.append(body)
+                if mode == "crash":
+                    raise SystemExit("runner stopped before receiving a response")
                 raise httpx.ReadTimeout(
                     "connection dropped after commit", request=request
                 )
-            if (
-                path
-                == "/api/v1/admin/plugin-deployments/runners/installations/cutover-status"
-            ):
-                prev_q = request.url.params.get("previous_installation_id", "")
-                cand_q = request.url.params.get("candidate_installation_id", "")
-                job_q = request.url.params.get("job_id", "")
-                if mode == "committed":
+            if path.endswith("/cutover-abandon"):
+                identity = json.loads(request.content)
+                prev_q = identity["previous_installation_id"]
+                cand_q = identity["candidate_installation_id"]
+                job_q = identity["job_id"]
+                if mode in {"committed", "wrong_pair", "restart", "crash"}:
+                    if mode == "restart" and not store.pending_inspection_jobs(
+                        deployment="local"
+                    ):
+                        raise httpx.ReadTimeout("status timeout", request=request)
+                    if mode in {"restart", "crash"}:
+                        current = plugins_api.get(prev_q)
+                        revision = plugins_api.disable(
+                            prev_q, current.installation.revision
+                        ).installation.revision
+                    else:
+                        revision = 3
                     return httpx.Response(
                         200,
                         json={
+                            **identity,
+                            "abandoned": False,
                             "committed": True,
                             "evidence_consistent": True,
+                            "previous_status": "disabled",
+                            "previous_revision": revision,
                             "cutover_result": {
                                 "previous_installation_id": prev_q,
-                                "candidate_installation_id": cand_q,
+                                "candidate_installation_id": prev_q
+                                if mode == "wrong_pair"
+                                else cand_q,
                                 "migrated_project_ids": ["proj-r2"],
                                 "replaced_primary_bindings": 1,
                                 "previous_status": "disabled",
-                                "previous_revision": 3,
+                                "previous_revision": revision,
                                 "previous_retired": False,
                                 "job_id": job_q,
                                 "already_committed": True,
@@ -3092,10 +3586,12 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
                             "previous_referenced_project_ids": [],
                         },
                     )
-                if mode == "uncommitted":
+                if mode in {"uncommitted", "no_decision"}:
                     return httpx.Response(
                         200,
                         json={
+                            **identity,
+                            "abandoned": mode == "uncommitted",
                             "committed": False,
                             "evidence_consistent": True,
                             "cutover_result": None,
@@ -3107,6 +3603,8 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
                     return httpx.Response(
                         200,
                         json={
+                            **identity,
+                            "abandoned": False,
                             "committed": False,
                             "evidence_consistent": False,
                             "cutover_result": None,
@@ -3176,7 +3674,19 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
             expected_runner_id=f"runner-r2-{mode}",
         )
         store.publish(job["id"])
-        done = runner.poll_once()
+        if mode == "crash":
+            with pytest.raises(SystemExit):
+                runner.poll_once()
+            done = store.append_progress(
+                job_id=job["id"],
+                runner_id=f"runner-r2-{mode}",
+                deployment="local",
+                phase="pulling",
+                message="delayed image progress",
+            )
+            assert done["result"]["outcome"] == "switching_routing"
+        else:
+            done = runner.poll_once()
         return (
             done,
             old_id,
@@ -3214,6 +3724,48 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
         assert f"yoao-plugin-{cand_b}" not in live_b
     finally:
         cli_b.close()
+
+    for mode in ("no_decision", "wrong_pair", "restart", "crash"):
+        done, old, live, removed, root, runner, store, client, attempts = _run_scenario(
+            mode
+        )
+        try:
+            assert len(live) == 2 and removed == []
+            if mode != "crash":
+                assert done["requires_inspection"]
+            job_id = done["id"]
+            with pytest.raises(DeployerConflict):
+                store.acknowledge(job_id)
+            runner.recover()
+            recovered = store.read(f"{job_id}.json")
+            assert len(attempts) == 1
+            if mode in {"restart", "crash"}:
+                assert recovered["status"] == "succeeded", recovered["events"][-1]
+                assert recovered["requires_inspection"] is False
+                assert (
+                    recovered["result"]["active_installation_id"]
+                    == attempts[0]["candidate_installation_id"]
+                )
+                assert removed == [f"yoao-plugin-{old}"]
+                assert not (root / "update-jobs" / f"{job_id}.json").exists()
+            else:
+                assert (
+                    recovered["requires_inspection"]
+                    and len(live) == 2
+                    and removed == []
+                )
+                for action in ("update_inference_plugin", "retire_inference_container"):
+                    with pytest.raises(DeployerConflict):
+                        store.reserve(
+                            action=action,
+                            payload={"installation_id": old},
+                            requested_by_id=str(uuid.uuid4()),
+                            requested_by_role="super_admin",
+                            expected_deployment="local",
+                            expected_runner_id=f"runner-r2-{mode}",
+                        )
+        finally:
+            client.close()
 
     done_c, old_c, live_c, removed_c, root_c, runner_c, store_c, cli_c, _p_c = (
         _run_scenario("inconsistent")
@@ -3354,8 +3906,23 @@ def test_r2_single_gpu_drain_and_replace_requires_confirm_interruption(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ordering",
+    [
+        "commit",
+        "rollback",
+        "abandon_first",
+        "lost_response",
+        "retire_idle",
+        "retire_busy",
+    ],
+)
 async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_failures(
     test_engine,
+    tmp_path,
+    monkeypatch,
+    ordering,
+    record_testsuite_property,
 ) -> None:
     from sqlalchemy.ext.asyncio import async_sessionmaker
     from app.db.models.ml_backend_pool import MLBackendServicePool
@@ -3469,6 +4036,134 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
         state=SimpleNamespace(request_id="req-r2"),
     )
 
+    async with async_session_factory() as reader:
+        candidate = await InferenceTopologyData(reader).get_plugin_installation(cand_id)
+    identity = _pending_cutover_job(
+        tmp_path, monkeypatch, old_id, cand_id, candidate.installation.revision
+    )
+    cutover_job_id = identity.job_id
+    record_testsuite_property(f"cutover_{ordering}", str(cutover_job_id))
+    cutover = deployments_api.RunnerCutoverIn(
+        **identity.model_dump(), retire_previous_when_quiescent=False
+    )
+
+    async def resolve(*, abandon=False, target=identity):
+        async with async_session_factory() as reader:
+            if abandon:
+                return await deployments_api.abandon_runner_plugin_cutover(
+                    target, request=fake_req, db=reader, admin=actor
+                )
+            return await deployments_api.get_runner_plugin_cutover_status(
+                **target.model_dump(), db=reader, _admin=actor
+            )
+
+    before = await resolve()
+    assert (
+        not before.committed and not before.abandoned and not before.evidence_consistent
+    )
+    wrong_pair = identity.model_copy(
+        update={
+            "candidate_installation_id": old_id,
+            "previous_installation_id": cand_id,
+        }
+    )
+    assert not (await resolve(abandon=True, target=wrong_pair)).evidence_consistent
+    missing = identity.model_copy(update={"candidate_installation_id": uuid.uuid4()})
+    assert not (await resolve(abandon=True, target=missing)).evidence_consistent
+    if ordering == "lost_response":
+        import httpx
+        from fastapi import FastAPI
+
+        from app.config import settings
+
+        token = secrets.token_hex(32)
+        monkeypatch.setattr(settings, "plugin_deployer_runner_token", token)
+        server = FastAPI()
+        server.include_router(deployments_api.router, prefix="/api/v1")
+
+        async def isolated_db():
+            async with async_session_factory() as session:
+                yield session
+
+        server.dependency_overrides[get_db] = isolated_db
+        prefix = "/api/v1/admin/plugin-deployments/runners/installations"
+
+        async def drop_response(response):
+            if response.request.url.path.endswith("/cutover"):
+                response.raise_for_status()
+                raise httpx.ReadTimeout(
+                    "lost response after commit", request=response.request
+                )
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server),
+            base_url="http://127.0.0.1",
+            event_hooks={"response": [drop_response]},
+        ) as client:
+            ids = identity.model_dump(mode="json")
+            denied = await client.post(f"{prefix}/cutover-abandon", json=ids)
+            assert denied.status_code == 401
+            client.headers["Authorization"] = f"Bearer {token}"
+            with pytest.raises(httpx.ReadTimeout):
+                await client.post(
+                    f"{prefix}/cutover", json=cutover.model_dump(mode="json")
+                )
+            recovered = await client.post(f"{prefix}/cutover-abandon", json=ids)
+            recovered.raise_for_status()
+            result = recovered.json()
+            assert result["committed"] and not result["abandoned"]
+            assert result["cutover_result"]["job_id"] == str(cutover_job_id)
+            assert result["candidate_referenced_project_ids"] == [str(project_id)]
+            assert result["previous_referenced_project_ids"] == []
+            readback = await client.get(f"{prefix}/cutover-status", params=ids)
+            assert readback.json() == result
+        async with async_session_factory() as reader:
+            assert (
+                await reader.scalar(
+                    text(
+                        "SELECT ml_backend_pool_id FROM public.projects WHERE id = :pid"
+                    ),
+                    {"pid": project_id},
+                )
+                == new_pool.id
+            )
+            assert (
+                await reader.scalar(
+                    text(
+                        "SELECT count(*) FROM public.audit_logs WHERE detail_json->>'job_id' = :job"
+                    ),
+                    {"job": str(cutover_job_id)},
+                )
+                == 1
+            )
+        return
+
+    if ordering == "abandon_first":
+        async with (
+            async_session_factory() as blocker,
+            async_session_factory() as reader,
+        ):
+            await blocker.execute(
+                text("LOCK TABLE public.audit_logs IN ACCESS EXCLUSIVE MODE")
+            )
+            await reader.execute(text("SET LOCAL lock_timeout = '100ms'"))
+            timeout = await deployments_api.abandon_runner_plugin_cutover(
+                identity, request=fake_req, db=reader, admin=actor
+            )
+            assert not timeout.evidence_consistent and not timeout.abandoned
+        assert not (await resolve()).abandoned
+        aborted = await resolve(abandon=True)
+        assert aborted.abandoned and aborted.evidence_consistent
+        assert (await resolve()).abandoned
+        async with async_session_factory() as late_db:
+            with pytest.raises(deployments_api.HTTPException) as late:
+                await deployments_api.cutover_runner_plugin_installation(
+                    cutover, request=fake_req, db=late_db, admin=actor
+                )
+            assert late.value.detail["error_code"] == "plugin_cutover_abandoned"
+        assert (await resolve()).previous_referenced_project_ids == [str(project_id)]
+        return
+
     async with async_session_factory() as rev_db:
         with pytest.raises(deployments_api.HTTPException) as exc_rev:
             await deployments_api.cutover_runner_plugin_installation(
@@ -3476,7 +4171,7 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
                     previous_installation_id=old_id,
                     candidate_installation_id=cand_id,
                     retire_previous_when_quiescent=False,
-                    job_id=uuid.uuid4(),
+                    job_id=cutover_job_id,
                     previous_expected_revision=999,
                 ),
                 request=fake_req,
@@ -3496,7 +4191,7 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
                         previous_installation_id=old_id,
                         candidate_installation_id=cand_id,
                         retire_previous_when_quiescent=False,
-                        job_id=uuid.uuid4(),
+                        job_id=cutover_job_id,
                     ),
                     request=fake_req,
                     db=boom_db,
@@ -3509,22 +4204,54 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
         )
         assert prim_before == old_pool_id
 
-    cutover_job_id = uuid.uuid4()
-    async with async_session_factory() as cut_db:
-        first_cut = await deployments_api.cutover_runner_plugin_installation(
-            deployments_api.RunnerCutoverIn(
-                previous_installation_id=old_id,
-                candidate_installation_id=cand_id,
-                retire_previous_when_quiescent=False,
-                job_id=cutover_job_id,
+    if ordering == "retire_busy":
+        from app.config import settings
+        from app.services.ml_routing.authority import RoutingAuthority
+
+        monkeypatch.setattr(settings, "inference_routing_url", "http://routing.invalid")
+        monkeypatch.setattr(
+            RoutingAuthority,
+            "runtime_snapshot",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    registries=[SimpleNamespace(open_scopes=1)]
+                )
             ),
-            request=fake_req,
-            db=cut_db,
-            admin=actor,
         )
+
+    async with test_engine.connect() as writer:
+        transaction = await writer.begin()
+        async with async_session_factory(
+            bind=writer, join_transaction_mode="create_savepoint"
+        ) as cut_db:
+            first_cut = await deployments_api.cutover_runner_plugin_installation(
+                cutover, request=fake_req, db=cut_db, admin=actor
+            )
         assert first_cut.already_committed is False
         assert first_cut.migrated_project_ids == [str(project_id)]
         assert first_cut.replaced_primary_bindings == 1
+        assert (
+            await writer.scalar(
+                text("SELECT ml_backend_pool_id FROM public.projects WHERE id = :pid"),
+                {"pid": project_id},
+            )
+            == new_pool.id
+        )
+        for abandon in (False, True):
+            in_flight = await resolve(abandon=abandon)
+            assert not in_flight.evidence_consistent and not in_flight.abandoned
+        if ordering == "rollback":
+            await transaction.rollback()
+            rolled_back = await resolve()
+            assert not rolled_back.evidence_consistent
+            assert rolled_back.previous_referenced_project_ids == [str(project_id)]
+            assert (await resolve(abandon=True)).abandoned
+            assert (await resolve()).abandoned
+            return
+        await transaction.commit()
+
+    assert (await resolve(abandon=True)).committed
+    assert not (await resolve(target=wrong_pair)).evidence_consistent
 
     async with async_session_factory() as dup_db:
         dup_cut = await deployments_api.cutover_runner_plugin_installation(
@@ -3556,6 +4283,84 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
         assert status_out.cutover_result.migrated_project_ids == [str(project_id)]
         assert status_out.candidate_referenced_project_ids == [str(project_id)]
         assert status_out.previous_referenced_project_ids == []
+
+    if ordering in {"retire_idle", "retire_busy"}:
+        from app.api.v1 import admin_plugin_installations as installations_api
+
+        revision = first_cut.previous_revision
+        async with async_session_factory() as retire_db:
+            topology = InferenceTopologyData(retire_db)
+            if ordering == "retire_busy":
+                assert first_cut.previous_status == "active"
+                disabled = await topology.command_plugin_installation(
+                    old_id, revision, "disable"
+                )
+                revision = disabled.installation.revision
+            else:
+                assert first_cut.previous_status == "disabled"
+            lifecycle = await topology.get_plugin_installation_evidence(old_id)
+            quiesced = await topology.command_plugin_installation(
+                old_id,
+                revision,
+                "quiesce",
+                {
+                    **lifecycle["activation"],
+                    "generation": None,
+                    "operation_id": str(uuid.uuid4()),
+                    "pool_ids": ["default"],
+                },
+            )
+            await retire_db.commit()
+            assert not (await resolve()).evidence_consistent
+            retired = await installations_api.retire(
+                old_id,
+                installations_api.PluginInstallationCommand(
+                    expected_revision=quiesced.installation.revision
+                ),
+                request=fake_req,
+                db=retire_db,
+                admin=actor,
+            )
+        recovered = await resolve()
+        assert recovered.committed and recovered.evidence_consistent
+        assert recovered.previous_status == "retired"
+        assert recovered.previous_revision == retired.installation.revision
+        result = recovered.cutover_result
+        assert result is not None and result.previous_retired
+        assert result.previous_status == "retired"
+        assert result.previous_revision == retired.installation.revision
+        assert result.migrated_project_ids == [str(project_id)]
+        assert (await resolve(abandon=True)).cutover_result == result
+        async with async_session_factory() as replay_db:
+            replayed = await deployments_api.cutover_runner_plugin_installation(
+                cutover, request=fake_req, db=replay_db, admin=actor
+            )
+            assert replayed == result
+        with patch.object(
+            InferenceTopologyData,
+            "get_plugin_installation_evidence",
+            return_value=lifecycle,
+        ):
+            assert not (await resolve()).evidence_consistent
+
+    async with async_session_factory() as drift_db:
+        await drift_db.execute(
+            text(
+                "UPDATE public.projects SET ml_backend_pool_id = NULL WHERE id = :pid"
+            ),
+            {"pid": project_id},
+        )
+        await drift_db.commit()
+    drift = await resolve(abandon=True)
+    assert not drift.evidence_consistent and not drift.abandoned
+    async with async_session_factory() as replay_db:
+        with pytest.raises(deployments_api.HTTPException) as replay:
+            await deployments_api.cutover_runner_plugin_installation(
+                cutover, request=fake_req, db=replay_db, admin=actor
+            )
+        assert (
+            replay.value.detail["error_code"] == "plugin_cutover_evidence_inconsistent"
+        )
 
 
 @pytest.mark.asyncio
@@ -3648,6 +4453,7 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
                     device="cpu",
                     execution_mode="container",
                     artifact=other_img,
+                    entrypoint=["python", "-m", "rapidocr.server"],
                 )
             ],
             match_plugin_ids=["rapidocr", "yoao.rapidocr"],
@@ -3676,6 +4482,7 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
                     device="cpu",
                     execution_mode="container",
                     artifact=tag_img,
+                    entrypoint=["python", "-m", "libreyolo.server"],
                 )
             ],
             match_plugin_ids=["libreyolo", "yoao.libreyolo"],
@@ -3729,10 +4536,11 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
             return_value=_make_catalog(),
         ),
         patch(
-            "app.api.v1.admin_plugin_deployments.resolve_oci_image_reference",
+            "app.services.plugin_image_resolver.resolve_oci_image_reference",
             new=AsyncMock(
                 return_value={
                     "resolved_image": new_img,
+                    "digest": f"sha256:{new_digest}",
                     "version": "1.1.0",
                     "models": ["yolo11n"],
                     "permissions": ["inference"],
@@ -3748,13 +4556,30 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
         )
     assert len(sync_calls) == 1
     assert resolve_mock.await_count == 1
-    assert resolve_mock.await_args.args[0] == tag_img
     assert len(items) == 1
     assert items[0].offline is False
     assert items[0].update_available is True
     assert items[0].upstream_digest == f"sha256:{new_digest}"
     assert items[0].last_successful_check_at is not None
     first_ok_ts = items[0].last_successful_check_at
+
+    changed_catalog = _make_catalog()
+    changed_catalog.items[1].target_artifacts[
+        0
+    ].artifact = "ghcr.io/yoao-labs/libreyolo:next"
+    with (
+        patch(
+            "app.services.inference_topology_data.InferenceTopologyData",
+            return_value=fake_topology,
+        ),
+        patch(
+            "app.services.plugin_catalog_sync.get_cached_official_plugin_catalog",
+            return_value=changed_catalog,
+        ),
+    ):
+        status = await deployments_api.list_plugin_update_statuses(db=MagicMock())
+    assert status.items[0].candidate_artifact == new_img
+    assert status.items[0].last_checked_at == first_ok_ts
 
     async def offline_sync(**_kw):
         raise PluginCatalogSyncError(502, "catalog_offline", "github unreachable")
@@ -3777,7 +4602,7 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
             return_value=_make_catalog(synced_at="2026-12-18T12:00:00Z"),
         ),
         patch(
-            "app.api.v1.admin_plugin_deployments.resolve_oci_image_reference",
+            "app.services.plugin_image_resolver.resolve_oci_image_reference",
             new=AsyncMock(side_effect=RuntimeError("registry offline")),
         ),
     ):
@@ -3814,7 +4639,7 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
             return_value=_make_catalog(),
         ),
         patch(
-            "app.api.v1.admin_plugin_deployments.resolve_oci_image_reference",
+            "app.services.plugin_image_resolver.resolve_oci_image_reference",
             new=AsyncMock(
                 side_effect=TargetUnsupportedImageError(
                     "arm64 not supported",
@@ -3894,8 +4719,14 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
             return_value=_make_catalog(),
         ),
         patch(
-            "app.api.v1.admin_plugin_deployments.resolve_oci_image_reference",
-            new=AsyncMock(return_value={"resolved_image": new_img}),
+            "app.services.plugin_image_resolver.resolve_oci_image_reference",
+            new=AsyncMock(
+                return_value={
+                    "resolved_image": new_img,
+                    "digest": f"sha256:{new_digest}",
+                    "version": "1.1.0",
+                }
+            ),
         ),
         patch(
             "app.api.v1.admin_plugin_deployments.AuditService.log",
@@ -3956,45 +4787,268 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
                 in ok_job["payload"]["catalog_expected_identity"]["expected_plugin_ids"]
             )
 
-    runner_mod = _load_runner_module()
-    expected_payload = {
-        "catalog_expected_identity": {
-            "catalog_id": "libreyolo",
-            "expected_plugin_ids": ["libreyolo", "yoao.libreyolo"],
-            "expected_target_arch": "amd64",
-            "expected_target_device": "cpu",
-            "expected_lockfile_sha256": "a" * 64,
-            "expected_entrypoint": ["python", "-m", "libreyolo.server"],
-        }
-    }
-    good_manifest = {"plugin_id": "libreyolo", "resource": {"device": "cpu"}}
-    runner_mod.PluginDeployerRunner._verify_catalog_expected_identity(
-        expected_payload,
-        manifest=good_manifest,
-        actual_arch="amd64",
-        actual_device="cpu",
-        actual_entrypoint=["python", "-m", "libreyolo.server"],
-        actual_lockfile_sha256="a" * 64,
+            identity = ok_job["payload"]["catalog_expected_identity"]
+            assert identity["expected_image"] == new_img
+            assert identity["expected_version"] == "1.1.0"
+            assert identity["commit_sha"] == "2" * 40
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ssh", [False, True])
+async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplete_successor(
+    f08_updates, monkeypatch, ssh
+):
+    from fastapi import HTTPException
+    from app.services import plugin_catalog_sync as catalog
+
+    store, _, topology, flight = f08_updates
+    iid = uuid.UUID(flight.installation_id)
+    inst = _sample_installation(
+        inst_id=iid, execution_mode="uv_venv", weight_plan=_ocr_plan()
     )
-    with pytest.raises(runner_mod.DeployerRunnerError, match="plugin_id"):
-        runner_mod.PluginDeployerRunner._verify_catalog_expected_identity(
-            expected_payload,
-            manifest={"plugin_id": "rapidocr", "resource": {"device": "cpu"}},
-            actual_arch="amd64",
+    topology.get_plugin_asset_approval = AsyncMock(
+        return_value=_ocr_assets("1.0.0", approved=False)
+    )
+    topology.list_plugin_installations.return_value = [inst]
+    topology.get_plugin_installation.return_value = inst
+    hb = store.heartbeat("local")
+    hb["python_version"] = "3.12"
+    if ssh:
+        hb["ssh_targets"] = [
+            {
+                "installation_id": str(iid),
+                "host_os": "linux",
+                "host_arch": "arm64",
+                "python_version": "3.11",
+                "ssh_host": "10.20.0.15",
+                "ssh_port": 22,
+                "ssh_username": "yoao",
+                "auth_method": "password",
+                "runtime_mode": "uv_venv",
+                "expected_host_key_fingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg",
+                "host_port": 18210,
+            }
+        ]
+    store.record_node_heartbeat(hb)
+    targets = [
+        catalog.CatalogTargetArtifactOut(
+            os="linux",
+            arch=arch,
+            device="cpu",
+            execution_mode="uv_venv",
+            python_version=python,
+            entrypoint=inst.installation.manifest.entrypoint,
+            lockfile_sha256="a" * 64,
+            package_url=f"https://releases.example/{arch}.tar.gz",
+            package_sha256=digest * 64,
         )
-    with pytest.raises(runner_mod.DeployerRunnerError, match="架构"):
-        runner_mod.PluginDeployerRunner._verify_catalog_expected_identity(
-            expected_payload,
-            manifest=good_manifest,
-            actual_arch="arm64",
+        for arch, python, digest in (
+            ("amd64", ">=3.12", "b"),
+            ("arm64", ">=3.11,<3.12", "c"),
         )
-    with pytest.raises(runner_mod.DeployerRunnerError, match="锁文件摘要"):
-        runner_mod.PluginDeployerRunner._verify_catalog_expected_identity(
-            expected_payload,
-            manifest=good_manifest,
-            actual_arch="amd64",
-            actual_lockfile_sha256="f" * 64,
+    ]
+    entry = catalog.RemoteCatalogPluginItemOut(
+        catalog_id="rapidocr",
+        category="inference",
+        extension_point="inference",
+        scope_tier="platform",
+        display_name="RapidOCR",
+        version="1.0.0",
+        publisher="YOAO",
+        license="Apache-2.0",
+        summary="OCR",
+        capabilities=["inference"],
+        homepage="https://example.com/rapidocr",
+        source_url="https://example.com/rapidocr",
+        repo_path="plugins/inference/rapidocr",
+        commit_sha="a" * 40,
+        content_hash="d" * 64,
+        target_artifacts=targets,
+    )
+    release = catalog.RemotePluginCatalogResponse(
+        source_repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        commit_sha=entry.commit_sha,
+        items=[entry],
+    )
+    monkeypatch.setattr(catalog, "get_cached_official_plugin_catalog", lambda: release)
+    states = PluginUpdateStateStore(store.directory)
+    states.record_installed_package(str(iid), "e" * 64)
+    states.set_policy(str(iid), policy="auto_compatible_idle")
+    db = AsyncMock()
+    actor = IdentityActorFacts(
+        id=uuid.uuid4(),
+        name="Admin",
+        role=UserRole.SUPER_ADMIN,
+        email="admin@example.com",
+        is_active=True,
+    )
+
+    async def check():
+        return (
+            await deployments_api._build_installation_update_evaluations(
+                db,
+                installation_id=iid,
+                refresh_upstream=True,
+            )
+        )[0]
+
+    async def apply(**kwargs):
+        return await deployments_api.enqueue_plugin_installation_update_job(
+            db,
+            installation_id=iid,
+            actor=actor,
+            request=None,
+            apply_in=deployments_api.PluginUpdateApplyIn(
+                ssh_reauth={"auth_method": "password", "ssh_password": "once"}
+                if ssh
+                else None,
+                confirm_interruption=True,
+                **kwargs,
+            ),
         )
+
+    valid = await check()
+    chosen = targets[int(ssh)]
+    assert valid.update_available and valid.upstream_digest == chosen.package_sha256
+    assert valid.can_auto_execute is (not ssh)
+    for override in (
+        {"candidate_package_url": "https://other.example/replaced.tar.gz"},
+        {"candidate_package_sha256": "f" * 64},
+        {
+            "candidate_package_url": "https://other.example/replaced.tar.gz",
+            "candidate_package_sha256": "f" * 64,
+        },
+    ):
+        with pytest.raises(HTTPException) as denied:
+            await apply(**override)
+        assert denied.value.detail["error_code"] == "plugin_catalog_artifact_mismatch"
+    assert not store.jobs()
+
+    expected_sha = chosen.package_sha256
+    chosen.package_sha256 = None
+    entry.version = "1.1.0"
+    incomplete = await check()
+    assert incomplete.last_check_error and incomplete.upstream_digest is None
+    assert not incomplete.can_auto_execute
+    assert incomplete.last_successful_check_at == valid.last_successful_check_at
+    with pytest.raises(HTTPException) as missing:
+        await apply()
+    assert missing.value.detail["error_code"] == "plugin_update_no_candidate"
+    assert not store.jobs()
+
+    chosen.package_sha256 = expected_sha
+    assert (await check()).upstream_available_version == "1.1.0"
+    chosen.package_sha256 = "f" * 64
+    entry.version = "1.2.0"
+    with pytest.raises(HTTPException) as unapproved:
+        await apply()
+    assert unapproved.value.status_code == 422
+    assert not store.jobs()
+    topology.get_plugin_asset_approval.return_value = _ocr_assets(
+        "1.0.0", approved=True
+    )
+    queued = await apply()
+    payload = store.read(f"{queued.id}.json")["payload"]
+    assert uuid.UUID(payload["candidate_installation_id"]) != iid
+    assert payload["expected_asset_revision"] == 2
+    assert payload["candidate_version"] == "1.1.0"
+    assert payload["candidate_package_url"] == chosen.package_url
+    assert payload["candidate_package_sha256"] == expected_sha
+    proof = payload["catalog_expected_identity"]
+    assert proof["expected_target_arch"] == ("arm64" if ssh else "amd64")
+    assert proof["expected_package_sha256"] == expected_sha
+    if ssh:
+        from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+
+        ssh_ephemeral_vault.revoke(payload["ephemeral_credential_id"])
+
+
+@pytest.mark.asyncio
+async def test_uv_candidate_approval_is_job_scoped_and_smoke_uses_approved_variant(
+    f08_updates, monkeypatch
+):
+    from app.api.v1 import admin_plugin_installations as installations
+    from fastapi import HTTPException
+
+    store, _, topology, flight = f08_updates
+    source = uuid.UUID(flight.installation_id)
+    target = uuid.uuid4()
+    plan = _ocr_plan()
+    topology.get_plugin_installation.return_value = _sample_installation(
+        inst_id=target, execution_mode="uv_venv", version="1.1.0", weight_plan=plan
+    )
+    states = {
+        source: _ocr_assets("1.0.0", approved=True),
+        target: _ocr_assets("1.1.0", approved=False),
+    }
+    topology.get_plugin_asset_approval = AsyncMock(side_effect=states.__getitem__)
+    monkeypatch.setattr(installations, "InferenceTopologyData", lambda db: topology)
+    monkeypatch.setattr(
+        installations, "plugin_deploy_operations_directory", lambda: store.directory
+    )
+    job = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": str(source),
+            "expected_revision": 2,
+            "candidate_installation_id": str(target),
+            "expected_asset_revision": 2,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id="runner-f08",
+    )
+    store.publish(job["id"])
+    store.claim_next_job(deployment="local", runner_id="runner-f08")
+    actor = SimpleNamespace(role=installations.PLUGIN_DEPLOYER_ROLE)
+    db = AsyncMock()
+    grant = _ocr_assets("1.1.0", approved=True).decision.model_copy(
+        update={"weight_job_id": uuid.UUID(job["id"])}
+    )
+    written = PluginAssetApprovalState(revision=2, decision=grant)
+    topology.set_plugin_asset_approval = AsyncMock(
+        return_value=written.model_dump(mode="json")
+    )
+
+    for iid, data in (
+        (source, grant),
+        (target, grant.model_copy(update={"approved": []})),
+    ):
+        with pytest.raises(HTTPException) as rejected:
+            await installations.set_asset_approval(iid, data, None, db, actor)
+        assert rejected.value.status_code == 409
+    result = await installations.set_asset_approval(target, grant, None, db, actor)
+    states[target] = PluginAssetApprovalState.model_validate(result)
+    port = AsyncMock()
+    port.execute.return_value = SimpleNamespace(
+        results=(SimpleNamespace(result=(), score=None, model_version="1.1.0"),)
+    )
+    with (
+        patch(
+            "app.services.inference_backend_control.backend_control_service",
+            return_value=AsyncMock(),
+        ),
+        patch(
+            "app.services.storage.storage_service.client.put_object",
+            side_effect=OSError,
+        ),
+        patch(
+            "app.services.inference_model_execution.model_execution_port",
+            return_value=port,
+        ),
+    ):
+        await deployments_api.run_runner_installation_fixed_sample_smoke(
+            target,
+            deployments_api.RunnerCandidateSmokeIn(previous_installation_id=source),
+            db,
+            actor,
+        )
+    request = port.execute.await_args.args[0]
+    assert request.required_instance_id == target
+    assert request.context["model_variants"] == {"lang": "en"}
+    assert request.context["model_id"] == "rapidocr-v4"
 
 
 @pytest.mark.asyncio
@@ -4079,7 +5133,7 @@ async def test_r7_device_and_asset_manifest_reconfirm_deferred_busy_and_supersed
             return_value=MagicMock(items=[], warnings=[]),
         ),
         patch(
-            "app.api.v1.admin_plugin_deployments.resolve_oci_image_reference",
+            "app.services.plugin_image_resolver.resolve_oci_image_reference",
             new=AsyncMock(
                 return_value={
                     "resolved_image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'b' * 64}",
@@ -4102,18 +5156,437 @@ async def test_r7_device_and_asset_manifest_reconfirm_deferred_busy_and_supersed
             ),
         ),
     ):
-        (
-            items,
-            dispatched,
-        ) = await deployments_api.run_shared_plugin_update_check_and_auto_apply(
-            MagicMock(),
-            installation_id=inst_id,
-            sync_catalog=False,
-            auto_apply_idle=True,
-            trigger="scheduled",
-        )
-    assert dispatched == []
+        with patch(
+            "app.services.plugin_catalog_sync.sync_official_plugin_catalog",
+            new=AsyncMock(return_value=SimpleNamespace(items=[], warnings=[])),
+        ):
+            result = await deployments_api.scheduled_plugin_updates(MagicMock())
+        items = (await deployments_api.list_plugin_update_statuses(MagicMock())).items
+    assert result["checked_count"] == 1
+    assert result["dispatched_job_ids"] == []
     assert len(items) == 1
     assert items[0].last_result is not None
     assert items[0].last_result.status == "deferred_busy"
     assert items[0].supersedes_installation_id is not None
+
+
+@pytest.fixture
+def f08_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    store = PluginDeployJobStore(tmp_path / "queue")
+    previous_id = str(uuid.uuid4())
+    inst = _sample_installation(version="1.1.0", digest_char="b")
+    current_id = str(inst.installation.installation_id)
+    store.record_node_heartbeat(
+        {
+            "deployment": "local",
+            "runner_id": "runner-f08",
+            "host_os": "linux",
+            "host_arch": "amd64",
+            "docker_network": "yoao-plugins",
+            "allowed_image_hosts": ["ghcr.io"],
+            "allowed_ports": [18210, 18211],
+            "occupied_ports": [18210],
+            "available_gpus": [],
+            "owned_installations": [previous_id, current_id],
+            "ssh_targets": [],
+        }
+    )
+    topology = SimpleNamespace(
+        list_plugin_installations=AsyncMock(return_value=[inst]),
+        get_plugin_installation=AsyncMock(return_value=inst),
+        get_plugin_installation_evidence=AsyncMock(return_value={}),
+    )
+    inflight = deployments_api.RunnerInstallationInFlightOut(
+        installation_id=current_id,
+        registry_id=str(inst.registry_id),
+        status="active",
+        revision=inst.installation.revision,
+        in_flight_jobs=0,
+        idle=True,
+    )
+    monkeypatch.setattr(deployments_api, "get_plugin_deploy_store", lambda: store)
+    monkeypatch.setattr(
+        "app.services.inference_topology_data.InferenceTopologyData",
+        lambda db: topology,
+    )
+    monkeypatch.setattr(
+        "app.services.plugin_egress_settings.get_effective_inference_security_profile",
+        lambda: "lan",
+    )
+    monkeypatch.setattr(
+        "app.services.plugin_catalog_sync.get_cached_official_plugin_catalog",
+        lambda: SimpleNamespace(items=[], warnings=[]),
+    )
+    monkeypatch.setattr(
+        "app.services.plugin_image_resolver.resolve_oci_image_reference",
+        AsyncMock(
+            return_value={
+                "resolved_image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'c' * 64}",
+                "version": "1.2.0",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        deployments_api,
+        "_inspect_installation_in_flight",
+        AsyncMock(return_value=inflight),
+    )
+    monkeypatch.setattr(deployments_api.AuditService, "log", AsyncMock())
+    return store, previous_id, topology, inflight
+
+
+async def _f08_beat():
+    return await deployments_api.run_shared_plugin_update_check_and_auto_apply(
+        AsyncMock(), sync_catalog=False, auto_apply_idle=True, trigger="scheduled"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prior_status", ["succeeded", "failed"])
+async def test_f08_busy_after_terminal_job_survives_replay_pruning_and_idle_retry(
+    f08_updates, prior_status: str
+) -> None:
+    store, previous_id, _, inflight = f08_updates
+    current_id = inflight.installation_id
+    source_id = previous_id if prior_status == "succeeded" else current_id
+    states = PluginUpdateStateStore(store.directory)
+    states.set_policy(
+        source_id,
+        policy="auto_compatible_idle",
+        tracked_image_ref="ghcr.io/yoao-labs/rapidocr-cpu:v1",
+    )
+    job = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": source_id,
+            "expected_revision": 2,
+            "candidate_image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'b' * 64}",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id="runner-f08",
+    )
+    store.publish(job["id"])
+    progress = deployments_api.RunnerProgressIn(
+        deployment="local",
+        runner_id="runner-f08",
+        status=prior_status,
+        phase="complete",
+        message="previous update",
+        result={
+            "outcome": prior_status,
+            "candidate_installation_id": current_id
+            if prior_status == "succeeded"
+            else None,
+        },
+    )
+    completed = await deployments_api.report_plugin_deploy_job_progress(
+        uuid.UUID(job["id"]), progress
+    )
+
+    async def status():
+        return (await deployments_api.list_plugin_update_statuses(AsyncMock())).items[0]
+
+    prior = (await status()).last_result
+    assert prior.job_id == job["id"]
+    assert prior.status == prior_status
+    assert prior.at == completed.updated_at
+    after_late_busy = states.record_cutover_outcome(
+        current_id,
+        job_id="sched-defer-late",
+        status="deferred_busy",
+        message="older busy observation",
+        trigger="scheduled",
+        at=job["created_at"],
+    )
+    assert after_late_busy["last_result"]["job_id"] == job["id"]
+    inflight.idle = False
+    for count in (2, 3):
+        inflight.in_flight_jobs = count
+        items, dispatched = await _f08_beat()
+        assert dispatched == []
+        assert items[0].active_job is None
+        deferred = items[0].last_result
+        assert deferred.status == "deferred_busy"
+        assert deferred.trigger == "scheduled"
+        assert deferred.job_id.startswith("sched-defer-")
+        assert deferred.job_id != prior.job_id
+        assert str(count) in deferred.message
+        assert deferred.at == states.read(current_id)["last_result"]["at"]
+        assert (await status()).last_result == deferred
+        prior = deferred
+    assert [j["id"] for j in store.jobs()] == [job["id"]]
+
+    await deployments_api.report_plugin_deploy_job_progress(
+        uuid.UUID(job["id"]), progress
+    )
+    store.prune_jobs(statuses=[prior_status])
+    assert store.jobs() == []
+    assert (await status()).last_result == deferred
+
+    inflight.idle = True
+    inflight.in_flight_jobs = 0
+    idle, dispatched = await _f08_beat()
+    assert len(dispatched) == 1
+    assert idle[0].active_job.id == dispatched[0]["id"]
+    assert idle[0].active_job.trigger == "scheduled"
+    again, duplicates = await _f08_beat()
+    assert duplicates == []
+    assert again[0].active_job == idle[0].active_job
+    assert again[0].last_result == deferred
+    assert [j["id"] for j in store.jobs()] == [dispatched[0]["id"]]
+
+    await deployments_api.report_plugin_deploy_job_progress(
+        uuid.UUID(dispatched[0]["id"]),
+        deployments_api.RunnerProgressIn(
+            deployment="local",
+            runner_id="runner-f08",
+            status="failed",
+            phase="complete",
+            message="candidate failed",
+        ),
+    )
+    store.prune_jobs(statuses=["failed"])
+    final = await status()
+    assert final.active_job is None
+    assert final.last_result.job_id == dispatched[0]["id"]
+    assert final.last_result.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_f08_concurrent_manual_and_scheduled_apply_share_one_job(
+    f08_updates,
+) -> None:
+    import asyncio
+
+    store, _, topology, inflight = f08_updates
+    PluginUpdateStateStore(store.directory).set_policy(
+        inflight.installation_id,
+        policy="auto_compatible_idle",
+        tracked_image_ref="ghcr.io/yoao-labs/rapidocr-cpu:v1",
+    )
+    scheduler_submitting = asyncio.Event()
+    manual_submitted = asyncio.Event()
+
+    async def get_installation(_installation_id):
+        if not scheduler_submitting.is_set():
+            scheduler_submitting.set()
+            await manual_submitted.wait()
+        return topology.get_plugin_installation.return_value
+
+    topology.get_plugin_installation.side_effect = get_installation
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        scheduled = tasks.create_task(_f08_beat())
+        await scheduler_submitting.wait()
+        applied = await deployments_api.enqueue_plugin_installation_update_job(
+            AsyncMock(),
+            installation_id=uuid.UUID(inflight.installation_id),
+            apply_in=deployments_api.PluginUpdateApplyIn(),
+            actor=IdentityActorFacts(
+                id=uuid.uuid4(),
+                name="Admin",
+                email="admin@example.com",
+                role=UserRole.SUPER_ADMIN,
+                is_active=True,
+            ),
+            request=None,
+        )
+        manual_submitted.set()
+    items, dispatched = scheduled.result()
+    assert dispatched == []
+    assert items[0].active_job.id == applied.id
+    assert [job["id"] for job in store.jobs()] == [applied.id]
+    current = (await deployments_api.list_plugin_update_statuses(AsyncMock())).items[0]
+    assert current.active_job.id == applied.id
+    assert current.active_job.trigger == "manual"
+
+
+def test_f08_terminal_order_uses_completion_time_even_with_an_active_job() -> None:
+    update = {
+        "action": "update_inference_plugin",
+        "payload": {"installation_id": "a"},
+    }
+    jobs = [
+        {**update, "id": "active", "status": "running"},
+        {
+            **update,
+            "id": "short",
+            "status": "failed",
+            "created_at": "2026-12-20T09:05:00+08:00",
+            "updated_at": "2026-12-20T09:30:00+08:00",
+        },
+        {
+            **update,
+            "id": "long",
+            "status": "succeeded",
+            "created_at": "2026-12-20T01:00:00Z",
+            "updated_at": "2026-12-20T02:00:00Z",
+        },
+    ]
+    active, terminal = plugin_update_service.find_installation_update_jobs(
+        SimpleNamespace(jobs=lambda: jobs), "a"
+    )
+    assert active["id"] == "active"
+    assert terminal["id"] == "long"
+    stale = {"job_id": "long", "status": "failed", "at": "2026-12-20T01:59:00Z"}
+    latest = plugin_update_service.derive_last_result_from_job(terminal, stale)
+    assert latest["status"] == "succeeded"
+    assert latest["at"] == "2026-12-20T02:00:00Z"
+    assert plugin_update_service.derive_last_result_from_job(jobs[1], latest) == latest
+
+
+def test_f08_committed_cutover_stays_pending_until_acknowledged() -> None:
+    job = {
+        "id": "recovered",
+        "status": "interrupted",
+        "requires_inspection": True,
+        "updated_at": "2026-12-20T02:00:00Z",
+        "payload": {"installation_id": "a"},
+        "result": {
+            "outcome": "cutover_committed",
+            "candidate_installation_id": "b",
+            "active_installation_id": "b",
+            "requires_inspection": True,
+        },
+    }
+    assert plugin_update_service.derive_last_result_from_job(job, None) is None
+    job["requires_inspection"] = False
+    result = plugin_update_service.derive_last_result_from_job(job, None)
+    assert result["status"] == "succeeded"
+    assert result["candidate_installation_id"] == "b"
+    assert "已核查" in result["message"]
+    assert job["status"] == "interrupted"
+    job["result"]["active_installation_id"] = "a"
+    assert (
+        plugin_update_service.derive_last_result_from_job(job, None)["status"]
+        == "failed"
+    )
+
+
+def test_f08_checks_and_outcomes_have_independent_clocks(tmp_path: Path) -> None:
+    states = PluginUpdateStateStore(tmp_path)
+    states.set_policy("a", policy="pinned")
+    states.record_cutover_outcome(
+        "a",
+        job_id="halt",
+        status="rollback_failed_halted",
+        message="rollback failed",
+        traffic_halted=True,
+        at="2026-12-20T01:00:00Z",
+    )
+    checked = states.merge_check_state(
+        "a",
+        {
+            "last_checked_at": "2026-12-20T02:00:00Z",
+            "last_successful_check_at": "2026-12-20T02:00:00Z",
+            "upstream_artifact": "image@sha256:" + "a" * 64,
+            "policy": "notify_only",
+            "traffic_halted": False,
+            "last_result": None,
+        },
+    )
+    assert checked["policy"] == "pinned"
+    assert checked["traffic_halted"] is True
+    assert checked["last_result"]["job_id"] == "halt"
+    late_check = states.merge_check_state(
+        "a",
+        {
+            "last_checked_at": "2026-12-20T09:59:00+08:00",
+            "last_check_error": "late failure",
+            "upstream_artifact": None,
+        },
+    )
+    assert late_check == checked
+    deferred = states.record_cutover_outcome(
+        "a",
+        job_id="sched-defer-1",
+        status="deferred_busy",
+        message="busy",
+        trigger="scheduled",
+        at="2026-12-20T01:30:00Z",
+    )
+    assert deferred["traffic_halted"] is True
+    assert deferred["last_result"]["job_id"] == "sched-defer-1"
+    assert deferred["last_checked_at"] == "2026-12-20T02:00:00Z"
+    late_result = states.record_cutover_outcome(
+        "a",
+        job_id="halt",
+        status="succeeded",
+        message="late",
+        at="2026-12-20T01:15:00Z",
+        candidate_installation_id="b",
+        carry_to_candidate=True,
+    )
+    assert late_result == deferred
+    assert states.read("b")["supersedes_installation_id"] is None
+    assert states.read("a") == deferred
+
+
+def test_f08_successor_keeps_newer_outcome_and_check_during_carry(
+    tmp_path: Path,
+) -> None:
+    states = PluginUpdateStateStore(tmp_path)
+    target = {"arch": "amd64", "device": "cpu", "os": "linux"}
+    states.set_policy("a", policy="auto_compatible_idle")
+    states.merge_check_state(
+        "a",
+        {
+            "last_checked_at": "2026-12-20T01:00:00Z",
+            "upstream_version": "1.1.0",
+            "upstream_device": "cpu",
+            "supported_targets": [target],
+        },
+    )
+    states.merge_check_state(
+        "b",
+        {"last_checked_at": "2026-12-20T03:00:00Z", "upstream_version": "1.2.0"},
+    )
+    halted = states.record_cutover_outcome(
+        "b",
+        job_id="later",
+        status="rollback_failed_halted",
+        message="rollback failed",
+        traffic_halted=True,
+        at="2026-12-20T04:00:00Z",
+    )
+    states.record_cutover_outcome(
+        "a",
+        job_id="first",
+        status="succeeded",
+        message="updated",
+        candidate_installation_id="b",
+        carry_to_candidate=True,
+        at="2026-12-20T02:00:00Z",
+    )
+    successor = states.read("b")
+    assert successor["supersedes_installation_id"] == "a"
+    assert successor["policy"] == "auto_compatible_idle"
+    assert successor["last_result"] == halted["last_result"]
+    assert successor["traffic_halted"] is True
+    assert successor["upstream_version"] == "1.2.0"
+    previous = states.read("a")
+    assert previous["superseded_by_installation_id"] == "b"
+    with pytest.raises(plugin_update_service.PluginUpdateRejectedError):
+        states.set_policy("a", policy="pinned")
+    updated = states.merge_check_state("a", {"last_checked_at": "2026-12-20T05:00:00Z"})
+    assert updated == previous
+    states.merge_check_state(
+        "b",
+        {
+            "last_checked_at": "2026-12-20T05:00:00Z",
+            "upstream_device": "cpu",
+            "supported_targets": [target],
+        },
+    )
+    states.record_cutover_outcome(
+        "b",
+        job_id="recovered",
+        status="succeeded",
+        message="updated",
+        candidate_installation_id="c",
+        carry_to_candidate=True,
+        at="2026-12-20T06:00:00Z",
+    )
+    assert states.read("c")["upstream_device"] == "cpu"
+    assert states.read("c")["supported_targets"] == [target]

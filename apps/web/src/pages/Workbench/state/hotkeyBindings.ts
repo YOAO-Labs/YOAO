@@ -1,3 +1,5 @@
+import type { ShortcutMatchMode } from "@/api/auth";
+import { isShortcutTextInput, shortcutKey } from "./shortcutMode";
 import type { HotkeyCategory, HotkeyStage } from "./hotkeys";
 
 export type ShortcutDomain = "common" | "image" | "video";
@@ -947,29 +949,50 @@ interface NormalizedEvent {
   reason?: "ime" | "modifier-only" | "browser" | "physical" | "altgr" | "unsupported";
 }
 
-export function normalizeRecordedEvent(e: KeyboardEvent): NormalizedEvent {
+export function normalizeRecordedEvent(
+  e: KeyboardEvent,
+  mode: ShortcutMatchMode = "character",
+): NormalizedEvent {
   if (e.isComposing || e.keyCode === 229) return { binding: null, reason: "ime" };
   const modifiers: ShortcutModifier[] = [];
   if (e.ctrlKey || e.metaKey) modifiers.push("mod");
   if (e.altKey) modifiers.push("alt");
   if (e.shiftKey) modifiers.push("shift");
-  const rawKey = e.key;
-  const key = rawKey.toLowerCase();
-  if (MODIFIER_ONLY_KEYS.has(key)) return { binding: null, reason: "modifier-only" };
-  if (key === "altgraph") return { binding: null, reason: "altgr" };
+  const logical = e.key.toLowerCase();
+  if (
+    logical === "altgraph" ||
+    e.getModifierState?.("AltGraph") ||
+    (e.altKey && (e.ctrlKey || e.metaKey) && logical.length === 1)
+  )
+    return { binding: null, reason: "altgr" };
+  if (MODIFIER_ONLY_KEYS.has(logical)) return { binding: null, reason: "modifier-only" };
+  if (isShortcutTextInput(e)) return { binding: null, reason: "unsupported" };
+  const key = shortcutKey(e, mode);
+  if (!key) return { binding: null, reason: "unsupported" };
   const binding: ShortcutBinding = { key, modifiers: modifiers.sort() };
-  if (BROWSER_RESERVED.has(bindingToken(binding))) return { binding, reason: "browser" };
+  if (
+    BROWSER_RESERVED.has(bindingToken(binding)) ||
+    BROWSER_RESERVED.has(bindingToken({ key: logical, modifiers }))
+  )
+    return { binding, reason: "browser" };
   if (PHYSICAL_EXCEPTION_KEYS.has(key)) return { binding, reason: "physical" };
   if (key.length > 1 && !NAMED_KEYS.has(key)) return { binding: null, reason: "unsupported" };
   return { binding };
 }
 
-export function eventMatchesBinding(e: KeyboardEvent, b: ShortcutBinding): boolean {
-  if (typeof e.key !== "string") return false;
+export function eventMatchesBinding(
+  e: KeyboardEvent,
+  b: ShortcutBinding,
+  mode: ShortcutMatchMode = "character",
+): boolean {
+  return !isShortcutTextInput(e) && matchesKey(e, shortcutKey(e, mode), b);
+}
+
+function matchesKey(e: KeyboardEvent, key: string | undefined, b: ShortcutBinding) {
   if (Boolean(e.ctrlKey || e.metaKey) !== b.modifiers.includes("mod")) return false;
   if (Boolean(e.altKey) !== b.modifiers.includes("alt")) return false;
   if (Boolean(e.shiftKey) !== b.modifiers.includes("shift")) return false;
-  return e.key.toLowerCase() === b.key;
+  return key === b.key;
 }
 
 const DISJOINT_WHEN: ReadonlyArray<readonly [ShortcutWhen, ShortcutWhen]> = [
@@ -1145,7 +1168,17 @@ export function createCommandEventMatcher(
   e: KeyboardEvent,
   effective: Map<string, EffectiveCommandState>,
   stage: HotkeyStage,
+  mode: ShortcutMatchMode = "character",
 ): CommandEventMatcher {
+  const key = shortcutKey(e, mode);
+  if (!key || isShortcutTextInput(e)) return { match: () => false, conflict: false };
+  if (
+    mode === "physical" &&
+    (e.ctrlKey || e.metaKey) &&
+    normalizeRecordedEvent(e, mode).reason === "browser"
+  ) {
+    return { match: () => false, conflict: false };
+  }
   const claimed = new Set<string>();
   const executable = new Set<string>();
   let conflict = false;
@@ -1153,7 +1186,7 @@ export function createCommandEventMatcher(
     if (state.disabled) continue;
     const domain = commandDomain(state.id);
     if (domain !== "common" && domain !== stage) continue;
-    if (!state.bindings.some((b) => eventMatchesBinding(e, b))) continue;
+    if (!state.bindings.some((b) => matchesKey(e, key, b))) continue;
     claimed.add(state.id);
     if (state.conflictsWith.length === 0) executable.add(state.id);
   }
@@ -1207,7 +1240,10 @@ export function parseStoredShortcutOverrides(raw: unknown): {
   }
   const record = raw as Record<string, unknown>;
   if (record.schemaVersion !== 1) return { overrides: result, issues, opaque: true };
-  let opaque = false;
+  let opaque =
+    record.matchMode !== undefined &&
+    record.matchMode !== "character" &&
+    record.matchMode !== "physical";
   for (const domain of ["common", "image", "video"] as const) {
     const bucket = record[domain];
     if (bucket === undefined) continue;

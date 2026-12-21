@@ -353,6 +353,13 @@ def resumable_upload(
             )
         return response, total_size
 
+    def confirmed(response: httpx.Response) -> bool:
+        return (
+            response.headers.get("X-YOAO-Upload-Confirmed", "").lower() == "true"
+            and response.headers.get("Upload-Offset") == str(total_size)
+            and response.headers.get("Upload-Length") == str(total_size)
+        )
+
     bytes_sent = 0
     attempt = 0
     effective_chunk = max(64 * 1024, int(chunk_bytes))
@@ -364,15 +371,18 @@ def resumable_upload(
                 head_resp = client.head(url, headers=target_headers)
                 if head_resp.status_code >= 400:
                     return head_resp, bytes_sent
+                if confirmed(head_resp):
+                    return head_resp, bytes_sent
+                raw_offset = head_resp.headers.get("Upload-Offset", "")
                 if (
-                    head_resp.headers.get("X-YOAO-Upload-Confirmed", "").lower()
-                    == "true"
+                    not raw_offset.isdecimal()
+                    or int(raw_offset) >= total_size
+                    or head_resp.headers.get("Upload-Length") != str(total_size)
                 ):
-                    return head_resp, bytes_sent
-                raw_offset = head_resp.headers.get("Upload-Offset", "0")
-                offset = int(raw_offset) if raw_offset.isdigit() else 0
-                if offset >= total_size:
-                    return head_resp, bytes_sent
+                    raise httpx.RemoteProtocolError(
+                        "Upload offset lacks a matching receipt"
+                    )
+                offset = int(raw_offset)
 
                 last_resp: httpx.Response = head_resp
                 with path.open("rb") as source:
@@ -396,6 +406,10 @@ def resumable_upload(
                             and "Upload-Offset" in last_resp.headers
                         ):
                             server_off = int(last_resp.headers["Upload-Offset"])
+                            if not offset < server_off < total_size:
+                                raise httpx.RemoteProtocolError(
+                                    "Upload offset requires reconciliation"
+                                )
                             offset = server_off
                             source.seek(offset)
                             continue
@@ -403,6 +417,10 @@ def resumable_upload(
                             return last_resp, bytes_sent
                         bytes_sent += to_read
                         offset = end + 1
+                if not confirmed(last_resp):
+                    raise httpx.RemoteProtocolError(
+                        "Upload publication was not confirmed"
+                    )
                 return last_resp, bytes_sent
             except (httpx.TransportError, OSError):
                 attempt += 1

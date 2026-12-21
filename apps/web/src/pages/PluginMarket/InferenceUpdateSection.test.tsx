@@ -2,11 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  adminPluginDeploymentsApi,
-  type PluginDeployJobOut,
-  type PluginInstallationUpdateStatusOut,
-} from "@/api/adminPluginDeployments";
+import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
+import { buildJob, buildStatus, deferredStatuses } from "./inferenceUpdateFixtures";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
 
 vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
@@ -16,6 +13,7 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
     adminPluginDeploymentsApi: {
       ...actual.adminPluginDeploymentsApi,
       getUpdateStatuses: vi.fn(),
+      readJob: vi.fn(),
       checkUpstreamUpdates: vi.fn(),
       setUpdatePolicy: vi.fn(),
       applyUpdate: vi.fn(),
@@ -23,65 +21,9 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
   };
 });
 
-function buildStatus(
-  overrides: Partial<PluginInstallationUpdateStatusOut> = {},
-): PluginInstallationUpdateStatusOut {
-  return {
-    installation_id: "inst-1111",
-    plugin_id: "rapidocr",
-    execution_mode: "container",
-    policy: "notify_only",
-    installed_version: "1.0.0",
-    installed_digest: `sha256:${"a".repeat(64)}`,
-    running_version: "0.9.5",
-    running_digest: `sha256:${"c".repeat(64)}`,
-    upstream_available_version: "1.1.0",
-    upstream_digest: `sha256:${"b".repeat(64)}`,
-    tracked_image_ref: "ghcr.io/yoao-labs/rapidocr-cpu:v1",
-    update_available: true,
-    change_classification: "new_version",
-    compatible: true,
-    requires_reconfirmation: false,
-    reconfirmation_reasons: [],
-    requires_approval: false,
-    requires_reauth: false,
-    can_platform_update: true,
-    can_auto_execute: false,
-    offline: false,
-    last_checked_at: "2026-12-18T10:00:00Z",
-    last_successful_check_at: "2026-12-18T09:55:00Z",
-    last_check_error: null,
-    is_ssh_managed: false,
-    recommended_strategy: "blue_green",
-    interruption_expected: false,
-    candidate_artifact: "ghcr.io/yoao-labs/rapidocr-cpu:1.1.0",
-    blocked_reasons: [],
-    traffic_halted: false,
-    active_job: null,
-    last_result: null,
-    ...overrides,
-  };
-}
-
-function buildJob(overrides: Partial<PluginDeployJobOut> = {}): PluginDeployJobOut {
-  return {
-    id: "55555555-5555-5555-5555-555555555555",
-    action: "update_inference_plugin",
-    status: "queued",
-    phase: "queued",
-    created_at: "2026-12-18T10:05:00Z",
-    updated_at: "2026-12-18T10:05:00Z",
-    deployment: "local",
-    events: [],
-    logs: [],
-    requires_inspection: false,
-    ...overrides,
-  };
-}
-
 describe("InferenceUpdateSection", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   afterEach(() => {
@@ -369,7 +311,7 @@ describe("InferenceUpdateSection", () => {
           buildStatus({
             installation_id: "inst-deferred",
             last_result: {
-              job_id: "job-def-1",
+              job_id: "sched-defer-1",
               status: "deferred_busy",
               message: "存在在途推理请求，已延后等待下次空闲窗口。",
               at: "2026-12-18T12:20:00Z",
@@ -406,6 +348,9 @@ describe("InferenceUpdateSection", () => {
     expect(infoBanner).not.toBeNull();
     expect(infoBanner!.className).toContain("text-status-info");
     expect(infoBanner!.className).toContain("bg-status-info-soft");
+    expect(infoBanner).toHaveTextContent("存在在途推理请求，已延后等待下次空闲窗口。");
+    expect(infoBanner).toHaveTextContent("2026-12-18T12:20:00Z");
+    expect(infoBanner).not.toHaveTextContent("sched-defer-1");
   });
 
   it("blocks apply and renders caution alert when active_job requires_inspection", async () => {
@@ -503,7 +448,141 @@ describe("InferenceUpdateSection", () => {
       />,
     );
 
-    expect(await screen.findByText(/旧实例已完成切流并退役，已自动定位至新版本实例/)).toBeTruthy();
+    expect(await screen.findByText(/正在确认新实例/)).toBeInTheDocument();
     expect(onSuperseded).toHaveBeenCalledWith("inst-new-2222");
+    expect(screen.queryByRole("combobox", { name: "更新策略" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "检查上游更新" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /一键更新/ })).toBeNull();
+  });
+
+  it("keeps the original installation writable after rollback, even with a visible candidate", async () => {
+    vi.useFakeTimers();
+    const onSuperseded = vi.fn();
+    const original = buildStatus({
+      installation_id: "A",
+      last_result: {
+        job_id: "job-A",
+        status: "rolled_back",
+        message: "已恢复原实例",
+        at: "2026-12-20T12:00:00Z",
+        trigger: "manual",
+        previous_installation_id: "A",
+        candidate_installation_id: "B",
+      },
+    });
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installation_id: "A",
+            active_job: { ...buildJob({ id: "job-A" }), trigger: "manual" },
+          }),
+        ],
+      })
+      .mockResolvedValueOnce({ items: [buildStatus({ installation_id: "B" }), original] });
+    vi.mocked(adminPluginDeploymentsApi.checkUpstreamUpdates).mockResolvedValue({
+      items: [original],
+    });
+
+    render(
+      <InferenceUpdateSection
+        installationId="A"
+        isGpuInstance={false}
+        onSuperseded={onSuperseded}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: "检查上游更新" })).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(screen.getByText("已恢复原实例")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "检查上游更新" }));
+    });
+    expect(adminPluginDeploymentsApi.checkUpstreamUpdates).toHaveBeenCalledWith({
+      installation_id: "A",
+      sync_catalog: true,
+    });
+    expect(onSuperseded).not.toHaveBeenCalled();
+  });
+
+  it("does not treat a failed job's candidate as a successor when the original status disappears", async () => {
+    vi.useFakeTimers();
+    const onSuperseded = vi.fn();
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+      .mockResolvedValueOnce({
+        items: [
+          buildStatus({
+            installation_id: "A",
+            active_job: { ...buildJob({ id: "job-A" }), trigger: "manual" },
+          }),
+        ],
+      })
+      .mockResolvedValueOnce({ items: [buildStatus({ installation_id: "B" })] });
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValueOnce(
+      buildJob({
+        id: "job-A",
+        status: "failed",
+        result: {
+          outcome: "rolled_back",
+          candidate_installation_id: "B",
+          active_installation_id: "A",
+        },
+      }),
+    );
+    render(
+      <InferenceUpdateSection
+        installationId="A"
+        isGpuInstance={false}
+        onSuperseded={onSuperseded}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(screen.getByText(/尚未确认当前实例/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "检查上游更新" })).toBeNull();
+    expect(onSuperseded).not.toHaveBeenCalled();
+  });
+
+  it("ignores an old check response after switching installations", async () => {
+    const pending = deferredStatuses();
+    const onSuperseded = vi.fn();
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+      .mockResolvedValueOnce({ items: [buildStatus({ installation_id: "A" })] })
+      .mockResolvedValueOnce({
+        items: [buildStatus({ installation_id: "C", installed_version: "3.0.0" })],
+      });
+    vi.mocked(adminPluginDeploymentsApi.checkUpstreamUpdates).mockReturnValueOnce(pending.promise);
+    const { rerender } = render(
+      <InferenceUpdateSection
+        installationId="A"
+        isGpuInstance={false}
+        onSuperseded={onSuperseded}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "检查上游更新" }));
+    rerender(
+      <InferenceUpdateSection
+        installationId="C"
+        isGpuInstance={false}
+        onSuperseded={onSuperseded}
+      />,
+    );
+    expect(await screen.findByText("3.0.0")).toBeInTheDocument();
+    await act(async () => {
+      pending.resolve({
+        items: [buildStatus({ installation_id: "A", superseded_by_installation_id: "B" })],
+      });
+    });
+    expect(screen.getByText("3.0.0")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "检查上游更新" })).toBeEnabled();
+    expect(onSuperseded).not.toHaveBeenCalled();
   });
 });

@@ -6,7 +6,7 @@ const labels = {
   "tracker-review": "追踪审阅",
   mask: "Mask",
 } as const;
-type ToolbarId = keyof typeof labels;
+type ToolbarId = keyof typeof labels | "geometry";
 
 export async function openContextToolbar(page: Page, id: ToolbarId) {
   const capsule = page.getByTestId(`${id}-tool-capsule`);
@@ -27,7 +27,11 @@ export async function openContextToolbar(page: Page, id: ToolbarId) {
           .map((animation) => animation.finished),
       ),
     );
-    await page.getByRole("button", { name: `更多 ${labels[id]} 工具`, exact: true }).click();
+    const more =
+      id === "geometry"
+        ? capsule.getByRole("button", { name: /^更多 .+ 工具$/ })
+        : page.getByRole("button", { name: `更多 ${labels[id]} 工具`, exact: true });
+    await more.click();
     await expect(capsule).toHaveAttribute("data-panel-open", "true");
   }
   await expect(page.getByTestId(`${id}-toolbar`)).toBeVisible();
@@ -39,13 +43,13 @@ export async function closeContextToolbar(page: Page, id: ToolbarId) {
       .getByTestId(`${id}-toolbar`)
       .getByRole("button", {
         name:
-          id === "interactive"
-            ? "收起 AI 设置"
+          id === "geometry"
+            ? /^收起 .+ 设置$/
             : id === "secondary"
               ? "收起二次推理设置"
-              : id === "mask"
-                ? "收起 Mask 设置"
-                : "收起",
+              : id === "tracker-review"
+                ? "收起"
+                : `收起 ${labels[id]} 设置`,
         exact: true,
       })
       .click();

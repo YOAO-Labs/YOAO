@@ -27,10 +27,15 @@ from training_contract.preview import (
 from training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
 
 from app.config import settings
-from app.schemas.training_preview import TrainingPreviewOut, TrainingPreviewReport
+from app.schemas.training_preview import (
+    PreviewFinish,
+    TrainingPreviewOut,
+    TrainingPreviewReport,
+)
 from app.schemas.training_run import ExecutorFence, TrainingRunCreate
 from app.services import jobs_lifecycle_data as jobs, training_runs as training
 from app.services import training_adapters as adapters
+from app.services import training_claims as claims
 from app.services import training_dataset_data as datasets
 from app.services import training_preview_data as data
 from app.services.async_job_notify import notify_job_terminal
@@ -520,7 +525,15 @@ def due_to_stop(preview):
     return None
 
 
-async def assignment(db, preview, *, stop=False, token: str | None = None):
+async def assignment(
+    db,
+    preview,
+    proof: ExecutorFence,
+    *,
+    replay: bool,
+    training_authority: TrainingAuthorityPort,
+    stop=False,
+):
     from app.services import training_remote_channel as remote_channel
 
     urls = {}
@@ -568,8 +581,35 @@ async def assignment(db, preview, *, stop=False, token: str | None = None):
         )
         remote_channel.ensure_transport_reachable(resolution)
         fence_epoch = int(getattr(preview, "lease_fence_epoch", 0) or 0)
-        await db.commit()
-        try:
+
+        async def fail_unissued(exc):
+            _, current = await fenced(db, preview.id, proof)
+            if (
+                current.async_job_id != preview.async_job_id
+                or not await claims.unissued_assignment(
+                    db, preview, current, preview.async_job_id, preview_id=preview.id
+                )
+            ):
+                return
+            error = redact_text(
+                f"预览材料签发或通道分发失败：{exc}",
+                (settings.training_executor_token, proof.lease_token),
+            )[:1000]
+            await finish(
+                db,
+                current.id,
+                PreviewFinish(
+                    **proof.model_dump(),
+                    status="failed",
+                    process_exited=True,
+                    error_message=error,
+                ),
+                training_authority=training_authority,
+            )
+
+        async with claims.material_dispatch(
+            db, preview.async_job_id, replay=replay, fail_unissued=fail_unissued
+        ):
             for source in preview.spec["sources"]:
                 urls[
                     source["task_id"]
@@ -589,55 +629,11 @@ async def assignment(db, preview, *, stop=False, token: str | None = None):
                     size_bytes=source.get("size_bytes"),
                     expires_in=min(int(LIMITS["execution_seconds"]), 600),
                 )
-        except Exception as exc:
-            if (
-                preview.status == "running"
-                and preview.executor_id
-                and preview.boot_id is not None
-            ):
-                from types import SimpleNamespace
-
-                eff_token = (
-                    token if token is not None else token_for(preview, preview.claim_id)
-                )
-                err_msg = (
-                    f"预览材料签发或通道分发失败（已释放槽位，可按记录对账）：{exc}"
-                )
-                at_fail = now()
-                fail_digest = hashlib.sha256(
-                    f"preview_material_distribution_failed:{preview.id}:{err_msg}".encode(
-                        "utf-8"
-                    )
-                ).hexdigest()
-                fail_proof = SimpleNamespace(
-                    executor_id=preview.executor_id,
-                    boot_id=preview.boot_id,
-                    lease_token=eff_token,
-                    exited=True,
-                )
-                try:
-                    await db.rollback()
-                    await data.finish_executor(
-                        db,
-                        preview.id,
-                        fail_proof,
-                        "failed",
-                        at_fail,
-                        err_msg,
-                        fail_digest,
-                        {},
-                    )
-                    await _terminal_job(db, preview, "failed", at_fail, err_msg)
-                    await db.commit()
-                except Exception:
-                    await db.rollback()
-            raise
+        await fenced(db, preview.id, proof)
     issued_at = preview.started_at or now()
     return dict(
         preview_id=str(preview.id),
-        lease_token=token
-        if token is not None
-        else token_for(preview, preview.claim_id),
+        lease_token=proof.lease_token,
         lease_ttl_seconds=30,
         lease_expires_at=(issued_at + timedelta(seconds=30)).isoformat(),
         input_digest=preview.input_digest,
@@ -669,7 +665,6 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 if preview.lease_fence_epoch is not None
                 else int(lease.fence_epoch or 0)
             )
-            matched_token: str | None = None
             for candidate in candidate_preview_tokens(
                 preview,
                 body.claim_id,
@@ -682,12 +677,12 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     lease_token=candidate,
                 )
                 if await data.preview_matches(db, preview.id, proof):
-                    matched_token = candidate
                     break
-            if matched_token is None:
+            else:
                 raise HTTPException(
                     status_code=409, detail="执行器密钥变化，CPU 租约需要协调"
                 )
+            _, preview = await fenced(db, preview.id, proof)
             stop = bool(due_to_stop(preview))
             try:
                 await training.authority(
@@ -707,7 +702,15 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     if exc.status_code != 409:
                         raise
                     stop = True
-            return await assignment(db, preview, stop=stop, token=matched_token)
+            await claims.record_replay(db, preview.async_job_id)
+            return await assignment(
+                db,
+                preview,
+                proof,
+                stop=stop,
+                replay=True,
+                training_authority=training_authority,
+            )
         return None
     if body.recover_only:
         return None
@@ -785,7 +788,15 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         preview.runtime, preview.status = body.runtime, "running"
         preview.started_at = preview.heartbeat_at = at
         await jobs.mark_running(db, preview.async_job_id)
-        return await assignment(db, preview, token=token)
+        return await assignment(
+            db,
+            preview,
+            ExecutorFence(
+                executor_id=body.executor_id, boot_id=body.boot_id, lease_token=token
+            ),
+            replay=False,
+            training_authority=training_authority,
+        )
     return None
 
 
@@ -804,15 +815,12 @@ async def fenced(db, preview_id, body, *, allow_terminal=False):
     if (
         preview is None
         or not await data.preview_matches(db, preview.id, body)
+        or (preview.status in TERMINAL and not allow_terminal)
         or (
-            not allow_terminal
+            preview.status not in TERMINAL
             and (
                 lease.preview_id != preview.id
-                or preview.status in TERMINAL
-                or (
-                    preview.lease_fence_epoch is not None
-                    and int(lease.fence_epoch or 0) != int(preview.lease_fence_epoch)
-                )
+                or not claims.matches_lease(lease, preview)
             )
         )
     ):

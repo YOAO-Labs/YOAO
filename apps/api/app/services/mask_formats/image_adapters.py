@@ -3,8 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from app.services.mask_formats.contracts import (
     FormatProjectContext,
     ImportParser,
     ParsedImportBatch,
+    ParsedImportShape,
     ResolvedTaskInfo,
     StagedObject,
     canonical_digest,
@@ -36,6 +38,7 @@ from app.services.mask_formats.image_codecs import (
 )
 from app.services.mask_formats.image_export import indexed_overlap_summary
 from app.services.mask_formats.image_parsers import (
+    YOLO_VARIANTS,
     archive_limits,
     iter_yolo_label_paths,
     load_coco_json,
@@ -68,7 +71,7 @@ class ParsedImageItem:
     media_path: str
     width: int
     height: int
-    masks: list[ParsedMask]
+    shapes: Sequence[ParsedMask | ParsedImportShape]
     task: ResolvedTaskInfo | None = None
     losses: list[str] = field(default_factory=list)
     warnings: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
@@ -96,11 +99,15 @@ def _item_identity(item: ParsedImageItem) -> str:
             "height": item.height,
             "masks": [
                 {
-                    "class_name": mask.class_name,
-                    "source_id": mask.source_id,
-                    "rle": mask.rle,
+                    "class_name": shape.class_name,
+                    "source_id": shape.source_id,
+                    **(
+                        {"rle": shape.rle}
+                        if isinstance(shape, ParsedMask)
+                        else {"geometry": shape.geometry}
+                    ),
                 }
-                for mask in item.masks
+                for shape in item.shapes
             ],
             "losses": item.losses,
         }
@@ -413,12 +420,14 @@ async def _parse_yolo(
     staged: StagedObject,
     mapping: dict[str, Any],
     _options: dict[str, Any],
+    *,
+    variant: str,
 ) -> list[ParsedImageItem]:
-    del project, _options
+    del _options
     with SafeZipArchive(
         staged.local_path, archive_limits(), skip_unsafe_paths=False
     ) as archive:
-        classes = read_yolo_archive_classes(archive)
+        classes = read_yolo_archive_classes(archive) or list(project.project_classes)
         if not classes:
             raise ValueError("YOLO archive requires classes.txt or data.yaml names")
         label_paths = iter_yolo_label_paths(archive)
@@ -430,27 +439,38 @@ async def _parse_yolo(
                 width = height = 0
             else:
                 width, height = dims
-            masks: list[ParsedMask] = []
+            shapes: list[ParsedMask | ParsedImportShape] = []
             with archive.open(label_path) as source:
                 lines = source.read().decode("utf-8-sig").splitlines()
             for line_number, line in enumerate(lines, start=1):
                 stripped = line.strip()
                 if not stripped or stripped.startswith("#"):
                     continue
-                parsed, error = parse_yolo_row(stripped, "seg", classes)
+                if dims is None:
+                    continue
+                parsed, error = parse_yolo_row(
+                    stripped, variant, classes, image_size=dims
+                )
                 if error is not None or parsed is None:
                     raise ValueError(
                         f"invalid YOLO row: {label_path}:{line_number}: {error}"
                     )
                 geometry, raw_class_name = parsed
-                if width <= 0 or height <= 0:
+                if variant != "seg":
+                    shapes.append(
+                        ParsedImportShape(
+                            class_name=_mapped_label(raw_class_name, mapping),
+                            geometry=geometry,
+                            source_id=f"{label_path}:{line_number}",
+                        )
+                    )
                     continue
                 rle = rasterize_normalized_polygon(
                     geometry["points"], width=width, height=height
                 )
                 if coco_rle_area(rle) == 0:
                     raise ValueError("YOLO polygon rasterizes to an empty mask")
-                masks.append(
+                shapes.append(
                     ParsedMask(
                         class_name=_mapped_label(raw_class_name, mapping),
                         rle=rle,
@@ -463,9 +483,11 @@ async def _parse_yolo(
                     media_path,
                     width,
                     height,
-                    masks,
+                    shapes,
                     task=task,
-                    losses=["holes_polygonized", "components_split"],
+                    losses=["holes_polygonized", "components_split"]
+                    if variant == "seg"
+                    else [],
                 )
             )
         return items
@@ -559,24 +581,21 @@ class ImageMaskImportAdapter:
                 }
                 size_conflicts.append(conflict)
                 skips.append(_code("image_size_mismatch", **conflict))
-            for mask in item.masks:
-                validate_coco_rle(mask.rle)
-                if allowed_classes and mask.class_name not in allowed_classes:
-                    unknown_labels.add(mask.class_name)
-            if any(mask.class_name in unknown_labels for mask in item.masks):
-                skips.append(
-                    _code(
-                        "unknown_label",
-                        labels=sorted(
-                            {
-                                mask.class_name
-                                for mask in item.masks
-                                if mask.class_name in unknown_labels
-                            }
-                        ),
-                    )
-                )
-            if not item.masks:
+            unknown = set()
+            for shape in item.shapes:
+                allowed = allowed_classes
+                if isinstance(shape, ParsedMask):
+                    validate_coco_rle(shape.rle)
+                else:
+                    kind = shape.geometry["type"]
+                    if kind in ("bbox", "rotated_bbox"):
+                        allowed = project.box_classes.get(kind, frozenset())
+                if allowed and shape.class_name not in allowed:
+                    unknown.add(shape.class_name)
+            if unknown:
+                unknown_labels.update(unknown)
+                skips.append(_code("unknown_label", labels=sorted(unknown)))
+            if not item.shapes:
                 skips.append(_code("not_selected"))
             loss_class = (
                 "unsupported" if skips else ("lossy" if item.losses else "lossless")
@@ -588,10 +607,13 @@ class ImageMaskImportAdapter:
                     media_path=item.media_path,
                     source_index=index,
                     loss_class=loss_class,
-                    estimated_objects=len(item.masks),
+                    estimated_objects=len(item.shapes),
                     estimated_files=1,
                     estimated_bytes=sum(
-                        len(mask.rle["counts"]) * 4 for mask in item.masks
+                        len(shape.rle["counts"]) * 4
+                        if isinstance(shape, ParsedMask)
+                        else len(json.dumps(shape.geometry))
+                        for shape in item.shapes
                     ),
                     losses=[_code(code) for code in item.losses],
                     skips=skips,
@@ -664,18 +686,26 @@ class ImageMaskImportAdapter:
             raise ValueError("format_plan_task_conflict")
         mask_objects: dict[str, dict[str, Any]] = {}
         annotations: list[dict[str, Any]] = []
-        for mask in item.masks:
-            reference = build_rle_reference(mask.rle)
-            mask_objects[reference["sha256"]] = mask.rle
+        for shape in item.shapes:
+            if isinstance(shape, ParsedMask):
+                reference = build_rle_reference(shape.rle)
+                mask_objects[reference["sha256"]] = shape.rle
+                geometry = {"type": "raster_mask", "mask": reference}
+            else:
+                geometry = dict(shape.geometry)
             annotations.append(
                 {
-                    "geometry": {"type": "raster_mask", "mask": reference},
-                    "class_name": mask.class_name,
-                    "tool_unit_id": "region",
+                    "geometry": geometry,
+                    "class_name": shape.class_name,
+                    "tool_unit_id": (
+                        geometry["type"]
+                        if geometry["type"] in ("bbox", "rotated_bbox")
+                        else "region"
+                    ),
                     "source": "manual",
                     "attributes": {
                         "_import_format": self.descriptor.format_id,
-                        "_import_source_id": mask.source_id,
+                        "_import_source_id": shape.source_id,
                     },
                 }
             )
@@ -816,5 +846,8 @@ IMAGE_IMPORT_PARSERS = {
     "label-studio-brush": _parse_label_studio,
     "binary-png": binary_png_parser,
     "indexed-png": indexed_png_parser,
-    "yolo-seg": _parse_yolo,
+    **{
+        f"yolo-{variant}": partial(_parse_yolo, variant=variant)
+        for variant in YOLO_VARIANTS
+    },
 }

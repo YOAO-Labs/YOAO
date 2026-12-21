@@ -35,6 +35,7 @@ import { useToastStore } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 
 import { DeploymentProcessDeck } from "./DeploymentProcessDeck";
+import { installsWithoutWeights } from "./inferenceWeights";
 import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 
 export interface InferenceContainerDeployPrefill {
@@ -44,12 +45,7 @@ export interface InferenceContainerDeployPrefill {
   image?: string;
   sourceTier?: ExternalPluginSourceTier;
   deployment?: string;
-  hostPort?: number;
-  cpus?: number;
-  gpuResourceId?: string | null;
-  prepareAssets?: boolean;
-  runQualify?: boolean;
-  isRetry?: boolean;
+  retryJob?: Pick<PluginDeployJobOut, "action" | "deployment" | "request_summary">;
 }
 
 export interface TrainerContainerOnboardPrefill {
@@ -408,16 +404,12 @@ export function DeployerStatusBanner({
     }
   }, [activeNode, readinessReport]);
 
-  const interruptedJob = useMemo(() => {
-    const jobs = deployerStatus?.jobs ?? [];
-    if (activeNode) {
-      const nodeInterrupted = jobs.find(
-        (job) => job.deployment === activeNode.deployment && job.requires_inspection,
-      );
-      if (nodeInterrupted) return nodeInterrupted;
-    }
-    return jobs.find((job) => job.requires_inspection) ?? null;
-  }, [deployerStatus, activeNode]);
+  const interruptedJob = deployerStatus?.jobs.find(
+    (job) => job.deployment === activeNode?.deployment && job.requires_inspection,
+  );
+  const pendingSshStart =
+    interruptedJob &&
+    activeNode?.ssh_targets?.some((target) => target.pending_start_job_id === interruptedJob.id);
 
   const handleAcknowledge = async (jobId: string) => {
     setAcknowledging(true);
@@ -657,17 +649,21 @@ export function DeployerStatusBanner({
           <span className="text-status-danger">
             节点 <span className="font-mono">{interruptedJob.deployment}</span> 的任务{" "}
             <span className="font-mono">{interruptedJob.id.slice(0, 8)}</span>{" "}
-            曾异常中断，请核实宿主机容器状态后再解除锁定。
+            {pendingSshStart
+              ? "启动结果待核查。请从对应实例的「更多操作」重新授权，确认恢复或清理。"
+              : "曾异常中断，请核实宿主机容器状态后再解除锁定。"}
           </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="default"
-            disabled={acknowledging}
-            onClick={() => void handleAcknowledge(interruptedJob.id)}
-          >
-            {acknowledging ? "解除中…" : "已核实状态，解除锁定"}
-          </Button>
+          {!pendingSshStart && (
+            <Button
+              type="button"
+              size="xs"
+              variant="default"
+              disabled={acknowledging}
+              onClick={() => void handleAcknowledge(interruptedJob.id)}
+            >
+              {acknowledging ? "解除中…" : "已核实状态，解除锁定"}
+            </Button>
+          )}
         </div>
       )}
 
@@ -806,6 +802,7 @@ export function DeployJobProgressPanel({
       ? activeJob.result.image
       : null;
   const resultNeedsAssets = Boolean(activeJob?.result?.needs_asset_approval);
+  const resultNeedsWeights = activeJob && installsWithoutWeights(activeJob);
   const canRetryJob = Boolean(
     activeJob &&
     (activeJob.status === "failed" || activeJob.status === "interrupted") &&
@@ -861,7 +858,7 @@ export function DeployJobProgressPanel({
           role="alert"
           className="rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution"
         >
-          容器停止或清理结果待核实：节点已暂停后续操作以防止误删，请先检查目标机容器状态并在顶部确认解锁。
+          操作结果待核实。请先检查目标机上的实例状态，按节点提示处理原任务，不要重复启动。
         </div>
       )}
 
@@ -975,7 +972,7 @@ export function DeployJobProgressPanel({
             </div>
             {resultModels.length > 0 && (
               <div className="text-muted-foreground">
-                可用模型：
+                {resultNeedsWeights ? "支持的模型：" : "可用模型："}
                 <span className="font-mono text-foreground">{resultModels.join(", ")}</span>
               </div>
             )}
@@ -1034,6 +1031,9 @@ export function DeployJobProgressPanel({
         )}
         {activeJob?.status === "succeeded" &&
           resultInstallationId &&
+          (resultNeedsWeights ||
+            activeJob.result?.trial_ready !== false ||
+            (resultNeedsAssets && !activeJob.result?.failed_direction)) &&
           (activeJob.action === "deploy_inference_container" ||
             activeJob.action === "deploy_inference_uv" ||
             activeJob.action === "deploy_inference_ssh") &&
@@ -1047,7 +1047,11 @@ export function DeployJobProgressPanel({
                 onOpenInstallationDetail(resultInstallationId);
               }}
             >
-              {resultNeedsAssets ? "前往审批权重资产" : "查看实例并试跑"}
+              {resultNeedsWeights
+                ? "前往实例详情选择模型权重"
+                : resultNeedsAssets
+                  ? "前往审批权重资产"
+                  : "查看实例并试跑"}
             </Button>
           )}
         <Button type="button" size="sm" variant="default" onClick={onClose}>

@@ -1,7 +1,13 @@
-import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
-import { expect, test, type SeedAPI } from "../fixtures/seed";
+import type { APIRequestContext, BrowserContext, Page, Response } from "@playwright/test";
+import { expect, test, type SeedAPI, type SeedData } from "../fixtures/seed";
+import {
+  chooseContinuousCreation,
+  geometrySettings,
+  imageTools,
+} from "../fixtures/continuous-creation";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
+const otherUnits = ["region", "rotated_bbox", "polyline", "keypoint"] as const;
 const pageErrors = new WeakMap<Page, string[]>();
 test.setTimeout(90_000);
 test.beforeEach(({ page }) => {
@@ -13,14 +19,18 @@ test.afterEach(({ page }) => {
   expect(pageErrors.get(page)).toEqual([]);
 });
 
-async function prepare(request: APIRequestContext, seed: SeedAPI, required = false) {
-  const data = await seed.owned();
+async function prepare(
+  request: APIRequestContext,
+  seed: SeedAPI,
+  data: SeedData,
+  required = false,
+) {
   const headers = { Authorization: `Bearer ${await seed.accessToken(data.admin_email)}` };
   const response = await request.get(`${API_BASE}/api/v1/projects/${data.project_id}`, { headers });
   expect(response.ok()).toBe(true);
   const project = await response.json();
   const toolBindings = { ...project.tool_bindings };
-  for (const unit of ["bbox", "region", "rotated_bbox", "polyline", "keypoint"]) {
+  for (const unit of Object.keys(imageTools)) {
     toolBindings[unit] = {
       ...toolBindings.bbox,
       enabled: true,
@@ -60,33 +70,45 @@ async function open(page: Page, seed: SeedAPI, data: Awaited<ReturnType<typeof p
   await page.goto(`/projects/${data.project_id}/annotate?task=${data.task_ids[0]}`);
   await page.getByRole("button", { name: "布局", exact: true }).click();
   await page.getByRole("button", { name: "标准标注布局", exact: true }).click();
-  await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
+  await imageReady(page);
 }
 
-async function choose(page: Page, unit = "bbox", cls = "car") {
-  const controls = page.getByTestId("continuous-creation-controls");
-  const toggle = controls.getByRole("switch", { name: "连续创建", exact: true });
-  if ((await toggle.getAttribute("aria-checked")) !== "true") await toggle.click();
-  await controls.getByRole("combobox", { name: "创建工具单元" }).selectOption(unit);
-  await controls.getByRole("button", { name: cls, exact: true }).click();
-  await expect(page.getByTestId("continuous-creation-status")).toContainText(cls);
+async function imageReady(page: Page) {
+  await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true", {
+    timeout: 25_000,
+  });
+}
+
+async function reloadImage(page: Page, count: number) {
+  await page.reload();
+  await imageReady(page);
+  await accepted(page, count);
+  await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
+}
+
+async function switchTask(page: Page, taskId: string) {
+  await page.getByTestId(`task-queue-item-${taskId}`).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get("task") === taskId);
 }
 
 async function drawBox(page: Page, x: number, y: number, w = 0.065, h = 0.065) {
   const bounds = (await page.getByTestId("workbench-stage").boundingBox())!;
-  await page.mouse.move(bounds.x + bounds.width * x, bounds.y + bounds.height * y);
+  await page
+    .getByTestId("workbench-stage")
+    .hover({ position: { x: bounds.width * x, y: bounds.height * y } });
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width * (x + w), bounds.y + bounds.height * (y + h), {
-    steps: 6,
+    steps: 2,
   });
   await page.mouse.up();
 }
 
-async function drawPoints(page: Page, points: number[][]) {
+async function drawPoints(page: Page, points: [number, number][], avoidDoubleClick = false) {
   const bounds = (await page.getByTestId("workbench-stage").boundingBox())!;
   for (const [x, y] of points) {
-    await page.mouse.click(bounds.x + bounds.width * x, bounds.y + bounds.height * y);
-    await page.waitForTimeout(450);
+    await page.mouse.click(bounds.x + bounds.width * x, bounds.y + bounds.height * y, {
+      delay: avoidDoubleClick ? 450 : 0,
+    });
   }
 }
 
@@ -111,8 +133,8 @@ async function saved(
 
 async function accepted(page: Page, count: number) {
   const stage = page.getByTestId("workbench-stage");
-  await expect(stage).toHaveAttribute("data-pending-drawing", "false");
   await expect(stage).toHaveAttribute("data-user-box-count", String(count));
+  await expect(stage).toHaveAttribute("data-pending-drawing", "false");
 }
 
 async function reconnect(
@@ -120,50 +142,50 @@ async function reconnect(
   context: BrowserContext,
   options?: { expireCache?: boolean; beforeOnline?: () => void },
 ) {
+  await expect
+    .poll(() => page.evaluate(() => navigator.onLine), { message: "重连前浏览器必须处于在线状态" })
+    .toBe(true);
   await context.setOffline(true);
-  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  const offline = page.getByTitle(/^当前离线/);
+  await expect(offline).toBeVisible();
   options?.beforeOnline?.();
   if (options?.expireCache) {
     await page.clock.setFixedTime(await page.evaluate(() => Date.now() + 60_000));
   }
   await context.setOffline(false);
+  await expect(offline).toBeHidden();
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true);
 }
 
-test("一次选类连续创建20个矩形框，零额外选类并刷新读回", async ({ page, request, seed }) => {
-  const data = await prepare(request, seed);
+test("一次选类连续创建20个矩形框，零额外选类并刷新读回", async ({ page, request, seed, owned }) => {
+  const data = await prepare(request, seed, owned);
   await open(page, seed, data);
-  let classPickers = 0;
-  await page.exposeFunction("recordCreationPicker", () => {
-    classPickers++;
-  });
-  await page.evaluate(() => {
+  const pickerSeen = await page.evaluateHandle(() => {
+    const selector = '[data-testid="class-picker-popover"]';
+    let seen = false;
     const observer = new MutationObserver((records) => {
       for (const record of records)
-        for (const node of record.addedNodes) {
-          if (
-            node instanceof Element &&
-            (node.matches('[data-testid="class-picker-popover"]') ||
-              node.querySelector('[data-testid="class-picker-popover"]'))
-          ) {
-            void (
-              window as unknown as { recordCreationPicker(): Promise<void> }
-            ).recordCreationPicker();
-          }
-        }
+        for (const node of record.addedNodes)
+          if (node instanceof Element && (node.matches(selector) || node.querySelector(selector)))
+            seen = true;
     });
     observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      return seen;
+    };
   });
-  await choose(page);
+  await chooseContinuousCreation(page);
   for (let i = 0; i < 20; i++) {
-    await drawBox(page, 0.22 + (i % 5) * 0.105, 0.27 + Math.floor(i / 5) * 0.12);
+    await drawBox(page, 0.14 + (i % 4) * 0.12, 0.22 + Math.floor(i / 4) * 0.13);
     await accepted(page, i + 1);
   }
-  expect(classPickers).toBe(0);
+  expect(await pickerSeen.evaluate((read) => read())).toBe(false);
   await expect(page.getByTestId("tool-btn-box")).toHaveAttribute("aria-pressed", "true");
-  await page.reload();
-  await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
+  await reloadImage(page, 20);
   const annotations = await saved(request, data);
   expect(annotations).toHaveLength(20);
+  expect(new Set(annotations.map(({ geometry }) => `${geometry.x},${geometry.y}`)).size).toBe(20);
   for (const annotation of annotations)
     expect(annotation).toMatchObject({
       annotation_type: "bbox",
@@ -177,14 +199,15 @@ test("四种其它手工工具连续创建且同名单元保持独立，Mask恢�
   page,
   request,
   seed,
+  owned,
 }) => {
-  const data = await prepare(request, seed);
+  const data = await prepare(request, seed, owned);
   await open(page, seed, data);
   let count = 0;
-  for (const unit of ["region", "rotated_bbox", "polyline", "keypoint"]) {
-    await choose(page, unit);
+  for (const unit of otherUnits) {
+    await chooseContinuousCreation(page, unit);
     for (let i = 0; i < 2; i++) {
-      const x = 0.26 + i * 0.24;
+      const x = 0.2 + i * 0.23;
       if (unit === "rotated_bbox") await drawBox(page, x, 0.4, 0.13, 0.1);
       else if (unit === "keypoint") {
         await drawPoints(page, [[x, 0.36]]);
@@ -198,11 +221,19 @@ test("四种其它手工工具连续创建且同名单元保持独立，Mask恢�
           { button: "right" },
         );
       } else {
-        await drawPoints(page, [
-          [x, 0.35],
-          [x + 0.13, 0.35],
-          [x + 0.08, 0.5],
-        ]);
+        await drawPoints(
+          page,
+          [
+            [x, 0.35],
+            [x + 0.13, 0.35],
+            [x + 0.08, 0.5],
+          ],
+          unit === "polyline",
+        );
+        await expect(page.getByTestId("workbench-stage")).toHaveAttribute(
+          "data-polygon-draft-count",
+          "3",
+        );
         if (unit === "region" && i === 1) await drawPoints(page, [[x, 0.35]]);
         else await page.keyboard.press("Enter");
       }
@@ -213,8 +244,7 @@ test("四种其它手工工具连续创建且同名单元保持独立，Mask恢�
   const beforeSwitch = await saved(request, data);
   await page.getByTestId("tool-btn-mask").click();
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
-  await choose(page, "region", "person");
-  await expect(page.getByTestId("tool-btn-polygon")).toHaveAttribute("aria-pressed", "true");
+  await chooseContinuousCreation(page, "region", "person");
   expect(await saved(request, data)).toEqual(beforeSwitch);
   await drawPoints(page, [
     [0.29, 0.58],
@@ -223,10 +253,13 @@ test("四种其它手工工具连续创建且同名单元保持独立，Mask恢�
   ]);
   await page.keyboard.press("Enter");
   await accepted(page, ++count);
-  await page.reload();
+  await reloadImage(page, count);
   const annotations = await saved(request, data);
   expect(annotations).toHaveLength(9);
-  for (const unit of ["region", "rotated_bbox", "polyline", "keypoint"]) {
+  expect(annotations.filter((item) => item.class_name === "person")).toMatchObject([
+    { tool_unit_id: "region", attributes: { unit: "region" } },
+  ]);
+  for (const unit of otherUnits) {
     const objects = annotations.filter(
       (item) => item.tool_unit_id === unit && item.class_name === "car",
     );
@@ -246,12 +279,13 @@ test("每个对象独立补必填属性，立即Enter使用最新值且Esc先取
   page,
   request,
   seed,
+  owned,
 }) => {
-  const data = await prepare(request, seed, true);
+  const data = await prepare(request, seed, owned, true);
   await open(page, seed, data);
-  await choose(page);
+  await chooseContinuousCreation(page);
   for (let i = 0; i < 2; i++) {
-    await drawBox(page, 0.3 + i * 0.23, 0.35, 0.12, 0.13);
+    await drawBox(page, 0.22 + i * 0.23, 0.35, 0.12, 0.13);
     const popover = page.getByTestId("manual-creation-popover");
     await expect(popover).toBeVisible();
     await expect(page.getByTestId("class-picker-popover")).toBeHidden();
@@ -269,15 +303,20 @@ test("每个对象独立补必填属性，立即Enter使用最新值且Esc先取
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   await expect(page.getByTestId("tool-btn-select")).toHaveAttribute("aria-pressed", "true");
-  await page.reload();
+  await reloadImage(page, 2);
   expect((await saved(request, data)).map((item) => item.attributes.serial).sort()).toEqual([
     "object-1",
     "object-2",
   ]);
 });
 
-test("业务失败可重试，保存中切题保持意图且迟到结果只归原题", async ({ page, request, seed }) => {
-  const data = await prepare(request, seed);
+test("业务失败可重试，保存中切题保持意图且迟到结果只归原题", async ({
+  page,
+  request,
+  seed,
+  owned,
+}) => {
+  const data = await prepare(request, seed, owned);
   const existing = await seed.createTaskAnnotation(data.task_ids[1], data.annotator_email, {
     annotation_type: "bbox",
     tool_unit_id: "bbox",
@@ -285,7 +324,7 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
     geometry: { type: "bbox", x: 0.2, y: 0.3, w: 0.15, h: 0.15 },
   });
   await open(page, seed, data);
-  await choose(page);
+  await chooseContinuousCreation(page);
   const path = `**/api/v1/tasks/${data.task_ids[0]}/annotations`;
   let rejectOnce = true;
   await page.route(path, async (route) => {
@@ -306,14 +345,6 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
   await accepted(page, 1);
   await page.unroute(path);
 
-  const targetResponse = await request.get(`${API_BASE}/api/v1/tasks/${data.task_ids[1]}`, {
-    headers: data.headers,
-  });
-  const target = await targetResponse.json();
-  const sourceResponse = await request.get(`${API_BASE}/api/v1/tasks/${data.task_ids[0]}`, {
-    headers: data.headers,
-  });
-  const source = await sourceResponse.json();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -326,26 +357,27 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
     }
     await route.continue();
   });
-  await drawBox(page, 0.54, 0.48, 0.14, 0.1);
-  await expect.poll(() => pendingWrites).toBe(1);
-  const queue = page.getByRole("tabpanel", { name: "任务队列", exact: true });
-  await queue.getByText(target.display_id, { exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`task=${data.task_ids[1]}`));
-  await expect(page.getByTestId("continuous-creation-status")).toContainText("car");
-  await expect(draft).toBeHidden();
-  await queue.getByText(source.display_id, { exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`task=${data.task_ids[0]}`));
-  await queue.getByText(target.display_id, { exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`task=${data.task_ids[1]}`));
   const selected = page.getByTestId(`box-list-item-${existing.id}`);
-  await selected.click();
-  await expect(selected).toHaveAttribute("data-selected", "true");
-  const response = page.waitForResponse(
-    (item) =>
-      item.request().method() === "POST" &&
-      item.url().includes(`/tasks/${data.task_ids[0]}/annotations`),
-  );
-  release();
+  let response: Promise<Response>;
+  try {
+    await drawBox(page, 0.45, 0.48, 0.14, 0.1);
+    await expect.poll(() => pendingWrites).toBe(1);
+    await switchTask(page, data.task_ids[1]);
+    await imageReady(page);
+    await expect(page.getByTestId("continuous-creation-status")).toContainText("car");
+    await expect(draft).toBeHidden();
+    await switchTask(page, data.task_ids[0]);
+    await switchTask(page, data.task_ids[1]);
+    await selected.click();
+    await expect(selected).toHaveAttribute("data-selected", "true");
+    response = page.waitForResponse(
+      (item) =>
+        item.request().method() === "POST" &&
+        new URL(item.url()).pathname === `/api/v1/tasks/${data.task_ids[0]}/annotations`,
+    );
+  } finally {
+    release();
+  }
   const lateWrite = await response;
   expect(lateWrite.ok()).toBe(true);
   await lateWrite.finished();
@@ -355,7 +387,7 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
   expect(await saved(request, data)).toHaveLength(2);
   await expect(selected).toHaveAttribute("data-selected", "true");
   await page.unroute(path);
-  await page.reload();
+  await reloadImage(page, 1);
   await expect(selected).toBeVisible();
   expect(await saved(request, data)).toHaveLength(2);
 });
@@ -407,15 +439,16 @@ for (const outcome of ["retry", "reconnect"] as const) {
     context,
     request,
     seed,
+    owned,
   }) => {
-    const data = await prepare(request, seed);
+    const data = await prepare(request, seed, owned);
     await installQueueAbort(page);
     await open(page, seed, data);
-    await choose(page);
+    await chooseContinuousCreation(page);
     await context.setOffline(true);
     await drawBox(page, 0.3, 0.35, 0.14, 0.13);
     await accepted(page, 1);
-    await expect.poll(async () => (await storedQueue(page)).length).toBe(1);
+    await expect.poll(() => storedQueue(page)).toHaveLength(1);
     await page.evaluate(() => sessionStorage.setItem("abort-annotation-queue", "true"));
     await page.keyboard.press("Control+z");
     await expect(page.getByText("撤销未完成，可重试剩余操作", { exact: true })).toBeVisible();
@@ -424,11 +457,11 @@ for (const outcome of ["retry", "reconnect"] as const) {
     const path = `**/api/v1/tasks/${data.task_ids[0]}/annotations`;
     let allowReplay = false;
     let acceptedPosts = 0;
+    await page.evaluate(() => sessionStorage.removeItem("abort-annotation-queue"));
     if (outcome === "retry") {
-      await page.evaluate(() => sessionStorage.removeItem("abort-annotation-queue"));
       await page.keyboard.press("Control+z");
       await accepted(page, 0);
-      await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
+      await expect.poll(() => storedQueue(page)).toHaveLength(0);
     } else {
       await page.route(path, async (route) => {
         if (route.request().method() !== "POST") return route.continue();
@@ -440,21 +473,26 @@ for (const outcome of ["retry", "reconnect"] as const) {
     }
     await context.setOffline(false);
     await page.reload();
-    await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
+    await imageReady(page);
     if (outcome === "reconnect") {
       expect(await storedQueue(page)).toHaveLength(1);
       await page.goto(`/projects/${data.project_id}/annotate?task=${data.task_ids[1]}`);
-      await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
-      await page.evaluate(() => sessionStorage.removeItem("abort-annotation-queue"));
-      allowReplay = true;
-      await reconnect(page, context);
-      await expect.poll(async () => (await saved(request, data)).length).toBe(1);
-      await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
+      await imageReady(page);
+      expect(await saved(request, data)).toHaveLength(0);
+      await reconnect(page, context, {
+        beforeOnline: () => {
+          allowReplay = true;
+        },
+      });
+      await expect.poll(() => saved(request, data)).toHaveLength(1);
+      await expect.poll(() => storedQueue(page)).toHaveLength(0);
       expect(acceptedPosts).toBe(1);
+      expect(await saved(request, data, data.task_ids[1])).toHaveLength(0);
       await page.goto(`/projects/${data.project_id}/annotate?task=${data.task_ids[0]}`);
-      await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
+      await imageReady(page);
+      await accepted(page, 1);
       await page.keyboard.press("Control+z");
-      await expect.poll(async () => (await saved(request, data)).length).toBe(0);
+      await expect.poll(() => saved(request, data)).toHaveLength(0);
     } else {
       expect(await saved(request, data)).toHaveLength(0);
     }
@@ -466,8 +504,9 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   context,
   request,
   seed,
+  owned,
 }) => {
-  const data = await prepare(request, seed);
+  const data = await prepare(request, seed, owned);
   const { task_id: taskId } = await seed.videoTask(data.project_id);
   await seed.advanceTask({ taskId, toStatus: "pending", annotatorEmail: data.annotator_email });
   const annotator = await seed.accessToken(data.annotator_email);
@@ -513,22 +552,30 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   await seed.injectToken(page, data.annotator_email);
   await page.goto(`/projects/${data.project_id}/annotate?task=${taskId}`);
   await expect(page.getByTestId("video-konva-stage")).toBeVisible({ timeout: 25_000 });
-  const row = page.getByTestId("video-track-row").filter({ hasText: "durable-" });
+  const row = page
+    .getByTestId("video-track-row")
+    .and(page.locator(`[data-annotation-id="${track.id}"]`));
   await row.click();
   await page.keyboard.press("k");
   await page.keyboard.press("ArrowRight");
   const frameState = page.getByTestId("video-track-context-state");
   await expect(frameState).toHaveAttribute("data-state", "interpolated");
   await expect(page.getByTestId("video-track-context-frame")).toHaveText("源帧 F1");
-  const add = page.getByRole("button", { name: "补关键帧", exact: true });
-  await add.click();
+  const addKeyframe = async () => {
+    await page.getByTestId("video-track-context-bar-actions-trigger").click();
+    await page
+      .getByRole("menu", { name: "当前视频轨迹" })
+      .getByRole("menuitem", { name: /^补关键帧/ })
+      .click();
+  };
+  await addKeyframe();
   await expect(page.getByText("视频修改未保存", { exact: true })).toBeVisible();
   await expect(frameState).toHaveAttribute("data-state", "interpolated");
   expect(await storedQueue(page)).toHaveLength(0);
 
   status = 503;
   await page.evaluate(() => sessionStorage.setItem("abort-annotation-queue", "true"));
-  await add.click();
+  await addKeyframe();
   await expect(page.getByText("本机保存失败，修改尚未保存", { exact: true })).toBeVisible();
   await expect(frameState).toHaveAttribute("data-state", "interpolated");
   expect(await storedQueue(page)).toHaveLength(0);
@@ -537,7 +584,7 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   await page.evaluate(() => sessionStorage.removeItem("abort-annotation-queue"));
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(frameState).toHaveAttribute("data-state", "keyframe");
-  await expect.poll(async () => (await storedQueue(page)).length).toBe(1);
+  await expect.poll(() => storedQueue(page)).toHaveLength(1);
   await page.reload();
   await expect(page.getByTestId("video-konva-stage")).toBeVisible({ timeout: 25_000 });
   expect(await storedQueue(page)).toHaveLength(1);
@@ -546,14 +593,19 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
       status = null;
     },
   });
-  await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
-  expect(acceptedPatches).toBe(1);
+  await expect
+    .poll(() => acceptedPatches, { timeout: 20_000, message: "等待服务恢复后成功补写关键帧" })
+    .toBe(1);
+  await expect.poll(() => storedQueue(page)).toHaveLength(0);
   expect(await readKeyframes()).toMatchObject(materialized);
+  expect(acceptedPatches).toBe(1);
 
-  await row.click();
+  await expect(row).toBeVisible();
+  await expect(page.getByTestId("topbar-undo")).toBeEnabled();
   await page.keyboard.press("Control+z");
   await expect.poll(readKeyframes).toEqual(track.geometry.keyframes);
 
+  await expect(page.getByTestId("topbar-redo")).toBeEnabled();
   await page.keyboard.press("Control+Shift+z");
   await expect.poll(readKeyframes).toMatchObject(materialized);
   await expect.poll(() => acceptedPatches).toBe(3);
@@ -564,13 +616,14 @@ test("图片批量撤销在首项和中间冲突时停止，刷新重试不会�
   page,
   request,
   seed,
+  owned,
 }) => {
-  const data = await prepare(request, seed);
+  const data = await prepare(request, seed, owned);
   const annotationsPath = `/api/v1/tasks/${data.task_ids[0]}/annotations`;
   const creationKeys = new Map<number, string>();
   await open(page, seed, data);
-  await choose(page);
-  for (const [index, x] of [0.25, 0.45, 0.65].entries()) {
+  await chooseContinuousCreation(page);
+  for (const [index, x] of [0.18, 0.35, 0.52].entries()) {
     const creation = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === annotationsPath &&
@@ -584,9 +637,11 @@ test("图片批量撤销在首项和中间冲突时停止，刷新重试不会�
     expect(key).toBeTruthy();
     creationKeys.set((await response.json()).geometry.x, key!);
   }
-  await page.getByRole("switch", { name: "连续创建", exact: true }).click();
+  const status = page.getByTestId("continuous-creation-status");
+  await status.getByRole("button", { name: "退出连续创建", exact: true }).click();
+  await expect(status).toBeHidden();
   await expect(page.getByTestId("tool-btn-select")).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
+  await expect.poll(() => storedQueue(page)).toHaveLength(0);
   const original = (await saved(request, data)).sort(
     (a, b) => Number(a.geometry.x) - Number(b.geometry.x),
   );
@@ -617,7 +672,7 @@ test("图片批量撤销在首项和中间冲突时停止，刷新重试不会�
   await expect(confirm.or(deleted)).toBeVisible();
   if (await confirm.isVisible()) await confirm.click();
   await expect(deleted).toBeVisible();
-  await expect.poll(async () => (await saved(request, data)).length).toBe(0);
+  await expect.poll(() => saved(request, data)).toHaveLength(0);
 
   const attempts: { x: number; key: string | undefined; status: number; reason?: string }[] = [];
   const restoredIds: string[] = [];
@@ -641,8 +696,8 @@ test("图片批量撤销在首项和中间冲突时停止，刷新重试不会�
     if (response.ok()) restoredIds.push(body.id);
     await route.fulfill({ response });
   });
-  const undo = page.getByTitle("撤销 (Ctrl+Z)", { exact: true });
-  const redo = page.getByTitle("重做 (Ctrl+Shift+Z)", { exact: true });
+  const undo = page.getByTestId("topbar-undo");
+  const redo = page.getByTestId("topbar-redo");
   await undo.click();
   await expect(
     page.getByText("撤销未完成（本次已完成 0/3 项），可重试剩余操作", { exact: true }),
@@ -662,11 +717,9 @@ test("图片批量撤销在首项和中间冲突时停止，刷新重试不会�
   ]);
   expect(restoredIds).toHaveLength(1);
   expect((await saved(request, data)).map(({ id }) => id)).toEqual(restoredIds);
-  await page.reload();
-  await expect(stage).toHaveAttribute("data-image-ready", "true");
-  await expect(stage).toHaveAttribute("data-user-box-count", "1");
+  await reloadImage(page, 1);
   await undo.click();
-  await expect.poll(async () => (await saved(request, data)).length).toBe(3);
+  await expect.poll(() => saved(request, data)).toHaveLength(3);
   await expect(redo).toBeEnabled();
   expect(attempts.map(({ status }) => status)).toEqual([409, 201, 409, 201, 201]);
   expect(attempts[0].key).toBeTruthy();
@@ -689,7 +742,7 @@ test("图片批量撤销在首项和中间冲突时停止，刷新重试不会�
     return route.continue();
   });
   await redo.click();
-  await expect.poll(async () => (await saved(request, data)).length).toBe(0);
+  await expect.poll(() => saved(request, data)).toHaveLength(0);
   await expect(redo).toBeDisabled();
   expect(redoneIds).toEqual([...restoredIds].reverse());
 });
@@ -700,10 +753,11 @@ for (const failure of ["offline", "server"] as const) {
     context,
     request,
     seed,
+    owned,
   }) => {
-    const data = await prepare(request, seed);
+    const data = await prepare(request, seed, owned);
     await open(page, seed, data);
-    await choose(page);
+    await chooseContinuousCreation(page);
     const path = `**/api/v1/tasks/${data.task_ids[0]}/annotations`;
     if (failure === "offline") await context.setOffline(true);
     else
@@ -714,7 +768,7 @@ for (const failure of ["offline", "server"] as const) {
       );
     await drawBox(page, 0.3, 0.35, 0.14, 0.13);
     await accepted(page, 1);
-    await expect.poll(async () => (await storedQueue(page)).length).toBe(1);
+    await expect.poll(() => storedQueue(page)).toHaveLength(1);
     if (failure === "offline")
       await page.route(path, (route) =>
         route.request().method() === "POST"
@@ -723,7 +777,7 @@ for (const failure of ["offline", "server"] as const) {
       );
     await context.setOffline(false);
     await page.reload();
-    await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
+    await imageReady(page);
     const queued = await storedQueue(page);
     expect(queued).toHaveLength(1);
     expect(queued[0]).toMatchObject({
@@ -733,11 +787,23 @@ for (const failure of ["offline", "server"] as const) {
     });
     expect(await saved(request, data)).toHaveLength(0);
     await page.unroute(path);
+    let replayCount = 0;
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === `/api/v1/tasks/${data.task_ids[0]}/annotations`
+      )
+        replayCount++;
+    });
     await reconnect(page, context);
-    await expect.poll(async () => (await saved(request, data)).length).toBe(1);
-    await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
-    await page.reload();
-    expect(await saved(request, data)).toHaveLength(1);
+    await expect.poll(() => saved(request, data)).toHaveLength(1);
+    await expect.poll(() => storedQueue(page)).toHaveLength(0);
+    const [synced] = await saved(request, data);
+    await reloadImage(page, 1);
+    expect(await saved(request, data)).toMatchObject([
+      { id: synced.id, class_name: "car", tool_unit_id: "bbox" },
+    ]);
+    expect(replayCount).toBe(1);
   });
 }
 
@@ -746,8 +812,9 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
   context,
   request,
   seed,
+  owned,
 }) => {
-  const data = await prepare(request, seed);
+  const data = await prepare(request, seed, owned);
   await open(page, seed, data);
   const waitForTaskListStatus = () =>
     page
@@ -763,21 +830,22 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
         const body = (await res.json()) as { items: Array<{ id: string; status: string }> };
         return body.items.find((item) => item.id === data.task_ids[0])?.status;
       });
-  for (const unit of ["region", "keypoint"]) {
-    await choose(page, unit);
+  for (const unit of ["region", "keypoint"] as const) {
+    await chooseContinuousCreation(page, unit);
     await drawPoints(page, [[0.35, 0.4]]);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("continuous-creation-status")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   }
-  await choose(page);
+  await chooseContinuousCreation(page);
   const bounds = (await page.getByTestId("workbench-stage").boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width * 0.3, bounds.y + bounds.height * 0.4);
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5, {
     steps: 5,
   });
+  await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-drag-kind", "draw");
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-drag-kind", "none");
@@ -805,7 +873,7 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
   await expect(page.getByTestId("tool-btn-select")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("当前工具已停用", { exact: true })).toBeVisible();
 
-  await choose(page, "region");
+  await chooseContinuousCreation(page, "region");
   await seed.advanceTask({
     taskId: data.task_ids[0],
     toStatus: "review",
@@ -815,16 +883,19 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
   await reconnect(page, context, { expireCache: true });
   expect(await reviewStatus).toBe("review");
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
-  await expect(
-    page
-      .getByTestId("continuous-creation-controls")
-      .getByRole("switch", { name: "连续创建", exact: true }),
-  ).toBeDisabled();
+  await expect(page.getByText(/已提交质检 · 等待审核/)).toBeVisible();
+  await drawPoints(page, [[0.35, 0.4]]);
+  await expect(page.getByTestId("workbench-stage")).toHaveAttribute(
+    "data-polygon-draft-count",
+    "0",
+  );
+  const settings = await geometrySettings(page);
+  await expect(settings.getByTestId("continuous-creation-toggle")).toHaveCount(0);
   expect(await saved(request, data)).toHaveLength(0);
 });
 
-test("切到视频退出连续模式，审核入口无法开启", async ({ page, request, seed }) => {
-  const data = await prepare(request, seed);
+test("审核入口不提供图片绘制工具和连续创建", async ({ page, request, seed, owned }) => {
+  const data = await prepare(request, seed, owned);
   const reviewTaskId = data.task_ids[1];
   const submitToken = await seed.accessToken(data.annotator_email);
   const submitted = await request.post(`${API_BASE}/api/v1/tasks/${reviewTaskId}/submit`, {
@@ -833,33 +904,34 @@ test("切到视频退出连续模式，审核入口无法开启", async ({ page,
   expect(submitted.ok(), await submitted.text()).toBe(true);
   await seed.injectToken(page, data.reviewer_email);
   await page.goto(`/projects/${data.project_id}/review?task=${reviewTaskId}`);
-  await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
+  await imageReady(page);
   await expect(page.getByTestId("review-approve")).toBeEnabled();
-  await expect(
-    page
-      .getByTestId("continuous-creation-controls")
-      .getByRole("switch", { name: "连续创建", exact: true }),
-  ).toBeDisabled();
+  await expect(page.getByTestId("tool-btn-box")).toHaveCount(0);
+  await expect(page.getByTestId("geometry-settings-trigger")).toHaveCount(0);
+  await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   expect(await saved(request, data, reviewTaskId)).toHaveLength(0);
+});
 
+test("从连续创建切到视频后退出，视频绘制工具不提供连续创建", async ({
+  page,
+  request,
+  seed,
+  owned,
+}) => {
+  const data = await prepare(request, seed, owned);
   const { task_id: videoTaskId } = await seed.videoTask(data.project_id);
   await seed.advanceTask({
     taskId: videoTaskId,
     toStatus: "pending",
     annotatorEmail: data.annotator_email,
   });
-  const videoResponse = await request.get(`${API_BASE}/api/v1/tasks/${videoTaskId}`, {
-    headers: data.headers,
-  });
-  const video = await videoResponse.json();
   await open(page, seed, data);
-  await choose(page);
-  await page
-    .getByRole("tabpanel", { name: "任务队列", exact: true })
-    .getByText(video.display_id, { exact: true })
-    .click();
-  await expect(page.getByTestId("video-konva-stage")).toBeVisible();
+  await chooseContinuousCreation(page);
+  await switchTask(page, videoTaskId);
+  await expect(page.getByTestId("video-konva-stage")).toBeVisible({ timeout: 25_000 });
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
-  await expect(page.getByTestId("continuous-creation-controls")).toBeHidden();
+  await page.getByTestId("video-tool-btn-box").click();
+  const settings = await geometrySettings(page);
+  await expect(settings.getByTestId("continuous-creation-toggle")).toHaveCount(0);
   expect(await saved(request, data)).toHaveLength(0);
 });

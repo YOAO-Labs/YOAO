@@ -1,16 +1,16 @@
-"""Beat-scheduled plugin upstream update check and idle auto-execution worker."""
+"""Ask the API to check plugin updates and apply eligible idle updates."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
+import os
 import secrets
 from typing import Any
 
 import redis as redis_sync
 
 from app.config import settings
-from app.workers._db import task_session_factory
+from app.services.plugin_control_access import control_request
 from app.workers.celery_app import celery_app
 
 log = logging.getLogger(__name__)
@@ -25,33 +25,14 @@ return 0
 """
 
 
-async def _run_scheduled_plugin_updates_once() -> dict[str, Any]:
-    from app.api.v1.admin_plugin_deployments import (
-        run_shared_plugin_update_check_and_auto_apply,
-    )
-
-    factory = task_session_factory()
-    async with factory() as db:
-        items, dispatched = await run_shared_plugin_update_check_and_auto_apply(
-            db,
-            installation_id=None,
-            sync_catalog=True,
-            auto_apply_idle=True,
-            trigger="scheduled",
-        )
-    return {
-        "checked_count": len(items),
-        "dispatched_count": len(dispatched),
-        "dispatched_job_ids": [str(item["id"]) for item in dispatched],
-    }
-
-
 @celery_app.task(
     name="app.workers.plugin_updates.check_and_apply_idle_plugin_updates",
     soft_time_limit=240,
     time_limit=270,
 )
 def check_and_apply_idle_plugin_updates() -> dict[str, Any]:
+    if not os.environ.get("PLUGIN_CONTROL_API_URL"):
+        return {"skipped": True, "reason": "plugin_control_api_unconfigured"}
     owner = secrets.token_hex(32)
     redis = redis_sync.from_url(
         settings.redis_url,
@@ -74,7 +55,9 @@ def check_and_apply_idle_plugin_updates() -> dict[str, Any]:
         redis.close()
         return {"skipped": True, "reason": "plugin_updates_already_running"}
     try:
-        return asyncio.run(_run_scheduled_plugin_updates_once())
+        return control_request(
+            "schedule", "/api/v1/admin/plugin-deployments/updates/scheduled"
+        )
     finally:
         try:
             redis.eval(_RELEASE_TASK_LOCK_LUA, 1, _PLUGIN_UPDATES_LOCK_KEY, owner)

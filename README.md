@@ -41,7 +41,9 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 - **数据 → 训练 → 模型回流闭环**：支持按筛选条件冻结训练数据版本，接入受控 GPU 训练执行器（YOLOv8 / YOLO11 / YOLO26、LibreYOLO9）完成实验对比、逐样本评估、自动训练与主动学习选样，并将训练模型回流发布为项目预标模型。
 - **生产级数据集与灵活存储**：提供独立数据集工作台与质量复核（异常图与重复检测），支持本地受控目录、S3、SFTP 原地引用或托管导入，并可通过跨网络只读站点 Agent 接入远端存储。
 - **协作审核与开放交付**：内置 Data Manager 多维视图、角色与项目职责分离、批次分派、审阅工作台与问题讨论线程，支持导出 COCO、YOLO、DAVIS、MOT、KITTI、NuScenes 等主流格式。
+- **格式家族**：插件市场将内置格式归为 11 个家族，按图像、视频和 3D 点云标明适用范围。项目按模态列出可用变体，支持同时导出多个目标。详见[导入与导出格式](https://yoao-labs.github.io/YOAO-Docs/user-guide/reference/export-formats)。
 - **插件化推理与开放生态**：推理后端与核心平台解耦，可按需安装官方插件或基于插件 SDK 扩展自定义模型；提供完整 OpenAPI 契约与 `yoao-sdk`（Python SDK / CLI / TUI），便于接入自动化流水线。
+  - SSH 受管实例失联后，查看日志和预检不会启用实例。仅在确认原启动作业后选择[恢复并启用远程实例](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#停用重启升级与卸载)。
 
 <table>
   <tr>
@@ -89,6 +91,10 @@ pnpm docs:dev
 
 进入管理界面后，在左侧「工作区」选择项目：负责人和超级管理员进入项目设置，其他成员进入数据管理。全局搜索在顶栏；左侧一级栏底部可查看后台任务、AI 预标进度和通知。点击头像打开当前角色可用的管理入口和「设置」。个人资料、标注偏好和通知偏好在「设置」中，退出登录在「个人资料 → 登录会话」。窄屏从顶栏菜单进入，点「返回导航」可切换到其他入口。
 
+在工作台按 `?` 打开快捷键面板。默认按字符匹配，可切换到物理键位模式，按美式键盘位置使用可改绑命令。管理页搜索与侧栏也会采用该账号设置。详见[工作台快捷键](https://yoao-labs.github.io/YOAO-Docs/user-guide/workbench/#完整快捷键)。
+
+任务锁心跳 `POST /api/v1/tasks/{task_id}/lock/heartbeat` 成功后返回 `status` 和更新后的 `expire_at`。工作台按服务端返回的到期时间判断能否继续微调。详见[任务锁](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/task-locking)。
+
 ## 数据集批量上传
 
 浏览器默认最多同时传输 3 个文件或分片。达到 32 MiB 的文件按 8 MiB 分片，单文件上限 5 GiB。中断后，在原浏览器用同一账号打开原数据集，重新选择原文件。Python SDK 可设置 `upload_files(..., concurrency=3, checkpoint_dir="./checkpoints")`。对接 [数据集上传 API](https://yoao-labs.github.io/YOAO-Docs/api/guides/datasets) 时，在 `upload-init` 与 `upload-complete` 之间用 `POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}` 获取缺片地址并请求合并。
@@ -99,6 +105,9 @@ pnpm docs:dev
 
 - **[在线文档站](https://yoao-labs.github.io/YOAO-Docs/)** — 完整的用户、开发、API 与运维文档
 - **[使用指南](https://yoao-labs.github.io/YOAO-Docs/user-guide/)** — 项目管理、数据集、多模态工作台、AI 预标注、审阅与在线学习
+- **[独立 uv 安装与远端数据通道](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#remote-inputs)** — 在插件市场自动匹配目标机安装包。远端无法直连存储时，单独授权受限 SSH 通道，并核对推理读图或训练控制回程。
+- **[按需下载模型权重](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#model-weights)** — 对声明按需权重的 RapidOCR、YOLO 独立 uv 安装，在实例详情选择规格、核对许可和文件大小，再由目标机下载。
+- **[推理插件更新与恢复](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install#instance-recovery)** — 核对目标机与制品摘要、切流后的实例选择、定时顺延、断线核查和本机 CPU 进程异常退出后的恢复。升级部署前请先[隔离部署队列](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#plugin-queue)。
 - **[开发文档](https://yoao-labs.github.io/YOAO-Docs/dev/)** — 架构概念、本地开发、Python SDK 与 ML 协议
 - **[API 参考](https://yoao-labs.github.io/YOAO-Docs/api/)** — OpenAPI 契约与模块接口指南，包括[服务池与可见项目绑定数](https://yoao-labs.github.io/YOAO-Docs/api/guides/ml-backend#服务池管理与观测)、[外部预测导入、预检与审计](https://yoao-labs.github.io/YOAO-Docs/api/guides/import)、[单请求读取托管任务原图](https://yoao-labs.github.io/YOAO-Docs/api/guides/verified-content#单请求读取托管任务原图)和[视频原件准备、范围读取与租约归还](https://yoao-labs.github.io/YOAO-Docs/api/guides/verified-content#视频原件准备与范围读取)。
 - **[系统健康与性能监控](https://yoao-labs.github.io/YOAO-Docs/user-guide/superadmin/system-monitoring)** — 在 Web `/health` 查看服务探测和按宿主机归并的推理资源。性能快照沿用 `/ws/ml-backend-stats`；API `/health` 仍是健康探针。

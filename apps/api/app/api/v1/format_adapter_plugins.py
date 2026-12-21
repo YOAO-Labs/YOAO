@@ -44,9 +44,10 @@ from app.services.mask_formats.catalog import registry as format_registry
 from app.services.mask_formats.contracts import FormatDescriptor
 from app.services.mask_formats.dynamic_registry import (
     build_format_adapter_http_client,
-    builtin_format_record,
     format_adapter_encryption_key,
+    get_builtin_record,
     list_builtin_format_records,
+    transition_builtin_family,
 )
 from app.services.plugin_egress_settings import get_format_adapter_allowlists
 
@@ -138,8 +139,7 @@ async def get_format_adapter_plugin(
 ) -> FormatAdapterPluginRecord:
     descriptor = _get_builtin_descriptor(format_id)
     if descriptor is not None:
-        state = await FormatAdapterStorePostgresData(db).get_builtin_state(format_id)
-        return builtin_format_record(descriptor, state)
+        return await get_builtin_record(FormatAdapterStorePostgresData(db), descriptor)
     record = await FormatAdapterStorePostgresData(db).get_plugin(format_id)
     if record is None:
         raise HTTPException(status_code=404, detail="format adapter plugin not found")
@@ -386,8 +386,10 @@ async def _transition(
                 status_code=409,
                 detail="builtin format adapter cannot be retired",
             )
-        if target_status == "disabled" and descriptor.required_by:
-            required_by = sorted(descriptor.required_by)
+        store = FormatAdapterStorePostgresData(db)
+        record = await get_builtin_record(store, descriptor)
+        if target_status == "disabled" and record.required_by:
+            required_by = record.required_by
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -397,12 +399,8 @@ async def _transition(
                 },
             )
         try:
-            state = await FormatAdapterStorePostgresData(db).transition_builtin_state(
-                {
-                    "format_id": format_id,
-                    "expected_revision": expected_revision,
-                    "target_status": target_status,
-                }
+            state = await transition_builtin_family(
+                store, descriptor, expected_revision, target_status
             )
         except FormatAdapterStoreError as exc:
             raise HTTPException(
@@ -423,7 +421,7 @@ async def _transition(
             },
         )
         await db.commit()
-        return builtin_format_record(descriptor, state)
+        return state
 
     try:
         record = await FormatAdapterStorePostgresData(db).transition_plugin(

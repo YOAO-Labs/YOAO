@@ -6103,30 +6103,28 @@
         "type": "object"
       },
       "AuthorizeDataChannelIn": {
+        "additionalProperties": false,
         "properties": {
-          "expected_host_key_fingerprint": {
+          "auth_method": {
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "deployment": {
             "anyOf": [
               {
-                "maxLength": 80,
+                "maxLength": 64,
+                "minLength": 1,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Expected Host Key Fingerprint"
-          },
-          "forwarder_pid": {
-            "anyOf": [
-              {
-                "minimum": 2.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Forwarder Pid"
+            "title": "Deployment"
           },
           "remote_bind_port": {
             "default": 18940,
@@ -6135,54 +6133,43 @@
             "title": "Remote Bind Port",
             "type": "integer"
           },
-          "ssh_host": {
+          "ssh_passphrase": {
             "anyOf": [
               {
-                "maxLength": 255,
+                "maxLength": 512,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Ssh Host"
+            "title": "Ssh Passphrase"
           },
-          "ssh_port": {
+          "ssh_password": {
             "anyOf": [
               {
-                "maximum": 65535.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Port"
-          },
-          "ssh_username": {
-            "anyOf": [
-              {
-                "maxLength": 64,
+                "maxLength": 512,
+                "minLength": 1,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Ssh Username"
+            "title": "Ssh Password"
           },
-          "target_storage_host": {
+          "ssh_private_key": {
             "anyOf": [
               {
-                "maxLength": 255,
+                "maxLength": 16384,
+                "minLength": 1,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Target Storage Host"
+            "title": "Ssh Private Key"
           },
           "ttl_seconds": {
             "default": 3600,
@@ -6192,6 +6179,9 @@
             "type": "integer"
           }
         },
+        "required": [
+          "auth_method"
+        ],
         "title": "AuthorizeDataChannelIn",
         "type": "object"
       },
@@ -9606,6 +9596,40 @@
         "title": "BuildPluginImagePayload",
         "type": "object"
       },
+      "BuiltinFormatVariant": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "format_id": {
+            "title": "Format Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "media_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "format_id",
+          "label",
+          "media_types",
+          "capabilities"
+        ],
+        "title": "BuiltinFormatVariant",
+        "type": "object"
+      },
       "BulkBatchActionItem": {
         "properties": {
           "batch_id": {
@@ -11853,6 +11877,105 @@
           "status"
         ],
         "title": "CeleryWorkerHealth",
+        "type": "object"
+      },
+      "ChannelAuthorization": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_method": {
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
+          "remote_bind_port": {
+            "maximum": 65535.0,
+            "minimum": 1024.0,
+            "title": "Remote Bind Port",
+            "type": "integer"
+          },
+          "ssh_passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Passphrase"
+          },
+          "ssh_password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Password"
+          },
+          "ssh_private_key": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Private Key"
+          },
+          "ttl_seconds": {
+            "default": 3600,
+            "maximum": 86400.0,
+            "minimum": 60.0,
+            "title": "Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "remote_bind_port",
+          "auth_method"
+        ],
+        "title": "ChannelAuthorization",
+        "type": "object"
+      },
+      "ChannelProbeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "probe_token": {
+            "maxLength": 128,
+            "minLength": 16,
+            "title": "Probe Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "probe_token"
+        ],
+        "title": "ChannelProbeIn",
         "type": "object"
       },
       "ChunkFile": {
@@ -23431,6 +23554,13 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinFormatVariant"
+            },
+            "title": "Variants",
+            "type": "array"
           }
         },
         "required": [
@@ -23753,53 +23883,6 @@
           "targets"
         ],
         "title": "FormatImportCapability",
-        "type": "object"
-      },
-      "ForwarderStateUpdateIn": {
-        "properties": {
-          "channel_epoch": {
-            "minimum": 1.0,
-            "title": "Channel Epoch",
-            "type": "integer"
-          },
-          "forwarder_pid": {
-            "anyOf": [
-              {
-                "minimum": 2.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Forwarder Pid"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "state": {
-            "enum": [
-              "connected",
-              "disconnected"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "channel_epoch",
-          "state"
-        ],
-        "title": "ForwarderStateUpdateIn",
         "type": "object"
       },
       "FramePose": {
@@ -27714,6 +27797,25 @@
             "title": "Channel Epoch",
             "type": "integer"
           },
+          "channel_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "authorized",
+                  "connecting",
+                  "connected",
+                  "disconnected",
+                  "expired",
+                  "revoked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel State"
+          },
           "connection_state": {
             "enum": [
               "colocated",
@@ -31351,6 +31453,16 @@
               }
             ],
             "title": "Tail"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginWeightRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -31412,7 +31524,9 @@
               "restart",
               "stop",
               "uninstall",
-              "reauth_preflight"
+              "reauth_preflight",
+              "recover",
+              "prepare_weights"
             ],
             "title": "Operation",
             "type": "string"
@@ -31499,6 +31613,16 @@
             "minimum": 1.0,
             "title": "Tail",
             "type": "integer"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginWeightRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -43356,6 +43480,18 @@
               }
             ],
             "title": "Runtime Instance Id"
+          },
+          "weight_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Job Id"
           }
         },
         "required": [
@@ -43749,10 +43885,15 @@
         "properties": {
           "action": {
             "enum": [
+              "open_inference_data_channel",
+              "close_inference_data_channel",
+              "open_training_data_channel",
+              "close_training_data_channel",
               "deploy_inference_container",
               "deploy_inference_uv",
               "deploy_inference_ssh",
               "manage_inference_ssh",
+              "prepare_inference_weights",
               "update_inference_plugin",
               "start_inference_container",
               "stop_inference_container",
@@ -43901,6 +44042,7 @@
               "deploy_inference_uv",
               "deploy_inference_ssh",
               "manage_inference_ssh",
+              "prepare_inference_weights",
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
@@ -44355,6 +44497,11 @@
             },
             "title": "Ssh Targets",
             "type": "array"
+          },
+          "supports_data_channels": {
+            "default": false,
+            "title": "Supports Data Channels",
+            "type": "boolean"
           },
           "transport": {
             "default": "local",
@@ -45308,6 +45455,16 @@
             "minLength": 1,
             "title": "Version",
             "type": "string"
+          },
+          "weight_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginWeightPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -45401,6 +45558,39 @@
           "cap"
         ],
         "title": "PluginPoolTopology",
+        "type": "object"
+      },
+      "PluginProcessExit": {
+        "additionalProperties": false,
+        "description": "Owning runner's observation of an absent CPU process and process group.",
+        "properties": {
+          "host_boot_id": {
+            "format": "uuid",
+            "title": "Host Boot Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "launch": {
+            "$ref": "#/components/schemas/PluginProcessLaunchReceipt"
+          },
+          "runner_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Runner Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "runner_id",
+          "host_boot_id",
+          "launch"
+        ],
+        "title": "PluginProcessExit",
         "type": "object"
       },
       "PluginProcessLaunchReceipt": {
@@ -45500,6 +45690,31 @@
           "resource"
         ],
         "title": "PluginProcessLaunchReceipt",
+        "type": "object"
+      },
+      "PluginQuiesceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "process_exit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginProcessExit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "PluginQuiesceRequest",
         "type": "object"
       },
       "PluginQuiesceResponse": {
@@ -45815,6 +46030,17 @@
               }
             ],
             "title": "Last Verified At"
+          },
+          "pending_start_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Start Job Id"
           },
           "python_version": {
             "anyOf": [
@@ -46488,6 +46714,159 @@
           "source_url"
         ],
         "title": "PluginUrlInspectResponse",
+        "type": "object"
+      },
+      "PluginWeight": {
+        "additionalProperties": false,
+        "properties": {
+          "acquisition_instructions": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquisition Instructions"
+          },
+          "auth_scope": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Auth Scope",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "license": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "license_terms": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Terms"
+          },
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "redistributable": {
+            "title": "Redistributable",
+            "type": "boolean"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256",
+          "size_bytes",
+          "path",
+          "id",
+          "license",
+          "auth_scope",
+          "redistributable",
+          "source_url"
+        ],
+        "title": "PluginWeight",
+        "type": "object"
+      },
+      "PluginWeightPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "selections": {
+            "items": {
+              "$ref": "#/components/schemas/PluginAssetSelection"
+            },
+            "maxItems": 1024,
+            "minItems": 1,
+            "title": "Selections",
+            "type": "array"
+          },
+          "weights": {
+            "items": {
+              "$ref": "#/components/schemas/PluginWeight"
+            },
+            "maxItems": 512,
+            "minItems": 1,
+            "title": "Weights",
+            "type": "array"
+          }
+        },
+        "required": [
+          "weights",
+          "selections"
+        ],
+        "title": "PluginWeightPlan",
+        "type": "object"
+      },
+      "PluginWeightRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_licenses": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "title": "Accepted Licenses",
+            "type": "array"
+          },
+          "approved": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSelectionKey"
+            },
+            "maxItems": 1024,
+            "title": "Approved",
+            "type": "array"
+          },
+          "descriptor_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Descriptor Sha256",
+            "type": "string"
+          },
+          "expected_asset_revision": {
+            "minimum": 1.0,
+            "title": "Expected Asset Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_asset_revision",
+          "descriptor_sha256",
+          "approved",
+          "accepted_licenses"
+        ],
+        "title": "PluginWeightRequest",
         "type": "object"
       },
       "PointCloudCameraOut": {
@@ -54324,6 +54703,13 @@
             "title": "Status",
             "type": "string"
           },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinFormatVariant"
+            },
+            "title": "Variants",
+            "type": "array"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -56248,6 +56634,89 @@
         "title": "RemotePluginCatalogSyncResponse",
         "type": "object"
       },
+      "RemoteTargetProbeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_method": {
+            "enum": [
+              "password",
+              "private_key"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "expected_host_key_fingerprint": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Host Key Fingerprint",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 254,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Host",
+            "type": "string"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "private_key": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Key"
+          },
+          "username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "username",
+          "expected_host_key_fingerprint",
+          "auth_method"
+        ],
+        "title": "RemoteTargetProbeIn",
+        "type": "object"
+      },
       "RequestValidationErrorResponse": {
         "description": "FastAPI's default request validation envelope for non-GPU fields.",
         "properties": {
@@ -56809,6 +57278,16 @@
               }
             ],
             "title": "Python Version"
+          },
+          "ssh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemoteTargetProbeIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "target_arch": {
             "anyOf": [
@@ -58125,6 +58604,130 @@
         "title": "RunnerCatalogImageIn",
         "type": "object"
       },
+      "RunnerChannelState": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_epoch": {
+            "minimum": 1.0,
+            "title": "Channel Epoch",
+            "type": "integer"
+          },
+          "consumer_access_host": {
+            "anyOf": [
+              {
+                "const": "127.0.0.1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumer Access Host"
+          },
+          "consumer_probe_namespace": {
+            "anyOf": [
+              {
+                "enum": [
+                  "host",
+                  "container"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumer Probe Namespace"
+          },
+          "consumer_probe_ok": {
+            "default": false,
+            "title": "Consumer Probe Ok",
+            "type": "boolean"
+          },
+          "control_path_verified": {
+            "default": false,
+            "title": "Control Path Verified",
+            "type": "boolean"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "forwarder_pid": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forwarder Pid"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "registry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry Id"
+          },
+          "runner_id": {
+            "title": "Runner Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "connected",
+              "disconnected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "deployment",
+          "runner_id",
+          "channel_epoch",
+          "state"
+        ],
+        "title": "RunnerChannelState",
+        "type": "object"
+      },
       "RunnerClaimIn": {
         "additionalProperties": false,
         "properties": {
@@ -58168,10 +58771,15 @@
         "properties": {
           "action": {
             "enum": [
+              "open_inference_data_channel",
+              "close_inference_data_channel",
+              "open_training_data_channel",
+              "close_training_data_channel",
               "deploy_inference_container",
               "deploy_inference_uv",
               "deploy_inference_ssh",
               "manage_inference_ssh",
+              "prepare_inference_weights",
               "update_inference_plugin",
               "start_inference_container",
               "stop_inference_container",
@@ -58331,7 +58939,9 @@
                 "enum": [
                   "deploy_inference_ssh",
                   "manage_inference_ssh",
-                  "update_inference_plugin"
+                  "update_inference_plugin",
+                  "open_training_data_channel",
+                  "open_inference_data_channel"
                 ],
                 "type": "string"
               },
@@ -58358,6 +58968,29 @@
               }
             ],
             "title": "Installation Id"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "runner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Id"
           }
         },
         "required": [
@@ -58408,6 +59041,28 @@
               }
             ],
             "title": "Private Key"
+          },
+          "probe_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Sha256"
+          },
+          "probe_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Token"
           }
         },
         "required": [
@@ -58677,6 +59332,11 @@
             "maxItems": 512,
             "title": "Ssh Targets",
             "type": "array"
+          },
+          "supports_data_channels": {
+            "default": false,
+            "title": "Supports Data Channels",
+            "type": "boolean"
           },
           "uv_available": {
             "default": false,
@@ -58974,6 +59634,18 @@
               }
             ],
             "title": "Last Verified At"
+          },
+          "pending_start_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Start Job Id"
           },
           "python_version": {
             "anyOf": [
@@ -61630,7 +62302,7 @@
       },
       "ShortcutBinding": {
         "additionalProperties": false,
-        "description": "单条结构化快捷键绑定。\n\n``key`` 是规范化的 ``KeyboardEvent.key``：单个字符（任意字符，如 ``/``）或\n小写命名键（如 ``arrowright``）。``modifiers`` 是显式修饰键集合，匹配时要求\n完全一致（``mod`` = 平台主修饰键，Ctrl/⌘）。",
+        "description": "单条结构化快捷键绑定。\n\n``key`` 是规范化的字符或物理位置对应的美式键值：单个字符（任意字符，如 ``/``）或\n小写命名键（如 ``arrowright``）。``modifiers`` 是显式修饰键集合，匹配时要求\n完全一致（``mod`` = 平台主修饰键，Ctrl/⌘）。",
         "properties": {
           "key": {
             "maxLength": 32,
@@ -69655,6 +70327,26 @@
         "title": "TaskListResponse",
         "type": "object"
       },
+      "TaskLockHeartbeatResponse": {
+        "properties": {
+          "expire_at": {
+            "format": "date-time",
+            "title": "Expire At",
+            "type": "string"
+          },
+          "status": {
+            "const": "renewed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "expire_at"
+        ],
+        "title": "TaskLockHeartbeatResponse",
+        "type": "object"
+      },
       "TaskLockResponse": {
         "properties": {
           "expire_at": {
@@ -76400,90 +77092,6 @@
         "title": "TrainingLeaseForceReleaseResponse",
         "type": "object"
       },
-      "TrainingNodeDataChannelAuthorizeIn": {
-        "additionalProperties": false,
-        "properties": {
-          "expected_host_key_fingerprint": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Host Key Fingerprint"
-          },
-          "forwarder_pid": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Forwarder Pid"
-          },
-          "remote_bind_port": {
-            "maximum": 65535.0,
-            "minimum": 1024.0,
-            "title": "Remote Bind Port",
-            "type": "integer"
-          },
-          "ssh_host": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Host"
-          },
-          "ssh_port": {
-            "anyOf": [
-              {
-                "maximum": 65535.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Port"
-          },
-          "ssh_username": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Username"
-          },
-          "ttl_seconds": {
-            "default": 3600,
-            "maximum": 86400.0,
-            "minimum": 60.0,
-            "title": "Ttl Seconds",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "remote_bind_port"
-        ],
-        "title": "TrainingNodeDataChannelAuthorizeIn",
-        "type": "object"
-      },
       "TrainingNodeDataChannelDisconnectIn": {
         "additionalProperties": false,
         "properties": {
@@ -76495,54 +77103,6 @@
           }
         },
         "title": "TrainingNodeDataChannelDisconnectIn",
-        "type": "object"
-      },
-      "TrainingNodeDataChannelForwarderStateIn": {
-        "additionalProperties": false,
-        "properties": {
-          "channel_epoch": {
-            "minimum": 1.0,
-            "title": "Channel Epoch",
-            "type": "integer"
-          },
-          "forwarder_pid": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Forwarder Pid"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "state": {
-            "enum": [
-              "connected",
-              "disconnected"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "channel_epoch",
-          "state"
-        ],
-        "title": "TrainingNodeDataChannelForwarderStateIn",
         "type": "object"
       },
       "TrainingNodeDataChannelStorageHostIn": {
@@ -85512,6 +86072,15 @@
             "title": "Image",
             "type": "object"
           },
+          "matchMode": {
+            "default": "character",
+            "enum": [
+              "character",
+              "physical"
+            ],
+            "title": "Matchmode",
+            "type": "string"
+          },
           "schemaVersion": {
             "const": 1,
             "default": 1,
@@ -87237,64 +87806,6 @@
         ]
       }
     },
-    "/api/v1/admin/inference-data-channels/{registry_id}/forwarder-state": {
-      "post": {
-        "operationId": "report_forwarder_state_api_v1_admin_inference_data_channels__registry_id__forwarder_state_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "registry_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Registry Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ForwarderStateUpdateIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Report Forwarder State",
-        "tags": [
-          "admin-inference-data-channels"
-        ]
-      }
-    },
     "/api/v1/admin/inference-data-channels/{registry_id}/probe": {
       "post": {
         "description": "Separately probe platform -> model and model -> input reachability.",
@@ -88431,7 +88942,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PluginInstallationCommand"
+                "$ref": "#/components/schemas/PluginQuiesceRequest"
               }
             }
           },
@@ -90711,6 +91222,54 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/runners/channel-state": {
+      "post": {
+        "operationId": "report_runner_channel_state_api_v1_admin_plugin_deployments_runners_channel_state_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerChannelState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Report Runner Channel State Api V1 Admin Plugin Deployments Runners Channel State Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report Runner Channel State",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
     "/api/v1/admin/plugin-deployments/runners/claim": {
       "post": {
         "operationId": "claim_plugin_deploy_job_api_v1_admin_plugin_deployments_runners_claim_post",
@@ -92324,7 +92883,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TrainingNodeDataChannelAuthorizeIn"
+                "$ref": "#/components/schemas/ChannelAuthorization"
               }
             }
           },
@@ -92426,65 +92985,6 @@
           }
         ],
         "summary": "Disconnect Training Node Data Channel",
-        "tags": [
-          "admin-training"
-        ]
-      }
-    },
-    "/api/v1/admin/training/nodes/{node_id}/data-channel/forwarder-state": {
-      "post": {
-        "operationId": "update_training_node_data_channel_forwarder_state_api_v1_admin_training_nodes__node_id__data_channel_forwarder_state_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "node_id",
-            "required": true,
-            "schema": {
-              "title": "Node Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrainingNodeDataChannelForwarderStateIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Training Node Data Channel Forwarder State Api V1 Admin Training Nodes  Node Id  Data Channel Forwarder State Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Update Training Node Data Channel Forwarder State",
         "tags": [
           "admin-training"
         ]
@@ -105629,6 +106129,52 @@
           }
         },
         "summary": "Channel Read Input",
+        "tags": [
+          "training-executor"
+        ]
+      }
+    },
+    "/api/v1/internal/training/channel/probe": {
+      "post": {
+        "operationId": "channel_control_probe_api_v1_internal_training_channel_probe_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelProbeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channel Control Probe",
         "tags": [
           "training-executor"
         ]
@@ -135334,7 +135880,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskLockHeartbeatResponse"
+                }
               }
             },
             "description": "Successful Response"

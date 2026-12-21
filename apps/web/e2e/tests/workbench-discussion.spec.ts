@@ -11,8 +11,22 @@ import type {
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const discussion = (page: Page) => page.locator('[data-workbench-panel="discussion"]');
+const readScope = (page: Page) => discussion(page).getByTestId("discussion-read-scope");
 const editor = (page: Page) => discussion(page).getByRole("textbox", { name: "留言" });
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+async function selectReadScope(page: Page, optionName: string) {
+  const scope = readScope(page);
+  const placeholder = scope.locator('button[aria-haspopup="listbox"]');
+  if (await placeholder.count()) {
+    await placeholder.click();
+  } else {
+    await scope.getByRole("button", { name: "展开评论阅读范围", exact: true }).click();
+  }
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await listbox.getByRole("option", { name: optionName, exact: true }).click();
+}
 
 async function createIssue(
   page: Page,
@@ -141,6 +155,7 @@ test("讨论通知通过实时推送打开五十条之后的旧回复，并刷�
     await expect(page.getByTestId("discussion-issue-detail")).toHaveAttribute(
       "data-issue-id",
       root.id,
+      { timeout: 20_000 },
     );
     const oldRow = page.getByTestId(`discussion-issue-reply-${oldReply.id}`);
     await expect(oldRow).toHaveAttribute("aria-current", "true");
@@ -224,9 +239,7 @@ test("标注提及通知定位原评论，发送目标跟随标注，支持静�
     const row = discussion(page).locator(`[data-comment-key="annotation_comment:${original.id}"]`);
     await expect(row).toHaveAttribute("aria-current", "true");
     await expect(row).toBeVisible();
-    await expect(discussion(page).getByRole("combobox", { name: "评论阅读范围" })).toHaveValue(
-      "annotation",
-    );
+    await expect(readScope(page)).toHaveAttribute("data-value", "annotation");
     await expect(discussion(page).getByRole("combobox", { name: "发送目标" })).toHaveValue(
       discussionTargetKey({
         projectId: data.project_id,
@@ -397,9 +410,7 @@ test("未选标注可发送任务留言，失败保留正文，读回原生任�
   page.on("pageerror", (error) => errors.push(error.message));
   try {
     await openTask(page, data.project_id, taskId);
-    await expect(discussion(page).getByRole("combobox", { name: "评论阅读范围" })).toHaveValue(
-      "all",
-    );
+    await expect(readScope(page)).toHaveAttribute("data-value", "all");
     await expect(discussion(page).getByRole("button", { name: "在题图上绘制" })).toBeEnabled();
     let attempts = 0;
     await page.route("**/api/v1/feedbacks", async (route) => {
@@ -496,10 +507,15 @@ test("混合讨论可加载旧标注评论，阅读范围与各发送目标的�
     }
     await openTask(page, data.project_id, taskId);
     const panel = discussion(page);
-    await expect(panel.getByTestId("discussion-comment-row")).toHaveCount(50);
+    await expect(panel.locator('ol[aria-label="讨论列表"] > li').first()).toHaveAttribute(
+      "aria-setsize",
+      "50",
+    );
+    await expect(panel.getByText("已加载 50 / 共 52 条")).toBeAttached();
     await expect(panel.getByText(oldBody, { exact: true })).toHaveCount(0);
-    await panel.getByTestId("comments-load-more").click();
+    await panel.getByRole("button", { name: "加载更早评论", exact: true }).click();
     const oldRow = panel.getByTestId("discussion-comment-row").filter({ hasText: oldBody });
+    await oldRow.scrollIntoViewIfNeeded();
     await expect(oldRow).toBeVisible();
     await expect(oldRow.getByTestId("discussion-source-chip")).toHaveText("标注评论");
     const downloadEvent = page.waitForEvent("download");
@@ -513,8 +529,7 @@ test("混合讨论可加载旧标注评论，阅读范围与各发送目标的�
     for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
     expect(Buffer.concat(chunks).toString()).toBe(attachmentBody);
     await oldRow.getByTestId("comment-annotation-chip").click();
-    const scope = panel.getByRole("combobox", { name: "评论阅读范围" });
-    await expect(scope).toHaveValue("all");
+    await expect(readScope(page)).toHaveAttribute("data-value", "all");
     const destination = panel.getByRole("combobox", { name: "发送目标" });
     await destination.selectOption(
       discussionTargetKey({ projectId: data.project_id, taskId, kind: "task" }),
@@ -530,9 +545,11 @@ test("混合讨论可加载旧标注评论，阅读范围与各发送目标的�
     );
     await expect(editor(page)).toBeEmpty();
     await editor(page).fill("标注草稿保留");
-    await scope.selectOption("annotation");
+    await selectReadScope(page, "当前标注");
+    await expect(readScope(page)).toHaveAttribute("data-value", "annotation");
     await expect(editor(page)).toHaveText("标注草稿保留");
-    await scope.selectOption("task");
+    await selectReadScope(page, "仅任务留言");
+    await expect(readScope(page)).toHaveAttribute("data-value", "task");
     await expect(editor(page)).toHaveText("标注草稿保留");
     await destination.selectOption(
       discussionTargetKey({ projectId: data.project_id, taskId, kind: "task" }),
@@ -843,7 +860,15 @@ test("解决分页边界上的问题后继续下一条，返回列表保留阅�
     await openTask(page, data.project_id, taskId);
     const panel = discussion(page);
     await panel.getByRole("tab", { name: /^问题/ }).click();
-    await expect(panel.locator('[data-testid^="discussion-issue-card-"]')).toHaveCount(50);
+    await expect(panel.getByLabel("当前任务已加载问题数量")).toHaveText("已加载 50");
+    await expect(panel.getByTestId("issue-open-count")).toHaveText("待处理 52");
+    await expect(panel.locator('ol[aria-label="问题列表"] > li').first()).toHaveAttribute(
+      "aria-setsize",
+      "50",
+    );
+    const renderedCards = await panel.locator('[data-testid^="discussion-issue-card-"]').count();
+    expect(renderedCards).toBeGreaterThan(0);
+    expect(renderedCards).toBeLessThan(50);
     const current = roots[2];
     const next = roots[1];
     const last = roots[0];

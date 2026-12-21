@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
+import os
 from pathlib import Path
+import shlex
 import stat
+import subprocess
 import sys
 from unittest.mock import patch
 import uuid
@@ -29,6 +33,7 @@ from app.schemas.training_run import (
     ExecutorRecovery,
     ExecutorUpload,
 )
+from app.services import training_remote_channel
 from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
 from app.services.training_node_provisioner import (
     provision_and_start_training_node,
@@ -36,6 +41,7 @@ from app.services.training_node_provisioner import (
 )
 from app.services.training_node_registry import (
     TrainingNodeRegistry,
+    channel_slots_sha256,
     gpu_slot_id,
 )
 from tests.test_training_runs import training_config  # noqa: F401
@@ -224,6 +230,7 @@ async def test_local_provisioning_installs_supervisors_resumes_partial_failure_a
     assert by_slot["cpu-0"]["lifecycle_state"] == "installed"
     assert by_slot["preview-cpu"]["installed"] is False
     assert by_slot["preview-cpu"]["lifecycle_state"] == "registered"
+    assert [slot["slot_id"] for slot in reg.channel_slots("local")] == ["cpu-0"]
     assert len(launched) == 1
 
     resumed = await provision_and_start_training_node(
@@ -350,7 +357,7 @@ async def test_ssh_training_node_provision_uses_ephemeral_vault_auto_probes_gpu_
     fake_mod = plugin_ssh_deployer
     with (
         patch(
-            "app.services.training_node_provisioner._load_ssh_deployer_module",
+            "app.services.training_node_provisioner.load_ssh_deployer_module",
             return_value=fake_mod,
         ),
         patch.object(
@@ -420,6 +427,181 @@ async def test_ssh_training_node_provision_uses_ephemeral_vault_auto_probes_gpu_
     assert "TRAINING_EXECUTOR_ROLE=preview" in prev_env_text
     assert "TRAINING_DEVICE_KIND=cpu" in prev_env_text
     assert f"TRAINING_EXECUTOR_TOKEN_FILE={prev_tok_path}" in prev_env_text
+
+    for sid in (gpu_sid, "preview-cpu"):
+        unit = f"/home/u/.config/systemd/user/yoao-training-executor@n1-{sid}.service"
+        assert (
+            b"EnvironmentFile=/home/u/.config/yoao-training-slots/n1/%i.env"
+            in written_files[unit]
+        )
+
+    reg = TrainingNodeRegistry(tmp_path)
+    expected = []
+    for sid, purpose, path in [
+        (gpu_sid, "training", gpu_tok_path),
+        ("preview-cpu", "preview", prev_tok_path),
+    ]:
+        token = written_files[path].strip()
+        identity = reg.verify_scoped_token(token.decode(), expected_purpose=purpose)
+        assert identity is not None and identity.slot_id == sid
+        expected.append(
+            {
+                "slot_id": sid,
+                "purpose": purpose,
+                "token_sha256": hashlib.sha256(token).hexdigest(),
+            }
+        )
+    assert reg.channel_slots("n1") == expected
+    reg.revoke_node("n1", slot_id=gpu_sid)
+    assert reg.channel_slots("n1") == [expected[1]]
+    reg.revoke_node("n1")
+    assert reg.channel_slots("n1") == []
+
+
+@pytest.mark.asyncio
+async def test_ssh_reprovision_syncs_verified_control_address_without_restarting_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    slot_dir = home / ".config/yoao-training-slots/node"
+    slot_dir.mkdir(parents=True)
+    (home / ".config/systemd/user").mkdir(parents=True)
+    service_actions = []
+
+    class RemoteFiles:
+        def open_sftp(self):
+            return self
+
+        def open(self, path, mode):
+            return Path(path).open(mode)
+
+        def chmod(self, path, mode):
+            Path(path).chmod(mode)
+
+        def close(self):
+            pass
+
+    def remote_command(client, cmd, *, timeout=60):
+        if "mkdir" in cmd and "systemd/user" in cmd:
+            return 0, str(slot_dir), ""
+        if cmd.startswith("systemctl --user is-active"):
+            return 3, "", ""
+        if cmd.startswith("systemctl"):
+            service_actions.append(cmd)
+        if cmd.startswith("python3 -c "):
+            proc = subprocess.run(
+                shlex.split(cmd),
+                env={"HOME": str(home)},
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            return proc.returncode, proc.stdout, proc.stderr
+        return 0, "", ""
+
+    monkeypatch.setattr(
+        "app.services.training_node_provisioner.load_ssh_deployer_module",
+        lambda: plugin_ssh_deployer,
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "connect_pinned_ssh", lambda **kw: RemoteFiles()
+    )
+    monkeypatch.setattr(plugin_ssh_deployer, "_exec_fixed", remote_command)
+    store = training_remote_channel.TrainingRemoteChannelStore(tmp_path / "channels")
+    monkeypatch.setattr(
+        training_remote_channel, "get_training_channel_store", lambda: store
+    )
+    reg = TrainingNodeRegistry(tmp_path)
+    fingerprint = "SHA256:" + "A" * 43
+    direct = "https://platform.example/api/v1/internal/training"
+
+    async def install(cpu_slots=1):
+        return await provision_and_start_training_node(
+            None,
+            node_id="node",
+            host="remote.example",
+            install_mode="ssh",
+            api_base_url="https://platform.example",
+            cpu_slots=cpu_slots,
+            state_root=str(tmp_path / "slots"),
+            base_dir=tmp_path,
+            ssh_auth={
+                "port": 2222,
+                "username": "trainer",
+                "expected_host_key_fingerprint": fingerprint,
+                "auth_method": "password",
+                "password": "one-shot",
+            },
+        )
+
+    first = await install()
+    assert first["node"]["executor_api_url"] == direct
+    slots = reg.channel_slots("node")
+    slot_ids = [s["slot_id"] for s in slots]
+    assert slot_ids == ["cpu-0", "preview-cpu"]
+    original_tokens = {p: p.read_bytes() for p in slot_dir.glob("*.token")}
+    assert service_actions
+    service_actions.clear()
+
+    def connect(port, username="trainer"):
+        auth = store.authorize_channel(
+            "node",
+            remote_bind_port=port,
+            ssh_host="remote.example",
+            ssh_port=2222,
+            ssh_username=username,
+            expected_host_key_fingerprint=fingerprint,
+            slots_sha256=channel_slots_sha256(slots),
+            owner_runner_id="runner",
+        )
+        assert (
+            store.update_forwarder_state(
+                "node",
+                channel_epoch=auth["channel_epoch"],
+                state="connected",
+                owner_runner_id="runner",
+                forwarder_pid=os.getpid(),
+                consumer_probe_ok=True,
+                control_path_verified=True,
+            )
+            is not None
+        )
+
+    def assert_slot_url(expected):
+        for sid in slot_ids:
+            env = slot_dir / f"node-{sid}.env"
+            assert stat.S_IMODE(env.stat().st_mode) == 0o600
+            lines = env.read_text().splitlines()
+            assert f"TRAINING_API_URL={expected}" in lines
+            assert f"TRAINING_EXECUTOR_TOKEN_FILE={env.with_suffix('.token')}" in lines
+
+    connect(19444)
+    plugin_ssh_deployer.sync_remote_training_channel(
+        RemoteFiles(), node_id="node", slot_ids=slot_ids, control_channel_port=19444
+    )
+    assert_slot_url("http://127.0.0.1:19444/api/v1/internal/training")
+    connect(19445)
+    reused = await install()
+    assert (
+        reused["node"]["executor_api_url"]
+        == "http://127.0.0.1:19445/api/v1/internal/training"
+    )
+    assert_slot_url("http://127.0.0.1:19445/api/v1/internal/training")
+    connect(19446, username="another-user")
+    await install()
+    assert_slot_url(direct)
+    connect(19447)
+    await install()
+    store.disconnect_channel("node")
+    await install()
+    assert_slot_url(direct)
+    assert service_actions == []
+    assert {p: p.read_bytes() for p in slot_dir.glob("*.token")} == original_tokens
+    connect(19448)
+    expanded = await install(cpu_slots=2)
+    slot_ids.append("cpu-1")
+    assert expanded["node"]["executor_api_url"] == direct
+    assert_slot_url(direct)
 
 
 @pytest.mark.asyncio
@@ -986,9 +1168,9 @@ def test_ssh_training_node_provision_auto_probes_repo_and_user_systemd_target(
         ),
     )
     assert res["configured_units"] == ["yoao-training-executor@remote-17-gpu-0.service"]
-    unit_key = [
-        k for k in written_files if k.endswith("yoao-training-executor@.service")
-    ][0]
+    unit_key = (
+        "/home/tyjt/.config/systemd/user/yoao-training-executor@remote-17-gpu-0.service"
+    )
     assert (
         "/home/tyjt/.local/share/yoao/apps/training-executor/.venv/bin/python"
         in written_files[unit_key]

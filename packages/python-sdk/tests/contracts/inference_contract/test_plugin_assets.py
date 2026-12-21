@@ -1,15 +1,143 @@
 from copy import deepcopy
 import hashlib
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
 from yoao_inference_contract.plugin_assets import (
+    PluginAssetApprovalState,
     PluginAssetApprovalUpdate,
     PluginAssetDescriptor,
+    PluginWeightPlan,
+    PluginWeightRequest,
     plugin_asset_reason,
     resolve_plugin_selection,
 )
+
+
+def test_on_demand_consent_is_bound_to_plan_revision_and_exact_choices():
+    asset = {"path": "models/yolo11n.pt", "sha256": "f" * 64, "size_bytes": 12}
+    license_id = "AGPL-3.0-only"
+    plan = PluginWeightPlan(
+        weights=[
+            dict(
+                asset,
+                id="yolo11n",
+                license=license_id,
+                auth_scope="license:agpl-3.0",
+                redistributable=False,
+                source_url="https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.pt",
+            )
+        ],
+        selections=[
+            dict(
+                model_id="detect",
+                variants={"size": size},
+                asset_free=False,
+                assets=[asset],
+            )
+            for size in ("n", "default")
+        ],
+    )
+    descriptor = plan.descriptor("yolo", "1")
+    decision = PluginAssetApprovalUpdate(
+        expected_revision=0,
+        expected_installation_revision=2,
+        descriptor=descriptor,
+        descriptor_sha256=descriptor.sha256(),
+        approved=[],
+        inventory=[],
+        runtime_instance_id="boot",
+    )
+    state = PluginAssetApprovalState(revision=1, decision=decision)
+    choices = [
+        {"model_id": s.model_id, "variants": s.variants} for s in plan.selections
+    ]
+    request = PluginWeightRequest(
+        expected_asset_revision=1,
+        descriptor_sha256=descriptor.sha256(),
+        approved=choices,
+        accepted_licenses=[license_id],
+    )
+    files = request.resolve(plan, state)
+    assert [f.path for f in files] == ["models/yolo11n.pt"]
+    update = request.approval(state, files, 2, uuid4())
+    approved = PluginAssetApprovalState(revision=2, decision=update)
+    with pytest.raises(ValueError, match="已变更"):
+        request.resolve(plan, approved)
+    for patch in (
+        {"accepted_licenses": []},
+        {"approved": [choices[0]] * 2},
+        {"approved": [{"model_id": "detect", "variants": {"size": "unknown"}}]},
+    ):
+        invalid = PluginWeightRequest.model_validate(
+            {**request.model_dump(), **patch, "expected_asset_revision": 2}
+        )
+        with pytest.raises(ValueError):
+            invalid.resolve(plan, approved)
+    revoke = PluginWeightRequest(
+        expected_asset_revision=2,
+        descriptor_sha256=descriptor.sha256(),
+        approved=[],
+        accepted_licenses=[],
+    )
+    revoked = revoke.approval(approved, revoke.resolve(plan, approved), 2, uuid4())
+    assert revoked.inventory == update.inventory and not revoked.approved
+    next_descriptor = plan.descriptor("yolo", "2")
+    candidate = PluginAssetApprovalState(
+        revision=1,
+        decision=decision.model_copy(
+            update={
+                "descriptor": next_descriptor,
+                "descriptor_sha256": next_descriptor.sha256(),
+                "runtime_instance_id": "new-boot",
+            }
+        ),
+    )
+    carry = PluginWeightRequest.for_update(plan, approved, 2, candidate)
+    result = carry.approval(candidate, carry.resolve(plan, candidate), 3, uuid4())
+    assert result.approved == update.approved
+    assert result.runtime_instance_id == "new-boot"
+    assert result.descriptor.plugin_version == "2"
+    for previous, revision, target in (
+        (approved, 1, candidate),
+        (PluginAssetApprovalState(revision=3, decision=revoked), 3, candidate),
+        (approved, 2, approved),
+    ):
+        with pytest.raises(ValueError):
+            PluginWeightRequest.for_update(plan, previous, revision, target)
+    for change in (
+        {"license": "unverified"},
+        {"redistributable": True},
+        {"source_url": "https://example.org/yolo11n.pt"},
+    ):
+        modified = plan.model_dump()
+        modified["weights"][0].update(change)
+        other = PluginWeightPlan.model_validate(modified)
+        with pytest.raises(ValueError, match="已变更"):
+            request.resolve(other, state)
+        desc = other.descriptor("yolo", "1")
+        changed = decision.model_copy(
+            update={"descriptor": desc, "descriptor_sha256": desc.sha256()}
+        )
+        with pytest.raises(ValueError):
+            PluginWeightRequest.for_update(
+                other,
+                approved,
+                2,
+                PluginAssetApprovalState(revision=1, decision=changed),
+            )
+        acknowledged = request.model_copy(
+            update={
+                "descriptor_sha256": desc.sha256(),
+                "accepted_licenses": [other.weights[0].license],
+            }
+        )
+        with pytest.raises(ValueError, match="未核实|来源"):
+            acknowledged.resolve(
+                other, PluginAssetApprovalState(revision=1, decision=changed)
+            )
 
 
 def example():

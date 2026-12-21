@@ -196,6 +196,12 @@ export function DiscussionIssuesTab({
     [query.data?.pages],
   );
   const listHandleRef = useRef<VirtualListHandle | null>(null);
+  const listContextKey = `${ownerKey}:${scope}:${statusFilter}`;
+  const prevListContextKeyRef = useRef(listContextKey);
+  if (prevListContextKeyRef.current !== listContextKey) {
+    prevListContextKeyRef.current = listContextKey;
+    listScrollTopRef.current = 0;
+  }
   const issuesInfinite = useVirtualInfiniteList({
     itemCount: items.length,
     estimateSize: 96,
@@ -203,7 +209,7 @@ export function DiscussionIssuesTab({
     isFetchingNextPage: query.isFetchingNextPage,
     isFetchNextPageError: query.isFetchNextPageError,
     fetchNextPage: () => query.fetchNextPage(),
-    resetKey: `${ownerKey}:${scope}:${statusFilter}`,
+    resetKey: listContextKey,
     scrollElementRef: listScrollRef,
     enabled: !activeDetail && !query.isLoading,
   });
@@ -417,6 +423,7 @@ export function DiscussionIssuesTab({
               className="min-h-0 flex-1 px-3 pb-2.5"
               listClassName="flex flex-col gap-2"
               scrollElementRef={listScrollRef}
+              initialScrollTop={listScrollTopRef.current}
               scrollTestId="discussion-issue-list-scroll"
               onScroll={(e) => {
                 listScrollTopRef.current = e.currentTarget.scrollTop;

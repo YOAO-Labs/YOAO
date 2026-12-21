@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 import hashlib
 import importlib.util
 import json
@@ -25,6 +26,7 @@ if str(SCRIPTS_OPS) not in sys.path:
 from app.api.v1 import admin_plugin_bundles, admin_plugin_deployments  # noqa: E402
 from app.api.v1.admin_plugin_bundles import router as bundles_router  # noqa: E402
 from app.api.v1.admin_plugin_deployments import router as deployments_router  # noqa: E402
+from app.config import settings  # noqa: E402
 from app.db.enums import UserRole  # noqa: E402
 from app.deps import get_current_user, get_db  # noqa: E402
 from app.services.identity_contracts import IdentityActorFacts  # noqa: E402
@@ -34,10 +36,15 @@ from app.services.plugin_catalog_sync import (  # noqa: E402
     get_official_catalog_item,
 )
 from app.services.plugin_deploy_operations import PluginDeployJobStore  # noqa: E402
+from app.services.plugin_deployment_candidates import bind_install_source  # noqa: E402
 from app.services.plugin_image_resolver import (  # noqa: E402
+    ImageResolveError,
     NodeTargetPlatformStore,
     TargetUnsupportedImageError,
     resolve_oci_image_reference,
+    resolve_official_candidate,
+    resolve_plugin_target_artifact,
+    resolve_ssh_install_candidates,
 )
 from app.services.plugin_offline_bundle import (  # noqa: E402
     OfflineBundleError,
@@ -61,6 +68,7 @@ from yoao.plugin_artifact_cache import (  # noqa: E402
     ArtifactRedistributionDeniedError,
     DownloadStreamResponse,
     PluginArtifactCache,
+    TargetMachineSpec,
     WeightArtifactSpec,
 )
 
@@ -234,7 +242,7 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
 
     async def fake_json_fetcher(url: str):
         if "/commits/" in url:
-            return 200, {"sha": "abc123", "commit": {"tree": {"sha": "tree123"}}}
+            return 200, {"sha": "a" * 40, "commit": {"tree": {"sha": "tree123"}}}
         return 200, {"sha": "tree123", "truncated": False, "tree": tree_entries}
 
     async def fake_bytes_fetcher(url: str, _max_bytes: int):
@@ -297,8 +305,385 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
     assert updated_rapid is not None
     assert updated_rapid.weights[0].redistributable is False
 
+    del files_map["plugins/inference/rapidocr/catalog-artifacts.json"]
+    await store.sync(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        json_fetcher=fake_json_fetcher,
+        bytes_fetcher=fake_bytes_fetcher,
+    )
+    incomplete = get_official_catalog_item(
+        "rapidocr", catalog_cache_dir=store.cache_dir
+    )
+    assert incomplete is not None
+    assert not incomplete.target_artifacts
+    assert not incomplete.artifact
+    assert not incomplete.entrypoint
+    with pytest.raises(TargetUnsupportedImageError) as exc:
+        await resolve_plugin_target_artifact(
+            plugin_id="rapidocr",
+            target=TargetMachineSpec(execution_mode="container"),
+            catalog_cache_dir=store.cache_dir,
+        )
+    assert exc.value.reason == "no_target_artifacts_published"
+
     assert get_builtin_official_catalog_item("rapidocr") is not None
     assert get_builtin_official_catalog_item("yolo") is not None
+
+
+def _uv_target(arch: str) -> dict:
+    return {
+        "os": "linux",
+        "arch": arch,
+        "device": "cpu",
+        "execution_mode": "uv_venv",
+        "entrypoint": ["python", "serve.py"],
+        "python_version": ">=3.11,<3.13",
+        "lockfile_sha256": "a" * 64,
+        "package_url": f"https://releases.example/{arch}.tar.gz",
+        "package_sha256": "b" * 64 if arch == "amd64" else "c" * 64,
+    }
+
+
+async def _publish_targets(cache_dir: Path, **plugins: list[dict]):
+    files: dict[str, bytes] = {}
+    for slug, targets in plugins.items():
+        prefix = f"plugins/inference/{slug}"
+        files[f"{prefix}/pyproject.toml"] = (
+            f'[project]\nname = "{slug}"\nversion = "2.0.0"\nrequires-python = ">=3.9"\n'
+        ).encode()
+        files[f"{prefix}/uv.lock"] = b"version = 1"
+        files[f"{prefix}/catalog-artifacts.json"] = json.dumps(
+            {
+                "entrypoint": ["python", "other.py"],
+                "artifact": "ghcr.io/yoao-labs/other:latest",
+                "weights": [{"path": "model.pt", "sha256": "d" * 64}],
+                "target_artifacts": targets,
+            }
+        ).encode()
+
+    async def fetch_json(url: str):
+        if "/commits/" in url:
+            return 200, {"sha": "1" * 40}
+        return 200, {"tree": [{"type": "blob", "path": path} for path in files]}
+
+    async def fetch_bytes(url: str, _limit: int):
+        name = url.split("/" + "1" * 40 + "/")[1]
+        return 200, files[name]
+
+    store = PluginCatalogCacheStore(cache_dir)
+    await store.sync(json_fetcher=fetch_json, bytes_fetcher=fetch_bytes)
+    return store.read()
+
+
+@pytest.mark.asyncio
+async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path: Path):
+    x86 = _uv_target("amd64")
+    arm = _uv_target("arm64")
+    cuda = {**x86, "device": "cuda"}
+    catalog = await _publish_targets(tmp_path, testocr=[x86, arm, cuda])
+    entry = catalog.items[0]
+    proof = await resolve_official_candidate(
+        catalog=catalog,
+        entry=entry,
+        target=TargetMachineSpec(
+            arch="aarch64", execution_mode="uv_venv", python_version="3.12.3"
+        ),
+        allowed_image_hosts=[],
+    )
+    assert proof.pop("supported_targets")[1]["arch"] == "arm64"
+    assert proof == {
+        "catalog_id": "testocr",
+        "expected_plugin_ids": ["testocr", "yoao.testocr"],
+        "expected_version": "2.0.0",
+        "expected_target_os": "linux",
+        "expected_target_arch": "arm64",
+        "expected_target_device": "cpu",
+        "expected_execution_mode": "uv_venv",
+        "expected_python_version": ">=3.11,<3.13",
+        "expected_entrypoint": ["python", "serve.py"],
+        "expected_lockfile_sha256": "a" * 64,
+        "expected_package_url": "https://releases.example/arm64.tar.gz",
+        "expected_package_sha256": "c" * 64,
+        "source_repo": catalog.source_repo,
+        "commit_sha": "1" * 40,
+        "content_hash": entry.content_hash,
+    }
+    candidates = await resolve_ssh_install_candidates(
+        catalog=catalog,
+        entry=entry,
+        device="cpu",
+        execution_mode="uv_venv",
+        allowed_image_hosts=[],
+    )
+    assert [c["expected_target_arch"] for c in candidates] == ["amd64", "arm64"]
+    assert candidates[0]["expected_package_sha256"] == "b" * 64
+    assert candidates[1] == proof
+    with pytest.raises(TargetUnsupportedImageError) as exc:
+        await resolve_official_candidate(
+            catalog=catalog,
+            entry=entry,
+            target=TargetMachineSpec(execution_mode="uv_venv", python_version="3.10"),
+            allowed_image_hosts=[],
+        )
+    assert exc.value.reason == "unsupported_python_version"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("package_url", None),
+        ("package_url", "file:///tmp/vendor.tar.gz"),
+        ("package_sha256", "abc"),
+        ("entrypoint", None),
+        ("lockfile_sha256", None),
+        ("python_version", None),
+        ("lockfile", "uv.lock"),
+    ],
+)
+async def test_incomplete_target_cannot_borrow_plugin_or_other_machine_fields(
+    tmp_path: Path, key: str, value
+):
+    candidate = _uv_target("arm64")
+    if value is None:
+        del candidate[key]
+    else:
+        candidate[key] = value
+    catalog = await _publish_targets(
+        tmp_path, rapidocr=[_uv_target("amd64"), candidate]
+    )
+    with pytest.raises(ImageResolveError):
+        await resolve_plugin_target_artifact(
+            plugin_id="rapidocr",
+            target=TargetMachineSpec(
+                arch="arm64", execution_mode="uv_venv", python_version="3.12"
+            ),
+            catalog_cache_dir=tmp_path,
+        )
+    with pytest.raises(ImageResolveError):
+        await resolve_ssh_install_candidates(
+            catalog=catalog,
+            entry=catalog.items[0],
+            device="cpu",
+            execution_mode="uv_venv",
+            allowed_image_hosts=[],
+        )
+
+
+@pytest.mark.asyncio
+async def test_rejects_unbound_catalog_and_overlapping_python_releases(tmp_path: Path):
+    target = _uv_target("amd64")
+    catalog = await _publish_targets(tmp_path, testocr=[target])
+    entry = catalog.items[0]
+    args = {
+        "entry": entry,
+        "target": TargetMachineSpec(execution_mode="uv_venv", python_version="3.12"),
+        "allowed_image_hosts": [],
+    }
+    for changes in (
+        {"source_repo": "foreign/YOAO-Plugins"},
+        {"commit_sha": "2" * 40},
+        {"items": [entry.model_copy(update={"version": "1.0.0"})]},
+        {"items": [entry, entry.model_copy(update={"catalog_id": "other"})]},
+    ):
+        with pytest.raises(ImageResolveError):
+            await resolve_official_candidate(
+                catalog=catalog.model_copy(update=changes), **args
+            )
+
+    first = entry.target_artifacts[0]
+    entry.target_artifacts.append(
+        first.model_copy(
+            update={"python_version": ">=3.12", "package_sha256": "d" * 64}
+        )
+    )
+    with pytest.raises(ImageResolveError):
+        await resolve_official_candidate(catalog=catalog, **args)
+
+
+@pytest.mark.asyncio
+async def test_legacy_cache_does_not_turn_builtin_templates_into_official_proof(
+    tmp_path: Path,
+):
+    catalog = await _publish_targets(tmp_path, rapidocr=[_uv_target("amd64")])
+    store = PluginCatalogCacheStore(tmp_path)
+    store.snapshot_path.write_text(catalog.model_dump_json(), encoding="utf-8")
+    cached = store.read()
+    assert cached.items[0].version == "2.0.0"
+    assert not cached.items[0].target_artifacts
+    assert cached.warnings
+
+
+@pytest.mark.asyncio
+async def test_official_tag_pins_fresh_digest_and_rejects_wrong_image_metadata(
+    tmp_path: Path,
+):
+    tag = "ghcr.io/yoao-labs/testocr:cpu"
+    spec = {
+        "os": "linux",
+        "arch": "amd64",
+        "device": "cpu",
+        "execution_mode": "container",
+        "entrypoint": ["python", "serve.py"],
+        "artifact": tag,
+    }
+    incomplete_uv = _uv_target("amd64")
+    del incomplete_uv["package_url"], incomplete_uv["package_sha256"]
+    catalog = await _publish_targets(tmp_path, testocr=[spec, incomplete_uv])
+    with pytest.raises(ImageResolveError):
+        await resolve_official_candidate(
+            catalog=catalog,
+            entry=catalog.items[0],
+            target=TargetMachineSpec(execution_mode="uv_venv", python_version="3.12"),
+            allowed_image_hosts=[],
+        )
+    labels = {"plugin_id": "testocr", "version": "2.0.0", "models": ["ocr"]}
+    target = TargetMachineSpec(execution_mode="container")
+    revision = 0
+    offline = False
+
+    def handler(request: httpx.Request):
+        if offline:
+            return httpx.Response(503)
+        config = json.dumps(
+            {
+                "os": "linux",
+                "architecture": "amd64",
+                "config": {"Labels": {"io.yoao.plugin.manifest": json.dumps(labels)}},
+            }
+        ).encode()
+        if "/blobs/" in request.url.path:
+            return httpx.Response(200, content=config)
+        return httpx.Response(
+            200,
+            json={
+                "schemaVersion": 2,
+                "config": {"digest": f"sha256:{hashlib.sha256(config).hexdigest()}"},
+                "annotations": {"revision": str(revision)},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        args = {
+            "catalog": catalog,
+            "entry": catalog.items[0],
+            "target": target,
+            "allowed_image_hosts": ["ghcr.io"],
+            "http_client": client,
+        }
+        first = await resolve_official_candidate(**args)
+        revision = 1
+        second = await resolve_official_candidate(**args)
+        assert first["image_ref"] == second["image_ref"] == tag
+        assert first["expected_image"].startswith("ghcr.io/yoao-labs/testocr@sha256:")
+        assert first["expected_image"] != second["expected_image"]
+        assert second["models"] == ["ocr"]
+        labels["version"] = "3.0.0"
+        with pytest.raises(ImageResolveError):
+            await resolve_official_candidate(**args)
+        labels.update(plugin_id="other", version="2.0.0")
+        with pytest.raises(ImageResolveError):
+            await resolve_official_candidate(**args)
+        custom = await resolve_plugin_target_artifact(
+            plugin_id="testocr",
+            target=target,
+            image_ref=tag,
+            allowed_image_hosts=["ghcr.io"],
+            catalog_cache_dir=tmp_path,
+            http_client=client,
+        )
+        assert custom["plugin_id"] == "other"
+        assert not custom.get("repo_path")
+        offline = True
+        with pytest.raises(ImageResolveError):
+            await resolve_official_candidate(
+                **args,
+                cached_images=[
+                    {
+                        "repo_tag": tag,
+                        "image": first["expected_image"],
+                        "digest": first["expected_image"].split("@")[1],
+                    }
+                ],
+            )
+
+
+@pytest.mark.asyncio
+async def test_install_binds_only_the_target_child_of_a_pinned_index(
+    tmp_path: Path, monkeypatch
+):
+    repo = "ghcr.io/yoao-labs/testocr"
+    registry = {}
+
+    def publish(kind, **doc):
+        response = httpx.Response(200, json=doc)
+        digest = "sha256:" + hashlib.sha256(response.content).hexdigest()
+        registry[f"/v2/yoao-labs/testocr/{kind}/{digest}"] = response
+        return digest
+
+    def manifest(arch, **extra):
+        config = publish("blobs", os="linux", architecture=arch)
+        return publish("manifests", config={"digest": config}, **extra)
+
+    children = {arch: manifest(arch) for arch in ("amd64", "arm64")}
+    unrelated = manifest("arm64", annotations={"revision": "other"})
+    pin = publish(
+        "manifests",
+        manifests=[
+            {"digest": digest, "platform": {"os": "linux", "architecture": arch}}
+            for arch, digest in children.items()
+        ],
+    )
+    artifact = f"{repo}@{pin}"
+    monkeypatch.setattr(settings, "plugin_catalog_cache_dir", str(tmp_path))
+    await _publish_targets(
+        tmp_path,
+        testocr=[
+            {
+                "os": "linux",
+                "arch": arch,
+                "device": "cpu",
+                "execution_mode": "container",
+                "entrypoint": ["python", "serve.py"],
+                "artifact": artifact,
+            }
+            for arch in children
+        ],
+    )
+
+    transport = httpx.MockTransport(lambda request: registry[request.url.path])
+    monkeypatch.setattr(
+        httpx, "AsyncClient", partial(httpx.AsyncClient, transport=transport)
+    )
+
+    async def bind(image, *, ssh=False):
+        payload = {"catalog_id": "testocr", "image": image}
+        node = {
+            "allowed_image_hosts": ["ghcr.io"],
+            "host_os": "linux",
+            "host_arch": "arm64",
+        }
+        await bind_install_source(payload, mode="container", ssh=ssh, node=node)
+        return payload
+
+    arm = f"{repo}@{children['arm64']}"
+    local = await bind(arm)
+    assert local["catalog_verified_official"] is True
+    assert local["image"] == local["catalog_expected_identity"]["expected_image"] == arm
+    assert local["catalog_expected_identity"]["image_ref"] == artifact
+    with pytest.raises(ImageResolveError):
+        await bind(f"{repo}@{children['amd64']}")
+    with pytest.raises(ImageResolveError):
+        await bind(f"{repo}@{unrelated}")
+
+    custom = await bind(f"ghcr.io/custom/testocr@{children['arm64']}")
+    assert custom["catalog_verified_official"] is False
+    assert custom["source_tier"] == "third_party"
+    ssh = await bind(artifact, ssh=True)
+    assert {
+        proof["expected_image"] for proof in ssh["catalog_expected_identities"]
+    } == {f"{repo}@{digest}" for digest in children.values()}
 
 
 @pytest.mark.asyncio
@@ -417,9 +802,15 @@ async def test_oci_image_resolver_picks_target_arch_never_hardcodes_amd64():
         assert dev_err.value.reason == "unsupported_device"
 
 
-def test_local_deploy_and_offline_endpoints_reject_unsupported_target_without_source_dir_prompt(
+@pytest.mark.asyncio
+async def test_local_deploy_and_offline_endpoints_reject_unsupported_target_without_source_dir_prompt(
     tmp_path: Path, monkeypatch
 ):
+    cache_dir = tmp_path / "catalog"
+    monkeypatch.setattr(settings, "plugin_catalog_cache_dir", str(cache_dir))
+    await _publish_targets(
+        cache_dir, yolo=[_uv_target("amd64")], rapidocr=[_uv_target("arm64")]
+    )
     store = PluginDeployJobStore(tmp_path / "ops")
     store.record_node_heartbeat(
         {
@@ -486,7 +877,9 @@ def test_local_deploy_and_offline_endpoints_reject_unsupported_target_without_so
     body = res_supported.json()
     assert body["plugin_id"] == "rapidocr"
     assert body["target"]["arch"] == "arm64"
-    assert len(body["weights"]) >= 1
+    assert body["package_url"] == "https://releases.example/arm64.tar.gz"
+    assert body["package_sha256"] == "c" * 64
+    assert body["weights"][0]["sha256"] == "d" * 64
 
     res_darwin = client.post(
         "/api/v1/admin/plugin-bundles/manual-plan",
@@ -983,10 +1376,9 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
             installation_id=old_id,
             revision=2,
             status="active",
-            manifest=SimpleNamespace(
-                version="1.0.0",
-                resource=SimpleNamespace(device="cpu"),
-            ),
+            manifest=validate_uv_package_source(
+                v1_dir, source_tier="official", allowed_roots=[pkg_root]
+            ).manifest,
         )
     )
 
@@ -1285,6 +1677,7 @@ def test_ssh_uv_deploy_rejects_incompatible_remote_target_machine(
         docker_network="yoao-plugins",
         allowed_image_hosts=["ghcr.io"],
         allowed_ports=[18105],
+        allowed_build_roots=["/opt/yoao"],
         api_client=SimpleNamespace(plugins=MagicMock()),
         runtime=MagicMock(),
         ssh_credential_consumer=lambda cid, **_kw: {

@@ -1,10 +1,12 @@
+import { transferableAbortController } from "node:util";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginMarketPage } from "./PluginMarketPage";
 import { ActiveThemePluginHost } from "./ActiveThemePluginHost";
+import { buildInstallation, buildStatus } from "./inferenceUpdateFixtures";
 import { canonicalJsonSha256 } from "./pluginCanonicalHash";
 import { authApi } from "@/api/auth";
 import { pluginsApi } from "@/api/plugins";
@@ -516,6 +518,51 @@ describe("PluginMarketPage", () => {
         auto_enable: false,
       });
     });
+  });
+
+  it("restores a retired deep link through A → B → C and blocks writes until C is visible", async () => {
+    vi.stubGlobal("AbortController", transferableAbortController().constructor);
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    vi.mocked(adminInferencePluginsApi.list)
+      .mockResolvedValueOnce([buildInstallation("A", 1, "retired")])
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([buildInstallation("C", 3)]);
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: [
+        buildStatus({ installation_id: "A", superseded_by_installation_id: "B" }),
+        buildStatus({ installation_id: "B", superseded_by_installation_id: "C" }),
+        buildStatus({ installation_id: "C", installed_version: "3.0.0" }),
+      ],
+    });
+    const router = createMemoryRouter([{ path: "/plugins", element: <PluginMarketPage /> }], {
+      initialEntries: ["/plugins?tab=governance&ext=inference&detail=inference:A"],
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/尚未确认当前实例/)).toBeInTheDocument();
+    const selected = new URLSearchParams(router.state.location.search);
+    expect(selected.get("detail")).toBe("inference:C");
+    expect(selected.get("ext")).toBe("inference");
+    const pending = within(screen.getByRole("dialog"));
+    expect(pending.queryByRole("button", { name: "检查上游更新" })).toBeNull();
+    expect(pending.queryByRole("button", { name: /一键更新/ })).toBeNull();
+    expect(pending.queryByRole("combobox", { name: "更新策略" })).toBeNull();
+    fireEvent.click(pending.getByRole("button", { name: "刷新实例详情" }));
+    const current = within(await screen.findByRole("dialog", { name: /RapidOCR C/ }));
+    expect(current.getByText("修订版本 r3")).toBeInTheDocument();
+    expect(await current.findByRole("button", { name: "检查上游更新" })).toBeEnabled();
+
+    const restoredUrl = `/plugins${router.state.location.search}`;
+    unmount();
+    router.dispose();
+    renderMarket(restoredUrl);
+    const restored = within(await screen.findByRole("dialog", { name: /RapidOCR C/ }));
+    expect(await restored.findByRole("combobox", { name: "更新策略" })).toBeEnabled();
+    expect(restored.getByText("C")).toBeInTheDocument();
   });
 
   it("supports notification channel token rotation and endpoint editing via PATCH", async () => {
@@ -3406,7 +3453,7 @@ describe("PluginMarketPage", () => {
     });
   });
 
-  it("populates reconcile_job_id for prepared SSH instances under inspection and restores deploy_inference_ssh retry drafts without secrets", async () => {
+  it("uninstalls a pending SSH instance without requesting activation and restores retry drafts without secrets", async () => {
     const user = userEvent.setup();
     useAuthStore.setState({
       user: {
@@ -3521,6 +3568,7 @@ describe("PluginMarketPage", () => {
           ssh_targets: [
             {
               installation_id: preparedInstId,
+              pending_start_job_id: lockedJobId,
               deployment: "local",
               ssh_host: "192.168.10.95",
               ssh_port: 22,
@@ -3676,13 +3724,13 @@ describe("PluginMarketPage", () => {
           expected_deployment: "local",
           manage_ssh: expect.objectContaining({
             installation_id: preparedInstId,
-            reconcile_job_id: lockedJobId,
             operation: "uninstall",
           }),
         }),
       );
     });
 
+    expect(submitSpy.mock.calls[0][0].manage_ssh).not.toHaveProperty("reconcile_job_id");
     unmount();
     statusMock.mockClear();
 
@@ -3703,7 +3751,13 @@ describe("PluginMarketPage", () => {
     expect(storedDraft).not.toContain("ssh_private_key");
   });
 
-  it("populates reconcile_job_id for disabled SSH instances with pending restart under inspection", async () => {
+  it.each([
+    ["logs", "查看日志"],
+    ["reauth_preflight", "更新预授权核验"],
+    ["stop", "停止未决远程实例"],
+    ["recover", "恢复并启用远程实例"],
+    ["foreign", "查看日志"],
+  ])("binds only explicit recovery to the pending SSH restart: %s", async (operation, menu) => {
     const user = userEvent.setup();
     useAuthStore.setState({
       user: {
@@ -3816,6 +3870,7 @@ describe("PluginMarketPage", () => {
           ssh_targets: [
             {
               installation_id: disabledInstId,
+              pending_start_job_id: pendingRestartJobId,
               deployment: "local",
               ssh_host: "192.168.10.99",
               ssh_port: 22,
@@ -3841,9 +3896,11 @@ describe("PluginMarketPage", () => {
           created_at: "2026-12-19T00:00:00Z",
           updated_at: "2026-12-19T00:00:05Z",
           request_summary: {
-            installation_id: disabledInstId,
+            installation_id: operation === "foreign" ? "another-installation" : disabledInstId,
+            expected_host_key_fingerprint: pinnedFp,
             ssh_host: "192.168.10.99",
-            host_port: 18220,
+            ssh_port: 22,
+            runtime_mode: "container",
             operation: "restart",
           },
           events: [],
@@ -3870,26 +3927,33 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByText("RapidOCR 重启失联实例")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "更多操作：RapidOCR 重启失联实例" }));
-    await user.click(screen.getByRole("menuitem", { name: "卸载远程实例（SSH 重新授权）" }));
-
+    if (operation === "foreign") {
+      expect(screen.queryByRole("menuitem", { name: /恢复并启用/ })).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("menuitem", { name: menu + "（SSH 重新授权）" }));
     const pwInput = await screen.findByLabelText("临时 SSH 密码");
+    expect(screen.queryByRole("button", { name: /解除锁定/ })).not.toBeInTheDocument();
+    if (operation === "logs") {
+      expect(screen.getByRole("dialog", { name: /查看脱敏运行日志/ })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /恢复启用/ })).not.toBeInTheDocument();
+    }
     fireEvent.change(pwInput, { target: { value: "ReconcileDisabledRestartPw!" } });
-    const submitBtn = screen.getByRole("button", { name: "授权并卸载远端实例" });
-    expect(submitBtn).not.toBeDisabled();
-    fireEvent.click(submitBtn);
-
-    await waitFor(() => {
-      expect(submitSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "manage_inference_ssh",
-          expected_deployment: "local",
-          manage_ssh: expect.objectContaining({
-            installation_id: disabledInstId,
-            reconcile_job_id: pendingRestartJobId,
-            operation: "uninstall",
-          }),
-        }),
-      );
+    const submitBtn = screen.getByRole("button", {
+      name: operation === "recover" ? "授权并恢复启用" : "授权并执行远程动作",
     });
+    if (operation === "foreign") {
+      expect(submitBtn).toBeDisabled();
+      return;
+    }
+    await user.click(submitBtn);
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledOnce());
+    const request = submitSpy.mock.calls[0][0].manage_ssh;
+    expect(request).toMatchObject({
+      installation_id: disabledInstId,
+      operation,
+      expected_revision: 4,
+    });
+    if (operation === "recover") expect(request?.reconcile_job_id).toBe(pendingRestartJobId);
+    else expect(request).not.toHaveProperty("reconcile_job_id");
   });
 });

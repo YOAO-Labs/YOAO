@@ -19,8 +19,8 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
-import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -28,7 +28,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 from urllib.parse import urlparse
 import uuid
 
@@ -36,6 +36,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from yoao_runtime_config import bootstrap_runner_imports, bootstrap_runner_runtime
 
 bootstrap_runner_imports(Path(__file__))
+
+if TYPE_CHECKING:
+    from plugin_data_channel import RestrictedSshChannelSession
+
+
+class _ActiveChannel(NamedTuple):
+    job_id: str
+    session: RestrictedSshChannelSession
+    monitor: threading.Thread
+
+
+_CHANNEL_HEARTBEAT_SECONDS = 5
+_CHANNEL_STATE_PATH = "/api/v1/admin/plugin-deployments/runners/channel-state"
+_OPEN_CHANNELS = {
+    "open_inference_data_channel": "registry_id",
+    "open_training_data_channel": "node_id",
+}
+_CLOSE_CHANNELS = {
+    "close_inference_data_channel": "registry_id",
+    "close_training_data_channel": "node_id",
+}
+
 
 _NETWORK_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 _DEPLOYMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -570,6 +592,10 @@ LogCallback = Callable[[str, str], None]
 class JobTransport(Protocol):
     transport_kind: str
 
+    def post_runner_api(
+        self, path: str, body: Mapping[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]: ...
+
     def report_heartbeat(
         self,
         payload: Mapping[str, Any],
@@ -631,7 +657,7 @@ class JobTransport(Protocol):
         previous_installation_id: str,
         candidate_installation_id: str,
         retire_previous_when_quiescent: bool = True,
-        job_id: str | None = None,
+        job_id: str,
         previous_expected_revision: int | None = None,
         candidate_expected_revision: int | None = None,
     ) -> dict[str, Any]: ...
@@ -641,8 +667,20 @@ class JobTransport(Protocol):
         *,
         previous_installation_id: str,
         candidate_installation_id: str,
-        job_id: str | None = None,
+        job_id: str,
+        abandon: bool = False,
     ) -> dict[str, Any]: ...
+
+
+def _valid_cutover_previous(result: Mapping[str, Any]) -> bool:
+    status = result.get("previous_status")
+    revision = result.get("previous_revision")
+    return (
+        status in ("active", "disabled", "retired")
+        and type(revision) is int
+        and revision > 0
+        and result.get("previous_retired") is (status == "retired")
+    )
 
 
 class _InstallationControlClient:
@@ -721,14 +759,18 @@ class _InstallationControlClient:
             ) from None
         return self._decode_json_dict(resp, path=path)
 
-    def post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
+    def post(
+        self, path: str, body: Mapping[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]:
         self._require_configured()
         try:
             if self._external_client is not None:
                 resp = self._external_client.post(path, json=dict(body))
             else:
                 with self._client() as client:
-                    resp = client.post(path, json=dict(body))
+                    resp = client.post(
+                        path, json=dict(body), timeout=timeout or self.timeout
+                    )
         except DeployerRunnerError:
             raise
         except Exception as exc:
@@ -804,7 +846,7 @@ class _InstallationControlClient:
         previous_installation_id: str,
         candidate_installation_id: str,
         retire_previous_when_quiescent: bool = True,
-        job_id: str | None = None,
+        job_id: str,
         previous_expected_revision: int | None = None,
         candidate_expected_revision: int | None = None,
     ) -> dict[str, Any]:
@@ -813,8 +855,7 @@ class _InstallationControlClient:
             "candidate_installation_id": str(candidate_installation_id),
             "retire_previous_when_quiescent": bool(retire_previous_when_quiescent),
         }
-        if job_id is not None:
-            body["job_id"] = str(job_id)
+        body["job_id"] = job_id
         if previous_expected_revision is not None:
             body["previous_expected_revision"] = int(previous_expected_revision)
         if candidate_expected_revision is not None:
@@ -824,18 +865,15 @@ class _InstallationControlClient:
             body,
         )
         if (
-            str(data.get("previous_installation_id") or "")
+            data.get("job_id") != job_id
+            or str(data.get("previous_installation_id") or "")
             != str(previous_installation_id)
             or str(data.get("candidate_installation_id") or "")
             != str(candidate_installation_id)
             or not isinstance(data.get("migrated_project_ids"), list)
             or not isinstance(data.get("replaced_primary_bindings"), int)
             or isinstance(data.get("replaced_primary_bindings"), bool)
-            or not isinstance(data.get("previous_status"), str)
-            or not str(data.get("previous_status") or "").strip()
-            or not isinstance(data.get("previous_revision"), int)
-            or isinstance(data.get("previous_revision"), bool)
-            or not isinstance(data.get("previous_retired"), bool)
+            or not _valid_cutover_previous(data)
         ):
             raise DeployerRunnerError(
                 "平台返回的切流结果不完整，拒绝基于不完整回执继续清理旧实例"
@@ -847,22 +885,31 @@ class _InstallationControlClient:
         *,
         previous_installation_id: str,
         candidate_installation_id: str,
-        job_id: str | None = None,
+        job_id: str,
+        abandon: bool = False,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "previous_installation_id": str(previous_installation_id),
             "candidate_installation_id": str(candidate_installation_id),
         }
-        if job_id is not None:
-            params["job_id"] = str(job_id)
-        data = self.get(
-            "/api/v1/admin/plugin-deployments/runners/installations/cutover-status",
-            params=params,
-        )
+        params["job_id"] = job_id
+        if abandon:
+            data = self.post(
+                "/api/v1/admin/plugin-deployments/runners/installations/cutover-abandon",
+                params,
+            )
+        else:
+            data = self.get(
+                "/api/v1/admin/plugin-deployments/runners/installations/cutover-status",
+                params=params,
+            )
         if (
-            not isinstance(data.get("committed"), bool)
+            any(data.get(key) != value for key, value in params.items())
+            or not isinstance(data.get("committed"), bool)
+            or not isinstance(data.get("abandoned"), bool)
             or not isinstance(data.get("evidence_consistent"), bool)
             or not isinstance(data.get("candidate_referenced_project_ids"), list)
+            or not isinstance(data.get("previous_referenced_project_ids"), list)
         ):
             raise DeployerRunnerError(
                 "平台返回的切流状态核查结果不完整，保留两侧收据与运行实例"
@@ -896,6 +943,11 @@ class LocalFileJobTransport:
             timeout=timeout,
             http_client=http_client,
         )
+
+    def post_runner_api(
+        self, path: str, body: Mapping[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        return self._control.post(path, body, timeout=timeout)
 
     def report_heartbeat(
         self,
@@ -1039,7 +1091,7 @@ class LocalFileJobTransport:
         previous_installation_id: str,
         candidate_installation_id: str,
         retire_previous_when_quiescent: bool = True,
-        job_id: str | None = None,
+        job_id: str,
         previous_expected_revision: int | None = None,
         candidate_expected_revision: int | None = None,
     ) -> dict[str, Any]:
@@ -1057,12 +1109,14 @@ class LocalFileJobTransport:
         *,
         previous_installation_id: str,
         candidate_installation_id: str,
-        job_id: str | None = None,
+        job_id: str,
+        abandon: bool = False,
     ) -> dict[str, Any]:
         return self._control.get_cutover_status(
             previous_installation_id=previous_installation_id,
             candidate_installation_id=candidate_installation_id,
             job_id=job_id,
+            abandon=abandon,
         )
 
 
@@ -1098,8 +1152,10 @@ class HttpApiJobTransport:
     ) -> dict[str, Any]:
         return self._control.get(path, params=params)
 
-    def _post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
-        return self._control.post(path, body)
+    def post_runner_api(
+        self, path: str, body: Mapping[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        return self._control.post(path, body, timeout=timeout)
 
     def report_heartbeat(
         self,
@@ -1137,6 +1193,7 @@ class HttpApiJobTransport:
             "available_gpus": list(payload["available_gpus"]),
             "owned_installations": list(payload["owned_installations"]),
             "ssh_targets": list(payload.get("ssh_targets") or []),
+            "supports_data_channels": bool(payload.get("supports_data_channels")),
             "docker_insecure_registries": list(
                 payload.get("docker_insecure_registries") or []
             ),
@@ -1151,13 +1208,13 @@ class HttpApiJobTransport:
             "recover": bool(recover),
             "acknowledge_jobs": [str(x) for x in acknowledge_jobs],
         }
-        self._post("/api/v1/admin/plugin-deployments/runners/heartbeat", body)
+        self.post_runner_api("/api/v1/admin/plugin-deployments/runners/heartbeat", body)
         return dict(payload)
 
     def claim_next_job(
         self, *, deployment: str, runner_id: str
     ) -> dict[str, Any] | None:
-        res = self._post(
+        res = self.post_runner_api(
             "/api/v1/admin/plugin-deployments/runners/claim",
             {"deployment": deployment, "runner_id": runner_id},
         )
@@ -1196,11 +1253,12 @@ class HttpApiJobTransport:
             body["result"] = result
         if error is not None:
             body["error"] = error
-        updated = self._post(
+        updated = self.post_runner_api(
             f"/api/v1/admin/plugin-deployments/runners/jobs/{job['id']}/progress",
             body,
         )
-        job.clear()
+        if updated["status"] in TERMINAL_STATUSES:
+            job.clear()
         job.update(updated)
         return job
 
@@ -1230,7 +1288,7 @@ class HttpApiJobTransport:
         }
         if result is not None:
             body["result"] = result
-        return self._post(
+        return self.post_runner_api(
             f"/api/v1/admin/plugin-deployments/runners/jobs/{job_id}/reconcile",
             body,
         )
@@ -1259,7 +1317,7 @@ class HttpApiJobTransport:
         previous_installation_id: str,
         candidate_installation_id: str,
         retire_previous_when_quiescent: bool = True,
-        job_id: str | None = None,
+        job_id: str,
         previous_expected_revision: int | None = None,
         candidate_expected_revision: int | None = None,
     ) -> dict[str, Any]:
@@ -1277,12 +1335,14 @@ class HttpApiJobTransport:
         *,
         previous_installation_id: str,
         candidate_installation_id: str,
-        job_id: str | None = None,
+        job_id: str,
+        abandon: bool = False,
     ) -> dict[str, Any]:
         return self._control.get_cutover_status(
             previous_installation_id=previous_installation_id,
             candidate_installation_id=candidate_installation_id,
             job_id=job_id,
+            abandon=abandon,
         )
 
 
@@ -1522,6 +1582,282 @@ def _safe_private_dir(path: Path) -> Path:
     return abs_path
 
 
+class _CatalogIdentity:
+    """Check the selected source before I/O, then the actual target and inspected manifest."""
+
+    def __init__(
+        self, payload: Mapping[str, Any], mode: str, *, update: bool = False
+    ) -> None:
+        prefix = "candidate_" if update else ""
+        url = payload.get(prefix + "package_url")
+        sha = payload.get(prefix + "package_sha256")
+        path = payload.get(prefix + "package_path")
+        expected = payload.get("catalog_expected_identity")
+        self.expected: Mapping[str, Any] = {}
+        self.package_sha256: str | None = None
+        if payload.get("catalog_expected_identities") is not None:
+            raise DeployerRunnerError(
+                "尚未按远端平台选择唯一的目录制品", rolled_back=True
+            )
+        if expected is None:
+            if payload.get("catalog_verified_official") or url or sha:
+                raise DeployerRunnerError("缺少官方目录制品证明", rolled_back=True)
+            return
+        if not isinstance(expected, Mapping):
+            raise DeployerRunnerError("无效的目录制品证明", rolled_back=True)
+        self.expected = expected
+        ids = expected.get("expected_plugin_ids")
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(pid, str) and pid.strip() for pid in ids)
+        ):
+            raise DeployerRunnerError("目录缺少有效的插件 ID", rolled_back=True)
+        if expected.get("expected_execution_mode") != mode or not expected.get(
+            "expected_target_device"
+        ):
+            raise DeployerRunnerError("目录目标运行模式或设备不匹配", rolled_back=True)
+        if (
+            payload.get("catalog_verified_official") is False
+            and not expected.get("catalog_id")
+            and not payload.get("catalog_id")
+            and not url
+            and not sha
+            and (mode == "container" or path)
+        ):
+            return
+
+        fields = [
+            "catalog_id",
+            "source_repo",
+            "commit_sha",
+            "content_hash",
+            "expected_version",
+            "expected_target_os",
+            "expected_target_arch",
+        ]
+        if mode == "uv_venv":
+            fields.extend(
+                (
+                    "expected_python_version",
+                    "expected_lockfile_sha256",
+                    "expected_package_url",
+                    "expected_package_sha256",
+                )
+            )
+        else:
+            fields.append("expected_image")
+        for field in fields:
+            if not isinstance(expected.get(field), str) or not expected[field].strip():
+                raise DeployerRunnerError(f"官方目录证明缺少 {field}", rolled_back=True)
+        if (
+            payload.get("catalog_verified_official") is False
+            or not re.fullmatch(r"[0-9a-f]{40}", expected["commit_sha"])
+            or not re.fullmatch(r"[0-9a-f]{64}", expected["content_hash"])
+        ):
+            raise DeployerRunnerError("官方目录来源证明无效", rolled_back=True)
+        if payload.get("catalog_id") and payload["catalog_id"].strip().lower() not in {
+            expected["catalog_id"].lower(),
+            *(pid.lower() for pid in ids),
+        }:
+            raise DeployerRunnerError("作业与官方目录插件 ID 不一致", rolled_back=True)
+        if (
+            update
+            and payload.get("candidate_version")
+            and payload["candidate_version"] != expected["expected_version"]
+        ):
+            raise DeployerRunnerError("候选版本与官方目录不一致", rolled_back=True)
+        entrypoint = expected.get("expected_entrypoint")
+        if (
+            not isinstance(entrypoint, list)
+            or not entrypoint
+            or not all(isinstance(arg, str) and arg for arg in entrypoint)
+        ):
+            raise DeployerRunnerError("官方目录证明缺少入口命令", rolled_back=True)
+        if mode == "uv_venv":
+            if (
+                path
+                or url != expected["expected_package_url"]
+                or sha != expected["expected_package_sha256"]
+                or not re.fullmatch(r"[0-9a-f]{64}", sha)
+                or not re.fullmatch(
+                    r"[0-9a-f]{64}", expected["expected_lockfile_sha256"]
+                )
+            ):
+                raise DeployerRunnerError(
+                    "插件包来源或摘要与官方目录不一致", rolled_back=True
+                )
+            self.package_sha256 = sha
+        elif (
+            not _OCI_DIGEST_RE.fullmatch(expected["expected_image"])
+            or payload.get(prefix + "image") != expected["expected_image"]
+        ):
+            raise DeployerRunnerError(
+                "镜像引用与官方目录锁定摘要不一致", rolled_back=True
+            )
+
+    def check_target(self, target: Any) -> None:
+        if self.expected and not _matches_catalog_target(self.expected, target):
+            raise DeployerRunnerError(
+                "目标机系统、架构、设备、运行模式或 Python 版本与目录制品不匹配",
+                rolled_back=True,
+            )
+
+    def check_remote_image(
+        self, transfer: Any, inspected: Mapping[str, Any], *, previous: Any = None
+    ) -> None:
+        if transfer.verified_image_id != inspected["image_id"]:
+            raise DeployerRunnerError("远端镜像 ID 在校验后已变更", rolled_back=True)
+        if self.expected.get("catalog_id") and (
+            transfer.verified_digest != self.expected["expected_image"].split("@")[1]
+        ):
+            raise DeployerRunnerError("远端镜像摘要与官方目录不一致", rolled_back=True)
+        self.check_manifest(
+            inspected["manifest"],
+            previous=previous,
+            image_os=inspected.get("os"),
+            image_arch=inspected.get("architecture"),
+        )
+
+    def check_manifest(
+        self,
+        manifest: Any,
+        *,
+        previous: Any = None,
+        uv_package: Any = None,
+        image_os: str | None = None,
+        image_arch: str | None = None,
+    ) -> None:
+        from yoao.plugin_artifact_cache import (
+            normalize_target_arch,
+            normalize_target_os,
+        )
+
+        if previous is not None and manifest.plugin_id != previous.plugin_id:
+            raise DeployerRunnerError(
+                "候选制品 plugin_id 与当前安装插件不一致", rolled_back=True
+            )
+        if (
+            previous is not None
+            and uv_package is not None
+            and manifest.weight_plan != previous.weight_plan
+        ):
+            raise DeployerRunnerError(
+                "候选权重清单已变化，请另行安装并确认模型授权", rolled_back=True
+            )
+        expected = self.expected
+        if not expected:
+            return
+        if manifest.plugin_id not in expected["expected_plugin_ids"]:
+            raise DeployerRunnerError(
+                "制品清单 plugin_id 与目录不匹配", rolled_back=True
+            )
+        if (
+            manifest.execution_mode != expected["expected_execution_mode"]
+            or manifest.resource.device != expected["expected_target_device"]
+        ):
+            raise DeployerRunnerError("制品清单运行模式或设备不匹配", rolled_back=True)
+        if uv_package is not None and uv_package.declared_execution_mode != "uv_venv":
+            raise DeployerRunnerError("插件包未声明 uv_venv 运行模式", rolled_back=True)
+        if not expected.get("catalog_id"):
+            return
+        if manifest.version != expected["expected_version"]:
+            raise DeployerRunnerError("制品清单版本与官方目录不一致", rolled_back=True)
+        if manifest.entrypoint != expected["expected_entrypoint"]:
+            raise DeployerRunnerError("制品入口命令与官方目录不一致", rolled_back=True)
+        if uv_package is not None:
+            if uv_package.python_requirement != expected["expected_python_version"]:
+                raise DeployerRunnerError(
+                    "插件包 Python 要求与官方目录不一致", rolled_back=True
+                )
+            if uv_package.lockfile_sha256 != expected["expected_lockfile_sha256"]:
+                raise DeployerRunnerError(
+                    "插件包锁文件摘要与官方目录不一致", rolled_back=True
+                )
+        elif (
+            manifest.artifact != expected["expected_image"]
+            or not image_os
+            or not image_arch
+            or normalize_target_os(image_os)
+            != normalize_target_os(expected["expected_target_os"])
+            or normalize_target_arch(image_arch)
+            != normalize_target_arch(expected["expected_target_arch"])
+        ):
+            raise DeployerRunnerError(
+                "镜像摘要、系统或架构与官方目录不一致", rolled_back=True
+            )
+
+
+def _matches_catalog_target(expected: Mapping[str, Any], target: Any) -> bool:
+    from yoao.plugin_artifact_cache import (
+        normalize_target_arch,
+        normalize_target_os,
+        python_version_satisfies,
+    )
+
+    arch = expected.get("expected_target_arch")
+    os_name = expected.get("expected_target_os")
+    requirement = expected.get("expected_python_version")
+    return (
+        target.execution_mode == expected.get("expected_execution_mode")
+        and target.device == expected.get("expected_target_device")
+        and (not arch or normalize_target_arch(arch) == target.arch)
+        and (not os_name or normalize_target_os(os_name) == target.os)
+        and (
+            not requirement
+            or (
+                bool(target.python_version)
+                and python_version_satisfies(target.python_version, requirement)
+            )
+        )
+    )
+
+
+def _select_ssh_artifact(payload: Mapping[str, Any], target: Any) -> dict[str, Any]:
+    alternatives = payload["catalog_expected_identities"]
+    if (
+        not isinstance(alternatives, list)
+        or not alternatives
+        or not all(isinstance(item, Mapping) for item in alternatives)
+        or payload.get("package_path")
+        or payload.get("catalog_expected_identity") is not None
+        or any(
+            item.get(field) != alternatives[0].get(field)
+            for item in alternatives[1:]
+            for field in (
+                "catalog_id",
+                "source_repo",
+                "commit_sha",
+                "content_hash",
+                "expected_version",
+                "expected_plugin_ids",
+            )
+        )
+    ):
+        raise DeployerRunnerError("无效的 SSH 目录制品候选", rolled_back=True)
+    fields = (
+        ("image",)
+        if target.execution_mode == "container"
+        else ("package_url", "package_sha256")
+    )
+    if not any(
+        all(payload.get(field) == item.get("expected_" + field) for field in fields)
+        for item in alternatives
+    ):
+        raise DeployerRunnerError("SSH 作业制品不属于目录候选", rolled_back=True)
+    matches = [item for item in alternatives if _matches_catalog_target(item, target)]
+    if len(matches) != 1:
+        raise DeployerRunnerError(
+            "远端系统、架构、设备及 Python 未匹配唯一目录制品", rolled_back=True
+        )
+    selected = dict(payload)
+    del selected["catalog_expected_identities"]
+    selected["catalog_expected_identity"] = matches[0]
+    for field in fields:
+        selected[field] = matches[0].get("expected_" + field)
+    return selected
+
+
 class PluginDeployerRunner:
     """Controlled host/remote runner executing allowlisted container plugin actions only."""
 
@@ -1617,6 +1953,7 @@ class PluginDeployerRunner:
         self._deployment_factory = deployment_factory
         self._image_puller = image_puller or _default_image_puller
         self.runner_id = runner_id or str(uuid.uuid4())
+        self._bundle_export_available = True
 
         normalized_build_roots: set[str] = set()
         for raw_root in allowed_build_roots:
@@ -1689,8 +2026,9 @@ class PluginDeployerRunner:
         self._insecure_cache_at = 0.0
         self._cached_catalog_images: list[dict[str, Any]] = []
         self._catalog_cache_at = 0.0
-        self._inference_data_channels: dict[str, Any] = {}
-        self._training_data_channels: dict[str, Any] = {}
+        self._data_channels: dict[tuple[str, str], _ActiveChannel] = {}
+        self._heartbeat_lock = threading.Lock()
+        self._last_heartbeat = 0.0
         from yoao.plugin_artifact_cache import (
             PluginArtifactCache,
             detect_local_target_machine,
@@ -1915,6 +2253,7 @@ class PluginDeployerRunner:
             )
             entry: dict[str, Any] = {
                 "installation_id": inst_id,
+                "pending_start_job_id": data.get("pending_start_job_id"),
                 "ssh_host": ssh_host,
                 "ssh_port": int(locator.get("ssh_port") or 22),
                 "ssh_username": ssh_username,
@@ -1974,6 +2313,7 @@ class PluginDeployerRunner:
             "available_gpus": list(self.available_gpus),
             "owned_installations": owned,
             "ssh_targets": ssh_targets,
+            "supports_data_channels": bool(self.api_token),
             "docker_insecure_registries": insecure_registries,
             "docker_available": docker_ok,
             "uv_available": uv_ok,
@@ -1988,10 +2328,22 @@ class PluginDeployerRunner:
     def write_heartbeat(
         self, *, recover: bool = False, acknowledge_jobs: Sequence[str] = ()
     ) -> dict[str, Any]:
-        payload = self._heartbeat_payload()
-        return self.transport.report_heartbeat(
-            payload, recover=recover, acknowledge_jobs=acknowledge_jobs
-        )
+        with self._heartbeat_lock:
+            recorded = self.transport.report_heartbeat(
+                self._heartbeat_payload(),
+                recover=recover,
+                acknowledge_jobs=acknowledge_jobs,
+            )
+            self._last_heartbeat = time.monotonic()
+            return recorded
+
+    def _keep_channel_owner_online(self, stop: threading.Event) -> None:
+        while not stop.wait(10):
+            if self._data_channels and time.monotonic() - self._last_heartbeat >= 10:
+                try:
+                    self.write_heartbeat()
+                except (DeployerRunnerError, OSError):
+                    sys.stderr.write("无法续期 SSH 通道所属部署节点的心跳。\n")
 
     def resolve_image_reference(
         self,
@@ -2353,6 +2705,42 @@ class PluginDeployerRunner:
                 "Runner 重启对账：已确认无残留 uv 受管进程与端口占用，自动解除核查锁。",
             )
 
+        if action == "start_inference_container":
+            from httpx import HTTPError
+            from yoao.errors import SDKError
+
+            inst_id = str(payload.get("installation_id") or "")
+            try:
+                _, state_dir, receipt = self._require_owned_state(inst_id)
+                if (
+                    receipt.get("delivery_mode") != "ssh"
+                    and receipt.get("execution_mode", "container") == "container"
+                    and receipt.get("restart_candidate")
+                ):
+                    confirmed = self._make_deployment(state_dir).restart(
+                        expected_revision=payload.get("expected_revision"),
+                        expected_launch_identity=payload.get(
+                            "expected_launch_identity"
+                        ),
+                        reconcile_only=True,
+                    )
+                    return (
+                        True,
+                        f"Runner 重启对账：已确认实例 {inst_id} 的新容器与平台激活记录一致（修订 {confirmed.installation.revision}），已恢复本地收据。",
+                    )
+            except (
+                SDKError,
+                HTTPError,
+                OSError,
+                RuntimeError,
+                ValueError,
+                KeyError,
+            ) as exc:
+                return (
+                    False,
+                    f"Runner 重启对账：无法确认实例 {inst_id} 的容器启动身份（{exc}），保留 requires_inspection。",
+                )
+
         if action in {"stop_inference_container", "retire_inference_container"}:
             inst_id = str(payload.get("installation_id") or "").strip()
             if not inst_id:
@@ -2496,70 +2884,182 @@ class PluginDeployerRunner:
                 "Runner 重启对账：未发起远端拉起的 SSH 预留已安全撤销，自动解除核查锁。",
             )
 
-        if action == "update_inference_plugin":
-            job_id_str = str(job.get("id") or "")
-            inst_id = str(payload.get("installation_id") or "").strip()
-            ledger_path = self.state_root / "update-jobs" / f"{job_id_str}.json"
-            if ledger_path.is_file():
-                try:
-                    ldata = json.loads(ledger_path.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    ldata = {}
-                lphase = str(ldata.get("cutover_phase") or phase)
-                cand_id = str(ldata.get("candidate_installation_id") or "")
-                prev_id = str(ldata.get("previous_installation_id") or inst_id)
-                if (
-                    lphase in {"switching_routing", "cutover_uncertain"}
-                    and prev_id
-                    and cand_id
-                ):
-                    try:
-                        cstatus = self._query_cutover_status(
-                            job_id=job_id_str,
-                            previous_installation_id=prev_id,
-                            candidate_installation_id=cand_id,
-                        )
-                        if (
-                            cstatus.get("committed") is True
-                            and cstatus.get("evidence_consistent") is True
-                        ):
-                            return (
-                                False,
-                                f"Runner 重启对账：平台已提交切流（原实例={prev_id}，候选实例={cand_id}），保留 requires_inspection 等待按已提交结果完成旧实例排空与退役，禁止重复切流。",
-                            )
-                        if (
-                            cstatus.get("committed") is False
-                            and cstatus.get("evidence_consistent") is True
-                            and not (
-                                cstatus.get("candidate_referenced_project_ids") or []
-                            )
-                        ):
-                            return (
-                                False,
-                                f"Runner 重启对账：平台确认切流未提交且候选实例 {cand_id} 未被项目引用，保留 requires_inspection 等待安全清理候选实例并保持原实例 {prev_id}。",
-                            )
-                        return (
-                            False,
-                            f"Runner 重启对账：切流证据不一致（committed={cstatus.get('committed')}，cand_refs={cstatus.get('candidate_referenced_project_ids')}），保留两侧收据与运行实例并阻止再次切流或卸载。",
-                        )
-                    except Exception as q_exc:
-                        return (
-                            False,
-                            f"Runner 重启对账：切流阶段 {lphase} 无法向平台核实提交状态（{q_exc}），保留两侧收据与运行实例，阻止再次切流或卸载。",
-                        )
-                return (
-                    False,
-                    f"Runner 重启对账：升级作业在 {lphase} 阶段中断（原实例={prev_id}，候选实例={cand_id or '未激活'}），保留原作业 requires_inspection，禁止盲目重复拉起。",
-                )
-            return (
-                False,
-                f"Runner 重启对账：升级作业中断于 {phase} 阶段（实例={inst_id}），保留原作业 requires_inspection 等待核查。",
-            )
-
         return (
             False,
             f"Runner 重启对账：动作 {action} 中断于 {phase} 阶段，保留 requires_inspection 等待人工核实。",
         )
+
+    def _finish_blue_green_retirement(
+        self, inst_id: str, state_dir: Path, execution_mode: str, revision: int
+    ) -> None:
+        if (
+            execution_mode not in {"container", "uv_venv"}
+            or state_dir.parent != self.state_root
+            or state_dir.resolve() != state_dir
+            or inst_id in self.discover_owned_installations()
+        ):
+            raise DeployerRunnerError("平台退役记录与旧实例本地收据不符，保留核查锁。")
+        if not state_dir.exists():
+            return
+
+        receipt_path = state_dir / "receipt.json"
+        if receipt_path.is_symlink():
+            raise DeployerRunnerError("旧实例退役收据不能是符号链接。")
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        if (
+            receipt.get("installation_id") != inst_id
+            or receipt.get("phase") != "retired"
+            or receipt.get("requires_inspection")
+            or receipt.get("delivery_mode") == "ssh"
+            or receipt.get("execution_mode", "container") != execution_mode
+        ):
+            raise DeployerRunnerError("无法确认旧实例已在本地退役，保留核查锁。")
+        if execution_mode == "container":
+            proof = receipt["quiescence"]
+            if (
+                proof["revision"] != revision - 1
+                or proof["launch"] != receipt["launch"]
+            ):
+                raise DeployerRunnerError("旧容器停止凭据与退役修订不符，保留核查锁。")
+            owner = f"installation:{inst_id}"
+            if owner in self.artifact_cache.list_owner_refs():
+                self.artifact_cache.release_owner_refs(owner)
+        shutil.rmtree(state_dir)
+
+    def _reconcile_update(
+        self, job: Mapping[str, Any]
+    ) -> tuple[bool, str, dict[str, Any] | None]:
+        job_id = job["id"]
+        path = self.state_root / "update-jobs" / f"{job_id}.json"
+        try:
+            ledger = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False, "更新记录缺失或不可读，保留核查锁。", None
+        if not isinstance(ledger, dict) or ledger.get("job_id") != job_id:
+            return False, "更新记录与原作业不一致，保留核查锁。", None
+        phase = ledger.get("cutover_phase")
+        prev_id = ledger.get("previous_installation_id")
+        cand_id = ledger.get("candidate_installation_id")
+        if (
+            phase
+            not in {
+                "switching_routing",
+                "cutover_uncertain",
+                "cutover_committed",
+                "cutover_abandoned",
+            }
+            or not prev_id
+            or prev_id != job["payload"].get("installation_id")
+            or not cand_id
+        ):
+            return False, f"更新中断于 {phase}，保留原作业与核查锁。", None
+
+        try:
+            status = self._query_cutover_status(
+                job_id=job_id,
+                previous_installation_id=prev_id,
+                candidate_installation_id=cand_id,
+                abandon=phase in {"switching_routing", "cutover_uncertain"},
+            )
+            if (
+                not status["evidence_consistent"]
+                or (phase == "cutover_committed" and not status["committed"])
+                or (phase == "cutover_abandoned" and not status["abandoned"])
+            ):
+                return False, f"切流 {phase} 仍未决，保留两个实例与核查锁。", None
+            identity = {
+                "job_id": job_id,
+                "previous_installation_id": prev_id,
+                "candidate_installation_id": cand_id,
+            }
+            if status["abandoned"]:
+                self._write_update_job_ledger(
+                    job_id, {"cutover_phase": "cutover_abandoned"}
+                )
+                return (
+                    False,
+                    "平台已终止切流，请核查候选清理与原版本运行状态。",
+                    {
+                        **identity,
+                        "outcome": "cutover_abandoned",
+                        "requires_inspection": True,
+                    },
+                )
+
+            result = status["cutover_result"]
+            self._write_update_job_ledger(
+                job_id, {"cutover_phase": "cutover_committed", "cutover_result": result}
+            )
+            committed = {
+                **identity,
+                "outcome": "cutover_committed",
+                "active_installation_id": cand_id,
+                "routing_switches": 1,
+                "migrated_project_ids": result["migrated_project_ids"],
+                "requires_inspection": True,
+            }
+            self._require_owned_state(cand_id)
+            if ledger.get("delivery_mode") == "ssh":
+                return (
+                    False,
+                    "切流已提交，需重新授权 SSH 核查旧实例排空与退役。",
+                    committed,
+                )
+            if ledger.get("delivery_mode") != "local":
+                return False, "切流已提交，缺少部署方式，保留核查锁。", committed
+            if not result["previous_retired"]:
+                idle = self._check_installation_in_flight(prev_id)
+                if idle.get("idle") is not True or idle.get("in_flight_jobs") != 0:
+                    return False, "切流已提交，原实例仍在排空，保留旧任务。", committed
+                _, old_dir, receipt = self._require_owned_state(prev_id)
+                if receipt.get("delivery_mode") == "ssh":
+                    return False, "远端收据与本地更新记录不符，保留核查锁。", committed
+                if ledger.get("execution_mode") == "uv_venv":
+                    reporter = _JobProgressReporter(
+                        self.transport,
+                        dict(job),
+                        deployment=self.deployment,
+                        runner_id=self.runner_id,
+                    )
+                    self._stop_uv_inference(
+                        prev_id,
+                        old_dir,
+                        receipt,
+                        reporter,
+                        retire=True,
+                        expected_revision=result["previous_revision"],
+                    )
+                elif ledger.get("execution_mode") == "container":
+                    self._make_deployment(old_dir).uninstall(
+                        expected_revision=result["previous_revision"]
+                    )
+                    self.artifact_cache.release_owner_refs(f"installation:{prev_id}")
+                else:
+                    return False, "无法确认原实例运行方式，保留核查锁。", committed
+                shutil.rmtree(old_dir)
+            elif ledger.get("strategy") == "blue_green":
+                self._finish_blue_green_retirement(
+                    prev_id,
+                    Path(ledger["previous_state_dir"]),
+                    ledger["execution_mode"],
+                    result["previous_revision"],
+                )
+            message = "已核实切流提交并完成原实例退役，未重复切流。"
+            return (
+                True,
+                message,
+                {
+                    **committed,
+                    "outcome": "succeeded",
+                    "status": "succeeded",
+                    "installation_id": cand_id,
+                    "previous_retired": True,
+                    "requires_inspection": False,
+                    "message": message,
+                },
+            )
+        except Exception as exc:
+            return False, f"切流 {phase} 对账未完成（{exc}），保留核查锁。", None
 
     def reconcile_pending_jobs(
         self, *, skip_job_ids: Sequence[str] = ()
@@ -2577,14 +3077,25 @@ class PluginDeployerRunner:
             job_id = str(item.get("id") or "")
             if not job_id or job_id in skip:
                 continue
-            verified_clean, message = self._inspect_pending_job_for_reconcile(item)
+            result = None
+            if item["action"] == "update_inference_plugin":
+                verified_clean, message, result = self._reconcile_update(item)
+            else:
+                verified_clean, message = self._inspect_pending_job_for_reconcile(item)
             updated = self.transport.reconcile_job(
                 job_id=job_id,
                 deployment=self.deployment,
                 runner_id=self.runner_id,
                 message=message,
                 verified_clean=verified_clean,
+                result=result,
             )
+            if (
+                verified_clean
+                and result is not None
+                and not updated["requires_inspection"]
+            ):
+                self._clear_update_job_ledger(job_id)
             reconciled.append(updated)
             if verified_clean:
                 changed_clean = True
@@ -3084,103 +3595,64 @@ class PluginDeployerRunner:
             "verified_models": declared_ids,
         }
 
-    @staticmethod
-    def _verify_catalog_expected_identity(
-        payload: Mapping[str, Any],
-        *,
-        manifest: Any,
-        actual_arch: str | None = None,
-        actual_device: str | None = None,
-        actual_entrypoint: Sequence[str] | None = None,
-        actual_lockfile_sha256: str | None = None,
-    ) -> None:
-        """Fail closed when inspected artifact identity diverges from selected official catalog target."""
-        expected = payload.get("catalog_expected_identity")
-        if not isinstance(expected, Mapping):
+    def _check_local_gpu(self, resource_id: str | None, gpu_uuid: str | None) -> None:
+        if not (resource_id or gpu_uuid):
             return
-        manifest_plugin_id: str | None = None
-        manifest_device: str | None = None
-        if isinstance(manifest, Mapping):
-            raw_pid = manifest.get("plugin_id")
-            manifest_plugin_id = str(raw_pid).strip() if raw_pid else None
-            res = manifest.get("resource")
-            if isinstance(res, Mapping) and res.get("device"):
-                manifest_device = str(res["device"]).strip().lower()
+        if (
+            not resource_id
+            or not gpu_uuid
+            or not any(
+                slot.get("gpu_resource_id") == resource_id
+                and slot.get("physical_gpu_uuid") == gpu_uuid
+                for slot in self.available_gpus
+            )
+        ):
+            raise DeployerRunnerError(
+                "指定的 GPU 槽位不属于当前部署节点可用列表", rolled_back=True
+            )
+
+    def _inspect_local_plugin_image(
+        self,
+        image: str,
+        identity: _CatalogIdentity,
+        reporter: _JobProgressReporter,
+        *,
+        previous: Any = None,
+    ) -> tuple[dict[str, Any], bool]:
+        from yoao.plugin_deployment import inspect_image as inspect_plugin_image
+        from yoao_inference_contract.plugin import PluginManifest
+
+        runtime = self._runtime()
+        reporter.event("pulling", f"正在校验本地缓存或拉取不可变镜像：{image}")
+        cached = True
+        try:
+            info = runtime.inspect_image(image)
+        except Exception:
+            cached = False
+            reporter.log(f"$ docker pull {image}", stream="system", phase="pulling")
+            self._call_image_puller(image, reporter)
+            reporter.flush()
+            info = runtime.inspect_image(image)
         else:
-            raw_pid = getattr(manifest, "plugin_id", None)
-            manifest_plugin_id = str(raw_pid).strip() if raw_pid else None
-            res = getattr(manifest, "resource", None)
-            if res is not None and getattr(res, "device", None):
-                manifest_device = str(res.device).strip().lower()
-
-        raw_expected_ids = expected.get("expected_plugin_ids")
-        if (
-            isinstance(raw_expected_ids, list)
-            and raw_expected_ids
-            and manifest_plugin_id
+            reporter.log(
+                f"镜像已在节点本地缓存命中：{info.image_id}",
+                stream="stdout",
+                phase="pulling",
+            )
+        inspected = inspect_plugin_image(image, runtime=runtime)
+        if identity.expected.get("catalog_id") and (
+            image not in info.repo_digests or inspected["image_id"] != info.image_id
         ):
-            allowed_ids = {
-                str(x).strip().lower() for x in raw_expected_ids if str(x).strip()
-            }
-            if allowed_ids and manifest_plugin_id.lower() not in allowed_ids:
-                raise DeployerRunnerError(
-                    f"制品清单 plugin_id={manifest_plugin_id!r} 与所选官方目录插件不匹配"
-                    f"（允许：{sorted(allowed_ids)}），已拒绝部署。",
-                    rolled_back=True,
-                )
-
-        exp_arch = expected.get("expected_target_arch")
-        if isinstance(exp_arch, str) and exp_arch.strip() and actual_arch:
-            norm_exp = (
-                exp_arch.strip()
-                .lower()
-                .replace("x86_64", "amd64")
-                .replace("aarch64", "arm64")
+            raise DeployerRunnerError("本地镜像与目录锁定摘要不一致", rolled_back=True)
+        if identity.expected or previous is not None:
+            inspected["manifest"] = PluginManifest.model_validate(inspected["manifest"])
+            identity.check_manifest(
+                inspected["manifest"],
+                previous=previous,
+                image_os=getattr(info, "os", None),
+                image_arch=getattr(info, "architecture", None),
             )
-            norm_act = (
-                actual_arch.strip()
-                .lower()
-                .replace("x86_64", "amd64")
-                .replace("aarch64", "arm64")
-            )
-            if norm_exp != norm_act:
-                raise DeployerRunnerError(
-                    f"制品实际架构 ({norm_act}) 与所选目标架构 ({norm_exp}) 不一致，已拒绝部署。",
-                    rolled_back=True,
-                )
-
-        exp_dev = expected.get("expected_target_device")
-        eff_dev = (actual_device or manifest_device or "").strip().lower()
-        if isinstance(exp_dev, str) and exp_dev.strip() and eff_dev:
-            if exp_dev.strip().lower() != eff_dev:
-                raise DeployerRunnerError(
-                    f"制品声明设备类型 ({eff_dev}) 与目标设备 ({exp_dev.strip().lower()}) 不一致，已拒绝部署。",
-                    rolled_back=True,
-                )
-
-        exp_lock = expected.get("expected_lockfile_sha256")
-        if (
-            isinstance(exp_lock, str)
-            and exp_lock.strip()
-            and actual_lockfile_sha256
-            and exp_lock.strip().lower() != actual_lockfile_sha256.strip().lower()
-        ):
-            raise DeployerRunnerError(
-                f"uv 插件包锁文件摘要 ({actual_lockfile_sha256[:12]}) 与官方目录期望摘要 ({exp_lock[:12]}) 不一致，已拒绝部署。",
-                rolled_back=True,
-            )
-
-        exp_entry = expected.get("expected_entrypoint")
-        if (
-            isinstance(exp_entry, list)
-            and exp_entry
-            and actual_entrypoint
-            and [str(x) for x in exp_entry] != [str(x) for x in actual_entrypoint]
-        ):
-            raise DeployerRunnerError(
-                f"uv 插件包入口命令 ({list(actual_entrypoint)}) 与官方目录期望入口 ({list(exp_entry)}) 不一致，已拒绝部署。",
-                rolled_back=True,
-            )
+        return inspected, cached
 
     def _deploy_inference_container(
         self, job: dict[str, Any], reporter: _JobProgressReporter
@@ -3188,10 +3660,19 @@ class PluginDeployerRunner:
         payload = job["payload"]
         gpu_resource_id = payload.get("gpu_resource_id")
         physical_gpu_uuid = payload.get("physical_gpu_uuid")
+        from yoao.plugin_artifact_cache import TargetMachineSpec
+
+        device = "cuda" if (gpu_resource_id or physical_gpu_uuid) else "cpu"
+        identity = _CatalogIdentity(payload, "container")
+        identity.check_target(
+            TargetMachineSpec(
+                self.host_os, self.host_arch, device, self.python_version, "container"
+            )
+        )
         image = self.resolve_image_reference(
             str(payload.get("image") or ""),
             reporter=reporter,
-            target_device="cuda" if (gpu_resource_id or physical_gpu_uuid) else "cpu",
+            target_device=device,
         )
         host_port = int(payload["host_port"])
         if host_port not in self.allowed_ports:
@@ -3203,68 +3684,37 @@ class PluginDeployerRunner:
             )
         cpus = float(payload["cpus"])
         name = str(payload["name"]).strip()
-        if gpu_resource_id or physical_gpu_uuid:
-            matched = any(
-                slot.get("gpu_resource_id") == gpu_resource_id
-                and slot.get("physical_gpu_uuid") == physical_gpu_uuid
-                for slot in self.available_gpus
-            )
-            if not matched:
-                raise DeployerRunnerError("指定的 GPU 槽位不属于当前部署节点可用列表")
+        self._check_local_gpu(gpu_resource_id, physical_gpu_uuid)
 
         reporter.log(
             f"[node={self.deployment}] target endpoint=http://{self.endpoint_host}:{host_port}, "
             f"network={self.docker_network}, cpus={cpus}, gpu={gpu_resource_id or 'cpu'}",
             stream="system",
         )
-        reporter.event("pulling", f"正在校验并拉取不可变推理镜像：{image}")
-        runtime = self._runtime()
-        try:
-            existing_img = runtime.inspect_image(image)
-            reporter.log(
-                f"镜像已在节点本地缓存命中：{existing_img.image_id}",
-                stream="stdout",
-                phase="pulling",
-            )
-        except Exception:
-            reporter.log(f"$ docker pull {image}", stream="system", phase="pulling")
-            self._call_image_puller(image, reporter)
-            reporter.flush()
-
         from yoao.plugin_deployment import (
             LocalPluginDeploymentInput,
-            inspect_image as inspect_plugin_image,
             resolve_local_plugin_config,
         )
 
-        inspected_meta = inspect_plugin_image(image, runtime=runtime)
+        inspected_meta, _ = self._inspect_local_plugin_image(image, identity, reporter)
+        runtime = self._runtime()
         inspected_manifest = inspected_meta.get("manifest")
         inspected_device = (
-            inspected_manifest.get("resource", {}).get("device")
-            if isinstance(inspected_manifest, Mapping)
-            and isinstance(inspected_manifest.get("resource"), Mapping)
-            else None
+            inspected_manifest.resource.device
+            if identity.expected
+            else (inspected_manifest or {}).get("resource", {}).get("device")
         )
         if inspected_device == "cuda" and not (gpu_resource_id and physical_gpu_uuid):
             raise DeployerRunnerError(
                 "该插件镜像需要 CUDA GPU，当前未分配可用 GPU 槽位（不会静默回退到 CPU）。请先确认节点已发现可用 NVIDIA GPU 并选择对应槽位。",
                 rolled_back=True,
             )
-        self._verify_catalog_expected_identity(
-            payload,
-            manifest=inspected_manifest,
-            actual_arch=(
-                str(inspected_meta.get("architecture"))
-                if inspected_meta.get("architecture")
-                else None
-            ),
-            actual_device=inspected_device,
-        )
 
         spec = LocalPluginDeploymentInput(
             name=name,
             url=f"http://{self.endpoint_host}:{host_port}",
-            image=image,
+            manifest=inspected_manifest,
+            image=None if inspected_manifest else image,
             gpu_resource_id=gpu_resource_id,
             physical_gpu_uuid=physical_gpu_uuid,
             network=self.docker_network,
@@ -3744,6 +4194,64 @@ class PluginDeployerRunner:
         finally:
             Path(tmp).unlink(missing_ok=True)
 
+    def _fetch_uv_archive(
+        self, url: str, sha256: str, reporter: _JobProgressReporter
+    ) -> Path:
+        import httpx
+
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise DeployerRunnerError(
+                "官方 uv 插件包必须提供 64 位小写十六进制 package_sha256",
+                rolled_back=True,
+            )
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise DeployerRunnerError("无效的官方 uv 插件包 URL", rolled_back=True)
+        cache = _safe_private_dir(self.state_root / "artifact-cache" / "uv-packages")
+        archive = cache / f"{sha256}.archive"
+        part = cache / f"{sha256}.archive.part"
+        if archive.is_symlink() or part.is_symlink():
+            raise DeployerRunnerError(
+                "插件包归档缓存禁止使用符号链接", rolled_back=True
+            )
+        if not archive.is_file():
+            offset = part.stat().st_size if part.is_file() else 0
+            headers = {"Range": f"bytes={offset}-"} if offset else {}
+            reporter.log(
+                f"正在下载官方 uv 插件包（断点续传 offset={offset}）：{url}",
+                stream="system",
+                phase="pulling",
+            )
+            with httpx.Client(
+                timeout=httpx.Timeout(120.0, connect=15.0),
+                follow_redirects=True,
+                trust_env=not _is_private_or_loopback_host(parsed.hostname),
+            ) as http_client:
+                with http_client.stream("GET", url, headers=headers) as resp:
+                    if resp.status_code == 206 and offset:
+                        mode = "ab"
+                    elif resp.status_code == 200:
+                        mode = "wb"
+                    else:
+                        raise DeployerRunnerError(
+                            f"下载官方 uv 插件包失败（HTTP {resp.status_code}）：{url}",
+                            rolled_back=True,
+                        )
+                    with part.open(mode) as out_f:
+                        for chunk in resp.iter_bytes(chunk_size=262144):
+                            out_f.write(chunk)
+            with part.open("rb") as downloaded:
+                actual_sha = hashlib.file_digest(downloaded, "sha256").hexdigest()
+            if actual_sha != sha256:
+                part.unlink(missing_ok=True)
+                raise DeployerRunnerError(
+                    f"官方 uv 插件包 SHA-256 校验失败：期望 {sha256}，实际 {actual_sha}",
+                    rolled_back=True,
+                )
+            os.replace(part, archive)
+            os.chmod(archive, 0o600)
+        return archive
+
     def _resolve_uv_package_directory(
         self,
         *,
@@ -3752,188 +4260,18 @@ class PluginDeployerRunner:
         package_sha256: str,
         reporter: _JobProgressReporter,
     ) -> tuple[Path, list[Path], Path | None]:
-        """Resolve an official uv package either via verified resumable package_url+sha256 or controlled allowed_build_roots package_path."""
-        import httpx
-        import ipaddress
-        import tarfile as _tarfile
-        import zipfile as _zipfile
-        from urllib.parse import urlparse as _urlparse
+        from yoao._plugin_uv_archive import extract_verified_package
 
-        clean_url = package_url.strip()
-        clean_sha = package_sha256.strip().lower()
         clean_path = package_path_raw.strip()
-
-        if clean_url:
-            if not re.fullmatch(r"[0-9a-f]{64}", clean_sha):
-                raise DeployerRunnerError(
-                    "通过 package_url 安装或更新官方 uv 插件包必须提供 64 位小写十六进制 package_sha256",
-                    rolled_back=True,
-                )
-            parsed = _urlparse(clean_url)
-            if (
-                parsed.scheme not in {"http", "https"}
-                or not (parsed.hostname or "").strip()
-            ):
-                raise DeployerRunnerError(
-                    f"无效的官方 uv 插件包 package_url：{clean_url!r}",
-                    rolled_back=True,
-                )
-            pkg_cache_root = _safe_private_dir(
-                self.state_root / "artifact-cache" / "uv-packages"
-            )
-            archive_path = pkg_cache_root / f"{clean_sha}.archive"
-            part_path = pkg_cache_root / f"{clean_sha}.archive.part"
-            extract_dir = pkg_cache_root / clean_sha
-            marker_path = extract_dir / ".verified_sha256"
-            pkg_dir_marker = extract_dir / ".package_dir"
-
-            if (
-                marker_path.is_file()
-                and marker_path.read_text(encoding="utf-8").strip().lower() == clean_sha
-                and pkg_dir_marker.is_file()
-            ):
-                cached_pkg_dir = Path(
-                    pkg_dir_marker.read_text(encoding="utf-8").strip()
-                )
-                if cached_pkg_dir.is_dir():
-                    reporter.log(
-                        f"命中已校验官方 uv 插件包缓存（sha256={clean_sha[:12]}...）：{cached_pkg_dir}",
-                        stream="stdout",
-                        phase="validating",
-                    )
-                    return (
-                        cached_pkg_dir,
-                        [extract_dir, pkg_cache_root],
-                        (archive_path if archive_path.is_file() else None),
-                    )
-
-            def _sha256_file(p: Path) -> str:
-                h = hashlib.sha256()
-                with p.open("rb") as fh:
-                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                        h.update(chunk)
-                return h.hexdigest().lower()
-
-            if not (archive_path.is_file() and _sha256_file(archive_path) == clean_sha):
-                archive_path.unlink(missing_ok=True)
-                existing_bytes = part_path.stat().st_size if part_path.is_file() else 0
-                headers: dict[str, str] = {}
-                if existing_bytes > 0:
-                    headers["Range"] = f"bytes={existing_bytes}-"
-                reporter.log(
-                    f"正在下载官方 uv 插件包（断点续传 offset={existing_bytes}）：{clean_url}",
-                    stream="system",
-                    phase="pulling",
-                )
-                host_only = (parsed.hostname or "").strip().lower()
-                bypass_proxy = host_only in {"localhost", "127.0.0.1", "::1"}
-                if not bypass_proxy and host_only:
-                    try:
-                        ip_obj = ipaddress.ip_address(host_only)
-                        bypass_proxy = ip_obj.is_loopback or ip_obj.is_private
-                    except ValueError:
-                        bypass_proxy = False
-                with httpx.Client(
-                    timeout=httpx.Timeout(120.0, connect=15.0),
-                    follow_redirects=True,
-                    trust_env=not bypass_proxy,
-                ) as http_client:
-                    with http_client.stream("GET", clean_url, headers=headers) as resp:
-                        if resp.status_code == 206 and existing_bytes > 0:
-                            open_mode = "ab"
-                        elif resp.status_code == 200:
-                            open_mode = "wb"
-                        else:
-                            raise DeployerRunnerError(
-                                f"下载官方 uv 插件包失败（HTTP {resp.status_code}）：{clean_url}",
-                                rolled_back=True,
-                            )
-                        with part_path.open(open_mode) as out_f:
-                            for chunk in resp.iter_bytes(chunk_size=262144):
-                                if chunk:
-                                    out_f.write(chunk)
-                actual_sha = _sha256_file(part_path)
-                if actual_sha != clean_sha:
-                    part_path.unlink(missing_ok=True)
-                    raise DeployerRunnerError(
-                        f"官方 uv 插件包 SHA-256 校验失败：期望 {clean_sha}，实际 {actual_sha}",
-                        rolled_back=True,
-                    )
-                os.replace(part_path, archive_path)
-                os.chmod(archive_path, 0o600)
-
-            staging_dir = (
-                pkg_cache_root / f".staging-{clean_sha}-{uuid.uuid4().hex[:8]}"
-            )
-            staging_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if package_url:
+            archive = self._fetch_uv_archive(package_url, package_sha256, reporter)
             try:
-                if _zipfile.is_zipfile(archive_path):
-                    with _zipfile.ZipFile(archive_path, "r") as zf:
-                        for info in zf.infolist():
-                            rel_p = Path(info.filename)
-                            if rel_p.is_absolute() or ".." in rel_p.parts:
-                                raise DeployerRunnerError(
-                                    f"官方 uv 插件包包含越界路径：{info.filename}",
-                                    rolled_back=True,
-                                )
-                            if stat.S_ISLNK(info.external_attr >> 16):
-                                raise DeployerRunnerError(
-                                    f"官方 uv 插件包禁止包含符号链接：{info.filename}",
-                                    rolled_back=True,
-                                )
-                            zf.extract(info, staging_dir)
-                else:
-                    with _tarfile.open(archive_path, "r:*") as tf:
-                        for member in tf.getmembers():
-                            rel_p = Path(member.name)
-                            if rel_p.is_absolute() or ".." in rel_p.parts:
-                                raise DeployerRunnerError(
-                                    f"官方 uv 插件包包含越界路径：{member.name}",
-                                    rolled_back=True,
-                                )
-                            if (
-                                member.issym()
-                                or member.islnk()
-                                or member.isdev()
-                                or member.isfifo()
-                            ):
-                                raise DeployerRunnerError(
-                                    f"官方 uv 插件包禁止包含符号链接或特殊文件：{member.name}",
-                                    rolled_back=True,
-                                )
-                        tf.extractall(staging_dir)
-
-                entries = [
-                    e for e in staging_dir.iterdir() if not e.name.startswith(".")
-                ]
-                unwrapped = (
-                    entries[0]
-                    if (
-                        len(entries) == 1
-                        and entries[0].is_dir()
-                        and not (staging_dir / "yoao-plugin.json").exists()
-                    )
-                    else staging_dir
-                )
-                if extract_dir.exists():
-                    shutil.rmtree(extract_dir, ignore_errors=True)
-                os.replace(staging_dir, extract_dir)
-                final_pkg_dir = (
-                    extract_dir / unwrapped.name
-                    if unwrapped != staging_dir
-                    else extract_dir
-                )
-                pkg_dir_marker.write_text(str(final_pkg_dir), encoding="utf-8")
-                marker_path.write_text(clean_sha, encoding="utf-8")
-                return final_pkg_dir, [extract_dir, pkg_cache_root], archive_path
-            except DeployerRunnerError:
-                shutil.rmtree(staging_dir, ignore_errors=True)
-                raise
+                package_dir = extract_verified_package(archive, package_sha256)
             except Exception as exc:
-                shutil.rmtree(staging_dir, ignore_errors=True)
                 raise DeployerRunnerError(
                     f"解压官方 uv 插件包失败：{exc}", rolled_back=True
                 ) from None
+            return package_dir, [archive.parent], archive
 
         if clean_path:
             if not self.allowed_build_roots:
@@ -4063,11 +4401,8 @@ class PluginDeployerRunner:
         package_path_raw = str(payload.get("package_path") or "").strip()
         package_url = str(payload.get("package_url") or "").strip()
         package_sha256 = str(payload.get("package_sha256") or "").strip()
-        source_tier = (
-            "third_party"
-            if payload.get("catalog_verified_official") is False
-            else str(payload.get("source_tier") or "third_party")
-        )
+        identity = _CatalogIdentity(payload, "uv_venv")
+        source_tier = str(payload.get("source_tier") or "third_party")
         host_port = int(payload["host_port"])
         if host_port not in self.allowed_ports:
             raise DeployerRunnerError(
@@ -4080,25 +4415,8 @@ class PluginDeployerRunner:
 
         gpu_resource_id = payload.get("gpu_resource_id")
         physical_gpu_uuid = payload.get("physical_gpu_uuid")
-        if gpu_resource_id or physical_gpu_uuid:
-            matched = any(
-                slot.get("gpu_resource_id") == gpu_resource_id
-                and slot.get("physical_gpu_uuid") == physical_gpu_uuid
-                for slot in self.available_gpus
-            )
-            if not matched:
-                raise DeployerRunnerError(
-                    "指定的 GPU 槽位不属于当前部署节点可用列表", rolled_back=True
-                )
+        self._check_local_gpu(gpu_resource_id, physical_gpu_uuid)
 
-        package_path, effective_roots, _ = self._resolve_uv_package_directory(
-            package_path_raw=package_path_raw,
-            package_url=package_url,
-            package_sha256=package_sha256,
-            reporter=reporter,
-        )
-
-        reporter.event("validating", f"正在核验官方 uv 插件包与锁文件：{package_path}")
         local_uv_target = TargetMachineSpec(
             os=self.host_os,
             arch=self.host_arch,
@@ -4106,6 +4424,14 @@ class PluginDeployerRunner:
             python_version=self.python_version,
             execution_mode="uv_venv",
         )
+        identity.check_target(local_uv_target)
+        package_path, effective_roots, _ = self._resolve_uv_package_directory(
+            package_path_raw=package_path_raw,
+            package_url=package_url,
+            package_sha256=package_sha256,
+            reporter=reporter,
+        )
+        reporter.event("validating", f"正在核验 uv 插件包与锁文件：{package_path}")
         try:
             validated = validate_uv_package_source(
                 package_path,
@@ -4122,14 +4448,7 @@ class PluginDeployerRunner:
                 "该 uv 插件包需要 CUDA GPU，当前未选择可用独占 GPU 槽位（不会静默改为 CPU）",
                 rolled_back=True,
             )
-        self._verify_catalog_expected_identity(
-            payload,
-            manifest=validated.manifest,
-            actual_arch=self.host_arch,
-            actual_device=validated.manifest.resource.device,
-            actual_entrypoint=validated.manifest.entrypoint,
-            actual_lockfile_sha256=validated.lockfile_sha256,
-        )
+        identity.check_manifest(validated.manifest, uv_package=validated)
 
         state_dir = _safe_private_dir(self.state_root / f"uv-{uuid.uuid4().hex[:12]}")
         venv_dir = state_dir / "venv"
@@ -4144,6 +4463,11 @@ class PluginDeployerRunner:
                 validated.package_dir,
                 validated.lockfile_path,
                 validated.lockfile_sha256,
+                **(
+                    {"python_preference": sys.executable}
+                    if identity.package_sha256
+                    else {}
+                ),
             )
             reporter.log(
                 f"独立 uv 环境就绪（rebuilt={rebuilt}, lock={validated.lockfile_sha256[:12]}...）",
@@ -4208,6 +4532,7 @@ class PluginDeployerRunner:
                 venv_dir=venv_dir,
                 state_dir=state_dir,
                 entrypoint=validated.manifest.entrypoint or [],
+                lockfile_path=validated.lockfile_path,
                 lockfile_sha256=validated.lockfile_sha256,
                 entrypoint_sha256=validated.entrypoint_sha256,
                 host_port=host_port,
@@ -4219,6 +4544,7 @@ class PluginDeployerRunner:
                 launch_generation=1,
                 plugin_id=validated.manifest.plugin_id,
                 plugin_version=validated.manifest.version,
+                manifest=validated.manifest,
             )
             expected_dev = validated.manifest.resource.device
             self._wait_local_http_ready(
@@ -4257,6 +4583,7 @@ class PluginDeployerRunner:
                     "phase": "active",
                     "launch_generation": spawned_receipt.launch_generation,
                     "package_dir": str(validated.package_dir),
+                    "package_sha256": identity.package_sha256,
                     "venv_path": str(venv_dir),
                     "host_port": host_port,
                     "entrypoint": list(validated.manifest.entrypoint or []),
@@ -4277,6 +4604,7 @@ class PluginDeployerRunner:
                 ],
                 "endpoint_url": endpoint_url,
                 "execution_mode": "uv_venv",
+                "package_sha256": identity.package_sha256,
                 "pid": spawned_receipt.pid,
                 "pgid": spawned_receipt.pgid,
                 "launch_generation": spawned_receipt.launch_generation,
@@ -4285,8 +4613,9 @@ class PluginDeployerRunner:
                 "revision": inst.revision,
                 "deployment": self.deployment,
                 "endpoint_host": self.endpoint_host,
-                "needs_asset_approval": False,
+                "needs_asset_approval": inst.manifest.weight_plan is not None,
                 "auto_approved_assets": False,
+                "trial_ready": inst.manifest.weight_plan is None,
             }
         except Exception as exc:
             if spawned_receipt is not None:
@@ -4395,6 +4724,134 @@ class PluginDeployerRunner:
                 rolled_back=True,
             )
 
+    def _prepare_local_weights(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        from yoao._plugin_uv import verify_process_identity
+
+        payload = job["payload"]
+        inst_id, state_dir, receipt = self._require_owned_state(
+            payload["installation_id"]
+        )
+        if (
+            receipt.get("execution_mode") != "uv_venv"
+            or receipt.get("delivery_mode") == "ssh"
+            or receipt.get("phase") != "active"
+            or receipt.get("requires_inspection")
+            or receipt.get("pending_start_job_id")
+        ):
+            raise DeployerRunnerError(
+                "请选择当前节点上已激活的本机 uv 实例", rolled_back=True
+            )
+        self._verify_expected_launch_identity(
+            receipt, payload.get("expected_launch_identity"), runtime_mode="uv_venv"
+        )
+        launch = receipt["launch"]
+        alive, reason = verify_process_identity(
+            pid=launch["pid"],
+            pgid=launch.get("pgid"),
+            expected_start_ticks=launch["start_ticks"],
+            expected_venv_path=receipt["venv_path"],
+            expected_host_boot_id=receipt.get("host_boot_id"),
+        )
+        if not alive:
+            raise DeployerRunnerError(f"实例进程身份已失效：{reason}", rolled_back=True)
+        current = self.api_client.plugins.get(inst_id)
+        if str(current.registry_id) != receipt["registry_id"]:
+            raise DeployerRunnerError("实例登记身份已变化", rolled_back=True)
+        return self._prepare_weights(
+            job, current.installation, reporter, state_dir=state_dir
+        )
+
+    def _prepare_weights(
+        self,
+        job: dict[str, Any],
+        inst: Any,
+        reporter: _JobProgressReporter,
+        *,
+        state_dir: Path | None = None,
+        ssh_client: Any = None,
+    ) -> dict[str, Any]:
+        from yoao.plugin_artifact_cache import WeightArtifactSpec
+        from yoao_inference_contract.plugin_assets import PluginWeightRequest
+
+        payload = job["payload"]
+        inst_id = str(inst.installation_id)
+        plan = inst.manifest.weight_plan
+        updating = job["action"] == "update_inference_plugin"
+        if (
+            plan is None
+            or inst.status != "active"
+            or inst_id
+            != payload["candidate_installation_id" if updating else "installation_id"]
+            or (not updating and inst.revision != payload["expected_revision"])
+        ):
+            raise DeployerRunnerError(
+                "实例状态或修订已变更，请重新选择权重", rolled_back=True
+            )
+        state = self.api_client.plugins.asset_approval(inst_id)
+        if updating:
+            previous = self.api_client.plugins.asset_approval(
+                payload["installation_id"]
+            )
+            request = PluginWeightRequest.for_update(
+                plan, previous, payload["expected_asset_revision"], state
+            )
+        else:
+            request = PluginWeightRequest.model_validate(payload["weights"])
+        weights = request.resolve(plan, state)
+        specs = [WeightArtifactSpec.from_mapping(w.model_dump()) for w in weights]
+        scopes = sorted({w.auth_scope for w in weights})
+        hits = 0
+        if weights:
+            reporter.event(
+                "preparing",
+                f"正在核验 {len(weights)} 个权重文件，仅下载缓存中缺少的文件",
+            )
+            if ssh_client is not None:
+                import plugin_ssh_deployer
+
+                hits = plugin_ssh_deployer.prepare_remote_uv_weights(
+                    ssh_client,
+                    installation_id=inst_id,
+                    plugin_id=inst.manifest.plugin_id,
+                    plugin_version=inst.manifest.version,
+                    weights=[w.to_dict() for w in specs],
+                    caller_auth_scopes=scopes,
+                    accepted_licenses=request.accepted_licenses,
+                )
+            else:
+                assert state_dir is not None
+                files = self.artifact_cache.materialize_weights_for_owner(
+                    specs,
+                    target_data_dir=state_dir / "data",
+                    owner_ref=f"installation:{inst_id}",
+                    plugin_id=inst.manifest.plugin_id,
+                    plugin_version=inst.manifest.version,
+                    caller_auth_scopes=scopes,
+                    accepted_licenses=request.accepted_licenses,
+                    enforce_license_acceptance=True,
+                )
+                hits = sum(w.cache_hit for w in files)
+        reporter.event(
+            "activating", "正在保存本次授权" if weights else "正在撤销权重授权"
+        )
+        decision = request.approval(state, weights, inst.revision, uuid.UUID(job["id"]))
+        try:
+            applied = self.api_client.plugins.set_asset_approval(inst_id, decision)
+        except Exception:
+            applied = self.api_client.plugins.asset_approval(inst_id)
+            if applied.decision != decision:
+                raise
+        return {
+            "installation_id": inst_id,
+            "asset_revision": applied.revision,
+            "approved_count": len(request.approved),
+            "weight_count": len(weights),
+            "cache_hits": hits,
+            "downloaded": len(weights) - hits,
+        }
+
     def _start_uv_inference(
         self,
         inst_id: str,
@@ -4447,7 +4904,9 @@ class PluginDeployerRunner:
         self._verify_expected_launch_identity(
             receipt, expected_launch_identity, runtime_mode="uv_venv"
         )
-        if current.installation.status == "active":
+        if current.installation.status == "active" or (
+            current.installation.status == "disabled" and receipt["phase"] == "active"
+        ):
             reporter.event("stopping", "正在排空在途请求并安全停止上一代受管 uv 进程组")
             stop_res = self._stop_uv_inference(
                 inst_id,
@@ -4480,7 +4939,15 @@ class PluginDeployerRunner:
 
         verify_entrypoint_unchanged(package_dir, entrypoint, entrypoint_sha256)
         _py, rebuilt = ensure_isolated_venv(
-            venv_dir, package_dir, lockfile_path, lockfile_sha256
+            venv_dir,
+            package_dir,
+            lockfile_path,
+            lockfile_sha256,
+            **(
+                {"python_preference": sys.executable}
+                if receipt.get("package_sha256")
+                else {}
+            ),
         )
         reporter.log(
             f"核验 uv 虚拟环境完成（锁与解释器未变更则跳过重建，rebuilt={rebuilt}, generation={next_generation}）",
@@ -4498,6 +4965,7 @@ class PluginDeployerRunner:
             venv_dir=venv_dir,
             state_dir=state_dir,
             entrypoint=entrypoint,
+            lockfile_path=lockfile_path,
             lockfile_sha256=lockfile_sha256,
             entrypoint_sha256=entrypoint_sha256,
             host_port=host_port,
@@ -4509,6 +4977,7 @@ class PluginDeployerRunner:
             launch_generation=next_generation,
             plugin_id=getattr(current.installation.manifest, "plugin_id", None),
             plugin_version=getattr(current.installation.manifest, "version", None),
+            manifest=current.installation.manifest,
         )
         try:
             self._wait_local_http_ready(
@@ -4588,7 +5057,11 @@ class PluginDeployerRunner:
         expected_revision: int | None = None,
         expected_launch_identity: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        from yoao._plugin_uv import stop_uv_plugin_process
+        from yoao._plugin_uv import stop_uv_plugin_process, uv_process_group_exited
+        from yoao_inference_contract.plugin import (
+            PluginProcessExit,
+            PluginProcessLaunchReceipt,
+        )
 
         if self.api_client is None or not hasattr(self.api_client, "plugins"):
             raise DeployerRunnerError("未配置平台 API 客户端，无法停止 uv 插件")
@@ -4642,8 +5115,39 @@ class PluginDeployerRunner:
         if current.installation.status == "active":
             current = self.api_client.plugins.disable(inst_id, op_revision)
             op_revision = current.installation.revision
+        exited = False
         if current.installation.status != "retired":
-            proof = self.api_client.plugins.quiesce(inst_id, op_revision)
+            if (
+                expected_launch_identity
+                and receipt["phase"] == "active"
+                and current.installation.manifest.resource.device == "cpu"
+                and reporter.job["action"]
+                in {
+                    "start_inference_container",
+                    "stop_inference_container",
+                    "retire_inference_container",
+                }
+            ):
+                process = PluginProcessLaunchReceipt.model_validate(launch)
+                exited = uv_process_group_exited(process, receipt.get("host_boot_id"))
+            if exited:
+                if probe_occupied_ports([receipt["host_port"]]):
+                    raise DeployerRunnerError(
+                        "原进程已退出，但端口仍被占用，请核查目标机"
+                    )
+                reporter.log("已核实原 uv 进程及进程组均已退出，正在核对平台启动记录")
+                proof = self.api_client.plugins.quiesce(
+                    inst_id,
+                    op_revision,
+                    process_exit=PluginProcessExit(
+                        job_id=uuid.UUID(reporter.job["id"]),
+                        runner_id=reporter.runner_id,
+                        host_boot_id=uuid.UUID(receipt["host_boot_id"]),
+                        launch=process,
+                    ),
+                )
+            else:
+                proof = self.api_client.plugins.quiesce(inst_id, op_revision)
             current = proof
             op_revision = current.installation.revision
             if getattr(proof, "safe_to_stop", True) is False:
@@ -4656,7 +5160,7 @@ class PluginDeployerRunner:
                 raise DeployerRunnerError(
                     f"平台排空证明代次（{proof_launch.launch_generation}）与本地受管进程代次（{active_gen}）不一致，拒绝发送信号"
                 )
-        if isinstance(launch, Mapping) and launch.get("pid"):
+        if not exited and isinstance(launch, Mapping) and launch.get("pid"):
             exp_pid = (
                 int(expected_launch_identity["pid"])
                 if isinstance(expected_launch_identity, Mapping)
@@ -4774,9 +5278,10 @@ class PluginDeployerRunner:
                 expected_revision=expected_revision,
                 expected_launch_identity=expected_identity,
             )
-        self._verify_expected_launch_identity(
-            receipt, expected_identity, runtime_mode="container"
-        )
+        if not receipt.get("restart_candidate"):
+            self._verify_expected_launch_identity(
+                receipt, expected_identity, runtime_mode="container"
+            )
         deployment = self._make_deployment(state_dir)
         reporter.event("activating", "正在从已验证收据拉起推理容器并执行健康检查")
         res = self._call_deployment_lifecycle_method(
@@ -4990,7 +5495,19 @@ class PluginDeployerRunner:
         *,
         action: str | None = None,
         installation_id: str | None = None,
+        job_id: str | None = None,
     ) -> dict[str, Any]:
+        if job_id is not None:
+            return self.transport.post_runner_api(
+                f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{uuid.UUID(credential_id)}/consume",
+                {
+                    "deployment": self.deployment,
+                    "action": action,
+                    "job_id": job_id,
+                    "runner_id": self.runner_id,
+                },
+                timeout=15,
+            )
         if self._ssh_credential_consumer is not None:
             consumed = self._ssh_credential_consumer(
                 credential_id,
@@ -5190,57 +5707,17 @@ class PluginDeployerRunner:
         raise DeployerRunnerError(f"从平台访问远端推理服务超时：{last_err}")
 
     def _inspect_local_cached_image_id(self, image_ref: str) -> str | None:
-        if not self._use_real_host_probes and self.runtime is None:
-            return None
-        try:
-            proc = subprocess.run(
-                [
-                    "docker",
-                    "--context",
-                    "default",
-                    "image",
-                    "inspect",
-                    "--format",
-                    "{{.Id}}",
-                    image_ref,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-        except Exception:
-            return None
-        if proc.returncode != 0:
-            return None
-        val = proc.stdout.strip()
-        return val if val.startswith("sha256:") and len(val) == 71 else None
+        from yoao.errors import SDKError
 
-    def _inspect_local_cached_image_arch(self, image_ref: str) -> str | None:
-        if not self._use_real_host_probes and self.runtime is None:
+        if not self._use_real_host_probes and not hasattr(
+            self.runtime, "inspect_image"
+        ):
             return None
         try:
-            proc = subprocess.run(
-                [
-                    "docker",
-                    "--context",
-                    "default",
-                    "image",
-                    "inspect",
-                    "--format",
-                    "{{.Architecture}}",
-                    image_ref,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=8,
-                check=False,
-            )
-            if proc.returncode == 0 and proc.stdout.strip():
-                return proc.stdout.strip()
-        except OSError:
-            pass
-        return None
+            info = self._runtime().inspect_image(image_ref)
+        except (SDKError, OSError):
+            return None
+        return info.image_id if image_ref in info.repo_digests else None
 
     def _load_reusable_ssh_qualification(
         self,
@@ -5249,6 +5726,7 @@ class PluginDeployerRunner:
         *,
         expected_image_id: str,
         expected_gpu_uuid: str,
+        expected_driver_version: str,
         expected_registry_id: str,
         expected_artifact: str,
         remote_report: Mapping[str, Any] | None = None,
@@ -5289,7 +5767,9 @@ class PluginDeployerRunner:
         if not validated.get("passed"):
             return None
         actual_sha = hashlib.sha256(canon).hexdigest()
-        if actual_sha != expected_sha:
+        if actual_sha != expected_sha or (
+            remote_sha256 and remote_sha256 != actual_sha
+        ):
             return None
         dep_obj = validated.get("deployment")
         gpu_obj = validated.get("gpu")
@@ -5304,6 +5784,7 @@ class PluginDeployerRunner:
             or str(dep_obj.get("image_id") or "") != str(expected_image_id)
             or not isinstance(gpu_obj, Mapping)
             or str(gpu_obj.get("uuid") or "") != str(expected_gpu_uuid)
+            or gpu_obj["driver_version"] != expected_driver_version
             or not isinstance(rt_obj, Mapping)
             or not isinstance(topo_obj, Mapping)
             or str(rt_obj.get("registry_id") or "") != str(expected_registry_id)
@@ -5392,6 +5873,37 @@ class PluginDeployerRunner:
         self._save_uv_receipt(state_dir, receipt)
         return PluginLifecycleQualification(report=q_report, sha256=q_sha)
 
+    def _require_remote_package_root(self, path: str) -> None:
+        remote = PurePosixPath(path)
+        if ".." in remote.parts or not any(
+            remote.is_relative_to(root) for root in self.allowed_build_roots
+        ):
+            raise DeployerRunnerError(
+                "远端 uv 插件包不在受控根目录内", rolled_back=True
+            )
+
+    def _stage_ssh_package(
+        self, client: Any, identity: _CatalogIdentity, reporter: _JobProgressReporter
+    ) -> str:
+        import plugin_ssh_deployer
+
+        assert identity.package_sha256
+        archive = self._fetch_uv_archive(
+            identity.expected["expected_package_url"], identity.package_sha256, reporter
+        )
+        with archive.open("rb") as source:
+            if (
+                hashlib.file_digest(source, "sha256").hexdigest()
+                != identity.package_sha256
+            ):
+                raise DeployerRunnerError(
+                    "缓存的插件包 SHA-256 校验失败", rolled_back=True
+                )
+        reporter.event("pulling", "正在校验并展开远端 uv 插件包归档")
+        return plugin_ssh_deployer.stage_remote_uv_package_archive(
+            client, archive_path=archive, package_sha256=identity.package_sha256
+        )
+
     def _deploy_inference_ssh(
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
@@ -5426,19 +5938,8 @@ class PluginDeployerRunner:
         requested_container_port = int(payload.get("container_port") or 8000)
         cpus = float(payload.get("cpus") or 2.0)
         name = str(payload.get("name") or "").strip()
-        source_tier: Literal["official", "third_party"] = (
-            "official"
-            if (
-                payload.get("source_tier") == "official"
-                and payload.get("catalog_verified_official") is not False
-            )
-            else "third_party"
-        )
-        raw_image_ref = str(payload.get("image") or "").strip()
+        source_tier = str(payload.get("source_tier") or "third_party")
         package_path = str(payload.get("package_path") or "").strip() or None
-        package_url = str(payload.get("package_url") or "").strip() or None
-        package_sha256 = str(payload.get("package_sha256") or "").strip() or None
-        staged_local_uv_archive: Path | None = None
         gpu_uuid = str(payload.get("gpu_uuid") or "").strip() or None
         gpu_resource_id = str(payload.get("gpu_resource_id") or "").strip() or None
         return_probe_url = (
@@ -5446,53 +5947,8 @@ class PluginDeployerRunner:
         )
 
         pinned_image: str | None = None
-        local_image_arch: str | None = None
         local_image_id: str | None = None
         registry_host: str | None = None
-        if runtime_mode == "container":
-            if not raw_image_ref:
-                raise DeployerRunnerError(
-                    "SSH 容器部署必须提供镜像引用", rolled_back=True
-                )
-            try:
-                registry_host = extract_oci_registry_host_any(raw_image_ref)
-            except ValueError as exc:
-                raise DeployerRunnerError(str(exc), rolled_back=True) from None
-            if registry_host not in self.allowed_image_hosts:
-                raise DeployerRunnerError(
-                    f"镜像仓库主机 {registry_host!r} 不在部署节点允许的镜像源白名单中",
-                    rolled_back=True,
-                )
-            if _OCI_DIGEST_RE.fullmatch(raw_image_ref):
-                pinned_image = validate_digest_pinned_image(
-                    raw_image_ref, self.allowed_image_hosts
-                )
-                local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
-                local_image_id = self._inspect_local_cached_image_id(pinned_image)
-        else:
-            if source_tier != "official":
-                raise DeployerRunnerError(
-                    "远端独立 uv 环境仅允许安装受信任的官方插件包",
-                    rolled_back=True,
-                )
-            if package_url:
-                if not package_sha256:
-                    raise DeployerRunnerError(
-                        "远端 uv 部署使用 package_url 时必须提供 package_sha256",
-                        rolled_back=True,
-                    )
-                _, _, staged_local_uv_archive = self._resolve_uv_package_directory(
-                    package_path_raw="",
-                    package_url=package_url,
-                    package_sha256=package_sha256,
-                    reporter=reporter,
-                )
-            elif not package_path:
-                raise DeployerRunnerError(
-                    "远端 uv 部署必须提供官方 package_url+package_sha256 或插件包绝对路径",
-                    rolled_back=True,
-                )
-
         reporter.event(
             "validating",
             f"正在领取一次性 SSH 凭据并核对远端主机 {ssh_host}:{ssh_port} 指纹",
@@ -5542,6 +5998,43 @@ class PluginDeployerRunner:
                 "validating",
                 f"正在预检远端主机 {ssh_host} 架构、磁盘、端口、GPU 驱动与运行环境",
             )
+            remote_device = "cuda" if gpu_uuid else "cpu"
+            if payload.get("catalog_expected_identities") is not None:
+                from yoao.plugin_artifact_cache import TargetMachineSpec
+
+                os_name, arch, python_version = (
+                    plugin_ssh_deployer.probe_remote_platform(client)
+                )
+                payload = _select_ssh_artifact(
+                    payload,
+                    TargetMachineSpec(
+                        os_name,
+                        arch,
+                        remote_device,
+                        python_version,
+                        runtime_mode,
+                    ).normalized(),
+                )
+            identity = _CatalogIdentity(payload, runtime_mode)
+            raw_image_ref = str(payload.get("image") or "").strip()
+            if runtime_mode == "container":
+                registry_host = extract_oci_registry_host_any(raw_image_ref)
+                if registry_host not in self.allowed_image_hosts:
+                    raise DeployerRunnerError(
+                        f"镜像仓库主机 {registry_host!r} 不在部署节点允许的镜像源白名单中",
+                        rolled_back=True,
+                    )
+                if _OCI_DIGEST_RE.fullmatch(raw_image_ref):
+                    pinned_image = validate_digest_pinned_image(
+                        raw_image_ref, self.allowed_image_hosts
+                    )
+                    local_image_id = self._inspect_local_cached_image_id(pinned_image)
+            elif source_tier != "official" or not (
+                identity.package_sha256 or package_path
+            ):
+                raise DeployerRunnerError(
+                    "远端 uv 部署必须提供可信归档或受控插件包路径", rolled_back=True
+                )
             facts = plugin_ssh_deployer.inspect_remote_host(
                 client,
                 target_port=host_port,
@@ -5559,7 +6052,10 @@ class PluginDeployerRunner:
                 stream="system",
                 phase="validating",
             )
-            remote_device = "cuda" if gpu_uuid else "cpu"
+            target = facts.to_target_machine_spec(
+                device=remote_device, execution_mode=runtime_mode
+            )
+            identity.check_target(target)
             if runtime_mode == "container" and pinned_image is None:
                 pinned_image = self.resolve_image_reference(
                     raw_image_ref,
@@ -5568,7 +6064,6 @@ class PluginDeployerRunner:
                     target_arch=facts.normalized_arch,
                     target_device=remote_device,
                 )
-                local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
                 local_image_id = self._inspect_local_cached_image_id(pinned_image)
             plugin_ssh_deployer.validate_remote_host_preflight(
                 facts,
@@ -5576,7 +6071,6 @@ class PluginDeployerRunner:
                 target_port=host_port,
                 require_gpu=bool(gpu_uuid),
                 requested_gpu_uuid=gpu_uuid,
-                expected_arch=local_image_arch,
             )
 
             if runtime_mode == "container":
@@ -5588,7 +6082,7 @@ class PluginDeployerRunner:
                 transfer_kwargs: dict[str, Any] = {
                     "image_ref": pinned_image,
                     "facts": facts,
-                    "expected_arch": local_image_arch,
+                    "expected_arch": facts.normalized_arch,
                 }
                 if local_image_id is not None:
                     transfer_kwargs["expected_image_id"] = local_image_id
@@ -5615,33 +6109,22 @@ class PluginDeployerRunner:
                 )
                 manifest = inspected_remote_img["manifest"]
                 verified_image_id = str(inspected_remote_img["image_id"])
-                self._verify_catalog_expected_identity(
-                    payload,
-                    manifest=manifest,
-                    actual_arch=transfer.verified_arch or local_image_arch,
-                    actual_device=manifest.resource.device,
-                )
+                identity.check_remote_image(transfer, inspected_remote_img)
                 plugin_ssh_deployer.validate_remote_host_preflight(
                     facts,
                     runtime_mode="container",
                     target_port=host_port,
                     require_gpu=(manifest.resource.device == "cuda"),
                     requested_gpu_uuid=gpu_uuid,
-                    expected_arch=facts.remote_image_arch or local_image_arch,
+                    expected_arch=transfer.verified_arch,
                     required_memory_mb=manifest.resource.memory_mb,
                 )
             else:
-                if staged_local_uv_archive is not None and package_sha256:
-                    reporter.event(
-                        "pulling",
-                        "正在上传并校验官方 uv 插件包归档到远端受管缓存目录",
-                    )
-                    package_path = plugin_ssh_deployer.stage_remote_uv_package_archive(
-                        client,
-                        archive_path=staged_local_uv_archive,
-                        package_sha256=package_sha256,
-                    )
+                if identity.package_sha256:
+                    package_path = self._stage_ssh_package(client, identity, reporter)
                 assert package_path is not None
+                if not identity.package_sha256:
+                    self._require_remote_package_root(package_path)
                 reporter.event(
                     "validating",
                     f"正在核验远端官方 uv 插件包清单、依赖锁与真实入口：{package_path}",
@@ -5650,21 +6133,10 @@ class PluginDeployerRunner:
                     client,
                     package_path=package_path,
                     source_tier=source_tier,
-                    target=facts.to_target_machine_spec(
-                        device=remote_device,
-                        execution_mode="uv_venv",
-                    ),
+                    target=target,
                 )
                 manifest = uv_pkg.manifest
-                self._verify_catalog_expected_identity(
-                    payload,
-                    manifest=manifest,
-                    actual_arch=facts.arch,
-                    actual_device=manifest.resource.device,
-                    actual_entrypoint=getattr(uv_pkg, "entrypoint", None)
-                    or uv_pkg.manifest.entrypoint,
-                    actual_lockfile_sha256=uv_pkg.lockfile_sha256,
-                )
+                identity.check_manifest(manifest, uv_package=uv_pkg)
                 plugin_ssh_deployer.validate_remote_host_preflight(
                     facts,
                     runtime_mode="uv_venv",
@@ -5756,6 +6228,7 @@ class PluginDeployerRunner:
                 "image": pinned_image,
                 "image_target": image_target,
                 "verified_image_id": verified_image_id,
+                "package_sha256": identity.package_sha256,
                 "package_path": uv_pkg.package_path
                 if uv_pkg is not None
                 else package_path,
@@ -5772,7 +6245,6 @@ class PluginDeployerRunner:
             }
             self._save_uv_receipt(state_dir, receipt_doc)
             self._save_ssh_target_mapping(prepared_id, ssh_target_record)
-            launch_started = True
 
             if runtime_mode == "container":
                 assert pinned_image is not None
@@ -5799,6 +6271,12 @@ class PluginDeployerRunner:
                         cpus=cpus,
                         reporter=reporter,
                     )
+                reporter.event(
+                    "activating",
+                    f"正在启动远端受管容器 {prepared_id}",
+                    result={"installation_id": prepared_id},
+                )
+                launch_started = True
                 launch_info = plugin_ssh_deployer.deploy_remote_container(
                     client,
                     installation_id=prepared_id,
@@ -5835,6 +6313,12 @@ class PluginDeployerRunner:
                 )
             else:
                 assert uv_pkg is not None
+                reporter.event(
+                    "activating",
+                    f"正在启动远端受管 uv 进程 {prepared_id}",
+                    result={"installation_id": prepared_id},
+                )
+                launch_started = True
                 launch_info = plugin_ssh_deployer.deploy_remote_uv(
                     client,
                     installation_id=prepared_id,
@@ -5868,8 +6352,18 @@ class PluginDeployerRunner:
                 raise DeployerRunnerError(str(exc), rolled_back=True) from None
             cleaned_remote = not launch_started
             if launch_started:
-                cleaned_remote = False
                 try:
+                    if not launch_info:
+                        launch_info = plugin_ssh_deployer.reconcile_remote_launch(
+                            client,
+                            job_id=job["id"],
+                            installation_id=prepared_id,
+                            registry_id=str(prepared.registry_id),
+                            runtime_mode=runtime_mode,
+                            expected_artifact=pinned_image,
+                            expected_lockfile_sha256=receipt_doc.get("lockfile_sha256"),
+                            expected_entrypoint=receipt_doc.get("entrypoint"),
+                        )
                     plugin_ssh_deployer.manage_remote_instance(
                         client,
                         installation_id=prepared_id,
@@ -5899,8 +6393,12 @@ class PluginDeployerRunner:
             if state_dir is not None:
                 receipt_doc["requires_inspection"] = True
                 receipt_doc["phase"] = "requires_inspection"
+                receipt_doc["pending_launch"] = launch_info
                 self._save_uv_receipt(state_dir, receipt_doc)
-            raise DeployerRunnerError(str(exc), rolled_back=False) from None
+            raise DeployerRunnerError(
+                str(exc),
+                result={"installation_id": prepared_id, "requires_inspection": True},
+            ) from None
         finally:
             cred.clear()
             client.close()
@@ -6039,9 +6537,16 @@ class PluginDeployerRunner:
             "transfer_strategy": transfer_strategy,
             "ssh_bytes_transferred": ssh_bytes_transferred,
             "verified_image_id": verified_image_id,
+            "package_sha256": identity.package_sha256,
+            "artifact": pinned_image,
+            "host_os": facts.os_name,
+            "host_arch": facts.normalized_arch,
+            "python_version": facts.python_version,
             "adopted_existing": False,
             "ssh_disconnected": True,
-            "trial_ready": reachability.trial_ready,
+            "needs_asset_approval": inst.manifest.weight_plan is not None,
+            "trial_ready": reachability.trial_ready
+            and inst.manifest.weight_plan is None,
             "failed_direction": reachability.failed_direction,
             "reachability": reachability.to_dict(),
             **launch_info,
@@ -6089,6 +6594,8 @@ class PluginDeployerRunner:
             "stop",
             "uninstall",
             "reauth_preflight",
+            "recover",
+            "prepare_weights",
         }:
             raise DeployerRunnerError(
                 f"不支持的远程受管动作：{operation_raw}",
@@ -6112,6 +6619,19 @@ class PluginDeployerRunner:
         )
 
         normalized, state_dir, receipt = self._require_owned_state(normalized_uuid)
+        pending_id = receipt.get("pending_start_job_id")
+        if (
+            pending_id != payload.get("pending_start_job_id")
+            or (
+                operation_raw == "recover"
+                and (not pending_id or reconcile_job_id != pending_id)
+            )
+            or (operation_raw != "recover" and reconcile_job_id is not None)
+            or (pending_id and operation_raw == "restart")
+        ):
+            raise DeployerRunnerError(
+                "操作与实例当前待核查的启动作业不匹配，请刷新后重试", rolled_back=True
+            )
         if receipt.get("delivery_mode") != "ssh":
             raise DeployerRunnerError(
                 f"实例 {normalized} 不是 SSH 远程受管实例，拒绝通过 SSH 管理通道操作",
@@ -6123,11 +6643,10 @@ class PluginDeployerRunner:
             else {}
         )
         if (
-            ssh_target.get("ssh_host")
-            and str(ssh_target["ssh_host"]).strip() != ssh_host
-        ) or (
-            ssh_target.get("ssh_port") is not None
-            and int(ssh_target["ssh_port"]) != ssh_port
+            ssh_target.get("ssh_host") != ssh_host
+            or ssh_target.get("ssh_port") != ssh_port
+            or ssh_target.get("expected_host_key_fingerprint") != fingerprint
+            or ssh_target.get("installation_id") != normalized
         ):
             raise DeployerRunnerError(
                 f"请求 SSH 目标 {ssh_host}:{ssh_port} 与受管实例登记地址不一致，拒绝跨主机越权操作",
@@ -6148,16 +6667,43 @@ class PluginDeployerRunner:
                 f"平台实例版本已变更（expected_revision={expected_revision}, actual={current.installation.revision}），请刷新后重试",
                 rolled_back=True,
             )
-        if reconcile_job_id is None and operation_raw in {
+        if (
+            str(current.registry_id) != receipt.get("registry_id")
+            or current.installation.status == "retired"
+        ):
+            raise DeployerRunnerError(
+                "实例登记身份已变化或已退役，拒绝远端管理", rolled_back=True
+            )
+        if pending_id:
+            pending = self.transport.list_pending_inspection_jobs(
+                deployment=self.deployment
+            )
+            if not any(
+                item["id"] == pending_id
+                and item["requires_inspection"]
+                and (
+                    item["action"] == "deploy_inference_ssh"
+                    and receipt.get("install_job_id") == pending_id
+                    or item["action"] == "manage_inference_ssh"
+                    and item["payload"].get("operation") == "restart"
+                    and item["payload"].get("installation_id") == normalized
+                )
+                for item in pending
+            ):
+                raise DeployerRunnerError(
+                    "未找到当前实例对应的未决启动作业", rolled_back=True
+                )
+        if not pending_id and operation_raw in {
             "stop",
             "restart",
             "uninstall",
+            "prepare_weights",
         }:
             self._verify_expected_launch_identity(
                 receipt, expected_identity, runtime_mode=runtime_mode
             )
 
-        if operation_raw == "uninstall" and not reconcile_job_id:
+        if operation_raw == "uninstall":
             self._verify_installation_retirement_eligible(normalized)
 
         reporter.event(
@@ -6246,25 +6792,11 @@ class PluginDeployerRunner:
                 "host_port": receipt.get("host_port"),
             }
 
-        expected_reconcile_id = str(
-            receipt.get("pending_start_job_id")
-            or receipt.get("job_id")
-            or receipt.get("install_job_id")
-            or ""
-        )
-        if reconcile_job_id is not None and expected_reconcile_id != reconcile_job_id:
-            cred.clear()
-            client.close()
-            raise DeployerRunnerError(
-                f"待补录任务 {reconcile_job_id} 与实例 {normalized} 当前未决启动任务标识（{expected_reconcile_id or '无'}）不匹配，拒绝接管",
-                rolled_back=True,
-            )
-
-        if reconcile_job_id is not None and operation_raw != "uninstall":
+        if pending_id:
             try:
                 reconciled = plugin_ssh_deployer.reconcile_remote_launch(
                     client,
-                    job_id=reconcile_job_id,
+                    job_id=pending_id,
                     installation_id=normalized,
                     registry_id=str(current.registry_id),
                     runtime_mode=runtime_mode,
@@ -6272,12 +6804,56 @@ class PluginDeployerRunner:
                     expected_lockfile_sha256=receipt.get("lockfile_sha256"),
                     expected_entrypoint=receipt.get("entrypoint"),
                 )
-            except plugin_ssh_deployer.SshDeployError as exc:
-                raise DeployerRunnerError(str(exc), rolled_back=True) from None
-            finally:
+                saved = receipt.get("pending_launch")
+                if isinstance(saved, Mapping):
+                    self._verify_expected_launch_identity(
+                        {
+                            "launch": reconciled,
+                            "started_at": reconciled.get("started_at"),
+                        },
+                        saved,
+                        runtime_mode=runtime_mode,
+                    )
+                if runtime_mode == "container":
+                    expected_cid = reconciled["container_id"]
+                    expected_img_id = reconciled["image_id"]
+                    if receipt.get("verified_image_id") != expected_img_id:
+                        raise DeployerRunnerError(
+                            "未决容器镜像与已核实的镜像不匹配", rolled_back=True
+                        )
+                else:
+                    expected_proc = reconciled
+                    if (
+                        reconciled["launch_generation"]
+                        != int(receipt.get("launch_generation") or 0) + 1
+                    ):
+                        raise DeployerRunnerError(
+                            "未决 uv 启动代次不匹配", rolled_back=True
+                        )
+                if expected_identity and current.installation.status == "active":
+                    self._verify_expected_launch_identity(
+                        {"launch": reconciled},
+                        expected_identity,
+                        runtime_mode=runtime_mode,
+                    )
+                if (
+                    operation_raw == "recover"
+                    and runtime_mode == "container"
+                    and receipt["resource"].get("physical_gpu_uuid")
+                ):
+                    recovery_facts = plugin_ssh_deployer.inspect_remote_host(
+                        client, target_port=int(receipt["host_port"])
+                    )
+            except Exception as exc:
                 cred.clear()
                 client.close()
+                raise DeployerRunnerError(
+                    f"不能安全核实未决启动身份：{exc}", rolled_back=True
+                ) from None
 
+        if operation_raw == "recover":
+            cred.clear()
+            client.close()
             binding = PluginResourceBinding.model_validate(receipt["resource"])
             host_port = int(receipt["host_port"])
             auth_token = (
@@ -6298,6 +6874,9 @@ class PluginDeployerRunner:
                         receipt,
                         expected_image_id=str(reconciled["image_id"]),
                         expected_gpu_uuid=binding.physical_gpu_uuid,
+                        expected_driver_version=recovery_facts.gpu_driver(
+                            binding.physical_gpu_uuid
+                        ),
                         expected_registry_id=str(current.registry_id),
                         expected_artifact=str(receipt["image"]),
                         remote_report=reconciled.get("qualification_report"),
@@ -6351,8 +6930,7 @@ class PluginDeployerRunner:
                 )
                 launch_json = rec_proc.model_dump(mode="json")
 
-            if current.installation.status in {"prepared", "disabled"}:
-                current = self.api_client.plugins.activate(normalized, act_req)
+            current = self.api_client.plugins.activate(normalized, act_req)
             ssh_target["expected_host_key_fingerprint"] = fingerprint
             ssh_target["last_verified_at"] = _utc_now_iso()
             receipt["phase"] = current.installation.status
@@ -6360,7 +6938,6 @@ class PluginDeployerRunner:
             receipt["ssh_target"] = ssh_target
             receipt.pop("requires_inspection", None)
             receipt.pop("pending_launch", None)
-            receipt.pop("pending_start_job_id", None)
             if (
                 runtime_mode == "uv_venv"
                 and reconciled.get("launch_generation") is not None
@@ -6368,9 +6945,8 @@ class PluginDeployerRunner:
                 receipt["launch_generation"] = int(reconciled["launch_generation"])
             if reconciled.get("host_boot_id"):
                 receipt["host_boot_id"] = reconciled["host_boot_id"]
-            self._save_uv_receipt(state_dir, receipt)
-            self._save_ssh_target_mapping(normalized, ssh_target)
             reconcile_summary = {
+                "operation": "recover",
                 "installation_id": normalized,
                 "registry_id": str(current.registry_id),
                 "status": current.installation.status,
@@ -6378,6 +6954,7 @@ class PluginDeployerRunner:
                 "reconciled_job_id": reconcile_job_id,
                 "ssh_disconnected": True,
                 **reconciled,
+                "package_sha256": receipt.get("package_sha256"),
             }
             self.transport.reconcile_job(
                 job_id=reconcile_job_id,
@@ -6387,6 +6964,9 @@ class PluginDeployerRunner:
                 verified_clean=True,
                 result=reconcile_summary,
             )
+            receipt.pop("pending_start_job_id", None)
+            self._save_uv_receipt(state_dir, receipt)
+            self._save_ssh_target_mapping(normalized, ssh_target)
             return reconcile_summary
 
         quiesced = False
@@ -6409,6 +6989,30 @@ class PluginDeployerRunner:
                     expected_container_id=expected_cid,
                     expected_process=expected_proc,
                 )
+            elif operation_raw == "prepare_weights":
+                if (
+                    runtime_mode != "uv_venv"
+                    or pending_id
+                    or not expected_proc
+                    or receipt.get("requires_inspection")
+                ):
+                    raise DeployerRunnerError(
+                        "请选择已核验的远程 uv 实例", rolled_back=True
+                    )
+                plugin_ssh_deployer.manage_remote_instance(
+                    client,
+                    installation_id=normalized,
+                    runtime_mode=runtime_mode,
+                    operation="reauth_preflight",
+                    expected_process=expected_proc,
+                )
+                return {
+                    **self._prepare_weights(
+                        job, current.installation, reporter, ssh_client=client
+                    ),
+                    "operation": operation_raw,
+                    "ssh_disconnected": True,
+                }
             elif operation_raw == "reauth_preflight":
                 res = plugin_ssh_deployer.manage_remote_instance(
                     client,
@@ -6509,11 +7113,17 @@ class PluginDeployerRunner:
                     restart_img_id = str(
                         expected_img_id or receipt.get("verified_image_id") or ""
                     )
+                    restart_facts = plugin_ssh_deployer.inspect_remote_host(
+                        client, target_port=int(receipt["host_port"])
+                    )
                     restart_qualification = self._load_reusable_ssh_qualification(
                         state_dir,
                         receipt,
                         expected_image_id=restart_img_id,
                         expected_gpu_uuid=binding_for_restart.physical_gpu_uuid,
+                        expected_driver_version=restart_facts.gpu_driver(
+                            binding_for_restart.physical_gpu_uuid
+                        ),
                         expected_registry_id=str(current.registry_id),
                         expected_artifact=str(receipt.get("image") or ""),
                     )
@@ -6602,6 +7212,7 @@ class PluginDeployerRunner:
             if not quiesced and operation_raw in {
                 "logs",
                 "reauth_preflight",
+                "prepare_weights",
                 "stop",
                 "restart",
                 "uninstall",
@@ -6614,7 +7225,9 @@ class PluginDeployerRunner:
             self._save_uv_receipt(state_dir, receipt)
             raise DeployerRunnerError(
                 f"远端受管动作 {operation_raw} 未能确认干净完成，保留待核查状态：{exc}",
-                rolled_back=False,
+                result={"installation_id": normalized, "requires_inspection": True}
+                if not pending_id
+                else None,
             ) from None
         finally:
             cred.clear()
@@ -6639,11 +7252,6 @@ class PluginDeployerRunner:
             }
 
         if operation_raw == "reauth_preflight":
-            ssh_target["expected_host_key_fingerprint"] = fingerprint
-            ssh_target["last_verified_at"] = _utc_now_iso()
-            receipt["ssh_target"] = ssh_target
-            self._save_uv_receipt(state_dir, receipt)
-            self._save_ssh_target_mapping(normalized, ssh_target)
             return {
                 "installation_id": normalized,
                 "ssh_host": ssh_host,
@@ -6653,6 +7261,22 @@ class PluginDeployerRunner:
                 "ssh_disconnected": True,
                 **res,
             }
+
+        if pending_id:
+            self.transport.reconcile_job(
+                job_id=pending_id,
+                deployment=self.deployment,
+                runner_id=self.runner_id,
+                message=f"已核实并停止远端实例 {normalized} 的未决启动，未启用流量。",
+                verified_clean=True,
+                result={
+                    "installation_id": normalized,
+                    "operation": operation_raw,
+                    "verified_dead": True,
+                },
+            )
+            receipt.pop("pending_start_job_id", None)
+            receipt.pop("pending_launch", None)
 
         if operation_raw == "stop":
             ssh_target["expected_host_key_fingerprint"] = fingerprint
@@ -6697,15 +7321,6 @@ class PluginDeployerRunner:
                 "ssh_disconnected": True,
                 "verified_dead": True,
             }
-            if reconcile_job_id is not None:
-                self.transport.reconcile_job(
-                    job_id=reconcile_job_id,
-                    deployment=self.deployment,
-                    runner_id=self.runner_id,
-                    message=f"已通过 SSH 受管卸载清理待核查远端实例 {normalized} 并解除节点锁定。",
-                    verified_clean=True,
-                    result=uninstall_summary,
-                )
             return uninstall_summary
 
         binding_after = PluginResourceBinding.model_validate(receipt["resource"])
@@ -7548,6 +8163,11 @@ class PluginDeployerRunner:
                 os.fsync(handle.fileno())
             os.chmod(tmp, 0o600)
             os.replace(tmp, target)
+            directory_fd = os.open(ledger_dir, os.O_DIRECTORY | os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
         finally:
             Path(tmp).unlink(missing_ok=True)
         return merged
@@ -7592,7 +8212,7 @@ class PluginDeployerRunner:
         previous_installation_id: str,
         candidate_installation_id: str,
         retire_previous_when_quiescent: bool,
-        job_id: str | None = None,
+        job_id: str,
         previous_expected_revision: int | None = None,
         candidate_expected_revision: int | None = None,
     ) -> dict[str, Any]:
@@ -7620,15 +8240,39 @@ class PluginDeployerRunner:
         *,
         previous_installation_id: str,
         candidate_installation_id: str,
-        job_id: str | None = None,
+        job_id: str,
+        abandon: bool,
     ) -> dict[str, Any]:
-        return dict(
-            self.transport.get_cutover_status(
-                previous_installation_id=previous_installation_id,
-                candidate_installation_id=candidate_installation_id,
-                job_id=job_id,
-            )
-        )
+        identity = {
+            "job_id": job_id,
+            "previous_installation_id": previous_installation_id,
+            "candidate_installation_id": candidate_installation_id,
+        }
+        status = self.transport.get_cutover_status(**identity, abandon=abandon)
+        if status["evidence_consistent"]:
+            result = status.get("cutover_result")
+            if status["committed"]:
+                if (
+                    status["abandoned"]
+                    or status["previous_referenced_project_ids"]
+                    or not isinstance(result, Mapping)
+                    or any(result.get(key) != value for key, value in identity.items())
+                    or not _valid_cutover_previous(result)
+                    or result["previous_status"] != status.get("previous_status")
+                    or result["previous_revision"] != status.get("previous_revision")
+                    or not isinstance(result.get("migrated_project_ids"), list)
+                    or not set(result["migrated_project_ids"]).issubset(
+                        status["candidate_referenced_project_ids"]
+                    )
+                ):
+                    raise DeployerRunnerError("平台切流回执与原作业或项目绑定不符。")
+            elif (
+                not status["abandoned"]
+                or result is not None
+                or status["candidate_referenced_project_ids"]
+            ):
+                raise DeployerRunnerError("平台未确认终止切流或候选仍被引用。")
+        return status
 
     def _perform_cutover_with_reconciliation(
         self,
@@ -7664,6 +8308,17 @@ class PluginDeployerRunner:
                 "cutover_requested_at": _utc_now_iso(),
             },
         )
+        reporter.event(
+            "activating",
+            "候选实例已通过试跑，正在切换项目绑定。",
+            result={
+                "outcome": "switching_routing",
+                "job_id": job_id,
+                "candidate_expected_revision": candidate_expected_revision,
+                "previous_installation_id": previous_installation_id,
+                "candidate_installation_id": candidate_installation_id,
+            },
+        )
         try:
             res = self._execute_platform_cutover(
                 previous_installation_id=previous_installation_id,
@@ -7682,17 +8337,6 @@ class PluginDeployerRunner:
             )
             return res, None
         except Exception as cut_exc:
-            if (
-                isinstance(cut_exc, DeployerRunnerError)
-                and cut_exc.http_status is not None
-                and 400 <= cut_exc.http_status < 500
-            ):
-                return None, cut_exc
-            if self._cutover_executor is not None and not (
-                isinstance(cut_exc, DeployerRunnerError) and cut_exc.transport_error
-            ):
-                return None, cut_exc
-
             reporter.log(
                 f"切流响应丢失或结果未知（{cut_exc}），正在向平台核查已提交结果与实际项目绑定",
                 stream="system",
@@ -7703,6 +8347,7 @@ class PluginDeployerRunner:
                     job_id=job_id,
                     previous_installation_id=previous_installation_id,
                     candidate_installation_id=candidate_installation_id,
+                    abandon=True,
                 )
             except Exception as status_exc:
                 self._write_update_job_ledger(
@@ -7721,6 +8366,8 @@ class PluginDeployerRunner:
                     msg,
                     rolled_back=False,
                     result={
+                        "job_id": job_id,
+                        "candidate_expected_revision": candidate_expected_revision,
                         "outcome": "cutover_uncertain",
                         "status": "cutover_uncertain",
                         "previous_installation_id": previous_installation_id,
@@ -7756,7 +8403,10 @@ class PluginDeployerRunner:
                 )
                 return merged_res, None
 
-            if (not committed) and consistent and not cand_refs:
+            if status["abandoned"] and consistent:
+                self._write_update_job_ledger(
+                    job_id, {"cutover_phase": "cutover_abandoned"}
+                )
                 reporter.log(
                     "平台明确确认切流未提交且候选实例未被任何项目引用，允许安全清理候选并回滚原版本。",
                     stream="system",
@@ -7781,6 +8431,8 @@ class PluginDeployerRunner:
                 msg,
                 rolled_back=False,
                 result={
+                    "job_id": job_id,
+                    "candidate_expected_revision": candidate_expected_revision,
                     "outcome": "cutover_uncertain",
                     "status": "cutover_uncertain",
                     "previous_installation_id": previous_installation_id,
@@ -8131,24 +8783,36 @@ class PluginDeployerRunner:
         defer_when_busy: bool,
         reporter: _JobProgressReporter,
     ) -> dict[str, Any]:
+        from yoao.plugin_artifact_cache import TargetMachineSpec
         from yoao.plugin_deployment import (
             LocalPluginConfig,
             LocalPluginDeploymentInput,
-            inspect_image as inspect_plugin_image,
             resolve_local_plugin_config,
         )
 
         payload = job["payload"]
+        identity = _CatalogIdentity(payload, "container", update=True)
         if not candidate_image_raw:
             raise DeployerRunnerError("容器更新缺少候选镜像引用", rolled_back=True)
         raw_cfg = old_receipt.get("config")
         if not isinstance(raw_cfg, Mapping):
             raise DeployerRunnerError("原容器收据缺少锁定配置 config", rolled_back=True)
         orig_cfg = LocalPluginConfig.model_validate(raw_cfg)
+        if identity.expected:
+            self._check_local_gpu(orig_cfg.gpu_resource_id, orig_cfg.physical_gpu_uuid)
         target_device = (
             str(orig_cfg.manifest.resource.device).lower()
             if orig_cfg.manifest.resource.device
             else ("cuda" if orig_cfg.physical_gpu_uuid else "cpu")
+        )
+        identity.check_target(
+            TargetMachineSpec(
+                self.host_os,
+                self.host_arch,
+                target_device,
+                self.python_version,
+                "container",
+            )
         )
         pinned_candidate = self.resolve_image_reference(
             candidate_image_raw,
@@ -8161,6 +8825,21 @@ class PluginDeployerRunner:
             or ""
         )
         if pinned_candidate == current_artifact:
+            inspected_meta, _ = self._inspect_local_plugin_image(
+                pinned_candidate,
+                identity,
+                reporter,
+                previous=current_resp.installation.manifest,
+            )
+            if identity.expected.get("catalog_id") and (
+                old_receipt["launch"]["image_id"] != inspected_meta["image_id"]
+                or current_resp.installation.manifest.artifact != current_artifact
+                or current_resp.installation.manifest.version
+                != inspected_meta["manifest"].version
+            ):
+                raise DeployerRunnerError(
+                    "当前安装与候选镜像身份不一致", rolled_back=True
+                )
             msg = "目标候选镜像摘要与当前运行实例完全一致，无需重复传输或重装。"
             reporter.event("complete", msg)
             return {
@@ -8224,31 +8903,17 @@ class PluginDeployerRunner:
                     rolled_back=True,
                 )
 
-        reporter.event(
-            "pulling", f"正在校验本地缓存或拉取不可变候选镜像：{pinned_candidate}"
+        inspected_meta, cache_hit = self._inspect_local_plugin_image(
+            pinned_candidate,
+            identity,
+            reporter,
+            previous=current_resp.installation.manifest,
         )
         runtime = self._runtime()
-        cache_hit = False
-        try:
-            existing_img = runtime.inspect_image(pinned_candidate)
-            cache_hit = True
-            reporter.log(
-                f"候选镜像已在本地缓存命中（0 次重传）：{existing_img.image_id}",
-                stream="stdout",
-                phase="pulling",
-            )
-        except Exception:
-            reporter.log(
-                f"$ docker pull {pinned_candidate}", stream="system", phase="pulling"
-            )
-            self._call_image_puller(pinned_candidate, reporter)
-            reporter.flush()
-
-        inspected_meta = inspect_plugin_image(pinned_candidate, runtime=runtime)
         cand_spec = LocalPluginDeploymentInput(
             name=orig_cfg.name,
             url=f"http://{self.endpoint_host}:{cand_port}",
-            image=pinned_candidate,
+            manifest=inspected_meta["manifest"],
             gpu_resource_id=orig_cfg.gpu_resource_id,
             physical_gpu_uuid=orig_cfg.physical_gpu_uuid,
             network=orig_cfg.network,
@@ -8259,12 +8924,6 @@ class PluginDeployerRunner:
             image_hosts=list(orig_cfg.image_hosts),
         )
         resolved = resolve_local_plugin_config(cand_spec, runtime=runtime)
-        self._verify_catalog_expected_identity(
-            payload,
-            manifest=resolved.config.manifest,
-            actual_arch=self.host_arch,
-            actual_device=resolved.config.manifest.resource.device,
-        )
         if (
             resolved.config.manifest.resource.device
             != orig_cfg.manifest.resource.device
@@ -8488,7 +9147,11 @@ class PluginDeployerRunner:
             )
 
         previous_retired = bool(cutover_res.get("previous_retired"))
-        if strategy == "blue_green":
+        if strategy == "blue_green" and previous_retired:
+            self._finish_blue_green_retirement(
+                normalized, old_state_dir, "container", cutover_res["previous_revision"]
+            )
+        elif strategy == "blue_green":
             try:
                 idle_check = self._check_installation_in_flight(normalized)
                 if (
@@ -8508,7 +9171,6 @@ class PluginDeployerRunner:
             self.artifact_cache.release_owner_refs(f"installation:{normalized}")
             shutil.rmtree(old_state_dir, ignore_errors=True)
 
-        self._clear_update_job_ledger(job_id)
         msg = "候选版本已通过独立探活与固定样本真实推理，已完成单次路由与项目切换。"
         return {
             "outcome": "succeeded",
@@ -8609,6 +9271,10 @@ class PluginDeployerRunner:
             python_version=self.python_version,
             execution_mode="uv_venv",
         )
+        identity = _CatalogIdentity(payload, "uv_venv", update=True)
+        if identity.expected:
+            self._check_local_gpu(binding.gpu_resource_id, binding.physical_gpu_uuid)
+        identity.check_target(local_uv_target)
         pkg_path, effective_roots, _ = self._resolve_uv_package_directory(
             package_path_raw=candidate_pkg_raw,
             package_url=candidate_pkg_url,
@@ -8624,23 +9290,23 @@ class PluginDeployerRunner:
             )
         except UnsupportedTargetError as exc:
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
-        self._verify_catalog_expected_identity(
-            payload,
-            manifest=validated.manifest,
-            actual_arch=self.host_arch,
-            actual_device=validated.manifest.resource.device,
-            actual_entrypoint=validated.manifest.entrypoint,
-            actual_lockfile_sha256=validated.lockfile_sha256,
+        identity.check_manifest(
+            validated.manifest,
+            previous=current_resp.installation.manifest,
+            uv_package=validated,
         )
         old_lock = str(old_receipt.get("lockfile_sha256") or "")
         old_entry_sha = str(old_receipt.get("entrypoint_sha256") or "")
         old_ver = str(current_resp.installation.manifest.version or "")
         if (
-            validated.lockfile_sha256 == old_lock
+            identity.package_sha256 is not None
+            and identity.package_sha256 == old_receipt.get("package_sha256")
+            and str(validated.package_dir) == old_receipt.get("package_dir")
+            and validated.lockfile_sha256 == old_lock
             and validated.entrypoint_sha256 == old_entry_sha
             and validated.manifest.version == old_ver
         ):
-            msg = "候选 uv 插件包锁文件、入口与版本均未变化，跳过重复创建环境。"
+            msg = "候选 uv 插件包摘要与当前安装一致，跳过重复创建环境。"
             reporter.event("complete", msg)
             return {
                 "outcome": "no_change",
@@ -8650,6 +9316,7 @@ class PluginDeployerRunner:
                 "previous_installation_id": normalized,
                 "candidate_installation_id": None,
                 "active_installation_id": normalized,
+                "package_sha256": identity.package_sha256,
                 "lockfile_sha256": old_lock,
                 "message": msg,
             }
@@ -8738,8 +9405,17 @@ class PluginDeployerRunner:
                 validated.package_dir,
                 validated.lockfile_path,
                 validated.lockfile_sha256,
+                **(
+                    {"python_preference": sys.executable}
+                    if identity.package_sha256
+                    else {}
+                ),
             )
-            cand_uuid = uuid.uuid4()
+            cand_uuid = (
+                uuid.UUID(payload["candidate_installation_id"])
+                if validated.manifest.weight_plan is not None
+                else uuid.uuid4()
+            )
             auth_token = secrets.token_urlsafe(48)
             endpoint_url = f"http://{self.endpoint_host}:{cand_port}"
             reg_name = str(
@@ -8796,6 +9472,7 @@ class PluginDeployerRunner:
                 venv_dir=cand_venv_dir,
                 state_dir=cand_state_dir,
                 entrypoint=validated.manifest.entrypoint or [],
+                lockfile_path=validated.lockfile_path,
                 lockfile_sha256=validated.lockfile_sha256,
                 entrypoint_sha256=validated.entrypoint_sha256,
                 host_port=cand_port,
@@ -8807,6 +9484,7 @@ class PluginDeployerRunner:
                 launch_generation=1,
                 plugin_id=validated.manifest.plugin_id,
                 plugin_version=validated.manifest.version,
+                manifest=validated.manifest,
             )
             cand_receipt = {
                 "version": 1,
@@ -8819,6 +9497,7 @@ class PluginDeployerRunner:
                 "phase": "launching",
                 "launch_generation": spawned_receipt.launch_generation,
                 "package_dir": str(validated.package_dir),
+                "package_sha256": identity.package_sha256,
                 "venv_path": str(cand_venv_dir),
                 "host_port": cand_port,
                 "entrypoint": list(validated.manifest.entrypoint or []),
@@ -8855,6 +9534,10 @@ class PluginDeployerRunner:
             cand_activated = True
             cand_receipt["phase"] = "active"
             self._save_uv_receipt(cand_state_dir, cand_receipt)
+            if validated.manifest.weight_plan is not None:
+                self._prepare_weights(
+                    job, activated_uv.installation, reporter, state_dir=cand_state_dir
+                )
 
             reporter.event(
                 "qualifying", f"正在对候选 uv 实例 {cand_id} 执行探活与固定样本真实推理"
@@ -8968,9 +9651,9 @@ class PluginDeployerRunner:
             except Exception:
                 pass
         elif previous_retired:
+            self.artifact_cache.release_owner_refs(f"installation:{normalized}")
             shutil.rmtree(old_state_dir, ignore_errors=True)
 
-        self._clear_update_job_ledger(job_id)
         return {
             "outcome": "succeeded",
             "status": "succeeded",
@@ -8979,6 +9662,7 @@ class PluginDeployerRunner:
             "candidate_installation_id": cand_id,
             "active_installation_id": cand_id,
             "execution_mode": "uv_venv",
+            "package_sha256": identity.package_sha256,
             "lockfile_sha256": validated.lockfile_sha256,
             "rebuilt_venv": rebuilt,
             "cutover_strategy": strategy,
@@ -9111,11 +9795,10 @@ class PluginDeployerRunner:
                 "SSH 受管实例缺少固定的远端主机指纹与连接事实", rolled_back=True
             )
 
+        identity = _CatalogIdentity(payload, runtime_mode, update=True)
         pinned_image: str | None = None
-        local_image_arch: str | None = None
         registry_host: str | None = None
-        candidate_pkg: str | None = None
-        staged_ssh_update_archive: Path | None = None
+        candidate_pkg = candidate_pkg_raw.strip() or None
         if runtime_mode == "container":
             if not candidate_image_raw:
                 raise DeployerRunnerError(
@@ -9125,22 +9808,6 @@ class PluginDeployerRunner:
                 pinned_image = self.resolve_image_reference(
                     candidate_image_raw, reporter=reporter
                 )
-                if pinned_image == str(old_receipt.get("image") or ""):
-                    msg = "远端候选镜像摘要与当前运行实例一致，跳过重复传输与重装。"
-                    reporter.event("complete", msg)
-                    return {
-                        "outcome": "no_change",
-                        "status": "no_change",
-                        "skipped_no_change": True,
-                        "installation_id": normalized,
-                        "previous_installation_id": normalized,
-                        "candidate_installation_id": None,
-                        "active_installation_id": normalized,
-                        "artifact": pinned_image,
-                        "ssh_bytes_transferred": 0,
-                        "message": msg,
-                    }
-                local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
                 first_part = pinned_image.split("@", 1)[0]
             else:
                 try:
@@ -9161,32 +9828,11 @@ class PluginDeployerRunner:
                 cand_host = first_part.split("/", 1)[0]
                 if "." in cand_host or ":" in cand_host or cand_host == "localhost":
                     registry_host = cand_host
-        else:
-            cand_ssh_pkg_url = str(payload.get("candidate_package_url") or "").strip()
-            cand_ssh_pkg_sha = str(
-                payload.get("candidate_package_sha256") or ""
-            ).strip()
-            staged_ssh_update_archive: Path | None = None
-            if cand_ssh_pkg_url:
-                if not cand_ssh_pkg_sha:
-                    raise DeployerRunnerError(
-                        "远端 uv 升级使用 candidate_package_url 时必须提供 candidate_package_sha256",
-                        rolled_back=True,
-                    )
-                _, _, staged_ssh_update_archive = self._resolve_uv_package_directory(
-                    package_path_raw="",
-                    package_url=cand_ssh_pkg_url,
-                    package_sha256=cand_ssh_pkg_sha,
-                    reporter=reporter,
-                )
-                candidate_pkg = None
-            else:
-                candidate_pkg = candidate_pkg_raw.strip() or None
-                if not candidate_pkg:
-                    raise DeployerRunnerError(
-                        "远端 uv 升级缺少候选官方插件包（需提供 candidate_package_url+candidate_package_sha256 或 candidate_package_path，禁止回退旧包路径）",
-                        rolled_back=True,
-                    )
+        elif not (identity.package_sha256 or candidate_pkg):
+            raise DeployerRunnerError(
+                "远端 uv 升级缺少候选归档或受控插件包路径，禁止回退旧包路径",
+                rolled_back=True,
+            )
 
         inflight = self._check_installation_in_flight(normalized)
         in_flight_jobs = int(inflight.get("in_flight_jobs") or 0)
@@ -9222,18 +9868,6 @@ class PluginDeployerRunner:
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
 
         try:
-            if (
-                runtime_mode == "uv_venv"
-                and candidate_pkg is None
-                and staged_ssh_update_archive is not None
-            ):
-                import plugin_ssh_deployer
-
-                candidate_pkg = plugin_ssh_deployer.stage_remote_uv_package_archive(
-                    client,
-                    archive_path=staged_ssh_update_archive,
-                    package_sha256=str(payload.get("candidate_package_sha256") or ""),
-                )
             return self._execute_ssh_managed_plugin_update(
                 client=client,
                 job_id=job_id,
@@ -9251,7 +9885,7 @@ class PluginDeployerRunner:
                 auth_method=auth_method,
                 pinned_image=pinned_image,
                 candidate_image_raw=candidate_image_raw,
-                local_image_arch=local_image_arch,
+                identity=identity,
                 registry_host=registry_host,
                 candidate_pkg=candidate_pkg,
                 payload=payload,
@@ -9280,7 +9914,7 @@ class PluginDeployerRunner:
         auth_method: Literal["password", "private_key"],
         pinned_image: str | None,
         candidate_image_raw: str = "",
-        local_image_arch: str | None,
+        identity: _CatalogIdentity,
         registry_host: str | None,
         candidate_pkg: str | None,
         payload: Mapping[str, Any],
@@ -9381,11 +10015,15 @@ class PluginDeployerRunner:
                 registry_host=registry_host,
                 expected_image_id=local_expected_image_id,
             )
-            if strategy == "blue_green" and facts.port_in_use:
-                raise DeployerRunnerError(
-                    f"远端候选端口 {cand_port} 已被占用，无法执行双实例切换",
-                    rolled_back=True,
-                )
+            remote_platform = {
+                "host_os": facts.os_name,
+                "host_arch": facts.normalized_arch,
+                "python_version": facts.python_version,
+            }
+            ssh_target.update(remote_platform, last_verified_at=_utc_now_iso())
+            old_receipt["ssh_target"] = ssh_target
+            self._save_uv_receipt(old_state_dir, old_receipt)
+            self._save_ssh_target_mapping(normalized, ssh_target)
 
             remote_device = (
                 "cuda"
@@ -9395,6 +10033,18 @@ class PluginDeployerRunner:
                 )
                 else "cpu"
             )
+            target = facts.to_target_machine_spec(
+                device=remote_device, execution_mode=runtime_mode
+            )
+            identity.check_target(target)
+            plugin_ssh_deployer.validate_remote_host_preflight(
+                facts,
+                runtime_mode=runtime_mode,
+                target_port=cand_port,
+                require_gpu=remote_device == "cuda",
+                requested_gpu_uuid=binding.physical_gpu_uuid,
+                check_port_free=False,
+            )
             if runtime_mode == "container" and pinned_image is None:
                 pinned_image = self.resolve_image_reference(
                     candidate_image_raw,
@@ -9403,23 +10053,9 @@ class PluginDeployerRunner:
                     target_arch=facts.normalized_arch,
                     target_device=remote_device,
                 )
-                if pinned_image == str(old_receipt.get("image") or ""):
-                    msg = "远端候选镜像摘要与当前运行实例一致，跳过重复传输与重装。"
-                    reporter.event("complete", msg)
-                    return {
-                        "outcome": "no_change",
-                        "status": "no_change",
-                        "skipped_no_change": True,
-                        "installation_id": normalized,
-                        "previous_installation_id": normalized,
-                        "candidate_installation_id": None,
-                        "active_installation_id": normalized,
-                        "artifact": pinned_image,
-                        "ssh_bytes_transferred": 0,
-                        "ssh_disconnected": True,
-                        "message": msg,
-                    }
-                local_image_arch = self._inspect_local_cached_image_arch(pinned_image)
+                local_expected_image_id = self._inspect_local_cached_image_id(
+                    pinned_image
+                )
 
             manifest: Any = None
             verified_image_id: str | None = None
@@ -9430,9 +10066,8 @@ class PluginDeployerRunner:
                 transfer_kwargs: dict[str, Any] = {
                     "image_ref": pinned_image,
                     "facts": facts,
-                    "expected_arch": local_image_arch,
-                    "expected_image_id": local_expected_image_id
-                    or self._inspect_local_cached_image_id(pinned_image),
+                    "expected_arch": facts.normalized_arch,
+                    "expected_image_id": local_expected_image_id,
                 }
                 if self._local_image_streamer is not None:
                     transfer_kwargs["local_image_streamer"] = self._local_image_streamer
@@ -9449,33 +10084,57 @@ class PluginDeployerRunner:
                 )
                 manifest = inspected_remote["manifest"]
                 verified_image_id = str(inspected_remote["image_id"])
-                self._verify_catalog_expected_identity(
-                    payload,
-                    manifest=manifest,
-                    actual_arch=transfer.verified_arch or local_image_arch,
-                    actual_device=remote_device,
+                identity.check_remote_image(
+                    transfer,
+                    inspected_remote,
+                    previous=current_resp.installation.manifest,
                 )
+                if pinned_image == old_receipt.get("image"):
+                    if (
+                        verified_image_id != expected_img_id
+                        or current_resp.installation.manifest.artifact != pinned_image
+                        or current_resp.installation.manifest.version
+                        != manifest.version
+                    ):
+                        raise DeployerRunnerError(
+                            "远端当前安装的镜像 ID 与候选镜像不一致", rolled_back=True
+                        )
+                    return {
+                        "outcome": "no_change",
+                        "status": "no_change",
+                        "skipped_no_change": True,
+                        "installation_id": normalized,
+                        "previous_installation_id": normalized,
+                        "candidate_installation_id": None,
+                        "active_installation_id": normalized,
+                        "artifact": pinned_image,
+                        "ssh_bytes_transferred": ssh_bytes_transferred,
+                        "ssh_disconnected": True,
+                        "message": "远端候选镜像与当前运行实例一致，跳过重装。",
+                        **remote_platform,
+                    }
             else:
+                if identity.package_sha256:
+                    candidate_pkg = self._stage_ssh_package(client, identity, reporter)
                 assert candidate_pkg is not None
+                if not identity.package_sha256:
+                    self._require_remote_package_root(candidate_pkg)
                 uv_pkg = plugin_ssh_deployer.inspect_remote_uv_package(
                     client,
                     package_path=candidate_pkg,
                     source_tier="official",
-                    target=facts.to_target_machine_spec(
-                        device=remote_device,
-                        execution_mode="uv_venv",
-                    ),
+                    target=target,
                 )
-                self._verify_catalog_expected_identity(
-                    payload,
-                    manifest=uv_pkg.manifest,
-                    actual_arch=facts.normalized_arch,
-                    actual_device=remote_device,
-                    actual_entrypoint=uv_pkg.manifest.entrypoint,
-                    actual_lockfile_sha256=uv_pkg.lockfile_sha256,
+                identity.check_manifest(
+                    uv_pkg.manifest,
+                    previous=current_resp.installation.manifest,
+                    uv_package=uv_pkg,
                 )
                 if (
-                    uv_pkg.lockfile_sha256
+                    identity.package_sha256 is not None
+                    and identity.package_sha256 == old_receipt.get("package_sha256")
+                    and uv_pkg.package_path == old_receipt.get("package_path")
+                    and uv_pkg.lockfile_sha256
                     == str(old_receipt.get("lockfile_sha256") or "")
                     and uv_pkg.entrypoint_sha256
                     == str(old_receipt.get("entrypoint_sha256") or "")
@@ -9492,30 +10151,29 @@ class PluginDeployerRunner:
                         "active_installation_id": normalized,
                         "ssh_disconnected": True,
                         "message": "远端 uv 插件包摘要与版本未变化，跳过重装。",
+                        "package_sha256": identity.package_sha256,
+                        **remote_platform,
                     }
                 manifest = uv_pkg.manifest
 
-            expected_prev_pid = str(
-                getattr(current_resp.installation.manifest, "plugin_id", "") or ""
-            ).strip()
-            actual_cand_pid = str(
-                (
-                    manifest.get("plugin_id")
-                    if isinstance(manifest, Mapping)
-                    else getattr(manifest, "plugin_id", "")
-                )
-                or ""
-            ).strip()
-            if (
-                expected_prev_pid
-                and actual_cand_pid
-                and actual_cand_pid.lower() != expected_prev_pid.lower()
-            ):
+            if strategy == "blue_green" and facts.port_in_use:
                 raise DeployerRunnerError(
-                    f"候选制品 plugin_id={actual_cand_pid!r} 与当前安装插件 {expected_prev_pid!r} 不一致，已拒绝更新。",
+                    f"远端候选端口 {cand_port} 已被占用，无法执行双实例切换",
                     rolled_back=True,
                 )
+            if strategy == "drain_and_replace" and not payload.get(
+                "confirm_interruption"
+            ):
+                raise DeployerRunnerError(
+                    "远端单卡或同端口排空替换需要明确确认停服窗口（confirm_interruption=true）",
+                    rolled_back=True,
+                )
+        except DeployerRunnerError:
+            raise
+        except Exception as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
 
+        try:
             self._write_update_job_ledger(
                 job_id,
                 {
@@ -9524,11 +10182,6 @@ class PluginDeployerRunner:
                 },
             )
             if strategy == "drain_and_replace":
-                if not bool(payload.get("confirm_interruption")):
-                    raise DeployerRunnerError(
-                        "远端单卡或同端口排空替换需要明确确认停服窗口（confirm_interruption=true）",
-                        rolled_back=True,
-                    )
                 reporter.event(
                     "stopping",
                     "远端单卡/同端口替换：按 disable -> quiesce -> 核实远端退出 顺序停止原实例",
@@ -9563,7 +10216,12 @@ class PluginDeployerRunner:
             endpoint_url = f"http://{ssh_host}:{cand_port}"
             prepared = self.api_client.plugins.prepare(
                 PreparePluginInstallation(
-                    installation_id=uuid.uuid4(),
+                    installation_id=(
+                        uuid.UUID(payload["candidate_installation_id"])
+                        if runtime_mode == "uv_venv"
+                        and manifest.weight_plan is not None
+                        else uuid.uuid4()
+                    ),
                     name=reg_name,
                     url=endpoint_url,
                     auth_token=auth_token,
@@ -9605,6 +10263,7 @@ class PluginDeployerRunner:
                 "image": pinned_image,
                 "image_target": image_target,
                 "verified_image_id": verified_image_id,
+                "package_sha256": identity.package_sha256,
                 "package_path": uv_pkg.package_path
                 if uv_pkg is not None
                 else candidate_pkg,
@@ -9656,6 +10315,7 @@ class PluginDeployerRunner:
                         cpus=cpus,
                         reporter=reporter,
                     )
+                reporter.event("activating", f"正在启动远端候选容器 {cand_id}")
                 cand_launch_info = plugin_ssh_deployer.deploy_remote_container(
                     client,
                     installation_id=cand_id,
@@ -9763,7 +10423,14 @@ class PluginDeployerRunner:
             cand_receipt_doc.pop("requires_inspection", None)
             self._save_uv_receipt(cand_state_dir, cand_receipt_doc)
 
-            if (
+            if runtime_mode == "uv_venv" and manifest.weight_plan is not None:
+                self._prepare_weights(
+                    reporter.job,
+                    activated_cand.installation,
+                    reporter,
+                    ssh_client=client,
+                )
+            elif (
                 runtime_mode == "container"
                 and manifest.asset_manifest_sha256
                 and current_resp.installation.manifest.asset_manifest_sha256
@@ -9860,6 +10527,9 @@ class PluginDeployerRunner:
                                 or ""
                             ),
                             expected_gpu_uuid=binding.physical_gpu_uuid,
+                            expected_driver_version=plugin_ssh_deployer.inspect_remote_host(
+                                client, target_port=old_port
+                            ).gpu_driver(binding.physical_gpu_uuid),
                             expected_registry_id=str(cur_prev.registry_id),
                             expected_artifact=str(old_receipt.get("image") or ""),
                         )
@@ -10083,7 +10753,6 @@ class PluginDeployerRunner:
             (self.state_root / "ssh-targets" / f"{normalized}.json").unlink(
                 missing_ok=True
             )
-        self._clear_update_job_ledger(job_id)
         return {
             "outcome": "succeeded",
             "status": "succeeded",
@@ -10094,6 +10763,8 @@ class PluginDeployerRunner:
             "delivery_mode": "ssh",
             "execution_mode": runtime_mode,
             "artifact": pinned_image,
+            "package_sha256": identity.package_sha256,
+            **remote_platform,
             "cutover_strategy": strategy,
             "routing_switches": 1,
             "transfer_strategy": transfer_strategy,
@@ -10106,378 +10777,262 @@ class PluginDeployerRunner:
         }
 
     def close_all_data_channels(self, *, reason: str = "runner_shutdown") -> None:
-        for reg_id, sess in list(self._inference_data_channels.items()):
-            try:
-                sess.close(reason=reason)
-            except Exception:
-                pass
-            self._inference_data_channels.pop(reg_id, None)
-        for node_id, sess in list(self._training_data_channels.items()):
-            try:
-                sess.close(reason=reason)
-            except Exception:
-                pass
-            self._training_data_channels.pop(node_id, None)
+        for active in self._data_channels.values():
+            active.session.close(reason=reason)
+        for active in self._data_channels.values():
+            active.monitor.join()
+        self._data_channels.clear()
 
-    def _run_remote_consumer_byte_probe(
-        self,
-        *,
-        ssh_client: Any,
-        probe_url: str,
-        expected_sha256: str | None,
-        execution_mode: str,
-        container_name: str | None,
-        container_network_mode: str,
-    ) -> tuple[bool, str, str]:
-        """Run an authorized byte probe inside the actual consumer network namespace."""
-        py_probe = (
-            "import hashlib, sys, urllib.request; "
-            "req = urllib.request.Request(sys.argv[1], method='GET'); "
-            "opener = urllib.request.build_opener(urllib.request.ProxyHandler({})); "
-            "resp = opener.open(req, timeout=8); "
-            "data = resp.read(); "
-            "print(resp.status, len(data), hashlib.sha256(data).hexdigest())"
-        )
-        use_container_ns = (
-            execution_mode == "container"
-            and container_network_mode != "host"
-            and bool(container_name)
-        )
-        namespace = "container" if use_container_ns else "host"
-        if use_container_ns:
-            cmd = (
-                f"docker exec {shlex.quote(str(container_name))} "
-                f"python3 -c {shlex.quote(py_probe)} {shlex.quote(probe_url)}"
-            )
-        else:
-            cmd = f"python3 -c {shlex.quote(py_probe)} {shlex.quote(probe_url)}"
+    def _report_disconnected(self, state: Mapping[str, Any], reason: str) -> None:
         try:
-            _stdin, stdout, stderr = ssh_client.exec_command(cmd, timeout=15)
-            exit_status = stdout.channel.recv_exit_status()
-            out_text = stdout.read().decode("utf-8", errors="replace").strip()
-            err_text = stderr.read().decode("utf-8", errors="replace").strip()
-        except Exception as exc:
-            return False, namespace, f"消费端命名空间({namespace})探测执行异常：{exc}"
-        if exit_status != 0:
-            return (
-                False,
-                namespace,
-                f"消费端命名空间({namespace})探测失败（exit={exit_status}）：{err_text or out_text}",
+            self.transport.post_runner_api(
+                _CHANNEL_STATE_PATH,
+                {
+                    **state,
+                    "state": "disconnected",
+                    "forwarder_pid": None,
+                    "consumer_probe_ok": False,
+                    "control_path_verified": False,
+                    "reason": reason,
+                },
+                timeout=4,
             )
-        parts = out_text.split()
-        if len(parts) < 3 or parts[0] != "200":
-            return (
-                False,
-                namespace,
-                f"消费端命名空间({namespace})探测返回非 200：{out_text}",
-            )
-        if expected_sha256 and parts[2].lower() != expected_sha256.lower():
-            return (
-                False,
-                namespace,
-                f"消费端命名空间({namespace})探测字节摘要不匹配（expected={expected_sha256[:12]}, got={parts[2][:12]}）",
-            )
-        return (
-            True,
-            namespace,
-            f"消费端命名空间({namespace})字节探测通过（bytes={parts[1]}）",
-        )
+        except DeployerRunnerError as exc:
+            if exc.http_status != 409:
+                sys.stderr.write("无法上报 SSH 通道断开状态，已关闭本地会话。\n")
 
-    def _open_inference_data_channel(
-        self, job: dict[str, Any], reporter: _JobProgressReporter
-    ) -> dict[str, Any]:
-        import plugin_data_channel
+    def _watch_data_channel(
+        self, session: RestrictedSshChannelSession, state: Mapping[str, Any]
+    ) -> None:
+        reason = "transport_disconnected"
+        while session.is_active:
+            remaining = session.expires_at_monotonic - time.monotonic()
+            if session.closed.wait(min(_CHANNEL_HEARTBEAT_SECONDS, remaining)):
+                break
+            if not session.is_active:
+                break
+            try:
+                self.transport.post_runner_api(_CHANNEL_STATE_PATH, state, timeout=4)
+            except DeployerRunnerError as exc:
+                reason = (
+                    "authorization_revoked"
+                    if exc.http_status == 409
+                    else "heartbeat_failed"
+                )
+                break
+        session.close(reason=reason)
+        if session.close_reason not in {
+            "operator_disconnected",
+            "superseded",
+            "authorization_revoked",
+        }:
+            self._report_disconnected(state, session.close_reason)
 
-        payload = job.get("payload") or {}
-        registry_id = str(payload.get("registry_id") or "").strip()
-        if not registry_id:
-            raise DeployerRunnerError("缺少 registry_id，无法建立受限推理数据通道。")
-        remote_bind_port = int(payload.get("remote_bind_port") or 0)
-        ttl_seconds = max(60, int(payload.get("ttl_seconds") or 3600))
-        channel_epoch = int(payload.get("channel_epoch") or 1)
-        execution_mode = str(payload.get("execution_mode") or "uv_venv").strip().lower()
-        container_name = str(payload.get("container_name") or "").strip() or None
-        container_network_mode = (
-            str(payload.get("container_network_mode") or "bridge").strip().lower()
+    def _channel_container_id(self, payload: Mapping[str, Any]) -> str | None:
+        installation_id, _, receipt = self._require_owned_state(
+            payload["installation_id"]
         )
-        consumer_access_host = (
-            str(payload.get("consumer_access_host") or "127.0.0.1").strip()
-            or "127.0.0.1"
-        )
-        probe_token = str(payload.get("probe_token") or "").strip() or None
-        probe_sha256 = str(payload.get("probe_sha256") or "").strip() or None
-
+        target = receipt.get("ssh_target") or {}
         if (
-            execution_mode == "container"
-            and container_network_mode != "host"
-            and consumer_access_host in {"127.0.0.1", "localhost", "::1"}
-            and not container_name
+            receipt.get("delivery_mode") != "ssh"
+            or receipt.get("phase") != "active"
+            or receipt.get("registry_id") != payload["registry_id"]
+            or receipt.get("execution_mode") != payload["execution_mode"]
+            or target.get("installation_id") != installation_id
+            or any(
+                target.get(key) != payload[key]
+                for key in (
+                    "ssh_host",
+                    "ssh_port",
+                    "ssh_username",
+                    "expected_host_key_fingerprint",
+                )
+            )
         ):
-            raise DeployerRunnerError(
-                "桥接容器不能直接把远端宿主 127.0.0.1 当作容器回环，需提供容器标识并在容器网络命名空间内完成字节探测。"
-            )
+            raise DeployerRunnerError("通道目标与当前 SSH 安装收据不匹配")
+        if payload["execution_mode"] == "uv_venv":
+            return None
+        container_id = (receipt.get("launch") or {}).get("container_id")
+        if not container_id:
+            raise DeployerRunnerError("缺少 SSH 安装收据中的容器启动身份")
+        return container_id
 
-        cred_id = str(payload.get("ssh_ephemeral_cred_id") or "").strip()
-        if not cred_id:
-            raise DeployerRunnerError(
-                "建立受限推理数据通道需要一次性 SSH 凭据（ssh_ephemeral_cred_id）。"
-            )
-        cred = self._consume_ephemeral_ssh_credential(
-            cred_id, action="open_inference_data_channel"
+    def _open_data_channel(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        from plugin_data_channel import (
+            RestrictedSshDataChannelSession,
+            fetch_granted_input_from_api,
         )
-        ssh_host = str(payload.get("ssh_host") or cred.get("host") or "").strip()
-        ssh_port = int(payload.get("ssh_port") or cred.get("port") or 22)
-        ssh_username = str(
-            payload.get("ssh_username") or cred.get("username") or ""
-        ).strip()
-        expected_fp = str(
-            payload.get("expected_host_key_fingerprint")
-            or cred.get("expected_host_key_fingerprint")
-            or ""
-        ).strip()
+        import plugin_ssh_deployer
+        from training_data_channel import RestrictedSshTrainingChannelSession
 
-        prev = self._inference_data_channels.pop(registry_id, None)
-        if prev is not None:
-            try:
-                prev.close(reason="superseded_by_reauthorize")
-            except Exception:
-                pass
-
-        api_base = self.api_url.rstrip("/")
-        runner_token = self.api_token or ""
-
-        def _fetch_input(token: str) -> plugin_data_channel.UpstreamInputFetchResult:
-            return plugin_data_channel.fetch_granted_input_from_api(
-                api_base_url=api_base,
-                runner_token=runner_token,
-                registry_id=registry_id,
-                grant_token=token,
-                timeout_seconds=30.0,
-            )
-
-        session = plugin_data_channel.RestrictedSshDataChannelSession(
-            registry_id=registry_id,
-            remote_bind_port=remote_bind_port,
-            expires_at_monotonic=time.monotonic() + ttl_seconds,
-            fetcher=_fetch_input,
-        )
-        session.open_ssh(
-            host=ssh_host,
-            port=ssh_port,
-            username=ssh_username,
-            expected_fingerprint=expected_fp,
-            auth_method=str(cred.get("auth_method") or "private_key"),  # type: ignore[arg-type]
-            password=cred.get("ssh_password"),
-            private_key_pem=cred.get("ssh_private_key"),
-            passphrase=cred.get("ssh_passphrase"),
-        )
+        payload = job["payload"]
+        action, job_id = job["action"], job["id"]
+        field = _OPEN_CHANNELS[action]
+        target = payload[field]
+        key = (field, target)
+        training = field == "node_id"
+        epoch = payload["channel_epoch"]
+        state = {
+            "deployment": self.deployment,
+            "job_id": job_id,
+            "runner_id": self.runner_id,
+            field: target,
+            "channel_epoch": epoch,
+            "consumer_access_host": "127.0.0.1",
+            "consumer_probe_namespace": "container"
+            if not training and payload["execution_mode"] == "container"
+            else "host",
+        }
+        client = None
+        session = None
+        failure = "SSH 通道授权已过期或目标无效"
         try:
-            probe_ok = True
-            probe_ns = "host"
-            probe_detail = "已建立受限 SSH 推理数据通道。"
-            if probe_token:
-                probe_url = (
-                    f"http://{consumer_access_host}:{remote_bind_port}"
-                    f"/inference-inputs/{probe_token}"
-                )
-                probe_ok, probe_ns, probe_detail = self._run_remote_consumer_byte_probe(
-                    ssh_client=session._client,
-                    probe_url=probe_url,
-                    expected_sha256=probe_sha256,
-                    execution_mode=execution_mode,
-                    container_name=container_name,
-                    container_network_mode=container_network_mode,
-                )
-                if not probe_ok:
-                    raise DeployerRunnerError(probe_detail)
-        except Exception:
-            session.close(reason="consumer_probe_failed")
-            raise
-
-        self._inference_data_channels[registry_id] = session
-        reporter.event(
-            "data_channel_connected",
-            probe_detail,
-            kind="success",
-        )
-        return {
-            "registry_id": registry_id,
-            "channel_epoch": channel_epoch,
-            "state": "connected",
-            "forwarder_pid": os.getpid(),
-            "remote_bind_port": remote_bind_port,
-            "consumer_access_host": consumer_access_host,
-            "consumer_probe_ok": probe_ok,
-            "consumer_probe_namespace": probe_ns,
-            "consumer_probe_detail": probe_detail,
-            "owner_runner_id": self.runner_id,
-        }
-
-    def _close_inference_data_channel(
-        self, job: dict[str, Any], reporter: _JobProgressReporter
-    ) -> dict[str, Any]:
-        payload = job.get("payload") or {}
-        registry_id = str(payload.get("registry_id") or "").strip()
-        reason = str(payload.get("reason") or "operator_disconnected").strip()
-        sess = self._inference_data_channels.pop(registry_id, None)
-        closed = False
-        if sess is not None:
-            try:
-                sess.close(reason=reason)
-                closed = True
-            except Exception:
-                pass
-        reporter.event(
-            "data_channel_closed",
-            "受限推理数据通道已关闭并回收远端转发端口。",
-            kind="info",
-        )
-        return {
-            "registry_id": registry_id,
-            "closed": closed,
-            "reason": reason,
-        }
-
-    def _open_training_data_channel(
-        self, job: dict[str, Any], reporter: _JobProgressReporter
-    ) -> dict[str, Any]:
-        import training_data_channel
-
-        payload = job.get("payload") or {}
-        node_id = str(payload.get("node_id") or "").strip()
-        if not node_id:
-            raise DeployerRunnerError("缺少 node_id，无法建立受限训练控制与数据通道。")
-        remote_bind_port = int(payload.get("remote_bind_port") or 0)
-        ttl_seconds = max(60, int(payload.get("ttl_seconds") or 3600))
-        channel_epoch = int(payload.get("channel_epoch") or 1)
-        allowed_purpose = str(payload.get("allowed_purpose") or "node").strip()
-        expected_token_sha256 = (
-            str(payload.get("expected_token_sha256") or "").strip() or None
-        )
-        probe_token = str(payload.get("probe_token") or "").strip() or None
-        probe_sha256 = str(payload.get("probe_sha256") or "").strip() or None
-        cred_id = str(payload.get("ssh_ephemeral_cred_id") or "").strip()
-        if not cred_id:
-            raise DeployerRunnerError(
-                "建立受限训练通道需要一次性 SSH 凭据（ssh_ephemeral_cred_id）。"
+            reporter.event(
+                "preparing", "正在核验 SSH 通道的目标、授权代次和一次性凭据。"
             )
-        cred = self._consume_ephemeral_ssh_credential(
-            cred_id, action="open_training_data_channel"
-        )
-        ssh_host = str(payload.get("ssh_host") or cred.get("host") or "").strip()
-        ssh_port = int(payload.get("ssh_port") or cred.get("port") or 22)
-        ssh_username = str(
-            payload.get("ssh_username") or cred.get("username") or ""
-        ).strip()
-        expected_fp = str(
-            payload.get("expected_host_key_fingerprint")
-            or cred.get("expected_host_key_fingerprint")
-            or ""
-        ).strip()
-
-        prev = self._training_data_channels.pop(node_id, None)
-        if prev is not None:
-            try:
-                prev.close(reason="superseded_by_reauthorize")
-            except Exception:
-                pass
-
-        api_base = self.api_url.rstrip("/")
-
-        def _forward_training(
-            req: training_data_channel.ParsedRestrictedTrainingRequest,
-            body: bytes,
-        ) -> training_data_channel.UpstreamForwardResult:
-            return training_data_channel.forward_restricted_training_request_to_api(
-                api_base_url=api_base,
-                parsed=req,
-                body=body,
-                timeout_seconds=60.0,
+            expires_at = datetime.fromisoformat(payload["expires_at"])
+            remaining = min(
+                (expires_at - datetime.now(UTC)).total_seconds(), payload["ttl_seconds"]
             )
+            deadline = time.monotonic() + remaining
+            previous = self._data_channels.get(key)
+            if remaining <= 0 or (previous and previous.session.channel_epoch >= epoch):
+                raise DeployerRunnerError(failure)
+            if training:
+                slots = payload["training_slots"]
+                slot_ids = [item["slot_id"] for item in slots]
+                slot_purposes = {
+                    item["token_sha256"]: item["purpose"] for item in slots
+                }
+                if (
+                    not slots
+                    or len(slot_purposes) != len(slots)
+                    or not all(
+                        _DEPLOYMENT_RE.fullmatch(value) for value in [target, *slot_ids]
+                    )
+                    or any(
+                        p not in {"training", "preview"} for p in slot_purposes.values()
+                    )
+                ):
+                    raise DeployerRunnerError(failure)
+            else:
+                container_id = self._channel_container_id(payload)
 
-        session = training_data_channel.RestrictedSshTrainingChannelSession(
-            node_id=node_id,
-            remote_bind_port=remote_bind_port,
-            expires_at_monotonic=time.monotonic() + ttl_seconds,
-            forwarder=_forward_training,
-            allowed_purpose=allowed_purpose,  # type: ignore[arg-type]
-            expected_token_sha256=expected_token_sha256,
-        )
-        session.open_ssh(
-            host=ssh_host,
-            port=ssh_port,
-            username=ssh_username,
-            expected_fingerprint=expected_fp,
-            auth_method=str(cred.get("auth_method") or "private_key"),  # type: ignore[arg-type]
-            password=cred.get("ssh_password"),
-            private_key_pem=cred.get("ssh_private_key"),
-            passphrase=cred.get("ssh_passphrase"),
-        )
-        try:
-            probe_ok = True
-            control_ok = True
-            probe_detail = "受限训练控制与数据通道已连通。"
-            if probe_token:
-                probe_url = (
-                    f"http://127.0.0.1:{remote_bind_port}"
-                    f"/training-data/inputs/{probe_token}"
+            failure = "无法领取本次通道作业的一次性 SSH 凭据和探测授权"
+            cred = self._consume_ephemeral_ssh_credential(
+                payload["ephemeral_credential_id"], action=action, job_id=job_id
+            )
+            token, digest = cred["probe_token"], cred["probe_sha256"]
+            if (
+                not re.fullmatch(r"probe_[A-Za-z0-9_-]{10,122}", token)
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or cred["auth_method"] not in {"password", "private_key"}
+            ):
+                raise DeployerRunnerError(failure)
+
+            failure = "SSH 主机指纹核验、认证或受限通道建立失败"
+            if previous:
+                previous.session.close(reason="superseded")
+                previous.monitor.join()
+                self._data_channels.pop(key)
+            client = self._open_pinned_ssh_client(
+                host=payload["ssh_host"],
+                port=payload["ssh_port"],
+                username=payload["ssh_username"],
+                expected_fingerprint=payload["expected_host_key_fingerprint"],
+                cred=cred,
+            )
+            del cred
+            port = payload["remote_bind_port"]
+            session_type = (
+                RestrictedSshTrainingChannelSession
+                if training
+                else RestrictedSshDataChannelSession
+            )
+            session = session_type(
+                client=client,
+                channel_epoch=epoch,
+                remote_bind_port=port,
+                expires_at_monotonic=deadline,
+            )
+            if not session.is_active:
+                raise DeployerRunnerError(failure)
+            reporter.event("activating", "正在从实际消费端验证受限 SSH 回程。")
+            if training:
+                session.start(api_base_url=self.api_url, slot_purposes=slot_purposes)
+                failure = "远端训练槽位到平台的数据回程探测失败"
+                session.probe(token, digest, node=target, slot=slot_ids[0])
+                failure = "远端训练槽位到平台的控制回程探测失败"
+                session.probe(
+                    token, digest, node=target, slot=slot_ids[0], control=True
                 )
-                probe_ok, _ns, probe_detail = self._run_remote_consumer_byte_probe(
-                    ssh_client=session._client,
-                    probe_url=probe_url,
-                    expected_sha256=probe_sha256,
-                    execution_mode="uv_venv",
-                    container_name=None,
-                    container_network_mode="host",
+                failure = "训练槽位控制通道配置同步失败"
+                plugin_ssh_deployer.sync_remote_training_channel(
+                    client, node_id=target, slot_ids=slot_ids, control_channel_port=port
                 )
-                if not probe_ok:
-                    raise DeployerRunnerError(probe_detail)
+            else:
+
+                def fetch(grant_token: str):
+                    return fetch_granted_input_from_api(
+                        api_base_url=self.api_url,
+                        runner_token=self.api_token,
+                        registry_id=target,
+                        grant_token=grant_token,
+                    )
+
+                session.start(fetch, container_id=container_id)
+                failure = "远端推理消费端到平台的授权数据回程探测失败"
+                session.probe(token, digest, container_id=container_id)
+
+            failure = "SSH 通道已失效或平台未确认本次探测"
+            if time.monotonic() - self._last_heartbeat >= 10:
+                self.write_heartbeat()
+            if not session.is_active:
+                raise DeployerRunnerError(failure)
+            state.update(
+                state="connected",
+                forwarder_pid=os.getpid(),
+                consumer_probe_ok=True,
+                control_path_verified=training,
+            )
+            self.transport.post_runner_api(_CHANNEL_STATE_PATH, state, timeout=4)
+            monitor = threading.Thread(
+                target=self._watch_data_channel, args=(session, state), daemon=True
+            )
+            monitor.start()
+            self._data_channels[key] = _ActiveChannel(job_id, session, monitor)
         except Exception:
-            session.close(reason="training_channel_probe_failed")
-            raise
+            if session is not None:
+                session.close(reason="open_failed")
+            elif client is not None:
+                client.close()
+            self._report_disconnected(state, failure)
+            raise DeployerRunnerError(failure, rolled_back=True) from None
 
-        self._training_data_channels[node_id] = session
-        reporter.event(
-            "training_data_channel_connected",
-            probe_detail,
-            kind="success",
-        )
-        return {
-            "node_id": node_id,
-            "channel_epoch": channel_epoch,
-            "state": "connected",
-            "forwarder_pid": os.getpid(),
-            "remote_bind_port": remote_bind_port,
-            "training_api_url": f"http://127.0.0.1:{remote_bind_port}/api/v1/internal/training",
-            "consumer_probe_ok": probe_ok,
-            "control_path_verified": control_ok,
-            "owner_runner_id": self.runner_id,
-        }
+        result = {**state, "remote_bind_port": port, "owner_runner_id": self.runner_id}
+        if training:
+            result["training_api_url"] = (
+                f"http://127.0.0.1:{port}/api/v1/internal/training"
+            )
+        return result
 
-    def _close_training_data_channel(
+    def _close_data_channel(
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
-        payload = job.get("payload") or {}
-        node_id = str(payload.get("node_id") or "").strip()
-        reason = str(payload.get("reason") or "operator_disconnected").strip()
-        sess = self._training_data_channels.pop(node_id, None)
-        closed = False
-        if sess is not None:
-            try:
-                sess.close(reason=reason)
-                closed = True
-            except Exception:
-                pass
-        reporter.event(
-            "training_data_channel_closed",
-            "受限训练控制与数据通道已关闭并回收远端转发端口。",
-            kind="info",
-        )
-        return {
-            "node_id": node_id,
-            "closed": closed,
-            "reason": reason,
-        }
+        field = _CLOSE_CHANNELS[job["action"]]
+        payload = job["payload"]
+        target, epoch = payload[field], payload["channel_epoch"]
+        key = (field, target)
+        reporter.event("stopping", "正在回收对应授权代次的受限 SSH 通道。")
+        active = self._data_channels.get(key)
+        closed = active is not None and active.session.channel_epoch == epoch
+        if active is not None and closed:
+            active.session.close(reason="operator_disconnected")
+            active.monitor.join()
+            self._data_channels.pop(key)
+        return {field: target, "channel_epoch": epoch, "closed": closed}
 
     def run_job(self, job: dict[str, Any]) -> dict[str, Any]:
         reporter = _JobProgressReporter(
@@ -10496,6 +11051,8 @@ class PluginDeployerRunner:
                 result = self._deploy_inference_ssh(job, reporter)
             elif action == "manage_inference_ssh":
                 result = self._manage_inference_ssh(job, reporter)
+            elif action == "prepare_inference_weights":
+                result = self._prepare_local_weights(job, reporter)
             elif action == "update_inference_plugin":
                 result = self._update_inference_plugin(job, reporter)
             elif action == "start_inference_container":
@@ -10522,14 +11079,10 @@ class PluginDeployerRunner:
                 result = self._manage_notification_channel_container(
                     job, reporter, op="retire"
                 )
-            elif action == "open_inference_data_channel":
-                result = self._open_inference_data_channel(job, reporter)
-            elif action == "close_inference_data_channel":
-                result = self._close_inference_data_channel(job, reporter)
-            elif action == "open_training_data_channel":
-                result = self._open_training_data_channel(job, reporter)
-            elif action == "close_training_data_channel":
-                result = self._close_training_data_channel(job, reporter)
+            elif action in _OPEN_CHANNELS:
+                result = self._open_data_channel(job, reporter)
+            elif action in _CLOSE_CHANNELS:
+                result = self._close_data_channel(job, reporter)
             else:
                 raise DeployerRunnerError(f"不支持的部署动作：{action}")
             reporter.event(
@@ -10541,19 +11094,39 @@ class PluginDeployerRunner:
                 kind="success",
                 result=result,
             )
+            if action == "update_inference_plugin" and job["status"] == "succeeded":
+                self._clear_update_job_ledger(job["id"])
             self.write_heartbeat()
             return job
         except Exception as exc:
+            if action in _OPEN_CHANNELS and job["status"] != "succeeded":
+                for active in self._data_channels.values():
+                    if active.job_id == job["id"]:
+                        active.session.close(reason="job_failed")
+                        active.monitor.join()
+                        break
             rolled_back = isinstance(exc, DeployerRunnerError) and exc.rolled_back
             err_result = (
                 exc.result
                 if isinstance(exc, DeployerRunnerError) and exc.result is not None
                 else None
             )
-            if action in {"build_plugin_image", "logs_inference_container"} or (
+            if (err_result or {}).get("requires_inspection") or (
+                action == "update_inference_plugin"
+                and (self.state_root / "update-jobs" / f"{job['id']}.json").is_file()
+            ):
+                uncertain = True
+            elif action in {
+                "build_plugin_image",
+                "logs_inference_container",
+                "prepare_inference_weights",
+            } or (
                 action == "manage_inference_ssh"
-                and job.get("payload", {}).get("operation")
-                in {"logs", "reauth_preflight"}
+                and (
+                    job["payload"].get("pending_start_job_id")
+                    or job["payload"].get("operation")
+                    in {"logs", "reauth_preflight", "prepare_weights"}
+                )
             ):
                 uncertain = False
             elif rolled_back:
@@ -10578,13 +11151,24 @@ class PluginDeployerRunner:
             return job
 
     def poll_once(self) -> dict[str, Any] | None:
+        for key, active in list(self._data_channels.items()):
+            if not active.monitor.is_alive():
+                del self._data_channels[key]
         self.write_heartbeat()
         claimed = self.transport.claim_next_job(
             deployment=self.deployment, runner_id=self.runner_id
         )
         if claimed is None:
-            from plugin_bundle_exporter import poll_and_execute_bundle_export_once
-
+            if not self._bundle_export_available:
+                return None
+            try:
+                from plugin_bundle_exporter import poll_and_execute_bundle_export_once
+            except ModuleNotFoundError as exc:
+                missing = exc.name or ""
+                if missing == "app" or missing.startswith("app."):
+                    self._bundle_export_available = False
+                    return None
+                raise
             return poll_and_execute_bundle_export_once(self)
         return self.run_job(claimed)
 
@@ -10592,15 +11176,24 @@ class PluginDeployerRunner:
         self, *, poll_interval: float = 2.0, stop_event: threading.Event | None = None
     ) -> None:
         stopper = stop_event or threading.Event()
-        while not stopper.is_set():
-            try:
-                self.poll_once()
-            except Exception as exc:
-                sys.stderr.write(
-                    f"[{_utc_now_iso()}] plugin-deployer poll warning: {exc}\n"
-                )
-                sys.stderr.flush()
-            stopper.wait(poll_interval)
+        refresh = threading.Thread(
+            target=self._keep_channel_owner_online, args=(stopper,), daemon=True
+        )
+        refresh.start()
+        try:
+            while not stopper.is_set():
+                try:
+                    self.poll_once()
+                except Exception as exc:
+                    sys.stderr.write(
+                        f"[{_utc_now_iso()}] plugin-deployer poll warning: {exc}\n"
+                    )
+                    sys.stderr.flush()
+                stopper.wait(poll_interval)
+        finally:
+            stopper.set()
+            self.close_all_data_channels()
+            refresh.join()
 
 
 def _load_json_file(path: str | None) -> Any:
@@ -10895,9 +11488,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     runner.recover(acknowledged=args.acknowledge_job)
     if args.once:
-        runner.poll_once()
+        try:
+            runner.poll_once()
+        finally:
+            runner.close_all_data_channels()
         return 0
-    runner.run_forever(poll_interval=args.poll_interval)
+    if threading.current_thread() is not threading.main_thread():
+        runner.run_forever(poll_interval=args.poll_interval)
+        return 0
+    stopper = threading.Event()
+    previous = signal.signal(signal.SIGTERM, lambda *_: stopper.set())
+    try:
+        runner.run_forever(poll_interval=args.poll_interval, stop_event=stopper)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     return 0
 
 

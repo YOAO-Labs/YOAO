@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { ShortcutMatchMode } from "@/api/auth";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PolygonDraftHandle } from "../stage/tools";
 import { isWorkbenchInteractionBlocked } from "./workbenchInteractionGuards";
 
 import {
   dispatchKey,
-  ARROW_KEY_SET,
   hotkeyIgnoreToken,
   isMaskContextHotkey,
   isMaskHotkeyBlocked,
@@ -16,15 +16,13 @@ import { nextInCategory, nextCategory } from "../stage/frameObjectCycle";
 import { aiBoxOnFrame } from "../stage/aiBoxFrames";
 import type { UseMaskEditorReturn } from "./useMaskEditor";
 import { canEditMask } from "./canEditMask";
-import { bboxGeom } from "./transforms";
+import { useWorkbenchFocusLoss } from "./useWorkbenchFocusLoss";
+import type { useBboxNudges } from "./useBboxNudges";
 import type { useWorkbenchState, VideoTool } from "./useWorkbenchState";
 import type { useAnnotationHistory } from "./useAnnotationHistory";
-import type { AnnotationResponse, Geometry } from "@/types";
+import type { AnnotationResponse } from "@/types";
 import type { AiBox } from "./transforms";
 import type { VideoStageControls } from "../stage/videoStageControls";
-import { supportsBBoxNudge } from "../stage/shared/geometry/geometryEditPolicy";
-
-type Geom = { x: number; y: number; w: number; h: number };
 
 interface ToastInput {
   msg: string;
@@ -49,10 +47,6 @@ interface ClipboardLike {
   copySelection: () => number;
   paste: () => Promise<string[]>;
   duplicateSelection: () => Promise<string[]>;
-}
-
-interface UpdateMutationLike {
-  mutate: (vars: { annotationId: string; payload: { geometry: Geometry } }) => void;
 }
 
 export interface UseWorkbenchHotkeysArgs {
@@ -98,7 +92,7 @@ export interface UseWorkbenchHotkeysArgs {
 
   pushToast: (toast: ToastInput) => void;
 
-  stageGeom: { imgW: number; imgH: number };
+  nudges: Pick<ReturnType<typeof useBboxNudges>, "apply" | "flush">;
 
   polygonDraftPoints: [number, number][];
   polygonDraft?: PolygonDraftHandle;
@@ -106,8 +100,6 @@ export interface UseWorkbenchHotkeysArgs {
   submitPolygon: (points: [number, number][]) => void;
   submitPolyline: (points: [number, number][]) => void;
   cancelManualDrawing?: () => boolean;
-
-  updateMutation: UpdateMutationLike;
 
   taskId: string | undefined;
 
@@ -135,14 +127,13 @@ export interface UseWorkbenchHotkeysArgs {
   maskTaskReadOnly?: boolean;
   maskPixelReadOnly?: boolean;
   maskInteractionFrozen?: boolean;
+  shortcutMode?: ShortcutMatchMode;
   shortcutsEffective?: Map<string, EffectiveCommandState>;
 }
 
 export interface UseWorkbenchHotkeysReturn {
   spacePan: boolean;
   markSpacePanDrag: () => void;
-  nudgeMap: Map<string, Geom>;
-  flushNudges: () => void;
 }
 
 export function isWorkbenchInputFocused(el: EventTarget | null): boolean {
@@ -202,14 +193,14 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     setShowHotkeys,
     clipboard,
     pushToast,
-    stageGeom,
+    nudges,
     polygonDraftPoints,
     polygonDraft,
     setPolygonDraftPoints,
     submitPolygon,
     submitPolyline,
     cancelManualDrawing,
-    updateMutation,
+
     taskId,
     disabled = false,
     ignoredKeys,
@@ -235,14 +226,14 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     maskTaskReadOnly = false,
     maskPixelReadOnly = false,
     maskInteractionFrozen = false,
+    shortcutMode,
     shortcutsEffective,
   } = args;
 
   const [spacePan, setSpacePan] = useState(false);
   const videoSpaceDownRef = useRef(false);
   const videoSpaceDraggedRef = useRef(false);
-  const [nudgeMap, setNudgeMap] = useState<Map<string, Geom>>(new Map());
-  const nudgeOrigRef = useRef<Map<string, Geom>>(new Map());
+  const heldArrows = useRef(new Set<string>());
   const reportedConflictsRef = useRef(new Set<string>());
 
   const reportBindingConflict = useCallback(
@@ -265,51 +256,25 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     if (videoSpaceDownRef.current) videoSpaceDraggedRef.current = true;
   }, []);
 
-  useEffect(() => {
-    setNudgeMap(new Map());
-    nudgeOrigRef.current = new Map();
-  }, [taskId]);
-
-  const flushNudges = useCallback(() => {
-    if (nudgeMap.size === 0) return;
-    const cmds: {
-      kind: "update";
-      annotationId: string;
-      before: { geometry: ReturnType<typeof bboxGeom> };
-      after: { geometry: ReturnType<typeof bboxGeom> };
-    }[] = [];
-    nudgeMap.forEach((after, id) => {
-      const before = nudgeOrigRef.current.get(id);
-      if (!before) return;
-      if (
-        before.x === after.x &&
-        before.y === after.y &&
-        before.w === after.w &&
-        before.h === after.h
-      )
-        return;
-      const beforeG = bboxGeom(before);
-      const afterG = bboxGeom(after);
-      updateMutation.mutate({ annotationId: id, payload: { geometry: afterG } });
-      cmds.push({
-        kind: "update",
-        annotationId: id,
-        before: { geometry: beforeG },
-        after: { geometry: afterG },
-      });
-    });
-    if (cmds.length > 0) history.pushBatch(cmds);
-    setNudgeMap(new Map());
-    nudgeOrigRef.current = new Map();
-  }, [nudgeMap, updateMutation, history]);
-
-  useEffect(() => {
-    if (!disabled) return;
+  const resetHeldKeys = useWorkbenchFocusLoss(() => {
     setSpacePan(false);
     videoSpaceDownRef.current = false;
     videoSpaceDraggedRef.current = false;
-    flushNudges();
-  }, [disabled, flushNudges]);
+    if (heldArrows.current.size) {
+      heldArrows.current.clear();
+      void nudges.flush();
+    }
+  });
+  useLayoutEffect(resetHeldKeys, [
+    resetHeldKeys,
+    disabled,
+    taskId,
+    stage,
+    videoMode,
+    sceneMode,
+    s.tool,
+    s.videoTool,
+  ]);
 
   useEffect(() => {
     if (disabled || stage === "threed") return;
@@ -317,7 +282,13 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     const isPolyline = s.tool === "polyline";
     const minPts = isPolyline ? 2 : 3;
     const onKey = (e: KeyboardEvent) => {
-      if (isWorkbenchInteractionBlocked(e)) return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        isWorkbenchInteractionBlocked(e)
+      )
+        return;
       const t = e.target;
       if (
         t instanceof HTMLElement &&
@@ -444,35 +415,6 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
 
   useEffect(() => {
     if (disabled) return;
-    const applyArrowNudge = (dx: number, dy: number) => {
-      const userTargets = s.selectedIds
-        .map((id) => annotationsRef.current.find((a) => a.id === id))
-        .filter(
-          (annotation): annotation is AnnotationResponse =>
-            !!annotation && supportsBBoxNudge(annotation.geometry),
-        );
-      if (userTargets.length === 0) return;
-      const w = stageGeom.imgW || 1;
-      const h = stageGeom.imgH || 1;
-      const ndx = dx / w;
-      const ndy = dy / h;
-      setNudgeMap((prev) => {
-        const next = new Map(prev);
-        for (const ann of userTargets) {
-          const orig = nudgeOrigRef.current.get(ann.id) ?? (ann.geometry as Geom);
-          if (!nudgeOrigRef.current.has(ann.id)) nudgeOrigRef.current.set(ann.id, orig);
-          const cur = next.get(ann.id) ?? orig;
-          next.set(ann.id, {
-            x: Math.max(0, Math.min(1 - cur.w, cur.x + ndx)),
-            y: Math.max(0, Math.min(1 - cur.h, cur.y + ndy)),
-            w: cur.w,
-            h: cur.h,
-          });
-        }
-        return next;
-      });
-    };
-
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isWorkbenchInteractionBlocked(e)) return;
       const activeTool = videoMode ? s.videoTool : s.tool;
@@ -521,7 +463,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
       };
 
       const matcher = shortcutsEffective
-        ? createCommandEventMatcher(e, shortcutsEffective, stage)
+        ? createCommandEventMatcher(e, shortcutsEffective, stage, shortcutMode)
         : null;
 
       const action = dispatchKey(e, {
@@ -592,12 +534,13 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           e.preventDefault();
           videoControlsRef?.current?.togglePlayback();
           return;
+        case "spacePanOn":
+        case "sceneSpaceDown":
         case "videoSpaceDown":
           e.preventDefault();
-          if (!e.repeat) {
-            videoSpaceDownRef.current = true;
-            videoSpaceDraggedRef.current = false;
-          }
+          if (e.repeat) return;
+          videoSpaceDownRef.current = action.type !== "spacePanOn";
+          videoSpaceDraggedRef.current = false;
           setSpacePan(true);
           return;
         case "videoJogPlayback":
@@ -723,22 +666,12 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           );
           if (!hasUser) return;
           e.preventDefault();
-          applyArrowNudge(action.dx, action.dy);
+          if (e.repeat && !heldArrows.current.has(e.key)) return;
+          heldArrows.current.add(e.key);
+          nudges.apply(action.dx, action.dy);
           return;
         }
 
-        case "spacePanOn":
-          e.preventDefault();
-          setSpacePan(true);
-          return;
-        case "sceneSpaceDown":
-          e.preventDefault();
-          if (!e.repeat) {
-            videoSpaceDownRef.current = true;
-            videoSpaceDraggedRef.current = false;
-          }
-          setSpacePan(true);
-          return;
         case "showHotkeys":
           e.preventDefault();
           setShowHotkeys(true);
@@ -996,7 +929,14 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
       if (e.key === " ") {
         setSpacePan(false);
         if ((videoMode || sceneMode) && videoSpaceDownRef.current) {
-          if (!videoSpaceDraggedRef.current && !isWorkbenchInteractionBlocked(e)) {
+          if (
+            !videoSpaceDraggedRef.current &&
+            !e.defaultPrevented &&
+            !e.isComposing &&
+            e.keyCode !== 229 &&
+            !isWorkbenchInputFocused(e.target) &&
+            !isWorkbenchInteractionBlocked(e)
+          ) {
             if (videoMode) {
               videoControlsRef?.current?.togglePlayback();
             } else {
@@ -1007,7 +947,9 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           videoSpaceDraggedRef.current = false;
         }
       }
-      if (ARROW_KEY_SET.has(e.key)) flushNudges();
+      if (heldArrows.current.delete(e.key) && !heldArrows.current.size) {
+        void nudges.flush();
+      }
     };
 
     window.addEventListener("keydown", onKey);
@@ -1032,6 +974,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     requestVideoTool,
     samplingActive,
     videoControlsRef,
+    shortcutMode,
     shortcutsEffective,
     reportBindingConflict,
     s,
@@ -1070,11 +1013,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     setShowHotkeys,
     clipboard,
     pushToast,
-    stageGeom.imgW,
-    stageGeom.imgH,
-    flushNudges,
-    updateMutation,
+    nudges,
   ]);
 
-  return { spacePan, markSpacePanDrag, nudgeMap, flushNudges };
+  return { spacePan, markSpacePanDrag };
 }

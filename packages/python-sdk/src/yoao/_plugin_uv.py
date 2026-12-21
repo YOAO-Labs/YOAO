@@ -30,7 +30,7 @@ from yoao.plugin_artifact_cache import (
     select_target_artifact,
 )
 from yoao_inference_contract.plugin import (
-    PluginImageManifest,
+    InferenceExtensionManifestV1,
     PluginManifest,
     PluginProcessLaunchReceipt,
     PluginResourceBinding,
@@ -75,6 +75,7 @@ class ValidatedUvPackage:
     weights: tuple[WeightArtifactSpec, ...] = ()
     selected_target: TargetArtifactSpec | None = None
     python_requirement: str | None = None
+    declared_execution_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -403,6 +404,42 @@ def _extract_uv_manifest_weights(
     return tuple(parsed)
 
 
+def project_uv_manifest(
+    raw_manifest: Mapping[str, Any],
+    selected_target: TargetArtifactSpec | None,
+    lockfile_sha256: str,
+) -> PluginManifest:
+    metadata = {
+        "artifact",
+        "requires_python",
+        "python_version",
+        "target_artifacts",
+        "weights",
+        "assets",
+    }
+    payload = {k: v for k, v in raw_manifest.items() if k not in metadata}
+    extension = payload.pop("extension", None)
+    if payload.get("extension_point") == "inference":
+        payload["extension"] = {
+            key: value
+            for key, value in (extension or {}).items()
+            if key not in metadata
+        }
+        payload = InferenceExtensionManifestV1.model_validate(
+            payload
+        )._projected_fields()
+    if selected_target is not None and selected_target.entrypoint:
+        payload["entrypoint"] = list(selected_target.entrypoint)
+    payload["execution_mode"] = "uv_venv"
+    payload["lockfile_sha256"] = lockfile_sha256
+    manifest = PluginManifest.model_validate(payload)
+    if manifest.weight_plan is not None and _extract_uv_manifest_weights(
+        raw_manifest, selected_target
+    ):
+        raise UvPluginError("按需权重清单不能同时指定安装时下载的权重")
+    return manifest
+
+
 def validate_uv_package_source(
     package_dir: Path,
     *,
@@ -543,29 +580,9 @@ def validate_uv_package_source(
             f"（期望 {selected_target.lockfile_sha256[:12]}，实际 {lockfile_sha256[:12]}）"
         )
 
-    manifest_payload = {
-        **raw_manifest,
-        "execution_mode": "uv_venv",
-        "lockfile_sha256": lockfile_sha256,
-    }
-    if selected_target is not None and selected_target.entrypoint:
-        manifest_payload["entrypoint"] = list(selected_target.entrypoint)
-    for extra_key in (
-        "artifact",
-        "requires_python",
-        "python_version",
-        "target_artifacts",
-        "weights",
-        "extension",
-        "assets",
-    ):
-        manifest_payload.pop(extra_key, None)
     try:
-        image_manifest = PluginImageManifest.model_validate(manifest_payload)
-        manifest = PluginManifest.model_validate(
-            {**image_manifest.model_dump(mode="python"), "artifact": None}
-        )
-    except Exception as exc:
+        manifest = project_uv_manifest(raw_manifest, selected_target, lockfile_sha256)
+    except ValueError as exc:
         raise UvPluginError(f"uv_venv 插件清单校验失败：{exc}") from exc
 
     assert manifest.entrypoint is not None
@@ -581,6 +598,9 @@ def validate_uv_package_source(
         weights=weights,
         selected_target=selected_target,
         python_requirement=python_requirement,
+        declared_execution_mode=raw_manifest.get(
+            "execution_mode", extension.get("execution_mode")
+        ),
     )
 
 
@@ -720,6 +740,7 @@ def ensure_isolated_venv(
 
     venv_cmd = [resolved_uv, "venv", "--no-project", "--relocatable"]
     if normalized_pref:
+        clean_env["UV_PYTHON"] = normalized_pref
         venv_cmd.extend(["--python", normalized_pref])
     venv_cmd.append(str(staging_dir))
 
@@ -837,6 +858,7 @@ def spawn_uv_plugin_process(
     venv_dir: Path,
     state_dir: Path,
     entrypoint: Sequence[str],
+    lockfile_path: Path,
     lockfile_sha256: str,
     entrypoint_sha256: str,
     host_port: int,
@@ -846,6 +868,7 @@ def spawn_uv_plugin_process(
     launch_generation: int = 1,
     plugin_id: str | None = None,
     plugin_version: str | None = None,
+    manifest: PluginManifest | None = None,
     popen_fn: Any = subprocess.Popen,
 ) -> tuple[PluginProcessLaunchReceipt, str | None]:
     _check_non_root_runtime()
@@ -871,6 +894,7 @@ def spawn_uv_plugin_process(
         "HOME": str(data_dir),
         "VIRTUAL_ENV": str(venv_dir),
         "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
         "YOAO_PLUGIN_DATA_DIR": str(data_dir),
         "YOAO_PLUGIN_AUTH_TOKEN_FILE": str(token_file),
         "YOAO_PLUGIN_TOKEN_FILE": str(token_file),
@@ -879,9 +903,16 @@ def spawn_uv_plugin_process(
         "YOAO_PLUGIN_REGISTRY_ID": str(registry_id),
         "ROUTE_REGISTRY_ID": str(registry_id),
         "YOAO_PLUGIN_INSTALLATION_ID": str(installation_id),
+        "YOAO_PLUGIN_LOCKFILE": lockfile_path.relative_to(package_dir).as_posix(),
         "YOAO_PLUGIN_HOST": "127.0.0.1",
         "YOAO_PLUGIN_PORT": str(host_port),
     }
+    if manifest is not None and getattr(manifest, "weight_plan", None) is not None:
+        env["YOAO_PLUGIN_EXECUTION_MODE"] = "uv_venv"
+        env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = str(manifest.asset_manifest_sha256)
+        env["YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY"] = json.dumps(
+            [m.model_dump(mode="json") for m in manifest.managed_model_compatibility]
+        )
     if plugin_id:
         env["YOAO_PLUGIN_ID"] = plugin_id
     if plugin_version:
@@ -1010,6 +1041,29 @@ def verify_process_identity(
         if expected_venv_path not in joined:
             return False, "cmdline_mismatch"
     return True, "running"
+
+
+def uv_process_group_exited(
+    launch: PluginProcessLaunchReceipt, host_boot_id: str | None
+) -> bool:
+    if (
+        not host_boot_id
+        or read_host_boot_id() != host_boot_id
+        or launch.pid <= 1
+        or launch.pgid != launch.pid
+        or not launch.start_ticks
+    ):
+        return False
+    _reap_zombie_child(launch.pid)
+    for probe in (os.kill, os.killpg):
+        try:
+            probe(launch.pid, 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            return False
+        return False
+    return True
 
 
 def _leader_matches_expected(pid: int, expected_start_ticks: str | None) -> bool:

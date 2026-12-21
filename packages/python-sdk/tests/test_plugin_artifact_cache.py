@@ -365,6 +365,28 @@ def test_concurrent_download_dedup_cross_version_reuse_and_ref_counted_cleanup(
         assert cache.ref_count(shared_sha) == 0
 
 
+def test_weight_materialization_rejects_symlink_to_another_installed_file(
+    tmp_path: Path,
+):
+    cache = PluginArtifactCache(tmp_path / "cache")
+    data = tmp_path / "data"
+    (data / "models").mkdir(parents=True)
+    token = data / "token"
+    token.write_bytes(b"private")
+    (data / "models" / "model.pt").symlink_to(token)
+    spec = WeightArtifactSpec(id="detection", path="models/model.pt", sha256="a" * 64)
+    with pytest.raises(ArtifactCacheError, match="符号链接"):
+        cache.materialize_weights_for_owner(
+            [spec],
+            target_data_dir=data,
+            owner_ref="installation:one",
+            plugin_id="detection",
+            plugin_version="1",
+            offline=True,
+        )
+    assert token.read_bytes() == b"private"
+
+
 def test_authorization_and_license_change_isolation_on_cache_hit(tmp_path: Path):
     body = b"RESTRICTED-MODEL-WEIGHT-PAYLOAD" * 512
     digest = hashlib.sha256(body).hexdigest()

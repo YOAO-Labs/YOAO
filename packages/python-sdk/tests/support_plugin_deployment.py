@@ -217,6 +217,10 @@ class Core:
         )
         assert request.receipt.resource == self.result.installation.resource
         assert request.receipt.artifact == self.result.installation.manifest.artifact
+        if self.result.installation.status == "active":
+            if request.receipt.model_dump(mode="json") != self.launch:
+                raise APIStatusError(409, {"error_code": "plugin_revision_conflict"})
+            return self.result
         self.launch = request.receipt.model_dump(mode="json")
         assert request.qualification is not None
         canonical = json.dumps(

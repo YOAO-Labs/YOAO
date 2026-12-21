@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import hashlib
 import http.server
 import io
@@ -668,19 +669,20 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
             json={"target_storage_host": None},
         )
         assert clear_host.status_code == 200
-        auth_ch = await httpx_client.post(
-            "/api/v1/admin/training/nodes/remote-ssh-1/data-channel/authorize",
-            headers=admin_headers,
-            json={"remote_bind_port": 19444, "ttl_seconds": 1800},
+        auth_ch = channel_store.authorize_channel(
+            "remote-ssh-1",
+            remote_bind_port=19444,
+            ttl_seconds=1800,
+            owner_runner_id="runner-1",
         )
-        assert auth_ch.status_code == 200, auth_ch.text
         res_before_connect = remote_channel.resolve_resource_transport(
             remote_resource_id, store=channel_store
         )
         assert res_before_connect.mode == "blocked"
         channel_store.update_forwarder_state(
             "remote-ssh-1",
-            channel_epoch=int(auth_ch.json().get("channel_epoch") or 1),
+            channel_epoch=auth_ch["channel_epoch"],
+            owner_runner_id="runner-1",
             state="connected",
             forwarder_pid=os.getpid(),
             consumer_probe_ok=True,
@@ -964,6 +966,110 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
         remote_channel.set_training_channel_store_override(None)
 
 
+@pytest.mark.parametrize("direction", ["read", "write"])
+def test_training_channel_fences_grants_and_blocks_ambient_lan_fallback(
+    tmp_path, monkeypatch, direction
+):
+    monkeypatch.setattr(settings, "ml_backend_storage_host", "10.88.1.1:9000")
+    store = remote_channel.TrainingRemoteChannelStore(tmp_path)
+    node_id = "remote-gpu"
+    resource_id = f"{node_id}/gpu-0"
+    store.configure_direct_storage_host(node_id, target_storage_host="10.88.1.2:9000")
+    auth = store.authorize_channel(
+        node_id, remote_bind_port=19444, owner_runner_id="runner-1"
+    )
+    report = dict(
+        channel_epoch=auth["channel_epoch"],
+        owner_runner_id="runner-1",
+        state="connected",
+        forwarder_pid=os.getpid(),
+    )
+    assert store.update_forwarder_state(node_id, **report) is None
+    report.update(consumer_probe_ok=True, control_path_verified=True)
+    for change in (
+        {"consumer_probe_ok": None},
+        {"control_path_verified": None},
+        {"owner_runner_id": None},
+        {"owner_runner_id": "other"},
+        {"forwarder_pid": 1},
+    ):
+        assert store.update_forwarder_state(node_id, **{**report, **change}) is None
+    assert store.get_channel(node_id)["state"] == "authorized"
+    assert (
+        remote_channel.resolve_resource_transport(resource_id, store=store).mode
+        == "blocked"
+    )
+
+    connected = store.update_forwarder_state(node_id, **report)
+    resolution = remote_channel.resolve_resource_transport(resource_id, store=store)
+    assert resolution.mode == "ssh_data_channel"
+    binding = dict(
+        direction=direction,
+        purpose="training",
+        node_id=node_id,
+        resource_id=resource_id,
+        expected_channel_epoch=resolution.channel_epoch,
+        project_id=uuid.uuid4(),
+        subject_id=uuid.uuid4(),
+        lease_fence_epoch=1,
+        owner_purpose="training-run",
+        owner_id=uuid.uuid4(),
+        artifact_name="checkpoint.pt",
+        bucket="training-bucket",
+        object_key="k/checkpoint.pt",
+        content_sha256="a" * 64,
+        size_bytes=128,
+    )
+    token, grant, _ = store.issue_grant(**binding)
+    now = datetime.fromisoformat(connected["last_heartbeat_at"]) + timedelta(seconds=40)
+    monkeypatch.setattr(remote_channel, "_utc_now", lambda: now)
+    assert store.authorize_grant_token(token, expected_direction=direction) == grant
+    now += timedelta(seconds=1)
+    assert store.update_forwarder_state(node_id, **report) is None
+    assert (
+        remote_channel.resolve_resource_transport(
+            resource_id, store=store, owner_endpoint_url="http://10.88.1.3:9000"
+        ).mode
+        == "blocked"
+    )
+    with pytest.raises(remote_channel.TrainingChannelError) as read:
+        store.authorize_grant_token(token, expected_direction=direction)
+    assert read.value.status_code == 403
+    with pytest.raises(remote_channel.TrainingChannelError) as issue:
+        store.issue_grant(**binding)
+    assert issue.value.status_code == 409
+
+    renewed = store.authorize_channel(
+        node_id, remote_bind_port=19445, owner_runner_id="runner-1"
+    )
+    assert store.update_forwarder_state(node_id, **report) is None
+    report["channel_epoch"] = renewed["channel_epoch"]
+    store.update_forwarder_state(node_id, **report)
+    with pytest.raises(remote_channel.TrainingChannelError) as stale_route:
+        store.issue_grant(**binding)
+    assert stale_route.value.code == "training_channel_changed"
+    with pytest.raises(remote_channel.TrainingChannelError) as old_grant:
+        store.authorize_grant_token(token, expected_direction=direction)
+    assert old_grant.value.code == "training_channel_disconnected"
+
+    store.update_forwarder_state(
+        node_id,
+        state="disconnected",
+        owner_runner_id="runner-1",
+        channel_epoch=renewed["channel_epoch"],
+    )
+    assert store.update_forwarder_state(node_id, **report) is None
+    assert (
+        remote_channel.resolve_resource_transport(resource_id, store=store).mode
+        == "blocked"
+    )
+    store.configure_direct_storage_host(node_id, target_storage_host="10.88.1.4:9000")
+    direct = remote_channel.resolve_resource_transport(resource_id, store=store)
+    assert (
+        direct.mode == "direct_url" and direct.target_storage_host == "10.88.1.4:9000"
+    )
+
+
 def test_h3_control_channel_api_url_ttl_caps_and_data_only_rejection(
     tmp_path, monkeypatch
 ):
@@ -987,12 +1093,16 @@ def test_h3_control_channel_api_url_ttl_caps_and_data_only_rejection(
 
     store = remote_channel.TrainingRemoteChannelStore(tmp_path / "train-ch")
     auth = store.authorize_channel(
-        "remote-h3-node", remote_bind_port=19444, ttl_seconds=900
+        "remote-h3-node",
+        remote_bind_port=19444,
+        ttl_seconds=900,
+        owner_runner_id="runner-1",
     )
     assert auth["state"] == "authorized"
     store.update_forwarder_state(
         "remote-h3-node",
         channel_epoch=auth["channel_epoch"],
+        owner_runner_id="runner-1",
         state="connected",
         forwarder_pid=os.getpid(),
         consumer_probe_ok=True,
@@ -1006,6 +1116,7 @@ def test_h3_control_channel_api_url_ttl_caps_and_data_only_rejection(
     store.update_forwarder_state(
         "remote-h3-node",
         channel_epoch=auth["channel_epoch"],
+        owner_runner_id="runner-1",
         state="connected",
         forwarder_pid=os.getpid(),
         consumer_probe_ok=True,

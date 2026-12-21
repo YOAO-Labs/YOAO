@@ -156,7 +156,13 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
   PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
   PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
-  PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
+  PLUGIN_DEPLOY_OPERATIONS_DIR: ""
+  PLUGIN_DEPLOYER_STATE_ROOT: ""
+  PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS: ""
+  PLUGIN_CATALOG_GITHUB_TOKEN: ""
+  PLUGIN_CONTROL_API_URL: ""
+  PLUGIN_SCHEDULE_CAPABILITY_DIR: ""
+  PLUGIN_CHANNEL_CAPABILITY_DIR: ""
 
 x-broker-env: &broker-env
   REDIS_URL: ${REDIS_URL:-redis://redis-production:6379/0}
@@ -374,6 +380,10 @@ services:
       IDENTITY_RECOVERY_MAIL_KEY_FILE: ${IDENTITY_RECOVERY_MAIL_KEY_FILE:+/run/secrets/identity_recovery_mail_key}
       PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
       PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
+      PLUGIN_CATALOG_GITHUB_TOKEN: ${PLUGIN_CATALOG_GITHUB_TOKEN:-}
+      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
+      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
+      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -416,6 +426,8 @@ services:
           create_host_path: false
       - duckdb:/var/lib/duckdb:ro
       - plugin_control_state:/var/lib/yoao-plugin-control
+      - plugin_schedule_capability:/run/yoao-plugin-schedule
+      - plugin_channel_capability:/run/yoao-plugin-channel
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -518,6 +530,8 @@ services:
       NOTIFICATION_PUBLISH_DATABASE_URL_FILE: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:+/run/secrets/notification_publish_database_url}
       NOTIFICATION_PUBLISH_REDIS_URL: ${NOTIFICATION_PUBLISH_REDIS_URL:-}
       NOTIFICATION_PUBLISH_REDIS_URL_FILE: ${NOTIFICATION_PUBLISH_REDIS_URL_FILE:+/run/secrets/notification_publish_redis_url}
+      PLUGIN_CONTROL_API_URL: http://api:8000
+      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -543,7 +557,7 @@ services:
         bind:
           create_host_path: false
       - duckdb:/var/lib/duckdb
-      - plugin_control_state:/var/lib/yoao-plugin-control
+      - plugin_schedule_capability:/run/yoao-plugin-schedule:ro
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -560,7 +574,6 @@ services:
     volumes:
       - *assets-source-read-secret
       - *assets-source-write-secret
-      - plugin_control_state:/var/lib/yoao-plugin-control
       - type: bind
         source: ${INSIGHTS_REFRESH_DATABASE_URL_FILE:?Set the maintenance-only Insights refresh DSN file}
         target: /run/secrets/insights_refresh_database_url
@@ -587,6 +600,8 @@ services:
       ASSETS_MASK_CLEANUP_URL: ""
       ASSETS_MASK_CLEANUP_TOKEN: ""
       ASSETS_MASK_CLEANUP_TOKEN_FILE: ""
+      PLUGIN_CONTROL_API_URL: http://api:8000
+      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
     volumes:
       - *jobs-publication-secret
       - *assets-celery-video-secret
@@ -595,7 +610,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *inference-plugin-key-secret
-      - plugin_control_state:/var/lib/yoao-plugin-control
+      - plugin_channel_capability:/run/yoao-plugin-channel:ro
 
   celery-worker-cpu:
     <<: *worker
@@ -611,6 +626,8 @@ services:
           *inference-plugin-key-env,
           *runtime-env,
         ]
+      PLUGIN_CONTROL_API_URL: http://api:8000
+      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
     volumes:
       - *jobs-publication-secret
       - *assets-celery-video-secret
@@ -619,7 +636,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *inference-plugin-key-secret
-      - plugin_control_state:/var/lib/yoao-plugin-control
+      - plugin_channel_capability:/run/yoao-plugin-channel:ro
 
   celery-worker-export:
     <<: *worker
@@ -702,7 +719,6 @@ services:
       NOTIFICATION_PUBLICATION_URL: ${NOTIFICATION_PUBLICATION_URL:-}
     volumes:
       - beat_data:/var/lib/celery
-      - plugin_control_state:/var/lib/yoao-plugin-control
     depends_on:
       redis-production:
         condition: service_healthy
@@ -720,6 +736,8 @@ volumes:
   duckdb:
   beat_data:
   plugin_control_state:
+  plugin_schedule_capability:
+  plugin_channel_capability:
   caddy_data:
   caddy_config:
 

@@ -20,11 +20,22 @@ from pydantic import (
     model_validator,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_inference_contract.plugin_assets import (
+    PluginAssetApprovalState,
+    PluginWeightRequest,
+)
 
+from app.api.v1 import data_channel_jobs as channels
 from app.db.enums import UserRole
 from app.deps import get_db, require_plugin_deployer_auth, require_roles
+from app.services import plugin_cutover
 from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.plugin_control_access import require_schedule_capability
+from app.services.plugin_deployment_candidates import (
+    bind_install_source,
+    check_update_candidate,
+)
 from app.services.plugin_deploy_operations import (
     DeployAction,
     DeployPhase,
@@ -35,8 +46,10 @@ from app.services.plugin_deploy_operations import (
     LogStream,
     PluginDeployJobStore,
     build_request_summary,
+    launch_identity_snapshot,
     plugin_deploy_operations_directory,
     sanitize_job_for_project_admin,
+    utc_now_iso,
 )
 from app.services.plugin_image_resolver import (
     ImageResolveError,
@@ -47,15 +60,10 @@ from app.services.plugin_image_resolver import (
     enrich_deployer_status_with_db_ports,
     inspect_node_readiness,
     onboard_deployer_node,
-    parse_oci_image_reference,
     resolve_oci_image_reference,
     resolve_plugin_target_artifact,
 )
-from yoao.plugin_artifact_cache import (
-    TargetMachineSpec,
-    UnsupportedTargetError,
-    select_target_artifact,
-)
+from yoao.plugin_artifact_cache import TargetMachineSpec
 
 router = APIRouter(
     prefix="/admin/plugin-deployments",
@@ -107,6 +115,7 @@ class PluginCatalogImageOut(BaseModel):
 
 class PluginSshTargetOut(BaseModel):
     installation_id: str
+    pending_start_job_id: str | None = None
     deployment: str | None = None
     ssh_host: str
     ssh_port: int = 22
@@ -184,6 +193,7 @@ class PluginDeployerNodeOut(BaseModel):
     docker_insecure_registries: list[str] = Field(default_factory=list)
     docker_available: bool = True
     uv_available: bool = False
+    supports_data_channels: bool = False
     execution_modes: list[Literal["container", "uv_venv"]] = Field(default_factory=list)
     build_enabled: bool = False
     allowed_build_roots: list[str] = Field(default_factory=list)
@@ -260,6 +270,7 @@ class ManageInferenceContainerPayload(BaseModel):
     expected_revision: StrictInt = Field(ge=1)
     expected_launch_identity: dict[str, Any] | None = None
     tail: StrictInt | None = Field(default=None, ge=1, le=500)
+    weights: PluginWeightRequest | None = None
 
 
 class PluginUpdateActiveJobOut(BaseModel):
@@ -437,7 +448,16 @@ class ManageInferenceSshPayload(BaseModel):
     ssh_private_key: StrictStr | None = Field(default=None, max_length=16384)
     ssh_passphrase: StrictStr | None = Field(default=None, max_length=512)
     runtime_mode: Literal["container", "uv_venv"] = "container"
-    operation: Literal["logs", "restart", "stop", "uninstall", "reauth_preflight"]
+    operation: Literal[
+        "logs",
+        "restart",
+        "stop",
+        "uninstall",
+        "reauth_preflight",
+        "recover",
+        "prepare_weights",
+    ]
+    weights: PluginWeightRequest | None = None
     tail: StrictInt = Field(default=120, ge=1, le=500)
 
 
@@ -457,6 +477,8 @@ class SshFingerprintProbeOut(BaseModel):
 
 class RunnerEphemeralConsumeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    job_id: uuid.UUID | None = None
+    runner_id: StrictStr | None = None
 
     deployment: StrictStr = Field(min_length=1, max_length=64)
     action: (
@@ -464,6 +486,8 @@ class RunnerEphemeralConsumeIn(BaseModel):
             "deploy_inference_ssh",
             "manage_inference_ssh",
             "update_inference_plugin",
+            "open_training_data_channel",
+            "open_inference_data_channel",
         ]
         | None
     ) = None
@@ -471,6 +495,8 @@ class RunnerEphemeralConsumeIn(BaseModel):
 
 
 class RunnerEphemeralConsumeOut(BaseModel):
+    probe_token: str | None = None
+    probe_sha256: str | None = None
     auth_method: Literal["password", "private_key"]
     password: str | None = None
     private_key: str | None = None
@@ -482,6 +508,7 @@ SubmitDeployAction = Literal[
     "deploy_inference_uv",
     "deploy_inference_ssh",
     "manage_inference_ssh",
+    "prepare_inference_weights",
     "start_inference_container",
     "stop_inference_container",
     "retire_inference_container",
@@ -569,6 +596,7 @@ class PluginDeployJobSubmission(BaseModel):
             "deploy_inference_uv": "deploy_uv",
             "deploy_inference_ssh": "deploy_ssh",
             "manage_inference_ssh": "manage_ssh",
+            "prepare_inference_weights": "manage_inference",
             "start_inference_container": "manage_inference",
             "stop_inference_container": "manage_inference",
             "retire_inference_container": "manage_inference",
@@ -584,6 +612,23 @@ class PluginDeployJobSubmission(BaseModel):
             is_set for key, is_set in populated.items() if key != expected_field
         ):
             raise ValueError(f"{self.action} requires {expected_field} payload only")
+        management = self.manage_ssh or self.manage_inference
+        if management is not None:
+            preparing = self.action == "prepare_inference_weights" or (
+                self.manage_ssh is not None
+                and self.manage_ssh.operation == "prepare_weights"
+            )
+            if preparing != (management.weights is not None):
+                raise ValueError("仅准备权重操作需要提交授权和模型选择")
+            if (
+                preparing
+                and self.manage_ssh
+                and (
+                    self.manage_ssh.runtime_mode != "uv_venv"
+                    or self.manage_ssh.expected_revision is None
+                )
+            ):
+                raise ValueError("远程权重管理需要指定 uv 实例和修订号")
         return self
 
     def extract_payload(self) -> dict[str, Any]:
@@ -649,8 +694,25 @@ class ResolvePluginImageOut(BaseModel):
     asset_manifest_sha256: str | None = None
 
 
+class RemoteTargetProbeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: StrictStr = Field(
+        min_length=1, max_length=254, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    )
+    port: StrictInt = Field(default=22, ge=1, le=65535)
+    username: StrictStr = Field(min_length=1, max_length=64)
+    expected_host_key_fingerprint: StrictStr = Field(min_length=1, max_length=128)
+    auth_method: Literal["password", "private_key"]
+    password: StrictStr | None = Field(default=None, max_length=512, repr=False)
+    private_key: StrictStr | None = Field(default=None, max_length=16384, repr=False)
+    passphrase: StrictStr | None = Field(default=None, max_length=512, repr=False)
+
+
 class ResolvePluginTargetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    ssh: RemoteTargetProbeIn | None = None
 
     plugin_id: StrictStr = Field(min_length=1, max_length=128)
     deployment: StrictStr | None = Field(default=None, min_length=1, max_length=64)
@@ -744,6 +806,7 @@ class RunnerSshTargetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     installation_id: uuid.UUID
+    pending_start_job_id: uuid.UUID | None = None
     ssh_host: StrictStr = Field(min_length=1, max_length=254)
     ssh_port: StrictInt = Field(default=22, ge=1, le=65535)
     ssh_username: StrictStr = Field(min_length=1, max_length=64)
@@ -779,6 +842,7 @@ class RunnerHeartbeatIn(BaseModel):
     )
     docker_available: StrictBool = True
     uv_available: StrictBool = False
+    supports_data_channels: StrictBool = False
     execution_modes: list[Literal["container", "uv_venv"]] | None = Field(
         default=None, max_length=4
     )
@@ -850,241 +914,6 @@ class RunnerReconcileIn(BaseModel):
     verified_clean: StrictBool
     message: StrictStr = Field(min_length=1, max_length=2000)
     result: dict[str, Any] | None = None
-
-
-def _match_official_catalog_entry(
-    catalog_id: str | None,
-) -> Any | None:
-    from app.services.plugin_catalog_sync import get_cached_official_plugin_catalog
-
-    cleaned_catalog_id = (catalog_id or "").strip().lower()
-    if not cleaned_catalog_id:
-        return None
-    try:
-        catalog = get_cached_official_plugin_catalog()
-    except Exception:
-        return None
-    for entry in catalog.items:
-        if entry.extension_point != "inference" or entry.source_tier != "official":
-            continue
-        known_ids = {
-            entry.catalog_id.lower(),
-            *(pid.lower() for pid in entry.match_plugin_ids),
-        }
-        if cleaned_catalog_id in known_ids:
-            return entry
-    return None
-
-
-def _entry_official_artifact_candidates(
-    entry: Any,
-) -> tuple[set[str], set[str], set[str]]:
-    """Collect (pinned_or_tag_artifacts, pinned_digests, package_sha256s) from a catalog entry and its target_artifacts."""
-    import json as _json
-
-    artifacts: set[str] = set()
-    digests: set[str] = set()
-    pkg_shas: set[str] = set()
-
-    def _add_artifact(val: Any) -> None:
-        if not isinstance(val, str) or not val.strip():
-            return
-        cleaned = val.strip()
-        artifacts.add(cleaned)
-        if "@sha256:" in cleaned:
-            digests.add(cleaned.split("@", 1)[1].lower())
-
-    _add_artifact(getattr(entry, "artifact", None))
-    raw_manifest = getattr(entry, "raw_manifest_json", None)
-    if isinstance(raw_manifest, str) and raw_manifest.strip():
-        try:
-            parsed = _json.loads(raw_manifest)
-            if isinstance(parsed, dict):
-                _add_artifact(parsed.get("artifact"))
-        except ValueError:
-            pass
-    for target in getattr(entry, "target_artifacts", None) or []:
-        if hasattr(target, "artifact"):
-            _add_artifact(target.artifact)
-            psha = getattr(target, "package_sha256", None)
-            if isinstance(psha, str) and psha.strip():
-                pkg_shas.add(psha.strip().lower())
-        elif isinstance(target, Mapping):
-            _add_artifact(target.get("artifact"))
-            psha = target.get("package_sha256")
-            if isinstance(psha, str) and psha.strip():
-                pkg_shas.add(psha.strip().lower())
-    return artifacts, digests, pkg_shas
-
-
-def _is_verified_official_catalog_entry(catalog_id: str | None) -> bool:
-    return _match_official_catalog_entry(catalog_id) is not None
-
-
-def _is_verified_official_catalog_artifact(
-    catalog_id: str | None,
-    image_ref: str | None,
-    *,
-    raw_image_ref: str | None = None,
-) -> bool:
-    from app.services.plugin_catalog_sync import get_cached_official_plugin_catalog
-
-    cleaned_image = (image_ref or "").strip()
-    cleaned_raw = (raw_image_ref or "").strip()
-    if "@sha256:" not in cleaned_image:
-        return False
-    cleaned_digest = cleaned_image.split("@", 1)[1].lower()
-    cleaned_catalog_id = (catalog_id or "").strip().lower()
-    try:
-        catalog = get_cached_official_plugin_catalog()
-    except Exception:
-        return False
-    for entry in catalog.items:
-        if entry.extension_point != "inference" or entry.source_tier != "official":
-            continue
-        if cleaned_catalog_id:
-            known_ids = {
-                entry.catalog_id.lower(),
-                *(pid.lower() for pid in entry.match_plugin_ids),
-            }
-            if cleaned_catalog_id not in known_ids:
-                continue
-        artifacts, digests, _ = _entry_official_artifact_candidates(entry)
-        if cleaned_image in artifacts:
-            return True
-        if cleaned_raw and cleaned_raw in artifacts:
-            return True
-        if cleaned_catalog_id and cleaned_digest in digests:
-            return True
-    return False
-
-
-def _detect_other_official_catalog_artifact_conflict(
-    catalog_id: str | None,
-    image_ref: str | None,
-    *,
-    raw_image_ref: str | None = None,
-) -> str | None:
-    """Return conflicting catalog_id if image_ref matches a different official plugin than catalog_id."""
-    from app.services.plugin_catalog_sync import get_cached_official_plugin_catalog
-
-    cleaned_catalog_id = (catalog_id or "").strip().lower()
-    cleaned_image = (image_ref or "").strip()
-    cleaned_raw = (raw_image_ref or "").strip()
-    if not cleaned_catalog_id or (not cleaned_image and not cleaned_raw):
-        return None
-    cleaned_digest = (
-        cleaned_image.split("@", 1)[1].lower() if "@sha256:" in cleaned_image else None
-    )
-    try:
-        catalog = get_cached_official_plugin_catalog()
-    except Exception:
-        return None
-    for entry in catalog.items:
-        if entry.extension_point != "inference" or entry.source_tier != "official":
-            continue
-        known_ids = {
-            entry.catalog_id.lower(),
-            *(pid.lower() for pid in entry.match_plugin_ids),
-        }
-        if cleaned_catalog_id in known_ids:
-            continue
-        artifacts, digests, _ = _entry_official_artifact_candidates(entry)
-        if (
-            (cleaned_image and cleaned_image in artifacts)
-            or (cleaned_raw and cleaned_raw in artifacts)
-            or (cleaned_digest and cleaned_digest in digests)
-        ):
-            return entry.catalog_id
-    return None
-
-
-def _build_catalog_expected_identity(
-    catalog_id: str | None,
-    *,
-    target_os: str | None = None,
-    target_arch: str | None = None,
-    target_device: str | None = None,
-    execution_mode: str | None = None,
-    python_version: str | None = None,
-) -> dict[str, Any] | None:
-    entry = _match_official_catalog_entry(catalog_id)
-    if entry is None:
-        return None
-    expected_ids = sorted(
-        {entry.catalog_id, *(str(pid) for pid in (entry.match_plugin_ids or []))}
-    )
-    identity: dict[str, Any] = {
-        "catalog_id": entry.catalog_id,
-        "expected_plugin_ids": expected_ids,
-        "expected_version": getattr(entry, "version", None),
-    }
-    if target_os:
-        identity["expected_target_os"] = target_os.strip().lower()
-    if target_arch:
-        identity["expected_target_arch"] = target_arch.strip().lower()
-    if target_device:
-        identity["expected_target_device"] = target_device.strip().lower()
-    if execution_mode:
-        identity["expected_execution_mode"] = execution_mode
-
-    selected_target: Any | None = None
-    cat_targets = list(getattr(entry, "target_artifacts", None) or [])
-    if cat_targets and target_os and target_arch and target_device:
-        try:
-            selected_target = select_target_artifact(
-                [
-                    t.model_dump(mode="json") if hasattr(t, "model_dump") else dict(t)
-                    for t in cat_targets
-                ],
-                TargetMachineSpec(
-                    os=target_os,
-                    arch=target_arch,
-                    device=target_device,
-                    python_version=python_version,
-                    execution_mode=execution_mode,
-                ),
-                plugin_id=entry.catalog_id,
-            )
-        except UnsupportedTargetError:
-            selected_target = None
-
-    eff_lock_sha = (
-        selected_target.lockfile_sha256
-        if selected_target is not None and selected_target.lockfile_sha256
-        else getattr(entry, "lockfile_sha256", None)
-    )
-    eff_entrypoint = (
-        list(selected_target.entrypoint)
-        if selected_target is not None and selected_target.entrypoint
-        else getattr(entry, "entrypoint", None)
-    )
-    eff_pkg_url = (
-        selected_target.package_url
-        if selected_target is not None and selected_target.package_url
-        else None
-    )
-    eff_pkg_sha = (
-        selected_target.package_sha256
-        if selected_target is not None and selected_target.package_sha256
-        else None
-    )
-    eff_py = (
-        selected_target.python_version
-        if selected_target is not None and selected_target.python_version
-        else getattr(entry, "python_version", None)
-    )
-    if eff_lock_sha:
-        identity["expected_lockfile_sha256"] = str(eff_lock_sha)
-    if eff_entrypoint:
-        identity["expected_entrypoint"] = list(eff_entrypoint)
-    if eff_pkg_url:
-        identity["expected_package_url"] = str(eff_pkg_url)
-    if eff_pkg_sha:
-        identity["expected_package_sha256"] = str(eff_pkg_sha)
-    if eff_py:
-        identity["expected_python_version"] = str(eff_py)
-    return identity
 
 
 def get_plugin_deploy_store() -> PluginDeployJobStore:
@@ -1213,9 +1042,69 @@ async def resolve_plugin_image(
     return ResolvePluginImageOut.model_validate(resolved)
 
 
+async def _validated_ssh_ips(host: str, db: AsyncSession) -> list[str]:
+    from yoao_inference.host_guard import (
+        InferenceAllowlistInvalid,
+        InferenceHostDenied,
+        resolve_pinned_inference_ips,
+    )
+    from app.services.plugin_egress_settings import (
+        get_effective_inference_security_profile,
+        get_inference_plugin_allowlists,
+    )
+
+    enforce = get_effective_inference_security_profile() == "strict" and isinstance(
+        db, AsyncSession
+    )
+    private, loopback = (
+        await get_inference_plugin_allowlists(db) if enforce else ([], [])
+    )
+    try:
+        _, ips = await asyncio.to_thread(
+            resolve_pinned_inference_ips,
+            host,
+            private_host_allowlist=private,
+            loopback_host_allowlist=loopback,
+            enforce_private_and_loopback=enforce,
+        )
+    except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
+        raise HTTPException(
+            422, detail={"error_code": "ssh_target_host_denied", "message": str(exc)}
+        ) from None
+    return ips
+
+
+def _probe_ssh_target(ssh: RemoteTargetProbeIn, ip: str) -> tuple[str, str, str | None]:
+    from app.services.training_node_provisioner import load_ssh_deployer_module
+
+    deployer = load_ssh_deployer_module()
+    try:
+        with deployer.connect_pinned_ssh(
+            host=ip,
+            port=ssh.port,
+            username=ssh.username,
+            expected_fingerprint=ssh.expected_host_key_fingerprint,
+            auth_method=ssh.auth_method,
+            password=ssh.password,
+            private_key=ssh.private_key,
+            passphrase=ssh.passphrase,
+        ) as client:
+            return deployer.probe_remote_platform(client)
+    except (
+        deployer.SshDeployError,
+        deployer.paramiko.SSHException,
+        OSError,
+        ValueError,
+    ):
+        raise HTTPException(
+            422, "无法预检远端系统、架构和 Python，请检查 SSH 指纹、凭据和网络。"
+        ) from None
+
+
 @router.post("/resolve-target", response_model=ResolvePluginTargetOut)
 async def resolve_plugin_target(
     data: ResolvePluginTargetIn,
+    db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> ResolvePluginTargetOut:
     store = get_plugin_deploy_store()
@@ -1247,6 +1136,24 @@ async def resolve_plugin_target(
     cached_images = (
         list(target_node.get("catalog_images") or []) if target_node is not None else []
     )
+    if data.ssh:
+        if (
+            data.execution_mode != "uv_venv"
+            or not data.deployment
+            or any(
+                (data.target_os, data.target_arch, data.python_version, data.image_ref)
+            )
+        ):
+            raise HTTPException(
+                422, "远端 uv 预检须选择部署节点，且不能指定本机目标参数。"
+            )
+        ips = await _validated_ssh_ips(data.ssh.host, db)
+        os_name, arch, python = await asyncio.to_thread(
+            _probe_ssh_target, data.ssh, ips[0]
+        )
+        if not python:
+            raise HTTPException(422, "无法确认远端 Python 版本，请检查 python3。")
+        target_node = {"host_os": os_name, "host_arch": arch, "python_version": python}
     target_spec = TargetMachineSpec(
         os=data.target_os
         or (
@@ -1398,6 +1305,7 @@ async def report_plugin_deployer_heartbeat(
                 "docker_insecure_registries": list(data.docker_insecure_registries),
                 "docker_available": data.docker_available,
                 "uv_available": data.uv_available,
+                "supports_data_channels": data.supports_data_channels,
                 "execution_modes": (
                     list(data.execution_modes)
                     if data.execution_modes is not None
@@ -1519,47 +1427,7 @@ async def report_plugin_deploy_job_progress(
         raise HTTPException(
             status_code=503, detail="插件部署队列异常，无法写入任务进度。"
         ) from None
-    _sync_update_state_on_job_progress(store, updated)
     return PluginDeployJobOut.model_validate(updated)
-
-
-def _sync_update_state_on_job_progress(
-    store: PluginDeployJobStore, job: Mapping[str, Any]
-) -> None:
-    if job.get("action") != "update_inference_plugin":
-        return
-    status = str(job.get("status") or "")
-    if status not in {"succeeded", "failed", "interrupted"}:
-        return
-    payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
-    inst_id = str(payload.get("installation_id") or "").strip()
-    if not inst_id:
-        return
-    from app.services.plugin_update_service import (
-        PluginUpdateStateStore,
-        derive_last_result_from_job,
-    )
-
-    state_store = PluginUpdateStateStore(store.directory)
-    derived = derive_last_result_from_job(job, None)
-    if derived is None:
-        return
-    res = job.get("result") if isinstance(job.get("result"), Mapping) else {}
-    outcome_status = derived["status"]
-    halted = outcome_status == "rollback_failed_halted" or bool(
-        res.get("traffic_halted")
-    )
-    cand_id = derived.get("candidate_installation_id")
-    state_store.record_cutover_outcome(
-        inst_id,
-        job_id=str(job["id"]),
-        status=outcome_status,
-        message=str(derived["message"]),
-        trigger="scheduled" if payload.get("trigger") == "scheduled" else "manual",
-        candidate_installation_id=cand_id,
-        traffic_halted=halted,
-        carry_to_candidate=(outcome_status == "succeeded" and bool(cand_id)),
-    )
 
 
 @router.get("/runners/pending-inspection", include_in_schema=False)
@@ -1631,7 +1499,6 @@ async def reconcile_runner_interrupted_job(
         ) from None
     except DeployerValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    _sync_update_state_on_job_progress(store, updated)
     return PluginDeployJobOut.model_validate(updated)
 
 
@@ -1661,13 +1528,8 @@ class RunnerCandidateSmokeOut(BaseModel):
     model_version: str | None = None
 
 
-class RunnerCutoverIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    previous_installation_id: uuid.UUID
-    candidate_installation_id: uuid.UUID
+class RunnerCutoverIn(plugin_cutover.CutoverIdentity):
     retire_previous_when_quiescent: StrictBool = True
-    job_id: uuid.UUID | None = None
     previous_expected_revision: StrictInt | None = Field(default=None, ge=1)
     candidate_expected_revision: StrictInt | None = Field(default=None, ge=1)
 
@@ -1684,9 +1546,10 @@ class RunnerCutoverOut(BaseModel):
     already_committed: bool = False
 
 
-class RunnerCutoverStatusOut(BaseModel):
-    committed: bool
-    evidence_consistent: bool
+class RunnerCutoverStatusOut(plugin_cutover.CutoverIdentity):
+    committed: bool = False
+    abandoned: bool = False
+    evidence_consistent: bool = False
     cutover_result: RunnerCutoverOut | None = None
     previous_status: str | None = None
     previous_revision: int | None = None
@@ -1746,35 +1609,23 @@ async def _inspect_installation_in_flight(
             },
         ) from None
 
-    quiescence_reason: str | None = None
-    routing_busy = 0
-    try:
-        q = await RoutingAuthority().quiescence(inst.registry_id)
-        if q.status == "rejected":
-            quiescence_reason = str(q.reason or "member_not_quiescent")
-            if quiescence_reason == "member_not_quiescent":
-                routing_busy = 1
-    except RoutingUnavailable as exc:
-        if settings.inference_routing_url.strip():
+    open_scopes = 0
+    if settings.inference_routing_url.strip():
+        try:
+            snapshot = await RoutingAuthority().runtime_snapshot([inst.registry_id])
+            if not snapshot.registries:
+                raise RoutingUnavailable()
+            open_scopes = snapshot.registries[0].open_scopes
+        except RoutingUnavailable:
             raise HTTPException(
                 status_code=503,
                 detail={
                     "error_code": "plugin_routing_quiescence_check_failed",
-                    "message": f"路由权威排空状态查询失败，拒绝按零在途放行：{exc}",
+                    "message": "无法核实该实例的在途路由请求，拒绝按零在途放行。",
                 },
             ) from None
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error_code": "plugin_routing_quiescence_check_failed",
-                "message": f"路由权威排空状态查询异常，拒绝按零在途放行：{exc}",
-            },
-        ) from None
 
-    in_flight = running_batch + frozen_exec + routing_busy
+    in_flight = running_batch + frozen_exec + open_scopes
     return RunnerInstallationInFlightOut(
         installation_id=str(installation_id),
         registry_id=str(inst.registry_id),
@@ -1782,7 +1633,7 @@ async def _inspect_installation_in_flight(
         revision=inst.installation.revision,
         idle=(in_flight == 0),
         in_flight_jobs=in_flight,
-        quiescence_reason=quiescence_reason,
+        quiescence_reason="member_not_quiescent" if open_scopes else None,
     )
 
 
@@ -1801,7 +1652,7 @@ async def check_runner_installation_in_flight(
 
 _FIXED_SAMPLE_PNG_DATA_URI = (
     "data:image/png;base64,"
-    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGP8z8AARwzEcAQAzL4B+d7m4eAAAAAASUVORK5CYII="
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP8z4AdMOEQH6QSAM1BAQ/oQeJvAAAAAElFTkSuQmCC"
 )
 
 
@@ -1853,9 +1704,18 @@ async def run_runner_installation_fixed_sample_smoke(
             },
         )
 
-    declared_models = list(inst.installation.manifest.models or [])
-    primary_model = declared_models[0] if declared_models else None
+    manifest = inst.installation.manifest
+    primary_model = manifest.models[0] if manifest.models else None
     predict_ctx: dict[str, Any] = {}
+    if manifest.weight_plan is not None:
+        approval = PluginAssetApprovalState.model_validate(
+            await topology.get_plugin_asset_approval(installation_id)
+        )
+        if not approval.decision or not approval.decision.approved:
+            raise HTTPException(422, detail="固定样本试跑需要已授权的模型规格")
+        selection = approval.decision.approved[0]
+        primary_model = next(m for m in manifest.models if m.id == selection.model_id)
+        predict_ctx["model_variants"] = selection.variants
     if primary_model is not None:
         predict_ctx["model_id"] = primary_model.id
         if primary_model.task:
@@ -1997,61 +1857,132 @@ async def run_runner_installation_fixed_sample_smoke(
     )
 
 
-async def _find_committed_cutover_record(
+async def _resolve_cutover(
     db: AsyncSession,
+    identity: plugin_cutover.CutoverIdentity,
     *,
-    job_id: uuid.UUID | None,
-    previous_installation_id: uuid.UUID | None = None,
-    candidate_installation_id: uuid.UUID | None = None,
-) -> dict[str, Any] | None:
-    from sqlalchemy import select
-    from app.db.models.audit_log import AuditLog
+    abandon: tuple[Request, IdentityActorFacts] | None = None,
+) -> RunnerCutoverStatusOut:
+    from sqlalchemy.exc import DBAPIError
 
-    stmt = select(AuditLog.detail_json).where(
-        AuditLog.action == "ml_plugin_installation.update_cutover",
-        AuditLog.status_code == 200,
-    )
-    if job_id is not None:
-        stmt = stmt.where(AuditLog.detail_json["job_id"].astext == str(job_id))
-    elif previous_installation_id is not None and candidate_installation_id is not None:
-        stmt = stmt.where(
-            AuditLog.detail_json["previous_installation_id"].astext
-            == str(previous_installation_id),
-            AuditLog.detail_json["candidate_installation_id"].astext
-            == str(candidate_installation_id),
+    try:
+        if not await plugin_cutover.lock_identity(db, identity):
+            return RunnerCutoverStatusOut(
+                **identity.model_dump(), message="切流正在处理，请按原作业继续核查。"
+            )
+        decision = await plugin_cutover.decision(db, identity)
+        return await _cutover_evidence(db, identity, decision, abandon=abandon)
+    except DBAPIError:
+        await db.rollback()
+        return RunnerCutoverStatusOut(
+            **identity.model_dump(),
+            message="平台暂时无法核实切流记录，请保留两个实例并重试核查。",
         )
-    else:
-        return None
-    stmt = stmt.order_by(AuditLog.id.desc()).limit(1)
-    row = await db.scalar(stmt)
-    return dict(row) if isinstance(row, Mapping) else None
 
 
-async def _pool_referenced_project_ids(
-    db: AsyncSession, pool_id: uuid.UUID | None
-) -> list[str]:
-    from sqlalchemy import text
-
-    if pool_id is None:
-        return []
-    rows = await db.execute(
-        text(
-            "SELECT DISTINCT pid FROM ("
-            "  SELECT project_id::text AS pid FROM public.project_ml_backend_pool"
-            "  WHERE pool_id = CAST(:pool_id AS uuid) AND enabled = true"
-            "  UNION"
-            "  SELECT id::text AS pid FROM public.projects"
-            "  WHERE ml_backend_pool_id = CAST(:pool_id AS uuid)"
-            ") AS refs ORDER BY pid"
-        ),
-        {"pool_id": pool_id},
+async def _cutover_evidence(
+    db: AsyncSession,
+    identity: plugin_cutover.CutoverIdentity,
+    decision: tuple[str, dict[str, Any]] | None,
+    *,
+    abandon: tuple[Request, IdentityActorFacts] | None = None,
+) -> RunnerCutoverStatusOut:
+    pending = RunnerCutoverStatusOut(
+        job_id=identity.job_id,
+        previous_installation_id=identity.previous_installation_id,
+        candidate_installation_id=identity.candidate_installation_id,
+        message="切流结果未决，请保留两个实例并按原作业继续核查。",
     )
-    return [str(r[0]) for r in rows.all() if r and r[0] is not None]
+    if decision is not None and not identity.matches(decision[1]):
+        return pending
+    targets = await plugin_cutover.locked_targets(db, identity)
+    if targets is None:
+        return pending
+    prev, cand, old_pool, new_pool = targets
+    if cand.installation.status != "active":
+        return pending
+    if old_pool is not None:
+        previous_pool_id = old_pool.id
+    elif decision is not None:
+        try:
+            previous_pool_id = uuid.UUID(str(decision[1].get("previous_pool_id")))
+        except ValueError:
+            return pending
+    else:
+        return pending
+    previous_bindings = await plugin_cutover.project_bindings(db, previous_pool_id)
+    candidate_bindings = await plugin_cutover.project_bindings(db, new_pool.id)
+    pending.previous_status = prev.installation.status
+    pending.previous_revision = prev.installation.revision
+    pending.candidate_status = cand.installation.status
+    pending.candidate_revision = cand.installation.revision
+    pending.previous_referenced_project_ids = sorted(
+        set().union(*previous_bindings.values())
+    )
+    pending.candidate_referenced_project_ids = sorted(
+        set().union(*candidate_bindings.values())
+    )
+
+    if decision is None:
+        if (
+            abandon is None
+            or old_pool is None
+            or pending.candidate_referenced_project_ids
+            or not identity.pending_job(
+                get_plugin_deploy_store(), candidate_revision=cand.installation.revision
+            )
+        ):
+            return pending
+        request, actor = abandon
+        detail = {
+            **identity.model_dump(mode="json"),
+            "previous_pool_id": str(old_pool.id),
+            "candidate_pool_id": str(new_pool.id),
+            "candidate_revision": cand.installation.revision,
+        }
+        await AuditService.log(
+            db,
+            actor=actor,
+            action=plugin_cutover.ABANDONED,
+            target_type="ml_backend",
+            target_id=str(cand.registry_id),
+            request=request,
+            status_code=200,
+            detail=detail,
+        )
+        await db.commit()
+        decision = plugin_cutover.ABANDONED, detail
+
+    action, detail = decision
+    if (
+        detail.get("candidate_pool_id") != str(new_pool.id)
+        or detail.get("candidate_revision") != cand.installation.revision
+        or (old_pool is not None and detail.get("previous_pool_id") != str(old_pool.id))
+    ):
+        return pending
+    if action == plugin_cutover.ABANDONED:
+        if old_pool is None or pending.candidate_referenced_project_ids:
+            return pending
+        pending.abandoned = True
+        pending.message = "平台已终止该作业的切流，候选实例未被项目引用。"
+    else:
+        if (
+            pending.previous_referenced_project_ids
+            or detail.get("candidate_bindings") != candidate_bindings
+            or not await plugin_cutover.previous_matches_commit(db, targets, detail)
+        ):
+            return pending
+        pending.committed = True
+        pending.cutover_result = _cutover_out_from_committed_detail(detail, targets)
+        pending.message = "平台已确认切流提交且项目绑定一致。"
+    pending.evidence_consistent = True
+    return pending
 
 
 def _cutover_out_from_committed_detail(
-    detail: Mapping[str, Any], *, already_committed: bool = True
+    detail: Mapping[str, Any], targets: plugin_cutover.Targets
 ) -> RunnerCutoverOut:
+    previous = targets.previous.installation
     return RunnerCutoverOut(
         previous_installation_id=str(detail["previous_installation_id"]),
         candidate_installation_id=str(detail["candidate_installation_id"]),
@@ -2059,11 +1990,11 @@ def _cutover_out_from_committed_detail(
             str(pid) for pid in (detail.get("migrated_project_ids") or [])
         ],
         replaced_primary_bindings=int(detail.get("replaced_primary_bindings") or 0),
-        previous_status=str(detail.get("previous_status") or "disabled"),
-        previous_revision=int(detail.get("previous_revision") or 1),
-        previous_retired=bool(detail.get("previous_retired", False)),
-        job_id=(str(detail["job_id"]) if detail.get("job_id") else None),
-        already_committed=already_committed,
+        previous_status=previous.status,
+        previous_revision=previous.revision,
+        previous_retired=previous.status == "retired",
+        job_id=str(detail["job_id"]),
+        already_committed=True,
     )
 
 
@@ -2075,89 +2006,32 @@ def _cutover_out_from_committed_detail(
 async def get_runner_plugin_cutover_status(
     previous_installation_id: uuid.UUID,
     candidate_installation_id: uuid.UUID,
-    job_id: uuid.UUID | None = None,
+    job_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerCutoverStatusOut:
-    from app.services.inference_topology_data import InferenceTopologyData
-
-    topology = InferenceTopologyData(db)
-    prev = await topology.get_plugin_installation(previous_installation_id)
-    cand = await topology.get_plugin_installation(candidate_installation_id)
-    old_pool = (
-        await topology.pool_for_registry(prev.registry_id) if prev is not None else None
-    )
-    new_pool = (
-        await topology.pool_for_registry(cand.registry_id) if cand is not None else None
-    )
-    prev_refs = await _pool_referenced_project_ids(
-        db, old_pool.id if old_pool is not None else None
-    )
-    cand_refs = await _pool_referenced_project_ids(
-        db, new_pool.id if new_pool is not None else None
-    )
-
-    committed_detail = await _find_committed_cutover_record(
+    return await _resolve_cutover(
         db,
-        job_id=job_id,
-        previous_installation_id=previous_installation_id,
-        candidate_installation_id=candidate_installation_id,
-    )
-    if committed_detail is not None:
-        matches_pair = str(
-            committed_detail.get("previous_installation_id") or ""
-        ) == str(previous_installation_id) and str(
-            committed_detail.get("candidate_installation_id") or ""
-        ) == str(candidate_installation_id)
-        if not matches_pair:
-            return RunnerCutoverStatusOut(
-                committed=False,
-                evidence_consistent=False,
-                previous_status=prev.installation.status if prev else None,
-                previous_revision=prev.installation.revision if prev else None,
-                candidate_status=cand.installation.status if cand else None,
-                candidate_revision=cand.installation.revision if cand else None,
-                previous_referenced_project_ids=prev_refs,
-                candidate_referenced_project_ids=cand_refs,
-                message="已提交切流记录与当前作业原/候选实例身份不一致，禁止自动清理或重切。",
-            )
-        cut_out = _cutover_out_from_committed_detail(
-            committed_detail, already_committed=True
-        )
-        return RunnerCutoverStatusOut(
-            committed=True,
-            evidence_consistent=True,
-            cutover_result=cut_out,
-            previous_status=prev.installation.status
-            if prev
-            else cut_out.previous_status,
-            previous_revision=prev.installation.revision
-            if prev
-            else cut_out.previous_revision,
-            candidate_status=cand.installation.status if cand else None,
-            candidate_revision=cand.installation.revision if cand else None,
-            previous_referenced_project_ids=prev_refs,
-            candidate_referenced_project_ids=cand_refs,
-            message="平台已确认该切流事务提交成功。",
-        )
-
-    evidence_consistent = len(cand_refs) == 0
-    return RunnerCutoverStatusOut(
-        committed=False,
-        evidence_consistent=evidence_consistent,
-        cutover_result=None,
-        previous_status=prev.installation.status if prev else None,
-        previous_revision=prev.installation.revision if prev else None,
-        candidate_status=cand.installation.status if cand else None,
-        candidate_revision=cand.installation.revision if cand else None,
-        previous_referenced_project_ids=prev_refs,
-        candidate_referenced_project_ids=cand_refs,
-        message=(
-            "平台确认该切流未提交且候选实例未被任何项目引用。"
-            if evidence_consistent
-            else "未找到已提交切流记录，但候选实例已被项目引用，证据不一致，保留双方实例。"
+        plugin_cutover.CutoverIdentity(
+            previous_installation_id=previous_installation_id,
+            candidate_installation_id=candidate_installation_id,
+            job_id=job_id,
         ),
     )
+
+
+@router.post(
+    "/runners/installations/cutover-abandon",
+    include_in_schema=False,
+    response_model=RunnerCutoverStatusOut,
+)
+async def abandon_runner_plugin_cutover(
+    data: plugin_cutover.CutoverIdentity,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> RunnerCutoverStatusOut:
+    return await _resolve_cutover(db, data, abandon=(request, admin))
 
 
 @router.post(
@@ -2188,64 +2062,41 @@ async def cutover_runner_plugin_installation(
             },
         )
 
-    if data.job_id is not None:
-        existing_cutover = await _find_committed_cutover_record(db, job_id=data.job_id)
-        if existing_cutover is not None:
-            if str(existing_cutover.get("previous_installation_id") or "") != str(
-                data.previous_installation_id
-            ) or str(existing_cutover.get("candidate_installation_id") or "") != str(
-                data.candidate_installation_id
-            ):
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error_code": "plugin_cutover_job_id_conflict",
-                        "message": "该作业 ID 已存在指向不同实例对的已提交切流记录。",
-                    },
-                )
-            return _cutover_out_from_committed_detail(
-                existing_cutover, already_committed=True
-            )
-
-    topology = InferenceTopologyData(db)
-    prev = await topology.get_plugin_installation(data.previous_installation_id)
-    cand = await topology.get_plugin_installation(data.candidate_installation_id)
-    if prev is None or cand is None:
+    if not await plugin_cutover.lock_identity(db, data):
         raise HTTPException(
-            status_code=404, detail={"error_code": "plugin_installation_not_found"}
+            status_code=409, detail={"error_code": "plugin_cutover_concurrent_conflict"}
         )
-
-    old_pool = await topology.pool_for_registry(prev.registry_id)
-    new_pool = await topology.pool_for_registry(cand.registry_id)
-    pool_ids_to_lock = sorted(
-        {p.id for p in (old_pool, new_pool) if p is not None},
-        key=lambda item: str(item),
-    )
-    if pool_ids_to_lock:
-        for pid in pool_ids_to_lock:
-            locked = await db.scalar(
-                text(
-                    "SELECT pg_catalog.pg_try_advisory_xact_lock("
-                    "pg_catalog.hashtext('yoao_plugin_pool_cutover'), "
-                    "pg_catalog.hashtext(CAST(:pid AS text)))"
-                ),
-                {"pid": str(pid)},
+    decision = await plugin_cutover.decision(db, data)
+    if decision is not None:
+        action, detail = decision
+        if not data.matches(detail):
+            raise HTTPException(
+                status_code=409, detail={"error_code": "plugin_cutover_job_id_conflict"}
             )
-            if not locked:
-                await db.rollback()
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error_code": "plugin_cutover_concurrent_conflict",
-                        "message": "服务池正被其他切流或改绑事务锁定，请稍后重试。",
-                    },
-                )
+        if action == plugin_cutover.ABANDONED:
+            raise HTTPException(
+                status_code=409, detail={"error_code": "plugin_cutover_abandoned"}
+            )
+        evidence = await _cutover_evidence(db, data, decision)
+        if evidence.cutover_result is None:
+            raise HTTPException(
+                status_code=409,
+                detail={"error_code": "plugin_cutover_evidence_inconsistent"},
+            )
+        return evidence.cutover_result
 
-    prev = await topology.get_plugin_installation(data.previous_installation_id)
-    cand = await topology.get_plugin_installation(data.candidate_installation_id)
-    if prev is None or cand is None:
+    targets = await plugin_cutover.locked_targets(db, data)
+    if targets is None or targets.old_pool is None:
         raise HTTPException(
-            status_code=404, detail={"error_code": "plugin_installation_not_found"}
+            status_code=409, detail={"error_code": "plugin_cutover_concurrent_conflict"}
+        )
+    topology = InferenceTopologyData(db)
+    prev, cand, old_pool, new_pool = targets
+    if not data.pending_job(
+        get_plugin_deploy_store(), candidate_revision=cand.installation.revision
+    ):
+        raise HTTPException(
+            status_code=409, detail={"error_code": "plugin_cutover_job_id_conflict"}
         )
     if cand.installation.status != "active":
         raise HTTPException(
@@ -2300,53 +2151,39 @@ async def cutover_runner_plugin_installation(
             },
         ) from None
 
-    old_pool = await topology.pool_for_registry(prev.registry_id)
-    new_pool = await topology.pool_for_registry(cand.registry_id)
-    if new_pool is not None:
-        cand_members = await topology.pool_members(new_pool.id)
-        cand_member = next(
-            (m for m in cand_members if m.registry_id == cand.registry_id), None
-        )
-        if cand_member is not None and cand_member.traffic_state != "active":
-            await topology.resume_member(new_pool.id, cand.registry_id)
-        if (
-            new_pool.legacy_instance_id == cand.registry_id
-            and new_pool.capability_fingerprint is not None
-            and not new_pool.enabled
-        ):
-            await topology.patch_pool(new_pool.id, {"enabled": True})
-            new_pool = await topology.pool_for_registry(cand.registry_id)
+    cand_members = await topology.pool_members(new_pool.id)
+    cand_member = next(
+        (m for m in cand_members if m.registry_id == cand.registry_id), None
+    )
+    if cand_member is not None and cand_member.traffic_state != "active":
+        await topology.resume_member(new_pool.id, cand.registry_id)
+    if (
+        new_pool.legacy_instance_id == cand.registry_id
+        and new_pool.capability_fingerprint is not None
+        and not new_pool.enabled
+    ):
+        await topology.patch_pool(new_pool.id, {"enabled": True})
 
-    migrated_project_ids: list[str] = []
-    replaced_primary = 0
     try:
-        if old_pool is not None and new_pool is not None and old_pool.id != new_pool.id:
-            mig_raw = await db.scalar(
-                text(
-                    "SELECT yoao_inference_topology_v1.migrate_plugin_project_pool_bindings("
-                    "CAST(:old_pool AS uuid), CAST(:new_pool AS uuid))"
-                ),
-                {"old_pool": old_pool.id, "new_pool": new_pool.id},
-            )
-            mig_obj = (
-                json.loads(mig_raw)
-                if isinstance(mig_raw, str)
-                else (dict(mig_raw) if isinstance(mig_raw, Mapping) else {})
-            )
-            migrated_project_ids = [
-                str(pid) for pid in (mig_obj.get("migrated_project_ids") or [])
-            ]
-            rep_cnt = await db.scalar(
-                text(
-                    "SELECT yoao_workspace_v1.replace_primary_backend_bindings("
-                    "CAST(:old_pool AS uuid), CAST(:new_pool AS uuid))"
-                ),
-                {"old_pool": old_pool.id, "new_pool": new_pool.id},
-            )
-            replaced_primary = int(rep_cnt or 0)
-            await topology.drain_member(old_pool.id, prev.registry_id)
-            if old_pool.enabled:
-                await topology.patch_pool(old_pool.id, {"enabled": False})
+        mig_raw = await db.scalar(
+            text(
+                "SELECT yoao_inference_topology_v1.migrate_plugin_project_pool_bindings("
+                "CAST(:old_pool AS uuid), CAST(:new_pool AS uuid))"
+            ),
+            {"old_pool": old_pool.id, "new_pool": new_pool.id},
+        )
+        mig_obj = json.loads(mig_raw) if isinstance(mig_raw, str) else mig_raw
+        migrated_project_ids = [str(pid) for pid in mig_obj["migrated_project_ids"]]
+        replaced_primary = await db.scalar(
+            text(
+                "SELECT yoao_workspace_v1.replace_primary_backend_bindings("
+                "CAST(:old_pool AS uuid), CAST(:new_pool AS uuid))"
+            ),
+            {"old_pool": old_pool.id, "new_pool": new_pool.id},
+        )
+        await topology.drain_member(old_pool.id, prev.registry_id)
+        if old_pool.enabled:
+            await topology.patch_pool(old_pool.id, {"enabled": False})
 
         should_disable_prev = True
         if not data.retire_previous_when_quiescent:
@@ -2386,7 +2223,13 @@ async def cutover_runner_plugin_installation(
                 previous_retired = True
 
         cutover_detail = {
-            "job_id": str(data.job_id) if data.job_id is not None else None,
+            "job_id": str(data.job_id),
+            "previous_pool_id": str(old_pool.id),
+            "candidate_pool_id": str(new_pool.id),
+            "candidate_revision": cand.installation.revision,
+            "candidate_bindings": await plugin_cutover.project_bindings(
+                db, new_pool.id
+            ),
             "previous_installation_id": str(data.previous_installation_id),
             "candidate_installation_id": str(data.candidate_installation_id),
             "migrated_project_ids": migrated_project_ids,
@@ -2398,7 +2241,7 @@ async def cutover_runner_plugin_installation(
         await AuditService.log(
             db,
             actor=admin,
-            action="ml_plugin_installation.update_cutover",
+            action=plugin_cutover.COMMITTED,
             target_type="ml_backend",
             target_id=str(cand.registry_id),
             request=request,
@@ -2434,7 +2277,7 @@ async def cutover_runner_plugin_installation(
         previous_status=cur_prev.installation.status,
         previous_revision=cur_prev.installation.revision,
         previous_retired=previous_retired,
-        job_id=str(data.job_id) if data.job_id is not None else None,
+        job_id=str(data.job_id),
         already_committed=False,
     )
 
@@ -2523,6 +2366,7 @@ async def _build_installation_update_evaluations(
     installation_id: uuid.UUID | None = None,
     refresh_upstream: bool = False,
     sync_catalog: bool = False,
+    include_superseded: bool = False,
 ) -> list[PluginInstallationUpdateStatusOut]:
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.plugin_catalog_sync import (
@@ -2544,42 +2388,17 @@ async def _build_installation_update_evaluations(
     store = get_plugin_deploy_store()
     state_store = PluginUpdateStateStore(store.directory)
     security_profile = get_effective_inference_security_profile()
-    online_nodes = store.online_nodes()
-    allowed_hosts = sorted(
-        {h for n in online_nodes for h in n.get("allowed_image_hosts") or []}
-    )
-    cached_images = [
-        item for n in online_nodes for item in (n.get("catalog_images") or [])
-    ]
-    ssh_targets_by_id: dict[str, dict[str, Any]] = {}
-    for n in online_nodes:
-        for item in n.get("ssh_targets") or []:
-            if isinstance(item, dict) and item.get("installation_id"):
-                ssh_targets_by_id[str(item["installation_id"])] = dict(item)
-
-    catalog_offline = False
+    check_started_at = utc_now_iso() if refresh_upstream else None
     catalog_error: str | None = None
-    catalog_warnings: list[str] = []
-    if refresh_upstream and sync_catalog:
-        try:
-            catalog = await sync_official_plugin_catalog()
-            catalog_warnings = [
-                str(w) for w in (getattr(catalog, "warnings", None) or [])
-            ]
-        except (PluginCatalogSyncError, OSError, ValueError, RuntimeError) as exc:
-            catalog_offline = True
+    if refresh_upstream:
+        if sync_catalog:
+            try:
+                catalog = await sync_official_plugin_catalog()
+            except (PluginCatalogSyncError, OSError, ValueError, RuntimeError) as exc:
+                catalog_error = f"官方目录同步失败：{exc}"
+                catalog = get_cached_official_plugin_catalog()
+        else:
             catalog = get_cached_official_plugin_catalog()
-            stale_ts = getattr(catalog, "synced_at", None) or "builtin"
-            catalog_error = f"官方目录同步失败（已回退缓存 {stale_ts}）：{exc}"
-    else:
-        catalog = get_cached_official_plugin_catalog()
-        catalog_warnings = [str(w) for w in (getattr(catalog, "warnings", None) or [])]
-
-    catalog_by_plugin: dict[str, Any] = {}
-    for entry in catalog.items:
-        catalog_by_plugin[entry.catalog_id.lower()] = entry
-        for pid in entry.match_plugin_ids:
-            catalog_by_plugin[pid.lower()] = entry
 
     topology = InferenceTopologyData(db)
     all_installations = await topology.list_plugin_installations()
@@ -2598,311 +2417,60 @@ async def _build_installation_update_evaluations(
             except Exception:
                 pass
 
-    if installation_id is not None:
-        installations = [
-            item
-            for item in all_installations
-            if item.installation.installation_id == installation_id
-        ]
-    else:
-        installations = [
-            item for item in all_installations if item.installation.status != "retired"
-        ]
-
-    now_iso = (
-        __import__("datetime")
-        .datetime.now(__import__("datetime").timezone.utc)
-        .isoformat()
-    )
     results: list[PluginInstallationUpdateStatusOut] = []
-    for item in installations:
+    for item in all_installations:
         inst = item.installation
+        if installation_id is not None and inst.installation_id != installation_id:
+            continue
         inst_id_str = str(inst.installation_id)
         plugin_id = inst.manifest.plugin_id
         saved = state_store.read(inst_id_str)
-        policy = saved.get("policy") or "notify_only"
-        tracked_ref = saved.get("tracked_image_ref")
-        cat_match = catalog_by_plugin.get(plugin_id.lower())
-
-        upstream_version = saved.get("upstream_version")
-        upstream_artifact = saved.get("upstream_artifact")
-        upstream_lockfile_sha256 = saved.get("upstream_lockfile_sha256")
-        upstream_lockfile = saved.get("upstream_lockfile")
-        upstream_package_url = saved.get("upstream_package_url")
-        upstream_package_sha256 = saved.get("upstream_package_sha256")
-        upstream_entrypoint = saved.get("upstream_entrypoint")
-        upstream_python_version = saved.get("upstream_python_version")
-        upstream_content_hash = saved.get("upstream_content_hash")
-        upstream_permissions = list(saved.get("upstream_permissions") or [])
-        upstream_models = list(saved.get("upstream_models") or [])
-        upstream_source_tier = saved.get("upstream_source_tier")
-        upstream_device = saved.get("upstream_device")
-        upstream_asset_manifest_sha256 = saved.get("upstream_asset_manifest_sha256")
-        offline = catalog_offline
-        last_checked_at = saved.get("last_checked_at")
-        last_successful_check_at = saved.get("last_successful_check_at")
-        last_check_error = saved.get("last_check_error")
-
-        ssh_target = ssh_targets_by_id.get(inst_id_str)
-        is_ssh_managed = ssh_target is not None or bool(saved.get("is_ssh_managed"))
-        owner_node = store.node_for_installation(inst_id_str)
-        if owner_node is None and ssh_target is not None:
-            owner_match = store.ssh_target_for_installation(inst_id_str)
-            if owner_match is not None and owner_match.get("deployment"):
-                owner_node = store.heartbeat(str(owner_match["deployment"]))
-        owner_node = attach_node_target_platform(
-            owner_node, getattr(store, "directory", None)
-        )
-
-        if is_ssh_managed:
-            ssh_plat = (
-                NodeTargetPlatformStore(store.directory).read_ssh_target_platform(
-                    inst_id_str
-                )
-                if getattr(store, "directory", None) is not None
-                else {}
-            )
-            raw_ssh_os = (
-                (ssh_target.get("host_os") if isinstance(ssh_target, Mapping) else None)
-                or ssh_plat.get("host_os")
-                or saved.get("ssh_target_os")
-            )
-            raw_ssh_arch = (
-                (
-                    ssh_target.get("host_arch")
-                    if isinstance(ssh_target, Mapping)
-                    else None
-                )
-                or ssh_plat.get("host_arch")
-                or saved.get("ssh_target_arch")
-            )
-            raw_ssh_py = (
-                (
-                    ssh_target.get("python_version")
-                    if isinstance(ssh_target, Mapping)
-                    else None
-                )
-                or ssh_plat.get("python_version")
-                or saved.get("ssh_target_python_version")
-            )
-            node_target_os = (
-                str(raw_ssh_os)
-                if isinstance(raw_ssh_os, str) and raw_ssh_os.strip()
-                else "linux"
-            )
-            node_target_arch = (
-                str(raw_ssh_arch)
-                if isinstance(raw_ssh_arch, str) and raw_ssh_arch.strip()
-                else None
-            )
-            node_python_ver = (
-                str(raw_ssh_py)
-                if isinstance(raw_ssh_py, str) and raw_ssh_py.strip()
-                else None
-            )
-        else:
-            node_target_os = (
-                str(owner_node["host_os"])
-                if owner_node and isinstance(owner_node.get("host_os"), str)
-                else "linux"
-            )
-            node_target_arch = (
-                str(owner_node["host_arch"])
-                if owner_node and isinstance(owner_node.get("host_arch"), str)
-                else None
-            )
-            node_python_ver = (
-                str(owner_node["python_version"])
-                if owner_node and isinstance(owner_node.get("python_version"), str)
-                else None
-            )
-        inst_device = str(inst.manifest.resource.device or "cpu").lower()
-        target_supported = True
-        target_unsupported_reason: str | None = None
-        supported_targets: list[dict[str, Any]] = []
-
-        if cat_match is not None:
-            upstream_version = cat_match.version
-            upstream_content_hash = cat_match.content_hash
-            cat_targets = list(getattr(cat_match, "target_artifacts", None) or [])
-            if (
-                cat_targets
-                and inst.execution_mode in {"container", "uv_venv"}
-                and (not is_ssh_managed or node_target_arch is not None)
-            ):
-                try:
-                    selected_up_target = select_target_artifact(
-                        [
-                            t.model_dump(mode="json")
-                            if hasattr(t, "model_dump")
-                            else dict(t)
-                            for t in cat_targets
-                        ],
-                        TargetMachineSpec(
-                            os=node_target_os,
-                            arch=node_target_arch or "amd64",
-                            device=inst_device,
-                            python_version=node_python_ver,
-                            execution_mode=inst.execution_mode,
-                        ),
+        successor = saved.get("superseded_by_installation_id")
+        if inst.status == "retired" or successor:
+            if include_superseded and successor:
+                results.append(
+                    PluginInstallationUpdateStatusOut(
+                        installation_id=inst_id_str,
                         plugin_id=plugin_id,
+                        execution_mode=inst.execution_mode,
+                        policy=saved["policy"],
+                        installed_version=inst.manifest.version,
+                        can_platform_update=False,
+                        superseded_by_installation_id=successor,
+                        supersedes_installation_id=saved.get(
+                            "supersedes_installation_id"
+                        ),
                     )
-                    if selected_up_target.artifact:
-                        upstream_artifact = selected_up_target.artifact
-                    if selected_up_target.lockfile_sha256:
-                        upstream_lockfile_sha256 = selected_up_target.lockfile_sha256
-                    if selected_up_target.lockfile:
-                        upstream_lockfile = selected_up_target.lockfile
-                    if selected_up_target.package_url:
-                        upstream_package_url = selected_up_target.package_url
-                    if selected_up_target.package_sha256:
-                        upstream_package_sha256 = selected_up_target.package_sha256
-                    if selected_up_target.entrypoint:
-                        upstream_entrypoint = list(selected_up_target.entrypoint)
-                    if selected_up_target.python_version:
-                        upstream_python_version = selected_up_target.python_version
-                    supported_targets = [
-                        (
-                            t.model_dump(mode="json")
-                            if hasattr(t, "model_dump")
-                            else dict(t)
-                        )
-                        for t in cat_targets
-                    ]
-                except UnsupportedTargetError as exc:
-                    target_supported = False
-                    target_unsupported_reason = str(exc)
-                    supported_targets = list(exc.supported_targets)
-            else:
-                if getattr(cat_match, "artifact", None):
-                    upstream_artifact = cat_match.artifact
-                if getattr(cat_match, "lockfile_sha256", None):
-                    upstream_lockfile_sha256 = cat_match.lockfile_sha256
-                if getattr(cat_match, "lockfile", None):
-                    upstream_lockfile = cat_match.lockfile
-                if getattr(cat_match, "entrypoint", None):
-                    upstream_entrypoint = list(cat_match.entrypoint)
-                if getattr(cat_match, "python_version", None):
-                    upstream_python_version = cat_match.python_version
-            if getattr(cat_match, "capabilities", None):
-                upstream_permissions = list(cat_match.capabilities)
-            if getattr(cat_match, "models", None):
-                upstream_models = list(cat_match.models)
-            if getattr(cat_match, "source_tier", None):
-                upstream_source_tier = str(cat_match.source_tier)
-
-        cat_manifest_warnings = [
-            w
-            for w in catalog_warnings
-            if cat_match is not None
-            and (
-                (getattr(cat_match, "repo_path", None) and cat_match.repo_path in w)
-                or cat_match.catalog_id in w
-            )
-        ]
-
-        if refresh_upstream:
-            last_checked_at = now_iso
-            check_succeeded = (
-                (not catalog_offline)
-                and (not cat_manifest_warnings)
-                and target_supported
-            )
-            resolve_candidate_ref: str | None = None
-            if tracked_ref:
-                resolve_candidate_ref = tracked_ref
-            elif (
-                inst.execution_mode == "container"
-                and isinstance(upstream_artifact, str)
-                and upstream_artifact.strip()
-                and "@sha256:" not in upstream_artifact
-            ):
-                resolve_candidate_ref = upstream_artifact.strip()
-            if (
-                resolve_candidate_ref
-                and allowed_hosts
-                and (not is_ssh_managed or node_target_arch is not None)
-                and target_supported
-            ):
-                try:
-                    resolved = await _call_resolve_oci_image_reference(
-                        resolve_candidate_ref,
-                        allowed_image_hosts=allowed_hosts,
-                        cached_images=cached_images,
-                        target_os=node_target_os,
-                        target_arch=node_target_arch,
-                        target_device=inst_device,
+                )
+            continue
+        owner_node = attach_node_target_platform(
+            store.node_for_installation(inst_id_str), store.directory
+        )
+        ssh_target = store.ssh_target_for_installation(inst_id_str)
+        is_ssh_managed = ssh_target is not None or bool(saved.get("is_ssh_managed"))
+        inst_device = str(inst.manifest.resource.device or "cpu").lower()
+        if check_started_at is not None:
+            ssh_facts = None
+            if is_ssh_managed:
+                ssh_facts = NodeTargetPlatformStore(
+                    store.directory
+                ).read_ssh_target_platform(inst_id_str)
+                if ssh_target:
+                    ssh_facts.update(
+                        {key: value for key, value in ssh_target.items() if value}
                     )
-                    upstream_artifact = str(resolved["resolved_image"])
-                    if resolved.get("version"):
-                        upstream_version = str(resolved["version"])
-                    if resolved.get("models"):
-                        upstream_models = [str(m) for m in resolved["models"]]
-                    if resolved.get("permissions"):
-                        upstream_permissions = [str(p) for p in resolved["permissions"]]
-                    if resolved.get("device"):
-                        upstream_device = str(resolved["device"])
-                    if resolved.get("asset_manifest_sha256"):
-                        upstream_asset_manifest_sha256 = str(
-                            resolved["asset_manifest_sha256"]
-                        )
-                    check_succeeded = (not catalog_offline) and (
-                        not cat_manifest_warnings
-                    )
-                    offline = catalog_offline
-                    if check_succeeded:
-                        last_check_error = None
-                    elif catalog_offline:
-                        last_check_error = catalog_error
-                    elif cat_manifest_warnings:
-                        last_check_error = "; ".join(cat_manifest_warnings)
-                except TargetUnsupportedImageError as exc:
-                    target_supported = False
-                    target_unsupported_reason = str(exc)
-                    supported_targets = list(exc.supported_targets)
-                    check_succeeded = False
-                    offline = False
-                    last_check_error = str(exc)
-                except Exception as exc:
-                    offline = True
-                    check_succeeded = False
-                    last_check_error = str(exc)
-            elif catalog_offline:
-                check_succeeded = False
-                last_check_error = catalog_error
-            elif cat_manifest_warnings:
-                check_succeeded = False
-                last_check_error = "; ".join(cat_manifest_warnings)
-            elif not target_supported:
-                check_succeeded = False
-                last_check_error = target_unsupported_reason
-            if check_succeeded:
-                last_successful_check_at = now_iso
-                last_check_error = None
-            saved = state_store.merge_check_state(
-                inst_id_str,
-                {
-                    "last_checked_at": last_checked_at,
-                    "last_successful_check_at": last_successful_check_at,
-                    "last_check_error": last_check_error,
-                    "upstream_version": upstream_version,
-                    "upstream_artifact": upstream_artifact,
-                    "upstream_lockfile_sha256": upstream_lockfile_sha256,
-                    "upstream_lockfile": upstream_lockfile,
-                    "upstream_package_url": upstream_package_url,
-                    "upstream_package_sha256": upstream_package_sha256,
-                    "upstream_entrypoint": upstream_entrypoint,
-                    "upstream_python_version": upstream_python_version,
-                    "upstream_content_hash": upstream_content_hash,
-                    "upstream_permissions": upstream_permissions,
-                    "upstream_models": upstream_models,
-                    "upstream_source_tier": upstream_source_tier,
-                    "upstream_device": upstream_device,
-                    "upstream_asset_manifest_sha256": upstream_asset_manifest_sha256,
-                },
+            fields = await check_update_candidate(
+                catalog=catalog,
+                catalog_error=catalog_error,
+                plugin_id=plugin_id,
+                mode=inst.execution_mode,
+                device=inst_device,
+                node=owner_node,
+                ssh_facts=ssh_facts,
+                tracked_ref=saved.get("tracked_image_ref"),
+                checked_at=check_started_at,
             )
-            policy = saved.get("policy") or policy
-            tracked_ref = saved.get("tracked_image_ref")
+            saved = state_store.merge_check_state(inst_id_str, fields)
 
         evidence = await topology.get_plugin_installation_evidence(inst.installation_id)
         running_version = inst.manifest.version
@@ -2940,10 +2508,8 @@ async def _build_installation_update_evaluations(
         extra_blocked: list[str] = []
         if inst.execution_mode != "direct" and owner_node is None:
             extra_blocked.append("纳管该实例的部署节点当前离线")
-        if cat_manifest_warnings:
-            extra_blocked.append(
-                f"官方目录清单存在解析错误，已禁止自动升级：{'; '.join(cat_manifest_warnings)}"
-            )
+        if saved.get("last_check_error") and not saved.get("offline"):
+            extra_blocked.append(f"上游检查未通过：{saved['last_check_error']}")
         if active_job_out is not None:
             extra_blocked.append(
                 f"该实例已有正在执行或待核查的更新任务（{active_job_out['id'][:8]}）"
@@ -2953,45 +2519,45 @@ async def _build_installation_update_evaluations(
             installation_id=inst_id_str,
             plugin_id=plugin_id,
             execution_mode=inst.execution_mode,
-            policy=policy,
+            policy=saved["policy"],
             installed_version=inst.manifest.version,
             installed_artifact=inst.manifest.artifact,
-            installed_lockfile_sha256=inst.manifest.lockfile_sha256,
+            installed_package_sha256=saved.get("installed_package_sha256"),
             running_version=running_version,
             running_artifact=running_artifact,
-            upstream_version=upstream_version,
-            upstream_artifact=upstream_artifact,
-            upstream_lockfile_sha256=upstream_lockfile_sha256,
-            tracked_image_ref=tracked_ref,
+            upstream_version=saved.get("upstream_version"),
+            upstream_artifact=saved.get("upstream_artifact"),
+            upstream_package_sha256=saved.get("upstream_package_sha256"),
+            tracked_image_ref=saved.get("tracked_image_ref"),
             installed_content_hash=saved.get("installed_content_hash"),
-            upstream_content_hash=upstream_content_hash,
+            upstream_content_hash=saved.get("upstream_content_hash"),
             installed_permissions=list(inst.manifest.capabilities or []),
-            upstream_permissions=upstream_permissions,
+            upstream_permissions=saved.get("upstream_permissions"),
             installed_source_tier=inst.source_tier,
-            upstream_source_tier=upstream_source_tier,
+            upstream_source_tier=saved.get("upstream_source_tier"),
             installed_models=[m.id for m in inst.manifest.models],
-            upstream_models=upstream_models,
+            upstream_models=saved.get("upstream_models"),
             installed_device=inst_device,
-            upstream_device=upstream_device,
+            upstream_device=saved.get("upstream_device"),
             installed_asset_manifest_sha256=getattr(
                 inst.manifest, "asset_manifest_sha256", None
             ),
-            upstream_asset_manifest_sha256=upstream_asset_manifest_sha256,
+            upstream_asset_manifest_sha256=saved.get("upstream_asset_manifest_sha256"),
             security_profile=security_profile,
             is_ssh_managed=is_ssh_managed,
             has_remote_ssh_auth=False,
-            offline=offline,
-            last_checked_at=last_checked_at,
-            last_successful_check_at=last_successful_check_at,
-            last_check_error=last_check_error,
+            offline=saved.get("offline", False),
+            last_checked_at=saved.get("last_checked_at"),
+            last_successful_check_at=saved.get("last_successful_check_at"),
+            last_check_error=saved.get("last_check_error"),
             recommended_strategy=rec_strategy,
             traffic_halted=traffic_halted,
             active_job=active_job_out,
             last_result=last_result_out,
             additional_blocked_reasons=extra_blocked,
-            target_supported=target_supported,
-            target_unsupported_reason=target_unsupported_reason,
-            supported_targets=supported_targets,
+            target_supported=saved.get("target_supported", True),
+            target_unsupported_reason=saved.get("target_unsupported_reason"),
+            supported_targets=saved.get("supported_targets", []),
             superseded_by_installation_id=saved.get("superseded_by_installation_id"),
             supersedes_installation_id=saved.get("supersedes_installation_id"),
         )
@@ -3006,7 +2572,7 @@ async def list_plugin_update_statuses(
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> PluginUpdatesStatusListOut:
-    items = await _build_installation_update_evaluations(db, refresh_upstream=False)
+    items = await _build_installation_update_evaluations(db, include_superseded=True)
     latest_check = max(
         (i.last_checked_at for i in items if i.last_checked_at),
         default=None,
@@ -3039,44 +2605,36 @@ async def run_shared_plugin_update_check_and_auto_apply(
         role=UserRole.SUPER_ADMIN,
         is_active=True,
     )
-    from app.services.plugin_update_service import PluginUpdateStateStore
+    from app.services.plugin_update_service import (
+        PluginUpdateStateStore,
+        find_installation_update_jobs,
+    )
 
     store = get_plugin_deploy_store()
     state_store = PluginUpdateStateStore(store.directory)
-    deferred_recorded = False
+    refresh_status = False
     for ev in items:
         if not ev.can_auto_execute or ev.active_job is not None:
             continue
         inst_uuid = uuid.UUID(ev.installation_id)
+        observed_at = utc_now_iso()
         try:
             inflight = await _inspect_installation_in_flight(db, inst_uuid)
         except HTTPException:
             continue
         if not inflight.idle:
-            now_iso = (
-                __import__("datetime")
-                .datetime.now(__import__("datetime").timezone.utc)
-                .isoformat()
-            )
-            saved_entry = state_store.read(ev.installation_id)
-            state_store.write(
-                ev.installation_id,
-                {
-                    **saved_entry,
-                    "last_result": {
-                        "job_id": f"sched-defer-{uuid.uuid4().hex[:8]}",
-                        "status": "deferred_busy",
-                        "message": (
-                            f"实例当前存在 {inflight.in_flight_jobs} 个在途任务，定时自动更新已顺延至空闲窗口。"
-                        ),
-                        "trigger": trigger,
-                        "at": now_iso,
-                        "previous_installation_id": ev.installation_id,
-                        "candidate_installation_id": None,
-                    },
-                },
-            )
-            deferred_recorded = True
+            with store.lock():
+                active, _ = find_installation_update_jobs(store, ev.installation_id)
+                if active is None:
+                    state_store.record_cutover_outcome(
+                        ev.installation_id,
+                        job_id=f"sched-defer-{uuid.uuid4().hex[:8]}",
+                        status="deferred_busy",
+                        message=f"实例当前存在 {inflight.in_flight_jobs} 个在途任务，定时自动更新已顺延至空闲窗口。",
+                        trigger=trigger,
+                        at=observed_at,
+                    )
+            refresh_status = True
             continue
         try:
             job_out = await enqueue_plugin_installation_update_job(
@@ -3094,11 +2652,13 @@ async def run_shared_plugin_update_check_and_auto_apply(
                 actor=system_actor,
                 request=None,
                 trigger=trigger,
+                expected_check_at=ev.last_checked_at,
             )
             dispatched.append(job_out.model_dump(mode="json"))
-        except HTTPException:
-            continue
-    if dispatched or deferred_recorded:
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                refresh_status = True
+    if dispatched or refresh_status:
         items = await _build_installation_update_evaluations(
             db,
             installation_id=installation_id,
@@ -3106,6 +2666,27 @@ async def run_shared_plugin_update_check_and_auto_apply(
             sync_catalog=False,
         )
     return items, dispatched
+
+
+@router.post(
+    "/updates/scheduled",
+    include_in_schema=False,
+    dependencies=[Depends(require_schedule_capability)],
+)
+async def scheduled_plugin_updates(
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    items, jobs = await run_shared_plugin_update_check_and_auto_apply(
+        db,
+        sync_catalog=True,
+        auto_apply_idle=True,
+        trigger="scheduled",
+    )
+    return {
+        "checked_count": len(items),
+        "dispatched_count": len(jobs),
+        "dispatched_job_ids": [job["id"] for job in jobs],
+    }
 
 
 @router.post("/updates/check", response_model=PluginUpdatesStatusListOut)
@@ -3144,7 +2725,12 @@ async def update_plugin_installation_update_policy(
     )
 
     store = get_plugin_deploy_store()
+    from app.services.inference_topology_data import InferenceTopologyData
+
     state_store = PluginUpdateStateStore(store.directory)
+    current = await InferenceTopologyData(db).get_plugin_installation(installation_id)
+    if current is None or current.installation.status == "retired":
+        raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
     try:
         state_store.set_policy(
             str(installation_id),
@@ -3172,6 +2758,7 @@ async def enqueue_plugin_installation_update_job(
     actor: IdentityActorFacts,
     request: Request | None,
     trigger: Literal["manual", "scheduled"] = "manual",
+    expected_check_at: str | None = None,
 ) -> PluginDeployJobOut:
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.plugin_egress_settings import (
@@ -3196,6 +2783,8 @@ async def enqueue_plugin_installation_update_job(
                     "job_id": active_existing["id"],
                 },
             )
+        if trigger == "scheduled":
+            raise HTTPException(status_code=409, detail="该实例已有更新任务。")
         return PluginDeployJobOut.model_validate(active_existing)
 
     items = await _build_installation_update_evaluations(
@@ -3214,11 +2803,7 @@ async def enqueue_plugin_installation_update_job(
             },
         )
     if trigger == "scheduled" and (
-        ev.requires_reauth
-        or ev.requires_reconfirmation
-        or not ev.compatible
-        or ev.requires_approval
-        or ev.policy != "auto_compatible_idle"
+        not ev.can_auto_execute or ev.last_checked_at != expected_check_at
     ):
         raise HTTPException(
             status_code=422,
@@ -3335,157 +2920,73 @@ async def enqueue_plugin_installation_update_job(
 
     state_store = PluginUpdateStateStore(store.directory)
     saved_state = state_store.read(inst_id_str)
+    if (
+        saved_state.get("last_checked_at") != ev.last_checked_at
+        or saved_state.get("superseded_by_installation_id")
+        or inst_resp.installation.status == "retired"
+    ):
+        raise HTTPException(status_code=409, detail="实例或候选已变化，请重新检查。")
 
-    candidate_image = apply_in.candidate_image or ev.candidate_artifact
-    raw_candidate_image_before_resolve = candidate_image
-    if candidate_image and "@sha256:" not in candidate_image:
-        if ev.is_ssh_managed:
-            try:
-                parse_oci_image_reference(
-                    candidate_image,
-                    allowed_image_hosts=list(
-                        owner_node.get("allowed_image_hosts") or []
-                    ),
-                )
-            except ImageResolveError as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "error_code": "plugin_image_resolve_failed",
-                        "message": str(exc),
-                    },
-                ) from None
-        else:
-            try:
-                resolved_img = await _call_resolve_oci_image_reference(
-                    candidate_image,
-                    allowed_image_hosts=list(
-                        owner_node.get("allowed_image_hosts") or []
-                    ),
-                    cached_images=list(owner_node.get("catalog_images") or []),
-                    target_os=(
-                        str(owner_node["host_os"])
-                        if isinstance(owner_node.get("host_os"), str)
-                        else None
-                    ),
-                    target_arch=(
-                        str(owner_node["host_arch"])
-                        if isinstance(owner_node.get("host_arch"), str)
-                        else None
-                    ),
-                    target_device=str(
-                        inst_resp.installation.manifest.resource.device or "cpu"
-                    ).lower(),
-                )
-                candidate_image = str(resolved_img["resolved_image"])
-            except TargetUnsupportedImageError as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail=exc.to_detail(),
-                ) from None
-            except ImageResolveError as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "error_code": "plugin_image_resolve_failed",
-                        "message": str(exc),
-                    },
-                ) from None
-
-    candidate_pkg = apply_in.candidate_package_path or saved_state.get(
-        "tracked_package_path"
-    )
-    candidate_pkg_url = apply_in.candidate_package_url or saved_state.get(
-        "upstream_package_url"
-    )
-    candidate_pkg_sha = apply_in.candidate_package_sha256 or saved_state.get(
-        "upstream_package_sha256"
-    )
-    if inst_resp.installation.execution_mode == "container" and not candidate_image:
+    inst = inst_resp.installation
+    manual_path = apply_in.candidate_package_path
+    proof = saved_state.get("upstream_identity")
+    candidate_image = ev.candidate_artifact
+    if manual_path and inst.execution_mode == "uv_venv":
+        proof = None
+    if (
+        (
+            apply_in.candidate_image is not None
+            and apply_in.candidate_image != candidate_image
+        )
+        or (manual_path and inst.execution_mode != "uv_venv")
+        or any(
+            value is not None and (not proof or value != proof.get(field))
+            for value, field in (
+                (apply_in.candidate_package_url, "expected_package_url"),
+                (apply_in.candidate_package_sha256, "expected_package_sha256"),
+            )
+        )
+    ):
         raise HTTPException(
             status_code=422,
             detail={
-                "error_code": "plugin_update_no_candidate",
-                "message": "未找到已固定摘要的候选容器镜像（@sha256:...），请先检查更新或指定候选镜像。",
+                "error_code": "plugin_catalog_artifact_mismatch",
+                "message": "提交的制品与已检查的候选不一致，请重新检查上游更新。",
             },
         )
-    if inst_resp.installation.execution_mode == "uv_venv" and not (
-        candidate_pkg or (candidate_pkg_url and candidate_pkg_sha)
+    if not manual_path and (
+        ev.offline
+        or ev.last_check_error
+        or not ev.target_supported
+        or (inst.execution_mode == "container" and not candidate_image)
+        or (inst.execution_mode == "uv_venv" and not proof)
+        or (not proof and not saved_state.get("upstream_image_ref"))
     ):
         raise HTTPException(
             status_code=422,
             detail={
                 "error_code": "plugin_update_no_candidate",
-                "message": "未找到候选 uv 插件包（candidate_package_url+candidate_package_sha256 或 candidate_package_path），请先检查上游目录或提供候选包。",
+                "message": ev.last_check_error
+                or "没有已验证的目标制品，请先检查上游更新。",
             },
         )
-
-    cand_plugin_id = inst_resp.installation.manifest.plugin_id
-    cand_device = str(inst_resp.installation.manifest.resource.device or "cpu").lower()
-    cand_target_os = (
-        str(owner_node["host_os"])
-        if isinstance(owner_node.get("host_os"), str)
-        else "linux"
-    )
-    cand_target_arch = (
-        str(owner_node["host_arch"])
-        if isinstance(owner_node.get("host_arch"), str)
-        else None
-    )
-    if inst_resp.installation.execution_mode == "container":
-        conflicting_catalog = _detect_other_official_catalog_artifact_conflict(
-            cand_plugin_id,
-            candidate_image,
-            raw_image_ref=raw_candidate_image_before_resolve,
-        )
-        if conflicting_catalog is not None:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "plugin_catalog_artifact_mismatch",
-                    "message": (
-                        f"候选镜像属于官方插件 {conflicting_catalog}，"
-                        f"与当前实例插件 {cand_plugin_id} 不匹配，已拒绝升级。"
-                    ),
-                },
-            )
-        cand_verified_official = _is_verified_official_catalog_artifact(
-            cand_plugin_id,
-            candidate_image,
-            raw_image_ref=raw_candidate_image_before_resolve,
-        )
-    else:
-        cand_verified_official = (
-            inst_resp.installation.source_tier == "official"
-            and _is_verified_official_catalog_entry(cand_plugin_id)
-        )
-    cand_expected_identity = _build_catalog_expected_identity(
-        cand_plugin_id,
-        target_os=cand_target_os,
-        target_arch=cand_target_arch,
-        target_device=cand_device,
-        execution_mode=inst_resp.installation.execution_mode,
-        python_version=(
-            str(owner_node["python_version"])
-            if isinstance(owner_node.get("python_version"), str)
-            else None
-        ),
-    ) or {
-        "expected_plugin_ids": [cand_plugin_id],
-        "expected_target_os": cand_target_os,
-        **({"expected_target_arch": cand_target_arch} if cand_target_arch else {}),
-        "expected_target_device": cand_device,
+    cand_expected_identity = proof or {
+        "expected_plugin_ids": [inst.manifest.plugin_id],
+        "expected_target_device": inst.manifest.resource.device,
+        "expected_execution_mode": inst.execution_mode,
     }
-
     ephemeral_ssh_cred_id: str | None = None
     payload: dict[str, Any] = {
         "installation_id": inst_id_str,
         "expected_revision": inst_resp.installation.revision,
         "candidate_image": candidate_image,
-        "candidate_package_path": candidate_pkg,
-        "candidate_package_url": candidate_pkg_url,
-        "candidate_package_sha256": candidate_pkg_sha,
-        "candidate_version": ev.upstream_available_version,
+        "candidate_package_path": manual_path,
+        "candidate_package_url": cand_expected_identity.get("expected_package_url"),
+        "candidate_package_sha256": cand_expected_identity.get(
+            "expected_package_sha256"
+        ),
+        "candidate_version": None if manual_path else ev.upstream_available_version,
+        "checked_at": ev.last_checked_at,
         "cutover_strategy": chosen_strategy,
         "candidate_host_port": cand_port,
         "confirm_interruption": bool(apply_in.confirm_interruption),
@@ -3495,12 +2996,18 @@ async def enqueue_plugin_installation_update_job(
         "defer_when_busy": bool(apply_in.defer_when_busy),
         "trigger": trigger,
         "is_ssh_managed": ev.is_ssh_managed,
-        "auto_approve_official_assets": (
-            security_profile == "lan" and cand_verified_official
-        ),
-        "catalog_verified_official": cand_verified_official,
+        "auto_approve_official_assets": security_profile == "lan" and bool(proof),
+        "catalog_verified_official": bool(proof),
         "catalog_expected_identity": cand_expected_identity,
     }
+    if inst.manifest.weight_plan is not None:
+        approval = PluginAssetApprovalState.model_validate(
+            await topology.get_plugin_asset_approval(installation_id)
+        )
+        if not approval.decision or not approval.decision.approved:
+            raise HTTPException(422, detail="更新前请先授权至少一个模型规格供试跑")
+        payload["candidate_installation_id"] = str(uuid.uuid4())
+        payload["expected_asset_revision"] = approval.revision
     if ev.is_ssh_managed:
         assert apply_in.ssh_reauth is not None
         from app.services.ssh_ephemeral_credentials import (
@@ -3598,7 +3105,11 @@ async def enqueue_plugin_installation_update_job(
 
             ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         active_now, _ = find_installation_update_jobs(store, inst_id_str)
-        if active_now is not None and not active_now.get("requires_inspection"):
+        if (
+            trigger == "manual"
+            and active_now is not None
+            and not active_now.get("requires_inspection")
+        ):
             return PluginDeployJobOut.model_validate(active_now)
         raise HTTPException(
             status_code=409,
@@ -3720,6 +3231,14 @@ async def probe_remote_ssh_fingerprint(
     return SshFingerprintProbeOut.model_validate(probed)
 
 
+@router.post("/runners/channel-state")
+async def report_runner_channel_state(
+    data: channels.RunnerChannelState,
+    _actor: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> dict[str, Any]:
+    return channels.report_channel(get_plugin_deploy_store(), data)
+
+
 @router.post(
     "/runners/ephemeral-credentials/{credential_id}/consume",
     response_model=RunnerEphemeralConsumeOut,
@@ -3731,6 +3250,17 @@ async def consume_ephemeral_ssh_credential(
 ) -> RunnerEphemeralConsumeOut:
     from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
 
+    if data.action in {"open_training_data_channel", "open_inference_data_channel"}:
+        return RunnerEphemeralConsumeOut(
+            **channels.consume_opening(
+                get_plugin_deploy_store(),
+                str(credential_id),
+                action=data.action,
+                deployment=data.deployment,
+                runner_id=data.runner_id,
+                job_id=data.job_id,
+            )
+        )
     cred = ssh_ephemeral_vault.consume(
         str(credential_id),
         deployment=data.deployment,
@@ -3764,49 +3294,35 @@ async def submit_plugin_deploy_job(
 ) -> PluginDeployJobOut:
     store = get_plugin_deploy_store()
     payload = data.extract_payload()
+    if payload.get("weights") is not None:
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        topology = InferenceTopologyData(db)
+        target_id = uuid.UUID(payload["installation_id"])
+        target = await topology.get_plugin_installation(target_id)
+        if target is None:
+            raise HTTPException(404, detail="找不到待授权实例")
+        inst = target.installation
+        if inst.revision != payload["expected_revision"] or inst.status != "active":
+            raise HTTPException(409, detail="请刷新并选择正在运行的实例")
+        plan = inst.manifest.weight_plan
+        if plan is None:
+            raise HTTPException(422, detail="该实例未声明按需权重清单")
+        state = PluginAssetApprovalState.model_validate(
+            await topology.get_plugin_asset_approval(target_id)
+        )
+        try:
+            PluginWeightRequest.model_validate(payload["weights"]).resolve(plan, state)
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from None
     ephemeral_ssh_cred_id: str | None = None
     if data.action in {"deploy_inference_ssh", "manage_inference_ssh"}:
-        from yoao_inference.host_guard import (
-            InferenceAllowlistInvalid,
-            InferenceHostDenied,
-            resolve_pinned_inference_ips,
-        )
-        from app.services.plugin_egress_settings import (
-            get_effective_inference_security_profile,
-            get_inference_plugin_allowlists,
-        )
         from app.services.ssh_ephemeral_credentials import (
             EphemeralSshCredential,
             ssh_ephemeral_vault,
         )
 
-        ssh_host = str(payload.get("ssh_host") or "").strip()
-        effective_profile = get_effective_inference_security_profile()
-        private_allowlist: list[str] = []
-        loopback_allowlist: list[str] = []
-        enforce_allowlist = False
-        if effective_profile == "strict" and isinstance(db, AsyncSession):
-            (
-                private_allowlist,
-                loopback_allowlist,
-            ) = await get_inference_plugin_allowlists(db)
-            enforce_allowlist = True
-        try:
-            resolve_pinned_inference_ips(
-                ssh_host,
-                private_host_allowlist=private_allowlist,
-                loopback_host_allowlist=loopback_allowlist,
-                enforce_private_and_loopback=enforce_allowlist,
-            )
-        except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "ssh_target_host_denied",
-                    "message": str(exc),
-                },
-            ) from None
-
+        await _validated_ssh_ips(str(payload.get("ssh_host") or "").strip(), db)
         auth_method = str(payload.get("auth_method") or "")
         raw_password = payload.pop("ssh_password", None)
         raw_private_key = payload.pop("ssh_private_key", None)
@@ -3846,217 +3362,6 @@ async def submit_plugin_deploy_job(
             installation_id=target_inst_for_vault,
         )
         payload["ephemeral_credential_id"] = ephemeral_ssh_cred_id
-    if data.action == "deploy_inference_container" or (
-        data.action == "deploy_inference_ssh"
-        and str(payload.get("runtime_mode") or "container") == "container"
-    ):
-        raw_image_ref = str(payload.get("image") or "").strip()
-        target_hb = next(
-            (
-                n
-                for n in store.online_nodes()
-                if n["deployment"] == data.expected_deployment
-            ),
-            None,
-        )
-        target_hb = attach_node_target_platform(
-            target_hb, getattr(store, "directory", None)
-        )
-        target_os_for_deploy = (
-            str(target_hb["host_os"])
-            if target_hb is not None and isinstance(target_hb.get("host_os"), str)
-            else None
-        )
-        target_arch_for_deploy = (
-            str(target_hb["host_arch"])
-            if target_hb is not None and isinstance(target_hb.get("host_arch"), str)
-            else None
-        )
-        target_device_for_deploy = (
-            "cuda"
-            if (
-                payload.get("gpu_resource_id")
-                or payload.get("physical_gpu_uuid")
-                or payload.get("gpu_uuid")
-            )
-            else "cpu"
-        )
-        if (
-            data.action == "deploy_inference_container"
-            and raw_image_ref
-            and "@sha256:" not in raw_image_ref
-        ):
-            if target_hb is not None:
-                try:
-                    resolved_img = await _call_resolve_oci_image_reference(
-                        raw_image_ref,
-                        allowed_image_hosts=list(target_hb["allowed_image_hosts"]),
-                        cached_images=list(target_hb.get("catalog_images") or []),
-                        target_os=target_os_for_deploy,
-                        target_arch=target_arch_for_deploy,
-                        target_device=target_device_for_deploy,
-                    )
-                    payload["image"] = str(resolved_img["resolved_image"])
-                except TargetUnsupportedImageError as exc:
-                    if ephemeral_ssh_cred_id is not None:
-                        from app.services.ssh_ephemeral_credentials import (
-                            ssh_ephemeral_vault,
-                        )
-
-                        ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
-                    raise HTTPException(
-                        status_code=422,
-                        detail=exc.to_detail(),
-                    ) from None
-                except ImageResolveError as exc:
-                    if ephemeral_ssh_cred_id is not None:
-                        from app.services.ssh_ephemeral_credentials import (
-                            ssh_ephemeral_vault,
-                        )
-
-                        ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
-                    raise HTTPException(
-                        status_code=422,
-                        detail={
-                            "error_code": "plugin_image_resolve_failed",
-                            "message": str(exc),
-                        },
-                    ) from None
-        conflict_catalog = _detect_other_official_catalog_artifact_conflict(
-            payload.get("catalog_id"),
-            payload.get("image"),
-            raw_image_ref=raw_image_ref,
-        )
-        if conflict_catalog is not None:
-            if ephemeral_ssh_cred_id is not None:
-                from app.services.ssh_ephemeral_credentials import (
-                    ssh_ephemeral_vault,
-                )
-
-                ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "plugin_catalog_artifact_mismatch",
-                    "message": (
-                        f"所选官方插件 {payload.get('catalog_id')} 与提供的镜像所属插件 "
-                        f"{conflict_catalog} 不一致，已拒绝部署。"
-                    ),
-                },
-            )
-        verified_official = _is_verified_official_catalog_artifact(
-            payload.get("catalog_id"),
-            payload.get("image"),
-            raw_image_ref=raw_image_ref,
-        )
-        payload["catalog_verified_official"] = verified_official
-        payload["source_tier"] = "official" if verified_official else "third_party"
-        if verified_official and payload.get("catalog_id"):
-            expected_ident = _build_catalog_expected_identity(
-                payload.get("catalog_id"),
-                target_os=target_os_for_deploy
-                if data.action == "deploy_inference_container"
-                else None,
-                target_arch=target_arch_for_deploy
-                if data.action == "deploy_inference_container"
-                else None,
-                target_device=target_device_for_deploy,
-                execution_mode="container",
-            )
-            if expected_ident is not None:
-                payload["catalog_expected_identity"] = expected_ident
-    elif data.action == "deploy_inference_uv" or (
-        data.action == "deploy_inference_ssh"
-        and str(payload.get("runtime_mode") or "container") == "uv_venv"
-    ):
-        verified_official_entry = _is_verified_official_catalog_entry(
-            payload.get("catalog_id")
-        )
-        payload["catalog_verified_official"] = verified_official_entry
-        payload["source_tier"] = (
-            "official" if verified_official_entry else "third_party"
-        )
-        if verified_official_entry and payload.get("catalog_id"):
-            uv_target_hb = next(
-                (
-                    n
-                    for n in store.online_nodes()
-                    if n["deployment"] == data.expected_deployment
-                ),
-                None,
-            )
-            uv_target_hb = attach_node_target_platform(
-                uv_target_hb, getattr(store, "directory", None)
-            )
-            uv_expected_ident = _build_catalog_expected_identity(
-                payload.get("catalog_id"),
-                target_os=(
-                    str(uv_target_hb["host_os"])
-                    if uv_target_hb is not None
-                    and isinstance(uv_target_hb.get("host_os"), str)
-                    and data.action == "deploy_inference_uv"
-                    else None
-                ),
-                target_arch=(
-                    str(uv_target_hb["host_arch"])
-                    if uv_target_hb is not None
-                    and isinstance(uv_target_hb.get("host_arch"), str)
-                    and data.action == "deploy_inference_uv"
-                    else None
-                ),
-                target_device=(
-                    "cuda"
-                    if (
-                        payload.get("gpu_resource_id")
-                        or payload.get("physical_gpu_uuid")
-                        or payload.get("gpu_uuid")
-                    )
-                    else "cpu"
-                ),
-                execution_mode="uv_venv",
-                python_version=(
-                    str(uv_target_hb["python_version"])
-                    if uv_target_hb is not None
-                    and isinstance(uv_target_hb.get("python_version"), str)
-                    and data.action == "deploy_inference_uv"
-                    else None
-                ),
-            )
-            if uv_expected_ident is not None:
-                payload["catalog_expected_identity"] = uv_expected_ident
-                if (
-                    not payload.get("package_path")
-                    and not payload.get("package_url")
-                    and uv_expected_ident.get("expected_package_url")
-                    and uv_expected_ident.get("expected_package_sha256")
-                ):
-                    payload["package_url"] = uv_expected_ident["expected_package_url"]
-                    payload["package_sha256"] = uv_expected_ident[
-                        "expected_package_sha256"
-                    ]
-                elif (
-                    payload.get("package_sha256")
-                    and uv_expected_ident.get("expected_package_sha256")
-                    and str(payload["package_sha256"]).strip().lower()
-                    != str(uv_expected_ident["expected_package_sha256"]).strip().lower()
-                ):
-                    if ephemeral_ssh_cred_id is not None:
-                        from app.services.ssh_ephemeral_credentials import (
-                            ssh_ephemeral_vault,
-                        )
-
-                        ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
-                    raise HTTPException(
-                        status_code=422,
-                        detail={
-                            "error_code": "plugin_catalog_artifact_mismatch",
-                            "message": (
-                                f"提供的 uv 插件包摘要（{str(payload['package_sha256'])[:12]}...）"
-                                f"与所选官方插件 {payload.get('catalog_id')} 目录声明不一致，已拒绝部署。"
-                            ),
-                        },
-                    )
-
     if data.action in {
         "deploy_inference_container",
         "deploy_inference_uv",
@@ -4066,13 +3371,43 @@ async def submit_plugin_deploy_job(
             get_effective_inference_security_profile,
         )
 
-        is_trusted_official = (
-            bool(payload.get("catalog_verified_official"))
-            if data.action in {"deploy_inference_container", "deploy_inference_ssh"}
-            else payload.get("source_tier") == "official"
+        node = attach_node_target_platform(
+            store.heartbeat(data.expected_deployment), store.directory
         )
+        if node is None:
+            if ephemeral_ssh_cred_id:
+                ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error_code": "plugin_deployer_unavailable",
+                    "message": "目标部署节点未在线。",
+                },
+            )
+        try:
+            await bind_install_source(
+                payload,
+                mode="uv_venv"
+                if data.action == "deploy_inference_uv"
+                else payload.get("runtime_mode", "container"),
+                ssh=data.action == "deploy_inference_ssh",
+                node=node,
+            )
+        except ImageResolveError as exc:
+            if ephemeral_ssh_cred_id:
+                ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+            detail = (
+                exc.to_detail()
+                if isinstance(exc, TargetUnsupportedImageError)
+                else {
+                    "error_code": "plugin_catalog_artifact_mismatch",
+                    "message": str(exc),
+                }
+            )
+            raise HTTPException(status_code=422, detail=detail) from None
         payload["auto_approve_official_assets"] = (
-            get_effective_inference_security_profile() == "lan" and is_trusted_official
+            get_effective_inference_security_profile() == "lan"
+            and payload["catalog_verified_official"]
         )
 
     if (
@@ -4081,11 +3416,12 @@ async def submit_plugin_deploy_job(
             "start_inference_container",
             "stop_inference_container",
             "retire_inference_container",
+            "prepare_inference_weights",
         }
         or (
             data.action == "manage_inference_ssh"
-            and payload.get("operation") in {"stop", "restart", "uninstall"}
-            and not payload.get("reconcile_job_id")
+            and payload.get("operation")
+            in {"stop", "restart", "uninstall", "recover", "prepare_weights"}
         )
     ) and (
         isinstance(db, AsyncSession)
@@ -4120,27 +3456,22 @@ async def submit_plugin_deploy_job(
                 )
             if raw_exp_rev is None:
                 payload["expected_revision"] = existing_inst.installation.revision
-            if not payload.get("expected_launch_identity"):
-                ev = await topology.get_plugin_installation_evidence(target_inst_id)
-                snap: dict[str, Any] = {}
-                if isinstance(ev, Mapping):
-                    launch_obj = ev.get("launch")
-                    proc_obj = ev.get("process_launch")
-                    obs_obj = ev.get("observation")
-                    if isinstance(launch_obj, Mapping):
-                        for k in ("container_id", "image_id"):
-                            if launch_obj.get(k):
-                                snap[k] = str(launch_obj[k])
-                    if isinstance(proc_obj, Mapping):
-                        for k in ("pid", "pgid", "launch_generation"):
-                            if proc_obj.get(k) is not None:
-                                snap[k] = int(proc_obj[k])
-                        if proc_obj.get("start_ticks") is not None:
-                            snap["start_ticks"] = str(proc_obj["start_ticks"])
-                    if isinstance(obs_obj, Mapping) and obs_obj.get("boot_id"):
-                        snap["host_boot_id"] = str(obs_obj["boot_id"])
-                if snap:
-                    payload["expected_launch_identity"] = snap
+            evidence = await topology.get_plugin_installation_evidence(target_inst_id)
+            snapshot = launch_identity_snapshot(
+                existing_inst.installation.execution_mode, evidence
+            )
+            if snapshot:
+                supplied = payload.get("expected_launch_identity") or {}
+                if any(
+                    key in supplied and supplied[key] != value
+                    for key, value in snapshot.items()
+                ):
+                    if ephemeral_ssh_cred_id is not None:
+                        ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
+                    raise HTTPException(
+                        status_code=409, detail="实例启动身份已变更，请刷新后重试。"
+                    )
+                payload["expected_launch_identity"] = {**supplied, **snapshot}
 
     if (
         data.action == "retire_inference_container"
@@ -4295,6 +3626,7 @@ async def submit_plugin_deploy_job(
                 "deployment": job["deployment"],
                 "endpoint_host": job.get("endpoint_host"),
                 "actor_role": admin.role,
+                **({"weights": payload["weights"]} if payload.get("weights") else {}),
                 "target": payload.get("installation_id")
                 or payload.get("channel_id")
                 or payload.get("name")
@@ -4367,6 +3699,10 @@ async def acknowledge_interrupted_plugin_deploy_job(
     store = get_plugin_deploy_store()
     try:
         updated = store.acknowledge(str(job_id))
+    except DeployerConflict:
+        raise HTTPException(
+            status_code=409, detail="切流或远端启动结果未决，须由部署节点按原作业核实。"
+        ) from None
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="插件部署任务不存在") from None
     except (OSError, ValueError, KeyError, TypeError):

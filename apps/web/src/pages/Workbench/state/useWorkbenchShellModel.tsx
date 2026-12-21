@@ -188,6 +188,7 @@ import { useWorkbenchInteractiveAi } from "./shell/useWorkbenchInteractiveAi";
 import { useWorkbenchMaskAndVideoSam } from "./shell/useWorkbenchMaskAndVideoSam";
 import { useWorkbenchPrefetchAndOffline } from "./shell/useWorkbenchPrefetchAndOffline";
 import { useWorkbenchSelectionAndContinuous } from "./shell/useWorkbenchSelectionAndContinuous";
+import { useBboxNudges } from "./useBboxNudges";
 import { useWorkbenchTaskNavigation } from "./shell/useWorkbenchTaskNavigation";
 import { useWorkbenchVideoDomain } from "./shell/useWorkbenchVideoDomain";
 import { useWorkbenchWorkspaceUi } from "./shell/useWorkbenchWorkspaceUi";
@@ -1397,6 +1398,7 @@ export function useWorkbenchShellModel({
     lockError,
     lockConflict,
     remainingMs,
+    lock: taskLock,
     isLocked: taskLockReady,
     releaseForPhaseTransition: releaseTaskLock,
     resumeAfterPhaseTransitionFailure: resumeTaskLock,
@@ -1773,12 +1775,27 @@ export function useWorkbenchShellModel({
     maskEditorSize,
     transitionInFlightRef: maskInstanceTransitionInFlightRef,
   });
+  const nudges = useBboxNudges({
+    taskId,
+    ownerKey: continuousOwnerKey,
+    canWrite: stageKind === "image" && taskLockReady && !isLockedForActions && !sceneWriteBlocked,
+    expiresAt: taskLock?.expire_at,
+    annotationsRef,
+    selectedIds: s.selectedIds,
+    stageGeom,
+    update: updateAnnotationMut.mutateAsync,
+    history,
+    warn: (msg) => pushToast({ msg, kind: "warning" }),
+  });
+  const nudgePending = nudges.preview.size > 0;
   const needsMaskLeaveGuard =
+    nudgePending ||
     maskInstanceTransitionInFlightRef.current ||
     maskPrimaryBusyRef.current ||
     (maskEditor.active &&
       (hasPendingMaskDraft || maskEditor.phase === "saving" || maskEditor.phase === "error"));
   maskNavigationGuardRef.current = async () => {
+    if (!(await nudges.beforeLeave())) return false;
     if (maskInstanceTransitionInFlightRef.current || maskPrimaryBusyRef.current) {
       pushToast({ msg: "Mask 正在处理", sub: "完成后再离开", kind: "warning" });
       return false;
@@ -2131,6 +2148,8 @@ export function useWorkbenchShellModel({
   const hoveredCommentShapes = useHoveredCommentStore(selectEffectiveShapes);
   const submitBlockedReason = useMemo(() => {
     if (contentBlockedReason) return contentBlockedReason;
+    if (nudgePending)
+      return nudges.failed ? "微调未保存，请先处理后再提交" : "正在保存微调，请稍候";
     if (!queueReady) return "正在检查本机待同步记录，请稍候";
     return resolveSubmitBlockedReason({
       pendingWrites: pendingAnnotationWrites,
@@ -2142,6 +2161,8 @@ export function useWorkbenchShellModel({
       syncError,
     });
   }, [
+    nudgePending,
+    nudges.failed,
     contentBlockedReason,
     hasPendingMaskDraft,
     imageActions.hasManualDraft,
@@ -2312,19 +2333,21 @@ export function useWorkbenchShellModel({
     videoDomain.setHoveredChapterId,
   ]);
   const isSubmittingTask = topbarActions.isSubmitting ?? submitTaskMut.isPending;
-  const saveState = syncError
-    ? ("sync-error" as const)
-    : !queueReady ||
-        pendingAnnotationWrites > 0 ||
-        maskMutations.transitionBusy ||
-        maskPrimary.pending ||
-        maskEditor.phase === "saving" ||
-        hasPendingMaskDraft ||
-        imageActions.hasManualDraft
-      ? ("saving" as const)
-      : queueCount > 0
-        ? ("local" as const)
-        : ("saved" as const);
+  const saveState =
+    syncError || nudges.failed
+      ? ("sync-error" as const)
+      : nudgePending ||
+          !queueReady ||
+          pendingAnnotationWrites > 0 ||
+          maskMutations.transitionBusy ||
+          maskPrimary.pending ||
+          maskEditor.phase === "saving" ||
+          hasPendingMaskDraft ||
+          imageActions.hasManualDraft
+        ? ("saving" as const)
+        : queueCount > 0
+          ? ("local" as const)
+          : ("saved" as const);
 
   const workspaceUi = useWorkbenchWorkspaceUi({
     mode,
@@ -2445,9 +2468,9 @@ export function useWorkbenchShellModel({
     if (projectId) navigate(`/projects/${projectId}/settings/classes`);
   }, [navigate, projectId]);
 
-  const { spacePan, markSpacePanDrag, nudgeMap } = useWorkbenchHotkeys({
+  const { spacePan, markSpacePanDrag } = useWorkbenchHotkeys({
     s,
-    history,
+    history: nudges.history,
     classes,
     currentProject,
     annotationsRef,
@@ -2481,13 +2504,12 @@ export function useWorkbenchShellModel({
     setShowHotkeys,
     clipboard,
     pushToast,
-    stageGeom,
+    nudges,
     polygonDraftPoints,
     polygonDraft: s.tool === "polygon" ? polygonHandle : undefined,
     setPolygonDraftPoints,
     submitPolygon,
     submitPolyline,
-    updateMutation: { mutate: (vars) => updateAnnotationMut.mutate(vars) },
     taskId,
     disabled: workbenchSettingsOpen || showHotkeys,
     classPickerActive: !!samPendingGeom || !!videoSamPendingAccept,
@@ -2511,6 +2533,7 @@ export function useWorkbenchShellModel({
     requestVideoTool,
     samplingActive,
     videoControlsRef,
+    shortcutMode: workspaceUi.shortcutPrefs.matchMode,
     shortcutsEffective: workspaceUi.shortcutPrefs.effective,
     isPromptSupported: routing.isPromptSupported,
     aiInteractiveEnabled: currentProject?.ai_interactive_enabled,
@@ -2633,7 +2656,6 @@ export function useWorkbenchShellModel({
     trackerDialogOpen,
     videoTrackerContentVisible: workspaceUi.workspaceState.videoTrackerContentVisible,
     tool,
-    maskEditorTool: maskEditor.tool,
     collapseSelectionCard: workspaceUi.collapseSelectionCard,
     expandSelectionCard: workspaceUi.expandSelectionCard,
     secondaryBarHidden,
@@ -3043,7 +3065,7 @@ export function useWorkbenchShellModel({
     imageWidth,
     imageHeight,
     thumbnailUrl,
-    nudgeMap,
+    nudgeMap: nudges.preview,
     pendingGeomMap,
     userBoxes,
     imageViewport,
@@ -3059,7 +3081,7 @@ export function useWorkbenchShellModel({
     setStageGeom,
     stageGeom,
     hoveredCommentShapes,
-    history,
+    history: nudges.history,
     issueNavigation,
     onSeekIssueFrame,
     preannotationProgress,

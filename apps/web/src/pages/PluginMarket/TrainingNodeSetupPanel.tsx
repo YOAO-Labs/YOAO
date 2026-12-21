@@ -15,6 +15,7 @@ import { Textarea } from "@/components/shadcn/ui/textarea";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { TrainingNodeChannel } from "./TrainingNodeSetupPanelChannel";
 
 export interface TrainingNodeSetupPanelProps {
   selectedDeployerNode: PluginDeployerNodeOut | null;
@@ -134,6 +135,7 @@ export function TrainingNodeSetupPanel({
             }
           : null;
 
+      clearEphemeralSshSecrets();
       const res = await adminTrainingNodesApi.provisionNode({
         node_id: targetNodeId,
         host: targetHost,
@@ -149,7 +151,6 @@ export function TrainingNodeSetupPanel({
             : [],
         ssh: sshPayload,
       });
-      clearEphemeralSshSecrets();
       setResult(res);
       await loadNodes();
     } catch (err) {
@@ -218,7 +219,10 @@ export function TrainingNodeSetupPanel({
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => setExpanded((prev) => !prev)}
+          onClick={() => {
+            clearEphemeralSshSecrets();
+            setExpanded((prev) => !prev);
+          }}
           className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -253,7 +257,11 @@ export function TrainingNodeSetupPanel({
                         <span className="font-mono font-medium text-foreground">
                           {item.node_id}
                         </span>
-                        <span className="font-mono text-muted-foreground">{item.host}</span>
+                        <span className="font-mono text-muted-foreground">
+                          {item.ssh_target
+                            ? `${item.ssh_target.username}@${item.host}:${item.ssh_target.port}`
+                            : item.host}
+                        </span>
                         <Badge variant={stateMeta.variant}>{stateMeta.label}</Badge>
                         {item.draining && <Badge variant="warning">排空中</Badge>}
                         <Badge variant="outline">
@@ -309,6 +317,13 @@ export function TrainingNodeSetupPanel({
                     {item.last_install_error && (
                       <p className="m-0 text-xs text-status-danger">{item.last_install_error}</p>
                     )}
+                    {item.ssh_target ? (
+                      <TrainingNodeChannel nodeId={item.node_id} />
+                    ) : item.install_mode === "ssh" ? (
+                      <p className="m-0 text-xs text-status-caution">
+                        未登记 SSH 目标，请重新配置此节点后再授权训练数据通道。
+                      </p>
+                    ) : null}
                   </div>
                 );
               })}
@@ -354,9 +369,10 @@ export function TrainingNodeSetupPanel({
                 aria-describedby={installModeHintId}
                 className="w-full"
                 value={installMode}
-                onValueChange={(next) =>
-                  setInstallMode(next === "ssh" || next === "manual" ? next : "local")
-                }
+                onValueChange={(next) => {
+                  clearEphemeralSshSecrets();
+                  setInstallMode(next === "ssh" || next === "manual" ? next : "local");
+                }}
                 items={[
                   { value: "local", label: "本机安装" },
                   { value: "ssh", label: "SSH 安装" },
@@ -419,9 +435,10 @@ export function TrainingNodeSetupPanel({
                     aria-describedby={sshAuthHintId}
                     className="w-full"
                     value={sshAuthMethod}
-                    onValueChange={(next) =>
-                      setSshAuthMethod(next === "private_key" ? "private_key" : "password")
-                    }
+                    onValueChange={(next) => {
+                      clearEphemeralSshSecrets();
+                      setSshAuthMethod(next === "private_key" ? "private_key" : "password");
+                    }}
                     items={[
                       { value: "password", label: "密码" },
                       { value: "private_key", label: "私钥" },
@@ -479,6 +496,9 @@ export function TrainingNodeSetupPanel({
                     </label>
                     <Textarea
                       id={sshKeyInput}
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-agent-secret=""
                       value={sshPrivateKey}
                       onChange={(e) => setSshPrivateKey(e.target.value)}
                       placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"

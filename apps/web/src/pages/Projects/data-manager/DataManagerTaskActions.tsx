@@ -2,7 +2,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { ExportOptions, ExportTarget } from "@/api/projects";
+import type { ExportOptions, ExportTarget, VideoFrameMode } from "@/api/projects";
 import { maskFormatsApi, type FormatDescriptor } from "@/api/maskFormats";
 import type {
   DataManagerActionRequestOptions,
@@ -280,6 +280,10 @@ export function useDataManagerTaskActions({
   const [exportOpen, setExportOpen] = useState(false);
   const [preannotateOpen, setPreannotateOpen] = useState(false);
   const [selectedExportTargets, setSelectedExportTargets] = useState<ExportTarget[]>([]);
+  const [videoFrameMode, setVideoFrameMode] = useState<VideoFrameMode>("keyframes");
+  const showFrameMode = selectedExportTargets.some((id) =>
+    availableExportFormatById.get(id)?.export_capability?.host_panels?.includes("video_frame_mode"),
+  );
   const [exportFormatOptionsById, setExportFormatOptionsById] = useState<
     Record<string, Record<string, unknown>>
   >({});
@@ -494,6 +498,7 @@ export function useDataManagerTaskActions({
   };
 
   const openExport = () => {
+    setVideoFrameMode(exportOptions?.videoFrameMode ?? "keyframes");
     const allowed = new Set(availableExportFormats.map((format) => format.format_id));
     const initial = (exportOptions?.targets ?? []).filter((target) => allowed.has(target));
     setSelectedExportTargets(
@@ -642,6 +647,7 @@ export function useDataManagerTaskActions({
     const options: DataManagerTaskExportOptions = {
       ...exportOptions,
       targets: selectedExportTargets,
+      videoFrameMode: showFrameMode ? videoFrameMode : undefined,
       formatOptions:
         Object.keys(collectedExportFormatOptions).length > 0
           ? collectedExportFormatOptions
@@ -704,6 +710,9 @@ export function useDataManagerTaskActions({
     exportFormatsLoading: exportFormatsQ.isLoading,
     exportFormatsError: exportFormatsQ.isError,
     selectedExportTargets,
+    showFrameMode,
+    videoFrameMode,
+    setVideoFrameMode,
     selectedExportFormatsWithOptions,
     exportFormatOptionsById,
     hasMissingExportOptions,

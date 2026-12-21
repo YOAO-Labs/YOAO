@@ -1,3 +1,4 @@
+import { ImportFormatSelect } from "./ImportFormatSelect";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -232,34 +233,27 @@ export function MaskFormatImportWizard({
       onClose={() => {
         if (!busy) onClose();
       }}
-      title="导入 Mask 标注"
+      title="导入标注"
       width={600}
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="mask-import-format" className="text-xs font-semibold text-foreground">
-              格式
-            </label>
-            <select
+            <ImportFormatSelect
               id="mask-import-format"
+              formats={availableFormats}
               value={formatId}
-              aria-describedby={selectedFormat?.description ? "mask-import-format-desc" : undefined}
-              onChange={(event) => {
-                setFormatId(event.target.value);
+              describedBy={selectedFormat?.description ? "mask-import-format-desc" : undefined}
+              onChange={(nextId) => {
+                setFormatId(nextId);
                 setFile(null);
                 setStaged(null);
                 setFileInputKey((current) => current + 1);
                 resetPlan();
               }}
               className="h-(--sc-ctrl-h-md) rounded-sm border border-border bg-card px-(--sc-ctrl-px-sm) text-xs leading-none text-foreground"
-            >
-              {availableFormats.map((format) => (
-                <option key={format.format_id} value={format.format_id}>
-                  {format.label}
-                </option>
-              ))}
-            </select>
+              labelClassName="text-xs font-semibold text-foreground"
+            />
             {selectedFormat?.description && (
               <p
                 id="mask-import-format-desc"

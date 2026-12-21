@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +24,7 @@ from app.db.models.annotation import Annotation
 from app.db.models.audit_log import AuditLog
 from app.db.models.project import Project
 from app.db.models.task import Task
+from app.db.models.task_lock import TaskLock
 from app.db.models.task_batch import TaskBatch
 from tests.factory import create_membership, build_tool_bindings
 
@@ -117,6 +119,28 @@ def _bearer(token: str) -> dict[str, str]:
 
 
 class TestTaskLockFlow:
+    async def test_heartbeat_returns_committed_expiry(
+        self, httpx_client, db_session, annotator
+    ):
+        user, token = annotator
+        _, task = await _seed_project_and_task(
+            db_session, owner_id=user.id, assignee_id=user.id
+        )
+        path = f"/api/v1/tasks/{task.id}/lock"
+        headers = _bearer(token)
+        missing = await httpx_client.post(f"{path}/heartbeat", headers=headers)
+        assert missing.status_code == 404
+        acquired = await httpx_client.post(path, headers=headers)
+        assert acquired.status_code == 200, acquired.text
+        renewed = await httpx_client.post(f"{path}/heartbeat", headers=headers)
+        assert renewed.status_code == 200, renewed.text
+        assert renewed.json()["status"] == "renewed"
+        expiry = datetime.fromisoformat(renewed.json()["expire_at"])
+        assert expiry > datetime.fromisoformat(acquired.json()["expire_at"])
+        assert expiry == await db_session.scalar(
+            select(TaskLock.expire_at).where(TaskLock.task_id == task.id)
+        )
+
     async def test_full_state_machine_roundtrip(
         self, httpx_client, db_session, annotator, reviewer
     ):

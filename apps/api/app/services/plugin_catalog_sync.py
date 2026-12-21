@@ -37,6 +37,7 @@ from app.services.plugin_url_inspector import (
     validate_extension_manifest_v1,
     validate_safe_relative_path,
 )
+from yoao.plugin_artifact_cache import normalize_target_arch
 
 CACHE_FILENAME = "official-catalog.json"
 MAX_CONCURRENT_PLUGIN_FETCHES = 8
@@ -615,14 +616,22 @@ def _parse_catalog_weight_list(
     return out
 
 
+def _catalog_model_ids(models: Any) -> list[str]:
+    if not isinstance(models, list):
+        return []
+    ids: list[str] = []
+    for model in models[:32]:
+        if isinstance(model, dict):
+            model = model.get("id") or model.get("model_id") or model.get("name")
+        if isinstance(model, str) and model.strip():
+            ids.append(model.strip())
+    return ids
+
+
 def _parse_catalog_target_artifacts(
     raw_targets: Any,
     *,
     default_license: str = "Apache-2.0",
-    default_python_version: str | None = None,
-    default_lockfile: str | None = None,
-    default_lockfile_sha256: str | None = None,
-    default_entrypoint: list[str] | None = None,
 ) -> list[CatalogTargetArtifactOut]:
     if not isinstance(raw_targets, list):
         return []
@@ -630,55 +639,43 @@ def _parse_catalog_target_artifacts(
     for item in raw_targets:
         if not isinstance(item, dict):
             continue
-        raw_os = str(item.get("os") or "linux").strip().lower()
-        raw_arch = (
-            str(item.get("arch") or item.get("target_arch") or "").strip().lower()
-        )
-        raw_dev = str(item.get("device") or "cpu").strip().lower()
-        if not raw_arch:
+        raw_arch = item.get("arch", item.get("target_arch"))
+        raw_os = item.get("os")
+        raw_dev = item.get("device")
+        raw_mode = item.get("execution_mode")
+        if not all(
+            isinstance(field, str) and field.strip()
+            for field in (raw_os, raw_arch, raw_dev, raw_mode)
+        ):
             continue
-        if raw_arch == "x86_64":
-            raw_arch = "amd64"
-        elif raw_arch == "aarch64":
-            raw_arch = "arm64"
-        raw_mode = str(item.get("execution_mode") or "container").strip().lower()
+        raw_mode = raw_mode.strip().lower()
         if raw_mode not in {"container", "uv_venv"}:
             continue
         raw_entry = item.get("entrypoint")
-        entrypoint: list[str] | None = None
-        if isinstance(raw_entry, list):
-            cleaned_entry = [str(tok).strip() for tok in raw_entry if str(tok).strip()]
-            if cleaned_entry:
-                entrypoint = cleaned_entry
-        if entrypoint is None and default_entrypoint is not None:
-            entrypoint = list(default_entrypoint)
-
-        py_ver = (
-            str(item["python_version"]).strip()
-            if isinstance(item.get("python_version"), str)
-            and item["python_version"].strip()
-            else default_python_version
+        entrypoint = (
+            raw_entry
+            if isinstance(raw_entry, list)
+            and all(isinstance(arg, str) and arg.strip() for arg in raw_entry)
+            else None
         )
-        lockfile_val = (
-            str(item["lockfile"]).strip()
-            if isinstance(item.get("lockfile"), str) and item["lockfile"].strip()
-            else default_lockfile
-        )
-        lock_sha = (
-            _normalize_catalog_sha256(item.get("lockfile_sha256"))
-            or default_lockfile_sha256
-        )
+        lock_sha = _normalize_catalog_sha256(item.get("lockfile_sha256"))
+        if "lockfile_sha256" in item and not lock_sha:
+            continue
         weights = _parse_catalog_weight_list(
             item.get("weights"),
             default_license=default_license,
         )
         out.append(
             CatalogTargetArtifactOut(
-                os=raw_os,
-                arch=raw_arch,
-                device=raw_dev,
+                os=raw_os.strip().lower(),
+                arch=normalize_target_arch(raw_arch),
+                device=raw_dev.strip().lower(),
                 execution_mode="uv_venv" if raw_mode == "uv_venv" else "container",
-                python_version=py_ver,
+                python_version=(
+                    item["python_version"].strip()
+                    if isinstance(item.get("python_version"), str)
+                    else None
+                ),
                 artifact=(
                     str(item["artifact"]).strip()
                     if isinstance(item.get("artifact"), str)
@@ -692,7 +689,11 @@ def _parse_catalog_target_artifacts(
                     else None
                 ),
                 package_sha256=_normalize_catalog_sha256(item.get("package_sha256")),
-                lockfile=lockfile_val,
+                lockfile=(
+                    item["lockfile"].strip()
+                    if isinstance(item.get("lockfile"), str)
+                    else None
+                ),
                 lockfile_sha256=lock_sha,
                 entrypoint=entrypoint,
                 weights=weights,
@@ -720,9 +721,6 @@ def get_builtin_official_catalog_item(
         targets = _parse_catalog_target_artifacts(
             spec.get("target_artifacts"),
             default_license=str(spec.get("license") or "Apache-2.0"),
-            default_python_version=spec.get("python_version"),
-            default_lockfile=spec.get("lockfile"),
-            default_entrypoint=spec.get("entrypoint"),
         )
         payload_hash = hashlib.sha256(
             json.dumps(spec, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -762,7 +760,7 @@ def get_official_catalog_item(
     *,
     catalog_cache_dir: Path | None = None,
 ) -> RemoteCatalogPluginItemOut | None:
-    """Resolve official catalog item from local synced cache first, falling back to built-in manifests."""
+    """Load a snapshot item, using offline templates only before the first sync."""
     needle = (plugin_id or "").strip().lower()
     if not needle:
         return None
@@ -772,27 +770,15 @@ def get_official_catalog_item(
         else plugin_catalog_cache_directory()
     )
     snapshot = PluginCatalogCacheStore(cache_root).read()
-    if snapshot.cached:
-        for item in snapshot.items:
-            cid = item.catalog_id.strip().lower()
-            matches = {m.strip().lower() for m in item.match_plugin_ids if m.strip()}
-            if needle == cid or needle in matches:
-                if not item.target_artifacts or not item.weights:
-                    builtin = get_builtin_official_catalog_item(cid)
-                    if builtin is not None:
-                        updates: dict[str, Any] = {}
-                        if not item.target_artifacts:
-                            updates["target_artifacts"] = builtin.target_artifacts
-                        if not item.weights:
-                            updates["weights"] = builtin.weights
-                        if item.python_version is None and builtin.python_version:
-                            updates["python_version"] = builtin.python_version
-                        if item.entrypoint is None and builtin.entrypoint:
-                            updates["entrypoint"] = builtin.entrypoint
-                        if updates:
-                            return item.model_copy(update=updates)
-                return item
-    return get_builtin_official_catalog_item(needle)
+    if not snapshot.cached:
+        return get_builtin_official_catalog_item(needle)
+    matches = [
+        item
+        for item in snapshot.items
+        if needle == item.catalog_id.lower()
+        or any(needle == alias.lower() for alias in item.match_plugin_ids)
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 def plugin_catalog_cache_directory() -> Path:
@@ -1072,10 +1058,10 @@ async def _fetch_commit_and_tree(
             commit_sha = raw_sha.strip()
         if isinstance(raw_tree_sha, str) and raw_tree_sha.strip():
             tree_sha = raw_tree_sha.strip()
-    elif commit_status not in (404, 422):
-        raise _map_github_api_error(commit_status, commit_payload, ref=ref)
 
-    tree_target = tree_sha or ref
+    if not commit_sha or not re.fullmatch("[0-9a-f]{40}", commit_sha):
+        raise _map_github_api_error(commit_status, commit_payload, ref=ref)
+    tree_target = tree_sha or commit_sha
     tree_url = f"https://api.github.com/repos/{owner}/{repo}/git/trees/{tree_target}?recursive=1"
     try:
         tree_status, tree_payload = await json_fetcher(tree_url)
@@ -1099,8 +1085,7 @@ async def _fetch_commit_and_tree(
     ):
         raise _map_github_api_error(tree_status, tree_payload, ref=ref)
 
-    resolved_commit = commit_sha or str(tree_payload.get("sha") or ref)
-    return resolved_commit, tree_payload
+    return commit_sha, tree_payload
 
 
 def _discover_plugin_directories(
@@ -1348,56 +1333,12 @@ async def _sync_single_plugin(
                 default_license=license_name,
             )
             target_artifacts = _parse_catalog_target_artifacts(
-                manifest.extension.get("target_artifacts")
-                or manifest.extension.get("targets"),
+                manifest.extension.get(
+                    "target_artifacts", manifest.extension.get("targets")
+                ),
                 default_license=license_name,
-                default_python_version=python_version,
-                default_lockfile=lockfile_name,
-                default_lockfile_sha256=lockfile_sha256,
-                default_entrypoint=entrypoint,
             )
-            for lock_candidate in (
-                lockfile_name,
-                "uv.lock",
-                "requirements.lock",
-                *(t.lockfile for t in target_artifacts if t.lockfile),
-            ):
-                if (
-                    lock_candidate
-                    and lock_candidate in rel_files
-                    and lock_candidate not in hashed_files
-                ):
-                    l_code, lock_bytes = await _safe_fetch_bytes(
-                        bytes_fetcher, f"{raw_base}/{lock_candidate}", MAX_README_BYTES
-                    )
-                    if l_code == 200 and lock_bytes:
-                        hashed_files[lock_candidate] = lock_bytes
-                        computed_sha = hashlib.sha256(lock_bytes).hexdigest()
-                        if lockfile_name is None:
-                            lockfile_name = lock_candidate
-                        if lockfile_sha256 is None and lock_candidate == lockfile_name:
-                            lockfile_sha256 = computed_sha
-                        for idx, target_item in enumerate(target_artifacts):
-                            if (
-                                target_item.lockfile == lock_candidate
-                                and target_item.lockfile_sha256 is None
-                            ):
-                                target_artifacts[idx] = target_item.model_copy(
-                                    update={"lockfile_sha256": computed_sha}
-                                )
-            raw_ext_models = manifest.extension.get("models")
-            if isinstance(raw_ext_models, list):
-                for entry in raw_ext_models[:32]:
-                    if isinstance(entry, str) and entry.strip():
-                        catalog_models.append(entry.strip())
-                    elif isinstance(entry, dict):
-                        mid = (
-                            entry.get("id")
-                            or entry.get("model_id")
-                            or entry.get("name")
-                        )
-                        if isinstance(mid, str) and mid.strip():
-                            catalog_models.append(mid.strip())
+            catalog_models = _catalog_model_ids(manifest.extension.get("models"))
 
             match_ids = [manifest.plugin_id]
             if spec.extension_point == "format_adapter":
@@ -1475,7 +1416,10 @@ async def _sync_single_plugin(
                 return None, f"{repo_path}: pyproject.toml 缺少 [project] 段"
 
             pkg_name = str(project.get("name") or slug).strip() or slug
-            version = str(project.get("version") or "0.1.0").strip() or "0.1.0"
+            raw_version = project.get("version")
+            if not isinstance(raw_version, str) or not raw_version.strip():
+                return None, f"{repo_path}: pyproject.toml 缺少发布版本，已跳过"
+            version = raw_version.strip()
             pyproject_desc = str(project.get("description") or "").strip()
             raw_req_py = project.get("requires-python")
             if isinstance(raw_req_py, str) and raw_req_py.strip():
@@ -1498,7 +1442,14 @@ async def _sync_single_plugin(
                 capability_readme, pyproject_desc
             )
             homepage = default_homepage
-            match_plugin_ids = _dedupe_strings([slug, f"yoao.{slug}"])
+            builtin = BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS.get(slug)
+            match_plugin_ids = _dedupe_strings(
+                [
+                    slug,
+                    f"yoao.{slug}",
+                    *(builtin["match_plugin_ids"] if builtin else ()),
+                ]
+            )
 
             hashed_files["pyproject.toml"] = pyproject_bytes
             files.append(
@@ -1512,17 +1463,11 @@ async def _sync_single_plugin(
                 )
             )
 
-            for lock_name in ("uv.lock", "requirements.lock"):
-                if lock_name in rel_files:
-                    l_code, lock_bytes = await _safe_fetch_bytes(
-                        bytes_fetcher, f"{raw_base}/{lock_name}", MAX_README_BYTES
-                    )
-                    if l_code == 200 and lock_bytes:
-                        lockfile_name = lock_name
-                        lockfile_sha256 = hashlib.sha256(lock_bytes).hexdigest()
-                        hashed_files[lock_name] = lock_bytes
-                    break
-
+            release_file = (
+                "catalog-artifacts.json"
+                if "catalog-artifacts.json" in rel_files
+                else "yoao-plugin.json"
+            )
             for aux_name in (
                 "catalog-artifacts.json",
                 "yoao-plugin.json",
@@ -1535,6 +1480,10 @@ async def _sync_single_plugin(
                     bytes_fetcher, f"{raw_base}/{aux_name}", MAX_MANIFEST_BYTES
                 )
                 if a_code != 200 or not aux_bytes:
+                    if aux_name == release_file:
+                        aux_parse_warnings.append(
+                            f"{repo_path}/{aux_name}: 制品清单读取失败（HTTP {a_code}）"
+                        )
                     continue
                 try:
                     aux_doc = loads_strict_json(
@@ -1542,7 +1491,7 @@ async def _sync_single_plugin(
                     )
                 except (ValueError, UnicodeDecodeError) as exc:
                     aux_parse_warnings.append(
-                        f"{repo_path}/{aux_name}: 清单 JSON 解析失败（{exc}），拒绝回退内置清单"
+                        f"{repo_path}/{aux_name}: 清单 JSON 解析失败（{exc}）"
                     )
                     files.append(
                         DetectedPluginFileOut(
@@ -1556,92 +1505,71 @@ async def _sync_single_plugin(
                     )
                     continue
                 hashed_files[aux_name] = aux_bytes
-                if (
-                    isinstance(aux_doc.get("python_version"), str)
-                    and aux_doc["python_version"].strip()
+                if aux_name == release_file and (
+                    aux_doc.get("version", version) != version
+                    or aux_doc.get("plugin_id", slug) not in match_plugin_ids
                 ):
-                    python_version = aux_doc["python_version"].strip()
-                if isinstance(aux_doc.get("entrypoint"), list) and entrypoint is None:
-                    cleaned_ep = [
-                        str(tok).strip()
-                        for tok in aux_doc["entrypoint"]
-                        if str(tok).strip()
-                    ]
-                    if cleaned_ep:
-                        entrypoint = cleaned_ep
-                if (
-                    isinstance(aux_doc.get("artifact"), str)
-                    and aux_doc["artifact"].strip()
-                    and artifact is None
-                ):
-                    artifact = aux_doc["artifact"].strip()
+                    aux_parse_warnings.append(
+                        f"{repo_path}/{aux_name}: 制品清单插件 ID 或版本与发布信息不符"
+                    )
+                    continue
                 if not catalog_weights:
                     catalog_weights = _parse_catalog_weight_list(
                         aux_doc.get("weights") or aux_doc.get("assets"),
                         default_license=license_name,
                     )
-                if not target_artifacts:
-                    target_artifacts = _parse_catalog_target_artifacts(
-                        aux_doc.get("target_artifacts") or aux_doc.get("targets"),
-                        default_license=license_name,
-                        default_python_version=python_version,
-                        default_lockfile=lockfile_name,
-                        default_lockfile_sha256=lockfile_sha256,
-                        default_entrypoint=entrypoint,
-                    )
-
-            for idx, target_item in enumerate(target_artifacts):
-                if (
-                    target_item.lockfile
-                    and target_item.lockfile in rel_files
-                    and target_item.lockfile_sha256 is None
+                if aux_name != release_file:
+                    continue
+                raw_python = aux_doc.get("python_version")
+                if isinstance(raw_python, str) and raw_python.strip():
+                    python_version = raw_python.strip()
+                raw_entry = aux_doc.get("entrypoint")
+                if isinstance(raw_entry, list) and all(
+                    isinstance(arg, str) and arg.strip() for arg in raw_entry
                 ):
-                    if target_item.lockfile in hashed_files:
-                        t_sha = hashlib.sha256(
-                            hashed_files[target_item.lockfile]
-                        ).hexdigest()
-                        target_artifacts[idx] = target_item.model_copy(
-                            update={"lockfile_sha256": t_sha}
-                        )
-                    else:
-                        tl_code, tl_bytes = await _safe_fetch_bytes(
-                            bytes_fetcher,
-                            f"{raw_base}/{target_item.lockfile}",
-                            MAX_README_BYTES,
-                        )
-                        if tl_code == 200 and tl_bytes:
-                            hashed_files[target_item.lockfile] = tl_bytes
-                            t_sha = hashlib.sha256(tl_bytes).hexdigest()
-                            target_artifacts[idx] = target_item.model_copy(
-                                update={"lockfile_sha256": t_sha}
-                            )
-
-            builtin_fallback = (
-                None if aux_parse_warnings else get_builtin_official_catalog_item(slug)
-            )
-            if builtin_fallback is not None:
-                if not target_artifacts:
-                    target_artifacts = [
-                        t.model_copy(
-                            update={
-                                "lockfile": t.lockfile or lockfile_name,
-                                "lockfile_sha256": t.lockfile_sha256 or lockfile_sha256,
-                                "python_version": t.python_version or python_version,
-                            }
-                        )
-                        for t in builtin_fallback.target_artifacts
-                    ]
-                if not catalog_weights:
-                    catalog_weights = list(builtin_fallback.weights)
-                if entrypoint is None:
-                    entrypoint = builtin_fallback.entrypoint
-                if artifact is None:
-                    artifact = builtin_fallback.artifact
-                if not catalog_models:
-                    catalog_models = list(builtin_fallback.models)
-                match_plugin_ids = _dedupe_strings(
-                    [*match_plugin_ids, *builtin_fallback.match_plugin_ids]
+                    entrypoint = raw_entry or None
+                raw_artifact = aux_doc.get("artifact")
+                if isinstance(raw_artifact, str) and raw_artifact.strip():
+                    artifact = raw_artifact.strip()
+                catalog_models = _catalog_model_ids(aux_doc.get("models"))
+                target_artifacts = _parse_catalog_target_artifacts(
+                    aux_doc.get("target_artifacts", aux_doc.get("targets")),
+                    default_license=license_name,
                 )
+
+        lock_digests: dict[str, str] = {}
+        for name in dict.fromkeys(
+            (
+                lockfile_name,
+                "uv.lock",
+                "requirements.lock",
+                *(t.lockfile for t in target_artifacts),
+            )
+        ):
+            if not name or name not in rel_files:
+                continue
+            status, body = await _safe_fetch_bytes(
+                bytes_fetcher, f"{raw_base}/{name}", MAX_README_BYTES
+            )
+            if status != 200 or not body:
+                continue
+            hashed_files[name] = body
+            lock_digests[name] = hashlib.sha256(body).hexdigest()
+            if lockfile_name is None:
+                lockfile_name = name
+            if name == lockfile_name and not lockfile_sha256:
+                lockfile_sha256 = lock_digests[name]
+        for target in target_artifacts:
+            if not target.lockfile or target.lockfile not in lock_digests:
+                continue
+            digest = lock_digests[target.lockfile]
+            if target.lockfile_sha256 and target.lockfile_sha256 != digest:
+                aux_parse_warnings.append(
+                    f"{repo_path}/{target.lockfile}: 依赖锁文件与目标制品声明的摘要不符"
+                )
+                target.lockfile_sha256 = None
+            else:
+                target.lockfile_sha256 = digest
 
         for doc_spec in PLUGIN_DOC_SPECS:
             doc_bytes = docs_bytes.get(doc_spec.filename)
@@ -1771,6 +1699,13 @@ class PluginCatalogCacheStore:
             parsed = RemotePluginCatalogResponse.model_validate(raw_data)
         except ValidationError:
             return self._empty_response(source_repo=source_repo, ref=ref)
+        if raw_data.get("_target_artifacts_source") != "release":
+            for item in parsed.items:
+                if item.extension_point == "inference" and item.target_artifacts:
+                    item.target_artifacts.clear()
+                    parsed.warnings.append(
+                        f"{item.catalog_id}: 旧缓存无法区分发布制品与内置模板，请重新同步目录"
+                    )
         return parsed.model_copy(update={"cached": True})
 
     def _write_atomic(self, snapshot: RemotePluginCatalogResponse) -> None:
@@ -1810,7 +1745,7 @@ class PluginCatalogCacheStore:
         os.close(dir_fd)
 
         serialized = json.dumps(
-            snapshot.model_dump(mode="json"),
+            {**snapshot.model_dump(mode="json"), "_target_artifacts_source": "release"},
             ensure_ascii=False,
             indent=2,
         )
@@ -2028,19 +1963,24 @@ async def _fetch_remote_catalog_with_fetchers(
 
     items: list[RemoteCatalogPluginItemOut] = []
     seen_catalog_ids: set[str] = set()
+    duplicate_ids: set[str] = set()
     for item, warning in results:
         if warning is not None:
             warnings.append(warning)
         if item is None:
             continue
-        if item.catalog_id in seen_catalog_ids:
+        key = item.catalog_id.lower()
+        if key in seen_catalog_ids:
+            duplicate_ids.add(key)
             warnings.append(
-                f"{item.repo_path}: catalog_id {item.catalog_id!r} 与其他插件重复，已跳过"
+                f"{item.repo_path}: catalog_id {item.catalog_id!r} 与其他插件重复，已跳过所有同名项"
             )
             continue
-        seen_catalog_ids.add(item.catalog_id)
+        seen_catalog_ids.add(key)
         items.append(item)
 
+    if duplicate_ids:
+        items = [item for item in items if item.catalog_id.lower() not in duplicate_ids]
     return items, warnings, commit_sha
 
 
