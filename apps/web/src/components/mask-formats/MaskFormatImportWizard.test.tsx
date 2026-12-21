@@ -176,6 +176,30 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
     executeImport.mockReset();
   });
 
+  it("groups PNG imports and preflights the selected variant", async () => {
+    const user = userEvent.setup();
+    listFormats.mockResolvedValueOnce(
+      ["binary-png", "indexed-png"].map((id) => ({
+        ...makeFormat(id, id, { accept: [".zip"] }),
+        group: "png-mask",
+        group_label: "PNG Mask",
+      })),
+    );
+    render(<MaskFormatImportWizard open projectId="p1" onClose={() => {}} />);
+    const variant = await screen.findByLabelText("格式变体");
+    expect(screen.getByLabelText("格式")).toHaveDisplayValue("PNG Mask");
+    await user.selectOptions(variant, "indexed-png");
+    const file = makeTestFile("zip", "labels.zip", "application/zip");
+    fireEvent.change(screen.getByLabelText("文件"), { target: { files: [file] } });
+    await user.click(screen.getByRole("button", { name: "上传并预检" }));
+    await waitFor(() =>
+      expect(preflightImport).toHaveBeenCalledWith(
+        "p1",
+        expect.objectContaining({ format_id: "indexed-png" }),
+      ),
+    );
+  });
+
   it("renders dynamic description, accept attribute, and sends plugin boolean options", async () => {
     const user = userEvent.setup();
     render(<MaskFormatImportWizard open projectId="p1" onClose={() => {}} />);

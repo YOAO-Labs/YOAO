@@ -46,6 +46,10 @@ def project_context_from_project(project: Any) -> FormatProjectContext:
             lookup_classes_for_tool_unit(tool_bindings, "region")
         ),
         project_classes=tuple(derive_classes_list(tool_bindings)),
+        box_classes={
+            unit: frozenset(lookup_classes_for_tool_unit(tool_bindings, unit))
+            for unit in ("bbox", "rotated_bbox")
+        },
     )
 
 

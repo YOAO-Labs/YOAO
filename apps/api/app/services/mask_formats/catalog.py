@@ -191,6 +191,10 @@ _DESCRIPTORS = [
         adapter_version="1.0.0",
         manifest_version="1",
         media_types=frozenset({"image"}),
+        import_capability=FormatImportCapability(
+            targets=["annotations", "predictions"],
+            accept=[".zip"],
+        ),
         export_capability=FormatExportCapability(),
         required_by=_TRAINING_YOLO_REQUIRED_BY,
     ),
@@ -204,6 +208,10 @@ _DESCRIPTORS = [
         adapter_version="1.0.0",
         manifest_version="1",
         media_types=frozenset({"image"}),
+        import_capability=FormatImportCapability(
+            targets=["annotations", "predictions"],
+            accept=[".zip"],
+        ),
         export_capability=FormatExportCapability(),
     ),
     FormatDescriptor(
@@ -217,7 +225,7 @@ _DESCRIPTORS = [
         manifest_version="1",
         media_types=frozenset({"image"}),
         import_capability=FormatImportCapability(
-            targets=["annotations"],
+            targets=["annotations", "predictions"],
             accept=[".zip"],
         ),
         export_capability=FormatExportCapability(),
@@ -477,9 +485,6 @@ _DESCRIPTORS = [
 ]
 
 
-_IMAGE_FORMAT_IDS = frozenset(
-    {"coco", "yolo-seg", "label-studio-brush", "binary-png", "indexed-png"}
-)
 _VIDEO_FORMAT_IDS = frozenset({"coco-frames-seg", "davis", "youtube-vos", "mots"})
 
 registry = MaskFormatRegistry()
@@ -488,7 +493,7 @@ for descriptor in _DESCRIPTORS:
     import_parser = IMAGE_IMPORT_BATCH_PARSERS.get(descriptor.format_id)
     if descriptor.format_id == "native_json":
         adapter = NativeJsonAdapter(descriptor, export_renderer=renderer)
-    elif descriptor.format_id in _IMAGE_FORMAT_IDS:
+    elif descriptor.format_id in IMAGE_IMPORT_PARSERS:
         adapter = ImageMaskImportAdapter(
             descriptor,
             IMAGE_IMPORT_PARSERS[descriptor.format_id],
