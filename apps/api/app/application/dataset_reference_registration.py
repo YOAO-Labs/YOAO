@@ -723,7 +723,7 @@ async def sync_incremental_spatial_tasks(
     for project in linked.projects:
         if getattr(project, "data_type", None) != "lidar":
             continue
-        counts = await workflow.create_tasks_for_linked_dataset(
+        counts = await workflow.append_linked_spatial_tasks(
             dataset_id=dataset_id,
             project_id=project.id,
             actor_id=actor_id,

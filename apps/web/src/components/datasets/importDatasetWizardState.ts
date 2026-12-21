@@ -297,7 +297,9 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_NAME": {
-      if (state.step !== 1 || state.appendMode || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting || state.created !== null) {
+        return state;
+      }
       return {
         ...state,
         metadata: { ...state.metadata, name: action.name, nameTouched: true },
@@ -305,7 +307,9 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_DESCRIPTION": {
-      if (state.step !== 1 || state.appendMode || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting || state.created !== null) {
+        return state;
+      }
       return {
         ...state,
         metadata: { ...state.metadata, description: action.description },
@@ -313,7 +317,9 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_DATA_TYPE": {
-      if (state.step !== 1 || state.appendMode || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting || state.created !== null) {
+        return state;
+      }
       return {
         ...state,
         metadata: { ...state.metadata, dataType: action.dataType, isTemporal: false },
@@ -322,7 +328,9 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_AXIS_CONVENTION": {
-      if (state.step !== 1 || state.appendMode || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting || state.created !== null) {
+        return state;
+      }
       return {
         ...state,
         metadata: { ...state.metadata, axisConvention: action.axisConvention },
@@ -330,7 +338,9 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_IS_TEMPORAL": {
-      if (state.step !== 1 || state.appendMode || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting || state.created !== null) {
+        return state;
+      }
       return {
         ...state,
         metadata: { ...state.metadata, isTemporal: action.isTemporal },
@@ -361,7 +371,9 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "GO_TO_STEP_1": {
-      if (state.step !== 2 || state.appendMode || state.submitting) return state;
+      if (state.step !== 2 || state.appendMode || state.submitting || state.created !== null) {
+        return state;
+      }
       return {
         step: 1,
         appendMode: false,

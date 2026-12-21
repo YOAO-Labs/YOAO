@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import PurePosixPath
 import uuid
 
@@ -35,6 +36,7 @@ class PreparedDatasetItem:
     frame_index: int | None = None
     logical_path: str | None = None
     source_id: str | None = None
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +188,26 @@ class FrameConflict(ValueError):
     """Two source files claim the same frame role."""
 
 
+def _is_same_source_revision(
+    existing: PreparedDatasetItem, candidate: PreparedDatasetItem
+) -> bool:
+    return bool(
+        existing.source_id
+        and candidate.source_id
+        and existing.source_id == candidate.source_id
+        and logical_asset_path(existing) == logical_asset_path(candidate)
+    )
+
+
+def _newer_revision(
+    existing: PreparedDatasetItem, candidate: PreparedDatasetItem
+) -> PreparedDatasetItem:
+    if existing.created_at is not None and candidate.created_at is not None:
+        if candidate.created_at != existing.created_at:
+            return candidate if candidate.created_at > existing.created_at else existing
+    return candidate if str(candidate.id) >= str(existing.id) else existing
+
+
 def group_frames(
     items: tuple[PreparedDatasetItem, ...] | list[PreparedDatasetItem],
     patterns: RolePatterns = DEFAULT_ROLE_PATTERNS,
@@ -206,24 +228,39 @@ def group_frames(
         parts = path.parts
         stem = path.stem
         if calibration_role(path, patterns) is not None:
-            if item.source_id and stem in calib_items:
-                raise FrameConflict("duplicate calibration")
+            existing_calib = calib_items.get(stem)
+            if existing_calib is not None:
+                if _is_same_source_revision(existing_calib, item):
+                    calib_items[stem] = _newer_revision(existing_calib, item)
+                    continue
+                if item.source_id:
+                    raise FrameConflict("duplicate calibration")
             calib_items[stem] = item
             continue
 
         lidar_index = last_role_index(parts, patterns.lidar)
         if (lidar_index >= 0 or not has_role_lidar) and is_point_cloud_item(item):
             frame = frames.setdefault(stem, {"lidar": None, "cameras": {}})
-            if item.source_id and frame["lidar"] is not None:
-                raise FrameConflict("duplicate lidar")
+            existing_lidar = frame["lidar"]
+            if existing_lidar is not None:
+                if _is_same_source_revision(existing_lidar, item):
+                    frame["lidar"] = _newer_revision(existing_lidar, item)
+                    continue
+                if item.source_id:
+                    raise FrameConflict("duplicate lidar")
             frame["lidar"] = item
             continue
 
         camera = camera_channel(parts, patterns)
         if camera is not None:
             frame = frames.setdefault(stem, {"lidar": None, "cameras": {}})
-            if item.source_id and camera in frame["cameras"]:
-                raise FrameConflict("duplicate camera")
+            existing_camera = frame["cameras"].get(camera)
+            if existing_camera is not None:
+                if _is_same_source_revision(existing_camera, item):
+                    frame["cameras"][camera] = _newer_revision(existing_camera, item)
+                    continue
+                if item.source_id:
+                    raise FrameConflict("duplicate camera")
             frame["cameras"][camera] = item
 
     grouped = {

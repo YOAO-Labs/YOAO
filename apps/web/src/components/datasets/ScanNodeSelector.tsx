@@ -96,6 +96,7 @@ export function ScanNodeSelector({
       if (value) onChange("");
       return;
     }
+    if (manualOpen) return;
     if (data.default_node_id) {
       const currentValid = nodes.some((n) => n.node_id === value && n.usable && n.online);
       if (!currentValid && value !== data.default_node_id) {
@@ -106,7 +107,7 @@ export function ScanNodeSelector({
     if (value && nodes.length > 0 && !nodes.some((n) => n.node_id === value)) {
       onChange("");
     }
-  }, [locationId, data, nodes, value, onChange]);
+  }, [locationId, data, nodes, value, manualOpen, onChange]);
 
   if (!locationId) return null;
 

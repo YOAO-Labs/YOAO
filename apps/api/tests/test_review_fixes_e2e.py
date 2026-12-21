@@ -2023,3 +2023,154 @@ async def test_reference_task_guard_phase3_rejects_binding_change_during_lock_fr
             assert exc.value.status_code == 409
             assert exc.value.detail["code"] == "content_binding_changed"
             await guard_db.rollback()
+
+
+def test_kitti_calibration_txt_preserves_p2_projection_translation():
+    from app.modules.assets_catalog.spatial_workflow import _parse_kitti_calibration_txt
+
+    txt = (
+        "P2: 100 0 50 20 0 100 40 0 0 0 1 0\n"
+        "R0_rect: 1 0 0 0 1 0 0 0 1\n"
+        "Tr_velo_to_cam: 1 0 0 0 0 1 0 0 0 0 1 0\n"
+    )
+    parsed = _parse_kitti_calibration_txt(txt)
+    assert parsed is not None
+    K = parsed["intrinsic"]
+    E = parsed["extrinsic"]
+    x, y, z = 0.0, 0.0, 10.0
+    xc = E[0] * x + E[1] * y + E[2] * z + E[3]
+    yc = E[4] * x + E[5] * y + E[6] * z + E[7]
+    zc = E[8] * x + E[9] * y + E[10] * z + E[11]
+    u = (K[0] * xc + K[2] * zc) / zc
+    v = (K[4] * yc + K[5] * zc) / zc
+    assert abs(u - 52.0) < 1e-6
+    assert abs(v - 40.0) < 1e-6
+
+
+def test_group_frames_allows_retained_revisions_and_rejects_distinct_duplicate_files():
+    from datetime import timedelta
+    from yoao_storage_gateway.frame_layout import (
+        FrameConflict,
+        PreparedDatasetItem,
+        group_frames,
+    )
+
+    t0 = datetime(2026, 12, 21, 0, 0, 0, tzinfo=timezone.utc)
+    t1 = t0 + timedelta(seconds=10)
+    src_id = str(uuid.uuid4())
+    v1 = PreparedDatasetItem(
+        id=uuid.uuid4(),
+        file_name="0001.pcd",
+        file_path="seq_a/lidar/0001.pcd",
+        file_type="point_cloud",
+        logical_path="seq_a/lidar/0001.pcd",
+        source_id=src_id,
+        created_at=t0,
+    )
+    v2 = PreparedDatasetItem(
+        id=uuid.uuid4(),
+        file_name="0001.pcd",
+        file_path="seq_a/lidar/0001.pcd",
+        file_type="point_cloud",
+        logical_path="seq_a/lidar/0001.pcd",
+        source_id=src_id,
+        created_at=t1,
+    )
+    frames, _ = group_frames([v1, v2])
+    assert frames["0001"].lidar is not None
+    assert frames["0001"].lidar.id == v2.id
+
+    other_ext = PreparedDatasetItem(
+        id=uuid.uuid4(),
+        file_name="0001.ply",
+        file_path="seq_a/lidar/0001.ply",
+        file_type="point_cloud",
+        logical_path="seq_a/lidar/0001.ply",
+        source_id=src_id,
+        created_at=t1,
+    )
+    with pytest.raises(FrameConflict, match="duplicate lidar"):
+        group_frames([v1, other_ext])
+
+
+@pytest.mark.asyncio
+async def test_sync_incremental_spatial_tasks_succeeds_when_source_owner_does_not_manage_linked_project(
+    db_session,
+    super_admin,
+    project_admin,
+    tmp_path: Path,
+    monkeypatch,
+):
+    """Codex P2 #7: dataset/source owner registering new frames must not fail when super_admin linked the dataset to another owner's LiDAR project."""
+    from app.application.dataset_reference_registration import (
+        sync_incremental_spatial_tasks,
+    )
+
+    admin_user, _ = super_admin
+    pm_user, _ = project_admin
+    loc, _ = await _setup_fs_location(db_session, tmp_path, monkeypatch, admin_user.id)
+
+    ds = Dataset(
+        id=uuid.uuid4(),
+        display_id=f"DS-{uuid.uuid4().hex[:6]}",
+        name=f"xowner-ds-{uuid.uuid4().hex[:6]}",
+        data_type="multimodal",
+        is_temporal=False,
+        created_by=pm_user.id,
+        metadata_={"axis_convention": "iso_8855"},
+    )
+    proj = Project(
+        id=uuid.uuid4(),
+        name=f"xowner-proj-{uuid.uuid4().hex[:6]}",
+        display_id=f"PRJ-{uuid.uuid4().hex[:6]}",
+        type_label="3D点云",
+        type_key="lidar_3d",
+        data_type="lidar",
+        scene_mode=False,
+        owner_id=admin_user.id,
+    )
+    db_session.add_all([ds, proj])
+    await db_session.flush()
+
+    await DatasetTaskCreationWorkflow(db_session).link_project(
+        ds.id, proj.id, actor_id=admin_user.id
+    )
+
+    src = DatasetSource(
+        id=uuid.uuid4(),
+        dataset_id=ds.id,
+        location_id=loc.id,
+        name="xowner-src",
+        ownership_mode="reference",
+        cache_policy="none",
+        config={"relative_path": "", "node_id": "celery@xowner", "recursive": True},
+        config_revision=1,
+    )
+    db_session.add(src)
+    await db_session.flush()
+
+    pcd_bytes = _make_pcd_bytes([(1, 2, 3)])
+    item = DatasetItem(
+        id=uuid.uuid4(),
+        dataset_id=ds.id,
+        file_name="0001.pcd",
+        file_path="seq_a/lidar/0001.pcd",
+        file_type="point_cloud",
+        file_size=len(pcd_bytes),
+        metadata_={
+            "storage_source_id": str(src.id),
+            "storage_relative_path": "seq_a/lidar/0001.pcd",
+        },
+    )
+    db_session.add(item)
+    await db_session.flush()
+
+    created = await sync_incremental_spatial_tasks(
+        db_session, ds.id, pm_user.id, uuid.uuid4()
+    )
+    assert created == 1
+    tasks = (
+        await db_session.scalars(select(Task).where(Task.project_id == proj.id))
+    ).all()
+    assert len(tasks) == 1
+    assert tasks[0].dataset_item_id == item.id

@@ -659,7 +659,7 @@ function ImportDatasetWizardOwner({
       {state.step !== 3 && (
         <Footer
           isSubmitStep={state.step === 2}
-          showPrev={!skipCreate && state.step === 2}
+          showPrev={!skipCreate && !state.created && state.step === 2}
           mode={state.source.mode}
           canNext={state.step === 1 ? nameValid : isSourceReady(state.source, mountValidationError)}
           loading={state.submitting || createDataset.isPending}

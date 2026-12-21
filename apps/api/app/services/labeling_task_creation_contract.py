@@ -64,6 +64,17 @@ class LabelingTaskCreationPort(Protocol):
         chunk_size: int,
     ) -> CreationOperation: ...
 
+    async def accept_linked_spatial_task_append(
+        self,
+        *,
+        operation_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        dataset_id: uuid.UUID,
+        project_id: uuid.UUID,
+        association_id: uuid.UUID,
+        chunk_size: int,
+    ) -> CreationOperation: ...
+
     async def prepare_dataset_task_creation(
         self,
         *,

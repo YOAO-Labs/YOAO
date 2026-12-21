@@ -975,6 +975,7 @@ def _planner_item(item: spatial.SpatialItem) -> PreparedDatasetItem:
         frame_index=item.frame_index,
         logical_path=source_ingest_logical_path(item.metadata),
         source_id=item.metadata.get("storage_source_id"),
+        created_at=item.created_at,
     )
 
 
@@ -1169,22 +1170,27 @@ def _parse_kitti_calibration_txt(text_body: str) -> dict | None:
     if p2 is None or len(p2) != 12 or tr is None or len(tr) != 12:
         return None
     fx, fy, cx, cy = p2[0], p2[5], p2[2], p2[6]
+    if fx == 0.0 or fy == 0.0:
+        return None
     r0 = matrices.get("R0_rect") or [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
     if len(r0) != 9:
         return None
+    tz_proj = p2[11]
+    tx_proj = (p2[3] - cx * tz_proj) / fx
+    ty_proj = (p2[7] - cy * tz_proj) / fy
     extrinsic = [
         r0[0] * tr[0] + r0[1] * tr[4] + r0[2] * tr[8],
         r0[0] * tr[1] + r0[1] * tr[5] + r0[2] * tr[9],
         r0[0] * tr[2] + r0[1] * tr[6] + r0[2] * tr[10],
-        r0[0] * tr[3] + r0[1] * tr[7] + r0[2] * tr[11],
+        r0[0] * tr[3] + r0[1] * tr[7] + r0[2] * tr[11] + tx_proj,
         r0[3] * tr[0] + r0[4] * tr[4] + r0[5] * tr[8],
         r0[3] * tr[1] + r0[4] * tr[5] + r0[5] * tr[9],
         r0[3] * tr[2] + r0[4] * tr[6] + r0[5] * tr[10],
-        r0[3] * tr[3] + r0[4] * tr[7] + r0[5] * tr[11],
+        r0[3] * tr[3] + r0[4] * tr[7] + r0[5] * tr[11] + ty_proj,
         r0[6] * tr[0] + r0[7] * tr[4] + r0[8] * tr[8],
         r0[6] * tr[1] + r0[7] * tr[5] + r0[8] * tr[9],
         r0[6] * tr[2] + r0[7] * tr[6] + r0[8] * tr[10],
-        r0[6] * tr[3] + r0[7] * tr[7] + r0[8] * tr[11],
+        r0[6] * tr[3] + r0[7] * tr[7] + r0[8] * tr[11] + tz_proj,
         0.0,
         0.0,
         0.0,

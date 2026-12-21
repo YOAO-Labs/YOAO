@@ -23,15 +23,36 @@ export interface StorageLocationDirectoryBrowserProps {
   disabled?: boolean;
 }
 
-function splitBreadcrumbs(path: string, isS3: boolean): Array<{ label: string; path: string }> {
-  const trimmed = isS3 ? path.replace(/\/+$/, "") : path.replace(/^\/+|\/+$/g, "");
-  if (!trimmed) return [];
-  const segments = trimmed.split("/").filter(Boolean);
+export function splitBreadcrumbs(
+  path: string,
+  isS3: boolean,
+): Array<{ label: string; path: string }> {
+  if (!isS3) {
+    const trimmed = path.replace(/^\/+|\/+$/g, "");
+    if (!trimmed) return [];
+    const segments = trimmed.split("/").filter(Boolean);
+    const crumbs: Array<{ label: string; path: string }> = [];
+    let acc = "";
+    for (const segment of segments) {
+      acc = acc ? `${acc}/${segment}` : segment;
+      crumbs.push({ label: segment, path: acc });
+    }
+    return crumbs;
+  }
+  if (!path) return [];
+  const hasTrailingSlash = path.endsWith("/");
+  const rawParts = hasTrailingSlash ? path.slice(0, -1).split("/") : path.split("/");
   const crumbs: Array<{ label: string; path: string }> = [];
-  let acc = "";
-  for (const segment of segments) {
-    acc = acc ? `${acc}/${segment}` : segment;
-    crumbs.push({ label: segment, path: acc });
+  let cursor = 0;
+  for (let i = 0; i < rawParts.length; i += 1) {
+    const segment = rawParts[i] ?? "";
+    const isLast = i === rawParts.length - 1;
+    const end = cursor + segment.length + (isLast && !hasTrailingSlash ? 0 : 1);
+    crumbs.push({
+      label: segment || "/",
+      path: path.slice(0, end),
+    });
+    cursor += segment.length + 1;
   }
   return crumbs;
 }

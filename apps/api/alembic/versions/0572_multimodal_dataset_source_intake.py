@@ -28,6 +28,8 @@ _PUBLISH_REF_SIG = (
 _SCAN_PAGE_SIG = "yoao_assets_v1.directory_scan_entry_page_cursor(uuid, uuid, integer, text, boolean)"
 _ASSETS_ASSOC_SIG = "yoao_assets_v1.associate_project(uuid, uuid, uuid)"
 _LABELING_MEDIA_ACCESS_SIG = "yoao_labeling_v1.read_media_task_access(uuid, uuid, uuid)"
+_ACCEPT_TASK_CREATION_SIG = "yoao_labeling_v1.accept_dataset_task_creation(uuid, uuid, uuid, uuid, uuid, uuid, text, integer)"
+_ACCEPT_LINKED_SPATIAL_SIG = "yoao_labeling_v1.accept_linked_spatial_task_append(uuid, uuid, uuid, uuid, uuid, integer)"
 _MEDIA_DELIVERY_ROUTINES = (
     "yoao_assets_v1.queue_dataset_source_media_delivery(uuid, uuid, uuid, uuid, text)",
     "yoao_assets_v1.claim_dataset_source_media_delivery(uuid, integer)",
@@ -318,6 +320,261 @@ def upgrade() -> None:
         )
         _copy_execute_grants(_LABELING_MEDIA_ACCESS_SIG, _LABELING_MEDIA_ACCESS_SIG)
 
+    _execute_as_function_owner(
+        labeling_owner,
+        """
+        CREATE OR REPLACE FUNCTION yoao_labeling_v1.accept_linked_spatial_task_append(
+            p_operation_id uuid,
+            p_actor_id uuid,
+            p_dataset_id uuid,
+            p_project_id uuid,
+            p_association_id uuid,
+            p_chunk_size integer
+        )
+        RETURNS jsonb
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path TO 'pg_catalog', 'pg_temp'
+        AS $function$
+        DECLARE
+            v_actor record;
+            v_dataset_id uuid;
+            v_dataset_archived_at timestamptz;
+            v_dataset_lifecycle_revision integer;
+            v_project_text text;
+            v_project jsonb;
+            v_association_id uuid;
+            v_request jsonb;
+            v_existing_request jsonb;
+            v_operation public.task_creation_operations%ROWTYPE;
+            v_inserted integer;
+        BEGIN
+            IF p_operation_id IS NULL OR p_actor_id IS NULL OR p_dataset_id IS NULL
+               OR p_project_id IS NULL OR p_association_id IS NULL OR p_chunk_size IS NULL THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'invalid_request')
+                );
+            END IF;
+            IF p_chunk_size < 1 OR p_chunk_size > 5000 THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'invalid_request')
+                );
+            END IF;
+
+            SELECT authority.dataset_id, authority.archived_at, authority.lifecycle_revision
+            INTO v_dataset_id, v_dataset_archived_at, v_dataset_lifecycle_revision
+            FROM yoao_assets_v1.read_dataset_source_authority(p_dataset_id, true) AS authority;
+
+            SELECT facts.actor_id, facts.is_active
+            INTO v_actor
+            FROM yoao_identity_v1.read_actor_facts(p_actor_id) AS facts;
+            IF NOT FOUND OR v_actor.actor_id IS DISTINCT FROM p_actor_id
+               OR v_actor.is_active IS DISTINCT FROM true THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'account_not_active')
+                );
+            END IF;
+
+            IF v_dataset_id IS NULL THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'dataset_missing')
+                );
+            END IF;
+            IF v_dataset_archived_at IS NOT NULL THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'dataset_archived')
+                );
+            END IF;
+
+            PERFORM project.id
+            FROM public.projects AS project
+            WHERE project.id = p_project_id
+            FOR KEY SHARE;
+            IF NOT FOUND THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'project_missing')
+                );
+            END IF;
+
+            v_project_text := yoao_workspace_v1.read_project_row(p_project_id);
+            v_project := CASE WHEN v_project_text IS NULL THEN NULL ELSE v_project_text::jsonb END;
+            IF v_project IS NULL THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'project_missing')
+                );
+            END IF;
+            IF v_project ->> 'data_type' IS DISTINCT FROM 'lidar' THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'mode_mismatch')
+                );
+            END IF;
+
+            v_association_id := yoao_assets_v1.lock_current_association(
+                p_dataset_id,
+                p_project_id
+            );
+            IF v_association_id IS NULL OR v_association_id <> p_association_id THEN
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', false,
+                    'error', pg_catalog.jsonb_build_object('code', 'association_changed')
+                );
+            END IF;
+
+            v_request := pg_catalog.jsonb_build_object(
+                'schema', 'aap-task-creation-request/v1',
+                'operation_id', p_operation_id,
+                'actor_id', p_actor_id,
+                'dataset_id', p_dataset_id,
+                'project_id', p_project_id,
+                'association_id', p_association_id,
+                'job_id', NULL,
+                'mode', 'pointcloud',
+                'chunk_size', p_chunk_size,
+                'dataset_lifecycle_revision', v_dataset_lifecycle_revision
+            );
+
+            SELECT operation.*
+            INTO v_operation
+            FROM public.task_creation_operations AS operation
+            WHERE operation.id = p_operation_id
+            FOR UPDATE;
+
+            IF FOUND THEN
+                v_existing_request := v_operation.request;
+                IF (v_existing_request - 'dataset_lifecycle_revision')
+                   IS DISTINCT FROM (v_request - 'dataset_lifecycle_revision') THEN
+                    RETURN pg_catalog.jsonb_build_object(
+                        'schema', 'aap-task-creation/v1',
+                        'ok', false,
+                        'error', pg_catalog.jsonb_build_object('code', 'operation_conflict')
+                    );
+                END IF;
+                IF COALESCE((v_existing_request ->> 'dataset_lifecycle_revision')::integer, 1)
+                   IS DISTINCT FROM v_dataset_lifecycle_revision THEN
+                    RETURN pg_catalog.jsonb_build_object(
+                        'schema', 'aap-task-creation/v1',
+                        'ok', false,
+                        'error', pg_catalog.jsonb_build_object('code', 'dataset_lifecycle_changed')
+                    );
+                END IF;
+                RETURN pg_catalog.jsonb_build_object(
+                    'schema', 'aap-task-creation/v1',
+                    'ok', true,
+                    'data', pg_catalog.jsonb_build_object(
+                        'operation_id', v_operation.id,
+                        'actor_id', v_operation.actor_id,
+                        'dataset_id', v_operation.dataset_id,
+                        'project_id', v_operation.project_id,
+                        'association_id', v_operation.association_id,
+                        'job_id', v_operation.job_id,
+                        'mode', v_operation.mode,
+                        'chunk_size', v_operation.chunk_size,
+                        'state', v_operation.state,
+                        'total', v_operation.total,
+                        'next_chunk', v_operation.next_chunk,
+                        'processed', v_operation.processed,
+                        'created', v_operation.created
+                    )
+                );
+            END IF;
+
+            INSERT INTO public.task_creation_operations (
+                id,
+                actor_id,
+                dataset_id,
+                project_id,
+                association_id,
+                job_id,
+                mode,
+                chunk_size,
+                request
+            )
+            VALUES (
+                p_operation_id,
+                p_actor_id,
+                p_dataset_id,
+                p_project_id,
+                p_association_id,
+                NULL,
+                'pointcloud',
+                p_chunk_size,
+                v_request
+            )
+            ON CONFLICT (id) DO NOTHING;
+            GET DIAGNOSTICS v_inserted = ROW_COUNT;
+
+            IF v_inserted = 0 THEN
+                SELECT operation.*
+                INTO v_operation
+                FROM public.task_creation_operations AS operation
+                WHERE operation.id = p_operation_id
+                FOR UPDATE;
+                IF (v_operation.request - 'dataset_lifecycle_revision')
+                   IS DISTINCT FROM (v_request - 'dataset_lifecycle_revision') THEN
+                    RETURN pg_catalog.jsonb_build_object(
+                        'schema', 'aap-task-creation/v1',
+                        'ok', false,
+                        'error', pg_catalog.jsonb_build_object('code', 'operation_conflict')
+                    );
+                END IF;
+                IF COALESCE((v_operation.request ->> 'dataset_lifecycle_revision')::integer, 1)
+                   IS DISTINCT FROM v_dataset_lifecycle_revision THEN
+                    RETURN pg_catalog.jsonb_build_object(
+                        'schema', 'aap-task-creation/v1',
+                        'ok', false,
+                        'error', pg_catalog.jsonb_build_object('code', 'dataset_lifecycle_changed')
+                    );
+                END IF;
+            ELSE
+                SELECT operation.*
+                INTO v_operation
+                FROM public.task_creation_operations AS operation
+                WHERE operation.id = p_operation_id;
+            END IF;
+
+            RETURN pg_catalog.jsonb_build_object(
+                'schema', 'aap-task-creation/v1',
+                'ok', true,
+                'data', pg_catalog.jsonb_build_object(
+                    'operation_id', v_operation.id,
+                    'actor_id', v_operation.actor_id,
+                    'dataset_id', v_operation.dataset_id,
+                    'project_id', v_operation.project_id,
+                    'association_id', v_operation.association_id,
+                    'job_id', v_operation.job_id,
+                    'mode', v_operation.mode,
+                    'chunk_size', v_operation.chunk_size,
+                    'state', v_operation.state,
+                    'total', v_operation.total,
+                    'next_chunk', v_operation.next_chunk,
+                    'processed', v_operation.processed,
+                    'created', v_operation.created
+                )
+            );
+        END;
+        $function$
+        """,
+        f"REVOKE ALL ON FUNCTION {_ACCEPT_LINKED_SPATIAL_SIG} FROM PUBLIC",
+    )
+    _copy_execute_grants(_ACCEPT_TASK_CREATION_SIG, _ACCEPT_LINKED_SPATIAL_SIG)
+
 
 def downgrade() -> None:
     bind = op.get_bind()
@@ -338,6 +595,10 @@ def downgrade() -> None:
         text("SELECT pg_get_functiondef(CAST(:sig AS regprocedure))"),
         {"sig": _LABELING_MEDIA_ACCESS_SIG},
     ).scalar_one()
+    _execute_as_function_owner(
+        labeling_owner,
+        f"DROP FUNCTION IF EXISTS {_ACCEPT_LINKED_SPATIAL_SIG}",
+    )
     if _NEW_MEDIA_ACCESS_PREDICATE in current_def:
         _execute_as_function_owner(
             labeling_owner,

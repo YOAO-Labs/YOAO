@@ -2,13 +2,15 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { datasetSourcesApi } from "@/api/datasetSources";
 import { storageConnectionsApi } from "@/api/storageConnections";
 import { useAuthStore } from "@/stores/authStore";
 import { createInitialSourceDraft, DatasetSourceConfigForm } from "./DatasetSourceConfigForm";
 import { DirectoryReferencePanel } from "./DirectoryReferencePanel";
 import { DirectoryRegistrationProgress } from "./DirectoryRegistrationProgress";
+import { ScanNodeSelector } from "./ScanNodeSelector";
+import { splitBreadcrumbs } from "./StorageLocationDirectoryBrowser";
 
 function wrap(ui: ReactNode, initialEntry = "/datasets/ds-1/sources") {
   const client = new QueryClient({
@@ -290,5 +292,62 @@ describe("Review fixes: P1 #8 inline modal submit isolation & P2 #1/#2/#4 UI reg
 
     await waitFor(() => expect(syncTab.getAttribute("aria-selected")).toBe("true"));
     expect(preflightSpy).not.toHaveBeenCalled();
+  });
+
+  it("Codex P2 #3: ScanNodeSelector suspends automatic default replacement while manual entry is open", async () => {
+    vi.spyOn(datasetSourcesApi, "scanNodes").mockResolvedValue({
+      location_id: "loc-1",
+      location_kind: "filesystem",
+      status: "ready",
+      default_node_id: "celery@worker-1",
+      nodes: [
+        {
+          node_id: "celery@worker-1",
+          online: true,
+          usable: true,
+          verified: true,
+          needs_probe: false,
+          probe_status: "verified",
+          probe_ok: true,
+        },
+      ],
+    } as never);
+
+    function Harness() {
+      const [nodeId, setNodeId] = useState("");
+      return <ScanNodeSelector locationId="loc-1" value={nodeId} onChange={setNodeId} />;
+    }
+
+    render(wrap(<Harness />));
+    await waitFor(() => expect(screen.getByTestId("scan-node-auto-bound")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "手动指定" }));
+    const input = screen.getByLabelText(/手动指定扫描节点/) as HTMLInputElement;
+    expect(input.value).toBe("celery@worker-1");
+
+    fireEvent.change(input, { target: { value: "celery@worker-2" } });
+    await waitFor(() => expect(input.value).toBe("celery@worker-2"));
+  });
+
+  it("Codex P2 #5: splitBreadcrumbs preserves exact S3 leading and consecutive slashes", () => {
+    expect(splitBreadcrumbs("/foo/bar/", true)).toEqual([
+      { label: "/", path: "/" },
+      { label: "foo", path: "/foo/" },
+      { label: "bar", path: "/foo/bar/" },
+    ]);
+    expect(splitBreadcrumbs("foo//bar/", true)).toEqual([
+      { label: "foo", path: "foo/" },
+      { label: "/", path: "foo//" },
+      { label: "bar", path: "foo//bar/" },
+    ]);
+    expect(splitBreadcrumbs("foo//bar", true)).toEqual([
+      { label: "foo", path: "foo/" },
+      { label: "/", path: "foo//" },
+      { label: "bar", path: "foo//bar" },
+    ]);
+    expect(splitBreadcrumbs("/foo//bar/", false)).toEqual([
+      { label: "foo", path: "foo" },
+      { label: "bar", path: "foo/bar" },
+    ]);
   });
 });

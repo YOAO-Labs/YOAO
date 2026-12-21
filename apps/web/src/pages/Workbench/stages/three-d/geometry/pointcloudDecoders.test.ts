@@ -96,28 +96,40 @@ describe("Slice 2D: Multi-format 3D point cloud decoders", () => {
     expect(frame.nativeRgb?.[4]).toBeCloseTo(1.0);
   });
 
-  it("decodes ASCII PLY", () => {
+  it("decodes ASCII PLY including decimated payloads without false truncation errors", () => {
+    const rows = Array.from({ length: 10 }, (_, idx) => `${idx}.0 ${idx + 1}.0 ${idx + 2}.0`);
     const ascii = new TextEncoder().encode(
       [
         "ply",
         "format ascii 1.0",
-        "element vertex 2",
+        "element vertex 10",
         "property float x",
         "property float y",
         "property float z",
         "end_header",
-        "1.0 2.0 3.0",
-        "4.0 5.0 6.0",
+        ...rows,
       ].join("\n"),
     );
-    const frame = decodePointCloudFrame(
-      ascii.buffer,
-      DEFAULT_LIDAR_AXIS_CONVENTION,
-      100_000,
-      "ply",
+    const frame = decodePointCloudFrame(ascii.buffer, DEFAULT_LIDAR_AXIS_CONVENTION, 5, "ply");
+    expect(frame.totalPoints).toBe(10);
+    expect(frame.renderedPoints).toBe(5);
+    expect(frame.decimateStride).toBe(2);
+
+    const truncated = new TextEncoder().encode(
+      [
+        "ply",
+        "format ascii 1.0",
+        "element vertex 10",
+        "property float x",
+        "property float y",
+        "property float z",
+        "end_header",
+        ...rows.slice(0, 9),
+      ].join("\n"),
     );
-    expect(frame.totalPoints).toBe(2);
-    expect(frame.renderedPoints).toBe(2);
+    expect(() =>
+      decodePointCloudFrame(truncated.buffer, DEFAULT_LIDAR_AXIS_CONVENTION, 5, "ply"),
+    ).toThrow(PointCloudFormatDecodeError);
   });
 
   it("decodes BIN with explicit xyzi_f32 layout and rejects missing layout", () => {

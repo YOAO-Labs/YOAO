@@ -488,6 +488,49 @@ class LabelingTaskService(LabelingTaskCreationPort):
             raise ValueError("Accepted creation does not match its request")
         return result
 
+    async def accept_linked_spatial_task_append(
+        self,
+        *,
+        operation_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        dataset_id: uuid.UUID,
+        project_id: uuid.UUID,
+        association_id: uuid.UUID,
+        chunk_size: int,
+    ) -> CreationOperation:
+        await self.db.flush()
+        payload = await self.db.scalar(
+            text(
+                "SELECT yoao_labeling_v1.accept_linked_spatial_task_append("
+                "CAST(:operation_id AS uuid), CAST(:actor_id AS uuid), "
+                "CAST(:dataset_id AS uuid), CAST(:project_id AS uuid), "
+                "CAST(:association_id AS uuid), :chunk_size)"
+            ),
+            {
+                "operation_id": operation_id,
+                "actor_id": actor_id,
+                "dataset_id": dataset_id,
+                "project_id": project_id,
+                "association_id": association_id,
+                "chunk_size": chunk_size,
+            },
+        )
+        result = decode_creation_reply(
+            payload, "aap-task-creation/v1", CreationOperation
+        )
+        if (
+            result.operation_id != operation_id
+            or result.actor_id != actor_id
+            or result.dataset_id != dataset_id
+            or result.project_id != project_id
+            or result.association_id != association_id
+            or result.job_id is not None
+            or result.mode != "pointcloud"
+            or result.chunk_size != chunk_size
+        ):
+            raise ValueError("Accepted spatial append does not match its request")
+        return result
+
     async def prepare_dataset_task_creation(
         self,
         *,

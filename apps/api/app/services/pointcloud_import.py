@@ -41,6 +41,7 @@ async def prepare_pointcloud_frames(
             frame_index=item.frame_index,
             logical_path=source_ingest_logical_path(item.metadata),
             source_id=item.metadata.get("storage_source_id"),
+            created_at=item.created_at,
         )
         for item in layout.items
     )

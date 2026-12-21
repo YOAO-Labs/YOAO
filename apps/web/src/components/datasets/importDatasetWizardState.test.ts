@@ -193,4 +193,35 @@ describe("importDatasetWizardReducer (Slice 4 unified metadata-first flow)", () 
     expect(importDatasetWizardReducer(state, { type: "SET_MODE", mode: "zip" })).toBe(state);
     expect(importDatasetWizardReducer(state, { type: "ZIP_PROGRESS", progress: 50 })).toBe(state);
   });
+
+  it("locks basic metadata once dataset is persisted even if source creation fails and user returns to step 2", () => {
+    let state = createInitialWizardState();
+    state = importDatasetWizardReducer(state, { type: "SET_NAME", name: "已创建点云集" });
+    state = importDatasetWizardReducer(state, { type: "SET_DATA_TYPE", dataType: "point_cloud" });
+    state = importDatasetWizardReducer(state, {
+      type: "SET_AXIS_CONVENTION",
+      axisConvention: "ros_rep103",
+    });
+    state = importDatasetWizardReducer(state, { type: "GO_TO_STEP_2" });
+    state = importDatasetWizardReducer(state, { type: "SET_MODE", mode: "source" });
+    if (state.step === 2 && state.source.mode === "source") {
+      state = importDatasetWizardReducer(state, {
+        type: "SET_SOURCE_DRAFT",
+        draft: { ...state.source.draft, locationId: "loc-1", nodeId: "worker-a" },
+      });
+    }
+    state = importDatasetWizardReducer(state, { type: "BEGIN_MOUNT_SOURCE" });
+    state = importDatasetWizardReducer(state, {
+      type: "SET_CREATED",
+      dataset: { id: "ds-saved", name: "已创建点云集" },
+    });
+    state = importDatasetWizardReducer(state, {
+      type: "MOUNT_SOURCE_FAILED",
+      error: "创建来源失败",
+    });
+    state = importDatasetWizardReducer(state, { type: "MOUNT_BACK_TO_STEP_2" });
+    expect(state.step).toBe(2);
+    expect(state.created?.id).toBe("ds-saved");
+    expect(importDatasetWizardReducer(state, { type: "GO_TO_STEP_1" })).toBe(state);
+  });
 });

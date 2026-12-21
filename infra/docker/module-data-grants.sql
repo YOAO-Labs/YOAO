@@ -1643,6 +1643,7 @@ GRANT EXECUTE ON FUNCTION yoao_labeling_v1.delete_project_owned_records(uuid)
     TO :"workspace_owner";
 GRANT EXECUTE ON FUNCTION yoao_labeling_v1.append_dataset_items(uuid, uuid[], uuid),
     yoao_labeling_v1.accept_dataset_task_creation(uuid, uuid, uuid, uuid, uuid, uuid, text, integer),
+    yoao_labeling_v1.accept_linked_spatial_task_append(uuid, uuid, uuid, uuid, uuid, integer),
     yoao_labeling_v1.prepare_dataset_task_creation(uuid, jsonb),
     yoao_labeling_v1.read_dataset_task_creation(uuid),
     yoao_labeling_v1.advance_dataset_task_creation(uuid, integer)
@@ -2803,6 +2804,9 @@ GRANT EXECUTE ON FUNCTION yoao_labeling_v1.lock_task_original_pointer(uuid,text)
 ALTER FUNCTION yoao_labeling_v1.append_dataset_items(uuid, uuid[], uuid) OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.accept_dataset_task_creation(
     uuid, uuid, uuid, uuid, uuid, uuid, text, integer
+) OWNER TO :"labeling_owner";
+ALTER FUNCTION yoao_labeling_v1.accept_linked_spatial_task_append(
+    uuid, uuid, uuid, uuid, uuid, integer
 ) OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.prepare_dataset_task_creation(uuid, jsonb) OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.read_dataset_task_creation(uuid) OWNER TO :"labeling_owner";

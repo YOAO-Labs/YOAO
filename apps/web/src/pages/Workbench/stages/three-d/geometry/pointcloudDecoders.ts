@@ -239,14 +239,10 @@ export function parsePlyPointCloud(
     const dataLines = bodyText.split(/\r?\n/);
     let rowIdx = 0;
     let outIdx = 0;
-    for (
-      let li = 0;
-      li < dataLines.length && rowIdx < totalPoints && outIdx < renderedPoints;
-      li++
-    ) {
+    for (let li = 0; li < dataLines.length && rowIdx < totalPoints; li++) {
       const trimmed = dataLines[li]?.trim();
       if (!trimmed) continue;
-      if (rowIdx % decimateStride === 0) {
+      if (rowIdx % decimateStride === 0 && outIdx < renderedPoints) {
         const cols = trimmed.split(/\s+/);
         if (cols.length < props.length) {
           throw new PointCloudFormatDecodeError("Truncated ASCII PLY vertex row");
