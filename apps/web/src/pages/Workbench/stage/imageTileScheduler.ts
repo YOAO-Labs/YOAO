@@ -1,6 +1,14 @@
+import {
+  buildAuthorizedCacheKey,
+  fetchAssetBlobWithTransport,
+  getAssetAuthorizationSnapshot,
+  isAssetAuthorizationCurrent,
+  registerAssetCacheInvalidator,
+  type AssetAuthorizationPrincipal,
+} from "@/api/assetTransport";
 import { tasksApi } from "@/api/tasks";
 import { originalOwnerKey } from "@/api/originals";
-import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
+import { clearOpfsBinaryCache, readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import {
   chooseImagePyramidLevel,
   imageTileGeometry,
@@ -112,10 +120,17 @@ function intersects(left: PixelRect, right: PixelRect): boolean {
   );
 }
 
-async function defaultFetchBlob(url: string, signal: AbortSignal): Promise<Blob> {
-  const response = await fetch(url, { signal, credentials: "same-origin" });
-  if (!response.ok) throw new Error(`tile_fetch_${response.status}`);
-  return response.blob();
+async function defaultFetchBlob(
+  url: string,
+  signal: AbortSignal,
+  principal: AssetAuthorizationPrincipal,
+): Promise<Blob> {
+  const { blob } = await fetchAssetBlobWithTransport(url, {
+    principal,
+    signal,
+    credentials: "same-origin",
+  });
+  return blob;
 }
 
 async function loadHtmlImage(
@@ -244,12 +259,17 @@ export class ImageTileScheduler {
   private urlRefreshes = 0;
   private readonly resourceOwner: string;
   private unregisterResourceEvictor: (() => void) | null = null;
+  private unregisterTransportInvalidator: (() => void) | null = null;
+  private principal: AssetAuthorizationPrincipal = getAssetAuthorizationSnapshot();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryAt = 0;
 
   constructor(options: ImageTileSchedulerOptions) {
     this.options = options;
     this.resourceOwner = options.resourceOwner ?? "background";
+    this.unregisterTransportInvalidator = registerAssetCacheInvalidator((event) => {
+      this.handleAuthorizationRevoked(event.clearCaches);
+    });
     if (options.resourceCoordinator) {
       this.unregisterResourceEvictor = options.resourceCoordinator.registerEvictor({
         owner: this.resourceOwner,
@@ -539,17 +559,46 @@ export class ImageTileScheduler {
     return resource ? { resource } : {};
   }
 
+  private handleAuthorizationRevoked(clearCaches: boolean): void {
+    this.principal = getAssetAuthorizationSnapshot();
+    this.signController?.abort();
+    this.signController = null;
+    for (const active of this.active.values()) {
+      active.controller.abort();
+      this.aborted += 1;
+    }
+    for (const key of [...this.cache.keys()]) {
+      this.releaseCacheEntry(key);
+    }
+    for (const queued of this.queue) {
+      queued.url = undefined;
+    }
+    this.drawableTiles = null;
+    if (clearCaches) {
+      void clearOpfsBinaryCache("image-tiles-v1").catch(() => undefined);
+    }
+    this.notify();
+  }
+
   private async fetchAndDecode(item: QueueEntry, controller: AbortController): Promise<void> {
     let decoded: DecodedImageTile | null = null;
+    const principal = this.principal;
     try {
+      if (!isAssetAuthorizationCurrent(principal)) {
+        throw new DOMException("Asset transport authorization revoked", "AbortError");
+      }
       const useOpfs = this.options.usePersistentTileCache ?? !this.options.fetchBlob;
       const opfsKey = useOpfs
-        ? `${originalOwnerKey()}|${this.options.taskId}|${this.options.sourceIdentity}|${this.options.generation}|${item.geometry.key}`
+        ? buildAuthorizedCacheKey(
+            principal,
+            "image-tiles-v1",
+            `${originalOwnerKey()}|${this.options.taskId}|${this.options.sourceIdentity}|${this.options.generation}|${item.geometry.key}`,
+          )
         : null;
       let blob: Blob | null = null;
       if (opfsKey) {
         const cachedBytes = await readOpfsBinary("image-tiles-v1", opfsKey);
-        if (cachedBytes && !controller.signal.aborted) {
+        if (cachedBytes && !controller.signal.aborted && isAssetAuthorizationCurrent(principal)) {
           const copy = new Uint8Array(cachedBytes.byteLength);
           copy.set(cachedBytes);
           blob = new Blob([copy.buffer]);
@@ -557,14 +606,23 @@ export class ImageTileScheduler {
         }
       }
       if (!blob) {
+        if (!isAssetAuthorizationCurrent(principal)) {
+          throw new DOMException("Asset transport authorization revoked", "AbortError");
+        }
         blob = this.options.fetchBlob
           ? await this.options.fetchBlob(item.url!, controller.signal)
-          : await defaultFetchBlob(item.url!, controller.signal);
+          : await defaultFetchBlob(item.url!, controller.signal, principal);
+        if (!isAssetAuthorizationCurrent(principal)) {
+          throw new DOMException("Asset transport authorization revoked", "AbortError");
+        }
         this.requestedBytes += blob.size;
         if (opfsKey && !controller.signal.aborted && blob.size > 0) {
           void blob
             .arrayBuffer()
-            .then((buf) => writeOpfsBinary("image-tiles-v1", opfsKey, new Uint8Array(buf)))
+            .then((buf) => {
+              if (!isAssetAuthorizationCurrent(principal)) return;
+              return writeOpfsBinary("image-tiles-v1", opfsKey, new Uint8Array(buf));
+            })
             .catch(() => undefined);
         }
       }
@@ -578,7 +636,12 @@ export class ImageTileScheduler {
       ) {
         throw new Error("tile_dimension_mismatch");
       }
-      if (controller.signal.aborted || !this.desired.has(item.geometry.key) || this.disposed) {
+      if (
+        controller.signal.aborted ||
+        !isAssetAuthorizationCurrent(principal) ||
+        !this.desired.has(item.geometry.key) ||
+        this.disposed
+      ) {
         this.staleCommits += 1;
         this.releaseUncommitted(decoded);
         decoded = null;
@@ -834,6 +897,8 @@ export class ImageTileScheduler {
     this.retryTimer = null;
     this.retryAt = 0;
     this.reservedBytes = 0;
+    this.unregisterTransportInvalidator?.();
+    this.unregisterTransportInvalidator = null;
     this.unregisterResourceEvictor?.();
     this.unregisterResourceEvictor = null;
     this.listeners.clear();
