@@ -7,6 +7,7 @@ import {
   type PluginInstallationResponse,
 } from "@/api/adminInferencePlugins";
 import type { RegisterTrainerPluginRequest } from "@/api/adminTrainerPlugins";
+import type { BuiltinFormatVariant } from "@/api/generated/types.gen";
 import type {
   CustomThemePluginPreference,
   ShortcutOverrideBucket,
@@ -81,6 +82,7 @@ export interface PublicBackendPluginStatusItem {
   status: RawBackendPluginStatus;
   capabilities: readonly string[];
   media_types?: readonly string[];
+  variants?: readonly BuiltinFormatVariant[];
   required_by?: readonly string[];
   can_disable?: boolean;
   disable_blocker_reason?: string | null;
@@ -148,6 +150,7 @@ export interface FormatAdapterPluginRecord {
   manifest_version: string;
   media_types: readonly ("image" | "video" | "lidar")[];
   capabilities: readonly ("import" | "export")[];
+  variants?: readonly BuiltinFormatVariant[];
   option_schema: FormatAdapterOptionSchema;
   group?: string | null;
   group_label?: string | null;
@@ -398,13 +401,13 @@ export type StaticCatalogPluginManifest =
 
 export type PluginExecutionProfile = "data" | "container" | "direct" | "local_process" | "builtin";
 
-const BUILTIN_MEDIA_TYPE_LABELS: Readonly<Record<string, string>> = {
+export const BUILTIN_MEDIA_TYPE_LABELS: Readonly<Record<string, string>> = {
   image: "图像",
   video: "视频",
   lidar: "3D 点云",
 };
 
-const BUILTIN_CAPABILITY_LABELS: Readonly<Record<string, string>> = {
+export const BUILTIN_CAPABILITY_LABELS: Readonly<Record<string, string>> = {
   import: "导入",
   export: "导出",
 };

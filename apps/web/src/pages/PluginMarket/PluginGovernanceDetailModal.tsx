@@ -24,6 +24,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 
 import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
+import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
 import { InferenceWeightsSection } from "./InferenceWeightsSection";
@@ -1109,12 +1110,17 @@ export function GovernanceInstanceDetailModal({
                 </span>
               </div>
             )}
+            {entry.raw.mode === "builtin" && <BuiltinFormatVariants variants={entry.raw.variants} />}
             <div className="flex flex-wrap gap-1.5">
-              {entry.raw.media_types.map((media) => (
-                <Badge key={media} variant="default">
-                  <span className="font-mono">{media}</span>
-                </Badge>
-              ))}
+              {entry.raw.mode === "builtin" ? (
+                <FormatMediaBadges mediaTypes={entry.raw.media_types} />
+              ) : (
+                entry.raw.media_types.map((media) => (
+                  <Badge key={media} variant="default">
+                    <span className="font-mono">{media}</span>
+                  </Badge>
+                ))
+              )}
               {entry.raw.group && (
                 <Badge variant="default">分组: {entry.raw.group_label ?? entry.raw.group}</Badge>
               )}

@@ -31,6 +31,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 
 import type { Diagnostic, RuntimeTopologyViewModel } from "../ModelMarket/runtimeTopology";
+import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
 import type { PluginContainerDeployTarget } from "./PluginDeployJobViews";
 import {
   extractNotificationChannelIdFromManifest,
@@ -862,6 +863,7 @@ export function PluginDetailView({
         </TabsList>
 
         <TabsContent value="readme">
+          {isBuiltinFormat && <BuiltinFormatVariants variants={backendMatch?.variants} />}
           <PluginDocPanel
             kind="readme"
             locales={inspection.readmeLocales}
@@ -1557,9 +1559,7 @@ export function PluginDetailView({
                               <>
                                 {" "}
                                 适用项目模态：
-                                <span className="font-mono text-foreground">
-                                  {builtinMediaTypes.join(" / ")}
-                                </span>
+                                <FormatMediaBadges mediaTypes={builtinMediaTypes} />
                                 。
                               </>
                             )}

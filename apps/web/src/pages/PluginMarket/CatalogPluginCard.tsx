@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { InfoHint } from "@/components/ui/InfoHint";
 
+import { FormatMediaBadges } from "./BuiltinFormatVariants";
 import type { PluginPowerSwitchState } from "./PluginDetailView";
 import { STATUS_BADGE_META } from "./PluginMarketModals";
 import type {
@@ -296,7 +297,11 @@ export function CatalogPluginCard({
       </div>
       <p className="line-clamp-3 self-start text-xs wrap-anywhere text-body">{item.summary}</p>
       <div className="flex flex-wrap items-center justify-between gap-0.5 text-xs text-muted-foreground">
-        {categoryLabel}
+        {isBuiltinFormat && item.backendBinding.mediaTypes?.length ? (
+          <FormatMediaBadges mediaTypes={item.backendBinding.mediaTypes} />
+        ) : (
+          categoryLabel
+        )}
         <PluginCapabilities item={item} channelMode={channelMode} />
       </div>
       <div className="relative flex flex-wrap items-center justify-between gap-1 border-t border-border pt-1.5">
