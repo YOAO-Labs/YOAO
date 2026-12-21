@@ -110,12 +110,8 @@ async def bind_install_source(
     catalog = catalogs.get_cached_official_plugin_catalog()
     entry = _entry(catalog, catalog_id) if catalog_id else None
     if mode == "container":
-        if (
-            not ssh
-            and image
-            and "@sha256:" not in image
-            and (entry is None or image not in _image_refs(entry))
-        ):
+        refs = _image_refs(entry) if entry else ()
+        if not ssh and image and "@sha256:" not in image and image not in refs:
             resolved = await images.resolve_oci_image_reference(
                 image,
                 allowed_image_hosts=node["allowed_image_hosts"],
@@ -129,14 +125,11 @@ async def bind_install_source(
             _reject_other_plugin(catalog, entry, image)
         if entry is None:
             return
-        refs = _image_refs(entry)
-        if image not in refs and not any(
-            "@sha256:" in image and ref.startswith(image.split("@", 1)[0] + ":")
-            for ref in refs
-        ):
-            if any(ref.startswith(image.split("@", 1)[0] + "@") for ref in refs):
-                raise ImageResolveError("所选仓库的镜像摘要与目录不一致。")
-            return
+        if image not in refs:
+            repository, separator, _ = image.partition("@")
+            prefixes = (repository + ":", repository + "@")
+            if not separator or not any(ref.startswith(prefixes) for ref in refs):
+                return
     elif entry is None:
         raise ImageResolveError("官方目录没有该插件的可验证安装包。")
 
