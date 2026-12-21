@@ -22,7 +22,7 @@ def _auth(token: str) -> dict[str, str]:
 
 
 @pytest.mark.asyncio
-async def test_admin_lists_all_22_builtin_formats_with_required_by_metadata(
+async def test_admin_lists_builtin_families_with_required_by_metadata(
     super_admin, httpx_client
 ):
     _user, token = super_admin
@@ -33,23 +33,42 @@ async def test_admin_lists_all_22_builtin_formats_with_required_by_metadata(
     assert resp.status_code == 200, resp.text
     rows = resp.json()
     builtin_rows = [row for row in rows if row["source_tier"] == "builtin"]
-    expected_ids = {adapter.descriptor.format_id for adapter in registry.list()}
-    assert len(expected_ids) == 22
-    assert {row["format_id"] for row in builtin_rows} == expected_ids
+    assert len(registry.list()) == 22
+    assert len(builtin_rows) == 11
+    assert {row["format_id"] for row in builtin_rows} == {
+        "yolo",
+        "native_json",
+        "coco",
+        "indexed-png",
+        "mot",
+        "label-studio-brush",
+        "davis",
+        "youtube-vos",
+        "kitti",
+        "nuscenes",
+        "pointmask",
+    }
 
     by_id = {row["format_id"]: row for row in builtin_rows}
-    for fmt_id in ("yolo-det", "yolo-seg"):
-        row = by_id[fmt_id]
-        assert row["mode"] == "builtin"
-        assert row["protocol_version"] == "yoao-format-adapter/builtin"
-        assert row["status"] == "active"
-        assert row["revision"] == 1
-        assert row["required_by"] == ["training:ultralytics-yolo"]
-        assert row["can_disable"] is False
-        assert row["disable_blocker_reason"]
-        assert "Ultralytics YOLO" in row["disable_blocker_reason"]
+    row = by_id["yolo"]
+    assert {v["format_id"] for v in row["variants"]} == {
+        "yolo-det",
+        "yolo-obb",
+        "yolo-seg",
+        "yolo-frames-det",
+        "yolo-frames-seg",
+    }
+    assert by_id["coco"]["media_types"] == ["image", "lidar", "video"]
+    assert row["mode"] == "builtin"
+    assert row["protocol_version"] == "yoao-format-adapter/builtin"
+    assert row["status"] == "active"
+    assert row["revision"] == 1
+    assert row["required_by"] == ["training:ultralytics-yolo"]
+    assert row["can_disable"] is False
+    assert row["disable_blocker_reason"]
+    assert "Ultralytics YOLO" in row["disable_blocker_reason"]
 
-    for fmt_id in ("voc", "coco", "binary-png", "yolo-obb"):
+    for fmt_id in ("mot", "coco", "indexed-png", "native_json"):
         row = by_id[fmt_id]
         assert row["mode"] == "builtin"
         assert row["required_by"] == []
@@ -262,7 +281,14 @@ async def test_required_builtin_formats_cannot_be_disabled(
     project = await create_project(db_session, owner_id=user.id)
     await db_session.flush()
 
-    for fmt_id in ("yolo-det", "yolo-seg"):
+    for fmt_id in (
+        "yolo",
+        "yolo-det",
+        "yolo-seg",
+        "yolo-obb",
+        "yolo-frames-det",
+        "yolo-frames-seg",
+    ):
         resp = await httpx_client.post(
             f"/api/v1/admin/format-adapters/{fmt_id}/disable",
             json={"expected_revision": 1},
@@ -365,22 +391,22 @@ async def test_public_catalog_status_and_project_admin_reenable_rbac(
         if item["extension_point"] == "format_adapter"
         and item["source_tier"] == "builtin"
     ]
-    assert len(builtin_catalog) == 22
-    yolo_det = next(item for item in builtin_catalog if item["plugin_id"] == "yolo-det")
-    assert yolo_det["required_by"] == ["training:ultralytics-yolo"]
-    assert yolo_det["can_disable"] is False
-    assert yolo_det["disable_blocker_reason"]
-    assert yolo_det["media_types"] == ["image"]
+    assert len(builtin_catalog) == 11
+    yolo = next(item for item in builtin_catalog if item["plugin_id"] == "yolo")
+    assert yolo["required_by"] == ["training:ultralytics-yolo"]
+    assert yolo["can_disable"] is False
+    assert yolo["disable_blocker_reason"]
+    assert yolo["media_types"] == ["image", "video"]
 
     pa_disable = await httpx_client.post(
-        "/api/v1/admin/format-adapters/voc/disable",
+        "/api/v1/admin/format-adapters/coco/disable",
         json={"expected_revision": 1},
         headers=_auth(pa_token),
     )
     assert pa_disable.status_code == 403
 
     disabled = await httpx_client.post(
-        "/api/v1/admin/format-adapters/voc/disable",
+        "/api/v1/admin/format-adapters/coco/disable",
         json={"expected_revision": 1},
         headers=_auth(admin_token),
     )
@@ -397,25 +423,26 @@ async def test_public_catalog_status_and_project_admin_reenable_rbac(
         for item in instances_resp.json()
         if item["extension_point"] == "format_adapter"
     }
-    assert by_id["voc"]["source_tier"] == "builtin"
-    assert by_id["voc"]["execution_mode"] == "builtin"
-    assert by_id["voc"]["status"] == "disabled"
-    assert by_id["voc"]["revision"] == 2
-    assert by_id["voc"]["can_start"] is True
-    assert by_id["yolo-det"]["status"] == "active"
-    assert by_id["yolo-det"]["can_start"] is False
-    assert by_id["yolo-det"]["can_disable"] is False
-    assert by_id["yolo-det"]["required_by"] == ["training:ultralytics-yolo"]
+    assert "voc" not in by_id
+    assert by_id["coco"]["source_tier"] == "builtin"
+    assert by_id["coco"]["execution_mode"] == "builtin"
+    assert by_id["coco"]["status"] == "disabled"
+    assert by_id["coco"]["revision"] == 2
+    assert by_id["coco"]["can_start"] is True
+    assert by_id["yolo"]["status"] == "active"
+    assert by_id["yolo"]["can_start"] is False
+    assert by_id["yolo"]["can_disable"] is False
+    assert by_id["yolo"]["required_by"] == ["training:ultralytics-yolo"]
 
     stale_start = await httpx_client.post(
-        "/api/v1/plugins/instances/format_adapter/voc/start",
+        "/api/v1/plugins/instances/format_adapter/coco/start",
         json={"expected_revision": 1},
         headers=_auth(pa_token),
     )
     assert stale_start.status_code == 409
 
     started = await httpx_client.post(
-        "/api/v1/plugins/instances/format_adapter/voc/start",
+        "/api/v1/plugins/instances/format_adapter/coco/start",
         json={"expected_revision": 2},
         headers=_auth(pa_token),
     )
@@ -424,7 +451,7 @@ async def test_public_catalog_status_and_project_admin_reenable_rbac(
     assert started.json()["revision"] == 3
 
     already_active = await httpx_client.post(
-        "/api/v1/plugins/instances/format_adapter/voc/start",
+        "/api/v1/plugins/instances/format_adapter/coco/start",
         json={"expected_revision": 3},
         headers=_auth(pa_token),
     )
@@ -439,7 +466,7 @@ async def test_public_catalog_status_and_project_admin_reenable_rbac(
         headers=_auth(admin_token),
     )
     assert formats_after.status_code == 200
-    assert "voc" in {row["format_id"] for row in formats_after.json()}
+    assert "coco" in {row["format_id"] for row in formats_after.json()}
 
 
 @pytest.mark.asyncio
@@ -660,3 +687,46 @@ async def test_worker_build_export_zip_blocks_disabled_video_and_lidar_formats(
         ["coco"],
     )
     assert "coco" in adapters
+
+
+@pytest.mark.asyncio
+async def test_legacy_mixed_family_is_closed_until_reactivated(
+    db_session, super_admin, httpx_client
+):
+    from app.modules.labeling.format_adapter_store_postgres import (
+        FormatAdapterStorePostgresData,
+    )
+    from app.services.mask_formats.dynamic_registry import (
+        list_disabled_builtin_format_ids,
+    )
+
+    headers = _auth(super_admin[1])
+    store = FormatAdapterStorePostgresData(db_session)
+    for key in ("binary-png", "yolo"):
+        await store.transition_builtin_state(
+            {"format_id": key, "target_status": "disabled", "expected_revision": 1}
+        )
+    png = {"binary-png", "indexed-png"}
+    disabled = await list_disabled_builtin_format_ids(db_session)
+    assert png <= disabled
+    assert "yolo" not in disabled
+    base = "/api/v1/admin/format-adapters"
+    info = await httpx_client.get(f"{base}/indexed-png", headers=headers)
+    assert info.json()["status"] == "disabled"
+    for key, action, revision in [
+        ("indexed-png", "activate", 2),
+        ("binary-png", "disable", 3),
+    ]:
+        response = await httpx_client.post(
+            f"{base}/{key}/{action}",
+            headers=headers,
+            json={"expected_revision": revision},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["revision"] == revision + 1
+    rows = await store.list_builtin_states()
+    assert {s.format_id for s in rows if s.status == "disabled"} >= png
+    stale = await httpx_client.post(
+        f"{base}/indexed-png/activate", headers=headers, json={"expected_revision": 3}
+    )
+    assert stale.status_code == 409

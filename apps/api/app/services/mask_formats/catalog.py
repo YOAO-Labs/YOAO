@@ -169,6 +169,9 @@ _MOTS_EXPORT_OPTIONS = _frame_base_schema(
 _DESCRIPTORS = [
     FormatDescriptor(
         format_id="coco",
+        group="coco",
+        group_label="COCO",
+        group_description="按项目选择图像标注、视频逐帧分割或多相机投影。",
         label="COCO",
         description="通用检测 / 分割 / 关键点，单 annotations.json。",
         adapter_version="2.0.0",
@@ -184,7 +187,7 @@ _DESCRIPTORS = [
     FormatDescriptor(
         format_id="yolo-det",
         label="YOLO 检测",
-        description="导出矩形框，用于 YOLOv8 检测。",
+        description="使用归一化矩形框进行目标检测。",
         group=_YOLO_GROUP,
         group_label=_YOLO_GROUP_LABEL,
         group_description=_YOLO_GROUP_DESCRIPTION,
@@ -201,7 +204,7 @@ _DESCRIPTORS = [
     FormatDescriptor(
         format_id="yolo-obb",
         label="YOLO 旋转框",
-        description="导出旋转框的四个角点，用于 OBB。",
+        description="用四个角点表示旋转框。",
         group=_YOLO_GROUP,
         group_label=_YOLO_GROUP_LABEL,
         group_description=_YOLO_GROUP_DESCRIPTION,
@@ -217,7 +220,7 @@ _DESCRIPTORS = [
     FormatDescriptor(
         format_id="yolo-seg",
         label="YOLO 分割",
-        description="将多边形和 Mask 导出为归一化多边形。",
+        description="使用归一化多边形，导出时可转换 Mask。",
         group=_YOLO_GROUP,
         group_label=_YOLO_GROUP_LABEL,
         group_description=_YOLO_GROUP_DESCRIPTION,
@@ -233,7 +236,10 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="video_json",
-        label="Video JSON",
+        group="native-json",
+        group_label="YOAO 原生 JSON",
+        group_description="保留项目配置与标注，视频还可单独导出关键帧或所有帧轨迹。",
+        label="视频轨迹 JSON",
         description="平台视频轨迹 JSON，可选关键帧或展开所有帧。",
         adapter_version="1.0.0",
         manifest_version="1",
@@ -244,6 +250,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="yolo-frames-det",
+        group=_YOLO_GROUP,
+        group_label=_YOLO_GROUP_LABEL,
+        group_description=_YOLO_GROUP_DESCRIPTION,
         label="YOLO 逐帧",
         description="按采样间隔抽帧，导出检测训练标注。",
         adapter_version="1.0.0",
@@ -253,6 +262,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="yolo-frames-seg",
+        group=_YOLO_GROUP,
+        group_label=_YOLO_GROUP_LABEL,
+        group_description=_YOLO_GROUP_DESCRIPTION,
         label="YOLO 逐帧分割",
         description="按采样间隔抽帧，仅支持多边形；其他形状需调整导出格式。",
         adapter_version="1.0.0",
@@ -262,6 +274,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="coco-frames-seg",
+        group="coco",
+        group_label="COCO",
+        group_description="按项目选择图像标注、视频逐帧分割或多相机投影。",
         label="COCO 逐帧分割",
         description="按采样间隔抽帧，支持多边形和 Mask；其他形状需调整导出格式。",
         adapter_version="2.0.0",
@@ -307,6 +322,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="mots",
+        group="mot",
+        group_label="MOTChallenge",
+        group_description="视频跟踪可选择矩形框 MOT 或掩码 MOTS。",
         label="MOTS",
         description="逐帧导出分割数据，并记录类别、轨迹与帧号的对应关系。",
         adapter_version="1.0.0",
@@ -323,6 +341,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="native_json",
+        group="native-json",
+        group_label="YOAO 原生 JSON",
+        group_description="保留项目配置与标注，视频还可单独导出关键帧或所有帧轨迹。",
         label="原生 JSON",
         description="YOAO 原生交换格式，保留标注形状与项目配置。",
         adapter_version="1.0.0",
@@ -361,6 +382,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="binary-png",
+        group="png-mask",
+        group_label="PNG Mask",
+        group_description="选择单图调色板索引或逐实例二值掩码。",
         label="逐实例 Binary PNG",
         description="每个实例独立 0/255 PNG，无损保留重叠。",
         adapter_version="1.0.0",
@@ -374,6 +398,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="indexed-png",
+        group="png-mask",
+        group_label="PNG Mask",
+        group_description="选择单图调色板索引或逐实例二值掩码。",
         label="Indexed PNG",
         description="每张图用一张索引 PNG 区分实例；重叠时需选择处理方式。",
         adapter_version="1.0.0",
@@ -389,6 +416,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="yolo",
+        group=_YOLO_GROUP,
+        group_label=_YOLO_GROUP_LABEL,
+        group_description=_YOLO_GROUP_DESCRIPTION,
         label="YOLO",
         description="YOLO 预测导入及兼容旧版检测导出别名。",
         adapter_version="1.0.0",
@@ -418,6 +448,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="mot",
+        group="mot",
+        group_label="MOTChallenge",
+        group_description="视频跟踪可选择矩形框 MOT 或掩码 MOTS。",
         label="MOT",
         description="MOT 16/17/20 跟踪评测格式，按采样网格重排帧号。",
         adapter_version="1.0.0",
@@ -449,6 +482,9 @@ _DESCRIPTORS = [
     ),
     FormatDescriptor(
         format_id="coco-multicamera",
+        group="coco",
+        group_label="COCO",
+        group_description="按项目选择图像标注、视频逐帧分割或多相机投影。",
         label="Multi-camera COCO",
         description="合并全部相机的持久化人工 2D 框，不使用 3D 投影补齐。",
         adapter_version="1.0.0",
