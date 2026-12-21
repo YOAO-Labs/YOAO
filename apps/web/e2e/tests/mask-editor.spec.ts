@@ -3,6 +3,7 @@ import { openMaskSettings, closeMaskSettings } from "../fixtures/mask-toolbar";
 import { test as seedTest, expect } from "../fixtures/seed";
 import { test as browserTest } from "../fixtures/raster-browser";
 import { openPredictionRefinement, confirmMaskRefinement } from "../helpers/mask-refinement";
+import { json, waitForApiWrite } from "../helpers/api-response";
 
 const test = mergeTests(seedTest, browserTest);
 
@@ -103,16 +104,9 @@ test.describe("mask editor (I11)", { tag: "@mask-native" }, () => {
 
     await openMaskSettings(page);
     await page.getByTestId("mask-toolbar").getByTestId("mask-primary-action").click();
-    const createdResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith(`/tasks/${taskId}/annotations`) &&
-        response.request().method() === "POST",
-    );
+    const createdResponse = waitForApiWrite(page, "POST", `/tasks/${taskId}/annotations`);
     await confirmMaskRefinement(page, true);
-    const createdResult = await createdResponse;
-    expect(createdResult.ok(), `${createdResult.status()} ${await createdResult.text()}`).toBe(
-      true,
-    );
+    await json<SavedMask>(await createdResponse, 201);
 
     await expect.poll(async () => (await savedMasks(request, taskId, token)).length).toBe(1);
     const [saved] = await savedMasks(request, taskId, token);

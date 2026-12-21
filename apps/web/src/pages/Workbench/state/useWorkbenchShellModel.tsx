@@ -2656,7 +2656,6 @@ export function useWorkbenchShellModel({
     trackerDialogOpen,
     videoTrackerContentVisible: workspaceUi.workspaceState.videoTrackerContentVisible,
     tool,
-    maskEditorTool: maskEditor.tool,
     collapseSelectionCard: workspaceUi.collapseSelectionCard,
     expandSelectionCard: workspaceUi.expandSelectionCard,
     secondaryBarHidden,

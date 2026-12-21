@@ -154,7 +154,9 @@ async function openTask(
 ): Promise<void> {
   await prepareTask(page, seed, data, taskId, projectOptIn);
   await page.goto(`/projects/${data.project_id}/annotate?task=${taskId}`);
-  await expect(page.getByTestId("workbench-stage")).toBeVisible({ timeout: 15_000 });
+  const stage = page.getByTestId("workbench-stage");
+  await expect(stage).toBeVisible({ timeout: 15_000 });
+  await expect(stage).toHaveAttribute("data-image-ready", "true", { timeout: 15_000 });
 }
 
 async function paintStroke(
@@ -174,7 +176,7 @@ async function paintStroke(
 async function beginRasterEdit(page: Page, annotationId: string): Promise<void> {
   await openSelectedMaskEditor(page, annotationId);
   await openMaskSettings(page);
-  await expect(page.getByTestId("mask-toolbar")).toContainText("\u5c31\u7eea", { timeout: 15_000 });
+  await expect(page.getByTestId("mask-toolbar")).toContainText("就绪", { timeout: 15_000 });
 }
 
 const test = base.extend<{
@@ -221,12 +223,12 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
 
     await page.keyboard.press("m");
     await openMaskSettings(page);
-    await expect(page.getByTestId("mask-toolbar")).toContainText("\u5c31\u7eea", {
+    await expect(page.getByTestId("mask-toolbar")).toContainText("就绪", {
       timeout: 10_000,
     });
     await paintStroke(page);
     await openMaskSettings(page);
-    await expect(page.getByTestId("mask-toolbar")).toContainText("\u672a\u4fdd\u5b58");
+    await expect(page.getByTestId("mask-toolbar")).toContainText("未保存");
 
     const createResponse = waitForApiWrite(page, "POST", `/tasks/${taskId}/annotations`);
     await closeMaskSettings(page);
@@ -243,10 +245,9 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     expect(firstContent.counts.some((count, index) => index % 2 === 1 && count > 0)).toBe(true);
 
     await page.reload();
-    await expect(page.getByTestId(`box-list-item-${created.id}`)).toContainText(
-      "\u6805\u683c\u63a9\u7801",
-      { timeout: 15_000 },
-    );
+    await expect(page.getByTestId(`box-list-item-${created.id}`)).toContainText("栅格掩码", {
+      timeout: 15_000,
+    });
     await beginRasterEdit(page, created.id);
     await paintStroke(page, [0.62, 0.56], [0.7, 0.62]);
     const updateResponse = waitForApiWrite(
@@ -339,10 +340,10 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     await page.keyboard.press("Enter");
     await openMaskSettings(page);
     const toolbar = page.getByTestId("mask-toolbar");
-    await expect(toolbar).toContainText("\u64cd\u4f5c\u5931\u8d25", { timeout: 10_000 });
+    await expect(toolbar).toContainText("操作失败", { timeout: 10_000 });
     await toolbar.getByTestId("mask-primary-action").click();
-    await expect(toolbar).toContainText("\u672a\u4fdd\u5b58");
-    await expect(toolbar.getByTitle("\u64a4\u9500\u7b14\u753b (Ctrl+Z)")).toBeEnabled();
+    await expect(toolbar).toContainText("未保存");
+    await expect(toolbar.getByTitle("撤销笔画 (Ctrl+Z)")).toBeEnabled();
 
     const success = waitForApiWrite(
       page,
@@ -378,22 +379,45 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
       annotatorEmail: data.annotator_email,
     });
 
+    let releaseFirstContent!: () => void;
+    const firstContentGate = new Promise<void>((resolve) => {
+      releaseFirstContent = resolve;
+    });
+    let markFirstRequested!: () => void;
+    const firstRequested = new Promise<void>((resolve) => {
+      markFirstRequested = resolve;
+    });
+    let markFirstSettled!: () => void;
+    const firstSettled = new Promise<void>((resolve) => {
+      markFirstSettled = resolve;
+    });
     await page.route(`**/api/v1/annotations/${first.annotation_id}/mask-content`, async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      await route.continue();
+      markFirstRequested();
+      await firstContentGate;
+      try {
+        await route.continue();
+      } catch {
+        void 0;
+      } finally {
+        markFirstSettled();
+      }
     });
     await openTask(page, seed, data, firstTaskId);
+    await firstRequested;
     await page.getByTestId(`task-queue-item-${secondTaskId}`).click();
     await expect(page).toHaveURL(new RegExp(`task=${secondTaskId}`));
     const secondRow = page.getByTestId(`box-list-item-${second.annotation_id}`);
     await expect(secondRow).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
     await expect(secondRow).toHaveAttribute("data-mask-components", "3");
-    await page.waitForTimeout(1_000);
+    releaseFirstContent();
+    await firstSettled;
     await expect(page.getByTestId(`box-list-item-${first.annotation_id}`)).toHaveCount(0);
+    await expect(secondRow).toHaveAttribute("data-mask-components", "3");
   });
 
   test("5. locked raster masks reject pointer, hotkeys, Enter and Delete", async ({
     page,
+    request,
     seed,
   }) => {
     const data = await seed.owned();
@@ -403,20 +427,22 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
       userEmail: data.annotator_email,
       locked: true,
     });
+    const token = await seed.accessToken(data.annotator_email);
+    const beforeContent = await getMaskContent(request, fixture.annotation_id, token);
     await openTask(page, seed, data, taskId);
     await page.getByTestId(`box-list-item-${fixture.annotation_id}`).click();
     await page.keyboard.press("m");
     await openMaskSettings(page);
     const toolbar = page.getByTestId("mask-toolbar");
     await expect(toolbar).toBeVisible({ timeout: 10_000 });
-    await expect(toolbar.getByRole("radio", { name: "\u7b14\u5237" })).toBeDisabled();
-    await expect(toolbar.getByRole("radio", { name: "\u6a61\u76ae" })).toBeDisabled();
+    await expect(toolbar.getByRole("radio", { name: "笔刷" })).toBeDisabled();
+    await expect(toolbar.getByRole("radio", { name: "橡皮" })).toBeDisabled();
 
     let mutationCount = 0;
-    page.on("request", (request) => {
+    page.on("request", (outgoing) => {
       if (
-        request.url().includes("/annotations") &&
-        ["POST", "PATCH", "PUT", "DELETE"].includes(request.method())
+        outgoing.url().includes("/annotations") &&
+        ["POST", "PATCH", "PUT", "DELETE"].includes(outgoing.method())
       )
         mutationCount += 1;
     });
@@ -426,8 +452,11 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     await paintStroke(page);
     await page.keyboard.press("Enter");
     await page.keyboard.press("Delete");
-    await page.waitForTimeout(500);
+    await openMaskSettings(page);
+    await expect(toolbar).not.toContainText("未保存");
+    await expect(toolbar.getByTestId("mask-primary-action")).toBeDisabled();
     expect(mutationCount).toBe(0);
+    expect(await getMaskContent(request, fixture.annotation_id, token)).toEqual(beforeContent);
   });
 
   test("6. polygon with a hole replaces to Mask while preserving identity", async ({
@@ -474,18 +503,18 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
       "POST",
       `/tasks/${taskId}/annotation-conversions:execute`,
     );
-    await page.getByRole("button", { name: "\u8f6c\u4e3a Mask" }).click();
-    const dialog = page.getByRole("dialog", { name: "\u6807\u6ce8\u8f6c\u6362\u4e2d\u5fc3" });
+    await page.getByRole("button", { name: "转为 Mask" }).click();
+    const dialog = page.getByRole("dialog", { name: "标注转换中心" });
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel("\u7ed3\u679c\u7b56\u7565").click();
-    await page.getByRole("option", { name: "\u66ff\u6362\u6765\u6e90" }).click();
-    await dialog.getByRole("button", { name: "\u751f\u6210\u9884\u89c8" }).click();
-    const report = dialog.getByLabel("\u8f6c\u6362\u9884\u89c8\u62a5\u544a");
-    await expect(report).toContainText("\u5b54\u6d1e 1 \u2192 1");
-    await dialog.getByRole("button", { name: "\u6267\u884c\u8f6c\u6362" }).click();
+    await dialog.getByLabel("结果策略").click();
+    await page.getByRole("option", { name: "替换来源" }).click();
+    await dialog.getByRole("button", { name: "生成预览" }).click();
+    const report = dialog.getByLabel("转换预览报告");
+    await expect(report).toContainText("孔洞 1 → 1");
+    await dialog.getByRole("button", { name: "执行转换" }).click();
     await page
-      .getByRole("alertdialog", { name: "\u786e\u8ba4\u6267\u884c\u8f6c\u6362\uff1f" })
-      .getByRole("button", { name: "\u786e\u8ba4\u6267\u884c" })
+      .getByRole("alertdialog", { name: "确认执行转换？" })
+      .getByRole("button", { name: "确认执行" })
       .click();
     const conversion = await json<ConversionResponse>(await convertedResponse);
     const converted = conversion.updated_annotations[0];
@@ -516,15 +545,15 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     await expect(row).toHaveAttribute("data-mask-components", "3");
     await row.click();
 
-    await page.getByRole("button", { name: "\u8f6c\u4e3a\u77e2\u91cf\u51e0\u4f55" }).click();
-    let dialog = page.getByRole("dialog", { name: "\u6807\u6ce8\u8f6c\u6362\u4e2d\u5fc3" });
-    await dialog.getByLabel("\u7ed3\u679c\u7b56\u7565").click();
-    await page.getByRole("option", { name: "\u66ff\u6362\u6765\u6e90" }).click();
-    await dialog.getByRole("button", { name: "\u751f\u6210\u9884\u89c8" }).click();
-    let report = dialog.getByLabel("\u8f6c\u6362\u9884\u89c8\u62a5\u544a");
-    await expect(report).toContainText("\u7ec4\u4ef6 3 \u2192 3");
-    await expect(report).toContainText("\u5b54\u6d1e 1 \u2192 1");
-    await dialog.getByRole("button", { name: "\u53d6\u6d88" }).click();
+    await page.getByRole("button", { name: "转为矢量几何" }).click();
+    let dialog = page.getByRole("dialog", { name: "标注转换中心" });
+    await dialog.getByLabel("结果策略").click();
+    await page.getByRole("option", { name: "替换来源" }).click();
+    await dialog.getByRole("button", { name: "生成预览" }).click();
+    let report = dialog.getByLabel("转换预览报告");
+    await expect(report).toContainText("组件 3 → 3");
+    await expect(report).toContainText("孔洞 1 → 1");
+    await dialog.getByRole("button", { name: "取消" }).click();
     await expect(dialog).not.toBeVisible();
     await expect
       .poll(
@@ -540,17 +569,17 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
       "POST",
       `/tasks/${taskId}/annotation-conversions:execute`,
     );
-    await page.getByRole("button", { name: "\u8f6c\u4e3a\u77e2\u91cf\u51e0\u4f55" }).click();
-    dialog = page.getByRole("dialog", { name: "\u6807\u6ce8\u8f6c\u6362\u4e2d\u5fc3" });
-    await dialog.getByLabel("\u7ed3\u679c\u7b56\u7565").click();
-    await page.getByRole("option", { name: "\u66ff\u6362\u6765\u6e90" }).click();
-    await dialog.getByRole("button", { name: "\u751f\u6210\u9884\u89c8" }).click();
-    report = dialog.getByLabel("\u8f6c\u6362\u9884\u89c8\u62a5\u544a");
-    await expect(report).toContainText("\u6709\u635f\u9879");
-    await dialog.getByRole("button", { name: "\u6267\u884c\u8f6c\u6362" }).click();
+    await page.getByRole("button", { name: "转为矢量几何" }).click();
+    dialog = page.getByRole("dialog", { name: "标注转换中心" });
+    await dialog.getByLabel("结果策略").click();
+    await page.getByRole("option", { name: "替换来源" }).click();
+    await dialog.getByRole("button", { name: "生成预览" }).click();
+    report = dialog.getByLabel("转换预览报告");
+    await expect(report).toContainText("有损项");
+    await dialog.getByRole("button", { name: "执行转换" }).click();
     await page
-      .getByRole("alertdialog", { name: "\u786e\u8ba4\u6267\u884c\u8f6c\u6362\uff1f" })
-      .getByRole("button", { name: "\u786e\u8ba4\u6267\u884c" })
+      .getByRole("alertdialog", { name: "确认执行转换？" })
+      .getByRole("button", { name: "确认执行" })
       .click();
     const conversion = await json<ConversionResponse>(await convertedResponse);
     const converted = conversion.updated_annotations[0];
@@ -579,10 +608,9 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     await expect(corruptRow).toHaveAttribute("data-mask-error-reason", CORRUPT_MASK_REASON, {
       timeout: 15_000,
     });
-    await corruptRow.click();
-    await expect(
-      page.getByRole("button", { name: "\u590d\u5236 Mask \u8bca\u65ad" }),
-    ).toBeVisible();
+    await corruptRow.getByText("car", { exact: true }).click();
+    await expect(corruptRow).toHaveAttribute("data-selected", "true");
+    await expect(page.getByRole("button", { name: "复制 Mask 诊断" })).toBeVisible();
   });
 
   test("10. deployment create-on does not regress the legacy polygon Mask flow", async ({
@@ -663,9 +691,6 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     await toolbar.getByRole("tab", { name: "区域与组件" }).click();
     await expect(toolbar.getByRole("button", { name: "填充全部孔洞" })).toBeDisabled();
     await expect(toolbar.getByRole("tab", { name: "形态学 (ROI)" })).toBeVisible();
-    await closeMaskSettings(page);
-    await openMaskSettings(page);
-    await expect(toolbar).toBeVisible();
 
     await paintStroke(page, [0.35, 0.35], [0.46, 0.42]);
     await openMaskSettings(page);
@@ -753,7 +778,7 @@ test.describe("raster mask read-only and closed-gate matrix", { tag: "@mask-read
     const row = page.getByTestId(`box-list-item-${fixture.annotation_id}`);
     await expect(row).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
     await row.click();
-    await expect(page.getByRole("button", { name: "\u7f16\u8f91 Mask" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "编辑 Mask" })).toHaveCount(0);
     const upload = await request.post(`${API_BASE}/api/v1/tasks/${taskId}/mask-content`, {
       headers: authHeaders(token),
       data: { encoding: "coco_rle", size: [48, 64], counts: [3072] },
