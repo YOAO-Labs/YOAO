@@ -481,6 +481,7 @@ export interface WebGpuClaheFrameRequest {
   readonly baseImage: GpuMediaImageSource | null;
   readonly externalVideo?: WebGpuExternalVideoInput | null;
   readonly retainedExternalFrame?: WebGpuRetainedExternalFrame | null;
+  readonly retainBaseTexture?: boolean;
   readonly rasterFrame?: Extract<MediaRasterFrame, { kind: "scalar16" | "multiband" }> | null;
   readonly imageWidth: number;
   readonly imageHeight: number;
@@ -1627,6 +1628,14 @@ export class WebGpuClaheSurfaceRenderer {
         imageWidth,
         imageHeight,
       );
+    } else if (
+      request.retainBaseTexture &&
+      this.baseTex !== null &&
+      (this.baseTexKey.startsWith(`bitmap::${request.sourceIdentity}::`) ||
+        this.baseTexKey.startsWith(`s16::${request.sourceIdentity}::`) ||
+        this.baseTexKey.startsWith(`mb::${request.sourceIdentity}::`))
+    ) {
+      hasBaseQuad = true;
     }
 
     const directRetainedVideo =

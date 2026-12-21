@@ -37,6 +37,14 @@ import {
   type PackedVectorSceneBuffers,
   type VectorScenePackInput,
 } from "./vectorPacker";
+import {
+  WorkbenchRenderWorkerClient,
+  type WorkbenchRenderWorkerFactory,
+} from "./workbenchRenderWorkerClient";
+import {
+  canUseWorkbenchRenderWorker,
+  type SerializableWorkerTileEntry,
+} from "./workbenchRenderWorkerProtocol";
 import { WebGl2ClaheFallbackRenderer } from "./webgl2ClaheFallback";
 
 export type MediaGpuVectorSceneInput = Omit<
@@ -69,6 +77,7 @@ export interface MediaGpuUnderlayProps {
   readonly dprOverride?: number;
   readonly forceWebGl2Fallback?: boolean;
   readonly gpuDomain?: WorkbenchGpuDomain;
+  readonly renderWorkerFactory?: WorkbenchRenderWorkerFactory;
   readonly onPresentingChange?: (presenting: boolean, backend: WorkbenchGpuBackendKind) => void;
   readonly onPickControllerChange?: (controller: GpuStagePickController | null) => void;
   readonly onVectorBackendChange?: (status: "initializing" | "active" | "fallback") => void;
@@ -77,6 +86,7 @@ export interface MediaGpuUnderlayProps {
 type ActiveCanvasMode =
   | { readonly kind: "probing" }
   | { readonly kind: "webgpu"; readonly session: WorkbenchGpuReadySession }
+  | { readonly kind: "webgpu-worker"; readonly workerEpoch: number }
   | { readonly kind: "webgl2"; readonly generation: number }
   | { readonly kind: "disabled" };
 
@@ -89,6 +99,9 @@ function isSameActiveCanvasMode(left: ActiveCanvasMode, right: ActiveCanvasMode)
   if (left.kind !== right.kind) return false;
   if (left.kind === "webgpu" && right.kind === "webgpu") {
     return left.session.generation === right.session.generation;
+  }
+  if (left.kind === "webgpu-worker" && right.kind === "webgpu-worker") {
+    return left.workerEpoch === right.workerEpoch;
   }
   if (left.kind === "webgl2" && right.kind === "webgl2") {
     return left.generation === right.generation;
@@ -104,15 +117,52 @@ function transitionMediaSurfaceState(
   if (!forceCanvasRebuild && isSameActiveCanvasMode(prev.mode, nextMode)) {
     return prev;
   }
-  const mountsCanvas = nextMode.kind === "webgpu" || nextMode.kind === "webgl2";
+  const mountsCanvas =
+    nextMode.kind === "webgpu" || nextMode.kind === "webgpu-worker" || nextMode.kind === "webgl2";
   const nextCanvasKey = mountsCanvas ? prev.canvasKey + 1 : prev.canvasKey;
   return { mode: nextMode, canvasKey: nextCanvasKey };
 }
 
 function modeIdentityKey(mode: ActiveCanvasMode): string {
   if (mode.kind === "webgpu") return `webgpu:${mode.session.generation}`;
+  if (mode.kind === "webgpu-worker") return `webgpu-worker:${mode.workerEpoch}`;
   if (mode.kind === "webgl2") return `webgl2:${mode.generation}`;
   return mode.kind;
+}
+
+async function cloneImageSourceToTransferableBitmap(
+  source: GpuMediaImageSource | null,
+): Promise<ImageBitmap | null> {
+  if (!source) return null;
+  if (typeof globalThis.createImageBitmap !== "function") return null;
+  try {
+    return await globalThis.createImageBitmap(source as ImageBitmapSource);
+  } catch {
+    return null;
+  }
+}
+
+async function cloneTilesToTransferableEntries(
+  tiles: readonly GpuTileDrawEntry[],
+): Promise<SerializableWorkerTileEntry[]> {
+  if (tiles.length === 0 || typeof globalThis.createImageBitmap !== "function") return [];
+  const cloned: SerializableWorkerTileEntry[] = [];
+  for (const tile of tiles) {
+    try {
+      const bitmap = await globalThis.createImageBitmap(tile.image as ImageBitmapSource);
+      cloned.push({
+        key: tile.key,
+        image: bitmap,
+        decodedWidth: tile.decodedWidth,
+        decodedHeight: tile.decodedHeight,
+        crop: tile.crop,
+        world: tile.world,
+      });
+    } catch {
+      continue;
+    }
+  }
+  return cloned;
 }
 
 const EMPTY_TILES: readonly GpuTileDrawEntry[] = [];
@@ -212,20 +262,32 @@ export function MediaGpuUnderlay({
   dprOverride,
   forceWebGl2Fallback = false,
   gpuDomain = "2d-media",
+  renderWorkerFactory,
   onPresentingChange,
   onPickControllerChange,
   onVectorBackendChange,
 }: MediaGpuUnderlayProps) {
   const runtime = getWorkbenchGpuRuntime();
+  const workerEligible =
+    !forceWebGl2Fallback &&
+    gpuDomain === "2d-media" &&
+    (renderWorkerFactory !== undefined || canUseWorkbenchRenderWorker());
   const [surfaceState, setSurfaceState] = useState<MediaCanvasSurfaceState>({
     mode: { kind: "probing" },
     canvasKey: 0,
   });
   const mode = surfaceState.mode;
   const canvasKey = surfaceState.canvasKey;
-  const vectorSceneInput = mode.kind === "webgpu" ? requestedVectors : null;
-  const maskSceneInput = mode.kind === "webgpu" ? requestedMasks : null;
+  const isWebGpuMode = mode.kind === "webgpu" || mode.kind === "webgpu-worker";
+  const vectorSceneInput = isWebGpuMode ? requestedVectors : null;
+  const maskSceneInput = isWebGpuMode ? requestedMasks : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const workerClientRef = useRef<WorkbenchRenderWorkerClient | null>(null);
+  const workerEpochRef = useRef(0);
+  const workerUploadSeqRef = useRef(0);
+  const lastWorkerSubmittedMediaKeyRef = useRef<string | null>(null);
+  const lastWorkerSyncedOverlayRevRef = useRef<number>(-1);
+  const workerOverlayRevRef = useRef(0);
   const presentationControllerRef = useRef<FramePresentationController<string> | null>(null);
   if (!presentationControllerRef.current) {
     presentationControllerRef.current = new FramePresentationController<string>({
@@ -310,7 +372,7 @@ export function MediaGpuUnderlay({
       const vecPacker = vectorPackerRef.current;
       const maskPacker = maskPackerRef.current;
       const cur = latestViewportRef.current;
-      if (!picker || !vecPacker || !maskPacker || cur.imageWidth <= 0 || cur.imageHeight <= 0) {
+      if (!vecPacker || !maskPacker || cur.imageWidth <= 0 || cur.imageHeight <= 0) {
         return null;
       }
       const cssX = clientX - containerRect.left;
@@ -328,20 +390,40 @@ export function MediaGpuUnderlay({
       if (denomW <= 0 || denomH <= 0) return null;
       const normX = (cssX - cur.viewport.panX) / denomW;
       const normY = (cssY - cur.viewport.panY) / denomH;
-      const res = picker.pickImmediateForPointerEvent({
-        cssX,
-        cssY,
+      if (picker) {
+        const res = picker.pickImmediateForPointerEvent({
+          cssX,
+          cssY,
+          normX,
+          normY,
+          imgW: cur.imageWidth,
+          imgH: cur.imageHeight,
+          scale: cur.viewport.scale,
+          pass: vectorMaskPassRef.current,
+          viewport: cur.viewport,
+          vectorPacker: vecPacker,
+          maskPacker,
+        });
+        return res.annotationId;
+      }
+      const vecHit = vecPacker.pickExactAtNormalizedPoint(
         normX,
         normY,
-        imgW: cur.imageWidth,
-        imgH: cur.imageHeight,
-        scale: cur.viewport.scale,
-        pass: vectorMaskPassRef.current,
-        viewport: cur.viewport,
-        vectorPacker: vecPacker,
-        maskPacker,
-      });
-      return res.annotationId;
+        cur.imageWidth,
+        cur.imageHeight,
+        cur.viewport.scale,
+      );
+      const maskHit = maskPacker.pickExactAtNormalizedPoint(
+        normX,
+        normY,
+        cur.imageWidth,
+        cur.imageHeight,
+      );
+      let winner = vecHit;
+      if (maskHit && (!winner || maskHit.drawRank >= winner.drawRank)) {
+        winner = maskHit;
+      }
+      return winner?.annotationId ?? null;
     },
   });
 
@@ -352,6 +434,18 @@ export function MediaGpuUnderlay({
       backend: "webgpu",
       sceneRevision,
       async prepareHover(signal) {
+        const workerClient = workerClientRef.current;
+        if (workerClient && workerClient.getState() === "ready") {
+          const presentation = presentationControllerRef.current;
+          if (!presentation || signal.aborted || document.hidden) return;
+          if (publishedPickRevRef.current !== sceneRevision) return;
+          await workerClient.prepareHover(
+            presentation.getTarget(),
+            latestViewportRef.current.viewport,
+            signal,
+          );
+          return;
+        }
         const frame = inFlight.current;
         if (frame) await frame.done;
         if (signal.aborted || document.hidden || frame?.redraw || inFlight.current) return;
@@ -368,10 +462,7 @@ export function MediaGpuUnderlay({
       async probeHoverAtClient(clientX: number, clientY: number, containerRect: DOMRect) {
         const presentation = presentationControllerRef.current;
         if (!presentation?.isEditable()) return null;
-        const picker = gpuPickerRef.current;
-        const pass = vectorMaskPassRef.current;
         const cur = latestViewportRef.current;
-        if (!picker || !pass || !pass.hasDrawablePrimitives()) return null;
         const cssX = clientX - containerRect.left;
         const cssY = clientY - containerRect.top;
         if (
@@ -382,6 +473,19 @@ export function MediaGpuUnderlay({
         ) {
           return null;
         }
+        const workerClient = workerClientRef.current;
+        if (workerClient && workerClient.getState() === "ready") {
+          const res = await workerClient.probeHover(
+            presentation.getTarget(),
+            cur.viewport,
+            cssX,
+            cssY,
+          );
+          return res.annotationId;
+        }
+        const picker = gpuPickerRef.current;
+        const pass = vectorMaskPassRef.current;
+        if (!picker || !pass || !pass.hasDrawablePrimitives()) return null;
         const res = await picker.pickAtScreenPoint(pass, cur.viewport, cssX, cssY);
         return res.annotationId;
       },
@@ -427,6 +531,22 @@ export function MediaGpuUnderlay({
 
     const syncFromRuntime = async () => {
       const current = ++request;
+      if (workerEligible) {
+        const status = runtime.getStatus(true);
+        if (status.fallbackReason !== null) {
+          selectFallback();
+          return;
+        }
+        setSurfaceState((prev) =>
+          prev.mode.kind === "webgpu-worker"
+            ? prev
+            : transitionMediaSurfaceState(prev, {
+                kind: "webgpu-worker",
+                workerEpoch: ++workerEpochRef.current,
+              }),
+        );
+        return;
+      }
       const session = await runtime.acquireSession({ domain: gpuDomain });
       if (cancelled || current !== request) return;
       if (session && !isSoftwareAdapter(session.adapterInfo)) {
@@ -445,7 +565,7 @@ export function MediaGpuUnderlay({
         presentationControllerRef.current?.handleDeviceLoss(status.fallbackReason);
         clearPickController();
         selectFallback();
-      } else if (awaitingRecovery && status.active) {
+      } else if (awaitingRecovery && (status.active || workerEligible)) {
         awaitingRecovery = false;
         void syncFromRuntime();
       }
@@ -458,7 +578,7 @@ export function MediaGpuUnderlay({
       clearPickController();
       updatePresenting(false, "legacy-canvas2d");
     };
-  }, [forceWebGl2Fallback, gpuDomain, runtime]);
+  }, [forceWebGl2Fallback, gpuDomain, runtime, workerEligible]);
 
   useLayoutEffect(() => {
     vectorMaskPassRef.current?.dispose();
@@ -481,8 +601,81 @@ export function MediaGpuUnderlay({
     }
 
     let unregisterRetirement: (() => void) | undefined;
+    let activeWorkerClient: WorkbenchRenderWorkerClient | null = null;
+    let workerDisposed = false;
 
-    if (mode.kind === "webgpu") {
+    if (mode.kind === "webgpu-worker") {
+      if (!vectorPackerRef.current) {
+        vectorPackerRef.current = new IncrementalVectorScenePacker();
+      }
+      if (!maskPackerRef.current) {
+        maskPackerRef.current = new IncrementalBitMaskPacker();
+      }
+      lastWorkerSubmittedMediaKeyRef.current = null;
+      lastWorkerSyncedOverlayRevRef.current = -1;
+      const client = new WorkbenchRenderWorkerClient({
+        runtime,
+        presentationController: presentationControllerRef.current,
+        createWorker: renderWorkerFactory,
+        callbacks: {
+          onReady: () => {
+            if (workerDisposed) return;
+            paintCurrentFrameRef.current();
+          },
+          onUnavailable: () => {
+            if (workerDisposed) return;
+            clearPickController();
+            setSurfaceState((prev) =>
+              transitionMediaSurfaceState(
+                prev,
+                { kind: "webgl2", generation: prev.canvasKey + 1000 },
+                true,
+              ),
+            );
+          },
+          onPresented: (confirmation) => {
+            if (workerDisposed) return;
+            const args = latestPaintArgsRef.current;
+            const presentation = presentationControllerRef.current;
+            if (!presentation) return;
+            const hasOverlay = Boolean(args.vectorSceneInput || args.maskSceneInput);
+            const confirmed = presentation.acceptConfirmation(confirmation, {
+              pickSummary: hasOverlay ? createPickSummary(confirmation) : null,
+            });
+            updatePresenting(true, "webgpu");
+            if (confirmed && hasOverlay) {
+              publishPickController(confirmation.overlayRevision);
+              args.onVectorBackendChange?.("active");
+            } else {
+              clearPickController();
+            }
+          },
+          onFrameFailed: () => {
+            if (workerDisposed) return;
+            clearPickController();
+          },
+          onDeviceLossOrCrash: () => {
+            if (workerDisposed) return;
+            clearPickController();
+            updatePresenting(false, "legacy-canvas2d");
+            setSurfaceState((prev) =>
+              transitionMediaSurfaceState(
+                prev,
+                { kind: "webgl2", generation: prev.canvasKey + 2000 },
+                true,
+              ),
+            );
+          },
+        },
+      });
+      activeWorkerClient = client;
+      workerClientRef.current = client;
+      void client.start({
+        canvas,
+        domain: "2d-media",
+        surfaceKind: "image",
+      });
+    } else if (mode.kind === "webgpu") {
       try {
         webgpuRendererRef.current = new WebGpuClaheSurfaceRenderer(runtime, mode.session, canvas);
         vectorMaskPassRef.current = new VectorMaskGpuPass(runtime, mode.session);
@@ -533,6 +726,13 @@ export function MediaGpuUnderlay({
     }
 
     return () => {
+      workerDisposed = true;
+      if (activeWorkerClient) {
+        if (workerClientRef.current === activeWorkerClient) {
+          workerClientRef.current = null;
+        }
+        void activeWorkerClient.retire("media-underlay-cleanup");
+      }
       unregisterRetirement?.();
       inFlight.current = null;
       clearPickController();
@@ -545,7 +745,7 @@ export function MediaGpuUnderlay({
       webgl2RendererRef.current?.dispose();
       webgl2RendererRef.current = null;
     };
-  }, [canvasKey, gpuDomain, mode, runtime]);
+  }, [canvasKey, gpuDomain, mode, renderWorkerFactory, runtime]);
 
   const latestPaintArgsRef = useRef({
     mode,
@@ -652,6 +852,202 @@ export function MediaGpuUnderlay({
     if (!args.baseImage && !args.rasterFrame && tiles.length === 0) {
       clearPickController();
       updatePresenting(false, "legacy-canvas2d");
+      return;
+    }
+
+    if (args.mode.kind === "webgpu-worker") {
+      const workerClient = workerClientRef.current;
+      if (!workerClient || workerClient.getState() !== "ready") {
+        args.onVectorBackendChange?.("initializing");
+        return;
+      }
+
+      if (!maskPackerRef.current) {
+        maskPackerRef.current = new IncrementalBitMaskPacker();
+      }
+      if (!vectorPackerRef.current) {
+        vectorPackerRef.current = new IncrementalVectorScenePacker();
+      }
+
+      const prevVecRev = latestPackedVectorsRef.current?.revision ?? -1;
+      const prevMaskRev = latestPackedMasksRef.current?.revision ?? -1;
+
+      const maskUnchanged =
+        isSameMaskSceneInput(args.maskSceneInput, lastMaskInputRef.current) &&
+        (args.maskSceneInput === null || latestPackedMasksRef.current !== null);
+      const packedMasks = maskUnchanged
+        ? latestPackedMasksRef.current
+        : args.maskSceneInput
+          ? maskPackerRef.current.packMaskScene({
+              ...args.maskSceneInput,
+              startingDrawRank: 0,
+              startingPickId: 1,
+            })
+          : null;
+      lastMaskInputRef.current = args.maskSceneInput;
+
+      const nextVecStartRank = packedMasks?.nextDrawRank ?? 0;
+      const nextVecStartPickId = packedMasks?.nextPickId ?? 1;
+      const vecUnchanged =
+        isSameVectorSceneInput(args.vectorSceneInput, lastVectorInputRef.current) &&
+        nextVecStartRank === lastVectorRankSeedRef.current.drawRank &&
+        nextVecStartPickId === lastVectorRankSeedRef.current.pickId &&
+        (args.vectorSceneInput === null || latestPackedVectorsRef.current !== null);
+      const packedVectors = vecUnchanged
+        ? latestPackedVectorsRef.current
+        : args.vectorSceneInput
+          ? vectorPackerRef.current.packImageScene({
+              ...args.vectorSceneInput,
+              startingDrawRank: nextVecStartRank,
+              startingPickId: nextVecStartPickId,
+            })
+          : null;
+      lastVectorInputRef.current = args.vectorSceneInput;
+      lastVectorRankSeedRef.current = {
+        drawRank: nextVecStartRank,
+        pickId: nextVecStartPickId,
+      };
+      latestPackedMasksRef.current = packedMasks;
+      latestPackedVectorsRef.current = packedVectors;
+
+      const overlayChanged =
+        imageSizeChanged ||
+        !maskUnchanged ||
+        !vecUnchanged ||
+        (packedVectors?.revision ?? -1) !== prevVecRev ||
+        (packedMasks?.revision ?? -1) !== prevMaskRev;
+      if (overlayChanged || workerOverlayRevRef.current === 0) {
+        workerOverlayRevRef.current += 1;
+      }
+      const combinedRevision = workerOverlayRevRef.current;
+
+      const presentation = presentationControllerRef.current!;
+      const modeKey = modeIdentityKey(args.mode);
+      const viewportKey = `${viewport.canvasWidth},${viewport.canvasHeight},${viewport.dpr},${viewport.panX},${viewport.panY},${viewport.scale},${args.imageWidth},${args.imageHeight}`;
+      const prevSync = lastTargetSyncRef.current;
+      let baseGenerationChanged = false;
+      if (!prevSync || prevSync.sourceIdentity !== args.sourceIdentity) {
+        presentation.advanceGeneration({
+          sourceIdentity: args.sourceIdentity,
+          frameIndex: 0,
+          reason: "source-switch",
+          overlayRevision: combinedRevision,
+        });
+        baseGenerationChanged = true;
+      } else if (prevSync.gpuDomain !== gpuDomain) {
+        presentation.advanceGeneration({
+          sourceIdentity: args.sourceIdentity,
+          frameIndex: 0,
+          reason: "domain-switch",
+          overlayRevision: combinedRevision,
+        });
+        baseGenerationChanged = true;
+      } else if (prevSync.modeKey !== modeKey) {
+        presentation.advanceGeneration({
+          sourceIdentity: args.sourceIdentity,
+          frameIndex: 0,
+          reason: "device-rebuild",
+          overlayRevision: combinedRevision,
+        });
+        baseGenerationChanged = true;
+      } else {
+        if (prevSync.viewportKey !== viewportKey) {
+          presentation.updateViewport();
+        }
+        if (prevSync.overlayRevision !== combinedRevision) {
+          presentation.updateOverlay(combinedRevision);
+        }
+      }
+      lastTargetSyncRef.current = {
+        sourceIdentity: args.sourceIdentity,
+        gpuDomain,
+        modeKey,
+        viewportKey,
+        overlayRevision: combinedRevision,
+      };
+      const targetVersion = presentation.getTarget();
+
+      workerClient.setTarget({
+        target: targetVersion,
+        overlayOnly: false,
+        smoothing: args.imageSmoothingEnabled,
+        enhanceParams: args.mediaEnhance,
+      });
+      workerClient.updateViewport(
+        {
+          sourceIdentity: targetVersion.sourceIdentity,
+          generation: targetVersion.generation,
+          viewportRevision: targetVersion.viewportRevision,
+          viewport,
+          imageWidth: args.imageWidth,
+          imageHeight: args.imageHeight,
+        },
+        0,
+      );
+      if (baseGenerationChanged || lastWorkerSyncedOverlayRevRef.current !== combinedRevision) {
+        lastWorkerSyncedOverlayRevRef.current = combinedRevision;
+        workerClient.syncOverlay({
+          target: targetVersion,
+          vectors: packedVectors,
+          masks: packedMasks,
+          imageWidth: args.imageWidth,
+          imageHeight: args.imageHeight,
+        });
+      }
+
+      const mediaKey = `${args.sourceIdentity}|g${targetVersion.generation}|t${tiles.length}|r${args.rasterFrame ? args.rasterFrame.kind : "none"}|${args.imageWidth}x${args.imageHeight}`;
+      const needsMediaUpload =
+        baseGenerationChanged ||
+        lastWorkerSubmittedMediaKeyRef.current !== mediaKey ||
+        presentation.getResidentBase() === null;
+      if (needsMediaUpload) {
+        lastWorkerSubmittedMediaKeyRef.current = mediaKey;
+        const uploadSeq = ++workerUploadSeqRef.current;
+        void (async () => {
+          const [clonedBase, clonedTiles] = await Promise.all([
+            cloneImageSourceToTransferableBitmap(args.baseImage),
+            cloneTilesToTransferableEntries(tiles),
+          ]);
+          const currentClient = workerClientRef.current;
+          const currentTarget = presentationControllerRef.current?.getTarget();
+          if (
+            uploadSeq !== workerUploadSeqRef.current ||
+            currentClient !== workerClient ||
+            !currentClient ||
+            currentClient.getState() !== "ready" ||
+            !currentTarget ||
+            currentTarget.generation !== targetVersion.generation ||
+            currentTarget.sourceIdentity !== targetVersion.sourceIdentity
+          ) {
+            if (clonedBase) {
+              try {
+                clonedBase.close();
+              } catch {
+                void 0;
+              }
+            }
+            for (const tile of clonedTiles) {
+              try {
+                tile.image.close();
+              } catch {
+                void 0;
+              }
+            }
+            return;
+          }
+          currentClient.submitImageFrame({
+            sourceIdentity: targetVersion.sourceIdentity,
+            generation: targetVersion.generation,
+            frameIndex: 0,
+            baseImage: clonedBase,
+            imageWidth: args.imageWidth,
+            imageHeight: args.imageHeight,
+            tiles: clonedTiles,
+            rasterFrame: args.rasterFrame ?? null,
+            residentToken: `img-res:${targetVersion.generation}`,
+          });
+        })();
+      }
       return;
     }
 
@@ -963,7 +1359,10 @@ export function MediaGpuUnderlay({
       aria-hidden="true"
       data-testid="workbench-media-gpu-underlay"
       data-canvas-key={String(canvasKey)}
-      data-gpu-backend={mode.kind === "webgpu" ? "webgpu" : "webgl2-media-fallback"}
+      data-gpu-backend={
+        mode.kind === "webgpu" || mode.kind === "webgpu-worker" ? "webgpu" : "webgl2-media-fallback"
+      }
+      data-gpu-thread={mode.kind === "webgpu-worker" ? "worker" : "main"}
       className={className ?? "pointer-events-none absolute inset-0 size-full"}
     />
   );

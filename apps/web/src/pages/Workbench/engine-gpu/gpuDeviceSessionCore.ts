@@ -81,6 +81,7 @@ export interface GpuSessionResourceHost {
     closed?: number;
     failures?: number;
   }): void;
+  recordPickTelemetry(latencyMs: number): void;
 }
 
 export type GpuCoreAcquireResult =

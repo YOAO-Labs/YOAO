@@ -14,7 +14,12 @@ import type { WebGpuSurfaceFrame } from "./clahePipeline";
 import type { PackedBitMaskSceneBuffers } from "./maskBitTileShader";
 import type { GpuStagePickController } from "./unifiedGpuExperiment";
 import type { PackedVectorSceneBuffers } from "./vectorPacker";
-import { getVideoFrameGpuSink } from "./videoFrameSinkRegistry";
+import { getDirectVideoRenderChannel, getVideoFrameGpuSink } from "./videoFrameSinkRegistry";
+import type { WorkbenchRenderWorkerLike } from "./workbenchRenderWorkerClient";
+import type {
+  MainToRenderWorkerMessage,
+  RenderWorkerToMainMessage,
+} from "./workbenchRenderWorkerProtocol";
 
 const device = vi.hoisted(() => ({
   queue: { onSubmittedWorkDone: vi.fn(async () => {}) },
@@ -59,6 +64,17 @@ vi.mock("./runtime", () => {
     setFallbackBackend: vi.fn(),
     recordFrameTelemetry: vi.fn(),
     recordVideoExternalTelemetry: vi.fn(),
+    recordPickTelemetry: vi.fn(),
+    acquireExternalDomainLease: vi.fn(async (domain: string) => ({
+      generation: 77,
+      workbenchId: "wb-video-test",
+      domain,
+      leaseId: "lease-77",
+    })),
+    registerDomainRetirementHandler: vi.fn(() => () => {}),
+    registerBuffers: vi.fn(() => ({ sync: vi.fn(), dispose: vi.fn() })),
+    confirmExternalDomainRetirement: vi.fn(() => true),
+    reportExternalDomainDeviceLoss: vi.fn(() => true),
   };
   return { getWorkbenchGpuRuntime: () => runtime };
 });
@@ -1122,5 +1138,167 @@ describe("GPU video presentation", () => {
     expect(secondFallbackCanvas).not.toBe(recoveredCanvas);
     expect(secondFallbackCanvas).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
     expect(Number(secondFallbackCanvas.getAttribute("data-canvas-key"))).toBeGreaterThan(thirdKey);
+  });
+
+  it("uses render worker for unenhanced overlay playback & direct seek channel, switches to main-thread HTMLVideoElement for enhanced playback without createImageBitmap, and falls back on worker crash", async () => {
+    const originalTransfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+    HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(
+      () => ({ width: 200, height: 100 }) as unknown as OffscreenCanvas,
+    );
+    const createBitmapSpy = vi.fn();
+    vi.stubGlobal("createImageBitmap", createBitmapSpy);
+
+    try {
+      const workerMessages: MainToRenderWorkerMessage[] = [];
+      let activeWorker: WorkbenchRenderWorkerLike | null = null;
+      const workerFactory = vi.fn<() => WorkbenchRenderWorkerLike>(() => {
+        const worker: WorkbenchRenderWorkerLike = {
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+          postMessage(msg) {
+            workerMessages.push(msg);
+            if (msg.kind === "init") {
+              worker.onmessage?.({
+                data: {
+                  kind: "ready",
+                  leaseGeneration: msg.leaseGeneration,
+                  adapterInfo: {
+                    vendor: "nvidia",
+                    architecture: "ampere",
+                    device: "rtx-3090",
+                    description: "RTX 3090",
+                    isFallbackAdapter: false,
+                  },
+                  hasTimestampQuery: true,
+                  preferredFormat: "rgba8unorm",
+                  viewportTransport: "post-message",
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            } else if (msg.kind === "set-target" && msg.overlayOnly) {
+              worker.onmessage?.({
+                data: {
+                  kind: "presented",
+                  leaseGeneration: msg.leaseGeneration,
+                  confirmation: {
+                    ...msg.target,
+                    residentToken: null,
+                    backend: "webgpu",
+                  },
+                  mainSubmitMs: 0.4,
+                  gpuPassMs: 0.2,
+                  overlayOnly: true,
+                  allocatedVramBytes: 1024,
+                  presentedNewContentFrames: 1,
+                  rafIntervalMs: 16,
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            } else if (msg.kind === "retire") {
+              worker.onmessage?.({
+                data: {
+                  kind: "retired",
+                  leaseGeneration: msg.leaseGeneration,
+                  reason: msg.reason,
+                  retiredBytes: 0,
+                  leakedVideoFrames: 0,
+                  videoFrameStats: {
+                    received: 0,
+                    closed: 0,
+                    transferred: 0,
+                    presented: 0,
+                    droppedStale: 0,
+                    droppedSuperseded: 0,
+                    droppedCancelled: 0,
+                    droppedSendFailed: 0,
+                    droppedRenderError: 0,
+                    droppedPortClosed: 0,
+                    droppedRetiring: 0,
+                    inFlightCount: 0,
+                    pendingCount: 0,
+                    liveEstimate: 0,
+                  },
+                },
+              } as MessageEvent<RenderWorkerToMainMessage>);
+            }
+          },
+          terminate: vi.fn(),
+        };
+        activeWorker = worker;
+        return worker;
+      });
+
+      const base = props({
+        isPlaybackActive: true,
+        renderWorkerFactory: workerFactory,
+        videoVectorInput: {
+          imgW: 1280,
+          imgH: 720,
+          visual: DEFAULT_ANNOTATION_VISUAL,
+          entries: [],
+          previews: [],
+          ghost: {
+            id: "ghost-w",
+            color: "#22c55e",
+            labelText: "",
+            geom: { x: 0.2, y: 0.2, w: 0.3, h: 0.3 },
+          },
+          occludedDotFillHex: "#ffffff",
+          excludedIds: new Set(),
+        },
+      });
+
+      const view = render(<VideoGpuUnderlay {...base} />);
+      const workerCanvas = await view.findByTestId("workbench-video-gpu-underlay");
+      expect(workerCanvas).toHaveAttribute("data-gpu-thread", "worker");
+      expect(getDirectVideoRenderChannel(base.gpuSinkScopeKey)).toBeDefined();
+      await waitFor(() => {
+        expect(
+          workerMessages.some((msg) => msg.kind === "set-target" && msg.overlayOnly === true),
+        ).toBe(true);
+      });
+      expect(base.onPresentingChange).toHaveBeenLastCalledWith("webgpu-overlay");
+      expect(createBitmapSpy).not.toHaveBeenCalled();
+
+      view.rerender(
+        <VideoGpuUnderlay
+          {...base}
+          isPlaybackActive={true}
+          mediaEnhance={{ ...base.mediaEnhance, gamma: 1.5 }}
+        />,
+      );
+      await waitFor(() => {
+        expect(view.getByTestId("workbench-video-gpu-underlay")).toHaveAttribute(
+          "data-gpu-thread",
+          "main",
+        );
+      });
+      expect(workerMessages.some((msg) => msg.kind === "retire")).toBe(true);
+      stepPlayback();
+      expect(gpu.renderWebGpu.mock.lastCall?.[0].externalVideo?.source).toBe(base.videoEl);
+      expect(createBitmapSpy).not.toHaveBeenCalled();
+
+      view.rerender(<VideoGpuUnderlay {...base} isPlaybackActive={false} />);
+      const restartedWorkerCanvas = await waitFor(() => {
+        const el = view.getByTestId("workbench-video-gpu-underlay");
+        expect(el).toHaveAttribute("data-gpu-thread", "worker");
+        return el;
+      });
+      const beforeCrashKey = Number(restartedWorkerCanvas.getAttribute("data-canvas-key"));
+
+      await act(async () => {
+        activeWorker?.onerror?.({ message: "video-worker-crash" });
+        await Promise.resolve();
+      });
+
+      const fallbackCanvas = view.getByTestId("workbench-video-gpu-underlay");
+      expect(fallbackCanvas).not.toBe(restartedWorkerCanvas);
+      expect(fallbackCanvas).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+      expect(fallbackCanvas).toHaveAttribute("data-gpu-thread", "main");
+      expect(Number(fallbackCanvas.getAttribute("data-canvas-key"))).toBeGreaterThan(
+        beforeCrashKey,
+      );
+    } finally {
+      HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
+    }
   });
 });

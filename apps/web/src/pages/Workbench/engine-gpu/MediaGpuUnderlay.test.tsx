@@ -6,6 +6,11 @@ import {
   resolveMediaEnhanceFullParams,
 } from "../stage/shared/mediaImageEnhancer";
 import { MediaGpuUnderlay, type MediaGpuUnderlayProps } from "./MediaGpuUnderlay";
+import type { WorkbenchRenderWorkerLike } from "./workbenchRenderWorkerClient";
+import type {
+  MainToRenderWorkerMessage,
+  RenderWorkerToMainMessage,
+} from "./workbenchRenderWorkerProtocol";
 
 const device = vi.hoisted(() => ({ queue: { onSubmittedWorkDone: vi.fn(async () => {}) } }));
 const gpu = vi.hoisted(() => ({
@@ -29,6 +34,17 @@ const gpu = vi.hoisted(() => ({
   prepareViewport: vi.fn(async () => {}),
   setFallbackBackend: vi.fn(),
   recordFrameTelemetry: vi.fn(),
+  recordPickTelemetry: vi.fn(),
+  acquireExternalDomainLease: vi.fn(async (domain: string) => ({
+    generation: 99,
+    workbenchId: "wb-test",
+    domain,
+    leaseId: "lease-99",
+  })),
+  registerDomainRetirementHandler: vi.fn(() => () => {}),
+  registerBuffers: vi.fn(() => ({ sync: vi.fn(), dispose: vi.fn() })),
+  confirmExternalDomainRetirement: vi.fn(() => true),
+  reportExternalDomainDeviceLoss: vi.fn(() => true),
 }));
 vi.mock("./runtime", () => ({ getWorkbenchGpuRuntime: () => gpu }));
 vi.mock("./clahePipeline", () => ({
@@ -337,4 +353,120 @@ it("increments canvasKey deterministically and replaces the canvas element on We
   expect(recoveredCanvas).toHaveAttribute("data-gpu-backend", "webgpu");
   expect(Number(recoveredCanvas.getAttribute("data-canvas-key"))).toBeGreaterThan(secondKey);
   device.queue.onSubmittedWorkDone.mockResolvedValue(undefined);
+});
+
+it("keeps 3d-multimodal strictly on main thread while running 2d-media in render worker with crash fallback", async () => {
+  const originalTransfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+  HTMLCanvasElement.prototype.transferControlToOffscreen = vi.fn(
+    () => ({ width: 800, height: 600 }) as unknown as OffscreenCanvas,
+  );
+  try {
+    const unusedWorkerFactory = vi.fn<() => WorkbenchRenderWorkerLike>();
+    gpu.acquireSession.mockResolvedValueOnce({
+      generation: 20,
+      adapterInfo: { architecture: "ampere" },
+      device,
+    });
+    const view3d = render(
+      <MediaGpuUnderlay
+        {...imageProps()}
+        gpuDomain="3d-multimodal"
+        renderWorkerFactory={unusedWorkerFactory}
+      />,
+    );
+    const canvas3d = await view3d.findByTestId("workbench-media-gpu-underlay");
+    expect(canvas3d).toHaveAttribute("data-gpu-thread", "main");
+    expect(unusedWorkerFactory).not.toHaveBeenCalled();
+    view3d.unmount();
+
+    const workerMessages: MainToRenderWorkerMessage[] = [];
+    let workerInstance: WorkbenchRenderWorkerLike | null = null;
+    const workerFactory = vi.fn<() => WorkbenchRenderWorkerLike>(() => {
+      const worker: WorkbenchRenderWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        postMessage(msg) {
+          workerMessages.push(msg);
+          if (msg.kind === "init") {
+            worker.onmessage?.({
+              data: {
+                kind: "ready",
+                leaseGeneration: msg.leaseGeneration,
+                adapterInfo: {
+                  vendor: "nvidia",
+                  architecture: "ampere",
+                  device: "rtx-3090",
+                  description: "RTX 3090",
+                  isFallbackAdapter: false,
+                },
+                hasTimestampQuery: true,
+                preferredFormat: "rgba8unorm",
+                viewportTransport: "post-message",
+              },
+            } as MessageEvent<RenderWorkerToMainMessage>);
+          } else if (msg.kind === "retire") {
+            worker.onmessage?.({
+              data: {
+                kind: "retired",
+                leaseGeneration: msg.leaseGeneration,
+                reason: msg.reason,
+                retiredBytes: 0,
+                leakedVideoFrames: 0,
+                videoFrameStats: {
+                  received: 0,
+                  closed: 0,
+                  transferred: 0,
+                  presented: 0,
+                  droppedStale: 0,
+                  droppedSuperseded: 0,
+                  droppedCancelled: 0,
+                  droppedSendFailed: 0,
+                  droppedRenderError: 0,
+                  droppedPortClosed: 0,
+                  droppedRetiring: 0,
+                  inFlightCount: 0,
+                  pendingCount: 0,
+                  liveEstimate: 0,
+                },
+              },
+            } as MessageEvent<RenderWorkerToMainMessage>);
+          }
+        },
+        terminate: vi.fn(),
+      };
+      workerInstance = worker;
+      return worker;
+    });
+
+    const props = imageProps();
+    const view2d = render(
+      <MediaGpuUnderlay {...props} gpuDomain="2d-media" renderWorkerFactory={workerFactory} />,
+    );
+    const workerCanvas = await view2d.findByTestId("workbench-media-gpu-underlay");
+    expect(workerCanvas).toHaveAttribute("data-gpu-thread", "worker");
+    expect(workerFactory).toHaveBeenCalledTimes(1);
+    expect(gpu.acquireExternalDomainLease).toHaveBeenCalledWith("2d-media", {
+      workbenchId: undefined,
+    });
+    const workerCanvasKey = Number(workerCanvas.getAttribute("data-canvas-key"));
+
+    await act(async () => {
+      workerInstance?.onerror?.({ message: "worker-crash" });
+      await Promise.resolve();
+    });
+
+    expect(gpu.reportExternalDomainDeviceLoss).toHaveBeenCalledWith(
+      99,
+      expect.stringContaining("worker-crash"),
+    );
+    const fallbackCanvas = view2d.getByTestId("workbench-media-gpu-underlay");
+    expect(fallbackCanvas).not.toBe(workerCanvas);
+    expect(fallbackCanvas).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+    expect(fallbackCanvas).toHaveAttribute("data-gpu-thread", "main");
+    expect(Number(fallbackCanvas.getAttribute("data-canvas-key"))).toBeGreaterThan(workerCanvasKey);
+    expect(workerMessages.some((m) => m.kind === "init")).toBe(true);
+  } finally {
+    HTMLCanvasElement.prototype.transferControlToOffscreen = originalTransfer;
+  }
 });

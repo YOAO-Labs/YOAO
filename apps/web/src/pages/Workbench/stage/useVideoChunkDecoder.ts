@@ -9,6 +9,7 @@ import { ByteLru } from "./videoByteLru";
 import { VideoGopDecoderSession, type VideoGopSessionIdentity } from "./videoGopDecoderSession";
 import { VideoDecodeWorkerClient, canUseVideoDecodeWorker } from "./videoDecodeWorkerClient";
 import {
+  getDirectVideoRenderChannel,
   getVideoFrameGpuSink,
   type VideoFrameGpuResidency,
 } from "../engine-gpu/videoFrameSinkRegistry";
@@ -715,6 +716,101 @@ export function useVideoChunkDecoder({
           (args.isCurrent?.() ?? true);
         const replacingResident =
           activeBitmapRef.current?.key === key && activeBitmapRef.current.entry.gpuResident;
+        const directChannel =
+          (args.retainUncached ?? true) && !replacingResident
+            ? getDirectVideoRenderChannel(sinkScope)
+            : undefined;
+        if (directChannel && typeof MessageChannel === "function") {
+          const activeTarget = directChannel.getActiveTarget();
+          if (activeTarget && activeTarget.frameIndex === normalizedFrame) {
+            let portReady = workerClient.hasAttachedRenderPort(directChannel.channelId);
+            if (!portReady) {
+              const pair = new MessageChannel();
+              const renderAttached = directChannel.attachDecodePort(pair.port1);
+              if (renderAttached) {
+                portReady = await workerClient.attachRenderPort(
+                  directChannel.channelId,
+                  pair.port2,
+                );
+              } else {
+                pair.port1.close();
+                pair.port2.close();
+              }
+            }
+            if (portReady) {
+              const directResult = await workerClient.decodeVideoFrameToRenderPort({
+                chunkKey: args.chunkKey,
+                chunkBytes: args.chunkBytes,
+                samples: args.samples,
+                targetFrameIndex: normalizedFrame,
+                identity: args.identity,
+                identitySuffix: args.identitySuffix,
+                generation: args.generation,
+                allowReset: args.allowReset,
+                signal: args.signal,
+                directRenderTarget: {
+                  channelId: directChannel.channelId,
+                  sourceIdentity: activeTarget.sourceIdentity,
+                  presentationGeneration: activeTarget.generation,
+                },
+              });
+              if (directResult.ok) {
+                if (!isCurrent()) {
+                  workerClient.cancelRenderTarget(
+                    directChannel.channelId,
+                    activeTarget.sourceIdentity,
+                    activeTarget.generation,
+                  );
+                  return { bitmap: null, fallbackReason: "stale_request" };
+                }
+                const residency = directChannel.registerDirectResidency(
+                  normalizedFrame,
+                  activeTarget.generation,
+                  directResult.width,
+                  directResult.height,
+                );
+                if (residency?.isCurrent()) {
+                  const entry: DecodedVideoFrameBitmap = {
+                    frameIndex: normalizedFrame,
+                    bitmap: null,
+                    gpuResident: true,
+                    residency,
+                    width: directResult.width,
+                    height: directResult.height,
+                  };
+                  const totalMs =
+                    typeof performance !== "undefined"
+                      ? Math.round(performance.now() - startedAt)
+                      : 0;
+                  remember(key, entry, totalMs, true, {
+                    queueMs: directResult.queueMs,
+                    codecMs: directResult.codecMs,
+                    bitmapMs: 0,
+                    mode: "session",
+                  });
+                  setDiagnostics((cur) => ({
+                    ...cur,
+                    activeDecoders: directResult.stats.activeDecoders,
+                    encodedChunksSubmitted: directResult.stats.submits,
+                    sessionCreates: directResult.stats.sessionCreates,
+                    sessionResets: directResult.stats.resets,
+                    sessionDisposals: directResult.stats.disposals,
+                  }));
+                  return {
+                    bitmap: entry,
+                    fallbackReason: null,
+                    demuxMs: directResult.demuxMs,
+                    gopStartDecodeIndex: directResult.gopStartDecodeIndex,
+                    targetTimestampUs: directResult.targetTimestampUs,
+                    codec: directResult.codec,
+                  };
+                }
+              } else if (directResult.reason !== "worker_unavailable") {
+                return { bitmap: null, fallbackReason: directResult.reason };
+              }
+            }
+          }
+        }
         const sink =
           (args.retainUncached ?? true) && !replacingResident
             ? getVideoFrameGpuSink(sinkScope)
