@@ -16,7 +16,6 @@ import { Badge } from "@/components/ui/Badge";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { Modal } from "@/components/ui/Modal";
-import { Card } from "@/components/ui/Card";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { StorageOriginalCachePanel } from "./StorageOriginalCachePanel";
@@ -208,25 +207,37 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
     <>
       {returnLink && <div className="mb-4 flex justify-end">{returnLink}</div>}
       {tab === "agents" ? (
-        <SiteAgentsPanel />
+        role !== "super_admin" ? (
+          <section className="border-t border-border pt-4">
+            <h2 className="mb-1 text-sm font-semibold">站点与 Agent</h2>
+            <p className="text-xs text-muted-foreground">站点与 Agent 管理仅超级管理员可查看。</p>
+          </section>
+        ) : (
+          <SiteAgentsPanel />
+        )
       ) : tab === "migration" ? (
-        <MigrationInventoryPanel />
+        role !== "super_admin" ? (
+          <section className="border-t border-border pt-4">
+            <h2 className="mb-1 text-sm font-semibold">迁移准备</h2>
+            <p className="text-xs text-muted-foreground">底层存储迁移准备仅超级管理员可查看。</p>
+          </section>
+        ) : (
+          <MigrationInventoryPanel />
+        )
       ) : tab === "usage" ? (
         role !== "super_admin" ? (
-          <Card>
-            <div className="p-4">
-              <h2 className="mb-1 text-sm font-semibold">平台对象占用</h2>
-              <p className="text-xs text-muted-foreground">平台对象占用仅超级管理员可查看。</p>
-            </div>
-          </Card>
+          <section className="border-t border-border pt-4">
+            <h2 className="mb-1 text-sm font-semibold">平台对象占用</h2>
+            <p className="text-xs text-muted-foreground">平台对象占用仅超级管理员可查看。</p>
+          </section>
         ) : (
           (usagePanel ?? null)
         )
       ) : tab === "video-failures" ? (
         (videoFailuresPanel ?? null)
       ) : tab === "bindings" ? (
-        <Card>
-          <div className="p-4">
+        <section className="border-t border-border pt-4">
+          <div>
             <div className="mb-3 flex items-center gap-1.5">
               <h2 className="text-sm font-semibold">平台用途映射</h2>
               <InfoHint
@@ -379,11 +390,11 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
               </>
             )}
           </div>
-        </Card>
+        </section>
       ) : (
         <>
-          <Card>
-            <div className="p-4">
+          <section className="border-t border-border pt-4">
+            <div>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold">存储位置</h2>
                 <span className="text-xs text-muted-foreground tabular-nums">
@@ -533,7 +544,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                 刷新只读取已有记录；站点和物理容量未提供，平台对象快照在“平台对象占用”单独展示。
               </p>
             </div>
-          </Card>
+          </section>
           <Modal
             open={!!createKind || !!rawId}
             title={
@@ -570,8 +581,11 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                   if (!open) setCreateKind(null);
                 }}
                 onCreated={(connection) => {
+                  void client.invalidateQueries({ queryKey: ["storage-source-locations"] });
                   setCreateKind(null);
-                  void connection;
+                  if (connection.location_id) {
+                    patch({ location: connection.location_id });
+                  }
                 }}
               />
             ) : (
@@ -594,8 +608,8 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                 )}
                 {selected && (
                   <>
-                    <Card>
-                      <div className="p-4">
+                    <section>
+                      <div className="pb-4">
                         <div className="mb-3 flex items-start justify-between gap-3">
                           <div>
                             <h2 className="text-sm font-semibold">{selected.name}</h2>
@@ -685,7 +699,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                           探测仅说明指定节点当时的能力；启用状态与连接健康分别展示。
                         </p>
                       </div>
-                    </Card>
+                    </section>
                     <div className="mt-4">
                       <StorageMaintenanceImpact location={selected} />
                       <StorageLocationMaintenance location={selected} />
@@ -744,7 +758,8 @@ function LocationProbeForm({ locationId, enabled }: { locationId: string; enable
       if (current()) setBusy(false);
     }
   };
-  const field = "rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
+  const field =
+    "h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground";
   return (
     <div className="mb-3 text-sm">
       <div className="flex flex-wrap items-end gap-2">

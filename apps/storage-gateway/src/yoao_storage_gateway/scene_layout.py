@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
@@ -81,6 +82,12 @@ def is_role_dir_name(part: str) -> bool:
     )
 
 
+def directory_scene_key(parts: tuple[str, ...]) -> str:
+    return (
+        _SINGLE_GROUP_KEY if len(parts) < 2 or is_role_dir_name(parts[0]) else parts[0]
+    )
+
+
 def _split_into_scene_groups(
     items: tuple[PreparedDatasetItem, ...], dataset_name: str
 ) -> dict[str, list[PreparedDatasetItem]]:
@@ -97,13 +104,47 @@ def _split_into_scene_groups(
             else 0
         )
         rest = parts[start:]
-        if len(rest) < 2:
-            by_scene.setdefault(_ROOT_GROUP_KEY, []).append(item)
-            continue
-        first = rest[0]
-        key = _SINGLE_GROUP_KEY if is_role_dir_name(first) else first
+        key = (
+            _ROOT_GROUP_KEY
+            if len(rest) < 2 and not item.source_id
+            else directory_scene_key(rest)
+        )
         by_scene.setdefault(key, []).append(item)
     return by_scene
+
+
+def _scene_groups(items, dataset_name, mode):
+    by_source: dict[str | None, list[PreparedDatasetItem]] = {}
+    for item in items:
+        by_source.setdefault(item.source_id, []).append(item)
+    result = {}
+    for source_id, rows in by_source.items():
+        groups = (
+            {_SINGLE_GROUP_KEY: rows}
+            if mode == "single"
+            else _split_into_scene_groups(tuple(rows), dataset_name)
+        )
+        if mode == "auto" and set(groups).issubset(
+            {_SINGLE_GROUP_KEY, _ROOT_GROUP_KEY}
+        ):
+            groups = {_SINGLE_GROUP_KEY: rows}
+        for key, group in groups.items():
+            result[source_id, key] = group
+    return result
+
+
+def _new_scene(source_id, group_key, name, mode, used_names):
+    candidate = name
+    suffix = 1
+    while candidate in used_names:
+        suffix += 1
+        tail = f" ({suffix})"
+        candidate = name[: 255 - len(tail)] + tail
+    used_names.add(candidate)
+    metadata = {"mode": mode, "group_key": group_key}
+    if source_id:
+        metadata["source_id"] = source_id
+    return PlannedScene(uuid.uuid4(), candidate, "inferred", metadata)
 
 
 def _is_pointcloud_like(items: tuple[PreparedDatasetItem, ...]) -> bool:
@@ -218,20 +259,11 @@ def plan_scenes(request: SceneLayoutInput) -> IngestScenePlan:
             ),
         )
 
-    if request.mode == "single":
-        groups = {_SINGLE_GROUP_KEY: list(items)}
-    else:
-        groups = _split_into_scene_groups(items, request.dataset_name)
-        if request.mode == "auto" and set(groups).issubset(
-            {_SINGLE_GROUP_KEY, _ROOT_GROUP_KEY}
-        ):
-            groups = {_SINGLE_GROUP_KEY: list(items)}
-
+    groups = _scene_groups(items, request.dataset_name, request.mode)
     notes: list[str] = []
-    root_items = groups.pop(_ROOT_GROUP_KEY, None)
-    if root_items:
+    for key in [key for key in groups if key[1] == _ROOT_GROUP_KEY]:
         notes.append(
-            f"{len(root_items)} items at dataset root (no subdirectory) skipped"
+            f"{len(groups.pop(key))} items at dataset root (no subdirectory) skipped"
         )
     if not groups:
         return IngestScenePlan(
@@ -257,18 +289,12 @@ def plan_scenes(request: SceneLayoutInput) -> IngestScenePlan:
     scenes: list[PlannedScene] = []
     assignments: list[ItemSceneAssignment] = []
     assigned_count = 0
-    for group_key, group_rows in groups.items():
+    used_names: set[str] = set()
+    for (source_id, group_key), group_rows in groups.items():
         group_items = tuple(group_rows)
-        scene_name = (
-            request.dataset_name if group_key == _SINGLE_GROUP_KEY else group_key
-        )
-        scene_id = uuid.uuid4()
-        scene = PlannedScene(
-            id=scene_id,
-            name=scene_name,
-            source_format="inferred",
-            source_metadata={"mode": request.mode, "group_key": group_key},
-        )
+        name = request.dataset_name if group_key == _SINGLE_GROUP_KEY else group_key
+        scene = _new_scene(source_id, group_key, name, request.mode, used_names)
+        scene_id, scene_name = scene.id, scene.name
         scenes.append(scene)
         if _is_pointcloud_like(group_items):
             group_assignments, group_notes = _pointcloud_assignments(
@@ -298,5 +324,80 @@ def plan_scenes(request: SceneLayoutInput) -> IngestScenePlan:
         len(scenes),
         assigned_count,
         0,
+        tuple(notes),
+    )
+
+
+def plan_incremental_scenes(
+    unassigned_items: tuple[PreparedDatasetItem, ...] | list[PreparedDatasetItem],
+    *,
+    existing_scenes: Mapping[str, tuple[uuid.UUID, int]],
+    dataset_name: str,
+    source_scenes: Mapping[tuple[str, str], str] | None = None,
+    mode: SceneInferenceMode = "auto",
+) -> IngestScenePlan:
+    """Assign newly added unassigned items to matching existing scenes or new scenes without altering prior frame indices.
+
+    existing_scenes maps scene_name -> (scene_id, current_max_frame_index_or_minus_one).
+    """
+    items = tuple(item for item in unassigned_items if item.scene_id is None)
+    if not items:
+        return IngestScenePlan(mode, False, (), (), 0, 0, 0, ("no unassigned items",))
+
+    groups = _scene_groups(items, dataset_name, mode)
+    notes: list[str] = []
+    used_names = set(existing_scenes)
+
+    new_scenes: list[PlannedScene] = []
+    assignments: list[ItemSceneAssignment] = []
+    assigned_count = 0
+
+    for (source_id, group_key), group_rows in groups.items():
+        if group_key == _ROOT_GROUP_KEY:
+            notes.append(f"{len(group_rows)} root items without subdirectory skipped")
+            continue
+        group_items = tuple(group_rows)
+        name = dataset_name if group_key == _SINGLE_GROUP_KEY else group_key
+        scene_name = (
+            (source_scenes or {}).get((source_id, group_key)) if source_id else name
+        )
+        if scene_name in existing_scenes:
+            scene_id, max_frame_index = existing_scenes[scene_name]
+            next_index_offset = max_frame_index + 1
+        else:
+            scene = _new_scene(source_id, group_key, name, mode, used_names)
+            scene_id, scene_name = scene.id, scene.name
+            next_index_offset = 0
+            new_scenes.append(scene)
+        if _is_pointcloud_like(group_items):
+            raw_assignments, group_notes = _pointcloud_assignments(
+                scene_id, group_items
+            )
+            notes.extend(f"[{scene_name}] {note}" for note in group_notes)
+        else:
+            raw_assignments = _flat_assignments(scene_id, group_items)
+
+        for assignment in raw_assignments:
+            assignments.append(
+                ItemSceneAssignment(
+                    item_id=assignment.item_id,
+                    scene_id=assignment.scene_id,
+                    frame_index=(
+                        assignment.frame_index + next_index_offset
+                        if assignment.frame_index is not None
+                        else None
+                    ),
+                )
+            )
+        assigned_count += len(raw_assignments)
+
+    return IngestScenePlan(
+        mode,
+        False,
+        tuple(new_scenes),
+        tuple(assignments),
+        len(new_scenes),
+        assigned_count,
+        len(items) - assigned_count,
         tuple(notes),
     )

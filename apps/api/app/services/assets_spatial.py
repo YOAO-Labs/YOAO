@@ -229,6 +229,56 @@ class AssetsSpatialGateway:
                 "calibration source owner unavailable"
             ) from exc
         if fixture is False:
+            from app.services.reference_keys import is_reference
+
+            if is_reference(item.file_path):
+                from app.services import dataset_references
+                from app.services.dataset_source_capabilities import READ_BUDGETS
+                from app.services.identity_read_relations import read_account_profile
+
+                owner_id = await self.db.scalar(
+                    text(
+                        "SELECT yoao_assets_v1.read_directory_reference_owner(CAST(:item AS uuid))"
+                    ),
+                    {"item": item.id},
+                )
+                if owner_id is None:
+                    from app.services.assets_dataset_data import dataset_metadata
+
+                    ds_meta = await dataset_metadata(self.db, item.dataset_id)
+                    owner_id = getattr(ds_meta, "created_by", None)
+                actor = (
+                    await read_account_profile(self.db, owner_id)
+                    if owner_id is not None
+                    else None
+                )
+                if actor is None:
+                    raise CalibrationSourceOwnershipError(
+                        "calibration reference owner unavailable"
+                    )
+                snap = await dataset_references.reference_snapshot(
+                    self.db,
+                    item.id,
+                    actor,
+                    scope="datasets:read",
+                    budget=READ_BUDGETS["calib"],
+                    modality="calib",
+                    filename=item.file_name,
+                    bypass_cache=True,
+                )
+                try:
+                    if snap.size > MAX_CALIBRATION_SOURCE_BYTES:
+                        raise SourceObjectTooLarge(
+                            f"calibration source exceeds {MAX_CALIBRATION_SOURCE_BYTES} bytes"
+                        )
+                    snap.file.seek(0)
+                    body = snap.file.read()
+                    return (
+                        SourceObjectFacts(etag=snap.sha256, size=snap.size),
+                        body,
+                    )
+                finally:
+                    snap.close()
             return await asyncio.to_thread(
                 source_reader.read_calibration_source,
                 item.file_path,

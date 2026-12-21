@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +34,7 @@ from app.schemas.dataset_source import (
     DatasetSourceUpdate,
     DatasetSourceOut,
     DatasetSourceList,
+    DatasetSourceCapabilitiesOut,
     SourceExternalProtectionUpdate,
     DatasetScanOut,
     DatasetScanList,
@@ -98,16 +99,37 @@ def conflict(exc):
     return HTTPException(getattr(exc, "status", 409), detail={"code": exc.code})
 
 
+@router.get(
+    "/dataset-sources/capabilities", response_model=DatasetSourceCapabilitiesOut
+)
+async def source_capabilities():
+    from app.services.dataset_source_capabilities import capabilities_payload
+
+    return capabilities_payload()
+
+
 @router.post("/dataset-sources", response_model=DatasetSourceOut, status_code=201)
 async def create_source(
     payload: DatasetSourceCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
+    normalized_key = None
+    if idempotency_key is not None:
+        normalized_key = idempotency_key.strip()
+        if not normalized_key or len(normalized_key) > 128:
+            raise HTTPException(
+                422, detail="Idempotency-Key must contain 1 to 128 characters"
+            )
     try:
         source = await svc.create_source(
-            db, payload, actor, api_key_id=getattr(request.state, "api_key_id", None)
+            db,
+            payload,
+            actor,
+            api_key_id=getattr(request.state, "api_key_id", None),
+            idempotency_key=normalized_key,
         )
     except (FilesystemStorageError, ContentError) as exc:
         raise conflict(exc) from None
@@ -359,7 +381,9 @@ async def start_scan(
         from app.workers.dataset_scan import dispatch
 
         await dispatch(db, run.id)
-    return run
+    out = DatasetScanOut.model_validate(run)
+    out.created = created
+    return out
 
 
 @router.get("/dataset-sources/{source_id}/scans", response_model=DatasetScanList)
@@ -697,6 +721,11 @@ async def confirm_registration(
             actor,
             api_key_id=getattr(request.state, "api_key_id", None),
             scope=payload.scope if payload else "all_safe",
+            enable_periodic_sync=payload.enable_periodic_sync if payload else False,
+            expected_schedule_revision=(
+                payload.expected_schedule_revision if payload else None
+            ),
+            sync_timezone=payload.sync_timezone if payload else "UTC",
         )
         await audit(db, actor, request, "dataset_registration.confirm", run.id)
         return await dispatch_registration(db, run, created)

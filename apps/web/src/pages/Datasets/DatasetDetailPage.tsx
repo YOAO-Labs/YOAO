@@ -5,6 +5,7 @@ import { ArrowLeft, Pencil, Upload } from "lucide-react";
 import type { DatasetResponse } from "@/api/datasets";
 import { DatasetLifecycleAction } from "@/components/datasets/DatasetLifecycleAction";
 import { DirectoryReferencePanel } from "@/components/datasets/DirectoryReferencePanel";
+import type { SourceDatasetType } from "@/components/datasets/datasetSourcePresets";
 import { ImportDatasetWizard } from "@/components/datasets/ImportDatasetWizard";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { buttonVariants } from "@/components/shadcn/ui/button";
@@ -328,20 +329,31 @@ function DatasetDetailContent({
 
         {section === "sources" && (
           <section aria-label="来源与同步" className="min-w-0">
-            {canManageLifecycle && ds.data_type === "image" && !ds.is_temporal ? (
+            {canManageLifecycle &&
+            ((ds.data_type === "image" && !ds.is_temporal) ||
+              ds.data_type === "video" ||
+              ds.data_type === "point_cloud" ||
+              ds.data_type === "multimodal") ? (
               <DirectoryReferencePanel
                 key={`${ds.id}/${revision}`}
                 persistUrl
                 datasetId={ds.id}
+                dataType={ds.data_type as SourceDatasetType}
                 archived={archived}
                 initialSourceId={params.get("source") ?? undefined}
                 initialScanId={params.get("scan") ?? undefined}
               />
             ) : (
               <div className="sc-empty-enter flex flex-col items-center px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
-                <h2 className="text-sm font-medium text-foreground">目录接入暂不可用</h2>
+                <h2 className="text-sm font-medium text-foreground">
+                  {!canManageLifecycle ? "无来源管理权限" : "当前数据类型不支持持续挂载"}
+                </h2>
                 <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
-                  当前账号没有此数据集的来源管理权限，或该数据类型暂未开放目录接入。样本读取状态可在「数据样本」中查看；来源问题请联系管理员。
+                  {!canManageLifecycle
+                    ? "当前账号没有此数据集的来源管理权限；样本读取状态可在「数据样本」中查看，来源问题请联系管理员。"
+                    : ds.data_type === "other"
+                      ? "「其他」类型数据集仅支持本地上传，不提供持续存储源挂载。"
+                      : "当前数据集配置（如时序图像）暂不支持持续数据源挂载；请通过本地上传接入。"}
                 </p>
                 <Link
                   to={datasetSectionPath(ds.id, "data")}
@@ -401,6 +413,9 @@ function DatasetDetailContent({
         onClose={() => patch({ import: undefined }, true)}
         datasetId={ds.id}
         datasetName={ds.name}
+        datasetDataType={ds.data_type}
+        datasetIsTemporal={Boolean(ds.is_temporal)}
+        datasetAxisConvention={ds.axis_convention ?? undefined}
         onUploaded={refresh}
       />
 

@@ -1,6 +1,7 @@
 import { apiClient } from "./client";
 import type {
   DatasetSourceList,
+  DatasetSourceCapabilitiesOut,
   DatasetSourceCreate,
   DatasetSourceUpdate,
   SourceExternalProtectionUpdate,
@@ -13,6 +14,7 @@ import type {
   StorageSourceSummary,
   StorageDirectoryPage,
   StorageProbeOut,
+  StorageScanNodesOut,
   DatasetSourceOut,
   DatasetScanOut,
   RegisteredReferenceOut,
@@ -32,6 +34,8 @@ import type {
 } from "./generated/types.gen";
 
 export const datasetSourcesApi = {
+  capabilities: (signal?: AbortSignal) =>
+    apiClient.get<DatasetSourceCapabilitiesOut>("/dataset-sources/capabilities", { signal }),
   location: (id: string, signal?: AbortSignal) =>
     apiClient.get<StorageLocationOut>(`/storage-locations/${id}`, { signal }),
   previewRules: (
@@ -105,6 +109,8 @@ export const datasetSourcesApi = {
       node_id,
       ...(sample_file ? { sample_file } : {}),
     }),
+  scanNodes: (id: string, signal?: AbortSignal) =>
+    apiClient.get<StorageScanNodesOut>(`/storage-locations/${id}/scan-nodes`, { signal }),
   sources: (
     datasetId: string,
     signal?: AbortSignal,
@@ -120,8 +126,12 @@ export const datasetSourcesApi = {
     }
     return apiClient.get<DatasetSourceList>(`/dataset-sources?${query}`, { signal });
   },
-  create: (payload: DatasetSourceCreate) =>
-    apiClient.post<DatasetSourceOut>("/dataset-sources", payload),
+  create: (payload: DatasetSourceCreate, idempotencyKey?: string) =>
+    apiClient.post<DatasetSourceOut>(
+      "/dataset-sources",
+      payload,
+      idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
+    ),
   update: (id: string, payload: DatasetSourceUpdate) =>
     apiClient.patch<DatasetSourceOut>(`/dataset-sources/${id}`, payload),
   updateProtection: (id: string, payload: SourceExternalProtectionUpdate) =>
@@ -141,8 +151,14 @@ export const datasetSourcesApi = {
     }),
   preflight: (scanId: string) =>
     apiClient.post<DatasetRegistrationOut>(`/dataset-scans/${scanId}/registration`),
-  confirmRegistration: (id: string, scope: DatasetRegistrationConfirm["scope"] = "all_safe") =>
-    apiClient.post<DatasetRegistrationOut>(`/dataset-registrations/${id}/confirm`, { scope }),
+  confirmRegistration: (
+    id: string,
+    scopeOrPayload: DatasetRegistrationConfirm["scope"] | DatasetRegistrationConfirm = "all_safe",
+  ) =>
+    apiClient.post<DatasetRegistrationOut>(
+      `/dataset-registrations/${id}/confirm`,
+      typeof scopeOrPayload === "string" ? { scope: scopeOrPayload } : scopeOrPayload,
+    ),
   moveCandidates: (
     id: string,
     digest: string,

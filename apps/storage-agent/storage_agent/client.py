@@ -9,6 +9,7 @@ from urllib import error, request
 from uuid import UUID, uuid4
 
 from yoao_site_agent_contract import (
+    CAPABILITY_EXTENDED_READS,
     ProtocolError,
     canonical_json,
     digest,
@@ -241,8 +242,11 @@ class Client:
             or response["protocol_version"] != 1
         ):
             raise AgentError("invalid_poll_response")
+        allow_extended = CAPABILITY_EXTENDED_READS in self.config.public_limits().get(
+            "capabilities", []
+        )
         return (
-            validate_command(response["command"])
+            validate_command(response["command"], allow_extended_limits=allow_extended)
             if response["command"] is not None
             else None
         )

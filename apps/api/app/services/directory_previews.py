@@ -27,6 +27,11 @@ from app.services.storage_registry_data import get_location
 SPEC = "webp-256-exif-q80"
 
 
+def is_preview_eligible(cache_policy: str | None, file_type: str | None) -> bool:
+    """Only image items under a preview-permitting cache policy enter WebP preview generation."""
+    return policy.permits_preview(cache_policy) and file_type == "image"
+
+
 async def finish_io(call, *args, **kwargs):
     """The caller owns files and keys until the non-cancellable thread finishes."""
     task = asyncio.create_task(asyncio.to_thread(call, *args, **kwargs))
@@ -165,8 +170,9 @@ class PreparedPreview:
 async def prepare(db, source, entry, snapshot):
     """Seal candidates before the caller takes source and business locks."""
     location = await get_location(db, source.location_id)
-    if location is None or not policy.permits_preview(
-        policy.effective_cache_policy(source, location)
+    if location is None or not is_preview_eligible(
+        policy.effective_cache_policy(source, location),
+        getattr(snapshot, "file_type", "image"),
     ):
         return None
     row = await preview_for_path(db, source.id, entry.path_digest)
@@ -323,7 +329,10 @@ async def generate(
     fault_validate=None,
     prepared=None,
 ):
-    if not policy.permits_preview(policy.effective_cache_policy(source, location)):
+    if not is_preview_eligible(
+        policy.effective_cache_policy(source, location),
+        getattr(snapshot, "file_type", "image"),
+    ):
         return None
 
     async def observe(binding=None):

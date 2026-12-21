@@ -17,6 +17,9 @@ _FAMILY = "reference"
 _OPEN = "yoao_assets_v1.capture_reference_io"
 _RECHECK = "yoao_assets_v1.recheck_reference_io"
 _MAX_BYTES = 64 * 1024 * 1024
+_HARD_MAX_BYTES = 5 * 1024 * 1024 * 1024
+_DEFAULT_TIMEOUT_SECONDS = 10
+_HARD_MAX_TIMEOUT_SECONDS = 600
 _CHUNK = 256 * 1024
 _STAGES = threading.BoundedSemaphore(4)
 
@@ -89,16 +92,40 @@ def _physical_command(action, facts, reader):
     return {} if action == "directory" else manifest
 
 
+def _budget_limits(facts) -> tuple[int, float]:
+    raw_max = facts.get("max_bytes")
+    max_bytes = (
+        raw_max
+        if isinstance(raw_max, int)
+        and not isinstance(raw_max, bool)
+        and 1 <= raw_max <= _HARD_MAX_BYTES
+        else _MAX_BYTES
+    )
+    raw_timeout = facts.get("timeout_seconds")
+    timeout_seconds = (
+        float(raw_timeout)
+        if isinstance(raw_timeout, (int, float))
+        and not isinstance(raw_timeout, bool)
+        and 1 <= raw_timeout <= _HARD_MAX_TIMEOUT_SECONDS
+        else float(_DEFAULT_TIMEOUT_SECONDS)
+    )
+    return max_bytes, timeout_seconds
+
+
 def _copy(reader, facts, file):
+    max_bytes, timeout_seconds = _budget_limits(facts)
     expected_size = facts.get("size")
-    if expected_size is not None and expected_size > _MAX_BYTES:
+    if expected_size is not None and expected_size > max_bytes:
         raise ReferenceError("content_too_large", 413)
     digest, size = hashlib.sha256(), 0
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + timeout_seconds
     with reader.content_file(
-        facts["base"], facts["path"], expected=facts.get("expected_observation")
+        facts["base"],
+        facts["path"],
+        expected=facts.get("expected_observation"),
+        timeout_seconds=timeout_seconds,
     ) as (body, observation):
-        if observation["size"] > _MAX_BYTES:
+        if observation["size"] > max_bytes:
             raise ReferenceError("content_too_large", 413)
         while True:
             if time.monotonic() > deadline:
@@ -107,7 +134,7 @@ def _copy(reader, facts, file):
             if not chunk:
                 break
             size += len(chunk)
-            if size > _MAX_BYTES:
+            if size > max_bytes:
                 raise ReferenceError("content_too_large", 413)
             if size > observation["size"]:
                 raise ReferenceError("source_changed")

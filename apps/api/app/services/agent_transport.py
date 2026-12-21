@@ -11,7 +11,17 @@ import tempfile
 import time
 import uuid
 
-from yoao_site_agent_contract import digest, validate_command, validate_result
+from yoao_site_agent_contract import (
+    CAPABILITY_EXTENDED_READS,
+    EXTENDED_MAX_COMMAND_LIFETIME_SECONDS,
+    EXTENDED_MAX_CONTENT_BYTES,
+    EXTENDED_MAX_TIMEOUT_SECONDS,
+    MAX_COMMAND_LIFETIME_SECONDS,
+    MAX_TIMEOUT_SECONDS,
+    digest,
+    validate_command,
+    validate_result,
+)
 import redis.asyncio as aioredis
 from sqlalchemy import inspect, select, text
 from sqlalchemy.orm.attributes import set_committed_value
@@ -217,6 +227,7 @@ async def enqueue(
     fence,
     operation_id,
     max_bytes=MAX_BYTES,
+    timeout_seconds=10,
     ttl_seconds=60,
 ):
     """Caller has authorized the business operation; commit before waiting."""
@@ -228,10 +239,40 @@ async def enqueue(
     if agent is None:
         raise failure("agent_unavailable", 503)
     validate_current(agent, credential)
-    issued = int(time.time())
-    expires = min(
-        issued + min(120, ttl_seconds), int(credential.expires_at.timestamp())
+    reported = agent.reported_limits or {}
+    reported_caps = set(reported.get("capabilities") or [])
+    requires_extended = (
+        max_bytes > MAX_BYTES
+        or timeout_seconds > MAX_TIMEOUT_SECONDS
+        or ttl_seconds > MAX_COMMAND_LIFETIME_SECONDS
     )
+    if requires_extended:
+        if CAPABILITY_EXTENDED_READS not in reported_caps:
+            raise failure("agent_capability_unsupported", 409)
+        effective_ceiling = min(
+            EXTENDED_MAX_CONTENT_BYTES,
+            agent.limits.get("max_bytes", EXTENDED_MAX_CONTENT_BYTES),
+            reported.get("max_bytes", MAX_BYTES),
+        )
+        expected_size = arguments.get("expected_size")
+        if expected_size is not None and expected_size > effective_ceiling:
+            raise failure("content_too_large", 413)
+        if max_bytes > MAX_BYTES and effective_ceiling <= MAX_BYTES:
+            raise failure("agent_capability_unsupported", 409)
+        effective_max_bytes = min(max_bytes, effective_ceiling)
+        effective_timeout = min(timeout_seconds, EXTENDED_MAX_TIMEOUT_SECONDS)
+        effective_ttl = min(ttl_seconds, EXTENDED_MAX_COMMAND_LIFETIME_SECONDS)
+    else:
+        effective_max_bytes = min(
+            max_bytes, MAX_BYTES, agent.limits.get("max_bytes", MAX_BYTES)
+        )
+        expected_size = arguments.get("expected_size")
+        if expected_size is not None and expected_size > effective_max_bytes:
+            raise failure("content_too_large", 413)
+        effective_timeout = min(timeout_seconds, MAX_TIMEOUT_SECONDS)
+        effective_ttl = min(ttl_seconds, MAX_COMMAND_LIFETIME_SECONDS)
+    issued = int(time.time())
+    expires = min(issued + effective_ttl, int(credential.expires_at.timestamp()))
     config = location.config
     arguments = dict(arguments)
     arguments["relative_path"] = "/".join(
@@ -251,21 +292,22 @@ async def enqueue(
             "arguments": arguments,
             "issued_at": issued,
             "expires_at": expires,
-            "max_bytes": min(max_bytes, MAX_BYTES, agent.limits["max_bytes"]),
+            "max_bytes": effective_max_bytes,
             "bandwidth_bytes_per_second": min(
                 agent.limits["bandwidth_bytes_per_second"],
-                (agent.reported_limits or {}).get(
+                reported.get(
                     "bandwidth_bytes_per_second",
                     agent.limits["bandwidth_bytes_per_second"],
                 ),
             ),
-            "timeout_seconds": 10,
+            "timeout_seconds": effective_timeout,
             "fence": {
                 **fence,
                 "location_id": str(location.id),
                 "location_revision": location.config_revision,
             },
-        }
+        },
+        allow_extended_limits=requires_extended,
     )
     row = await db.scalar(
         _ENQUEUE,
@@ -378,11 +420,12 @@ async def receive_chunk(
             "offset": offset + len(data),
             "sha256": checksum,
         }
+    max_chunks = max(1024, (row.payload["max_bytes"] + CHUNK_BYTES - 1) // CHUNK_BYTES)
     if (
         row.state != "leased"
         or offset != row.received_bytes
         or offset + len(data) > row.payload["max_bytes"]
-        or len(row.chunks) >= 1024
+        or len(row.chunks) >= max_chunks
     ):
         raise failure("agent_chunk_offset_invalid")
     client = redis_client()
@@ -432,7 +475,7 @@ def _pair(value):
         _int(part)
 
 
-def validate_payload(command, result):
+def validate_payload(command, result, *, allow_extended_limits: bool = False):
     """Do not expose the trusted local-producer manifest seam to a remote peer."""
     if result["status"] == "failed":
         return
@@ -458,7 +501,8 @@ def validate_payload(command, result):
         ):
             raise failure("content_mismatch")
         checked = validate_command(
-            {**command, "arguments": {**args, "expected": payload["observation"]}}
+            {**command, "arguments": {**args, "expected": payload["observation"]}},
+            allow_extended_limits=allow_extended_limits,
         )
         if checked["arguments"]["expected"].get("size") != payload["size_bytes"]:
             raise failure("agent_result_invalid", 422)
@@ -561,7 +605,8 @@ def validate_payload(command, result):
                     **command["arguments"],
                     "expected_anchor": payload["anchor"],
                 },
-            }
+            },
+            allow_extended_limits=allow_extended_limits,
         )
         if payload["ok"] and payload["anchor"] is None:
             raise failure("agent_result_invalid", 422)
@@ -597,7 +642,12 @@ async def receive_result(db, command_id, agent, credential, value):
         if row.state != "received":
             return acknowledgement(row)
     else:
-        validate_payload(row.payload, result)
+        reported_caps = set((agent.reported_limits or {}).get("capabilities") or [])
+        validate_payload(
+            row.payload,
+            result,
+            allow_extended_limits=CAPABILITY_EXTENDED_READS in reported_caps,
+        )
     try:
         await _authority(db, row)
     except (ContentError, SiteAgentError) as exc:
@@ -796,6 +846,8 @@ async def exchange(
     purpose,
     node_id=None,
     expected_revision=None,
+    max_bytes=MAX_BYTES,
+    timeout_seconds=10,
     ttl_seconds=45,
     on_acquired=None,
 ):
@@ -822,6 +874,8 @@ async def exchange(
                     "purpose": purpose,
                 },
                 operation_id=permit.id,
+                max_bytes=max_bytes,
+                timeout_seconds=timeout_seconds,
                 ttl_seconds=ttl_seconds,
             )
             command_id = row.id

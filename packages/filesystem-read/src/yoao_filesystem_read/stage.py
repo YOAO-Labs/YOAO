@@ -14,7 +14,9 @@ import time
 from .roots import FilesystemStorageError, close_registered, mark_unsettled
 
 MAX_BYTES = 64 * 1024 * 1024
+HARD_MAX_BYTES = 5 * 1024 * 1024 * 1024
 MAX_SECONDS = 10
+HARD_MAX_SECONDS = 600
 CHUNK_BYTES = 256 * 1024
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -43,12 +45,28 @@ class VerifiedStage:
         self.close()
 
 
-def _validate(expected_sha256, expected_size, max_bytes, timeout_seconds, directory):
+def _validate(
+    expected_sha256,
+    expected_size,
+    max_bytes,
+    timeout_seconds,
+    directory,
+    *,
+    budget_max_bytes=None,
+    budget_max_seconds=None,
+):
+    bytes_ceiling = MAX_BYTES if budget_max_bytes is None else budget_max_bytes
+    seconds_ceiling = MAX_SECONDS if budget_max_seconds is None else budget_max_seconds
     if (
-        type(max_bytes) is not int
-        or not 0 <= max_bytes <= MAX_BYTES
+        type(bytes_ceiling) is not int
+        or not 0 <= bytes_ceiling <= HARD_MAX_BYTES
+        or type(seconds_ceiling) not in {int, float}
+        or not 0 < seconds_ceiling <= HARD_MAX_SECONDS
+        or not math.isfinite(seconds_ceiling)
+        or type(max_bytes) is not int
+        or not 0 <= max_bytes <= bytes_ceiling
         or type(timeout_seconds) not in {int, float}
-        or not 0 < timeout_seconds <= MAX_SECONDS
+        or not 0 < timeout_seconds <= seconds_ceiling
         or not math.isfinite(timeout_seconds)
         or (
             expected_sha256 is not None
@@ -84,6 +102,10 @@ def stage_content(
     timeout_seconds=MAX_SECONDS,
     stop=None,
     directory=None,
+    *,
+    budget_max_bytes=None,
+    budget_max_seconds=None,
+    on_chunk=None,
 ):
     """Copy and verify the entire source before returning an owned binary stage.
 
@@ -94,7 +116,13 @@ def stage_content(
     function returns and before the caller releases its admission permit.
     """
     directory = _validate(
-        expected_sha256, expected_size, max_bytes, timeout_seconds, directory
+        expected_sha256,
+        expected_size,
+        max_bytes,
+        timeout_seconds,
+        directory,
+        budget_max_bytes=budget_max_bytes,
+        budget_max_seconds=budget_max_seconds,
     )
     deadline = time.monotonic() + timeout_seconds
     temporary = None
@@ -140,6 +168,8 @@ def stage_content(
                 if temporary.write(chunk) != len(chunk):
                     raise FilesystemStorageError("content_stage_unavailable")
                 digest.update(chunk)
+                if on_chunk is not None:
+                    on_chunk(size)
             if size != observed_size:
                 raise FilesystemStorageError("source_changed")
         check()

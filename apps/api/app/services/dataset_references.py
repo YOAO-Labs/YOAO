@@ -2,6 +2,7 @@
 
 import logging
 
+from celery import current_task
 from fastapi import HTTPException
 
 from app.services import content_snapshot as snapshots
@@ -21,22 +22,46 @@ log = logging.getLogger(__name__)
 
 
 async def reference_context(
-    db, item_id, actor, *, task_id=None, node_id=None, task_authorizer=None
+    db,
+    item_id,
+    actor,
+    *,
+    task_id=None,
+    link_id=None,
+    node_id=None,
+    task_authorizer=None,
 ):
     """Current logical authority and content; source reachability is separate."""
     return logical_context(
         await reference_state(
-            db, item_id, actor, task_id=task_id, task_authorizer=task_authorizer
+            db,
+            item_id,
+            actor,
+            task_id=task_id,
+            link_id=link_id,
+            task_authorizer=task_authorizer,
         )
     )
 
 
 async def reference_source_context(
-    db, item_id, actor, *, task_id=None, node_id=None, task_authorizer=None
+    db,
+    item_id,
+    actor,
+    *,
+    task_id=None,
+    link_id=None,
+    node_id=None,
+    task_authorizer=None,
 ):
     """Qualify this reader's physical source access only when it is needed."""
     state = await reference_state(
-        db, item_id, actor, task_id=task_id, task_authorizer=task_authorizer
+        db,
+        item_id,
+        actor,
+        task_id=task_id,
+        link_id=link_id,
+        task_authorizer=task_authorizer,
     )
     return await physical_reference_context(db, state, node_id=node_id)
 
@@ -48,24 +73,63 @@ async def reference_snapshot(
     *,
     expected_sha256=None,
     task_id=None,
+    link_id=None,
     api_key_id=None,
     scope="tasks:read",
     node_id=None,
     task_authorizer=None,
     on_acquired=None,
     require_range_support=False,
+    budget=None,
+    modality=None,
+    filename=None,
+    bin_layout=None,
+    axis_convention=None,
+    bypass_cache=False,
 ):
     from app.services.dataset_source_access import key_authority
+    from app.services.dataset_source_capabilities import READ_BUDGETS
     from app.services import original_cache
 
+    if node_id is None and current_task and current_task.request.hostname:
+        node_id = f"worker:{current_task.request.hostname}"
     context = await reference_context(
         db,
         item_id,
         actor,
         task_id=task_id,
+        link_id=link_id,
         node_id=node_id,
         task_authorizer=task_authorizer,
     )
+    resolved_modality = modality or context.get("file_type") or "image"
+    resolved_budget = (
+        budget
+        if budget is not None
+        else READ_BUDGETS.get(resolved_modality, READ_BUDGETS["image"])
+    )
+    resolved_filename = filename or context.get("relative_path")
+    resolved_bin_layout = (
+        bin_layout if bin_layout is not None else context.get("bin_layout")
+    )
+    resolved_axis_convention = (
+        axis_convention
+        if axis_convention is not None
+        else context.get("axis_convention")
+    )
+    if (
+        resolved_modality == "point_cloud"
+        and resolved_filename
+        and resolved_filename.lower().endswith(".bin")
+        and resolved_axis_convention is None
+        and context.get("dataset_id") is not None
+    ):
+        from app.services.assets_dataset_data import dataset_metadata
+
+        ds_meta = await dataset_metadata(db, context["dataset_id"])
+        ds_meta_dict = getattr(ds_meta, "metadata_", None) or {}
+        resolved_axis_convention = ds_meta_dict.get("axis_convention")
+
     proof = await key_authority(db, actor, api_key_id, scope)
     if require_range_support and context["location_kind"] != "agent":
         raise HTTPException(416, "Range is not supported for verified snapshots")
@@ -73,7 +137,11 @@ async def reference_snapshot(
         raise snapshots.ContentError("content_mismatch")
     cache_factory = (
         _cache_factory(db)
-        if (context["source_policy"] == context["location_policy"] == "on_demand")
+        if (
+            not bypass_cache
+            and resolved_modality == "image"
+            and context["source_policy"] == context["location_policy"] == "on_demand"
+        )
         else None
     )
     snapshot = None
@@ -124,7 +192,12 @@ async def reference_snapshot(
     async def validate_business():
         if (
             await reference_context(
-                db, item_id, actor, task_id=task_id, task_authorizer=task_authorizer
+                db,
+                item_id,
+                actor,
+                task_id=task_id,
+                link_id=link_id,
+                task_authorizer=task_authorizer,
             )
             != context
         ):
@@ -142,6 +215,7 @@ async def reference_snapshot(
             item_id,
             actor,
             task_id=task_id,
+            link_id=link_id,
             node_id=node_id,
             task_authorizer=task_authorizer,
         )
@@ -211,6 +285,7 @@ async def reference_snapshot(
                         )
                     },
                 ):
+                    effective_filename = resolved_filename or source_context["path"]
                     if isinstance(source_context["config"], agent_storage.AgentAccess):
                         await db.commit()
                         snapshot = await agent_storage.capture(
@@ -232,6 +307,11 @@ async def reference_snapshot(
                                 "user_id": str(actor_id),
                                 **({"task_id": str(task_id)} if task_id else {}),
                             },
+                            budget=resolved_budget,
+                            modality=resolved_modality,
+                            filename=effective_filename,
+                            bin_layout=resolved_bin_layout,
+                            axis_convention=resolved_axis_convention,
                         )
                     elif isinstance(
                         source_context["config"], reference_storage.RegisteredReference
@@ -249,6 +329,11 @@ async def reference_snapshot(
                             maintenance_revision=source_context["maintenance_revision"],
                             node_id=node_id or locations.api_node_id(),
                             on_acquired=admitted,
+                            budget=resolved_budget,
+                            modality=resolved_modality,
+                            filename=effective_filename,
+                            bin_layout=resolved_bin_layout,
+                            axis_convention=resolved_axis_convention,
                         )
                     else:
                         snapshot = await snapshots.capture_from_location(
@@ -268,6 +353,11 @@ async def reference_snapshot(
                             expected_revision=source_context["maintenance_revision"],
                             node_id=node_id,
                             on_acquired=admitted,
+                            budget=resolved_budget,
+                            modality=resolved_modality,
+                            filename=effective_filename,
+                            bin_layout=resolved_bin_layout,
+                            axis_convention=resolved_axis_convention,
                         )
                     if (
                         snapshot.sha256 != context["sha256"]

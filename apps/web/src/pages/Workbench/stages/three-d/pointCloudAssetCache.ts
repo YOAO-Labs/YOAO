@@ -23,6 +23,7 @@ import {
   decodePointCloudFrameAsync,
   getPointCloudDepthSession,
 } from "./geometry/pointCloudComputeSession";
+import type { BinPointLayout, PointCloudFormat } from "./geometry/pointcloudDecoders";
 import type { DecodedPointCloudFrame } from "./geometry/pointcloudFrame";
 import { markPointCloudStage } from "./pointCloudTiming";
 import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
@@ -494,6 +495,18 @@ function trimByBytes<T>(
   }
 }
 
+function frameCacheKey(
+  url: string,
+  convention: LidarAxisConvention,
+  threshold: number,
+  format?: PointCloudFormat,
+  binLayout?: BinPointLayout | null,
+): string {
+  const fmt = format ?? "pcd";
+  const layout = fmt === "bin" ? (binLayout ?? "") : "";
+  return `${url}\n${convention}\n${threshold}\n${fmt}\n${layout}`;
+}
+
 function frameRequest(
   state: OwnerCache,
   url: string,
@@ -502,11 +515,14 @@ function frameRequest(
   signal?: AbortSignal,
   lane: Lane = "shared",
   order = 0,
+  format?: PointCloudFormat,
+  binLayout?: BinPointLayout | null,
 ) {
   if (lane !== "prefetch") {
     reprioritizeOriginalRead(url, "active", order);
   }
-  const key = `${url}\n${convention}\n${threshold}`;
+  const key = frameCacheKey(url, convention, threshold, format, binLayout);
+  const useIdbCache = (!format || format === "pcd") && !binLayout;
   return request(
     state,
     state.frames,
@@ -514,7 +530,9 @@ function frameRequest(
     MAX_FRAME_CACHE_ENTRIES,
     async (privateSignal) => {
       const contentRef =
-        state.owner && isOriginalDownloadPath(url) ? parseContentAddressedQuery(url) : null;
+        useIdbCache && state.owner && isOriginalDownloadPath(url)
+          ? parseContentAddressedQuery(url)
+          : null;
       if (state.owner && contentRef) {
         const cached = await readVerifiedParsedPointCloud(
           state.owner,
@@ -537,6 +555,8 @@ function frameRequest(
       const frame = await decodePointCloudFrameAsync(buffer, convention, threshold, {
         lane: state.frames.get(key)?.lane ?? lane,
         signal: privateSignal,
+        format,
+        binLayout,
       });
       check(state, privateSignal);
       const frameEntry = state.frames.get(key);
@@ -572,10 +592,12 @@ export function getDecodedPointCloudFrameSync(
   url: string | null | undefined,
   convention: LidarAxisConvention = "iso_8855",
   threshold = 500_000,
+  format?: PointCloudFormat,
+  binLayout?: BinPointLayout | null,
 ): DecodedPointCloudFrame | null {
   if (!url || !current || current.retired || current.key !== originalOwnerKey()) return null;
   if (current.owner && !isOriginalOwnerCurrent(current.owner)) return null;
-  const key = `${url}\n${convention}\n${threshold}`;
+  const key = frameCacheKey(url, convention, threshold, format, binLayout);
   const entry = current.frames.get(key);
   if (!entry?.ready || !entry.value) return null;
   touch(current.frames, key, entry);
@@ -585,14 +607,29 @@ export function loadDecodedPointCloudFrame(
   url: string,
   convention: LidarAxisConvention,
   threshold: number,
-  options: { signal?: AbortSignal } = {},
+  options: {
+    signal?: AbortSignal;
+    format?: PointCloudFormat;
+    binLayout?: BinPointLayout | null;
+  } = {},
 ): Promise<DecodedPointCloudFrame> {
-  return frameRequest(stateForOwner(), url, convention, threshold, options.signal).promise;
+  return frameRequest(
+    stateForOwner(),
+    url,
+    convention,
+    threshold,
+    options.signal,
+    "shared",
+    0,
+    options.format,
+    options.binLayout,
+  ).promise;
 }
 export async function loadTimedDecodedPointCloudFrame(
   url: string,
   convention: LidarAxisConvention,
   threshold: number,
+  options: { format?: PointCloudFormat; binLayout?: BinPointLayout | null } = {},
 ): Promise<DecodedPointCloudFrame> {
   const state = stateForOwner();
   state.active?.abort();
@@ -600,7 +637,17 @@ export async function loadTimedDecodedPointCloudFrame(
   state.active = controller;
   const startedAt = performance.now();
   reprioritizeOriginalRead(url, "active", 0);
-  const result = frameRequest(state, url, convention, threshold, controller.signal, "active", 0);
+  const result = frameRequest(
+    state,
+    url,
+    convention,
+    threshold,
+    controller.signal,
+    "active",
+    0,
+    options.format,
+    options.binLayout,
+  );
   try {
     const frame = await result.promise;
     check(state, controller.signal);
@@ -1094,6 +1141,9 @@ export async function prefetchPointCloudFrameAssets(
           options.decimateThreshold ?? 500_000,
           signal,
           "prefetch",
+          0,
+          manifest.point_cloud_format as PointCloudFormat | undefined,
+          manifest.bin_layout as BinPointLayout | null | undefined,
         ).promise.catch(() => null)
       : null;
     check(state, signal);

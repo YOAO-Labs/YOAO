@@ -1,5 +1,6 @@
 """Compose directory reference registration and explicit revision acceptance."""
 
+import json
 import uuid
 
 from fastapi import HTTPException
@@ -153,15 +154,17 @@ async def register_entry(
         await scans.require_actor(db, actor_id, source)
         if await key_authority(db, actor, api_key_id, "datasets:write") != key_proof:
             raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
-        if (
-            dataset is None
-            or dataset.data_type != "image"
-            or dataset.is_temporal
-            or await dataset_has_scenes(db, dataset.id)
-        ):
-            raise HTTPException(
-                409, detail={"code": "reference_requires_image_dataset"}
-            )
+        from app.services.dataset_source_capabilities import (
+            is_file_kind_allowed_for_dataset,
+            require_registration_capability,
+        )
+
+        has_scenes = (
+            await dataset_has_scenes(db, dataset.id) if dataset is not None else False
+        )
+        require_registration_capability(dataset, source, has_scenes=has_scenes)
+        if not is_file_kind_allowed_for_dataset(dataset.data_type, final.file_type):
+            raise snapshots.ContentError("dataset_modality_mismatch", 415)
         if before_apply is not None:
             await before_apply(db)
         receipt = entry.verified_content
@@ -327,6 +330,20 @@ async def register_entry(
                     ):
                         db.expunge(instance)
             mapping = await data.source_head(db, source.id, path_digest)
+            if getattr(final, "file_type", "image") == "video":
+                await db.scalar(
+                    text(
+                        "SELECT yoao_assets_v1.queue_dataset_source_media_delivery("
+                        "CAST(:source AS uuid), CAST(:revision AS uuid), "
+                        "CAST(:item AS uuid), CAST(:asset AS uuid), 'video_metadata')"
+                    ),
+                    {
+                        "source": source.id,
+                        "revision": revision.id,
+                        "item": result["item_id"],
+                        "asset": asset.id,
+                    },
+                )
             if relocating:
                 await registration.consume_relocation(
                     db,
@@ -462,10 +479,11 @@ async def prepare_copy(
     )
 
     service = DatasetService(db)
+    allow_dedup = dataset.data_type == "image" and not force_new
     existing = (
-        None
-        if force_new
-        else await find_verified_content(db, dataset.id, snapshot.sha256)
+        await find_verified_content(db, dataset.id, snapshot.sha256)
+        if allow_dedup
+        else None
     )
     if existing:
         try:
@@ -512,12 +530,23 @@ async def prepare_copy(
         if existing:
             await db.commit()
             return {"existing_id": existing.id}
+    from app.services.dataset_storage_keys import normalize_dataset_relative_path
+
     logical_path = entry.relative_path
     if entry.observed.get("kind") == "s3":
-        extension = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[
-            snapshot.media_type
-        ]
-        logical_path = f"s3-{entry.path_digest}{extension}"
+        ext_map = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+        extension = ext_map.get(snapshot.media_type, "")
+        if dataset.data_type == "image":
+            logical_path = f"s3-{entry.path_digest}{extension}"
+        else:
+            try:
+                logical_path = normalize_dataset_relative_path(logical_path)
+            except ValueError:
+                tail = (entry.relative_path or "").rsplit("/", 1)[-1].strip()
+                suffix = tail[tail.rfind(".") :] if tail.rfind(".") > 0 else extension
+                logical_path = f"s3-{entry.path_digest}{suffix}"
+    if not logical_path:
+        logical_path = f"item-{entry.path_digest}"
     name = await service._unique_file_name(dataset.id, logical_path)
     allocation = await originals.allocate(
         db,
@@ -540,6 +569,22 @@ async def prepare_copy(
     return {"allocation": allocation, "created": creation}
 
 
+async def _store_item_metadata(db, item_id, patch, dataset, source, entry):
+    if dataset.data_type in {"point_cloud", "multimodal"}:
+        patch.update(
+            storage_source_id=str(source.id),
+            storage_relative_path=entry.relative_path,
+        )
+    if patch:
+        await db.execute(
+            text(
+                "SELECT yoao_assets_v1.merge_dataset_item_metadata("
+                "CAST(:item AS uuid), CAST(:patch AS jsonb))"
+            ),
+            {"item": item_id, "patch": json.dumps(patch)},
+        )
+
+
 async def apply_copy(
     db,
     source,
@@ -560,10 +605,11 @@ async def apply_copy(
 
     if candidate is None:
         raise snapshots.ContentError("managed_original_creation_input_changed")
+    allow_dedup = dataset.data_type == "image" and not force_new
     existing = (
-        None
-        if force_new
-        else await find_verified_content(db, dataset.id, snapshot.sha256)
+        await find_verified_content(db, dataset.id, snapshot.sha256)
+        if allow_dedup
+        else None
     )
     expected_existing = candidate.get("existing_id")
     if expected_existing is not None:
@@ -579,11 +625,12 @@ async def apply_copy(
         raise snapshots.ContentError("managed_original_creation_input_changed")
     if (creation.sha256, creation.size_bytes) != (snapshot.sha256, snapshot.size):
         raise snapshots.ContentError("reference_content_changed")
+    item_file_type = getattr(snapshot, "file_type", "image") or "image"
     item = await service.add_item(
         dataset.id,
         name,
         allocation["object_key"],
-        "image",
+        item_file_type,
         file_size=creation.size_bytes,
         content_hash=creation.md5,
         width=snapshot.width,
@@ -596,8 +643,95 @@ async def apply_copy(
         directory_owned_media=True,
     )
     await originals.attach(db, item, creation.creation_id)
-    await DatasetTaskCreationWorkflow(db).append_items(dataset.id, [item.id])
+    meta_patch: dict = {}
+    for meta_key in (
+        "point_cloud_format",
+        "bin_layout",
+        "point_count",
+        "point_fields",
+        "calib_format",
+        "duration_seconds",
+        "fps",
+        "codec",
+        "container",
+    ):
+        val = getattr(snapshot, meta_key, None)
+        if val is not None:
+            meta_patch[meta_key] = val
+    if "bin_layout" not in meta_patch and source.config.get("bin_layout"):
+        meta_patch["bin_layout"] = source.config["bin_layout"]
+    await _store_item_metadata(db, item.id, meta_patch, dataset, source, entry)
+    from app.services.project_kind import dataset_has_scenes
+
+    if (
+        dataset.data_type in {"image", "video"}
+        and not dataset.is_temporal
+        and not await dataset_has_scenes(db, dataset.id)
+    ):
+        await DatasetTaskCreationWorkflow(db).append_items(dataset.id, [item.id])
     return {"item_id": item.id, "created": True, "sha256": snapshot.sha256}
+
+
+async def sync_incremental_spatial_tasks(
+    db, dataset_id: uuid.UUID, actor_id: uuid.UUID, registration_id: uuid.UUID
+) -> int:
+    """Assign newly registered point_cloud/multimodal items to scenes and create tasks for linked LiDAR projects."""
+    from app.application.dataset_task_creation import DatasetTaskCreationWorkflow
+    from app.modules.assets_catalog.associations_contract import (
+        ListDatasetProjectsRequest,
+    )
+    from app.services.assets_catalog import AssetsCatalogGateway
+    from app.services.assets_dataset_data import dataset_metadata
+
+    dataset = await dataset_metadata(db, dataset_id)
+    if dataset is None or getattr(dataset, "data_type", None) not in {
+        "point_cloud",
+        "multimodal",
+    }:
+        return 0
+    if dataset.is_temporal:
+        from app.modules.assets_catalog.spatial_contract import (
+            BackfillScenesRequest,
+            SpatialFailure,
+        )
+        from app.services.assets_spatial import AssetsSpatialGateway
+
+        spatial = AssetsSpatialGateway(db)
+        if not await spatial.has_scenes(dataset_id):
+            try:
+                result = await spatial.backfill_scenes(
+                    BackfillScenesRequest(
+                        operation_id=registration_id,
+                        actor_id=actor_id,
+                        dataset_id=dataset_id,
+                    ),
+                    commit=False,
+                )
+            except SpatialFailure as exc:
+                if exc.code != "invalid_request":
+                    raise
+                raise HTTPException(
+                    409, detail={"code": "temporal_scene_invalid"}
+                ) from exc
+            if not result.created_scenes or not result.assigned_items:
+                raise HTTPException(409, detail={"code": "temporal_scene_missing"})
+    linked = await AssetsCatalogGateway(db).list_dataset_projects(
+        ListDatasetProjectsRequest(actor_id=actor_id, dataset_id=dataset_id)
+    )
+    created_total = 0
+    workflow = DatasetTaskCreationWorkflow(db)
+    for project in linked.projects:
+        if getattr(project, "data_type", None) != "lidar":
+            continue
+        counts = await workflow.create_tasks_for_linked_dataset(
+            dataset_id=dataset_id,
+            project_id=project.id,
+            actor_id=actor_id,
+            commit_calibration=False,
+            commit_task_chunks=False,
+        )
+        created_total += int(counts.get("created", 0))
+    return created_total
 
 
 async def apply_reference(db, source, run, entry, dataset, actor):
@@ -627,15 +761,28 @@ async def apply_reference(db, source, run, entry, dataset, actor):
             },
         )
     ).one()
-    if row.error_code == "reference_requires_image_project":
+    if row.error_code in {
+        "reference_requires_image_project",
+        "reference_project_incompatible",
+    }:
         raise HTTPException(409, detail={"code": row.error_code})
+    if row.error_code == "dataset_modality_mismatch":
+        raise snapshots.ContentError("dataset_modality_mismatch", 415)
     if row.error_code == "access_revoked":
         raise HTTPException(403, detail={"code": row.error_code})
     if row.error_code:
         raise snapshots.ContentError(row.error_code)
     if not row.created:
         return {"item_id": row.item_id, "created": False, "sha256": receipt["sha256"]}
-    await DatasetTaskCreationWorkflow(db).append_items(dataset.id, [row.item_id])
+    await _store_item_metadata(db, row.item_id, {}, dataset, source, entry)
+    from app.services.project_kind import dataset_has_scenes
+
+    if (
+        dataset.data_type in {"image", "video"}
+        and not dataset.is_temporal
+        and not await dataset_has_scenes(db, dataset.id)
+    ):
+        await DatasetTaskCreationWorkflow(db).append_items(dataset.id, [row.item_id])
     await AuditService.log(
         db,
         actor=actor,

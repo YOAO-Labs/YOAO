@@ -12,7 +12,6 @@ import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
-import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
@@ -25,8 +24,14 @@ import {
   type BadgeStatusVariant,
 } from "@/pages/Datasets/datasetPresentation";
 import { useAuthStore } from "@/stores/authStore";
-import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
+import { cachePolicyLabels } from "@/utils/cachePolicy";
 import { AgentSourceStatus } from "./AgentSourceStatus";
+import {
+  createInitialSourceDraft,
+  DatasetSourceConfigForm,
+  type DatasetSourceFormDraft,
+} from "./DatasetSourceConfigForm";
+import type { SourceDatasetType } from "./datasetSourcePresets";
 import { DirectoryRegistrationProgress } from "./DirectoryRegistrationProgress";
 import { DirectoryCachedPreview, DirectorySourceControls } from "./DirectorySourceControls";
 import { DirectorySourceProtection } from "./DirectorySourceProtection";
@@ -41,25 +46,24 @@ const scanStatus: Record<string, { label: string; variant: BadgeStatusVariant }>
   cancelled: { label: "已取消", variant: "default" },
 };
 
-const fieldClass =
-  "h-(--sc-ctrl-h-md) w-full min-w-0 rounded-md border border-input bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground placeholder:text-muted-foreground";
-const labelClass = "block text-xs font-medium text-muted-foreground";
-
 type SourceSubTab = "sync" | "entries" | "history" | "settings";
 
 export interface DirectorySourceFocus {
+  dataType?: SourceDatasetType;
   persistUrl?: boolean;
   archived?: boolean;
   embedded?: boolean;
   initialSourceId?: string;
   initialScanId?: string;
+  initialAutoPreflightScanId?: string;
+  initialEnablePeriodicSync?: boolean;
 }
 
 export function DirectoryReferencePanel(props: { datasetId: string } & DirectorySourceFocus) {
   const revision = useSessionRevision();
   return (
     <DirectoryReferencePanelOwner
-      key={`${revision}/${props.datasetId}/${props.archived ?? false}/${props.embedded ?? false}/${props.initialSourceId ?? ""}/${props.initialScanId ?? ""}`}
+      key={`${revision}/${props.datasetId}/${props.dataType ?? "image"}/${props.archived ?? false}/${props.embedded ?? false}`}
       {...props}
     />
   );
@@ -67,13 +71,15 @@ export function DirectoryReferencePanel(props: { datasetId: string } & Directory
 
 function DirectoryReferencePanelOwner({
   datasetId,
+  dataType = "image",
   initialSourceId,
   initialScanId,
+  initialAutoPreflightScanId,
+  initialEnablePeriodicSync = false,
   persistUrl = false,
   archived = false,
   embedded = false,
 }: { datasetId: string } & DirectorySourceFocus) {
-  const hintId = useId();
   const addFormId = useId();
   const navigation = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -82,7 +88,8 @@ function DirectoryReferencePanelOwner({
     navigation.pathname === `/datasets/${datasetId}`;
 
   const rawSourceTab = searchParams.get("source_tab");
-  const defaultTab: SourceSubTab = initialScanId ? "history" : "sync";
+  const defaultTab: SourceSubTab =
+    initialScanId && !initialAutoPreflightScanId ? "history" : "sync";
   const [localTab, setLocalTab] = useState<SourceSubTab>(defaultTab);
   const subTab: SourceSubTab = persistUrl
     ? rawSourceTab === "sync" ||
@@ -101,7 +108,9 @@ function DirectoryReferencePanelOwner({
     setSearchParams(
       (current) => {
         const next = new URLSearchParams(current);
-        if (nextTab === "sync") next.delete("source_tab");
+        const currentDefault: SourceSubTab =
+          next.get("scan") && !autoPreflightScanId ? "history" : "sync";
+        if (nextTab === currentDefault) next.delete("source_tab");
         else next.set("source_tab", nextTab);
         return next;
       },
@@ -138,19 +147,48 @@ function DirectoryReferencePanelOwner({
   const [addModalOpen, setAddModalOpen] = useState(false);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
 
-  const [locationId, setLocationId] = useState("");
-  const [directory, setDirectory] = useState("");
-  const [node, setNode] = useState("");
-  const [ownership, setOwnership] = useState<"reference" | "managed_copy">("reference");
-  const [cache, setCache] = useState<CachePolicy>("preview");
-  const [recursive, setRecursive] = useState(true);
-  const [include, setInclude] = useState("*.png,*.jpg,*.jpeg,*.webp,*.PNG,*.JPG,*.JPEG,*.WEBP");
-  const [exclude, setExclude] = useState("");
+  const [sourceDraft, setSourceDraft] = useState<DatasetSourceFormDraft>(() =>
+    createInitialSourceDraft(dataType),
+  );
+  const [draftValidationError, setDraftValidationError] = useState<string | null>(null);
+  const [pendingCreatedSourceId, setPendingCreatedSourceId] = useState<string | null>(null);
+  const createIdempotencyKeyRef = useRef<string | null>(null);
+  const [autoPreflightScanId, setAutoPreflightScanId] = useState<string | null>(
+    initialAutoPreflightScanId ?? null,
+  );
+  const [pendingPeriodicIntent, setPendingPeriodicIntent] =
+    useState<boolean>(initialEnablePeriodicSync);
+
+  useEffect(() => {
+    if (initialSourceId !== undefined && initialSourceId !== sourceId) {
+      setSourceId(initialSourceId);
+      setIncompleteLink(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSourceId]);
+
+  useEffect(() => {
+    if (initialScanId !== undefined && initialScanId !== selectedScanId) {
+      setSelectedScanId(initialScanId);
+      setIncompleteLink(Boolean(initialScanId) && !initialSourceId && !sourceId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialScanId]);
+
+  useEffect(() => {
+    if (initialAutoPreflightScanId) {
+      setAutoPreflightScanId(initialAutoPreflightScanId);
+      setLocalTab("sync");
+    }
+  }, [initialAutoPreflightScanId]);
+
+  useEffect(() => {
+    setPendingPeriodicIntent(initialEnablePeriodicSync);
+  }, [initialEnablePeriodicSync]);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [browsePath, setBrowsePath] = useState<string | null>(null);
 
   const sources = useQuery({
     queryKey: ["dataset-sources", owner],
@@ -334,32 +372,10 @@ function DirectoryReferencePanelOwner({
     enabled: Boolean(run?.complete && !entries.isLoading),
   });
 
-  const dirs = useInfiniteQuery({
-    queryKey: ["reference-directories", owner, locationId, browsePath],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => api.browse(locationId, browsePath!, pageParam, signal),
-    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
-    enabled: !!locationId && browsePath !== null,
-  });
-  const dirEntries = useMemo(
-    () => dirs.data?.pages.flatMap((page) => page.entries) ?? [],
-    [dirs.data?.pages],
-  );
-  const dirsScrollRef = useRef<HTMLDivElement | null>(null);
-  const {
-    sentinelRef: dirsSentinelRef,
-    handleVisibleRange: handleDirsVisibleRange,
-    triggerNextPage: triggerDirsNextPage,
-  } = useVirtualInfiniteList({
-    itemCount: dirEntries.length,
-    estimateSize: 38,
-    hasNextPage: Boolean(dirs.hasNextPage),
-    isFetchingNextPage: dirs.isFetchingNextPage,
-    isFetchNextPageError: dirs.isFetchNextPageError,
-    fetchNextPage: () => dirs.fetchNextPage(),
-    resetKey: `${locationId}:${browsePath ?? ""}`,
-    scrollElementRef: dirsScrollRef,
-    enabled: Boolean(locationId && browsePath !== null && !dirs.isLoading),
+  const syncSchedule = useQuery({
+    queryKey: ["source-sync-schedule", owner, source?.id],
+    queryFn: ({ signal }) => api.syncSchedule(source!.id, signal),
+    enabled: !!source,
   });
 
   const act = async (work: (current: () => boolean) => Promise<unknown>) => {
@@ -396,302 +412,110 @@ function DirectoryReferencePanelOwner({
   };
 
   const handleCreateSource = (e?: React.FormEvent) => {
+    if (e && e.target !== e.currentTarget) return;
     e?.preventDefault();
-    if (!locationId) {
-      setError("请选择已注册且启用的存储位置。");
-      return;
-    }
-    if (!node.trim()) {
-      setError("请填写扫描节点的完整 hostname。");
+    if (draftValidationError) {
+      setError(draftValidationError);
       return;
     }
     void act(async (current) => {
-      const trimmedNode = node.trim();
-      const probe = await api.probe(locationId, trimmedNode);
+      const trimmedNode = sourceDraft.nodeId.trim();
+      let targetSourceId = pendingCreatedSourceId;
+      const probe = await api.probe(sourceDraft.locationId, trimmedNode);
       if (!current()) return;
       if (!probe.ok) throw new Error(`扫描节点不可用：${probe.code}`);
-      const created = await api.create({
-        dataset_id: datasetId,
-        location_id: locationId,
-        name: directory.split("/").filter(Boolean).pop()?.slice(0, 100) || "目录根",
-        relative_path: directory,
-        node_id: trimmedNode,
-        recursive,
-        ownership_mode: ownership,
-        cache_policy: cache,
-        include_globs: include
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        exclude_globs: exclude
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      });
-      if (current()) {
+      if (!targetSourceId) {
+        if (!createIdempotencyKeyRef.current) {
+          createIdempotencyKeyRef.current =
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : `src-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+        }
+        const created = await api.create(
+          {
+            dataset_id: datasetId,
+            location_id: sourceDraft.locationId,
+            name:
+              sourceDraft.relativePath.split("/").filter(Boolean).pop()?.slice(0, 100) || "目录根",
+            relative_path: sourceDraft.relativePath,
+            node_id: trimmedNode,
+            recursive: sourceDraft.recursive,
+            ownership_mode: sourceDraft.ownershipMode,
+            cache_policy: sourceDraft.cachePolicy,
+            include_globs: sourceDraft.includeGlobs,
+            exclude_globs: sourceDraft.excludeGlobs,
+            ...(sourceDraft.binLayout ? { bin_layout: sourceDraft.binLayout } : {}),
+          },
+          createIdempotencyKeyRef.current,
+        );
+        if (!current()) return;
+        targetSourceId = created.id;
+        setPendingCreatedSourceId(created.id);
         setSourceId(created.id);
         syncFocus(created.id);
-        setSelectedScanId("");
-        setAddModalOpen(false);
-        setMessage("来源已配置，请运行只读预扫描");
       }
+      const started = await api.start(targetSourceId);
+      if (!current()) return;
+      setPendingCreatedSourceId(null);
+      createIdempotencyKeyRef.current = null;
+      setSelectedScanId(started.id);
+      if (started.created === true && started.initiator === "manual") {
+        setAutoPreflightScanId(started.id);
+        setPendingPeriodicIntent(sourceDraft.enablePeriodicSyncAfterConfirm);
+      } else {
+        setAutoPreflightScanId(null);
+        setPendingPeriodicIntent(false);
+      }
+      if (persistUrl && isSourcesRoute) {
+        setSearchParams(
+          (current) => {
+            const next = new URLSearchParams(current);
+            if (navigation.pathname === `/datasets/${datasetId}`) next.set("tab", "sources");
+            else next.delete("tab");
+            next.set("source", targetSourceId);
+            next.set("scan", started.id);
+            next.set("source_tab", "sync");
+            return next;
+          },
+          { replace: true },
+        );
+      } else {
+        setLocalTab("sync");
+      }
+      setAddModalOpen(false);
+      setMessage(
+        started.created === false
+          ? "来源已存在活动扫描轮次，正在展示当前进度。"
+          : "来源已保存并启动首次只读预扫描，完成后将自动执行接入预检。",
+      );
     });
   };
 
-  const referenceLocations = (locations.data?.items ?? []).filter(
-    (l) => l.declared_capabilities.reference && l.enabled,
-  );
-  const selectedLocationKind = locations.data?.items.find((l) => l.id === locationId)?.kind;
-
   const createSourceFields = (
     <form id={addFormId} noValidate className="space-y-4 text-sm" onSubmit={handleCreateSource}>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        选择已注册的存储位置并填写其下的相对路径。原图和预览缓存策略分别设置；本地文件夹请通过上传接入。
-      </p>
-      <div className="grid items-start gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <label htmlFor={`${hintId}-loc-input`} className={labelClass}>
-            存储位置
-          </label>
-          <NativeSelect
-            id={`${hintId}-loc-input`}
-            aria-label="原地引用存储位置"
-            aria-describedby={`${hintId}-location`}
-            wrapperClassName="w-full"
-            value={locationId}
-            onChange={(e) => {
-              setLocationId(e.target.value);
-              setBrowsePath(null);
-            }}
-          >
-            <option value="" disabled hidden>
-              选择存储位置…
-            </option>
-            {referenceLocations.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}（{l.kind === "filesystem" ? "服务器目录" : l.kind.toUpperCase()}）
-              </option>
-            ))}
-          </NativeSelect>
-          <p id={`${hintId}-location`} className="text-xs leading-relaxed text-muted-foreground">
-            选择已注册且启用的存储位置。
-          </p>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor={`${hintId}-node-input`} className={labelClass}>
-            扫描节点
-          </label>
-          <input
-            id={`${hintId}-node-input`}
-            className={fieldClass}
-            value={node}
-            onChange={(e) => setNode(e.target.value)}
-            placeholder="worker 的完整 hostname"
-          />
-        </div>
-
-        <div className="space-y-1.5 sm:col-span-2">
-          <label htmlFor={`${hintId}-dir-input`} className={labelClass}>
-            位置下相对目录 / S3 前缀
-          </label>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <input
-              id={`${hintId}-dir-input`}
-              className={cn(fieldClass, "flex-1")}
-              value={directory}
-              onChange={(e) => setDirectory(e.target.value)}
-              placeholder="例如 traffic/vehicle"
-            />
-            <Button
-              type="button"
-              size="sm"
-              disabled={!locationId || busy}
-              onClick={() => setBrowsePath(directory)}
-            >
-              浏览目录
-            </Button>
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor={`${hintId}-own-input`} className={labelClass}>
-            原图策略
-          </label>
-          <NativeSelect
-            id={`${hintId}-own-input`}
-            aria-label="原图策略"
-            aria-describedby={`${hintId}-ownership`}
-            wrapperClassName="w-full"
-            value={ownership}
-            onChange={(e) => setOwnership(e.target.value as typeof ownership)}
-          >
-            <option value="reference">原地引用</option>
-            <option value="managed_copy">托管复制</option>
-          </NativeSelect>
-          <p id={`${hintId}-ownership`} className="text-xs leading-relaxed text-muted-foreground">
-            {ownership === "reference"
-              ? "原图保留在来源，不复制到平台。"
-              : "核验原图后，复制到平台独立保存。"}
-          </p>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor={`${hintId}-cache-input`} className={labelClass}>
-            缓存策略
-          </label>
-          <NativeSelect
-            id={`${hintId}-cache-input`}
-            aria-label="缓存策略"
-            aria-describedby={`${hintId}-cache`}
-            wrapperClassName="w-full"
-            value={cache}
-            onChange={(e) => setCache(e.target.value as typeof cache)}
-          >
-            {Object.entries(cachePolicyLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </NativeSelect>
-          <p id={`${hintId}-cache`} className="text-xs leading-relaxed text-muted-foreground">
-            请求策略受位置上限约束；按需原图须由位置管理员配置额度。
-          </p>
-        </div>
-
-        <div className="space-y-1.5 sm:col-span-2">
-          <label htmlFor={`${hintId}-inc-input`} className={labelClass}>
-            图片匹配规则
-          </label>
-          <input
-            id={`${hintId}-inc-input`}
-            aria-label="图片匹配规则"
-            className={fieldClass}
-            value={include}
-            onChange={(e) => setInclude(e.target.value)}
-          />
-        </div>
-
-        <div className="space-y-1.5 sm:col-span-2">
-          <label htmlFor={`${hintId}-exc-input`} className={labelClass}>
-            排除规则
-          </label>
-          <input
-            id={`${hintId}-exc-input`}
-            aria-label="排除规则"
-            className={fieldClass}
-            value={exclude}
-            onChange={(e) => setExclude(e.target.value)}
-            placeholder="逗号分隔，例如 temp/*,*.tmp"
-          />
-        </div>
-
-        <label className="flex items-center gap-2 text-sm sm:col-span-2">
-          <input
-            type="checkbox"
-            checked={recursive}
-            onChange={(e) => setRecursive(e.target.checked)}
-          />
-          包含子目录
-        </label>
-      </div>
-
-      {selectedLocationKind === "s3" && (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          S3
-          前缀按原始字符匹配，保留空格、连续斜线和点段。版本或条件读取固定原件；每次使用仍核验完整摘要。
-        </p>
-      )}
-      {selectedLocationKind === "sftp" && (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          此位置由运维配置为只读隔离根。填写根内相对目录；不跟随符号链接，每次读取仍核验完整摘要。
-        </p>
-      )}
-
-      {browsePath !== null && (
-        <div className="space-y-2 border-t border-border pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-muted-foreground">
-              目录：
-              {browsePath ? <span className="font-mono">{browsePath}</span> : <span>根目录</span>}
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                setDirectory("");
-                setBrowsePath("");
-              }}
-            >
-              返回位置根
-            </Button>
-          </div>
-          {dirs.isLoading && (
-            <p role="status" className="text-xs text-muted-foreground">
-              正在读取目录…
-            </p>
-          )}
-          {dirs.error && (
-            <p role="alert" className="text-xs text-status-danger">
-              {verifiedContentError(dirs.error)}
-            </p>
-          )}
-          {!dirs.isLoading && !dirs.error && dirEntries.length === 0 && (
-            <p className="text-xs text-muted-foreground">该目录下没有子目录。</p>
-          )}
-          {dirEntries.length > 0 && (
-            <VirtualListViewport
-              items={dirEntries}
-              getItemKey={(d) => d.relative_path}
-              estimateSize={36}
-              ariaLabel="子目录列表"
-              className="max-h-52 border-t border-border"
-              scrollElementRef={dirsScrollRef}
-              sentinelRef={dirsSentinelRef}
-              onVisibleRangeChange={handleDirsVisibleRange}
-              footer={
-                <VirtualListFooter
-                  loadedCount={dirEntries.length}
-                  hasNextPage={Boolean(dirs.hasNextPage)}
-                  isFetchingNextPage={dirs.isFetchingNextPage}
-                  isFetchNextPageError={dirs.isFetchNextPageError}
-                  onRetryNextPage={() => void dirs.fetchNextPage()}
-                  onLoadMore={triggerDirsNextPage}
-                />
-              }
-            >
-              {(d) => (
-                <div className="py-0.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="w-full justify-start"
-                    onClick={() => {
-                      setDirectory(d.relative_path);
-                      setBrowsePath(d.relative_path);
-                    }}
-                  >
-                    {d.name}
-                  </Button>
-                </div>
-              )}
-            </VirtualListViewport>
-          )}
-        </div>
-      )}
+      <DatasetSourceConfigForm
+        dataType={dataType}
+        value={sourceDraft}
+        onChange={(next) => {
+          setSourceDraft(next);
+          setPendingCreatedSourceId(null);
+          createIdempotencyKeyRef.current = null;
+        }}
+        disabled={busy}
+        showPeriodicIntent
+        onValidationChange={setDraftValidationError}
+      />
 
       {embedded && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <Link
-            to="/storage?tab=locations"
-            className={buttonVariants({ variant: "ghost", size: "sm" })}
-          >
-            管理存储位置
-          </Link>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
           <Button type="submit" size="sm" variant="primary" disabled={busy}>
-            {busy ? "正在配置…" : "配置目录来源"}
+            {busy
+              ? pendingCreatedSourceId
+                ? "正在启动首次扫描…"
+                : "正在保存并扫描…"
+              : pendingCreatedSourceId
+                ? "重试启动首次扫描"
+                : "保存并扫描"}
           </Button>
         </div>
       )}
@@ -947,8 +771,15 @@ function DirectoryReferencePanelOwner({
                     const probe = await api.probe(source!.location_id, source!.node_id);
                     if (!current()) return;
                     if (!probe.ok) throw new Error(`扫描节点不可用：${probe.code}`);
-                    await api.start(source!.id);
-                    if (current()) setSelectedScanId("");
+                    const started = await api.start(source!.id);
+                    if (!current()) return;
+                    setSelectedScanId(started.id);
+                    syncFocus(source!.id, started.id);
+                    if (started.created === true && started.initiator === "manual") {
+                      setAutoPreflightScanId(started.id);
+                    } else {
+                      setAutoPreflightScanId(null);
+                    }
                   })
                 }
               >
@@ -1010,6 +841,20 @@ function DirectoryReferencePanelOwner({
                     owner={owner}
                     sourceRevision={source.config_revision}
                     readOnly={readOnly}
+                    autoPreflightScanId={
+                      !readOnly &&
+                      !activeRun &&
+                      !activeRegistration &&
+                      run.initiator === "manual" &&
+                      run.id === autoPreflightScanId
+                        ? autoPreflightScanId
+                        : null
+                    }
+                    enablePeriodicSyncIntent={
+                      run.id === autoPreflightScanId ? pendingPeriodicIntent : false
+                    }
+                    scheduleRevision={syncSchedule.data?.revision ?? 0}
+                    syncTimezone={syncSchedule.data?.timezone}
                   />
                 ) : (
                   <div className="sc-empty-enter flex flex-col items-center border-t border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
@@ -1349,31 +1194,28 @@ function DirectoryReferencePanelOwner({
           onClose={() => {
             if (!busy) setAddModalOpen(false);
           }}
-          title="新增目录来源"
-          width={680}
+          title="新增数据源"
+          width={860}
           returnFocusRef={addTriggerRef}
           footer={
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Link
-                to="/storage?tab=locations"
-                className={buttonVariants({ variant: "ghost", size: "sm" })}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => setAddModalOpen(false)}
               >
-                <ExternalLink aria-hidden="true" className="size-3.5" />
-                管理存储位置
-              </Link>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => setAddModalOpen(false)}
-                >
-                  取消
-                </Button>
-                <Button type="submit" form={addFormId} size="sm" variant="primary" disabled={busy}>
-                  {busy ? "正在配置…" : "配置目录来源"}
-                </Button>
-              </div>
+                取消
+              </Button>
+              <Button type="submit" form={addFormId} size="sm" variant="primary" disabled={busy}>
+                {busy
+                  ? pendingCreatedSourceId
+                    ? "正在启动首次扫描…"
+                    : "正在保存并扫描…"
+                  : pendingCreatedSourceId
+                    ? "重试启动首次扫描"
+                    : "保存并扫描"}
+              </Button>
             </div>
           }
         >

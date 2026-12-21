@@ -1,27 +1,43 @@
 """Strict, dependency-free messages for read-only site agents."""
 
 from .messages import (
+    CAPABILITY_EXTENDED_READS,
+    EXTENDED_MAX_COMMAND_LIFETIME_SECONDS,
+    EXTENDED_MAX_CONTENT_BYTES,
+    EXTENDED_MAX_TIMEOUT_SECONDS,
+    MAX_COMMAND_LIFETIME_SECONDS,
     MAX_CONTENT_BYTES,
     MAX_MESSAGE_BYTES,
+    MAX_TIMEOUT_SECONDS,
     PROTOCOL_VERSION,
+    SUPPORTED_CAPABILITIES,
     ProtocolError,
     canonical_json,
     digest,
     parse_json,
     validate_ack,
+    validate_capabilities,
     validate_command,
     validate_result,
 )
 
 __all__ = [
+    "CAPABILITY_EXTENDED_READS",
+    "EXTENDED_MAX_COMMAND_LIFETIME_SECONDS",
+    "EXTENDED_MAX_CONTENT_BYTES",
+    "EXTENDED_MAX_TIMEOUT_SECONDS",
+    "MAX_COMMAND_LIFETIME_SECONDS",
     "MAX_CONTENT_BYTES",
     "MAX_MESSAGE_BYTES",
+    "MAX_TIMEOUT_SECONDS",
     "PROTOCOL_VERSION",
+    "SUPPORTED_CAPABILITIES",
     "ProtocolError",
     "canonical_json",
     "digest",
     "parse_json",
     "validate_ack",
+    "validate_capabilities",
     "validate_command",
     "validate_result",
 ]

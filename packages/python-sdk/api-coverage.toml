@@ -695,6 +695,8 @@ watched_tags = ["*"]
 "GET /api/v1/storage-locations/{location_id}/directories" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/storage-locations/{location_id}/probe" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/storage-locations/{location_id}/probes" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/storage-locations/{location_id}/scan-nodes" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/dataset-sources/capabilities" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/dataset-sources" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/dataset-sources" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/dataset-sources/{source_id}" = { status = "uncovered", reason = "not-implemented" }

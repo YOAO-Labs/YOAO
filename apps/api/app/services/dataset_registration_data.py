@@ -39,6 +39,15 @@ _OPEN = _statement(
 _JOB = "run_id:uuid job_id:uuid task_id:text"
 _FENCE = f"{_JOB} generation:int4 token:uuid"
 _CLAIM = _statement("claim_directory_registration", f"{_JOB} node:text token:uuid")
+_RENEW_LEASE = _statement(
+    "renew_directory_registration_lease", f"{_FENCE} lease_seconds:int4"
+)
+_RECORD_SYNC_HANDOFF = _statement(
+    "record_registration_sync_handoff", "run_id:uuid handoff:jsonb"
+)
+_COMPLETE_SYNC_HANDOFF = _statement(
+    "handoff_directory_sync_after_registration", "run_id:uuid completed_at:timestamptz"
+)
 _NEXT = _statement("next_directory_registration_entry", _FENCE)
 _RECORD = _statement(
     "record_directory_registration_entry",
@@ -224,6 +233,39 @@ def _fence_values(run, job, fence):
 
 async def claim(db, run, job, node, token):
     return await _scalar(db, _CLAIM, **_job_values(run, job), node=node, token=token)
+
+
+async def renew_lease(db, run_id, job_id, task_id, fence, *, lease_seconds: int = 60):
+    return await _scalar(
+        db,
+        _RENEW_LEASE,
+        run_id=run_id,
+        job_id=job_id,
+        task_id=task_id,
+        generation=fence[0],
+        token=fence[1],
+        lease_seconds=lease_seconds,
+    )
+
+
+async def record_sync_handoff(db, run_id, handoff: dict):
+    import json
+
+    return await _scalar(
+        db,
+        _RECORD_SYNC_HANDOFF,
+        run_id=run_id,
+        handoff=json.dumps(handoff),
+    )
+
+
+async def complete_sync_handoff(db, run_id, completed_at):
+    return await _scalar(
+        db,
+        _COMPLETE_SYNC_HANDOFF,
+        run_id=run_id,
+        completed_at=completed_at,
+    )
 
 
 async def next_entry(db, run, job, fence):

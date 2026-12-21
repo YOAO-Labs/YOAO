@@ -758,9 +758,17 @@
             "title": "Bandwidth Bytes Per Second",
             "type": "integer"
           },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Capabilities",
+            "type": "array"
+          },
           "max_bytes": {
             "default": 67108864,
-            "maximum": 67108864.0,
+            "maximum": 5368709120.0,
             "minimum": 1.0,
             "title": "Max Bytes",
             "type": "integer"
@@ -1174,8 +1182,16 @@
             "title": "Bandwidth Bytes Per Second",
             "type": "integer"
           },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Capabilities",
+            "type": "array"
+          },
           "max_bytes": {
-            "maximum": 67108864.0,
+            "maximum": 5368709120.0,
             "minimum": 1.0,
             "title": "Max Bytes",
             "type": "integer"
@@ -7763,6 +7779,32 @@
           "h"
         ],
         "title": "BboxGeometry",
+        "type": "object"
+      },
+      "BinPointLayoutOut": {
+        "properties": {
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "stride_bytes": {
+            "title": "Stride Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "stride_bytes",
+          "fields"
+        ],
+        "title": "BinPointLayoutOut",
         "type": "object"
       },
       "Body_accept_prediction_api_v1_tasks__task_id__predictions__prediction_id__accept_post": {
@@ -17170,6 +17212,23 @@
       "DatasetRegistrationConfirm": {
         "additionalProperties": false,
         "properties": {
+          "enable_periodic_sync": {
+            "default": false,
+            "title": "Enable Periodic Sync",
+            "type": "boolean"
+          },
+          "expected_schedule_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Schedule Revision"
+          },
           "scope": {
             "default": "all_safe",
             "enum": [
@@ -17177,6 +17236,12 @@
               "additions_only"
             ],
             "title": "Scope",
+            "type": "string"
+          },
+          "sync_timezone": {
+            "default": "UTC",
+            "maxLength": 64,
+            "title": "Sync Timezone",
             "type": "string"
           }
         },
@@ -17370,6 +17435,17 @@
             "title": "Counts",
             "type": "object"
           },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -17395,9 +17471,30 @@
             "title": "Id",
             "type": "string"
           },
+          "initiator": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "scheduled"
+            ],
+            "title": "Initiator",
+            "type": "string"
+          },
           "ownership_mode": {
             "title": "Ownership Mode",
             "type": "string"
+          },
+          "periodic_sync_handoff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Periodic Sync Handoff"
           },
           "phase": {
             "title": "Phase",
@@ -17752,6 +17849,17 @@
             "title": "Counts",
             "type": "object"
           },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -17775,6 +17883,15 @@
           "id": {
             "format": "uuid",
             "title": "Id",
+            "type": "string"
+          },
+          "initiator": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "scheduled"
+            ],
+            "title": "Initiator",
             "type": "string"
           },
           "phase": {
@@ -17888,6 +18005,30 @@
           "selected"
         ],
         "title": "DatasetSceneOptions",
+        "type": "object"
+      },
+      "DatasetSourceCapabilitiesOut": {
+        "properties": {
+          "bin_point_layouts": {
+            "items": {
+              "$ref": "#/components/schemas/BinPointLayoutOut"
+            },
+            "title": "Bin Point Layouts",
+            "type": "array"
+          },
+          "modalities": {
+            "items": {
+              "$ref": "#/components/schemas/SourceModalityCapabilityOut"
+            },
+            "title": "Modalities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "modalities",
+          "bin_point_layouts"
+        ],
+        "title": "DatasetSourceCapabilitiesOut",
         "type": "object"
       },
       "DatasetSourceChangeList": {
@@ -18130,6 +18271,23 @@
       "DatasetSourceCreate": {
         "additionalProperties": false,
         "properties": {
+          "bin_layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "xyz_f32",
+                  "xyzi_f32",
+                  "xyzir_f32",
+                  "xyzrgb_f32"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bin Layout"
+          },
           "cache_policy": {
             "default": "preview",
             "enum": [
@@ -18264,6 +18422,17 @@
                 "type": "null"
               }
             ]
+          },
+          "bin_layout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bin Layout"
           },
           "cache_policy": {
             "enum": [
@@ -62940,6 +63109,61 @@
         "title": "SourceExternalProtectionUpdate",
         "type": "object"
       },
+      "SourceFormatPresetOut": {
+        "properties": {
+          "default_selected": {
+            "title": "Default Selected",
+            "type": "boolean"
+          },
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extensions",
+            "type": "array"
+          },
+          "file_kind": {
+            "enum": [
+              "image",
+              "video",
+              "point_cloud",
+              "calib"
+            ],
+            "title": "File Kind",
+            "type": "string"
+          },
+          "globs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Globs",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "requires_explicit_layout": {
+            "title": "Requires Explicit Layout",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "file_kind",
+          "extensions",
+          "globs",
+          "default_selected",
+          "requires_explicit_layout"
+        ],
+        "title": "SourceFormatPresetOut",
+        "type": "object"
+      },
       "SourceFreshness": {
         "description": "Per-source freshness entry (plan §6.3 — partial failure must not erase\nother trustworthy sources).",
         "properties": {
@@ -63084,6 +63308,84 @@
         "title": "SourceLifecycleImpact",
         "type": "object"
       },
+      "SourceModalityCapabilityOut": {
+        "properties": {
+          "content_verified": {
+            "title": "Content Verified",
+            "type": "boolean"
+          },
+          "data_type": {
+            "enum": [
+              "image",
+              "video",
+              "point_cloud",
+              "multimodal",
+              "other"
+            ],
+            "title": "Data Type",
+            "type": "string"
+          },
+          "formats": {
+            "items": {
+              "$ref": "#/components/schemas/SourceFormatPresetOut"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "mount_supported": {
+            "title": "Mount Supported",
+            "type": "boolean"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "registrable": {
+            "$ref": "#/components/schemas/SourceOwnershipFlagsOut"
+          },
+          "renderable": {
+            "$ref": "#/components/schemas/SourceOwnershipFlagsOut"
+          },
+          "scan_candidate": {
+            "title": "Scan Candidate",
+            "type": "boolean"
+          },
+          "supports_temporal_mount": {
+            "title": "Supports Temporal Mount",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data_type",
+          "mount_supported",
+          "scan_candidate",
+          "content_verified",
+          "registrable",
+          "renderable",
+          "supports_temporal_mount",
+          "formats"
+        ],
+        "title": "SourceModalityCapabilityOut",
+        "type": "object"
+      },
       "SourceMoveCandidate": {
         "properties": {
           "candidate_sha256": {
@@ -63148,6 +63450,24 @@
           "items"
         ],
         "title": "SourceMoveCandidateList",
+        "type": "object"
+      },
+      "SourceOwnershipFlagsOut": {
+        "properties": {
+          "managed_copy": {
+            "title": "Managed Copy",
+            "type": "boolean"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reference",
+          "managed_copy"
+        ],
+        "title": "SourceOwnershipFlagsOut",
         "type": "object"
       },
       "SourceRevisionAccept": {
@@ -64117,6 +64437,18 @@
             "title": "Kind",
             "type": "string"
           },
+          "location_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Id"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -65061,6 +65393,17 @@
             "title": "Original Cache Ttl Seconds",
             "type": "integer"
           },
+          "reference_denial_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Denial Code"
+          },
           "relative_path": {
             "anyOf": [
               {
@@ -65237,6 +65580,17 @@
             "default": 86400,
             "title": "Original Cache Ttl Seconds",
             "type": "integer"
+          },
+          "reference_denial_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Denial Code"
           },
           "relative_path": {
             "anyOf": [
@@ -68116,6 +68470,280 @@
         "title": "StorageReferenceEvidence",
         "type": "object"
       },
+      "StorageScanAccessEndpointOut": {
+        "properties": {
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "kind": {
+            "const": "agent",
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "measured_at": {
+            "format": "date-time",
+            "title": "Measured At",
+            "type": "string"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "root_qualified": {
+            "title": "Root Qualified",
+            "type": "boolean"
+          },
+          "site_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Name"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "online",
+          "state",
+          "reason_code",
+          "root_qualified",
+          "measured_at"
+        ],
+        "title": "StorageScanAccessEndpointOut",
+        "type": "object"
+      },
+      "StorageScanNodeOut": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "needs_probe": {
+            "title": "Needs Probe",
+            "type": "boolean"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "probe_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Code"
+          },
+          "probe_ok": {
+            "title": "Probe Ok",
+            "type": "boolean"
+          },
+          "probe_status": {
+            "enum": [
+              "verified",
+              "unprobed",
+              "stale",
+              "failed",
+              "missing_list_capability"
+            ],
+            "title": "Probe Status",
+            "type": "string"
+          },
+          "stale_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "location_disabled",
+                  "config_revision_changed",
+                  "maintenance_revision_changed",
+                  "probe_expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Reason"
+          },
+          "unusable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unusable Reason"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_id",
+          "online",
+          "usable",
+          "verified",
+          "needs_probe",
+          "probe_status",
+          "probe_ok"
+        ],
+        "title": "StorageScanNodeOut",
+        "type": "object"
+      },
+      "StorageScanNodesOut": {
+        "properties": {
+          "access_endpoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorageScanAccessEndpointOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Node Id"
+          },
+          "discovery_status": {
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "title": "Discovery Status",
+            "type": "string"
+          },
+          "location_id": {
+            "format": "uuid",
+            "title": "Location Id",
+            "type": "string"
+          },
+          "location_kind": {
+            "title": "Location Kind",
+            "type": "string"
+          },
+          "measured_at": {
+            "format": "date-time",
+            "title": "Measured At",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/StorageScanNodeOut"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "reference_denial_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Denial Code"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "multiple_unverified",
+              "discovery_unavailable",
+              "no_online_workers",
+              "access_endpoint_offline",
+              "location_not_qualified"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "location_id",
+          "location_kind",
+          "status",
+          "discovery_status",
+          "nodes",
+          "measured_at"
+        ],
+        "title": "StorageScanNodesOut",
+        "type": "object"
+      },
       "StorageSourceDiagnostics": {
         "properties": {
           "preflight": {
@@ -70902,6 +71530,17 @@
               }
             ],
             "title": "Axis Convention"
+          },
+          "bin_layout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bin Layout"
           },
           "cameras": {
             "items": {
@@ -81140,13 +81779,116 @@
       },
       "VerifiedScanContent": {
         "properties": {
+          "calib_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calib Format"
+          },
+          "codec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codec"
+          },
+          "container": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "file_type": {
+            "default": "image",
+            "title": "File Type",
+            "type": "string"
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fps"
+          },
           "height": {
-            "title": "Height",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
           },
           "media_type": {
             "title": "Media Type",
             "type": "string"
+          },
+          "point_cloud_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point Cloud Format"
+          },
+          "point_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point Count"
+          },
+          "point_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point Fields"
           },
           "sha256": {
             "title": "Sha256",
@@ -81157,16 +81899,21 @@
             "type": "integer"
           },
           "width": {
-            "title": "Width",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
           }
         },
         "required": [
           "sha256",
           "size_bytes",
-          "media_type",
-          "width",
-          "height"
+          "media_type"
         ],
         "title": "VerifiedScanContent",
         "type": "object"
@@ -99211,6 +99958,24 @@
       },
       "post": {
         "operationId": "create_source_api_v1_dataset_sources_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -99249,6 +100014,32 @@
           }
         ],
         "summary": "Create Source",
+        "tags": [
+          "dataset-sources"
+        ]
+      }
+    },
+    "/api/v1/dataset-sources/capabilities": {
+      "get": {
+        "operationId": "source_capabilities_api_v1_dataset_sources_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetSourceCapabilitiesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Source Capabilities",
         "tags": [
           "dataset-sources"
         ]
@@ -131388,6 +132179,54 @@
           }
         ],
         "summary": "Probes",
+        "tags": [
+          "storage-locations"
+        ]
+      }
+    },
+    "/api/v1/storage-locations/{location_id}/scan-nodes": {
+      "get": {
+        "operationId": "scan_nodes_api_v1_storage_locations__location_id__scan_nodes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "location_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Location Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageScanNodesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Scan Nodes",
         "tags": [
           "storage-locations"
         ]

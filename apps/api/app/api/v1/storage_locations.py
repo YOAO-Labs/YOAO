@@ -77,6 +77,7 @@ from app.schemas.storage_location import (
     StorageSourceSummary,
     StorageProbeOut,
     StorageProbeRequest,
+    StorageScanNodesOut,
 )
 from app.services import storage_registry_data as registry
 from app.schemas.storage_cache import (
@@ -1164,7 +1165,7 @@ async def probe(
                 api_key_id=key_id,
                 key_proof=key_proof,
             )
-            if payload.node_id == "api" or location.kind == "agent"
+            if payload.node_id == "api"
             else await asyncio.wait_for(
                 asyncio.to_thread(
                     _probe_worker,
@@ -1224,9 +1225,10 @@ async def probe(
         detail={"ok": result["ok"], "code": result["code"]},
     )
     await db.commit()
-    row = await registry.get_probe(
-        db, location_id, svc.probe_node_id(location, node_id)
+    lookup_node_id = (
+        node_id if payload.node_id != "api" else svc.probe_node_id(location, node_id)
     )
+    row = await registry.get_probe(db, location_id, lookup_node_id)
     return svc.probe_out(row, location)
 
 
@@ -1239,3 +1241,16 @@ async def probes(
     location = await svc.get_visible(db, location_id, actor)
     rows = await registry.probes(db, location_id)
     return [svc.probe_out(row, location) for row in rows]
+
+
+@router.get("/{location_id}/scan-nodes", response_model=StorageScanNodesOut)
+async def scan_nodes(
+    location_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: User = Depends(manager),
+):
+    assert_request_scopes(request, "datasets:read")
+    actor = await require_manager(db, actor.id)
+    location = await svc.get_visible(db, location_id, actor)
+    return await svc.scan_nodes(db, location, actor)

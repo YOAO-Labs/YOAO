@@ -9,6 +9,7 @@ import {
   getSettingsNavigation,
   getSystemRailMeta,
   getVisibleNavSections,
+  isStorageNavVisible,
   NAV,
   navSectionsForRole,
   pluginMarketSectionPath,
@@ -506,5 +507,61 @@ describe("workspace overview navigation", () => {
     expect(employeeItems[1].id).toBe("nav-dashboard");
     expect(employeeItems[1].active).toBe(true);
     expect(employeeItems[1].children?.find((sub) => sub.id === "emp-review")?.active).toBe(true);
+  });
+});
+
+describe("storage management role layering and desktop visibility boundary", () => {
+  it("shows full storage tree for super_admin and only locations + video-failures for project_admin", () => {
+    const superAssets = getVisibleNavSections("super_admin", ROLE_PAGE_ACCESS.super_admin).find(
+      (entry) => entry.id === "assets",
+    );
+    if (!superAssets) throw new Error("Expected assets section for super_admin");
+    const superItems = buildSectionTreeItems({
+      section: superAssets,
+      pathname: "/storage",
+      search: "?tab=locations",
+      role: "super_admin",
+      reviewCount: 0,
+      preAnnotatedTotal: 0,
+      failedTotal: 0,
+    });
+    const superStorage = superItems.find((item) => item.id === "nav-storage");
+    expect(superStorage?.children?.map((c) => c.id)).toEqual([
+      "storage-locations",
+      "storage-agents",
+      "storage-bindings",
+      "storage-migration",
+      "storage-usage",
+      "storage-video-failures",
+    ]);
+
+    const projectAdminAssets = getVisibleNavSections(
+      "project_admin",
+      ROLE_PAGE_ACCESS.project_admin,
+    ).find((entry) => entry.id === "assets");
+    if (!projectAdminAssets) throw new Error("Expected assets section for project_admin");
+    const projectAdminItems = buildSectionTreeItems({
+      section: projectAdminAssets,
+      pathname: "/storage",
+      search: "?tab=locations",
+      role: "project_admin",
+      reviewCount: 0,
+      preAnnotatedTotal: 0,
+      failedTotal: 0,
+    });
+    const projectAdminStorage = projectAdminItems.find((item) => item.id === "nav-storage");
+    expect(projectAdminStorage?.children?.map((c) => c.id)).toEqual([
+      "storage-locations",
+      "storage-video-failures",
+    ]);
+  });
+
+  it("hides storage navigation in desktop mode and for non-admin roles", () => {
+    expect(isStorageNavVisible("super_admin")).toBe(true);
+    expect(isStorageNavVisible("project_admin")).toBe(true);
+    expect(isStorageNavVisible("employee")).toBe(false);
+    expect(isStorageNavVisible("viewer")).toBe(false);
+    expect(isStorageNavVisible("super_admin", { desktopMode: true })).toBe(false);
+    expect(isStorageNavVisible("project_admin", { desktopMode: true })).toBe(false);
   });
 });

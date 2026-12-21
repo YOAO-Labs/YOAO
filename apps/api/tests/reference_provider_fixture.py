@@ -35,7 +35,7 @@ class ProviderReference(reference_storage.RegisteredReference):
             return self.reader.scan_directory(path)
 
     @contextmanager
-    def content_file(self, base, path, *, expected=None):
+    def content_file(self, base, path, *, expected=None, timeout_seconds=10.0):
         with (
             _map_provider_failure(),
             self.reader.content_file(base, path, expected=expected) as result,

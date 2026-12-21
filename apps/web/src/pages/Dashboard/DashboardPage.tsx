@@ -204,8 +204,8 @@ export function DashboardPage() {
           <>
             <Can permission="dataset.create">
               <Button size="sm" onClick={() => setImportOpen(true)}>
-                <Icon name="upload" size={14} />
-                导入数据集
+                <Icon name="plus" size={14} />
+                新建数据集
               </Button>
               <ImportDatasetWizard
                 open={importOpen}

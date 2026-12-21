@@ -176,7 +176,10 @@ async def validate_write_context(db, location, source, *, snapshot=None):
     return dataset
 
 
-async def create_source(db, payload, actor, *, api_key_id=None):
+async def create_source(
+    db, payload, actor, *, api_key_id=None, idempotency_key: str | None = None
+):
+    from sqlalchemy.exc import IntegrityError
     from app.services.dataset_source_access import key_authority
 
     proof = await key_authority(db, actor, api_key_id, "datasets:write")
@@ -203,24 +206,38 @@ async def create_source(db, payload, actor, *, api_key_id=None):
         for pattern in [*payload.include_globs, *payload.exclude_globs]
     ):
         raise HTTPException(422, "Invalid source filter")
-    source_id = await data.create_source(
-        db,
-        actor.id,
-        payload.dataset_id,
-        location.id,
-        payload.name,
-        payload.ownership_mode,
-        payload.cache_policy,
-        payload.model_dump(
-            include={
-                "relative_path",
-                "node_id",
-                "recursive",
-                "include_globs",
-                "exclude_globs",
-            }
-        ),
+    config_payload = payload.model_dump(
+        include={
+            "relative_path",
+            "node_id",
+            "recursive",
+            "include_globs",
+            "exclude_globs",
+        }
     )
+    if payload.bin_layout is not None:
+        config_payload["bin_layout"] = payload.bin_layout
+    if idempotency_key is not None:
+        config_payload["_idempotency_key"] = idempotency_key
+    try:
+        source_id = await data.create_source(
+            db,
+            actor.id,
+            payload.dataset_id,
+            location.id,
+            payload.name,
+            payload.ownership_mode,
+            payload.cache_policy,
+            config_payload,
+        )
+    except IntegrityError as exc:
+        if "dataset_source_idempotency_conflict" in str(
+            exc
+        ) or "uq_dataset_sources_create_idempotency_key" in str(exc):
+            raise HTTPException(
+                409, detail={"code": "dataset_source_idempotency_conflict"}
+            ) from None
+        raise
     if source_id is None:
         raise HTTPException(404, "Dataset source not found")
     return await data.lock_source(db, source_id)
@@ -297,7 +314,9 @@ async def start_scan(db, source_id, actor, *, api_key_id=None):
     anchor = await locations.node_anchor(db, location, node)
     if anchor is None:
         raise HTTPException(409, "Worker root identity is not verified")
-    probe = await get_probe(db, location.id, locations.probe_node_id(location, node))
+    probe = await get_probe(db, location.id, node) or await get_probe(
+        db, location.id, locations.probe_node_id(location, node)
+    )
     run_id = await data.start(
         db,
         actor.id,
@@ -427,6 +446,8 @@ async def claim(db, run_id, task_id, node_id):
         return None
     if location.kind == "agent":
         probe = await get_probe(
+            db, location.id, f"worker:{node_id}"
+        ) or await get_probe(
             db, location.id, locations.probe_node_id(location, f"worker:{node_id}")
         )
         host_id = probe.result.get("host_id") if probe is not None else None

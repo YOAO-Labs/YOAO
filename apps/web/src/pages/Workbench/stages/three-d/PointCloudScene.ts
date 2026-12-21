@@ -54,6 +54,7 @@ import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "../../eng
 import { isSoftwareAdapter } from "../../engine-gpu/schemas";
 import { readUnifiedWebGpuExperiment } from "../../engine-gpu/unifiedGpuExperiment";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
+import type { BinPointLayout, PointCloudFormat } from "./geometry/pointcloudDecoders";
 import {
   computePointCloudModeColors,
   type DecodedPointCloudFrame,
@@ -203,6 +204,8 @@ export interface PointCloudLoadOptions {
   shouldCommit?: () => boolean;
   visible?: boolean;
   preserveView?: boolean;
+  pointCloudFormat?: PointCloudFormat;
+  binLayout?: BinPointLayout | null;
 }
 
 export interface OctreeLodLoadOptions extends PointCloudLoadOptions {
@@ -959,7 +962,10 @@ export class PointCloudScene {
     options: PointCloudLoadOptions = {},
   ): Promise<PointCloudStats> {
     this.cancelOctreeLodSession();
-    const frame = await loadTimedDecodedPointCloudFrame(url, convention, this.decimateThreshold);
+    const frame = await loadTimedDecodedPointCloudFrame(url, convention, this.decimateThreshold, {
+      format: options.pointCloudFormat,
+      binLayout: options.binLayout,
+    });
     return this.commitDecodedFrame(frame, options);
   }
 

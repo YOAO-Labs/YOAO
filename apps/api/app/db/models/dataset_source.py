@@ -122,6 +122,10 @@ class DatasetScanRun(Base):
     def source_revision(self):
         return self.snapshot.get("source_revision", 0)
 
+    @property
+    def initiator(self):
+        return "scheduled" if self.snapshot.get("sync_source_id") else "manual"
+
     __table_args__ = (
         CheckConstraint(
             "status IN ('pending','running','completed','failed','cancelled')",
@@ -292,6 +296,17 @@ class DatasetRegistrationRun(Base):
     @property
     def registration_scope(self):
         return self.snapshot.get("registration_scope", "all_safe")
+
+    @property
+    def periodic_sync_handoff(self):
+        raw = self.snapshot.get("periodic_sync_handoff")
+        if not isinstance(raw, dict):
+            return None
+        return {
+            key: value
+            for key, value in raw.items()
+            if key not in {"key_proof", "api_key_id"}
+        }
 
 
 class DatasetRegistrationEntry(Base):

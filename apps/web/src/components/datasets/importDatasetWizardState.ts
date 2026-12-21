@@ -1,10 +1,11 @@
 import type { DatasetResponse } from "@/api/datasets";
 import type { LidarAxisConvention } from "@/pages/Workbench/stages/three-d/geometry/axisConvention";
 import type { QueueItem } from "@/utils/uploadQueue";
-import type { ImportTextDraft } from "./storageNavigation";
+import { createInitialSourceDraft, type DatasetSourceFormDraft } from "./DatasetSourceConfigForm";
+import type { SourceDatasetType } from "./datasetSourcePresets";
 
 export type Step = 1 | 2 | 3;
-export type UploadMode = "files" | "zip" | "connection";
+export type UploadMode = "files" | "zip" | "source";
 
 export interface ZipResult {
   added: number;
@@ -25,22 +26,33 @@ export interface DatasetMetadata {
   isTemporal: boolean;
 }
 
+export interface InitialDatasetContext {
+  id: string;
+  name?: string;
+  dataType: string;
+  isTemporal?: boolean;
+  axisConvention?: LidarAxisConvention | null;
+}
+
 export type WizardSource =
   | { mode: "files"; files: File[] }
   | { mode: "zip"; zipFile: File | null }
-  | {
-      mode: "connection";
-      connectionId: string;
-      sourcePath: string;
-      recursive: boolean;
-      includeGlobs: string;
-    };
+  | { mode: "source"; draft: DatasetSourceFormDraft };
 
-export type ConnectionSource = Extract<WizardSource, { mode: "connection" }>;
+export type MountSource = Extract<WizardSource, { mode: "source" }>;
+
+export type MountStage =
+  | "probing"
+  | "creating_dataset"
+  | "creating_source"
+  | "starting_scan"
+  | "ready"
+  | "error";
 
 export type WizardState =
   | {
       step: 1;
+      appendMode: boolean;
       source: WizardSource;
       metadata: DatasetMetadata;
       created: DatasetResponse | null;
@@ -48,6 +60,7 @@ export type WizardState =
     }
   | {
       step: 2;
+      appendMode: boolean;
       source: WizardSource;
       metadata: DatasetMetadata;
       created: DatasetResponse | null;
@@ -56,6 +69,7 @@ export type WizardState =
   | {
       step: 3;
       mode: "files";
+      appendMode: boolean;
       files: File[];
       items: Record<string, QueueItem>;
       running: boolean;
@@ -66,6 +80,7 @@ export type WizardState =
   | {
       step: 3;
       mode: "zip";
+      appendMode: boolean;
       zipFile: File;
       progress: number;
       running: boolean;
@@ -77,27 +92,25 @@ export type WizardState =
     }
   | {
       step: 3;
-      mode: "connection";
-      source: ConnectionSource;
-      jobId: string | null;
-      submitError: string | null;
-      retryable: boolean;
-      running: boolean;
+      mode: "source";
+      appendMode: boolean;
+      draft: DatasetSourceFormDraft;
+      sourceId: string | null;
+      scanId: string | null;
+      autoPreflightScanId: string | null;
+      stage: MountStage;
+      error: string | null;
       created: DatasetResponse | null;
       metadata: DatasetMetadata;
     };
 
 export type WizardAction =
-  | { type: "RESET" }
-  | { type: "APPLY_DRAFT"; draft: ImportTextDraft }
+  | { type: "RESET"; initialDataset?: InitialDatasetContext }
   | { type: "SET_MODE"; mode: UploadMode }
   | { type: "ADD_FILES"; incoming: File[] }
   | { type: "REMOVE_FILE"; index: number }
   | { type: "SET_ZIP_FILE"; file: File | null }
-  | { type: "SET_CONNECTION_ID"; connectionId: string }
-  | { type: "SET_SOURCE_PATH"; sourcePath: string; autoFillName: boolean }
-  | { type: "SET_RECURSIVE"; recursive: boolean }
-  | { type: "SET_INCLUDE_GLOBS"; includeGlobs: string }
+  | { type: "SET_SOURCE_DRAFT"; draft: DatasetSourceFormDraft }
   | { type: "SET_NAME"; name: string }
   | { type: "SET_DESCRIPTION"; description: string }
   | { type: "SET_DATA_TYPE"; dataType: string }
@@ -114,16 +127,42 @@ export type WizardAction =
   | { type: "ZIP_PROGRESS"; progress: number }
   | { type: "ZIP_SUCCEEDED"; result: ZipResult }
   | { type: "ZIP_FAILED"; error: string; aborted: boolean }
-  | { type: "BEGIN_CONNECTION_IMPORT" }
-  | { type: "CONNECTION_JOB_CREATED"; jobId: string }
-  | { type: "CONNECTION_SUBMIT_FAILED"; error: string; retryable: boolean }
-  | { type: "CONNECTION_SETTLED" };
+  | { type: "BEGIN_MOUNT_SOURCE" }
+  | { type: "MOUNT_SOURCE_STAGE"; stage: Exclude<MountStage, "ready" | "error"> }
+  | { type: "MOUNT_SOURCE_CREATED"; sourceId: string }
+  | { type: "MOUNT_SOURCE_READY"; scanId: string; autoPreflightScanId: string | null }
+  | { type: "MOUNT_SOURCE_FAILED"; error: string }
+  | { type: "MOUNT_BACK_TO_STEP_2" };
 
-export function lastPathSegment(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? "";
+export function isSourceMountSupported(dataType: string, isTemporal: boolean): boolean {
+  if (dataType === "image") return !isTemporal;
+  return dataType === "video" || dataType === "point_cloud" || dataType === "multimodal";
 }
 
-export function createInitialMetadata(): DatasetMetadata {
+export function toSourceDatasetType(dataType: string): SourceDatasetType {
+  if (dataType === "video" || dataType === "point_cloud" || dataType === "multimodal") {
+    return dataType;
+  }
+  return "image";
+}
+
+export function isMetadataValid(metadata: DatasetMetadata, appendMode = false): boolean {
+  if (appendMode) return true;
+  const trimmed = metadata.name.trim();
+  return trimmed.length >= 2 && trimmed.length <= 60;
+}
+
+export function createInitialMetadata(initialDataset?: InitialDatasetContext): DatasetMetadata {
+  if (initialDataset) {
+    return {
+      name: initialDataset.name ?? "",
+      nameTouched: true,
+      description: "",
+      dataType: initialDataset.dataType,
+      axisConvention: initialDataset.axisConvention ?? "iso_8855",
+      isTemporal: Boolean(initialDataset.isTemporal),
+    };
+  }
   return {
     name: "",
     nameTouched: false,
@@ -134,32 +173,29 @@ export function createInitialMetadata(): DatasetMetadata {
   };
 }
 
-export function createSourceForMode(mode: UploadMode): WizardSource {
+export function createSourceForMode(mode: UploadMode, dataType = "image"): WizardSource {
   if (mode === "files") return { mode: "files", files: [] };
   if (mode === "zip") return { mode: "zip", zipFile: null };
-  return {
-    mode: "connection",
-    connectionId: "",
-    sourcePath: "",
-    recursive: true,
-    includeGlobs: "",
-  };
+  return { mode: "source", draft: createInitialSourceDraft(toSourceDatasetType(dataType)) };
 }
 
-export function createInitialWizardState(): WizardState {
+export function createInitialWizardState(initialDataset?: InitialDatasetContext): WizardState {
+  const metadata = createInitialMetadata(initialDataset);
+  const appendMode = Boolean(initialDataset);
   return {
-    step: 1,
-    source: createSourceForMode("files"),
-    metadata: createInitialMetadata(),
+    step: appendMode ? 2 : 1,
+    appendMode,
+    source: createSourceForMode("files", metadata.dataType),
+    metadata,
     created: null,
     submitting: false,
   };
 }
 
-export function isSourceReady(source: WizardSource): boolean {
+export function isSourceReady(source: WizardSource, mountValidationError?: string | null): boolean {
   if (source.mode === "files") return source.files.length > 0;
   if (source.mode === "zip") return source.zipFile !== null;
-  return Boolean(source.connectionId);
+  return Boolean(source.draft.locationId && source.draft.nodeId) && !mountValidationError;
 }
 
 export function snapshotQueueItems(items: Map<string, QueueItem>): Record<string, QueueItem> {
@@ -170,49 +206,52 @@ export function snapshotQueueItems(items: Map<string, QueueItem>): Record<string
   return snapshot;
 }
 
+function adaptSourceForModality(
+  source: WizardSource,
+  dataType: string,
+  isTemporal: boolean,
+): WizardSource {
+  if (source.mode !== "source") return source;
+  if (!isSourceMountSupported(dataType, isTemporal)) {
+    return createSourceForMode("files", dataType);
+  }
+  const fresh = createInitialSourceDraft(toSourceDatasetType(dataType));
+  return {
+    mode: "source",
+    draft: {
+      ...fresh,
+      locationId: source.draft.locationId,
+      relativePath: source.draft.relativePath,
+      nodeId: source.draft.nodeId,
+      ownershipMode: source.draft.ownershipMode,
+      recursive: source.draft.recursive,
+      enablePeriodicSyncAfterConfirm: source.draft.enablePeriodicSyncAfterConfirm,
+    },
+  };
+}
+
 export function importDatasetWizardReducer(state: WizardState, action: WizardAction): WizardState {
   switch (action.type) {
     case "RESET":
-      return createInitialWizardState();
-
-    case "APPLY_DRAFT": {
-      if (state.step === 3) return state;
-      const { draft } = action;
-      const source: WizardSource =
-        draft.mode === "connection"
-          ? {
-              mode: "connection",
-              connectionId: draft.connectionId,
-              sourcePath: draft.sourcePath,
-              recursive: draft.recursive,
-              includeGlobs: draft.includeGlobs,
-            }
-          : createSourceForMode(draft.mode);
-      return {
-        ...state,
-        source,
-        metadata: {
-          name: draft.name,
-          nameTouched: draft.nameTouched,
-          description: draft.description,
-          dataType: draft.dataType,
-          axisConvention: draft.axisConvention as LidarAxisConvention,
-          isTemporal: draft.isTemporal,
-        },
-      };
-    }
+      return createInitialWizardState(action.initialDataset);
 
     case "SET_MODE": {
-      if (state.step !== 1 || state.submitting) return state;
+      if (state.step !== 2 || state.submitting) return state;
+      if (
+        action.mode === "source" &&
+        !isSourceMountSupported(state.metadata.dataType, state.metadata.isTemporal)
+      ) {
+        return state;
+      }
       if (state.source.mode === action.mode) return state;
       return {
         ...state,
-        source: createSourceForMode(action.mode),
+        source: createSourceForMode(action.mode, state.metadata.dataType),
       };
     }
 
     case "ADD_FILES": {
-      if (state.step !== 1 || state.source.mode !== "files" || state.submitting) return state;
+      if (state.step !== 2 || state.source.mode !== "files" || state.submitting) return state;
       const valid = action.incoming.filter((f) => f.size > 0);
       if (valid.length === 0) return state;
       const seen = new Set(state.source.files.map((f) => `${f.name}::${f.size}`));
@@ -231,7 +270,7 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "REMOVE_FILE": {
-      if (state.step !== 1 || state.source.mode !== "files" || state.submitting) return state;
+      if (state.step !== 2 || state.source.mode !== "files" || state.submitting) return state;
       return {
         ...state,
         source: {
@@ -242,53 +281,23 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_ZIP_FILE": {
-      if (state.step !== 1 || state.source.mode !== "zip" || state.submitting) return state;
+      if (state.step !== 2 || state.source.mode !== "zip" || state.submitting) return state;
       return {
         ...state,
         source: { mode: "zip", zipFile: action.file },
       };
     }
 
-    case "SET_CONNECTION_ID": {
-      if (state.step !== 1 || state.source.mode !== "connection" || state.submitting) return state;
+    case "SET_SOURCE_DRAFT": {
+      if (state.step !== 2 || state.source.mode !== "source" || state.submitting) return state;
       return {
         ...state,
-        source: { ...state.source, connectionId: action.connectionId },
-      };
-    }
-
-    case "SET_SOURCE_PATH": {
-      if (state.step !== 1 || state.source.mode !== "connection" || state.submitting) return state;
-      const seg = lastPathSegment(action.sourcePath);
-      const nextMetadata =
-        action.autoFillName && !state.metadata.nameTouched && seg
-          ? { ...state.metadata, name: seg }
-          : state.metadata;
-      return {
-        ...state,
-        source: { ...state.source, sourcePath: action.sourcePath },
-        metadata: nextMetadata,
-      };
-    }
-
-    case "SET_RECURSIVE": {
-      if (state.step !== 1 || state.source.mode !== "connection" || state.submitting) return state;
-      return {
-        ...state,
-        source: { ...state.source, recursive: action.recursive },
-      };
-    }
-
-    case "SET_INCLUDE_GLOBS": {
-      if (state.step !== 1 || state.source.mode !== "connection" || state.submitting) return state;
-      return {
-        ...state,
-        source: { ...state.source, includeGlobs: action.includeGlobs },
+        source: { mode: "source", draft: action.draft },
       };
     }
 
     case "SET_NAME": {
-      if (state.step === 3 || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting) return state;
       return {
         ...state,
         metadata: { ...state.metadata, name: action.name, nameTouched: true },
@@ -296,7 +305,7 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_DESCRIPTION": {
-      if (state.step === 3 || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting) return state;
       return {
         ...state,
         metadata: { ...state.metadata, description: action.description },
@@ -304,15 +313,16 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_DATA_TYPE": {
-      if (state.step === 3 || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting) return state;
       return {
         ...state,
         metadata: { ...state.metadata, dataType: action.dataType, isTemporal: false },
+        source: adaptSourceForModality(state.source, action.dataType, false),
       };
     }
 
     case "SET_AXIS_CONVENTION": {
-      if (state.step === 3 || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting) return state;
       return {
         ...state,
         metadata: { ...state.metadata, axisConvention: action.axisConvention },
@@ -320,18 +330,30 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "SET_IS_TEMPORAL": {
-      if (state.step === 3 || state.submitting) return state;
+      if (state.step !== 1 || state.appendMode || state.submitting) return state;
       return {
         ...state,
         metadata: { ...state.metadata, isTemporal: action.isTemporal },
+        source: adaptSourceForModality(state.source, state.metadata.dataType, action.isTemporal),
       };
     }
 
     case "GO_TO_STEP_2": {
-      if (state.step !== 1 || state.submitting || !isSourceReady(state.source)) return state;
+      if (
+        state.step !== 1 ||
+        state.submitting ||
+        !isMetadataValid(state.metadata, state.appendMode)
+      ) {
+        return state;
+      }
       return {
         step: 2,
-        source: state.source,
+        appendMode: state.appendMode,
+        source: adaptSourceForModality(
+          state.source,
+          state.metadata.dataType,
+          state.metadata.isTemporal,
+        ),
         metadata: state.metadata,
         created: state.created,
         submitting: false,
@@ -339,9 +361,10 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "GO_TO_STEP_1": {
-      if (state.step !== 2 || state.submitting) return state;
+      if (state.step !== 2 || state.appendMode || state.submitting) return state;
       return {
         step: 1,
+        appendMode: false,
         source: state.source,
         metadata: state.metadata,
         created: state.created,
@@ -359,11 +382,12 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
     }
 
     case "BEGIN_FILES_UPLOAD": {
-      if (state.step === 3) return state;
+      if (state.step !== 2) return state;
       if (state.source.mode !== "files" || state.source.files.length === 0) return state;
       return {
         step: 3,
         mode: "files",
+        appendMode: state.appendMode,
         files: state.source.files,
         items: action.items,
         running: true,
@@ -403,10 +427,11 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
           error: null,
         };
       }
-      if (state.source.mode !== "zip" || !state.source.zipFile) return state;
+      if (state.step !== 2 || state.source.mode !== "zip" || !state.source.zipFile) return state;
       return {
         step: 3,
         mode: "zip",
+        appendMode: state.appendMode,
         zipFile: state.source.zipFile,
         progress: 0,
         running: true,
@@ -447,56 +472,91 @@ export function importDatasetWizardReducer(state: WizardState, action: WizardAct
       };
     }
 
-    case "BEGIN_CONNECTION_IMPORT": {
+    case "BEGIN_MOUNT_SOURCE": {
       if (state.step === 3) {
-        if (state.mode !== "connection" || state.running) return state;
+        if (state.mode !== "source" || state.stage !== "error") return state;
         return {
           ...state,
-          jobId: null,
-          submitError: null,
-          retryable: false,
-          running: true,
+          stage: state.sourceId ? "starting_scan" : "probing",
+          error: null,
         };
       }
-      if (state.source.mode !== "connection" || !state.source.connectionId) return state;
+      if (
+        state.step !== 2 ||
+        state.source.mode !== "source" ||
+        !state.source.draft.locationId ||
+        !state.source.draft.nodeId
+      ) {
+        return state;
+      }
       return {
         step: 3,
-        mode: "connection",
-        source: state.source,
-        jobId: null,
-        submitError: null,
-        retryable: false,
-        running: true,
+        mode: "source",
+        appendMode: state.appendMode,
+        draft: state.source.draft,
+        sourceId: null,
+        scanId: null,
+        autoPreflightScanId: null,
+        stage: "probing",
+        error: null,
         created: state.created,
         metadata: state.metadata,
       };
     }
 
-    case "CONNECTION_JOB_CREATED": {
-      if (state.step !== 3 || state.mode !== "connection") return state;
+    case "MOUNT_SOURCE_STAGE": {
+      if (state.step !== 3 || state.mode !== "source") return state;
       return {
         ...state,
-        jobId: action.jobId,
-        submitError: null,
-        retryable: false,
+        stage: action.stage,
+        error: null,
       };
     }
 
-    case "CONNECTION_SUBMIT_FAILED": {
-      if (state.step !== 3 || state.mode !== "connection") return state;
+    case "MOUNT_SOURCE_CREATED": {
+      if (state.step !== 3 || state.mode !== "source") return state;
       return {
         ...state,
-        submitError: action.error,
-        retryable: action.retryable,
-        running: false,
+        sourceId: action.sourceId,
       };
     }
 
-    case "CONNECTION_SETTLED": {
-      if (state.step !== 3 || state.mode !== "connection") return state;
+    case "MOUNT_SOURCE_READY": {
+      if (state.step !== 3 || state.mode !== "source") return state;
       return {
         ...state,
-        running: false,
+        scanId: action.scanId,
+        autoPreflightScanId: action.autoPreflightScanId,
+        stage: "ready",
+        error: null,
+      };
+    }
+
+    case "MOUNT_SOURCE_FAILED": {
+      if (state.step !== 3 || state.mode !== "source") return state;
+      return {
+        ...state,
+        stage: "error",
+        error: action.error,
+      };
+    }
+
+    case "MOUNT_BACK_TO_STEP_2": {
+      if (
+        state.step !== 3 ||
+        state.mode !== "source" ||
+        state.stage !== "error" ||
+        state.sourceId
+      ) {
+        return state;
+      }
+      return {
+        step: 2,
+        appendMode: state.appendMode,
+        source: { mode: "source", draft: state.draft },
+        metadata: state.metadata,
+        created: state.created,
+        submitting: false,
       };
     }
   }

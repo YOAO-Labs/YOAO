@@ -1,7 +1,7 @@
 """Qualify the immutable binding and physical source of a directory reference."""
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import uuid
 
 from fastapi import HTTPException
@@ -25,18 +25,37 @@ class _ReferenceState:
     maintenance_revision: int
     source_locator: dict
 
+    def pin_original(self, source):
+        return replace(
+            source,
+            location_id=self.location.id,
+            location_revision=self.location.config_revision,
+            maintenance_revision=self.maintenance_revision,
+        )
 
-async def reference_state(db, item_id, actor, *, task_id=None, task_authorizer=None):
+
+async def reference_state(
+    db, item_id, actor, *, task_id=None, link_id=None, task_authorizer=None
+):
     actor_id = access._actor_id(actor)
+    task = None
     if task_id is None:
         await access.require_manager(db, actor_id)
     else:
         from app.services import task_access
-        from app.services.original_sources import resolve_task_relation
+        from app.services.original_sources import (
+            resolve_task_link,
+            resolve_task_relation,
+        )
 
-        relation = await resolve_task_relation(db, task_id)
-        if relation.item_id != item_id:
-            raise HTTPException(404, "Task not found")
+        if link_id is not None:
+            linked = await resolve_task_link(db, task_id, link_id)
+            if linked.item_id != item_id:
+                raise HTTPException(404, "Task link not found")
+        else:
+            relation = await resolve_task_relation(db, task_id)
+            if relation.item_id != item_id:
+                raise HTTPException(404, "Task not found")
         task = await get_core_row(db, task_row, task_id, populate_existing=True)
         if task is None:
             raise HTTPException(404, "Task not found")
@@ -44,13 +63,15 @@ async def reference_state(db, item_id, actor, *, task_id=None, task_authorizer=N
             await task_authorizer(db, task, actor)
         else:
             await task_access.assert_task_visible(db, task, actor_id)
-    state = await reference_binding_state(db, item_id, task=task if task_id else None)
+    state = await reference_binding_state(
+        db, item_id, task=task if task_id else None, link_id=link_id
+    )
     if task_id is None:
         await access.require_source(db, state.facts.source_id, actor)
     return state
 
 
-async def reference_binding_state(db, item_id, *, task=None):
+async def reference_binding_state(db, item_id, *, task=None, link_id=None):
     """Validate one immutable binding; callers must authorize its exact content."""
     if db.autoflush:
         await db.flush()
@@ -105,7 +126,7 @@ async def reference_binding_state(db, item_id, *, task=None):
         or facts.sha256 != receipt["sha256"]
         or facts.size_bytes != receipt["size_bytes"]
         or facts.file_path != reference_key(item_id, facts.sha256)
-        or (task is not None and task.file_path != facts.file_path)
+        or (task is not None and link_id is None and task.file_path != facts.file_path)
     ):
         raise snapshots.ContentError("content_binding_changed")
     maintenance_revision = await storage_access.check(db, location.id)
@@ -116,9 +137,19 @@ async def reference_binding_state(db, item_id, *, task=None):
 
 def logical_context(state):
     facts, location = state.facts, state.location
+    from app.services.dataset_source_capabilities import classify_extension
+
+    receipt = facts.content_receipt if isinstance(facts.content_receipt, dict) else {}
+    source_cfg = facts.source_config if isinstance(facts.source_config, dict) else {}
+    file_type = (
+        receipt.get("file_type")
+        or classify_extension(facts.relative_path or "")
+        or "image"
+    )
 
     return deepcopy(
         dict(
+            dataset_id=facts.dataset_id,
             source_id=facts.source_id,
             location_id=location.id,
             location_kind=location.kind,
@@ -128,6 +159,11 @@ def logical_context(state):
             size=facts.size_bytes,
             width=facts.width,
             height=facts.height,
+            file_type=file_type,
+            relative_path=facts.relative_path,
+            bin_layout=source_cfg.get("bin_layout") or receipt.get("bin_layout"),
+            axis_convention=source_cfg.get("axis_convention")
+            or receipt.get("axis_convention"),
             accepted_revision_id=facts.accepted_revision_id,
             source_revision=facts.source_revision,
             location_revision=location.config_revision,

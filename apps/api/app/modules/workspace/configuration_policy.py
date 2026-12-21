@@ -40,7 +40,7 @@ _DATA_TYPE_TO_LEGACY_TYPE_KEY = {
     "video": "video-track",
     "lidar": "lidar",
 }
-_LIDAR_DATA_TYPES = ("lidar", "point_cloud", "pointcloud")
+_LIDAR_DATA_TYPES = ("lidar", "point_cloud", "pointcloud", "multimodal")
 
 
 @dataclass(frozen=True)

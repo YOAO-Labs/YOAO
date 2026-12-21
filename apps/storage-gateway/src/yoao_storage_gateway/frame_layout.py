@@ -34,6 +34,7 @@ class PreparedDatasetItem:
     scene_id: uuid.UUID | None = None
     frame_index: int | None = None
     logical_path: str | None = None
+    source_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,27 +113,35 @@ def logical_asset_path(item: PreparedDatasetItem) -> str:
 
 
 def source_ingest_logical_path(metadata: object) -> str | None:
-    """Read a valid native source-ingest logical path from detached metadata."""
+    """Read a valid logical path from native source_ingest or directory DatasetSource metadata."""
     if not isinstance(metadata, Mapping):
         return None
     marker = metadata.get("source_ingest")
-    if not isinstance(marker, Mapping):
-        return None
-    operation_id = marker.get("operation_id")
-    relpath = marker.get("relpath")
-    if not isinstance(operation_id, str) or not isinstance(relpath, str) or not relpath:
-        return None
-    try:
-        uuid.UUID(operation_id)
-    except ValueError:
-        return None
+    if isinstance(marker, Mapping):
+        operation_id = marker.get("operation_id")
+        relpath = marker.get("relpath")
+        if isinstance(operation_id, str) and isinstance(relpath, str) and relpath:
+            try:
+                uuid.UUID(operation_id)
+            except ValueError:
+                pass
+            else:
+                if (
+                    not relpath.startswith("/")
+                    and "\\" not in relpath
+                    and not any(part in {"", ".", ".."} for part in relpath.split("/"))
+                ):
+                    return PurePosixPath(relpath).as_posix()
+    relpath = metadata.get("storage_relative_path")
     if (
-        relpath.startswith("/")
-        or "\\" in relpath
-        or any(part in {"", ".", ".."} for part in relpath.split("/"))
+        isinstance(relpath, str)
+        and relpath
+        and not relpath.startswith("/")
+        and "\\" not in relpath
+        and not any(part in {"", ".", ".."} for part in relpath.split("/"))
     ):
-        return None
-    return PurePosixPath(relpath).as_posix()
+        return PurePosixPath(relpath).as_posix()
+    return None
 
 
 def _is_uuid_part(value: str) -> bool:
@@ -143,6 +152,40 @@ def _is_uuid_part(value: str) -> bool:
     return True
 
 
+def calibration_role(
+    path: PurePosixPath, patterns: RolePatterns = DEFAULT_ROLE_PATTERNS
+) -> str | None:
+    if path.suffix.lower() not in {".json", ".txt", ".yaml", ".yml"}:
+        return None
+    parts = path.parts
+    index = last_role_index(parts, patterns.calib)
+    if index >= 0 and (
+        index == len(parts) - 2
+        or index == len(parts) - 3
+        and matches_role_part(parts[-2], patterns.camera)
+    ):
+        return path.stem
+    return None
+
+
+def camera_channel(
+    parts: tuple[str, ...], patterns: RolePatterns = DEFAULT_ROLE_PATTERNS
+) -> str | None:
+    index = last_role_index(parts, patterns.camera)
+    if index < 0 or index + 1 >= len(parts):
+        return None
+    if index + 1 < len(parts) - 1:
+        return parts[index + 1]
+    role = parts[index]
+    if any(role.lower() == alias.lower() for alias in patterns.camera):
+        return _DEFAULT_CAMERA_CHANNEL
+    return role
+
+
+class FrameConflict(ValueError):
+    """Two source files claim the same frame role."""
+
+
 def group_frames(
     items: tuple[PreparedDatasetItem, ...] | list[PreparedDatasetItem],
     patterns: RolePatterns = DEFAULT_ROLE_PATTERNS,
@@ -150,42 +193,37 @@ def group_frames(
     """Group detached items by frame stem and camera calibration role."""
     frames: dict[str, dict] = {}
     calib_items: dict[str, PreparedDatasetItem] = {}
-    camera_role_names = {pattern.lower() for pattern in patterns.camera}
+
+    has_role_lidar = any(
+        last_role_index(PurePosixPath(logical_asset_path(item)).parts, patterns.lidar)
+        >= 0
+        and is_point_cloud_item(item)
+        for item in items
+    )
 
     for item in items:
         path = PurePosixPath(logical_asset_path(item))
         parts = path.parts
         stem = path.stem
-        suffix = path.suffix.lower()
-
-        calib_index = last_role_index(parts, patterns.calib)
-        if suffix == ".json" and (
-            (
-                len(parts) >= 3
-                and matches_role_part(parts[-2], patterns.camera)
-                and calib_index == len(parts) - 3
-            )
-            or calib_index == len(parts) - 2
-        ):
+        if calibration_role(path, patterns) is not None:
+            if item.source_id and stem in calib_items:
+                raise FrameConflict("duplicate calibration")
             calib_items[stem] = item
             continue
 
         lidar_index = last_role_index(parts, patterns.lidar)
-        if lidar_index >= 0 and is_point_cloud_item(item):
+        if (lidar_index >= 0 or not has_role_lidar) and is_point_cloud_item(item):
             frame = frames.setdefault(stem, {"lidar": None, "cameras": {}})
+            if item.source_id and frame["lidar"] is not None:
+                raise FrameConflict("duplicate lidar")
             frame["lidar"] = item
             continue
 
-        camera_index = last_role_index(parts, patterns.camera)
-        if camera_index >= 0 and camera_index + 1 < len(parts):
-            role_dir = parts[camera_index]
-            if camera_index + 1 < len(parts) - 1:
-                camera = parts[camera_index + 1]
-            elif role_dir.lower() in camera_role_names:
-                camera = _DEFAULT_CAMERA_CHANNEL
-            else:
-                camera = role_dir
+        camera = camera_channel(parts, patterns)
+        if camera is not None:
             frame = frames.setdefault(stem, {"lidar": None, "cameras": {}})
+            if item.source_id and camera in frame["cameras"]:
+                raise FrameConflict("duplicate camera")
             frame["cameras"][camera] = item
 
     grouped = {

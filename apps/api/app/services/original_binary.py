@@ -87,7 +87,18 @@ async def _source(db, resource, actor):
                 )
             )
     if source.bucket is None:
-        raise ContentError("reference_requires_verified_content")
+        from app.services.dataset_reference_binding import reference_binding_state
+        from app.services.reference_keys import is_reference
+
+        if not is_reference(source.object_key):
+            raise ContentError("reference_requires_verified_content")
+        state = await reference_binding_state(
+            db,
+            source.item_id,
+            link_id=resource.link_id if resource.kind == "camera" else None,
+        )
+        if source.media_type == "video":
+            source = state.pin_original(source)
     return source
 
 
@@ -230,7 +241,8 @@ async def recheck_original(db, context, *, captured=False):
         error.actual_sha256 = current.sha256
         error.actual_item_id = current.item_id
         raise error
-    await original_sources.recheck_read_route(db, current)
+    if current.bucket is not None:
+        await original_sources.recheck_read_route(db, current)
     await db.commit()
     access.check_clock(context.proof, key)
 
@@ -296,12 +308,24 @@ async def public_identities(db, resources, actor, request, api_key_id=None):
                         else resolver.task(resource.task_id)
                     )
             if source.bucket is None:
-                raise ContentError("reference_requires_verified_content")
+                from app.services.dataset_reference_binding import (
+                    reference_binding_state,
+                )
+                from app.services.reference_keys import is_reference
+
+                if not is_reference(source.object_key):
+                    raise ContentError("reference_requires_verified_content")
+                await reference_binding_state(
+                    db,
+                    source.item_id,
+                    link_id=resource.link_id if resource.kind == "camera" else None,
+                )
         except Exception:
             resolved[resource] = None
             continue
         last_key = key
-        _record_read_grant(proof.actor_id, resource, source)
+        if source.bucket is not None:
+            _record_read_grant(proof.actor_id, resource, source)
         resolved[resource] = {
             "owner_kind": source.owner_kind,
             "content_id": source.content_id,
@@ -513,8 +537,56 @@ async def _read_admission(db, context, plan, timings=None):
 async def capture_authorized(db, context, capture, timings=None):
     """Capture one frozen original with its caller's explicit physical budget."""
     from app.services.original_binary_response import close_stage
+    from app.services.reference_keys import is_reference
 
     source = context.source
+    if source.bucket is None and is_reference(source.object_key):
+        from app.services import dataset_references
+        from app.services.dataset_source_capabilities import READ_BUDGETS
+        from app.services.managed_original_reader import BinaryStage
+
+        modality = source.media_type if source.media_type in READ_BUDGETS else "image"
+        budget = READ_BUDGETS.get(modality, READ_BUDGETS["image"])
+        actor, _ = await access.actor_and_key(
+            db,
+            context.proof.actor_id,
+            context.proof.key_id,
+            context.resource.scope,
+            context.proof,
+        )
+        t_cap = time.perf_counter()
+        snap = await dataset_references.reference_snapshot(
+            db,
+            source.item_id,
+            actor,
+            expected_sha256=source.sha256,
+            task_id=context.resource.task_id,
+            link_id=context.resource.link_id
+            if context.resource.kind == "camera"
+            else None,
+            api_key_id=context.proof.key_id,
+            scope=context.resource.scope,
+            budget=budget,
+            modality=modality,
+            bypass_cache=modality != "image",
+        )
+        if timings is not None:
+            timings["capture"] = (time.perf_counter() - t_cap) * 1000
+        try:
+            await recheck_original(db, context, captured=True)
+        except BaseException:
+            snap.close()
+            raise
+        snap.release_slot()
+        snap.file.seek(0)
+        return BinaryStage(
+            snap.file,
+            snap.sha256,
+            snap.size,
+            {"observation": snap.observation},
+            _release=snap.close,
+        )
+
     plan = original_sources.read_plan(source)
 
     stage = None

@@ -105,30 +105,22 @@
   font-weight: 500;
 }
 
-.field,
-.fieldWide {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-xs);
-}
-
-.fieldWide {
-  grid-column: span 2;
-}
-
 .input,
 .textarea {
   box-sizing: border-box;
   width: 100%;
-  padding: 8px 11px;
   color: var(--sc-foreground);
   font-family: inherit;
   font-size: var(--sc-text-sm);
-  background: var(--sc-muted);
+  background: var(--sc-card);
   border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
+}
+
+.input {
+  height: var(--sc-ctrl-h-md);
+  padding: 0 var(--sc-ctrl-px-md);
+  line-height: 1;
 }
 
 .inputInvalid {
@@ -136,6 +128,7 @@
 }
 
 .textarea {
+  padding: var(--sc-pad-box-y) var(--sc-ctrl-px-md);
   resize: vertical;
 }
 
@@ -185,30 +178,13 @@
   display: none;
 }
 
-.connectionSource {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.connectionGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
 .checkField {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 33px;
+  min-height: var(--sc-ctrl-h-md);
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
-}
-
-.inlineCreateHeader {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .filePanel,
@@ -438,14 +414,4 @@
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
-}
-
-@media (max-width: 720px) {
-  .connectionGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .fieldWide {
-    grid-column: auto;
-  }
 }

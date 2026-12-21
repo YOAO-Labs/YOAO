@@ -4,20 +4,12 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/t
 import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/authStore";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { safeDatasetsReturn } from "@/pages/Datasets/datasetsUrlState";
-import {
-  inspectImportTextDrafts,
-  removeImportTextDraft,
-  safeDatasetReturn,
-  saveImportTextDraft,
-  upgradeImportTextDraft,
-  type ImportTextDraft,
-  type StoredImportTextDraft,
-} from "./storageNavigation";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { confirmDialog } from "@/components/ui/decisionDialog";
@@ -26,24 +18,30 @@ import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { WizardActionTransition, WizardStepTransition } from "@/components/ui/WizardStepTransition";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useToastStore } from "@/components/ui/Toast";
-import { useCreateDataset, useImportFromConnection } from "@/hooks/useDatasets";
-import { useAsyncJob } from "@/hooks/useAsyncJob";
-import { useStorageConnections } from "@/hooks/useStorageConnections";
+import { useCreateDataset } from "@/hooks/useDatasets";
 import { usePermissions } from "@/hooks/usePermissions";
 import { datasetsApi } from "@/api/datasets";
-import { ApiError } from "@/api/client";
+import { datasetSourcesApi } from "@/api/datasetSources";
 import { AxisConventionPicker } from "@/components/datasets/AxisConventionPicker";
+import {
+  DatasetSourceConfigForm,
+  type DatasetSourceFormDraft,
+} from "@/components/datasets/DatasetSourceConfigForm";
+import { DirectoryReferencePanel } from "@/components/datasets/DirectoryReferencePanel";
 import { runUploadQueue, type QueueItem } from "@/utils/uploadQueue";
 import { MULTIPART_THRESHOLD } from "./datasetMultipart";
 import { datasetFileTasks } from "./datasetFileUpload";
-import type { AsyncJob } from "@/api/asyncJobs";
 import type { LidarAxisConvention } from "@/pages/Workbench/stages/three-d/geometry/axisConvention";
 import {
   createInitialWizardState,
   importDatasetWizardReducer,
+  isMetadataValid,
+  isSourceMountSupported,
   isSourceReady,
   snapshotQueueItems,
-  type ConnectionSource,
+  toSourceDatasetType,
+  type InitialDatasetContext,
+  type MountStage,
   type Step,
   type UploadMode,
   type WizardSource,
@@ -53,11 +51,14 @@ import styles from "./ImportDatasetWizard.module.css";
 
 const ZIP_MAX_BYTES = 200 * 1024 * 1024;
 
-interface Props {
+export interface ImportDatasetWizardProps {
   open: boolean;
   onClose: () => void;
   datasetId?: string;
   datasetName?: string;
+  datasetDataType?: string;
+  datasetIsTemporal?: boolean;
+  datasetAxisConvention?: LidarAxisConvention | null;
   onUploaded?: (datasetId: string, addedCount: number) => void;
 }
 
@@ -70,9 +71,16 @@ const DATA_TYPES: Array<{ key: string; label: string }> = [
 ];
 
 const STEP_LABELS: Record<Step, string> = {
-  1: "选择来源",
-  2: "基本信息",
-  3: "导入完成",
+  1: "基本信息",
+  2: "接入方式",
+  3: "传输或预检",
+};
+
+const MOUNT_STAGE_LABELS: Record<Exclude<MountStage, "ready" | "error">, string> = {
+  probing: "正在探测扫描节点与存储位置连通性…",
+  creating_dataset: "正在创建数据集…",
+  creating_source: "正在保存数据源配置…",
+  starting_scan: "正在启动首次只读预扫描…",
 };
 
 function cx(...classes: Array<string | false | null | undefined>) {
@@ -88,34 +96,59 @@ function ProgressFill({ progress, color }: { progress: number; color: string }) 
   return <div ref={ref} className={styles.progressFill} />;
 }
 
-export function ImportDatasetWizard(props: Props) {
+export function ImportDatasetWizard(props: ImportDatasetWizardProps) {
   const revision = useSessionRevision();
   const { role } = usePermissions();
   return (
     <ImportDatasetWizardOwner
-      key={`${revision}/${role}/${props.datasetId ?? "new"}/${props.open}`}
+      key={`${revision}/${role}/${props.datasetId ?? "new"}/${props.datasetDataType ?? ""}/${props.open}`}
       {...props}
     />
   );
 }
 
-function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUploaded }: Props) {
+function ImportDatasetWizardOwner({
+  open,
+  onClose,
+  datasetId,
+  datasetName,
+  datasetDataType,
+  datasetIsTemporal,
+  datasetAxisConvention,
+  onUploaded,
+}: ImportDatasetWizardProps) {
   const location = useLocation();
-  const session = useAuthStore((s) => s.sessionId);
   const capture = useSessionGuard();
   const currentOwner = capture();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const actorId = useAuthStore((state) => state.user?.id ?? null);
+  const { role } = usePermissions();
+  const canManage = role === "super_admin" || role === "project_admin";
   const createDataset = useCreateDataset();
-  const importFromConnection = useImportFromConnection();
 
   const skipCreate = !!datasetId;
+  const initialDataset = useMemo<InitialDatasetContext | undefined>(
+    () =>
+      datasetId
+        ? {
+            id: datasetId,
+            name: datasetName,
+            dataType: datasetDataType ?? "image",
+            isTemporal: datasetIsTemporal,
+            axisConvention: datasetAxisConvention,
+          }
+        : undefined,
+    [datasetAxisConvention, datasetDataType, datasetId, datasetIsTemporal, datasetName],
+  );
+
   const [state, dispatch] = useReducer(
     importDatasetWizardReducer,
-    undefined,
+    initialDataset,
     createInitialWizardState,
   );
+  const [mountValidationError, setMountValidationError] = useState<string | null>(null);
   const [stepMotion, setStepMotion] = useState<{
     step: Step;
     direction: 1 | -1;
@@ -135,14 +168,12 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
       navigated: true,
     });
   }
-  const [storedDrafts, setStoredDrafts] = useState<StoredImportTextDraft[]>([]);
-  const [draftError, setDraftError] = useState<string | null>(null);
-  const [pendingDraft, setPendingDraft] = useState<StoredImportTextDraft | null>(null);
 
   const submitLockRef = useRef(false);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const createAttemptRef = useRef<{ request: string; key: string } | null>(null);
-  const connectionImportAttemptRef = useRef<{ request: string; key: string } | null>(null);
+  const mountedSourceIdRef = useRef<string | null>(null);
+  const sourceCreateAttemptRef = useRef<{ request: string; key: string } | null>(null);
   const zipUploadAttemptRef = useRef<{
     datasetId: string;
     file: File;
@@ -165,133 +196,26 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
       uploadAbortRef.current?.abort();
       uploadAbortRef.current = null;
       submitLockRef.current = false;
-      dispatch({ type: "RESET" });
+      mountedSourceIdRef.current = null;
+      sourceCreateAttemptRef.current = null;
+      setMountValidationError(null);
+      dispatch({ type: "RESET", initialDataset });
       createAttemptRef.current = null;
-      connectionImportAttemptRef.current = null;
       zipUploadAttemptRef.current = null;
       createDataset.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const applyDraft = (draft: ImportTextDraft) => {
-    dispatch({ type: "APPLY_DRAFT", draft });
-  };
-
-  useEffect(() => {
-    if (!open) return;
-    try {
-      const records = inspectImportTextDrafts(session, datasetId);
-      if (session && records.length === 1 && records[0].source === "current" && records[0].draft) {
-        applyDraft(records[0].draft);
-        setPendingDraft(records[0]);
-      } else {
-        setStoredDrafts(records);
-      }
-    } catch {
-      setDraftError("无法读取或移除导入草稿。请保留此页面并检查浏览器存储设置。");
-    }
-  }, [open, session, datasetId]);
-
-  useEffect(() => {
-    if (!pendingDraft || !session) return;
-    try {
-      removeImportTextDraft(session, datasetId, pendingDraft);
-      setStoredDrafts(inspectImportTextDrafts(session, datasetId));
-      setDraftError(null);
-      setPendingDraft(null);
-    } catch {
-      setDraftError("无法移除已恢复的草稿；原记录已保留，请重新检查。");
-      setPendingDraft(null);
-    }
-  }, [pendingDraft, session, datasetId]);
-
-  const resolveDraft = async (record: StoredImportTextDraft, recover: boolean) => {
-    if (!session) return;
-    if (!recover) {
-      const confirmed = await confirmDialog({
-        tone: "danger",
-        title: "丢弃导入草稿",
-        description: "确定丢弃这条导入草稿？此操作不可撤销。",
-        confirmLabel: "丢弃",
-      });
-      if (!confirmed || !currentOwner() || !activeRef.current) return;
-    }
-    try {
-      if (recover && record.draft) {
-        const ready =
-          record.source === "legacy" ? upgradeImportTextDraft(session, datasetId, record) : record;
-        setStoredDrafts(inspectImportTextDrafts(session, datasetId));
-        applyDraft(record.draft);
-        setPendingDraft(ready);
-        return;
-      }
-      removeImportTextDraft(session, datasetId, record);
-      setStoredDrafts(inspectImportTextDrafts(session, datasetId));
-      setDraftError(null);
-    } catch {
-      setDraftError("草稿已更改或浏览器存储不可用；原始内容未被有意覆盖，请重新检查。");
-      try {
-        setStoredDrafts(inspectImportTextDrafts(session, datasetId));
-      } catch {
-        // Keep the previously displayed records available for recovery.
-      }
-    }
-  };
-
-  const manageStorage = () => {
-    const mode: UploadMode = state.step === 3 ? state.mode : state.source.mode;
-    const conn: ConnectionSource =
-      state.step !== 3 && state.source.mode === "connection"
-        ? state.source
-        : state.step === 3 && state.mode === "connection"
-          ? state.source
-          : {
-              mode: "connection",
-              connectionId: "",
-              sourcePath: "",
-              recursive: true,
-              includeGlobs: "",
-            };
-    try {
-      saveImportTextDraft(session, datasetId, {
-        mode,
-        name: state.metadata.name,
-        nameTouched: state.metadata.nameTouched,
-        description: state.metadata.description,
-        dataType: state.metadata.dataType,
-        axisConvention: state.metadata.axisConvention,
-        isTemporal: state.metadata.isTemporal,
-        connectionId: conn.connectionId,
-        sourcePath: conn.sourcePath,
-        recursive: conn.recursive,
-        includeGlobs: conn.includeGlobs,
-      });
-    } catch {
-      setDraftError("无法保存导入草稿，未跳转到存储配置。请检查浏览器存储或先处理已有草稿。");
-      try {
-        setStoredDrafts(inspectImportTextDrafts(session, datasetId));
-      } catch {
-        // Keep the form and its unsaved text in place.
-      }
-      return;
-    }
-    const fallback = datasetId ? `/datasets/${datasetId}` : "/datasets";
-    const back = new URL(
-      safeDatasetReturn(`${location.pathname}${location.search}`) ?? fallback,
-      window.location.origin,
-    );
-    back.searchParams.set("import", "1");
-    navigate(
-      `/storage?${new URLSearchParams({ tab: "locations", returnTo: `${back.pathname}${back.search}` })}`,
-    );
-  };
-
   const trimmedName = state.metadata.name.trim();
-  const nameValid = skipCreate || (trimmedName.length >= 2 && trimmedName.length <= 60);
+  const nameValid = isMetadataValid(state.metadata, skipCreate);
   const targetDatasetId = datasetId || state.created?.id;
   const hasActiveUpload =
     state.step === 3 && (state.mode === "files" || state.mode === "zip") && state.running;
+  const mountSupported = isSourceMountSupported(state.metadata.dataType, state.metadata.isTemporal);
+  const isWideSourceView =
+    (state.step === 2 && state.source.mode === "source") ||
+    (state.step === 3 && state.mode === "source");
 
   const handleRequestClose = async () => {
     if (hasActiveUpload) {
@@ -305,6 +229,11 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
       uploadAbortRef.current?.abort();
       uploadAbortRef.current = null;
       submitLockRef.current = false;
+    }
+    if (state.step === 3 && state.mode === "source" && targetDatasetId) {
+      void queryClient.invalidateQueries({ queryKey: ["datasets"] });
+      void queryClient.invalidateQueries({ queryKey: ["dataset-items", targetDatasetId] });
+      void queryClient.invalidateQueries({ queryKey: ["dataset-workbench", targetDatasetId] });
     }
     onClose();
   };
@@ -322,6 +251,23 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
     navigate(`/datasets/${id}?${new URLSearchParams({ return: back.pathname + back.search })}`);
   };
 
+  const openSourcesPage = (sourceId: string | null, scanId: string | null) => {
+    const id = targetDatasetId;
+    onClose();
+    if (!id) return;
+    const params = new URLSearchParams();
+    if (sourceId) params.set("source", sourceId);
+    if (scanId) params.set("scan", scanId);
+    const returnTo =
+      location.pathname === "/datasets"
+        ? `${location.pathname}${location.search}`
+        : new URLSearchParams(location.search).get("return");
+    const back = new URL(safeDatasetsReturn(returnTo), window.location.origin);
+    back.searchParams.delete("import");
+    params.set("return", back.pathname + back.search);
+    navigate(`/datasets/${id}/sources?${params}`);
+  };
+
   const ensureDataset = async (current: () => boolean): Promise<string | null> => {
     if (targetDatasetId) return targetDatasetId;
     const payload = {
@@ -329,7 +275,9 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
       description: state.metadata.description.trim() || undefined,
       data_type: state.metadata.dataType,
       axis_convention:
-        state.metadata.dataType === "point_cloud" ? state.metadata.axisConvention : undefined,
+        state.metadata.dataType === "point_cloud" || state.metadata.dataType === "multimodal"
+          ? state.metadata.axisConvention
+          : undefined,
       is_temporal: state.metadata.isTemporal || undefined,
     };
     const request = JSON.stringify([actorId, payload]);
@@ -484,66 +432,94 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
     }
   };
 
-  const startConnectionImport = async (connSource: ConnectionSource) => {
-    if (submitLockRef.current || !connSource.connectionId) return;
+  const startMountSource = async (draft: DatasetSourceFormDraft) => {
+    if (submitLockRef.current || !draft.locationId || !draft.nodeId) return;
     submitLockRef.current = true;
     const current = capture();
-    if (state.step !== 3) dispatch({ type: "SET_SUBMITTING", submitting: true });
+    dispatch({ type: "BEGIN_MOUNT_SOURCE" });
 
     try {
-      const dsId = await ensureDataset(current);
-      if (!dsId || !current()) {
-        if (current()) dispatch({ type: "SET_SUBMITTING", submitting: false });
-        return;
-      }
+      const trimmedNode = draft.nodeId.trim();
+      let sourceId =
+        mountedSourceIdRef.current ??
+        (state.step === 3 && state.mode === "source" ? state.sourceId : null);
 
-      dispatch({ type: "BEGIN_CONNECTION_IMPORT" });
+      if (!sourceId) {
+        const probe = await datasetSourcesApi.probe(draft.locationId, trimmedNode);
+        if (!current()) return;
+        if (!probe.ok) {
+          dispatch({
+            type: "MOUNT_SOURCE_FAILED",
+            error: `扫描节点不可用（${probe.code}），未创建数据集。请检查位置权限或切换节点后重试。`,
+          });
+          return;
+        }
 
-      const globs = connSource.includeGlobs
-        .split(",")
-        .map((pattern) => pattern.trim())
-        .filter(Boolean);
-      const importPayload = {
-        connection_id: connSource.connectionId,
-        source_path: connSource.sourcePath.trim(),
-        recursive: connSource.recursive,
-        include_globs: globs,
-      };
-      const fingerprint = JSON.stringify({ datasetId: dsId, payload: importPayload });
-      let attempt = connectionImportAttemptRef.current;
-      if (!attempt || attempt.request !== fingerprint) {
-        attempt = {
-          request: fingerprint,
-          key: crypto.randomUUID(),
+        dispatch({ type: "MOUNT_SOURCE_STAGE", stage: "creating_dataset" });
+        const dsId = await ensureDataset(current);
+        if (!dsId || !current()) {
+          if (current()) {
+            dispatch({ type: "MOUNT_SOURCE_FAILED", error: "创建数据集失败，请重试。" });
+          }
+          return;
+        }
+
+        dispatch({ type: "MOUNT_SOURCE_STAGE", stage: "creating_source" });
+        const createPayload = {
+          dataset_id: dsId,
+          location_id: draft.locationId,
+          name: draft.relativePath.split("/").filter(Boolean).pop()?.slice(0, 100) || "目录根",
+          relative_path: draft.relativePath,
+          node_id: trimmedNode,
+          recursive: draft.recursive,
+          ownership_mode: draft.ownershipMode,
+          cache_policy: draft.cachePolicy,
+          include_globs: draft.includeGlobs,
+          exclude_globs: draft.excludeGlobs,
+          ...(draft.binLayout ? { bin_layout: draft.binLayout } : {}),
         };
-        connectionImportAttemptRef.current = attempt;
+        const serializedCreate = JSON.stringify(createPayload);
+        if (sourceCreateAttemptRef.current?.request !== serializedCreate) {
+          sourceCreateAttemptRef.current = {
+            request: serializedCreate,
+            key:
+              typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                ? crypto.randomUUID()
+                : `src-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
+          };
+        }
+        const createdSource = await datasetSourcesApi.create(
+          createPayload,
+          sourceCreateAttemptRef.current.key,
+        );
+        if (!current()) return;
+        sourceId = createdSource.id;
+        mountedSourceIdRef.current = sourceId;
+        sourceCreateAttemptRef.current = null;
+        dispatch({ type: "MOUNT_SOURCE_CREATED", sourceId });
       }
 
-      try {
-        const res = await importFromConnection.mutateAsync({
-          datasetId: dsId,
-          payload: importPayload,
-          idempotencyKey: attempt.key,
-        });
-        if (!current()) return;
-        dispatch({ type: "CONNECTION_JOB_CREATED", jobId: res.job_id });
-        connectionImportAttemptRef.current = null;
-      } catch (err) {
-        if (!current()) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        dispatch({
-          type: "CONNECTION_SUBMIT_FAILED",
-          error: msg,
-          retryable: !(err instanceof ApiError) || err.status >= 500 || err.status === 409,
-        });
-        pushToast({ msg: "连接器导入提交失败", sub: msg, kind: "error" });
-      }
+      dispatch({ type: "MOUNT_SOURCE_STAGE", stage: "starting_scan" });
+      const started = await datasetSourcesApi.start(sourceId);
+      if (!current()) return;
+
+      const autoPreflightScanId =
+        started.created === true && started.initiator === "manual" ? started.id : null;
+      dispatch({
+        type: "MOUNT_SOURCE_READY",
+        scanId: started.id,
+        autoPreflightScanId,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["datasets"] });
+    } catch (err) {
+      if (!current()) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      dispatch({ type: "MOUNT_SOURCE_FAILED", error: msg });
+      pushToast({ msg: "挂载存储源失败", sub: msg, kind: "error" });
     } finally {
       submitLockRef.current = false;
     }
   };
-
-  const isSubmitStep = skipCreate ? state.step === 1 : state.step === 2;
 
   const startBySource = (source: WizardSource) => {
     if (source.mode === "files") {
@@ -554,22 +530,22 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
       if (source.zipFile) void startZipUpload(source.zipFile);
       return;
     }
-    if (source.connectionId) {
-      void startConnectionImport(source);
+    if (isSourceReady(source, mountValidationError)) {
+      void startMountSource(source.draft);
     }
   };
 
   const goNextOrSubmit = () => {
     if (state.step === 3) return;
-    if (state.step === 1 && !skipCreate) {
+    if (state.step === 1) {
       dispatch({ type: "GO_TO_STEP_2" });
-    } else if (isSubmitStep) {
+    } else if (state.step === 2) {
       startBySource(state.source);
     }
   };
 
   const titleSuffix = datasetName ? ` · ${datasetName}` : "";
-  const stepNums: Step[] = skipCreate ? [1, 3] : [1, 2, 3];
+  const stepNums: Step[] = skipCreate ? [2, 3] : [1, 2, 3];
 
   return (
     <Modal
@@ -577,58 +553,10 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
       onClose={() => {
         void handleRequestClose();
       }}
-      title={`导入数据集${titleSuffix}`}
-      width={640}
+      title={skipCreate ? `追加数据${titleSuffix}` : "新建数据集"}
+      width={isWideSourceView ? 860 : 640}
     >
       <Stepper current={state.step} steps={stepNums} />
-      {draftError && (
-        <p role="alert" className="text-sm text-status-danger">
-          {draftError}
-        </p>
-      )}
-      {storedDrafts.length > 0 && (
-        <section aria-label="导入草稿恢复" className="space-y-3">
-          <p className="text-sm">
-            发现此会话和数据集的导入草稿。恢复会替换当前表单；请逐条恢复或丢弃后再管理存储。
-            关闭浏览器标签页后无法保证恢复。
-          </p>
-          {storedDrafts.length > 1 && (
-            <p className="text-xs text-muted-foreground">
-              为避免覆盖，需先处理当前草稿，再恢复旧版草稿。
-            </p>
-          )}
-          {storedDrafts.map((record) => (
-            <div key={record.source} className="space-y-2">
-              <p className="text-sm">{record.source === "legacy" ? "旧版草稿" : "当前草稿"}</p>
-              {!record.draft && (
-                <>
-                  <p className="text-xs text-muted-foreground">
-                    草稿损坏或来自不支持的版本，可复制原文后手动恢复。
-                  </p>
-                  <textarea
-                    aria-label={`${record.source === "legacy" ? "旧版" : "当前"}草稿原文`}
-                    className="w-full"
-                    readOnly
-                    value={record.raw}
-                  />
-                </>
-              )}
-              {record.draft && (
-                <Button
-                  size="sm"
-                  disabled={record.source === "legacy" && storedDrafts.length > 1}
-                  onClick={() => resolveDraft(record, true)}
-                >
-                  恢复{record.source === "legacy" ? "旧版" : "当前"}草稿
-                </Button>
-              )}
-              <Button size="sm" onClick={() => resolveDraft(record, false)}>
-                丢弃{record.source === "legacy" ? "旧版" : "当前"}草稿
-              </Button>
-            </div>
-          ))}
-        </section>
-      )}
 
       <WizardStepTransition
         stepKey={state.step}
@@ -637,7 +565,7 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
         focusHeading={stepMotion.navigated}
         headingText={`第 ${Math.max(1, stepNums.indexOf(state.step) + 1)} 步：${STEP_LABELS[state.step]}`}
       >
-        {state.step === 2 && !skipCreate && (
+        {state.step === 1 && !skipCreate && (
           <Step1
             name={state.metadata.name}
             description={state.metadata.description}
@@ -655,14 +583,16 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
           />
         )}
 
-        {state.step === 1 && (
+        {state.step === 2 && (
           <Step2
             source={state.source}
+            dataType={state.metadata.dataType}
+            mountSupported={mountSupported}
+            canCreateLocation={canManage}
             setMode={(mode) => {
               if (mode !== "zip") zipUploadAttemptRef.current = null;
               dispatch({ type: "SET_MODE", mode });
             }}
-            onManageStorage={manageStorage}
             onAddFiles={(incoming) =>
               dispatch({ type: "ADD_FILES", incoming: Array.from(incoming) })
             }
@@ -670,16 +600,8 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
               zipUploadAttemptRef.current = null;
               dispatch({ type: "SET_ZIP_FILE", file });
             }}
-            onSetConnectionId={(connectionId) =>
-              dispatch({ type: "SET_CONNECTION_ID", connectionId })
-            }
-            onSetSourcePath={(sourcePath) =>
-              dispatch({ type: "SET_SOURCE_PATH", sourcePath, autoFillName: !skipCreate })
-            }
-            onSetRecursive={(recursive) => dispatch({ type: "SET_RECURSIVE", recursive })}
-            onSetIncludeGlobs={(includeGlobs) =>
-              dispatch({ type: "SET_INCLUDE_GLOBS", includeGlobs })
-            }
+            onSetSourceDraft={(draft) => dispatch({ type: "SET_SOURCE_DRAFT", draft })}
+            onMountValidationChange={setMountValidationError}
             onRemove={(index) => dispatch({ type: "REMOVE_FILE", index })}
           />
         )}
@@ -712,20 +634,20 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
               onView={viewDataset}
             />
           ) : (
-            <Step3Connection
-              jobId={state.jobId}
-              submitError={state.submitError}
-              retryable={state.retryable}
-              running={state.running}
+            <Step3MountSource
+              datasetId={targetDatasetId ?? null}
+              dataType={state.metadata.dataType}
+              sourceId={state.sourceId}
+              scanId={state.scanId}
+              autoPreflightScanId={state.autoPreflightScanId}
+              enablePeriodicSync={state.draft.enablePeriodicSyncAfterConfirm}
+              stage={state.stage}
+              error={state.error}
               onRetry={() => {
-                void startConnectionImport(state.source);
+                void startMountSource(state.draft);
               }}
-              onSettled={(job) => {
-                if (!currentOwner()) return;
-                dispatch({ type: "CONNECTION_SETTLED" });
-                const added = connectionImportAdded(job);
-                if (targetDatasetId) onUploaded?.(targetDatasetId, added);
-              }}
+              onBack={() => dispatch({ type: "MOUNT_BACK_TO_STEP_2" })}
+              onOpenSources={() => openSourcesPage(state.sourceId, state.scanId)}
               onClose={() => {
                 void handleRequestClose();
               }}
@@ -736,11 +658,11 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
 
       {state.step !== 3 && (
         <Footer
-          isSubmitStep={isSubmitStep}
+          isSubmitStep={state.step === 2}
           showPrev={!skipCreate && state.step === 2}
           mode={state.source.mode}
-          canNext={state.step === 1 ? isSourceReady(state.source) : nameValid}
-          loading={state.submitting || createDataset.isPending || importFromConnection.isPending}
+          canNext={state.step === 1 ? nameValid : isSourceReady(state.source, mountValidationError)}
+          loading={state.submitting || createDataset.isPending}
           onCancel={() => {
             void handleRequestClose();
           }}
@@ -755,7 +677,7 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
 function Stepper({ current, steps }: { current: Step; steps: Step[] }) {
   const motion = useAppMotion();
   return (
-    <ol aria-label="导入数据集步骤" className={styles.stepper}>
+    <ol aria-label="新建数据集步骤" className={styles.stepper}>
       {steps.map((n, i) => {
         const active = n === current;
         const done = n < current;
@@ -869,13 +791,16 @@ function Step1({
           ))}
         </SegmentedControl>
       </div>
-      {dataType === "point_cloud" && (
+      {(dataType === "point_cloud" || dataType === "multimodal") && (
         <div>
           <label className={styles.label}>LiDAR 坐标系约定</label>
           <AxisConventionPicker value={axisConvention} onChange={setAxisConvention} />
         </div>
       )}
-      {(dataType === "image" || dataType === "video" || dataType === "point_cloud") && (
+      {(dataType === "image" ||
+        dataType === "video" ||
+        dataType === "point_cloud" ||
+        dataType === "multimodal") && (
         <div>
           <label className={styles.checkField}>
             <input
@@ -887,8 +812,8 @@ function Step1({
           </label>
           <div className={styles.mutedSmall}>
             勾选后，上传 / 入库完成时若未识别出任何 scene 会失败并提示检查目录结构；用于 scene
-            模式项目。ZIP 上传会自动识别 scene——点云按 <code>lidar/ camera/ calib/</code> 布局，图片
-            / 视频按帧序列或多场景子目录。
+            模式项目。点云与多模态按 <code>lidar/ camera/ calib/</code>{" "}
+            布局自动组帧，图像时序目前仅支持本地文件或 ZIP 上传。
           </div>
         </div>
       )}
@@ -898,26 +823,26 @@ function Step1({
 
 function Step2({
   source,
+  dataType,
+  mountSupported,
+  canCreateLocation,
   setMode,
   onAddFiles,
   onSetZip,
-  onSetConnectionId,
-  onSetSourcePath,
-  onSetRecursive,
-  onSetIncludeGlobs,
+  onSetSourceDraft,
+  onMountValidationChange,
   onRemove,
-  onManageStorage,
 }: {
   source: WizardSource;
+  dataType: string;
+  mountSupported: boolean;
+  canCreateLocation: boolean;
   setMode: (m: UploadMode) => void;
   onAddFiles: (files: FileList | File[]) => void;
   onSetZip: (f: File | null) => void;
-  onSetConnectionId: (id: string) => void;
-  onSetSourcePath: (path: string) => void;
-  onSetRecursive: (value: boolean) => void;
-  onSetIncludeGlobs: (value: string) => void;
+  onSetSourceDraft: (draft: DatasetSourceFormDraft) => void;
+  onMountValidationChange: (err: string | null) => void;
   onRemove: (idx: number) => void;
-  onManageStorage: () => void;
 }) {
   const [zipError, setZipError] = useState<string | null>(null);
   const files = source.mode === "files" ? source.files : [];
@@ -942,23 +867,25 @@ function Step2({
       <Tabs
         value={source.mode}
         onValueChange={(next) => {
-          if (next === "files" || next === "zip" || next === "connection") setMode(next);
+          if (next === "files" || next === "zip" || next === "source") {
+            setMode(next);
+          }
         }}
       >
-        <TabsList className="flex-wrap" aria-label="上传方式">
-          {(
-            [
-              { key: "files", label: "多文件" },
-              { key: "zip", label: "ZIP 包 (≤200MB)" },
-              { key: "connection", label: "连接器导入" },
-            ] as const
-          ).map((opt) => (
-            <TabsTab key={opt.key} value={opt.key}>
-              {opt.label}
-            </TabsTab>
-          ))}
+        <TabsList className="max-w-full overflow-x-auto" aria-label="接入方式">
+          <TabsTab value="files">多文件上传</TabsTab>
+          <TabsTab value="zip">ZIP 包 (≤200MB)</TabsTab>
+          <TabsTab value="source" disabled={!mountSupported}>
+            挂载存储源
+          </TabsTab>
         </TabsList>
       </Tabs>
+
+      {!mountSupported && (
+        <p className="text-xs text-muted-foreground">
+          当前数据类型暂不支持持续挂载存储源（目录 / S3 / SFTP / Agent），请使用本地上传或 ZIP 包。
+        </p>
+      )}
 
       {source.mode === "files" && (
         <>
@@ -977,7 +904,9 @@ function Step2({
                   点击选择
                 </FileInputTrigger>
               </div>
-              <div className={styles.dropHint}>支持图像 / 视频 / 任意二进制；单文件 ≤ 5 GiB</div>
+              <div className={styles.dropHint}>
+                支持图像 / 视频 / 点云 / 任意二进制；单文件 ≤ 5 GiB
+              </div>
             </FileInputDropzone>
           </FileInput>
 
@@ -1063,112 +992,99 @@ function Step2({
         </>
       )}
 
-      {source.mode === "connection" && (
-        <ConnectionImportSource
-          onManageStorage={onManageStorage}
-          connectionId={source.connectionId}
-          sourcePath={source.sourcePath}
-          recursive={source.recursive}
-          includeGlobs={source.includeGlobs}
-          onSetConnectionId={onSetConnectionId}
-          onSetSourcePath={onSetSourcePath}
-          onSetRecursive={onSetRecursive}
-          onSetIncludeGlobs={onSetIncludeGlobs}
+      {source.mode === "source" && mountSupported && (
+        <DatasetSourceConfigForm
+          dataType={toSourceDatasetType(dataType)}
+          value={source.draft}
+          onChange={onSetSourceDraft}
+          onValidationChange={onMountValidationChange}
+          showPeriodicIntent
+          canCreateLocation={canCreateLocation}
         />
       )}
     </div>
   );
 }
 
-function ConnectionImportSource({
-  onManageStorage,
-  connectionId,
-  sourcePath,
-  recursive,
-  includeGlobs,
-  onSetConnectionId,
-  onSetSourcePath,
-  onSetRecursive,
-  onSetIncludeGlobs,
+function Step3MountSource({
+  datasetId,
+  dataType,
+  sourceId,
+  scanId,
+  autoPreflightScanId,
+  enablePeriodicSync,
+  stage,
+  error,
+  onRetry,
+  onBack,
+  onOpenSources,
+  onClose,
+  onView,
 }: {
-  onManageStorage: () => void;
-  connectionId: string;
-  sourcePath: string;
-  recursive: boolean;
-  includeGlobs: string;
-  onSetConnectionId: (id: string) => void;
-  onSetSourcePath: (path: string) => void;
-  onSetRecursive: (value: boolean) => void;
-  onSetIncludeGlobs: (value: string) => void;
+  datasetId: string | null;
+  dataType: string;
+  sourceId: string | null;
+  scanId: string | null;
+  autoPreflightScanId: string | null;
+  enablePeriodicSync: boolean;
+  stage: MountStage;
+  error: string | null;
+  onRetry: () => void;
+  onBack: () => void;
+  onOpenSources: () => void;
+  onClose: () => void;
+  onView: () => void;
 }) {
-  const { role } = usePermissions();
-  const isSuper = role === "super_admin";
-  const canManage = isSuper || role === "project_admin";
-  const { data: connections = [], isLoading } = useStorageConnections();
-  return (
-    <div className={styles.connectionSource}>
-      <div className={styles.connectionGrid}>
-        <label className={styles.field}>
-          <span>连接器</span>
-          <select
-            value={connectionId}
-            onChange={(event) => onSetConnectionId(event.target.value)}
-            className={styles.input}
-            disabled={isLoading || connections.length === 0}
-          >
-            <option value="" disabled hidden>
-              {isLoading ? "加载中..." : connections.length ? "选择连接器" : "暂无连接器"}
-            </option>
-            {connectionId && !connections.some((connection) => connection.id === connectionId) && (
-              <option value={connectionId} disabled hidden>
-                已选连接器（正在核对可用状态）
-              </option>
-            )}
-            {connections.map((conn) => (
-              <option key={conn.id} value={conn.id}>
-                {conn.name} · {conn.kind.toUpperCase()} ·{" "}
-                {conn.scope === "global" ? "全局" : "个人"}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.field}>
-          <span>Source path</span>
-          <input
-            value={sourcePath}
-            onChange={(event) => onSetSourcePath(event.target.value)}
-            className={styles.input}
-            placeholder="batch-a/"
-          />
-        </label>
-        <label className={styles.fieldWide}>
-          <span>Include globs</span>
-          <input
-            value={includeGlobs}
-            onChange={(event) => onSetIncludeGlobs(event.target.value)}
-            className={styles.input}
-            placeholder="*.jpg, *.png"
-          />
-        </label>
-        <label className={styles.checkField}>
-          <input
-            type="checkbox"
-            checked={recursive}
-            onChange={(event) => onSetRecursive(event.target.checked)}
-          />
-          <span>递归扫描</span>
-        </label>
-      </div>
+  const isPending =
+    stage === "probing" ||
+    stage === "creating_dataset" ||
+    stage === "creating_source" ||
+    stage === "starting_scan";
 
-      <div className={styles.inlineCreateHeader}>
-        {canManage ? (
-          <Button size="sm" onClick={onManageStorage}>
-            管理存储位置
+  return (
+    <div className={styles.stackMedium}>
+      {isPending && (
+        <div role="status" className={styles.connectionJobHint}>
+          {MOUNT_STAGE_LABELS[stage]}
+        </div>
+      )}
+
+      {stage === "error" && error && (
+        <div role="alert" className={styles.zipError}>
+          <CopyableError message={error} />
+          {sourceId && (
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              数据源已创建，点击「重试」将直接复用已有数据源并重新启动扫描，不会重复创建。
+            </p>
+          )}
+        </div>
+      )}
+
+      {stage === "ready" && datasetId && sourceId && (
+        <DirectoryReferencePanel
+          embedded
+          datasetId={datasetId}
+          dataType={toSourceDatasetType(dataType)}
+          initialSourceId={sourceId}
+          initialScanId={scanId ?? undefined}
+          initialAutoPreflightScanId={autoPreflightScanId ?? undefined}
+          initialEnablePeriodicSync={enablePeriodicSync}
+        />
+      )}
+
+      <div className={styles.actions}>
+        {stage === "error" && !sourceId && <Button onClick={onBack}>返回修改配置</Button>}
+        {stage === "error" && (
+          <Button variant="primary" onClick={onRetry}>
+            重试
           </Button>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            请选择已授权位置；如需新增，请联系存储管理员。
-          </p>
+        )}
+        {datasetId && sourceId && <Button onClick={onOpenSources}>打开来源与同步页</Button>}
+        <Button onClick={onClose}>关闭</Button>
+        {datasetId && (
+          <Button variant="primary" onClick={onView} disabled={isPending}>
+            查看数据集
+          </Button>
         )}
       </div>
     </div>
@@ -1286,7 +1202,8 @@ function Footer({
   onPrev: () => void;
   onNext: () => void;
 }) {
-  const submitLabel = mode === "zip" ? "上传 ZIP" : mode === "connection" ? "开始导入" : "开始上传";
+  const submitLabel =
+    mode === "zip" ? "上传 ZIP" : mode === "source" ? "保存并开始扫描" : "开始上传";
   return (
     <div className={styles.footer}>
       <div>
@@ -1406,164 +1323,6 @@ function Step3Zip({
   );
 }
 
-function Step3Connection({
-  jobId,
-  submitError,
-  retryable,
-  running,
-  onRetry,
-  onSettled,
-  onClose,
-  onView,
-}: {
-  jobId: string | null;
-  submitError: string | null;
-  retryable: boolean;
-  running: boolean;
-  onRetry: () => void;
-  onSettled: (job: AsyncJob) => void;
-  onClose: () => void;
-  onView: () => void;
-}) {
-  const pushToast = useToastStore((s) => s.push);
-  const { data: job, isLoading, isError, error, refetch } = useAsyncJob(jobId, !!jobId);
-  const settledRef = useRef<string | null>(null);
-  const terminal =
-    job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled";
-
-  useEffect(() => {
-    if (!job || !terminal || settledRef.current === job.id) return;
-    settledRef.current = job.id;
-    onSettled(job);
-    if (job.status === "completed") {
-      const added = connectionImportAdded(job);
-      pushToast({ msg: `连接器导入完成：新增 ${added} 个文件`, kind: "success" });
-    } else {
-      pushToast({
-        msg: job.status === "cancelled" ? "连接器导入已取消" : "连接器导入失败",
-        sub: job.error_message ?? undefined,
-        kind: job.status === "cancelled" ? "warning" : "error",
-      });
-    }
-  }, [job, onSettled, pushToast, terminal]);
-
-  const pollError = isError
-    ? error instanceof Error
-      ? error.message
-      : String(error ?? "任务状态查询失败")
-    : null;
-  const progress = job?.progress_pct ?? (jobId ? 0 : running ? 5 : 0);
-  const result = job?.result ?? {};
-  const added = readJobNumber(result.added ?? result.imported);
-  const skipped = readJobNumber(result.skipped);
-  const errors = readJobNumber(result.error_count);
-  const total = readJobNumber(result.total);
-  const busy = running && !terminal && !submitError && !pollError;
-
-  return (
-    <div className={styles.stackMedium}>
-      <div className={styles.summaryPanel}>
-        <span>
-          任务进度 <strong>{Math.round(progress)}%</strong>
-          {job && <> · {jobStatusLabel(job.status)}</>}
-        </span>
-        <span className={busy ? styles.runningText : styles.mutedMedium}>
-          {submitError
-            ? "提交失败"
-            : pollError
-              ? "状态查询失败"
-              : busy
-                ? "导入中…"
-                : terminal
-                  ? "已结束"
-                  : "等待"}
-        </span>
-      </div>
-
-      <div className={styles.zipProgressTrack}>
-        <ProgressFill
-          progress={progress}
-          color={
-            submitError || pollError || job?.status === "failed"
-              ? "var(--sc-destructive)"
-              : "var(--sc-positive)"
-          }
-        />
-      </div>
-
-      {!submitError && !pollError && !job && (
-        <div className={styles.connectionJobHint}>
-          {isLoading || jobId ? "正在读取导入任务..." : "正在提交导入任务..."}
-        </div>
-      )}
-
-      {job && (
-        <div className={styles.zipSummary}>
-          <div>
-            <strong>新增 {added}</strong> 个文件 ·{" "}
-            <span className={styles.mutedMedium}>
-              共 {total} · 跳过 {skipped} · 失败 {errors}
-            </span>
-          </div>
-          {job.error_message && (
-            <div className={styles.errorMessage}>
-              <CopyableError message={job.error_message} />
-            </div>
-          )}
-          {Array.isArray(result.errors) && result.errors.length > 0 && (
-            <details className={styles.errorDetails}>
-              <summary className={styles.errorSummary}>
-                查看 {result.errors.length} 条失败明细
-              </summary>
-              <ScrollArea className={styles.errorList}>
-                {result.errors.slice(0, 50).map((entry, index) => (
-                  <div key={index} className={styles.errorRow}>
-                    <CopyableError message={formatJobError(entry)} />
-                  </div>
-                ))}
-              </ScrollArea>
-            </details>
-          )}
-        </div>
-      )}
-
-      {submitError && (
-        <div className={styles.zipError}>
-          <CopyableError message={submitError} />
-        </div>
-      )}
-
-      {pollError && (
-        <div className={styles.zipError} role="alert">
-          <CopyableError message={pollError} />
-        </div>
-      )}
-
-      <div className={styles.actions}>
-        {submitError && retryable && (
-          <Button variant="primary" onClick={onRetry} disabled={running}>
-            重试提交
-          </Button>
-        )}
-        {pollError && (
-          <Button
-            variant="primary"
-            onClick={() => {
-              void refetch();
-            }}
-          >
-            重试查询
-          </Button>
-        )}
-        <Button onClick={onClose}>关闭</Button>
-        <Button variant="primary" onClick={onView} disabled={busy}>
-          查看数据集
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -1575,29 +1334,4 @@ function iconForFile(f: File) {
   if (f.type.startsWith("image/")) return "image" as const;
   if (f.type.startsWith("video/")) return "video" as const;
   return "layers" as const;
-}
-
-function readJobNumber(value: unknown): number {
-  return typeof value === "number" ? value : 0;
-}
-
-function connectionImportAdded(job: AsyncJob): number {
-  return readJobNumber(job.result?.added ?? job.result?.imported);
-}
-
-function jobStatusLabel(status: string): string {
-  if (status === "pending") return "排队中";
-  if (status === "running") return "运行中";
-  if (status === "completed") return "完成";
-  if (status === "failed") return "失败";
-  if (status === "cancelled") return "已取消";
-  return status;
-}
-
-function formatJobError(entry: unknown): string {
-  if (!entry || typeof entry !== "object") return String(entry);
-  const data = entry as Record<string, unknown>;
-  const path = typeof data.path === "string" ? data.path : data.name;
-  const error = typeof data.error === "string" ? data.error : data.message;
-  return [path, error].filter(Boolean).join(" - ");
 }
