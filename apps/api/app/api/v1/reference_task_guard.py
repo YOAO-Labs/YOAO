@@ -240,72 +240,130 @@ async def reference_task_guard(
     )
     path = request.url.path
     is_lock_op = path.endswith("/lock") or path.endswith("/lock/heartbeat")
-    task_lock_mode = "share" if is_lock_op else "update"
     task_id = task.id
     key_id = getattr(request.state, "api_key_id", None)
     key_proof = await key_authority(db, actor, key_id, scope)
     from app.services.task_lock import TaskLockService
 
     if request.method == "DELETE" and path.endswith("/lock"):
+        await task_access.resolve_task_access(db, task, actor.id, lock_membership=True)
+        await TaskLockService(db)._lock_task_scope(task_id)
         task = await lock_task_for_core_read(
             db, task_id, lock_mode="share", populate_existing=True
         )
         if task is None:
             raise HTTPException(404, "Task not found")
-        await task_access.resolve_task_access(db, task, actor.id, lock_membership=True)
-        await TaskLockService(db)._lock_task_scope(task_id)
         await task_access.assert_task_visible(db, task, actor.id)
         if await key_authority(db, actor, key_id, scope) != key_proof:
             raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
         return
 
-    await task_access.resolve_task_access(db, task, actor.id, lock_membership=False)
-    await task_access.assert_task_visible(db, task, actor.id)
-    if await key_authority(db, actor, key_id, scope) != key_proof:
-        raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
     manual = re.fullmatch(
         r"/api/v1/tasks/[^/]+/(annotations(?:/[0-9a-f-]{36})?|submit|skip|withdraw|reopen|accept-rejection|lock(?:/heartbeat)?)",
         path,
     )
     bulk = path.endswith("/annotations/bulk-update")
+    if is_lock_op:
+        await task_access.resolve_task_access(db, task, actor.id, lock_membership=False)
+        await task_access.assert_task_visible(db, task, actor.id)
+        if await key_authority(db, actor, key_id, scope) != key_proof:
+            raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
+        try:
+            expected_file_path = task.file_path
+            item_id, sha = parse_reference(expected_file_path)
+            from app.services.dataset_references import reference_context
+            from app.services import storage_access
+
+            context = await reference_context(db, item_id, actor, task_id=task_id)
+            await db.commit()
+
+            snapshot = await reference_snapshot(
+                db,
+                item_id,
+                actor,
+                expected_sha256=sha,
+                task_id=task_id,
+                api_key_id=getattr(request.state, "api_key_id", None),
+                scope=scope,
+            )
+            snapshot.close()
+
+            await task_access.resolve_task_access(
+                db, task, actor.id, lock_membership=True
+            )
+            await TaskLockService(db)._lock_task_scope(task_id)
+            locked_task = await lock_task_for_core_read(
+                db, task_id, lock_mode="share", populate_existing=True
+            )
+            if locked_task is None:
+                raise HTTPException(404, "Task not found")
+            await task_access.assert_task_visible(db, locked_task, actor.id)
+            if locked_task.file_path != expected_file_path:
+                raise HTTPException(409, detail={"code": "content_binding_changed"})
+
+            from sqlalchemy.exc import DBAPIError
+
+            try:
+                async with db.begin_nested():
+                    await db.execute(
+                        text(
+                            "SELECT yoao_assets_v1.lock_directory_reference_bindings("
+                            "ARRAY[]::uuid[], CAST(:locations AS uuid[]), "
+                            "CAST(:sources AS uuid[]), ARRAY[]::uuid[])"
+                        ),
+                        {
+                            "locations": [context["location_id"]],
+                            "sources": [context["source_id"]],
+                        },
+                    )
+            except DBAPIError as exc:
+                if getattr(exc.orig, "sqlstate", None) != "55P03":
+                    raise
+                raise HTTPException(409, detail={"code": "source_busy"}) from None
+            await storage_access.check(
+                db,
+                context["location_id"],
+                expected_revision=context["maintenance_revision"],
+                lock=True,
+            )
+            if await reference_context(db, item_id, actor, task_id=task_id) != context:
+                raise HTTPException(409, detail={"code": "content_binding_changed"})
+            if await key_authority(db, actor, key_id, scope) != key_proof:
+                raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
+            request.state.reference_verified_task_id = task_id
+        except Exception as exc:
+            raise content_http_error(exc) from None
+        return
+
+    await task_access.resolve_task_access(db, task, actor.id, lock_membership=True)
+    await TaskLockService(db)._lock_task_scope(task_id)
+    task = await lock_task_for_core_read(db, task_id, populate_existing=True)
+    if task is None:
+        raise HTTPException(404, "Task not found")
+    await task_access.assert_task_visible(db, task, actor.id)
+    if await key_authority(db, actor, key_id, scope) != key_proof:
+        raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
     if not manual and not bulk and not history:
-        await reject_reference_scope(db, task_ids=[task_id])
+        await reject_reference_scope(db, task_ids=[task.id])
     try:
-        expected_file_path = task.file_path
-        item_id, sha = parse_reference(expected_file_path)
+        item_id, sha = parse_reference(task.file_path)
         scope = (
             "annotations:write" if "/annotations" in path or history else "tasks:write"
         )
         from app.services.dataset_references import reference_context
         from app.services import storage_access
 
-        context = await reference_context(db, item_id, actor, task_id=task_id)
-        await db.commit()
-
+        context = await reference_context(db, item_id, actor, task_id=task.id)
         snapshot = await reference_snapshot(
             db,
             item_id,
             actor,
             expected_sha256=sha,
-            task_id=task_id,
+            task_id=task.id,
             api_key_id=getattr(request.state, "api_key_id", None),
             scope=scope,
         )
         snapshot.close()
-
-        locked_task = await lock_task_for_core_read(
-            db, task_id, lock_mode=task_lock_mode, populate_existing=True
-        )
-        if locked_task is None:
-            raise HTTPException(404, "Task not found")
-        await task_access.resolve_task_access(
-            db, locked_task, actor.id, lock_membership=True
-        )
-        await TaskLockService(db)._lock_task_scope(task_id)
-        await task_access.assert_task_visible(db, locked_task, actor.id)
-        if locked_task.file_path != expected_file_path:
-            raise HTTPException(409, detail={"code": "content_binding_changed"})
-
         from sqlalchemy.exc import DBAPIError
 
         try:
@@ -331,10 +389,10 @@ async def reference_task_guard(
             expected_revision=context["maintenance_revision"],
             lock=True,
         )
-        if await reference_context(db, item_id, actor, task_id=task_id) != context:
+        if await reference_context(db, item_id, actor, task_id=task.id) != context:
             raise HTTPException(409, detail={"code": "content_binding_changed"})
         if await key_authority(db, actor, key_id, scope) != key_proof:
             raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
-        request.state.reference_verified_task_id = task_id
+        request.state.reference_verified_task_id = task.id
     except Exception as exc:
         raise content_http_error(exc) from None
