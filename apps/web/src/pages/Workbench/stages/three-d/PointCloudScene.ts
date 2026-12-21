@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 
+import { originalOwnerKey } from "@/api/originals";
 import type { LidarAxisConvention } from "./geometry/axisConvention";
 import { boxLocalClipPlanes, createUnitHeadingGeometry } from "./geometry/box3d";
 import { aoiBoxClipPlanes, isPointInsideAoi, type AoiBoxState } from "./geometry/aoiBox";
@@ -49,6 +50,7 @@ import {
   selectOctreeLodNodes,
   unpackSelectedOctreeNodesCpu,
   type AapPointCloudLodManifestV1,
+  type AapPointCloudLodNodeV1,
 } from "../../engine-gpu/octreeCullCompute";
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "../../engine-gpu/runtime";
 import { isSoftwareAdapter } from "../../engine-gpu/schemas";
@@ -106,6 +108,29 @@ import {
   type PointBudgetConfig,
   type PointBudgetSnapshot,
 } from "./rendering/autoPointBudget";
+import {
+  createIdentityDrawSlotMapping,
+  isPointCloudVersionCurrent,
+  resolvePcdFilePointIndex,
+  toPointCloudVersionToken,
+  type PointCloudPointIdentity,
+  type PointCloudPointVersion,
+  type PointCloudRecoveryDescriptor,
+  type PointCloudRecoveryState,
+  type PointCloudSourceKind,
+  type PointCloudVersionToken,
+  type PointDrawSlotMapping,
+} from "./pointCloudIdentity";
+
+export type {
+  PointCloudPointIdentity,
+  PointCloudPointVersion,
+  PointCloudRecoveryDescriptor,
+  PointCloudRecoveryState,
+  PointCloudSourceKind,
+  PointCloudVersionToken,
+  PointDrawSlotMapping,
+};
 
 const DEFAULT_DECIMATE_THRESHOLD = 1_500_000;
 const WEBGPU_MIN_POINT_CAPACITY = 65_536;
@@ -210,6 +235,9 @@ export interface PointCloudLoadOptions {
   shouldCommit?: () => boolean;
   visible?: boolean;
   preserveView?: boolean;
+  sourceUrl?: string;
+  axisConvention?: LidarAxisConvention;
+  sourceIdentity?: string;
 }
 
 export interface OctreeLodLoadOptions extends PointCloudLoadOptions {
@@ -381,6 +409,18 @@ export class PointCloudScene {
   private gpuCuboidCompute: GpuCuboidFitCompute | null = null;
   private gpuOctreePipeline: GpuOctreeCullUnpackPipeline | null = null;
   private pointPositionsGeneration = 0;
+  private sceneGeneration = 0;
+  private pointVersion = 0;
+  private activeLoadSeq = 0;
+  private activePointIdentity: Omit<PointCloudPointVersion, "drawSlotMapping"> | null = null;
+  private recoveryDescriptor: PointCloudRecoveryDescriptor | null = null;
+  private recoveryState: PointCloudRecoveryState | null = null;
+  private readonly recoveryListeners = new Set<(state: PointCloudRecoveryState | null) => void>();
+  private deviceLost = false;
+  private activeRecoveryRunId = 0;
+  private activeRecoveryController: AbortController | null = null;
+  private readonly activeComputeControllers = new Set<AbortController>();
+  private activePointMaskIndices: readonly number[] | null = null;
   private pointCloudKind: "pcd" | "octree" | null = null;
   private octreeLoad: AbortController | null = null;
   private octreeSession: {
@@ -388,6 +428,8 @@ export class PointCloudScene {
     options: OctreeLodLoadOptions;
     signal: AbortSignal;
     activeNodeSignature: string;
+    activeNodeIds: readonly string[];
+    activeNodes: readonly AapPointCloudLodNodeV1[];
     activeNodeCount: number;
     unpackBackend: OctreeLodStreamStats["unpackBackend"];
     refineTimer: number | null;
@@ -401,10 +443,14 @@ export class PointCloudScene {
     if (options.signal?.aborted) {
       throw new DOMException("PointCloudScene creation aborted", "AbortError");
     }
+    let createdScene: PointCloudScene | null = null;
     const surface = await createPointCloudRenderer({
       mode: options.rendererMode ?? pointCloudRendererModeFromExperiment(),
       antialias: true,
-      onDeviceLost: options.onDeviceLost,
+      onDeviceLost: (reason) => {
+        createdScene?.invalidateGpuHandlesForDeviceLoss(reason);
+        options.onDeviceLost?.(reason);
+      },
     });
     if (options.signal?.aborted) {
       disposePointCloudRenderer(surface.renderer);
@@ -415,7 +461,8 @@ export class PointCloudScene {
       disposePointCloudRenderer(surface.renderer);
       throw new DOMException("PointCloudScene creation aborted", "AbortError");
     }
-    return new PointCloudScene(container, options, surface, createWebGpuPointCloudLayer);
+    createdScene = new PointCloudScene(container, options, surface, createWebGpuPointCloudLayer);
+    return createdScene;
   }
 
   private readonly createWebGpuLayer: typeof CreateWebGpuPointCloudLayerFn;
@@ -962,19 +1009,467 @@ export class PointCloudScene {
     this.transform.setSize(size);
   }
 
+  getDrawSlotMapping(): PointDrawSlotMapping {
+    return (
+      this.webGpuPointLayer?.getDrawSlotMapping() ??
+      createIdentityDrawSlotMapping(this.renderedPointCount)
+    );
+  }
+
+  getPointVersion(): PointCloudPointVersion | null {
+    if (!this.activePointIdentity || this.renderedPointCount <= 0) return null;
+    return {
+      ...this.activePointIdentity,
+      drawSlotMapping: this.getDrawSlotMapping(),
+    };
+  }
+
+  private getPointVersionToken(): PointCloudVersionToken | null {
+    const version = this.getPointVersion();
+    return version ? toPointCloudVersionToken(version) : null;
+  }
+
+  getRecoveryState(): PointCloudRecoveryState | null {
+    return this.recoveryState;
+  }
+
+  getRecoveryDescriptor(): PointCloudRecoveryDescriptor | null {
+    return this.recoveryDescriptor;
+  }
+
+  subscribeRecoveryState(listener: (state: PointCloudRecoveryState | null) => void): () => void {
+    this.recoveryListeners.add(listener);
+    return () => {
+      this.recoveryListeners.delete(listener);
+    };
+  }
+
+  isPointWriteBlocked(): boolean {
+    return this.recoveryState != null && this.recoveryState.kind !== "ready";
+  }
+
+  evictRecoveryCache(): void {
+    if (!this.recoveryDescriptor) return;
+    if (this.recoveryDescriptor.kind === "pcd") {
+      this.recoveryDescriptor = {
+        ...this.recoveryDescriptor,
+        decodedFrame: null,
+      };
+      return;
+    }
+    this.recoveryDescriptor = {
+      ...this.recoveryDescriptor,
+      packedNodes: new Map(),
+    };
+  }
+
+  private setRecoveryState(next: PointCloudRecoveryState | null): void {
+    if (
+      this.recoveryState?.kind === "recovering" &&
+      next?.kind === "recovering" &&
+      this.recoveryState.reason === next.reason
+    ) {
+      this.recoveryState = next;
+      return;
+    }
+    this.recoveryState = next;
+    for (const listener of [...this.recoveryListeners]) {
+      listener(next);
+    }
+  }
+
+  private abortActiveComputeOps(): void {
+    for (const controller of [...this.activeComputeControllers]) {
+      controller.abort();
+    }
+    this.activeComputeControllers.clear();
+  }
+
+  private cancelActiveRecovery(): void {
+    this.activeRecoveryRunId += 1;
+    this.activeRecoveryController?.abort();
+    this.activeRecoveryController = null;
+  }
+
+  invalidateGpuHandlesForDeviceLoss(reason = "webgpu-device-lost"): void {
+    this.deviceLost = true;
+    this.abortActiveComputeOps();
+    if (this.octreeSession) {
+      this.octreeSession.refinement?.abort();
+      this.octreeSession.refinement = null;
+      if (this.octreeSession.refineTimer !== null) {
+        window.clearTimeout(this.octreeSession.refineTimer);
+        this.octreeSession.refineTimer = null;
+      }
+    }
+    this.unsubscribeCompute?.();
+    this.unsubscribeCompute = undefined;
+    this.gpuCuboidCompute?.invalidate();
+    this.gpuCuboidCompute = null;
+    this.gpuOctreePipeline?.invalidate();
+    this.gpuOctreePipeline = null;
+    this.computeSession = null;
+
+    this.unsubscribeSharedPositions?.();
+    this.unsubscribeSharedPositions = undefined;
+    this.sharedPointPositions?.invalidate();
+    this.sharedPointPositions = null;
+
+    if (this.recoveryState?.kind === "ready") {
+      this.setRecoveryState({
+        kind: "recovering",
+        reason,
+        previousView: this.getViewState(),
+      });
+    }
+    this.syncPointCloudRuntimeBudget();
+  }
+
+  markSourceUnavailable(reason: string): void {
+    this.clearPointCloudForUnavailable(reason);
+  }
+
+  private clearPointCloudForUnavailable(reason: string): void {
+    this.activeLoadSeq += 1;
+    this.cancelActiveRecovery();
+    this.abortActiveComputeOps();
+    this.cancelOctreeLodSession();
+    this.disposeCompute();
+    this.qualityGroundGrid.visible = false;
+    this.setCameraTextureColorization(null);
+    this.removePoints();
+    this.disposeSharedPointPositions();
+    this.recoveryDescriptor = null;
+    this.activePointIdentity = null;
+    this.activePointMaskIndices = null;
+    this.spatialGrid = null;
+    this.triViewPass.setGeometry(null);
+    this.triViewOverviewBox = null;
+    this.triViewPass.setOverviewBox(null);
+    this.heightColors = null;
+    this.intensities = null;
+    this.nativeRgb = null;
+    this.baseColors = null;
+    this.groundZ = 0;
+    this.sceneGeneration += 1;
+    this.pointVersion += 1;
+    this.pointPositionsGeneration += 1;
+    this.setRecoveryState({ kind: "source-unavailable", reason });
+    this.syncPointCloudRuntimeBudget();
+    this.invalidateMain("source-unavailable");
+    this.invalidateTri("source-unavailable");
+  }
+
+  async recoverFromDeviceLoss(
+    reason = "webgpu-device-lost",
+    options?: { signal?: AbortSignal },
+  ): Promise<PointCloudRecoveryState> {
+    const previousView =
+      this.recoveryState?.kind === "recovering" && this.recoveryState.previousView
+        ? this.recoveryState.previousView
+        : this.getViewState();
+    const descriptor = this.recoveryDescriptor;
+    this.invalidateGpuHandlesForDeviceLoss(reason);
+    if (!descriptor) {
+      this.clearPointCloudForUnavailable(reason);
+      return this.recoveryState!;
+    }
+    const { state } = await this.restoreFromRecoveryDescriptor(descriptor, {
+      reason,
+      previousView,
+      visible: this.points?.visible ?? true,
+      signal: options?.signal,
+      inPlace: true,
+    });
+    return state;
+  }
+
+  async restoreFromRecoveryDescriptor(
+    descriptor: PointCloudRecoveryDescriptor,
+    options?: {
+      reason?: string;
+      previousView?: PointCloudViewState | null;
+      shouldCommit?: () => boolean;
+      visible?: boolean;
+      signal?: AbortSignal;
+      inPlace?: boolean;
+    },
+  ): Promise<{ state: PointCloudRecoveryState; stats: PointCloudStats | null }> {
+    const reason = options?.reason ?? "webgpu-device-lost";
+    const previousView =
+      options?.previousView !== undefined
+        ? options.previousView
+        : this.recoveryState?.kind === "recovering"
+          ? this.recoveryState.previousView
+          : this.getViewState();
+    const savedHighlight = this.activePointMaskIndices ? [...this.activePointMaskIndices] : null;
+    const savedTriViewBox = this.triViewBox;
+    const wasVisible = options?.visible ?? this.points?.visible ?? true;
+
+    this.cancelActiveRecovery();
+    const runId = ++this.activeRecoveryRunId;
+    const controller = new AbortController();
+    this.activeRecoveryController = controller;
+    const externalSignal = options?.signal;
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort(externalSignal.reason);
+      } else {
+        externalSignal.addEventListener("abort", () => controller.abort(externalSignal.reason), {
+          once: true,
+          signal: controller.signal,
+        });
+      }
+    }
+
+    this.setRecoveryState({
+      kind: "recovering",
+      reason,
+      previousView,
+    });
+
+    const isRecoveryCurrent = () =>
+      !this.disposed &&
+      !controller.signal.aborted &&
+      runId === this.activeRecoveryRunId &&
+      (options?.shouldCommit?.() ?? true);
+
+    try {
+      if (descriptor.ownerKey !== originalOwnerKey()) {
+        throw new Error("Point cloud source authorization was revoked");
+      }
+
+      if (descriptor.kind === "pcd") {
+        let frame = descriptor.decodedFrame;
+        if (!frame) {
+          if (!descriptor.url) {
+            throw new Error("Point cloud source URL is unavailable for recovery");
+          }
+          frame = await loadTimedDecodedPointCloudFrame(
+            descriptor.url,
+            descriptor.axisConvention,
+            descriptor.decimateThreshold,
+          );
+          if (!isRecoveryCurrent()) {
+            return {
+              state: this.recoveryState ?? {
+                kind: "source-unavailable",
+                reason: "Recovery superseded",
+              },
+              stats: null,
+            };
+          }
+          if (descriptor.ownerKey !== originalOwnerKey()) {
+            throw new Error("Point cloud source authorization was revoked");
+          }
+        }
+        const stats = this.commitDecodedFrameInternal(
+          frame,
+          {
+            visible: wasVisible,
+            preserveView: true,
+            sourceUrl: descriptor.url ?? undefined,
+            axisConvention: descriptor.axisConvention,
+            sourceIdentity: descriptor.sourceIdentity,
+            shouldCommit: isRecoveryCurrent,
+          },
+          {
+            forceCpuOnly: true,
+            preserveSceneGeneration: Boolean(options?.inPlace),
+            ownerKey: descriptor.ownerKey,
+          },
+        );
+        if (!isRecoveryCurrent()) {
+          return {
+            state: this.recoveryState ?? {
+              kind: "source-unavailable",
+              reason: "Recovery superseded",
+            },
+            stats: null,
+          };
+        }
+        if (previousView) this.applyViewState(previousView);
+        if (savedTriViewBox) {
+          this.triViewBox = savedTriViewBox;
+          this.triViewPass.setBox(savedTriViewBox);
+          this.syncTriViewGeometry();
+        }
+        if (savedHighlight && savedHighlight.length > 0) {
+          this.highlightPointMask(savedHighlight);
+        }
+        return { state: this.recoveryState!, stats };
+      }
+
+      const mergedPacked = new Map<string, Uint8Array>(descriptor.packedNodes);
+      const missingNodes = descriptor.activeNodes.filter((node) => !mergedPacked.has(node.id));
+      if (missingNodes.length > 0) {
+        const fetched = await loadOctreeLodNodes(descriptor.manifest, missingNodes, {
+          chunkUrl: descriptor.chunkUrl,
+          fetchImpl: descriptor.fetchImpl,
+          signal: controller.signal,
+        });
+        if (!isRecoveryCurrent()) {
+          return {
+            state: this.recoveryState ?? {
+              kind: "source-unavailable",
+              reason: "Recovery superseded",
+            },
+            stats: null,
+          };
+        }
+        if (descriptor.ownerKey !== originalOwnerKey()) {
+          throw new Error("Point cloud source authorization was revoked");
+        }
+        for (const slice of fetched) {
+          mergedPacked.set(slice.node.id, slice.packedBytes);
+        }
+      }
+
+      const orderedSlices: Array<{ node: AapPointCloudLodNodeV1; packedBytes: Uint8Array }> = [];
+      for (const node of descriptor.activeNodes) {
+        const packedBytes = mergedPacked.get(node.id);
+        if (!packedBytes) {
+          throw new Error(`Missing octree node ${node.id} during CPU recovery`);
+        }
+        orderedSlices.push({ node, packedBytes });
+      }
+
+      const unpacked = unpackSelectedOctreeNodesCpu({
+        manifest: descriptor.manifest,
+        nodes: orderedSlices,
+        maxPoints: descriptor.pointBudget,
+        frustumCullPoints: false,
+        preferNativeRgb: descriptor.preferNativeRgb,
+        signal: controller.signal,
+      });
+      if (!isRecoveryCurrent()) {
+        return {
+          state: this.recoveryState ?? {
+            kind: "source-unavailable",
+            reason: "Recovery superseded",
+          },
+          stats: null,
+        };
+      }
+      if (unpacked.pointCount === 0) {
+        throw new Error("Recovered octree contains no usable points");
+      }
+
+      this.cancelOctreeLodSession();
+      const octreeController = new AbortController();
+      this.octreeLoad = octreeController;
+      const activeNodeIds = descriptor.activeNodes.map((node) => node.id);
+      this.octreeSession = {
+        manifest: descriptor.manifest,
+        options: {
+          chunkUrl: descriptor.chunkUrl,
+          fetchImpl: descriptor.fetchImpl,
+          frustumCullPoints: descriptor.frustumCullPoints,
+          visible: wasVisible,
+          preserveView: true,
+        },
+        signal: octreeController.signal,
+        activeNodeSignature: `${descriptor.pointBudget}:${activeNodeIds.join(",")}`,
+        activeNodeIds,
+        activeNodes: [...descriptor.activeNodes],
+        activeNodeCount: descriptor.activeNodes.length,
+        unpackBackend: "cpu",
+        refineTimer: null,
+        refinement: null,
+      };
+
+      this.commitUnpackedOctreePoints(
+        descriptor.manifest,
+        unpacked.positions,
+        unpacked.colors,
+        descriptor.activeNodes,
+        mergedPacked,
+        wasVisible,
+        false,
+        undefined,
+        {
+          forceCpuOnly: true,
+          incrementSceneGeneration: !options?.inPlace,
+          ownerKey: descriptor.ownerKey,
+          pointBudget: descriptor.pointBudget,
+        },
+      );
+      if (previousView) this.applyViewState(previousView);
+      if (savedTriViewBox) {
+        this.triViewBox = savedTriViewBox;
+        this.triViewPass.setBox(savedTriViewBox);
+        this.syncTriViewGeometry();
+      }
+      const stats = this.octreeStats(
+        descriptor.manifest,
+        descriptor.activeNodes.length,
+        "cpu",
+        Math.max(0, descriptor.manifest.nodes.length - descriptor.activeNodes.length),
+      );
+      return { state: this.recoveryState!, stats };
+    } catch (error) {
+      if (!isRecoveryCurrent()) {
+        return {
+          state: this.recoveryState ?? { kind: "source-unavailable", reason: "Recovery aborted" },
+          stats: null,
+        };
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      this.clearPointCloudForUnavailable(message);
+      return { state: this.recoveryState!, stats: null };
+    } finally {
+      if (this.activeRecoveryController === controller) {
+        this.activeRecoveryController = null;
+      }
+    }
+  }
+
   async loadPcd(
     url: string,
     convention: LidarAxisConvention = "iso_8855",
     options: PointCloudLoadOptions = {},
   ): Promise<PointCloudStats> {
+    this.cancelActiveRecovery();
     this.cancelOctreeLodSession();
+    const loadSeq = ++this.activeLoadSeq;
     const frame = await loadTimedDecodedPointCloudFrame(url, convention, this.decimateThreshold);
-    return this.commitDecodedFrame(frame, options);
+    return this.commitDecodedFrameInternal(
+      frame,
+      {
+        ...options,
+        sourceUrl: options.sourceUrl ?? url,
+        axisConvention: options.axisConvention ?? convention,
+        sourceIdentity: options.sourceIdentity ?? url,
+        shouldCommit: () =>
+          !this.disposed &&
+          loadSeq === this.activeLoadSeq &&
+          (!options.shouldCommit || options.shouldCommit()),
+      },
+      { forceCpuOnly: false, preserveSceneGeneration: false },
+    );
   }
 
   commitDecodedFrame(
     frame: DecodedPointCloudFrame,
     options: PointCloudLoadOptions = {},
+  ): PointCloudStats {
+    this.cancelActiveRecovery();
+    this.cancelOctreeLodSession();
+    this.activeLoadSeq += 1;
+    return this.commitDecodedFrameInternal(frame, options, {
+      forceCpuOnly: false,
+      preserveSceneGeneration: false,
+    });
+  }
+
+  private commitDecodedFrameInternal(
+    frame: DecodedPointCloudFrame,
+    options: PointCloudLoadOptions,
+    internal: {
+      forceCpuOnly: boolean;
+      preserveSceneGeneration: boolean;
+      ownerKey?: string;
+    },
   ): PointCloudStats {
     this.cancelOctreeLodSession();
     const positions = frame.positions;
@@ -1001,16 +1496,29 @@ export class PointCloudScene {
     };
     if (this.disposed || (options.shouldCommit && !options.shouldCommit())) return stats;
 
+    this.abortActiveComputeOps();
+    const nextSceneGeneration = internal.preserveSceneGeneration
+      ? Math.max(1, this.sceneGeneration)
+      : this.sceneGeneration + 1;
+    const nextPointVersion = this.pointVersion + 1;
+    const sourceIdentity =
+      options.sourceIdentity ?? options.sourceUrl ?? `pcd:${nextSceneGeneration}`;
+
     const initialColors =
       computePointCloudModeColors(this.activeBaseColorMode, frame) ?? frame.heightColors;
 
     const capacity = webGpuPointCapacity(rendered);
-    const sharedPositions = this.ensureSharedPointPositions();
+    const sharedPositions = internal.forceCpuOnly ? null : this.ensureSharedPointPositions();
     const sharedReady = Boolean(
       sharedPositions &&
       sharedPositions.uploadFromXyz(positions, {
         sourceKind: "pcd",
         sourceKey: `pcd:${this.pointPositionsGeneration + 1}`,
+        sourceIdentity,
+        sceneGeneration: nextSceneGeneration,
+        pointVersion: nextPointVersion,
+        activeNodeIds: [],
+        pointIndexStride: stride,
         pointCount: rendered,
         minCapacityPoints: capacity,
       }),
@@ -1022,6 +1530,8 @@ export class PointCloudScene {
     let geom: THREE.BufferGeometry;
     let reusedWebGpuLayer = false;
     if (
+      !internal.forceCpuOnly &&
+      !this.deviceLost &&
       this.webGpuPointLayer &&
       this.pointGeometry &&
       this.points &&
@@ -1074,19 +1584,45 @@ export class PointCloudScene {
     this.baseColors = initialColors;
     this.usingCustomColors = false;
     this.hasPointMaskHighlight = false;
+    this.activePointMaskIndices = null;
     this.spatialGrid = null;
     this.pointBudgetController.setTotalPoints(rendered);
     this.pointGeometry = geom;
     this.webGpuPointLayer = webGpuLayer;
     this.pointRaycastObject = pointRaycastObject;
     this.points = pointObject;
+    this.sceneGeneration = nextSceneGeneration;
+    this.pointVersion = nextPointVersion;
     this.pointPositionsGeneration += 1;
+    this.activePointIdentity = {
+      sourceKind: "pcd",
+      sourceIdentity,
+      sceneGeneration: nextSceneGeneration,
+      activeNodeIds: [],
+      pointVersion: nextPointVersion,
+      pointIndexStride: stride,
+      sourcePointCount: total,
+      renderedPointCount: rendered,
+    };
+    this.recoveryDescriptor = {
+      kind: "pcd",
+      sourceIdentity,
+      url: options.sourceUrl ?? null,
+      axisConvention: options.axisConvention ?? "iso_8855",
+      decimateThreshold: this.decimateThreshold,
+      ownerKey: internal.ownerKey ?? originalOwnerKey(),
+      decodedFrame: frame,
+    };
     if (this.gpuCuboidCompute) {
       this.gpuCuboidCompute.bindSharedPositionBuffer(
         sharedReady && sharedPositions ? sharedPositions : null,
       );
     }
     this.applyPointBudgetDrawCount();
+    this.setRecoveryState({
+      kind: "ready",
+      version: this.getPointVersion()!,
+    });
     this.points.visible = options.visible ?? true;
     this.triViewPass.setVisible(options.visible ?? true);
     this.viewCenter.fromArray(frame.viewCenter);
@@ -1109,7 +1645,9 @@ export class PointCloudScene {
   }
 
   private ensureSharedPointPositions(): SharedPointPositionBuffer | null {
-    if (this.disposed || this.rendererStatus.actualBackend !== "webgpu") return null;
+    if (this.disposed || this.deviceLost || this.rendererStatus.actualBackend !== "webgpu") {
+      return null;
+    }
     const backend = getThreeWebGpuBackend(this.renderer);
     if (!backend) return null;
     const runtime = getWorkbenchGpuRuntime();
@@ -1123,6 +1661,7 @@ export class PointCloudScene {
     if (
       this.sharedPointPositions &&
       !this.sharedPointPositions.isDisposed() &&
+      !this.sharedPointPositions.isInvalidated() &&
       this.sharedPointPositions.session === session
     ) {
       return this.sharedPointPositions;
@@ -1134,6 +1673,11 @@ export class PointCloudScene {
     this.sharedPointPositions = shared;
     const unsubState = runtime.subscribe(() => {
       if (runtime.isCurrentSession(session)) return;
+      const circuit = runtime.getCircuitState();
+      if (circuit.kind !== "open") {
+        this.invalidateGpuHandlesForDeviceLoss(circuit.reason ?? "webgpu-device-lost");
+        return;
+      }
       this.disposeSharedPointPositions();
       this.syncPointCloudRuntimeBudget();
     });
@@ -1179,23 +1723,30 @@ export class PointCloudScene {
   private isGpuComputePreferred(): boolean {
     return (
       !this.disposed &&
+      !this.deviceLost &&
       (this.rendererStatus.actualBackend === "webgpu" || readUnifiedWebGpuExperiment())
     );
   }
 
   private async acquireComputeSession(): Promise<WorkbenchGpuReadySession | null> {
+    if (this.disposed || this.deviceLost) return null;
     const runtime = getWorkbenchGpuRuntime();
     const acquired = this.isGpuComputePreferred()
       ? await runtime.acquireSession({ domain: "3d-multimodal" })
       : null;
     const session = acquired && !isSoftwareAdapter(acquired.adapterInfo) ? acquired : null;
-    if (this.disposed) return null;
+    if (this.disposed || this.deviceLost) return null;
     if (this.computeSession !== session) {
       this.disposeCompute();
       this.computeSession = session;
       if (session) {
         const unsubState = runtime.subscribe(() => {
           if (runtime.isCurrentSession(session)) return;
+          const circuit = runtime.getCircuitState();
+          if (circuit.kind !== "open") {
+            this.invalidateGpuHandlesForDeviceLoss(circuit.reason ?? "webgpu-device-lost");
+            return;
+          }
           this.disposeCompute();
           this.syncPointCloudRuntimeBudget();
         });
@@ -1282,15 +1833,28 @@ export class PointCloudScene {
     manifest: AapPointCloudLodManifestV1,
     positions: Float32Array,
     colors: Float32Array,
-    activeNodeCount: number,
+    activeNodes: readonly AapPointCloudLodNodeV1[],
+    packedNodes: ReadonlyMap<string, Uint8Array>,
     visible: boolean,
     frameCamera: boolean,
     positionsVec4?: Float32Array,
+    options?: {
+      forceCpuOnly?: boolean;
+      incrementSceneGeneration?: boolean;
+      ownerKey?: string;
+      pointBudget?: number;
+    },
   ): void {
+    const forceCpuOnly = Boolean(options?.forceCpuOnly);
     const rendered = Math.floor(positions.length / 3);
     const total = Math.max(rendered, manifest.total_points);
     const capacity = webGpuPointCapacity(rendered);
-    const sharedPositions = this.ensureSharedPointPositions();
+    const activeNodeIds = activeNodes.map((node) => node.id);
+    const nextSceneGeneration = options?.incrementSceneGeneration
+      ? this.sceneGeneration + 1
+      : Math.max(1, this.sceneGeneration);
+    const nextPointVersion = this.pointVersion + 1;
+    const sharedPositions = forceCpuOnly ? null : this.ensureSharedPointPositions();
     const sharedSourceKey = `octree:${this.pointPositionsGeneration + 1}`;
     const sharedReady = Boolean(
       sharedPositions &&
@@ -1298,12 +1862,22 @@ export class PointCloudScene {
         ? sharedPositions.uploadFromVec4(positionsVec4, {
             sourceKind: "octree",
             sourceKey: sharedSourceKey,
+            sourceIdentity: manifest.source_fingerprint,
+            sceneGeneration: nextSceneGeneration,
+            pointVersion: nextPointVersion,
+            activeNodeIds,
+            pointIndexStride: 1,
             pointCount: rendered,
             minCapacityPoints: capacity,
           })
         : sharedPositions.uploadFromXyz(positions, {
             sourceKind: "octree",
             sourceKey: sharedSourceKey,
+            sourceIdentity: manifest.source_fingerprint,
+            sceneGeneration: nextSceneGeneration,
+            pointVersion: nextPointVersion,
+            activeNodeIds,
+            pointIndexStride: 1,
             pointCount: rendered,
             minCapacityPoints: capacity,
           })),
@@ -1315,6 +1889,8 @@ export class PointCloudScene {
     let reusedWebGpuLayer = false;
 
     if (
+      !forceCpuOnly &&
+      !this.deviceLost &&
       this.webGpuPointLayer &&
       this.pointGeometry &&
       this.points &&
@@ -1358,6 +1934,7 @@ export class PointCloudScene {
 
     if (!reusedWebGpuLayer) this.removePoints();
 
+    this.abortActiveComputeOps();
     this.pointCloudKind = "octree";
     this.pointIndexStride = 1;
     this.sourcePointCount = total;
@@ -1368,22 +1945,56 @@ export class PointCloudScene {
     this.baseColors = colors;
     this.usingCustomColors = false;
     this.hasPointMaskHighlight = false;
+    this.activePointMaskIndices = null;
     this.spatialGrid = null;
     this.pointBudgetController.setTotalPoints(rendered);
     this.pointGeometry = geom;
     this.webGpuPointLayer = webGpuLayer;
     this.pointRaycastObject = pointRaycastObject;
     this.points = pointObject;
+    this.sceneGeneration = nextSceneGeneration;
+    this.pointVersion = nextPointVersion;
     this.pointPositionsGeneration += 1;
+    this.activePointIdentity = {
+      sourceKind: "octree",
+      sourceIdentity: manifest.source_fingerprint,
+      sceneGeneration: nextSceneGeneration,
+      activeNodeIds,
+      pointVersion: nextPointVersion,
+      pointIndexStride: 1,
+      sourcePointCount: total,
+      renderedPointCount: rendered,
+    };
+    const octreeOptions = this.octreeSession?.options;
+    this.recoveryDescriptor = {
+      kind: "octree",
+      sourceIdentity: manifest.source_fingerprint,
+      manifest,
+      activeNodes: [...activeNodes],
+      packedNodes: new Map(packedNodes),
+      chunkUrl: octreeOptions?.chunkUrl,
+      fetchImpl: octreeOptions?.fetchImpl,
+      frustumCullPoints: Boolean(octreeOptions?.frustumCullPoints),
+      preferNativeRgb:
+        this.activeBaseColorMode === "native_rgb" && manifest.attributes.includes("rgb"),
+      pointBudget: options?.pointBudget ?? this.getOctreeStreamPointBudget(),
+      ownerKey: options?.ownerKey ?? originalOwnerKey(),
+    };
     if (this.gpuCuboidCompute) {
       this.gpuCuboidCompute.bindSharedPositionBuffer(
         sharedReady && sharedPositions ? sharedPositions : null,
       );
     }
     if (this.octreeSession) {
-      this.octreeSession.activeNodeCount = activeNodeCount;
+      this.octreeSession.activeNodeIds = activeNodeIds;
+      this.octreeSession.activeNodes = [...activeNodes];
+      this.octreeSession.activeNodeCount = activeNodes.length;
     }
     this.applyPointBudgetDrawCount();
+    this.setRecoveryState({
+      kind: "ready",
+      version: this.getPointVersion()!,
+    });
     this.points.visible = visible;
     this.triViewPass.setVisible(visible);
 
@@ -1436,19 +2047,23 @@ export class PointCloudScene {
         this.activeBaseColorMode === "native_rgb" && manifest.attributes.includes("rgb"),
       signal,
     };
-    if (session) {
+    if (session && !this.deviceLost) {
       try {
         this.gpuOctreePipeline ??= new GpuOctreeCullUnpackPipeline(
           getWorkbenchGpuRuntime(),
           session,
         );
-        return await this.gpuOctreePipeline.unpackBatch(request);
+        const unpacked = await this.gpuOctreePipeline.unpackBatch(request);
+        return { unpacked, slices };
       } catch (error) {
         signal.throwIfAborted();
+        if (this.deviceLost) {
+          throw new DOMException("Octree compute device invalidated", "AbortError");
+        }
         if (!(await this.recoverComputeReadback(session, error))) throw error;
       }
     }
-    return unpackSelectedOctreeNodesCpu(request);
+    return { unpacked: unpackSelectedOctreeNodesCpu(request), slices };
   }
 
   private octreeStats(
@@ -1483,7 +2098,9 @@ export class PointCloudScene {
     options: OctreeLodLoadOptions = {},
   ): Promise<OctreeLodStreamStats> {
     const tStart = performance.now();
+    this.cancelActiveRecovery();
     this.cancelOctreeLodSession();
+    const loadSeq = ++this.activeLoadSeq;
     const controller = new AbortController();
     const { signal } = controller;
     this.octreeLoad = controller;
@@ -1513,17 +2130,34 @@ export class PointCloudScene {
       const roots = manifest.nodes.filter((node) => node.depth === 0 && node.point_count > 0);
       if (roots.length === 0) throw new Error("Octree LOD is missing a nonempty root");
       const budget = this.getOctreeStreamPointBudget();
-      const unpacked = await this.unpackOctreeNodes(manifest, roots, options, signal, budget);
+      const { unpacked, slices } = await this.unpackOctreeNodes(
+        manifest,
+        roots,
+        options,
+        signal,
+        budget,
+      );
       signal.throwIfAborted();
-      if (this.disposed || (options.shouldCommit && !options.shouldCommit())) {
+      if (
+        this.disposed ||
+        loadSeq !== this.activeLoadSeq ||
+        (options.shouldCommit && !options.shouldCommit())
+      ) {
         throw new DOMException("Octree LOD load superseded", "AbortError");
       }
       if (unpacked.pointCount === 0) throw new Error("Octree LOD root has no usable points");
+      const rootNodeIds = roots.map((n) => n.id);
+      const packedMap = new Map<string, Uint8Array>();
+      for (const slice of slices) {
+        packedMap.set(slice.node.id, slice.packedBytes);
+      }
       this.octreeSession = {
         manifest,
         options,
         signal,
-        activeNodeSignature: `${budget}:${roots.map((n) => n.id).join(",")}`,
+        activeNodeSignature: `${budget}:${rootNodeIds.join(",")}`,
+        activeNodeIds: rootNodeIds,
+        activeNodes: [...roots],
         activeNodeCount: roots.length,
         unpackBackend: unpacked.backend,
         refineTimer: null,
@@ -1533,10 +2167,16 @@ export class PointCloudScene {
         manifest,
         unpacked.positions,
         unpacked.colors,
-        roots.length,
+        roots,
+        packedMap,
         options.visible ?? true,
         !options.preserveView,
         unpacked.positionsVec4,
+        {
+          forceCpuOnly: this.deviceLost,
+          incrementSceneGeneration: true,
+          pointBudget: budget,
+        },
       );
       const rootFirstFrameMs = performance.now() - tStart;
       if (options.awaitInitialRefinement) {
@@ -1562,7 +2202,11 @@ export class PointCloudScene {
 
   async refineOctreeLodForCurrentView(): Promise<OctreeLodStreamStats | null> {
     const session = this.octreeSession;
-    if (!session || session.signal.aborted) return null;
+    if (!session || session.signal.aborted || this.disposed || this.isPointWriteBlocked()) {
+      return null;
+    }
+    const initiatingVersion = this.getPointVersionToken();
+    if (!initiatingVersion || initiatingVersion.sourceKind !== "octree") return null;
     if (session.refineTimer !== null) {
       window.clearTimeout(session.refineTimer);
       session.refineTimer = null;
@@ -1617,9 +2261,15 @@ export class PointCloudScene {
     const controller = new AbortController();
     session.refinement = controller;
     const { signal } = controller;
-    const current = () => !signal.aborted && (options.shouldCommit?.() ?? true);
+    const current = () =>
+      !this.disposed &&
+      !signal.aborted &&
+      !this.isPointWriteBlocked() &&
+      this.octreeSession === session &&
+      isPointCloudVersionCurrent(this.getPointVersion(), initiatingVersion) &&
+      (options.shouldCommit?.() ?? true);
     try {
-      const unpacked = await this.unpackOctreeNodes(
+      const { unpacked, slices } = await this.unpackOctreeNodes(
         manifest,
         selection.selectedNodes,
         options,
@@ -1629,16 +2279,32 @@ export class PointCloudScene {
       );
       if (!current()) return null;
 
+      const packedMap = new Map<string, Uint8Array>();
+      if (this.recoveryDescriptor?.kind === "octree") {
+        for (const [id, bytes] of this.recoveryDescriptor.packedNodes) {
+          packedMap.set(id, bytes);
+        }
+      }
+      for (const slice of slices) {
+        packedMap.set(slice.node.id, slice.packedBytes);
+      }
+
       session.activeNodeSignature = nextSig;
       session.unpackBackend = unpacked.backend;
       this.commitUnpackedOctreePoints(
         manifest,
         unpacked.positions,
         unpacked.colors,
-        selection.selectedNodes.length,
+        selection.selectedNodes,
+        packedMap,
         this.points?.visible ?? options.visible ?? true,
         false,
         unpacked.positionsVec4,
+        {
+          forceCpuOnly: this.deviceLost,
+          incrementSceneGeneration: false,
+          pointBudget: budget,
+        },
       );
       const refined = stats(unpacked.backend);
       options.onRefined?.(refined);
@@ -1656,8 +2322,10 @@ export class PointCloudScene {
     mode: CuboidFitMode,
     options?: CuboidFitComputeOptions,
   ): Promise<CuboidFitComputeResult | null> {
+    if (this.disposed || this.isPointWriteBlocked()) return null;
     const positions = this.getPointPositions();
-    if (!positions || this.disposed) return null;
+    if (!positions) return null;
+    const initiatingVersion = this.getPointVersionToken();
     const generation = this.pointPositionsGeneration;
     const effectiveMinZ =
       options?.minWorldZ !== undefined
@@ -1669,40 +2337,56 @@ export class PointCloudScene {
       padding: options?.padding ?? 0.05,
       minWorldZ: effectiveMinZ,
     };
-    const session = await this.acquireComputeSession();
-    const isCurrent = () => !this.disposed && this.pointPositionsGeneration === generation;
-    if (!isCurrent()) return null;
-    if (session) {
-      try {
-        this.gpuCuboidCompute ??= new GpuCuboidFitCompute(getWorkbenchGpuRuntime(), session);
-        const shared =
-          this.sharedPointPositions &&
-          !this.sharedPointPositions.isDisposed() &&
-          this.sharedPointPositions.session === session &&
-          this.sharedPointPositions.getSnapshot()
-            ? this.sharedPointPositions
-            : null;
-        this.gpuCuboidCompute.bindSharedPositionBuffer(shared);
-        const result = await this.gpuCuboidCompute.fitCuboidLimits(
-          positions,
-          psr,
-          mode,
-          resolvedOptions,
-          `gen:${generation}`,
-        );
-        if (!isCurrent()) return null;
-        this.syncPointCloudRuntimeBudget();
-        return result;
-      } catch (error) {
-        if (!isCurrent()) return null;
-        if (!(await this.recoverComputeReadback(session, error))) throw error;
-        if (!isCurrent()) return null;
+    const opController = new AbortController();
+    this.activeComputeControllers.add(opController);
+    const isCurrent = () =>
+      !this.disposed &&
+      !opController.signal.aborted &&
+      !this.isPointWriteBlocked() &&
+      this.pointPositionsGeneration === generation &&
+      (initiatingVersion === null ||
+        isPointCloudVersionCurrent(this.getPointVersion(), initiatingVersion));
+    try {
+      const session = await this.acquireComputeSession();
+      if (!isCurrent()) return null;
+      if (session && !this.deviceLost) {
+        try {
+          this.gpuCuboidCompute ??= new GpuCuboidFitCompute(getWorkbenchGpuRuntime(), session);
+          const shared =
+            this.sharedPointPositions &&
+            !this.sharedPointPositions.isDisposed() &&
+            !this.sharedPointPositions.isInvalidated() &&
+            this.sharedPointPositions.session === session &&
+            this.sharedPointPositions.getSnapshot()
+              ? this.sharedPointPositions
+              : null;
+          this.gpuCuboidCompute.bindSharedPositionBuffer(shared);
+          const result = await this.gpuCuboidCompute.fitCuboidLimits(
+            positions,
+            psr,
+            mode,
+            resolvedOptions,
+            `gen:${generation}`,
+            opController.signal,
+          );
+          if (!isCurrent()) return null;
+          this.syncPointCloudRuntimeBudget();
+          return result;
+        } catch (error) {
+          if (!isCurrent()) return null;
+          if (!(await this.recoverComputeReadback(session, error))) throw error;
+          if (!isCurrent()) return null;
+        }
       }
+      if (!isCurrent()) return null;
+      return fitCuboidLimitsCpuFallback(positions, psr, mode, resolvedOptions);
+    } finally {
+      this.activeComputeControllers.delete(opController);
     }
-    return fitCuboidLimitsCpuFallback(positions, psr, mode, resolvedOptions);
   }
 
   private async recoverComputeReadback(session: WorkbenchGpuReadySession, error: unknown) {
+    if (this.deviceLost) return false;
     const activeSession = await this.acquireComputeSession();
     if (activeSession !== session) return true;
     if (error instanceof DOMException && ["AbortError", "OperationError"].includes(error.name)) {
@@ -1714,7 +2398,8 @@ export class PointCloudScene {
   }
 
   getPointMaskSourceGeneration(): number | null {
-    return !this.disposed && this.pointCloudKind === "pcd" && this.renderedPointCount > 0
+    if (this.disposed || this.isPointWriteBlocked()) return null;
+    return this.pointCloudKind === "pcd" && this.renderedPointCount > 0
       ? this.pointPositionsGeneration
       : null;
   }
@@ -1726,8 +2411,11 @@ export class PointCloudScene {
     depthGate?: PointMaskDepthGate | null,
     signal?: AbortSignal,
   ): Promise<PointMaskSelection | null> {
+    if (this.disposed || this.isPointWriteBlocked() || signal?.aborted) return null;
     const generation = this.getPointMaskSourceGeneration();
-    if (generation === null || signal?.aborted) return null;
+    if (generation === null) return null;
+    const initiatingVersion = this.getPointVersionToken();
+    if (initiatingVersion && initiatingVersion.sourceKind !== "pcd") return null;
     const positions = this.getPointPositions();
     const rect = this.container.getBoundingClientRect();
     if (!positions || !rect.width || !rect.height) return null;
@@ -1758,43 +2446,69 @@ export class PointCloudScene {
       },
     };
 
-    const isCurrent = () => !signal?.aborted && this.getPointMaskSourceGeneration() === generation;
-    const session = await this.acquireComputeSession();
-    if (!isCurrent()) return null;
-    let pointIndices: number[] | undefined;
-    if (session) {
-      try {
-        this.gpuCuboidCompute ??= new GpuCuboidFitCompute(getWorkbenchGpuRuntime(), session);
-        const shared =
-          this.sharedPointPositions &&
-          !this.sharedPointPositions.isDisposed() &&
-          this.sharedPointPositions.session === session &&
-          this.sharedPointPositions.getSnapshot()
-            ? this.sharedPointPositions
-            : null;
-        this.gpuCuboidCompute.bindSharedPositionBuffer(shared);
-        const result = await this.gpuCuboidCompute.selectPointMaskInScreenDisc(
-          positions,
-          query,
-          `gen:${generation}`,
-          signal,
-        );
-        if (!isCurrent()) return null;
-        pointIndices = result.pointIndices;
-        this.syncPointCloudRuntimeBudget();
-      } catch (error) {
-        if (!isCurrent()) return null;
-        if (!(await this.recoverComputeReadback(session, error))) throw error;
-        if (!isCurrent()) return null;
+    const opController = new AbortController();
+    this.activeComputeControllers.add(opController);
+    if (signal) {
+      if (signal.aborted) {
+        opController.abort(signal.reason);
+      } else {
+        signal.addEventListener("abort", () => opController.abort(signal.reason), {
+          once: true,
+          signal: opController.signal,
+        });
       }
     }
-    pointIndices ??= selectPointMaskInScreenDiscCpu(positions, query).pointIndices;
-    if (pointIndices.length === 0) return null;
-    return {
-      pointIndices,
-      decimateStride: query.pointIndexStride,
-      sourcePointCount: this.sourcePointCount,
-    };
+
+    const isCurrent = () =>
+      !this.disposed &&
+      !opController.signal.aborted &&
+      !signal?.aborted &&
+      !this.isPointWriteBlocked() &&
+      this.getPointMaskSourceGeneration() === generation &&
+      (initiatingVersion === null ||
+        isPointCloudVersionCurrent(this.getPointVersion(), initiatingVersion));
+    try {
+      const session = await this.acquireComputeSession();
+      if (!isCurrent()) return null;
+      let pointIndices: number[] | undefined;
+      if (session && !this.deviceLost) {
+        try {
+          this.gpuCuboidCompute ??= new GpuCuboidFitCompute(getWorkbenchGpuRuntime(), session);
+          const shared =
+            this.sharedPointPositions &&
+            !this.sharedPointPositions.isDisposed() &&
+            !this.sharedPointPositions.isInvalidated() &&
+            this.sharedPointPositions.session === session &&
+            this.sharedPointPositions.getSnapshot()
+              ? this.sharedPointPositions
+              : null;
+          this.gpuCuboidCompute.bindSharedPositionBuffer(shared);
+          const result = await this.gpuCuboidCompute.selectPointMaskInScreenDisc(
+            positions,
+            query,
+            `gen:${generation}`,
+            opController.signal,
+          );
+          if (!isCurrent()) return null;
+          pointIndices = result.pointIndices;
+          this.syncPointCloudRuntimeBudget();
+        } catch (error) {
+          if (!isCurrent()) return null;
+          if (!(await this.recoverComputeReadback(session, error))) throw error;
+          if (!isCurrent()) return null;
+        }
+      }
+      if (!isCurrent()) return null;
+      pointIndices ??= selectPointMaskInScreenDiscCpu(positions, query).pointIndices;
+      if (pointIndices.length === 0) return null;
+      return {
+        pointIndices,
+        decimateStride: query.pointIndexStride,
+        sourcePointCount: this.sourcePointCount,
+      };
+    } finally {
+      this.activeComputeControllers.delete(opController);
+    }
   }
 
   private frameView() {
@@ -2197,7 +2911,13 @@ export class PointCloudScene {
       if (ndcY < minNdcY || ndcY > maxNdcY) continue;
       if (!containsNdc || containsNdc(ndcX, ndcY)) {
         out.push(px, py, pz);
-        if (this.pointCloudKind === "pcd") indices.push(i * this.pointIndexStride);
+        const version = this.getPointVersion?.() ?? null;
+        const pcdIndex = version
+          ? resolvePcdFilePointIndex(version, i)
+          : this.pointCloudKind === "pcd"
+            ? i * this.pointIndexStride
+            : null;
+        if (pcdIndex !== null) indices.push(pcdIndex);
       }
     }
     return out.length > 0 ? { positions: new Float32Array(out), indices } : null;
@@ -2243,6 +2963,7 @@ export class PointCloudScene {
     clientY: number,
     options: { radiusM?: number; excludeGround?: boolean } = {},
   ): PointMaskSelection | null {
+    if (this.disposed || this.isPointWriteBlocked()) return null;
     const positions = this.getPointPositions();
     if (!positions) return null;
     if (this.getPointMaskSourceGeneration() === null) return null;
@@ -2828,6 +3549,7 @@ export class PointCloudScene {
     );
     this.camera.updateProjectionMatrix();
     this.controls.update();
+    this.camera.updateMatrixWorld(true);
     this.controls.enableDamping = dampingEnabled;
     this.controls.dampingFactor = this.configuredCameraDamping;
     this.lastControlsUpdateMs = null;
@@ -2838,6 +3560,7 @@ export class PointCloudScene {
   }
 
   getPointPositions(): Float32Array | null {
+    if (this.disposed || this.isPointWriteBlocked()) return null;
     const attr = this.pointGeometry?.getAttribute("position") as THREE.BufferAttribute | undefined;
     if (!attr || this.renderedPointCount === 0) return null;
     const positions = attr.array as Float32Array;
@@ -2849,11 +3572,19 @@ export class PointCloudScene {
   }
 
   clearPointCloud() {
+    this.activeLoadSeq += 1;
+    this.cancelActiveRecovery();
+    this.abortActiveComputeOps();
     this.cancelOctreeLodSession();
     this.pointCloudKind = null;
     this.qualityGroundGrid.visible = false;
     this.sharedPointPositions?.clear();
     this.gpuCuboidCompute?.bindSharedPositionBuffer(null);
+    this.activePointIdentity = null;
+    this.recoveryDescriptor = null;
+    this.activePointMaskIndices = null;
+    this.sceneGeneration += 1;
+    this.pointVersion += 1;
     if (this.webGpuPointLayer && this.points) {
       if (this.renderedPointCount > 0) this.pointPositionsGeneration += 1;
       this.points.visible = false;
@@ -2871,17 +3602,26 @@ export class PointCloudScene {
     this.nativeRgb = null;
     this.baseColors = null;
     this.groundZ = 0;
+    this.setRecoveryState(null);
     this.invalidateMain();
     this.invalidateTri();
   }
 
   retirePointCloud() {
+    this.activeLoadSeq += 1;
+    this.cancelActiveRecovery();
+    this.abortActiveComputeOps();
     this.cancelOctreeLodSession();
     this.disposeCompute();
     this.qualityGroundGrid.visible = false;
     this.setCameraTextureColorization(null);
     this.removePoints();
     this.disposeSharedPointPositions();
+    this.activePointIdentity = null;
+    this.recoveryDescriptor = null;
+    this.activePointMaskIndices = null;
+    this.sceneGeneration += 1;
+    this.pointVersion += 1;
     this.syncPointCloudRuntimeBudget();
     this.triViewPass.setGeometry(null);
     this.triViewOverviewBox = null;
@@ -2891,6 +3631,7 @@ export class PointCloudScene {
     this.nativeRgb = null;
     this.baseColors = null;
     this.groundZ = 0;
+    this.setRecoveryState(null);
     this.invalidateMain();
     this.invalidateTri();
   }
@@ -2931,8 +3672,10 @@ export class PointCloudScene {
   }
 
   highlightPointMask(indices: readonly number[] | null) {
-    if (this.getPointMaskSourceGeneration() === null) return;
+    if (this.disposed || this.isPointWriteBlocked() || this.getPointMaskSourceGeneration() === null)
+      return;
     const isEmpty = !indices || indices.length === 0;
+    this.activePointMaskIndices = isEmpty ? null : [...indices];
     if (this.webGpuPointLayer) {
       if (isEmpty && !this.hasPointMaskHighlight) return;
       this.hasPointMaskHighlight = !isEmpty;
@@ -3420,11 +4163,13 @@ export class PointCloudScene {
   }
 
   pickPoint(clientX: number, clientY: number): PointCloudPick | null {
+    if (this.disposed || this.isPointWriteBlocked()) return null;
     const rect = this.container.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
+    this.camera.updateMatrixWorld(true);
     this.raycaster.setFromCamera(ndc, this.camera);
     const pointPickTarget =
       this.pointRaycastObject ?? (this.points instanceof THREE.Points ? this.points : null);
@@ -3434,6 +4179,14 @@ export class PointCloudScene {
       | THREE.BufferAttribute
       | undefined;
     if (!positionAttribute) return null;
+
+    const version = this.getPointVersion?.() ?? null;
+    const toFilePointIndex = (logicalIndex: number): number | null =>
+      version
+        ? resolvePcdFilePointIndex(version, logicalIndex)
+        : this.pointCloudKind === "pcd"
+          ? logicalIndex * this.pointIndexStride
+          : null;
 
     if (this.renderedPointCount > 10_000) {
       const grid = this.getSpatialGrid();
@@ -3446,7 +4199,7 @@ export class PointCloudScene {
         const pointPosition = new THREE.Vector3().fromBufferAttribute(positionAttribute, hit.index);
         pointPosition.applyMatrix4(pointPickTarget.matrixWorld);
         return {
-          pointIndex: this.pointCloudKind === "pcd" ? hit.index * this.pointIndexStride : null,
+          pointIndex: toFilePointIndex(hit.index),
           position: [pointPosition.x, pointPosition.y, pointPosition.z],
         };
       }
@@ -3479,7 +4232,7 @@ export class PointCloudScene {
     pointPickTarget.updateMatrixWorld(true);
     pointPosition.applyMatrix4(pointPickTarget.matrixWorld);
     return {
-      pointIndex: this.pointCloudKind === "pcd" ? hit.index * this.pointIndexStride : null,
+      pointIndex: toFilePointIndex(hit.index),
       position: [pointPosition.x, pointPosition.y, pointPosition.z],
     };
   }
@@ -3736,6 +4489,13 @@ export class PointCloudScene {
     }
     this.triViewLocalCapacity = 0;
     this.spatialGrid = null;
+    this.cancelActiveRecovery();
+    this.abortActiveComputeOps();
+    this.recoveryListeners.clear();
+    this.recoveryDescriptor = null;
+    this.activePointIdentity = null;
+    this.activePointMaskIndices = null;
+    this.recoveryState = null;
     this.renderScheduler.dispose();
     this.cancelOctreeLodSession();
     this.disposeCompute();

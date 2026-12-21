@@ -587,4 +587,93 @@ describe("SharedPointPositionBuffer and vec4<f32> compute unification", () => {
     shared.dispose();
     expect(harness.runtime.getStatus(true).pointCloudVramBytes).toBe(0);
   });
+
+  it("carries point identity metadata on snapshots and never invokes mapAsync after device invalidation", async () => {
+    const harness = createMockWebGpuHarness();
+    const shared = new SharedPointPositionBuffer(harness.runtime, harness.session, {
+      label: "test-versioned-vec4",
+    });
+    const positions = new Float32Array([0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3]);
+    const snap = shared.uploadFromXyz(positions, {
+      sourceKind: "pcd",
+      sourceKey: "pcd:v1",
+      sourceIdentity: "https://example.invalid/frame.pcd",
+      sceneGeneration: 4,
+      pointVersion: 7,
+      activeNodeIds: [],
+      pointIndexStride: 2,
+      pointCount: 4,
+    });
+    expect(snap).not.toBeNull();
+    expect(snap).toMatchObject({
+      sourceKind: "pcd",
+      sourceIdentity: "https://example.invalid/frame.pcd",
+      sceneGeneration: 4,
+      pointVersion: 7,
+      activeNodeIds: [],
+      pointIndexStride: 2,
+    });
+
+    const cuboidFit = new GpuCuboidFitCompute(harness.runtime, harness.session);
+    cuboidFit.bindSharedPositionBuffer(shared);
+    const octreePipeline = new GpuOctreeCullUnpackPipeline(harness.runtime, harness.session);
+
+    const mapAsyncSpies = harness.createdBuffers.map((buf) => vi.spyOn(buf, "mapAsync"));
+
+    shared.invalidate();
+    cuboidFit.invalidate();
+    octreePipeline.invalidate();
+
+    expect(shared.isInvalidated()).toBe(true);
+    expect(shared.getSnapshot()).toBeNull();
+    expect(shared.getBuffer()).toBeNull();
+    expect(cuboidFit.getActivePositionBuffer()).toBeNull();
+
+    const box = {
+      center: [1, 1, 1] as [number, number, number],
+      size: [5, 5, 5] as [number, number, number],
+      rotation: [0, 0, 0] as [number, number, number],
+    };
+    await expect(
+      cuboidFit.fitCuboidLimits(positions, box, "size", { padding: 0.05 }, "pcd:v1"),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    const bounds: [number, number, number, number, number, number] = [0, 0, 0, 5, 5, 5];
+    const packed = encodePackedOctreeNodeV1({ bounds, positions });
+    const manifest: AapPointCloudLodManifestV1 = {
+      schema_version: "aap-pointcloud-lod/v1",
+      generation: 1,
+      source_fingerprint: "octree-lost",
+      total_points: 4,
+      axis_convention: "iso_8855",
+      bounds: { min: [0, 0, 0], max: [5, 5, 5] },
+      attributes: ["xyz"],
+      node_format: "aap-pcnode-packed-v1",
+      chunk_file: { content_id: "c", sha256: "s", size_bytes: packed.byteLength },
+      nodes: [
+        {
+          id: "root",
+          parent: null,
+          depth: 0,
+          point_count: 4,
+          spacing: 1,
+          bounds,
+          byte_offset: 0,
+          byte_length: packed.byteLength,
+        },
+      ],
+    };
+    await expect(
+      octreePipeline.unpackBatch({
+        manifest,
+        nodes: [{ node: manifest.nodes[0], packedBytes: packed }],
+        maxPoints: 4,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    for (const spy of mapAsyncSpies) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+    expect(harness.runtime.getStatus(true).pointCloudVramBytes).toBe(0);
+  });
 });

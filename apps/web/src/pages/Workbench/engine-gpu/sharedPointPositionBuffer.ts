@@ -13,8 +13,13 @@ export interface SharedPointPositionSnapshot {
   readonly resourceId: symbol;
   readonly sessionGeneration: number;
   readonly generation: number;
+  readonly sceneGeneration: number;
+  readonly pointVersion: number;
   readonly sourceKind: SharedPointPositionSourceKind;
   readonly sourceKey: string;
+  readonly sourceIdentity: string;
+  readonly activeNodeIds: readonly string[];
+  readonly pointIndexStride: number;
   readonly buffer: GPUBuffer;
   readonly device: GPUDevice;
   readonly pointCount: number;
@@ -26,6 +31,11 @@ export interface SharedPointPositionSnapshot {
 export interface SharedPointPositionUploadOptions {
   readonly sourceKind: SharedPointPositionSourceKind;
   readonly sourceKey: string;
+  readonly sourceIdentity?: string;
+  readonly sceneGeneration?: number;
+  readonly pointVersion?: number;
+  readonly activeNodeIds?: readonly string[];
+  readonly pointIndexStride?: number;
   readonly pointCount?: number;
   readonly minCapacityPoints?: number;
 }
@@ -142,11 +152,17 @@ export class SharedPointPositionBuffer {
   private byteLength = 0;
   private pointCount = 0;
   private generation = 0;
+  private sceneGeneration = 0;
+  private pointVersion = 0;
   private uploadCount = 0;
   private sourceKind: SharedPointPositionSourceKind = "raw";
   private sourceKey = "";
+  private sourceIdentity = "";
+  private activeNodeIds: readonly string[] = [];
+  private pointIndexStride = 1;
   private stagingChunk: Float32Array | null = null;
   private disposed = false;
+  private invalidated = false;
 
   constructor(
     runtime: WorkbenchGpuRuntime,
@@ -162,8 +178,12 @@ export class SharedPointPositionBuffer {
     return this.disposed;
   }
 
+  isInvalidated(): boolean {
+    return this.invalidated;
+  }
+
   getBuffer(): GPUBuffer | null {
-    return this.disposed ? null : this.buffer;
+    return this.disposed || this.invalidated ? null : this.buffer;
   }
 
   getGeneration(): number {
@@ -175,25 +195,30 @@ export class SharedPointPositionBuffer {
   }
 
   getPointCount(): number {
-    return this.disposed ? 0 : this.pointCount;
+    return this.disposed || this.invalidated ? 0 : this.pointCount;
   }
 
   getCapacityPoints(): number {
-    return this.disposed ? 0 : this.capacityPoints;
+    return this.disposed || this.invalidated ? 0 : this.capacityPoints;
   }
 
   getAllocatedBytes(): number {
-    return this.disposed ? 0 : this.byteLength;
+    return this.disposed || this.invalidated ? 0 : this.byteLength;
   }
 
   getSnapshot(): SharedPointPositionSnapshot | null {
-    if (this.disposed || !this.buffer || this.pointCount <= 0) return null;
+    if (this.disposed || this.invalidated || !this.buffer || this.pointCount <= 0) return null;
     return {
       resourceId: this.resourceId,
       sessionGeneration: this.session.generation,
       generation: this.generation,
+      sceneGeneration: this.sceneGeneration,
+      pointVersion: this.pointVersion,
       sourceKind: this.sourceKind,
       sourceKey: this.sourceKey,
+      sourceIdentity: this.sourceIdentity,
+      activeNodeIds: this.activeNodeIds,
+      pointIndexStride: this.pointIndexStride,
       buffer: this.buffer,
       device: this.session.device,
       pointCount: this.pointCount,
@@ -239,7 +264,7 @@ export class SharedPointPositionBuffer {
     positionsXyz: Float32Array,
     options: SharedPointPositionUploadOptions,
   ): SharedPointPositionSnapshot | null {
-    if (this.disposed) return null;
+    if (this.disposed || this.invalidated) return null;
     const pointCount = Math.max(
       0,
       Math.min(
@@ -285,6 +310,11 @@ export class SharedPointPositionBuffer {
     this.pointCount = pointCount;
     this.sourceKind = options.sourceKind;
     this.sourceKey = options.sourceKey;
+    this.sourceIdentity = options.sourceIdentity ?? options.sourceKey;
+    this.sceneGeneration = options.sceneGeneration ?? this.sceneGeneration;
+    this.pointVersion = options.pointVersion ?? this.generation + 1;
+    this.activeNodeIds = options.activeNodeIds ? [...options.activeNodeIds] : [];
+    this.pointIndexStride = Math.max(1, Math.floor(options.pointIndexStride ?? 1));
     this.generation += 1;
     this.uploadCount += 1;
     return this.getSnapshot();
@@ -294,7 +324,7 @@ export class SharedPointPositionBuffer {
     positionsVec4: Float32Array,
     options: SharedPointPositionUploadOptions,
   ): SharedPointPositionSnapshot | null {
-    if (this.disposed) return null;
+    if (this.disposed || this.invalidated) return null;
     const pointCount = Math.max(
       0,
       Math.min(
@@ -321,30 +351,51 @@ export class SharedPointPositionBuffer {
     this.pointCount = pointCount;
     this.sourceKind = options.sourceKind;
     this.sourceKey = options.sourceKey;
+    this.sourceIdentity = options.sourceIdentity ?? options.sourceKey;
+    this.sceneGeneration = options.sceneGeneration ?? this.sceneGeneration;
+    this.pointVersion = options.pointVersion ?? this.generation + 1;
+    this.activeNodeIds = options.activeNodeIds ? [...options.activeNodeIds] : [];
+    this.pointIndexStride = Math.max(1, Math.floor(options.pointIndexStride ?? 1));
     this.generation += 1;
     this.uploadCount += 1;
     return this.getSnapshot();
   }
 
   clear(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.invalidated) return;
     if (this.pointCount > 0) {
       this.pointCount = 0;
       this.generation += 1;
     }
     this.sourceKey = "";
+    this.sourceIdentity = "";
+    this.activeNodeIds = [];
+    this.pointIndexStride = 1;
+  }
+
+  invalidate(): void {
+    this.invalidated = true;
+    this.dispose();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.buffer?.destroy();
+    const bufferToDestroy = this.buffer;
     this.buffer = null;
     this.stagingChunk = null;
     this.capacityPoints = 0;
     this.byteLength = 0;
     this.pointCount = 0;
     this.sourceKey = "";
+    this.sourceIdentity = "";
+    this.activeNodeIds = [];
+    this.pointIndexStride = 1;
     this.budgetHandle.dispose();
+    try {
+      bufferToDestroy?.destroy();
+    } catch {
+      return;
+    }
   }
 }

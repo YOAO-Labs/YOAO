@@ -21,6 +21,12 @@ import {
   type SharedPointPositionBuffer,
 } from "../../../engine-gpu/sharedPointPositionBuffer";
 import { NEUTRAL_ADJUST, type ColorAdjust } from "../geometry/colorize";
+import {
+  createIdentityDrawSlotMapping,
+  createInterleavedDrawSlotMapping,
+  fillInterleavedDrawSlotMapping,
+  type PointDrawSlotMapping,
+} from "../pointCloudIdentity";
 
 import {
   createCameraColorAdjustUniforms,
@@ -47,6 +53,7 @@ export interface WebGpuPointCloudLayer {
   setSelection(indices: readonly number[] | null, pointIndexStride: number): void;
   setCameraColorization(samples: readonly GpuCameraTextureSample[] | null): void;
   setColorAdjust(adjust: ColorAdjust): void;
+  getDrawSlotMapping(): PointDrawSlotMapping;
   getSharedPositionBuffer(): GPUBuffer | null;
   getAllocatedBufferBytes(): number;
   dispose(): void;
@@ -140,6 +147,11 @@ export function createWebGpuPointCloudLayer(
       ? new THREE.InstancedBufferAttribute(new Uint32Array(position.count), 1)
       : null;
   drawOrderAttribute?.setUsage(THREE.StaticDrawUsage);
+  const drawSlotToLogical = drawOrderAttribute
+    ? (drawOrderAttribute.array as Uint32Array)
+    : drawSlot
+      ? new Uint32Array(position.count)
+      : null;
   const useDrawOrderUniform = drawOrderAttribute ? uniform(0) : null;
   const drawPosition =
     !useSharedPositions && drawSlot ? dynamicInstancedAttribute(position.count, 3) : position;
@@ -185,33 +197,21 @@ export function createWebGpuPointCloudLayer(
   };
 
   const interleaveDrawOrder = () => {
-    if (!drawSlot || pointCount === 0) return;
+    if (!drawSlot || !drawSlotToLogical || pointCount === 0) return;
+    fillInterleavedDrawSlotMapping(pointCount, drawSlot, drawSlotToLogical);
     if (drawOrderAttribute) {
-      const order = drawOrderAttribute.array as Uint32Array;
-      let slot = 0;
-      for (let stride = 2 ** Math.floor(Math.log2(pointCount)); stride >= 1; stride /= 2) {
-        for (let index = stride - 1; index < pointCount; index += stride * 2) {
-          drawSlot[index] = slot;
-          order[slot] = index;
-          slot += 1;
-        }
-      }
       markUpdated(drawOrderAttribute, pointCount);
       if (useDrawOrderUniform) useDrawOrderUniform.value = 1;
       return;
     }
     const source = position.array;
     const output = drawPosition.array;
-    let slot = 0;
-    for (let stride = 2 ** Math.floor(Math.log2(pointCount)); stride >= 1; stride /= 2) {
-      for (let index = stride - 1; index < pointCount; index += stride * 2) {
-        const from = index * 3;
-        const to = slot * 3;
-        drawSlot[index] = slot++;
-        output[to] = source[from];
-        output[to + 1] = source[from + 1];
-        output[to + 2] = source[from + 2];
-      }
+    for (let slot = 0; slot < pointCount; slot += 1) {
+      const from = drawSlotToLogical[slot] * 3;
+      const to = slot * 3;
+      output[to] = source[from];
+      output[to + 1] = source[from + 1];
+      output[to + 2] = source[from + 2];
     }
     markUpdated(drawPosition, pointCount * 3);
   };
@@ -356,6 +356,7 @@ export function createWebGpuPointCloudLayer(
       updateColors(colors);
       sprite.count = pointCount;
       geometry.setDrawRange(0, pointCount);
+      geometry.boundingSphere = null;
       return true;
     },
     updateColors,
@@ -407,6 +408,12 @@ export function createWebGpuPointCloudLayer(
     },
     setColorAdjust(adjust) {
       adjustUniforms.update(adjust);
+    },
+    getDrawSlotMapping() {
+      if (!drawSlot || !drawSlotToLogical || !interleaved || pointCount === 0) {
+        return createIdentityDrawSlotMapping(pointCount);
+      }
+      return createInterleavedDrawSlotMapping(pointCount, drawSlot, drawSlotToLogical);
     },
     getSharedPositionBuffer() {
       if (!useSharedPositions || !sharedBinding || !sharedPositionAttribute) return null;

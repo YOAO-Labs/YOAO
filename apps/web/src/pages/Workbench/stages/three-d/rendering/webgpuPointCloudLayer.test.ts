@@ -257,4 +257,77 @@ describe("webgpuPointCloudLayer", () => {
     expect(runtime.getStatus(true).pointCloudVramBytes).toBe(0);
     geometry.dispose();
   });
+
+  it("maintains exact bidirectional drawSlotMapping and selected point identity before and after spreadPointBudget interleaving", () => {
+    const pointCount = 8;
+    const stride = 3;
+    const positions = new Float32Array(pointCount * 3);
+    const colors = new Float32Array(pointCount * 3);
+    for (let i = 0; i < pointCount; i += 1) {
+      positions[i * 3] = i * 10 + 1;
+      positions[i * 3 + 1] = i * 10 + 2;
+      positions[i * 3 + 2] = i * 10 + 3;
+      colors[i * 3] = i / pointCount;
+      colors[i * 3 + 1] = 0.25;
+      colors[i * 3 + 2] = 0.75;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions.slice(), 3));
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors.slice(), 3));
+    geometry.setDrawRange(0, pointCount);
+
+    const layer = createWebGpuPointCloudLayer(geometry, {
+      pointSize: 0.06,
+      sizeAttenuation: true,
+      selection: true,
+      spreadPointBudget: true,
+    });
+
+    const targetLogicalIndex = 5;
+    const targetFileIndex = targetLogicalIndex * stride;
+
+    const beforeMapping = layer.getDrawSlotMapping();
+    expect(beforeMapping.interleaved).toBe(false);
+    expect(beforeMapping.toDrawSlot(targetLogicalIndex)).toBe(targetLogicalIndex);
+    expect(beforeMapping.toLogicalIndex(targetLogicalIndex)).toBe(targetLogicalIndex);
+
+    layer.setSelection([targetFileIndex], stride);
+    const selBefore = Array.from(geometry.getAttribute("pointSelection").array as Float32Array);
+    expect(selBefore[targetLogicalIndex]).toBe(1);
+    expect(selBefore.filter((v) => v === 1)).toHaveLength(1);
+
+    layer.setPointCount(4);
+    const afterMapping = layer.getDrawSlotMapping();
+    expect(afterMapping.interleaved).toBe(true);
+    const mappedSlot = afterMapping.toDrawSlot(targetLogicalIndex);
+    expect(mappedSlot).toBeGreaterThanOrEqual(0);
+    expect(mappedSlot).toBeLessThan(pointCount);
+    expect(afterMapping.toLogicalIndex(mappedSlot)).toBe(targetLogicalIndex);
+
+    const selAfter = Array.from(geometry.getAttribute("pointSelection").array as Float32Array);
+    expect(selAfter[mappedSlot]).toBe(1);
+    expect(selAfter.filter((v) => v === 1)).toHaveLength(1);
+
+    const seenSlots = new Set<number>();
+    for (let i = 0; i < pointCount; i += 1) {
+      const slot = afterMapping.toDrawSlot(i);
+      expect(afterMapping.toLogicalIndex(slot)).toBe(i);
+      seenSlots.add(slot);
+    }
+    expect(seenSlots.size).toBe(pointCount);
+
+    layer.setSelection([2 * stride, targetFileIndex], stride);
+    const selReselected = Array.from(geometry.getAttribute("pointSelection").array as Float32Array);
+    expect(selReselected[afterMapping.toDrawSlot(2)]).toBe(1);
+    expect(selReselected[mappedSlot]).toBe(1);
+    expect(selReselected.filter((v) => v === 1)).toHaveLength(2);
+
+    layer.setPointCount(pointCount);
+    expect(layer.getDrawSlotMapping().toDrawSlot(targetLogicalIndex)).toBe(mappedSlot);
+    expect((geometry.getAttribute("pointSelection").array as Float32Array)[mappedSlot]).toBe(1);
+
+    layer.dispose();
+    geometry.dispose();
+  });
 });

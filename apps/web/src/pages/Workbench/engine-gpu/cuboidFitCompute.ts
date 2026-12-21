@@ -725,6 +725,7 @@ export class GpuCuboidFitCompute {
   private cpuUploadCount = 0;
   private opChain: Promise<unknown> = Promise.resolve();
   private disposed = false;
+  private invalidated = false;
 
   constructor(runtime: WorkbenchGpuRuntime, session: WorkbenchGpuReadySession) {
     this.runtime = runtime;
@@ -837,7 +838,7 @@ export class GpuCuboidFitCompute {
   }
 
   getAllocatedBytes(): number {
-    if (this.disposed) return 0;
+    if (this.disposed || this.invalidated) return 0;
     const posBytes = this.ownedPositionsCapacityPoints * SHARED_POINT_POSITION_BYTES_PER_POINT;
     const chunkBytes = this.chunkCapacityCount * 24;
     const brushBytes = this.brushOutCapacity * 8;
@@ -846,8 +847,22 @@ export class GpuCuboidFitCompute {
     );
   }
 
+  private isDeviceUsable(): boolean {
+    if (this.disposed || this.invalidated) return false;
+    if (this.runtime.getCircuitState().kind !== "open") return false;
+    const activeGen = this.runtime.getActiveGeneration();
+    if (activeGen !== null && activeGen !== this.session.generation) return false;
+    if (this.boundSharedOwner?.isInvalidated()) return false;
+    return true;
+  }
+
+  invalidate(): void {
+    this.invalidated = true;
+    this.dispose();
+  }
+
   getActivePositionBuffer(): GPUBuffer | null {
-    if (this.disposed) return null;
+    if (this.disposed || this.invalidated) return null;
     if (this.positionBinding.kind === "none") return null;
     return this.positionBinding.buffer;
   }
@@ -1091,9 +1106,13 @@ export class GpuCuboidFitCompute {
     mode: CuboidFitMode,
     options?: CuboidFitComputeOptions,
     sourceKey = "",
+    signal?: AbortSignal,
   ): Promise<CuboidFitComputeResult> {
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Cuboid fit device invalidated", "AbortError");
+    }
     return this.enqueueOp(() =>
-      this.fitCuboidLimitsSerial(positions, psr, mode, options, sourceKey),
+      this.fitCuboidLimitsSerial(positions, psr, mode, options, sourceKey, signal),
     );
   }
 
@@ -1103,9 +1122,12 @@ export class GpuCuboidFitCompute {
     mode: CuboidFitMode,
     options?: CuboidFitComputeOptions,
     sourceKey = "",
+    signal?: AbortSignal,
   ): Promise<CuboidFitComputeResult> {
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Cuboid fit device invalidated", "AbortError");
+    }
     if (
-      this.disposed ||
       !this.ensureActivePositions(sourceKey, positions) ||
       !this.fitBindGroup ||
       this.positionBinding.kind === "none"
@@ -1207,14 +1229,23 @@ export class GpuCuboidFitCompute {
       enc.resolveQuerySet(tsSet, 0, 2, tsResolve, 0);
       enc.copyBufferToBuffer(tsResolve, 0, this.fitReadbackBuf, 48, 16);
     }
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Cuboid fit device invalidated", "AbortError");
+    }
     device.queue.submit([enc.finish()]);
     const mainSubmitMs = performance.now() - t0;
 
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Cuboid fit device invalidated", "AbortError");
+    }
     const mapLen = tsSet && tsResolve ? 64 : 48;
     await this.fitReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, mapLen);
     let words: Uint32Array;
     let gpuComputeMs: number | null = null;
     try {
+      if (signal?.aborted || !this.isDeviceUsable()) {
+        throw new DOMException("Cuboid fit device invalidated", "AbortError");
+      }
       const mapped = this.fitReadbackBuf.getMappedRange(0, mapLen);
       words = new Uint32Array(mapped, 0, 12).slice();
       if (mapLen === 64) {
@@ -1224,7 +1255,9 @@ export class GpuCuboidFitCompute {
         }
       }
     } finally {
-      this.fitReadbackBuf.unmap();
+      if (!this.invalidated && this.fitReadbackBuf.mapState !== "unmapped") {
+        this.fitReadbackBuf.unmap();
+      }
     }
 
     const count1 = words[0];
@@ -1350,9 +1383,12 @@ export class GpuCuboidFitCompute {
     sourceKey = "",
     signal?: AbortSignal,
   ): Promise<Brush3dComputeResult> {
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+    }
     return this.enqueueOp(() => {
       signal?.throwIfAborted();
-      return this.selectPointMaskInScreenDiscSerial(positions, query, sourceKey);
+      return this.selectPointMaskInScreenDiscSerial(positions, query, sourceKey, signal);
     });
   }
 
@@ -1360,12 +1396,12 @@ export class GpuCuboidFitCompute {
     positions: Float32Array,
     query: Brush3dComputeQuery,
     sourceKey = "",
+    signal?: AbortSignal,
   ): Promise<Brush3dComputeResult> {
-    if (
-      this.disposed ||
-      !this.ensureActivePositions(sourceKey, positions) ||
-      this.positionBinding.kind === "none"
-    ) {
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+    }
+    if (!this.ensureActivePositions(sourceKey, positions) || this.positionBinding.kind === "none") {
       return selectPointMaskInScreenDiscCpu(positions, query);
     }
 
@@ -1449,7 +1485,14 @@ export class GpuCuboidFitCompute {
 
     enc.copyBufferToBuffer(this.brushCounterBuf, 0, this.brushCounterReadbackBuf, 0, 16);
     enc.copyBufferToBuffer(this.brushOutBuf!, 0, this.brushReadbackBuf!, 0, maxOut * 4);
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+    }
     device.queue.submit([enc.finish()]);
+
+    if (signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+    }
 
     const readback = this.brushReadbackBuf!;
     const pointIndices: number[] = [];
@@ -1458,6 +1501,9 @@ export class GpuCuboidFitCompute {
         this.brushCounterReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, 16),
         readback.mapAsync(GPU_MAP_MODE.READ, 0, maxOut * 4),
       ]);
+      if (signal?.aborted || !this.isDeviceUsable()) {
+        throw new DOMException("Brush 3D compute device invalidated", "AbortError");
+      }
       const count = new Uint32Array(this.brushCounterReadbackBuf.getMappedRange(0, 16))[0];
       if (count > maxOut) return selectPointMaskInScreenDiscCpu(positions, query);
       if (count > 0) {
@@ -1466,9 +1512,11 @@ export class GpuCuboidFitCompute {
         pointIndices.sort((a, b) => a - b);
       }
     } finally {
-      if (this.brushCounterReadbackBuf.mapState !== "unmapped")
-        this.brushCounterReadbackBuf.unmap();
-      if (readback.mapState !== "unmapped") readback.unmap();
+      if (!this.invalidated) {
+        if (this.brushCounterReadbackBuf.mapState !== "unmapped")
+          this.brushCounterReadbackBuf.unmap();
+        if (readback.mapState !== "unmapped") readback.unmap();
+      }
     }
 
     return {

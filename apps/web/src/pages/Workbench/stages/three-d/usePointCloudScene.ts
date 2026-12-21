@@ -24,6 +24,8 @@ import { getWorkbenchGpuRuntime } from "../../engine-gpu/runtime";
 import {
   PointCloudScene,
   type BoxPsr,
+  type PointCloudRecoveryDescriptor,
+  type PointCloudRecoveryState,
   type PointCloudStats,
   type PointCloudViewState,
   type SceneMeasurementPath,
@@ -85,6 +87,7 @@ interface UsePointCloudSceneResult {
   isLoading: boolean;
   loadedPointCloudUrl: string | null;
   rendererStatus: PointCloudRendererStatus | null;
+  recoveryState: PointCloudRecoveryState | null;
   retryLoad: () => void;
 }
 
@@ -97,6 +100,15 @@ let pendingRuntimeViewTransfer: {
   expiresAt: number;
 } | null = null;
 
+let pendingRuntimeRecoveryTransfer: {
+  continuityKey: string;
+  owner: string;
+  descriptor: PointCloudRecoveryDescriptor;
+  reason: string;
+  previousView: PointCloudViewState | null;
+  expiresAt: number;
+} | null = null;
+
 function storeRuntimeViewTransfer(continuityKey: string, view: PointCloudViewState, owner: string) {
   if (owner !== originalOwnerKey()) return;
   pendingRuntimeViewTransfer = {
@@ -105,6 +117,38 @@ function storeRuntimeViewTransfer(continuityKey: string, view: PointCloudViewSta
     view,
     expiresAt: Date.now() + RUNTIME_VIEW_TRANSFER_TTL_MS,
   };
+}
+
+function storeRuntimeRecoveryTransfer(
+  continuityKey: string,
+  descriptor: PointCloudRecoveryDescriptor,
+  reason: string,
+  previousView: PointCloudViewState | null,
+  owner: string,
+) {
+  if (owner !== originalOwnerKey()) return;
+  pendingRuntimeRecoveryTransfer = {
+    continuityKey,
+    owner,
+    descriptor,
+    reason,
+    previousView,
+    expiresAt: Date.now() + RUNTIME_VIEW_TRANSFER_TTL_MS,
+  };
+}
+
+function takeRuntimeRecoveryTransfer(continuityKey: string | null, owner: string) {
+  const pending = pendingRuntimeRecoveryTransfer;
+  pendingRuntimeRecoveryTransfer = null;
+  if (!pending || continuityKey === null) return null;
+  if (
+    pending.owner !== owner ||
+    pending.continuityKey !== continuityKey ||
+    pending.expiresAt < Date.now()
+  ) {
+    return null;
+  }
+  return pending;
 }
 
 function takeRuntimeViewTransfer(
@@ -168,6 +212,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rendererError, setRendererError] = useState<string | null>(null);
   const [rendererStatus, setRendererStatus] = useState<PointCloudRendererStatus | null>(null);
+  const [recoveryState, setRecoveryState] = useState<PointCloudRecoveryState | null>(null);
   const [rendererReadyVersion, setRendererReadyVersion] = useState(0);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [rendererAttempt, setRendererAttempt] = useState(0);
@@ -299,6 +344,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       cameraSaveRafRef.current = null;
     }
     pendingCameraViewRef.current = null;
+    pendingRuntimeRecoveryTransfer = null;
     loadedContinuityKeyRef.current = null;
     loadedOwnerRef.current = null;
     suspendCameraSaveRef.current = true;
@@ -307,6 +353,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     sceneRef.current?.setViewChangeHandler(scheduleCameraViewSave);
     cancelActivePointCloudFrameLoad();
     setLoadError(null);
+    setRecoveryState(null);
     setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: !!pointCloudUrl });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [originalOwner, sceneRef, scheduleCameraViewSave]);
@@ -317,6 +364,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     const initController = new AbortController();
     let scene: PointCloudScene | null = null;
     let ro: ResizeObserver | null = null;
+    let unsubRecovery: (() => void) | null = null;
     setRendererStatus(null);
     setRendererError(null);
     setLoadError(null);
@@ -333,6 +381,21 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       rendererMode: effectiveMode,
       onDeviceLost: (reason) => {
         if (!cancelled && rendererMode === "webgpu") {
+          const previousView = scene?.getViewState() ?? null;
+          const descriptor = scene?.getRecoveryDescriptor() ?? null;
+          scene?.invalidateGpuHandlesForDeviceLoss(reason);
+          const loadedContinuityKey = loadedContinuityKeyRef.current;
+          const loadedOwner = loadedOwnerRef.current;
+          if (descriptor && loadedContinuityKey !== null && loadedOwner !== null) {
+            storeRuntimeRecoveryTransfer(
+              loadedContinuityKey,
+              descriptor,
+              reason,
+              previousView,
+              loadedOwner,
+            );
+          }
+          setRecoveryState({ kind: "recovering", reason, previousView });
           const runtime = getWorkbenchGpuRuntime();
           const activeGen = runtime.getActiveGeneration();
           if (activeGen !== null) {
@@ -350,6 +413,16 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         }
         scene = created;
         sceneRef.current = created;
+        unsubRecovery = created.subscribeRecoveryState((next) => {
+          if (cancelled) return;
+          setRecoveryState(next);
+          if (next?.kind === "source-unavailable") {
+            setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: false });
+            setLoadError(next.reason);
+          } else if (next?.kind === "ready") {
+            setLoadError(null);
+          }
+        });
         created.setPointSize(pointSize);
         created.setGridVisible(showGrid);
         created.setAxisGizmoVisible(showAxisGizmo);
@@ -398,6 +471,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         storeRuntimeViewTransfer(loadedContinuityKey, scene.getViewState(), loadedOwner);
       }
       ro?.disconnect();
+      unsubRecovery?.();
       scene?.dispose();
       if (sceneRef.current === scene) sceneRef.current = null;
     };
@@ -482,11 +556,25 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       shouldCommit,
       visible: !deferPointCloudDisplayRef.current,
       preserveView: Boolean(runtimeView),
+      sourceUrl: pointCloudUrl,
+      axisConvention,
+      sourceIdentity: pointCloudUrl,
     };
 
-    const cachedFrame = !pointCloudLodUrl
-      ? getDecodedPointCloudFrameSync(pointCloudUrl, axisConvention, pcdDecimate)
-      : null;
+    const recoveryTransfer = takeRuntimeRecoveryTransfer(continuityKey, originalOwner);
+    const canRestoreFromRecoveryTransfer = Boolean(
+      recoveryTransfer &&
+      (recoveryTransfer.descriptor.kind === "octree"
+        ? Boolean(pointCloudLodUrl)
+        : !pointCloudLodUrl &&
+          (recoveryTransfer.descriptor.url === pointCloudUrl ||
+            recoveryTransfer.descriptor.sourceIdentity === pointCloudUrl)),
+    );
+
+    const cachedFrame =
+      !canRestoreFromRecoveryTransfer && !pointCloudLodUrl
+        ? getDecodedPointCloudFrameSync(pointCloudUrl, axisConvention, pcdDecimate)
+        : null;
 
     if (cachedFrame) {
       const syncStart = performance.now();
@@ -575,9 +663,11 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         return;
       }
       suspendCameraSaveRef.current = false;
-      scene.clearPointCloud();
+      const message = e instanceof Error ? e.message : String(e);
+      scene.markSourceUnavailable(message);
       setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: false });
-      setLoadError(e instanceof Error ? e.message : String(e));
+      setLoadError(message);
+      setRecoveryState({ kind: "source-unavailable", reason: message });
       publishPointCloudResourceTrace(pointCloudUrl, {
         type: "load-error",
         status: e instanceof Error ? e.name : "unknown-error",
@@ -585,6 +675,26 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       });
     };
     const load = async () => {
+      if (canRestoreFromRecoveryTransfer && recoveryTransfer) {
+        const restored = await scene.restoreFromRecoveryDescriptor(recoveryTransfer.descriptor, {
+          reason: recoveryTransfer.reason,
+          previousView: recoveryTransfer.previousView ?? runtimeView,
+          shouldCommit,
+          visible: !deferPointCloudDisplayRef.current,
+          signal: controller.signal,
+        });
+        if (!shouldCommit()) {
+          throw new DOMException("Point cloud recovery superseded", "AbortError");
+        }
+        if (restored.state.kind === "ready" && restored.stats) {
+          return restored.stats;
+        }
+        const reason =
+          restored.state.kind === "source-unavailable"
+            ? restored.state.reason
+            : "Point cloud recovery failed";
+        throw new Error(reason);
+      }
       if (pointCloudLodUrl && pointCloudTaskId) {
         try {
           return await scene.loadOctreeLodManifest(pointCloudLodUrl, {
@@ -682,6 +792,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     isLoading: loadState.isLoading,
     loadedPointCloudUrl: loadState.loadedPointCloudUrl,
     rendererStatus,
+    recoveryState,
     retryLoad,
   };
 }

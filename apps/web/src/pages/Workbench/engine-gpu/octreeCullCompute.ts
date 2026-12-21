@@ -762,6 +762,7 @@ export interface GpuOctreeBatchUnpackResult {
 }
 
 export class GpuOctreeCullUnpackPipeline {
+  private readonly runtime: WorkbenchGpuRuntime;
   private readonly session: WorkbenchGpuReadySession;
   private readonly bgl: GPUBindGroupLayout;
   private readonly pipeline: GPUComputePipeline;
@@ -776,8 +777,10 @@ export class GpuOctreeCullUnpackPipeline {
   private allocatedBytes = 0;
   private unpackChain: Promise<unknown> = Promise.resolve();
   private disposed = false;
+  private invalidated = false;
 
-  constructor(_runtime: WorkbenchGpuRuntime, session: WorkbenchGpuReadySession) {
+  constructor(runtime: WorkbenchGpuRuntime, session: WorkbenchGpuReadySession) {
+    this.runtime = runtime;
     this.session = session;
     const { device } = session;
 
@@ -858,7 +861,20 @@ export class GpuOctreeCullUnpackPipeline {
   }
 
   getAllocatedBytes(): number {
-    return this.disposed ? 0 : this.allocatedBytes;
+    return this.disposed || this.invalidated ? 0 : this.allocatedBytes;
+  }
+
+  private isDeviceUsable(): boolean {
+    if (this.disposed || this.invalidated) return false;
+    if (this.runtime.getCircuitState().kind !== "open") return false;
+    const activeGen = this.runtime.getActiveGeneration();
+    if (activeGen !== null && activeGen !== this.session.generation) return false;
+    return true;
+  }
+
+  invalidate(): void {
+    this.invalidated = true;
+    this.dispose();
   }
 
   private ensureOutputCapacity(maxPoints: number): boolean {
@@ -905,6 +921,9 @@ export class GpuOctreeCullUnpackPipeline {
   }
 
   async unpackBatch(request: GpuOctreeBatchUnpackRequest): Promise<GpuOctreeBatchUnpackResult> {
+    if (!this.isDeviceUsable()) {
+      throw new DOMException("Octree compute device invalidated", "AbortError");
+    }
     const next = this.unpackChain.then(
       () => this.unpackBatchSerial(request),
       () => this.unpackBatchSerial(request),
@@ -921,7 +940,9 @@ export class GpuOctreeCullUnpackPipeline {
   ): Promise<GpuOctreeBatchUnpackResult> {
     request.signal?.throwIfAborted();
     const t0 = performance.now();
-    if (this.disposed) throw new DOMException("Octree compute was disposed", "AbortError");
+    if (!this.isDeviceUsable()) {
+      throw new DOMException("Octree compute device invalidated", "AbortError");
+    }
     if (request.nodes.length === 0 || request.maxPoints <= 0) {
       return {
         backend: "webgpu",
@@ -1054,11 +1075,19 @@ export class GpuOctreeCullUnpackPipeline {
 
     const copyPosBytes = capPoints * SHARED_POINT_POSITION_BYTES_PER_POINT;
     const copyColBytes = capPoints * 12;
+    if (request.signal?.aborted || !this.isDeviceUsable()) {
+      for (const buf of tempBuffers) buf.destroy();
+      throw new DOMException("Octree compute device invalidated", "AbortError");
+    }
     enc.copyBufferToBuffer(this.counterBuf, 0, this.counterReadbackBuf, 0, 16);
     enc.copyBufferToBuffer(this.outPosBuf!, 0, this.outReadbackPosBuf!, 0, copyPosBytes);
     enc.copyBufferToBuffer(this.outColBuf!, 0, this.outReadbackColBuf!, 0, copyColBytes);
     device.queue.submit([enc.finish()]);
     for (const buf of tempBuffers) buf.destroy();
+
+    if (request.signal?.aborted || !this.isDeviceUsable()) {
+      throw new DOMException("Octree compute device invalidated", "AbortError");
+    }
 
     const readPos = this.outReadbackPosBuf!;
     const readCol = this.outReadbackColBuf!;
@@ -1069,6 +1098,9 @@ export class GpuOctreeCullUnpackPipeline {
         readCol.mapAsync(GPU_MAP_MODE.READ, 0, copyColBytes),
       ]);
       request.signal?.throwIfAborted();
+      if (!this.isDeviceUsable()) {
+        throw new DOMException("Octree compute device invalidated", "AbortError");
+      }
       const count = new Uint32Array(this.counterReadbackBuf.getMappedRange(0, 16))[0];
       const pointCount = Math.min(capPoints, count);
       const posByteLength = pointCount * SHARED_POINT_POSITION_BYTES_PER_POINT;
@@ -1089,9 +1121,11 @@ export class GpuOctreeCullUnpackPipeline {
         gpuElapsedMs: performance.now() - t0,
       };
     } finally {
-      if (this.counterReadbackBuf.mapState !== "unmapped") this.counterReadbackBuf.unmap();
-      if (readPos.mapState !== "unmapped") readPos.unmap();
-      if (readCol.mapState !== "unmapped") readCol.unmap();
+      if (!this.invalidated) {
+        if (this.counterReadbackBuf.mapState !== "unmapped") this.counterReadbackBuf.unmap();
+        if (readPos.mapState !== "unmapped") readPos.unmap();
+        if (readCol.mapState !== "unmapped") readCol.unmap();
+      }
     }
   }
 
