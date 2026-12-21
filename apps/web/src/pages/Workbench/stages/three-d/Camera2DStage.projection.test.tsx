@@ -10,6 +10,7 @@ import type { SceneBox } from "./PointCloudScene";
 const konvaLayerMountSpy = vi.fn();
 const konvaLayerUnmountSpy = vi.fn();
 let lastKonvaPointPositions: Float32Array | null | undefined = undefined;
+let lastKonvaShowBoxes: boolean | undefined = undefined;
 let mockBackendTrigger: ((status: "initializing" | "active" | "fallback") => void) | null = null;
 let mockOnSelectUnderlay: ((x: number, y: number) => boolean) | null = null;
 let mockCamera3dInput: unknown = null;
@@ -38,11 +39,14 @@ vi.mock("./Camera3DProjectionKonvaLayer", async () => {
     Camera3DProjectionKonvaLayer: function MockKonvaProjectionLayer({
       pickRef,
       pointPositions,
+      showBoxes,
     }: {
       pickRef?: React.Ref<(x: number, y: number) => string | null>;
       pointPositions?: Float32Array | null;
+      showBoxes?: boolean;
     }) {
       lastKonvaPointPositions = pointPositions;
+      lastKonvaShowBoxes = showBoxes;
       React.useEffect(() => {
         konvaLayerMountSpy();
         return () => konvaLayerUnmountSpy();
@@ -341,5 +345,55 @@ describe("Camera2DStage WebGPU projection detachment and fallback", () => {
     currentPositions = new Float32Array([3, 0, 12]);
     rerender(renderStage(4, cameraB));
     expect(lastKonvaPointPositions).toBe(currentPositions);
+  });
+
+  it("keeps CPU point projection when camera GPU backend is active without a shared GPU point snapshot", async () => {
+    const cpuPositions = new Float32Array([0, 0, 10, 1, 0, 10, -1, 0, 10]);
+    const getPointPositions = vi.fn(() => cpuPositions);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Camera2DStage
+          active
+          keyboardEnabled
+          taskId={CALIBRATED_CAMERA.dataset_item_id}
+          projectId="proj-1"
+          playbackActive={false}
+          camera={CALIBRATED_CAMERA}
+          tool="select"
+          activeClass="car"
+          onSetActiveClass={vi.fn()}
+          cameraAnnotations={[]}
+          sceneBoxes={[SCENE_BOX]}
+          highlighted3DBoxIds={new Set([SCENE_BOX.id])}
+          getPointPositions={getPointPositions}
+          sharedPointSnapshot={null}
+          pointCloudRevision={1}
+          camera2DTemporalScope="frame"
+          inScene={false}
+          readOnly={false}
+          spacePan={false}
+          fitTick={0}
+          recentClasses={[]}
+          onRecordRecentClass={vi.fn()}
+          selected2DIds={[]}
+          onSelect2DIds={vi.fn()}
+          onSelect3DBox={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      mockBackendTrigger?.("active");
+    });
+
+    expect(screen.queryByTestId("konva-3d-projection-layer")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("camera-2d-cycle-point-density"));
+
+    expect(screen.getByTestId("konva-3d-projection-layer")).toBeInTheDocument();
+    expect(lastKonvaShowBoxes).toBe(false);
+    expect(lastKonvaPointPositions).toBe(cpuPositions);
   });
 });

@@ -266,6 +266,10 @@ export class PointCloudTriViewPass {
   private readonly cameras: Record<TriView, THREE.OrthographicCamera>;
   private points: THREE.Object3D | null = null;
   private geometry: THREE.BufferGeometry | null = null;
+  private boundPositionAttribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | null =
+    null;
+  private boundColorAttribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | null =
+    null;
   private webGpuPointLayer: WebGpuPointCloudLayer | null = null;
   private layout: TriViewClientLayout | null = null;
   private box: Psr | null = null;
@@ -294,7 +298,13 @@ export class PointCloudTriViewPass {
   }
 
   setGeometry(geometry: THREE.BufferGeometry | null): boolean {
-    if (this.geometry === geometry) {
+    const nextPositionAttribute = geometry?.getAttribute("position") ?? null;
+    const nextColorAttribute = geometry?.getAttribute("color") ?? null;
+    if (
+      this.geometry === geometry &&
+      this.boundPositionAttribute === nextPositionAttribute &&
+      this.boundColorAttribute === nextColorAttribute
+    ) {
       if (geometry && this.webGpuPointLayer) {
         const count = Number.isFinite(geometry.drawRange.count)
           ? geometry.drawRange.count
@@ -307,6 +317,8 @@ export class PointCloudTriViewPass {
     this.geometryGeneration += 1;
     this.prewarmPromise = null;
     this.geometry = geometry;
+    this.boundPositionAttribute = nextPositionAttribute;
+    this.boundColorAttribute = nextColorAttribute;
     if (!geometry) return true;
     this.webGpuPointLayer = this.createWebGpuLayer(geometry, {
       pointSize: 2,
@@ -626,6 +638,8 @@ export class PointCloudTriViewPass {
     if (this.points) this.scene.remove(this.points);
     this.points = null;
     this.geometry = null;
+    this.boundPositionAttribute = null;
+    this.boundColorAttribute = null;
     const layerToDispose = this.webGpuPointLayer;
     this.webGpuPointLayer = null;
     if (layerToDispose) {

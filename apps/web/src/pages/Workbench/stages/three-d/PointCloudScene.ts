@@ -1147,12 +1147,14 @@ export class PointCloudScene {
       descriptor.preferNativeRgb && finalNativeRgb ? finalNativeRgb : finalHeightColors;
 
     const existingPos = geom.getAttribute("position") as THREE.BufferAttribute | undefined;
+    let replacedAttribute = false;
     if (existingPos && existingPos.array instanceof Float32Array && existingPos.count >= cursor) {
       existingPos.array.set(finalPositions);
     } else {
       const posAttr = new THREE.BufferAttribute(finalPositions, 3);
       posAttr.setUsage(THREE.DynamicDrawUsage);
       geom.setAttribute("position", posAttr);
+      replacedAttribute = true;
     }
     const existingCol = geom.getAttribute("color") as THREE.BufferAttribute | undefined;
     if (existingCol && existingCol.array instanceof Float32Array && existingCol.count >= cursor) {
@@ -1161,9 +1163,16 @@ export class PointCloudScene {
       const colAttr = new THREE.BufferAttribute(activeColors.slice(), 3);
       colAttr.setUsage(THREE.DynamicDrawUsage);
       geom.setAttribute("color", colAttr);
+      replacedAttribute = true;
     }
     geom.setDrawRange(0, cursor);
     geom.boundingSphere = null;
+    if (replacedAttribute) {
+      this.triViewGeometryStale = true;
+      if (this.triViewActive && this.triViewPass.setGeometry(geom)) {
+        this.invalidateTri();
+      }
+    }
 
     this.heightColors = finalHeightColors;
     this.intensities = finalIntensities;
@@ -2747,14 +2756,19 @@ export class PointCloudScene {
       );
       if (!current()) return null;
 
+      const activeNodeIds = new Set(selection.selectedNodes.map((node) => node.id));
       const packedMap = new Map<string, Uint8Array>();
       if (this.recoveryDescriptor?.kind === "octree") {
         for (const [id, bytes] of this.recoveryDescriptor.packedNodes) {
-          packedMap.set(id, bytes);
+          if (activeNodeIds.has(id)) {
+            packedMap.set(id, bytes);
+          }
         }
       }
       for (const slice of result.slices) {
-        packedMap.set(slice.node.id, slice.packedBytes);
+        if (activeNodeIds.has(slice.node.id)) {
+          packedMap.set(slice.node.id, slice.packedBytes);
+        }
       }
 
       const unpackBackend = result.mode === "gpu-direct" ? result.backend : result.unpacked.backend;

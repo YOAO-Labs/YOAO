@@ -2,9 +2,9 @@ import {
   getAssetAuthorizationSnapshot,
   isAssetAuthorizationCurrent,
   parseContentRangeHeader,
-  performAuthorizedTransportFetch,
   registerAssetCacheInvalidator,
   resolveAssetTransport,
+  withAuthorizedTransportFetch,
   type AssetAuthorizationPrincipal,
 } from "@/api/assetTransport";
 import {
@@ -62,47 +62,61 @@ function createHttpRangeReader(
     ) {
       throw new Error("tiff_range_unsupported");
     }
-    const res = await performAuthorizedTransportFetch(transport, {
-      principal,
-      headers: { Range: `bytes=${offset}-${offset + length - 1}` },
-      signal,
-    });
-    if (res.status === 206 && res.body) {
-      const rangeHeader = res.headers?.get?.("Content-Range") ?? null;
-      if (transport.kind === "desktop-yoao-asset" || rangeHeader !== null) {
-        const parsedRange = parseContentRangeHeader(rangeHeader);
-        if (!parsedRange || parsedRange.start !== offset || parsedRange.end > offset + length - 1) {
-          void res.body.cancel().catch(() => undefined);
-          throw new Error("tiff_range_header_mismatch");
+    return withAuthorizedTransportFetch(
+      transport,
+      {
+        principal,
+        headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+        signal,
+      },
+      async (res, fetchSignal) => {
+        if (res.status === 206 && res.body) {
+          const rangeHeader = res.headers?.get?.("Content-Range") ?? null;
+          if (transport.kind === "desktop-yoao-asset" || rangeHeader !== null) {
+            const parsedRange = parseContentRangeHeader(rangeHeader);
+            if (
+              !parsedRange ||
+              parsedRange.start !== offset ||
+              parsedRange.end > offset + length - 1
+            ) {
+              void res.body.cancel().catch(() => undefined);
+              throw new Error("tiff_range_header_mismatch");
+            }
+            const expectedLen = parsedRange.end - parsedRange.start + 1;
+            const bytes = await readTiffBytes(res.body, expectedLen, false, fetchSignal);
+            if (fetchSignal.aborted || !isAssetAuthorizationCurrent(principal)) {
+              throw new DOMException("Asset transport authorization revoked", "AbortError");
+            }
+            if (bytes.byteLength !== expectedLen) {
+              throw new Error("tiff_range_length_mismatch");
+            }
+            return bytes;
+          }
+          const bytes = await readTiffBytes(res.body, length, false, fetchSignal);
+          if (fetchSignal.aborted || !isAssetAuthorizationCurrent(principal)) {
+            throw new DOMException("Asset transport authorization revoked", "AbortError");
+          }
+          return bytes;
         }
-        const expectedLen = parsedRange.end - parsedRange.start + 1;
-        const bytes = await readTiffBytes(res.body, expectedLen);
-        if (!isAssetAuthorizationCurrent(principal)) {
-          throw new DOMException("Asset transport authorization revoked", "AbortError");
+        if (transport.kind === "web" && res.status === 200 && res.body) {
+          const sourceLength = Number(res.headers?.get?.("content-length"));
+          if (sourceLength > 0 && sourceLength <= MAX_RANGE_BYTES) {
+            const bytes = await readTiffBytes(
+              res.body,
+              Math.min(sourceLength, offset + length),
+              true,
+              fetchSignal,
+            );
+            if (fetchSignal.aborted || !isAssetAuthorizationCurrent(principal)) {
+              throw new DOMException("Asset transport authorization revoked", "AbortError");
+            }
+            return bytes.subarray(offset);
+          }
         }
-        if (bytes.byteLength !== expectedLen) {
-          throw new Error("tiff_range_length_mismatch");
-        }
-        return bytes;
-      }
-      const bytes = await readTiffBytes(res.body, length);
-      if (!isAssetAuthorizationCurrent(principal)) {
-        throw new DOMException("Asset transport authorization revoked", "AbortError");
-      }
-      return bytes;
-    }
-    if (transport.kind === "web" && res.status === 200 && res.body) {
-      const sourceLength = Number(res.headers?.get?.("content-length"));
-      if (sourceLength > 0 && sourceLength <= MAX_RANGE_BYTES) {
-        const bytes = await readTiffBytes(res.body, Math.min(sourceLength, offset + length), true);
-        if (!isAssetAuthorizationCurrent(principal)) {
-          throw new DOMException("Asset transport authorization revoked", "AbortError");
-        }
-        return bytes.subarray(offset);
-      }
-    }
-    void res.body?.cancel().catch(() => undefined);
-    throw new Error(`tiff_range_http_${res.status}`);
+        void res.body?.cancel().catch(() => undefined);
+        throw new Error(`tiff_range_http_${res.status}`);
+      },
+    );
   };
 }
 

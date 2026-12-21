@@ -8,6 +8,7 @@ import {
   clearDesktopAssetCapability,
   computeSha256Hex,
   executeAssetRead,
+  fetchAssetBlobWithTransport,
   readAssetBlobBytes,
   registerAssetCacheInvalidator,
   registerDesktopAssetCapability,
@@ -1405,5 +1406,127 @@ describe("SHA-256 non-secure context fallback", () => {
     await expect(readTaskOriginalImage({ kind: "task", taskId: TASK_ID })).rejects.toMatchObject({
       status: 409,
     });
+  });
+
+  it("preserves cache generation on reload for the same principal and revokes only when principal changes", () => {
+    const revocations: Array<{ reason: string; clearCaches: boolean; generation: number }> = [];
+    const unsubscribe = registerAssetCacheInvalidator((event) => {
+      revocations.push({
+        reason: event.reason,
+        clearCaches: event.clearCaches,
+        generation: event.authorizationGeneration,
+      });
+    });
+    try {
+      const before = captureAssetAuthorization();
+      rehydrateAssetTransportAuthorization();
+      const restored = syncAssetTransportPrincipal({
+        ownerKey: "alice",
+        sessionId: "session-1",
+      });
+      expect(restored.authorizationGeneration).toBe(before.authorizationGeneration);
+      expect(revocations).toHaveLength(0);
+
+      rehydrateAssetTransportAuthorization();
+      const switched = syncAssetTransportPrincipal({
+        ownerKey: "bob",
+        sessionId: "session-2",
+      });
+      expect(switched.authorizationGeneration).toBeGreaterThan(before.authorizationGeneration);
+      expect(revocations).toEqual([
+        {
+          reason: "principal_changed",
+          clearCaches: true,
+          generation: switched.authorizationGeneration,
+        },
+      ]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("aborts in-flight response body streaming on cancellation or revocation after headers arrive", async () => {
+    const payload = new Uint8Array([1, 2, 3, 4]);
+    const digest = sha256Of(payload);
+    const principal = captureAssetAuthorization();
+    let capturedSignal: AbortSignal | undefined;
+    let streamCancelled = false;
+
+    const streamingFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2]));
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(payload.byteLength),
+          "X-Original-Owner-Kind": "dataset_asset",
+          "X-Original-Content-Id": CONTENT_ID,
+          "X-Content-SHA256": digest,
+        },
+      });
+    });
+
+    const parentController = new AbortController();
+    const pendingRead = executeAssetRead({
+      kind: "full-original",
+      url: `/api/v1/files/tasks/${TASK_ID}/original?content_id=${CONTENT_ID}&sha256=${digest}`,
+      principal,
+      signal: parentController.signal,
+      expected: {
+        contentId: CONTENT_ID,
+        sha256: digest,
+        sizeBytes: payload.byteLength,
+        ownerKind: "dataset_asset",
+        verificationState: "verified",
+      },
+      fetchImpl: streamingFetch,
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedSignal).toBeDefined();
+    });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    parentController.abort();
+    await expect(pendingRead).rejects.toMatchObject({ name: "AbortError" });
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(streamCancelled).toBe(true);
+
+    let blobSignal: AbortSignal | undefined;
+    let blobCancelled = false;
+    const pendingBlob = fetchAssetBlobWithTransport("/api/v1/files/slow-tile.png", {
+      principal,
+      fetchImpl: async (_url, init) => {
+        blobSignal = init?.signal ?? undefined;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([9]));
+          },
+          cancel() {
+            blobCancelled = true;
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(blobSignal).toBeDefined();
+    });
+    revokeAssetTransportAuthorization({ reason: "mid-body-revoke", clearCaches: false });
+    await expect(pendingBlob).rejects.toMatchObject({ name: "AbortError" });
+    expect(blobSignal?.aborted).toBe(true);
+    expect(blobCancelled).toBe(true);
   });
 });

@@ -745,4 +745,60 @@ describe("U1b-3 Zero-readback GPU octree unpack, lazy CPU materialization, and s
     }
     expect(getWorkbenchGpuRuntime().getStatus(true).pointCloudVramBytes).toBe(0);
   });
+
+  it("bounds octree recovery packedNodes to active nodes and rebinds tri-view when lazy materialization replaces attributes", async () => {
+    const { manifest, fetchImpl } = makeMultiNodeOctreeFixture();
+    const scene = await PointCloudScene.create(makeContainer(), { rendererMode: "webgpu" });
+    try {
+      await scene.loadOctreeLodManifest(manifest, { fetchImpl });
+      scene.setTriViewActive(true);
+      expect(scene.isCpuPointDataMaterialized()).toBe(true);
+
+      const internals = scene as unknown as {
+        triViewPass: {
+          geometryGeneration: number;
+        };
+      };
+      const initialTriViewGen = internals.triViewPass.geometryGeneration;
+      expect(scene.getPointPositions()?.length).toBe(12);
+
+      scene.applyViewState({
+        position: [-6, -5, 2],
+        target: [-6, 0, 1.5],
+        up: [0, 0, 1],
+        mode: "orbit",
+      });
+      const leftRefine = await scene.refineOctreeLodForCurrentView();
+      expect(leftRefine?.renderedPoints).toBe(8);
+      const leftDescriptor = scene.getRecoveryDescriptor();
+      expect(leftDescriptor?.kind).toBe("octree");
+      if (leftDescriptor?.kind === "octree") {
+        const leftIds = new Set(leftDescriptor.activeNodes.map((n) => n.id));
+        expect(new Set(leftDescriptor.packedNodes.keys())).toEqual(leftIds);
+      }
+
+      const materialized = scene.getPointPositions();
+      expect(materialized?.length).toBe(24);
+      expect(internals.triViewPass.geometryGeneration).toBeGreaterThan(initialTriViewGen);
+
+      scene.applyViewState({
+        position: [6, -5, 2],
+        target: [6, 0, 1.5],
+        up: [0, 0, 1],
+        mode: "orbit",
+      });
+      const rightRefine = await scene.refineOctreeLodForCurrentView();
+      expect(rightRefine?.renderedPoints).toBe(8);
+      const rightDescriptor = scene.getRecoveryDescriptor();
+      expect(rightDescriptor?.kind).toBe("octree");
+      if (rightDescriptor?.kind === "octree") {
+        const rightIds = new Set(rightDescriptor.activeNodes.map((n) => n.id));
+        expect(new Set(rightDescriptor.packedNodes.keys())).toEqual(rightIds);
+        expect(rightDescriptor.packedNodes.size).toBe(rightIds.size);
+      }
+    } finally {
+      scene.dispose();
+    }
+    expect(getWorkbenchGpuRuntime().getStatus(true).pointCloudVramBytes).toBe(0);
+  });
 });

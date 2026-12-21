@@ -3,6 +3,7 @@ import {
   fetchAssetBlobWithTransport,
   getAssetAuthorizationSnapshot,
   isAssetAuthorizationCurrent,
+  readAssetBlobBytes,
   registerAssetCacheInvalidator,
   type AssetAuthorizationPrincipal,
 } from "@/api/assetTransport";
@@ -634,11 +635,10 @@ export class ImageTileScheduler {
         }
         this.requestedBytes += blob.size;
         if (opfsKey && !controller.signal.aborted && blob.size > 0) {
-          void blob
-            .arrayBuffer()
-            .then((buf) => {
+          void readAssetBlobBytes(blob)
+            .then((bytes) => {
               if (!isAssetAuthorizationCurrent(principal)) return;
-              return writeOpfsBinary("image-tiles-v1", opfsKey, new Uint8Array(buf));
+              return writeOpfsBinary("image-tiles-v1", opfsKey, bytes);
             })
             .catch(() => undefined);
         }

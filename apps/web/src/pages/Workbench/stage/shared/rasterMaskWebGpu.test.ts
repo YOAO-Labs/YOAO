@@ -534,4 +534,38 @@ describe("rasterMaskWebGpu shared-device convergence", () => {
     runtime.dispose();
     coordinator.dispose();
   });
+
+  it("declines main-thread GPU warmup without retiring an active external render worker lease", async () => {
+    const gpuEnv = createComputeBackedSharedDevice();
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator,
+      gpu: {
+        requestAdapter: vi.fn(async () => gpuEnv.adapter),
+        getPreferredCanvasFormat: () => "rgba8unorm",
+      },
+    });
+
+    const onRetireRequested = vi.fn();
+    runtime.registerDomainRetirementHandler("2d-media", onRetireRequested);
+    const lease = await runtime.acquireExternalDomainLease("2d-media");
+    expect(lease).not.toBeNull();
+    expect(runtime.isDomainExternallyOwned("2d-media")).toBe(true);
+
+    const provider = new RasterMaskWebGpuProvider(
+      createWorkbenchRuntimeMaskDeviceSource(runtime, "2d-media"),
+    );
+    provider.warmup();
+    await provider.whenSettled();
+
+    expect(onRetireRequested).not.toHaveBeenCalled();
+    expect(runtime.isDomainExternallyOwned("2d-media")).toBe(true);
+    expect(runtime.getHandoffTelemetry().activeDeviceCount).toBe(1);
+    expect(gpuEnv.adapter.requestDevice).not.toHaveBeenCalled();
+
+    runtime.confirmExternalDomainRetirement(lease!.generation, lease!.leaseId);
+    provider.dispose();
+    runtime.dispose();
+    coordinator.dispose();
+  });
 });

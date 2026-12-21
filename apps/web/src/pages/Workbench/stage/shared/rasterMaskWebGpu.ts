@@ -130,6 +130,9 @@ export function createWorkbenchRuntimeMaskDeviceSource(
   return {
     acquireSession: async () => {
       const domain = preferredDomain ?? runtime.getActiveDomain() ?? "2d-media";
+      if (runtime.isDomainExternallyOwned(domain)) {
+        return null;
+      }
       return runtime.acquireSession({ domain });
     },
     getCurrentSession: () => runtime.getActiveSession(),

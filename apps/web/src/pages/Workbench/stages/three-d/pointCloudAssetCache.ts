@@ -10,6 +10,7 @@ import {
   resolveAssetTransport,
   validateControlledLodResourceUrl,
   validateTaskLodManifestUrl,
+  withAuthorizedTransportFetch,
   type AssetAuthorizationPrincipal,
 } from "@/api/assetTransport";
 import {
@@ -1633,25 +1634,33 @@ export async function loadPointCloudLodManifestV1(
           })
       : undefined,
   });
-  const response = await performAuthorizedTransportFetch(transport, {
-    principal,
-    signal,
-    headers: { Accept: "application/json" },
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to fetch octree LOD manifest: HTTP ${response.status}`);
-  }
-  const raw: unknown = await response.json();
-  signal?.throwIfAborted();
-  if (!isAssetAuthorizationCurrent(principal)) throw abortError();
-  const parsed = parsePointCloudLodManifestV1(raw);
-  if (!parsed) {
-    throw new Error("Invalid aap-pointcloud-lod/v1 manifest JSON");
-  }
-  const chunkUrl = parsed.chunk_file.url;
-  if (!chunkUrl) return parsed;
-  const base = new URL(response.url || manifestOrUrl, location.href);
-  return { ...parsed, chunk_file: { ...parsed.chunk_file, url: new URL(chunkUrl, base).href } };
+  return withAuthorizedTransportFetch(
+    transport,
+    {
+      principal,
+      signal,
+      headers: { Accept: "application/json" },
+    },
+    async (response, fetchSignal) => {
+      if (!response.ok) {
+        throw new Error(`Failed to fetch octree LOD manifest: HTTP ${response.status}`);
+      }
+      const raw: unknown = await response.json();
+      fetchSignal.throwIfAborted();
+      if (!isAssetAuthorizationCurrent(principal)) throw abortError();
+      const parsed = parsePointCloudLodManifestV1(raw);
+      if (!parsed) {
+        throw new Error("Invalid aap-pointcloud-lod/v1 manifest JSON");
+      }
+      const chunkUrl = parsed.chunk_file.url;
+      if (!chunkUrl) return parsed;
+      const base = new URL(response.url || manifestOrUrl, location.href);
+      return {
+        ...parsed,
+        chunk_file: { ...parsed.chunk_file, url: new URL(chunkUrl, base).href },
+      };
+    },
+  );
 }
 
 const OCTREE_READ_CONCURRENCY = 6;

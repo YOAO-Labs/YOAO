@@ -1354,7 +1354,8 @@ function Camera2DStageImpl({
   }, []);
 
   const pickProjection = useRef<((x: number, y: number) => string | null) | null>(null);
-  const gpuProjectionActive = camera3dGpuBackend === "active";
+  const gpuBoxesProjectionActive = camera3dGpuBackend === "active";
+  const gpuPointProjectionActive = gpuBoxesProjectionActive && sharedPointSnapshot !== null;
 
   const camera3dProjectionInput = useMemo<MediaGpuCamera3DProjectionInput | null>(() => {
     const density = pointCloudRevision === -1 ? 0 : effectivePointDensity;
@@ -1383,13 +1384,13 @@ function Camera2DStageImpl({
   ]);
 
   const fallbackPointPositions = useMemo(() => {
-    if (!currentImageReady || gpuProjectionActive || effectivePointDensity <= 0) return null;
+    if (!currentImageReady || gpuPointProjectionActive || effectivePointDensity <= 0) return null;
     return pointCloudRevision === -1 ? null : (pointPositions ?? getPointPositions?.() ?? null);
   }, [
     currentImageReady,
     effectivePointDensity,
     getPointPositions,
-    gpuProjectionActive,
+    gpuPointProjectionActive,
     pointCloudRevision,
     pointPositions,
   ]);
@@ -1399,7 +1400,7 @@ function Camera2DStageImpl({
       if (!currentImageReady || !onSelect3DBox || !effectiveShow3D || playbackActive || seedMode) {
         return false;
       }
-      const id = gpuProjectionActive
+      const id = gpuBoxesProjectionActive
         ? camera.calibration
           ? pickNearClippedProjectedBox(
               sceneBoxes,
@@ -1418,7 +1419,7 @@ function Camera2DStageImpl({
       camera.calibration,
       currentImageReady,
       effectiveShow3D,
-      gpuProjectionActive,
+      gpuBoxesProjectionActive,
       liveDraftPsrStore,
       onSelect3DBox,
       playbackActive,
@@ -1428,14 +1429,16 @@ function Camera2DStageImpl({
   );
 
   const projectionLayer = useMemo(() => {
-    if (!currentImageReady || gpuProjectionActive) return null;
+    const showFallbackBoxes = !gpuBoxesProjectionActive && effectiveShow3D;
+    const showFallbackPoints = !gpuPointProjectionActive && fallbackPointPositions !== null;
+    if (!currentImageReady || (!showFallbackBoxes && !showFallbackPoints)) return null;
     return (
       <Camera3DProjectionKonvaLayer
         pickRef={pickProjection}
         calibration={camera.calibration}
         boxes={sceneBoxes}
         highlightedIds={highlighted3DBoxIds}
-        showBoxes={effectiveShow3D}
+        showBoxes={showFallbackBoxes}
         pointPositions={fallbackPointPositions}
         pointDensity={effectivePointDensity}
         imageWidth={imgW}
@@ -1450,7 +1453,8 @@ function Camera2DStageImpl({
     effectivePointDensity,
     effectiveShow3D,
     fallbackPointPositions,
-    gpuProjectionActive,
+    gpuBoxesProjectionActive,
+    gpuPointProjectionActive,
     highlighted3DBoxIds,
     imgH,
     imgW,
@@ -1922,7 +1926,7 @@ function Camera2DStageImpl({
           }
         />
 
-        {currentImageReady && gpuProjectionActive && effectiveShow3D && camera.calibration && (
+        {currentImageReady && gpuBoxesProjectionActive && effectiveShow3D && camera.calibration && (
           <Camera3DProjectionLabelsOverlay
             calibration={camera.calibration}
             boxes={sceneBoxes}

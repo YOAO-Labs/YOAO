@@ -171,6 +171,26 @@ function defaultCancelFrame(handle: number): void {
   clearTimeout(handle);
 }
 
+function formatRenderParamsKey(
+  overlayOnly: boolean,
+  smoothing: boolean,
+  enhance: MediaEnhanceFullParams,
+): string {
+  return [
+    overlayOnly ? "1" : "0",
+    smoothing ? "1" : "0",
+    enhance.brightness,
+    enhance.contrast,
+    enhance.gamma,
+    enhance.invert ? "1" : "0",
+    enhance.clahe.enabled ? "1" : "0",
+    enhance.clahe.clipLimit,
+    enhance.clahe.tilesX,
+    enhance.clahe.tilesY,
+    enhance.rawCssFilter,
+  ].join("|");
+}
+
 export class WorkbenchRenderWorkerHost {
   private readonly postMessage: (
     message: RenderWorkerToMainMessage,
@@ -213,6 +233,7 @@ export class WorkbenchRenderWorkerHost {
   private retainedBase: RetainedBaseRecord | null = null;
   private lastUploadedOverlayKey: string | null = null;
   private lastPresentedVersionKey: string | null = null;
+  private lastPresentedRenderParamsKey: string | null = null;
   private hasSyncedOverlay = false;
   private nextResidentToken = 0;
 
@@ -344,6 +365,7 @@ export class WorkbenchRenderWorkerHost {
     this.ready = false;
     this.presentedNewContentFrames = 0;
     this.lastPresentedVersionKey = null;
+    this.lastPresentedRenderParamsKey = null;
     this.lastUploadedOverlayKey = null;
 
     if (message.decodePort) {
@@ -642,6 +664,7 @@ export class WorkbenchRenderWorkerHost {
     this.releaseStagedImageMedia();
     this.compositor.invalidateResident();
     this.lastPresentedVersionKey = null;
+    this.lastPresentedRenderParamsKey = null;
     this.picker?.invalidateHoverCache();
     this.postMessage({
       kind: "resident-invalidated",
@@ -895,7 +918,16 @@ export class WorkbenchRenderWorkerHost {
     }
 
     const versionKey = formatPresentationVersionKey(bundle.target);
-    if (bundle.base.kind === "resident" && this.lastPresentedVersionKey === versionKey) {
+    const renderParamsKey = formatRenderParamsKey(
+      this.overlayOnly,
+      this.smoothing,
+      this.enhanceParams,
+    );
+    if (
+      bundle.base.kind === "resident" &&
+      this.lastPresentedVersionKey === versionKey &&
+      this.lastPresentedRenderParamsKey === renderParamsKey
+    ) {
       return;
     }
 
@@ -1040,6 +1072,7 @@ export class WorkbenchRenderWorkerHost {
           this.retainedBase = null;
           this.compositor.invalidateResident();
           this.lastPresentedVersionKey = null;
+          this.lastPresentedRenderParamsKey = null;
           return { ok: false, residentToken: null, backend: "webgpu" };
         }
         let ok = false;
@@ -1068,6 +1101,7 @@ export class WorkbenchRenderWorkerHost {
           this.retainedBase = null;
           this.compositor.invalidateResident();
           this.lastPresentedVersionKey = null;
+          this.lastPresentedRenderParamsKey = null;
         }
         return {
           ok,
@@ -1100,6 +1134,7 @@ export class WorkbenchRenderWorkerHost {
         this.retainedBase = null;
         this.compositor.invalidateResident();
         this.lastPresentedVersionKey = null;
+        this.lastPresentedRenderParamsKey = null;
       }
       return {
         ok,
@@ -1124,6 +1159,7 @@ export class WorkbenchRenderWorkerHost {
     const submitMs = Math.max(0, this.now() - submitStart);
     if (confirmation) {
       this.lastPresentedVersionKey = formatPresentationVersionKey(confirmation);
+      this.lastPresentedRenderParamsKey = renderParamsKey;
       this.presentedNewContentFrames += 1;
       const accounting = this.sessionCore?.getAccountingSnapshot(this.domain, this.leaseGeneration);
       this.postMessage({
@@ -1210,6 +1246,7 @@ export class WorkbenchRenderWorkerHost {
     const submitMs = Math.max(0, this.now() - submitStart);
     if (confirmation) {
       this.lastPresentedVersionKey = versionKey;
+      this.lastPresentedRenderParamsKey = null;
       this.presentedNewContentFrames += 1;
       const accounting = this.sessionCore?.getAccountingSnapshot(this.domain, this.leaseGeneration);
       this.postMessage({

@@ -239,6 +239,7 @@ export interface ParsedContentRange {
 export const ASSET_TRANSPORT_MAX_FULL_ORIGINAL_BYTES = 512 * 1024 ** 2;
 
 const AUTH_GENERATION_STORAGE_KEY = "yoao:asset-transport-auth-gen";
+const AUTH_PRINCIPAL_STORAGE_KEY = "yoao:asset-transport-auth-principal";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const DESKTOP_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -287,8 +288,42 @@ function persistGeneration(generation: number): void {
   }
 }
 
+function computePrincipalFingerprint(
+  ownerKey: string,
+  sessionId: string,
+  revision: number,
+): string {
+  return computeSha256HexFallback(
+    new TextEncoder().encode(`${ownerKey}\0${sessionId}\0${revision}`),
+  );
+}
+
+function readPersistedPrincipalFingerprint(): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(AUTH_PRINCIPAL_STORAGE_KEY);
+    return raw && SHA256_RE.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistPrincipalFingerprint(fingerprint: string | null): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (fingerprint === null) {
+      localStorage.removeItem(AUTH_PRINCIPAL_STORAGE_KEY);
+    } else {
+      localStorage.setItem(AUTH_PRINCIPAL_STORAGE_KEY, fingerprint);
+    }
+  } catch {
+    return;
+  }
+}
+
 let activeOwnerKey = "";
 let activeSessionId = "";
+let principalInitialized = false;
 let authorizationGeneration = readPersistedGeneration();
 let rootHandleRevision = 0;
 let activeDesktopCapability: DesktopAssetCapabilityDeclaration | null = null;
@@ -414,6 +449,24 @@ export function syncAssetTransportPrincipal(input: {
       "Invalid rootHandleRevision for asset transport principal",
     );
   }
+  const hasIdentity = input.ownerKey.length > 0 || input.sessionId.length > 0;
+  const incomingFingerprint = hasIdentity
+    ? computePrincipalFingerprint(input.ownerKey, input.sessionId, nextRevision)
+    : null;
+  if (!principalInitialized) {
+    const persistedFingerprint = readPersistedPrincipalFingerprint();
+    activeOwnerKey = input.ownerKey;
+    activeSessionId = input.sessionId;
+    rootHandleRevision = nextRevision;
+    principalInitialized = true;
+    const principalChangedAcrossReload =
+      persistedFingerprint !== null && persistedFingerprint !== incomingFingerprint;
+    persistPrincipalFingerprint(incomingFingerprint);
+    if (principalChangedAcrossReload) {
+      bumpGenerationAndInvalidate("principal_changed", true);
+    }
+    return getAssetAuthorizationSnapshot();
+  }
   const changed =
     input.ownerKey !== activeOwnerKey ||
     input.sessionId !== activeSessionId ||
@@ -422,6 +475,7 @@ export function syncAssetTransportPrincipal(input: {
     activeOwnerKey = input.ownerKey;
     activeSessionId = input.sessionId;
     rootHandleRevision = nextRevision;
+    persistPrincipalFingerprint(incomingFingerprint);
     bumpGenerationAndInvalidate("principal_changed", true);
   }
   return getAssetAuthorizationSnapshot();
@@ -464,6 +518,12 @@ export function rehydrateAssetTransportAuthorization(options?: {
   activeOwnerKey = options?.ownerKey ?? "";
   activeSessionId = options?.sessionId ?? "";
   rootHandleRevision = options?.rootHandleRevision ?? 0;
+  principalInitialized = activeOwnerKey.length > 0 || activeSessionId.length > 0;
+  if (principalInitialized) {
+    persistPrincipalFingerprint(
+      computePrincipalFingerprint(activeOwnerKey, activeSessionId, rootHandleRevision),
+    );
+  }
   activeDesktopCapability = null;
   return getAssetAuthorizationSnapshot();
 }
@@ -960,6 +1020,59 @@ function verifyNoUnexpectedRedirect(
   }
 }
 
+export async function withAuthorizedTransportFetch<T>(
+  transport: ResolvedAssetTransport,
+  options: {
+    readonly principal: AssetAuthorizationPrincipal;
+    readonly signal?: AbortSignal;
+    readonly headers?: HeadersInit;
+    readonly credentials?: RequestCredentials;
+    readonly cache?: RequestCache;
+    readonly allowStatus304?: boolean;
+  },
+  consume: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  assertAssetAuthorizationCurrent(options.principal, options.signal);
+
+  const controller = new AbortController();
+  const record: InflightReadRecord = {
+    controller,
+    principal: options.principal,
+  };
+  const onParentAbort = () => controller.abort(options.signal?.reason ?? createRevokedError());
+  options.signal?.addEventListener("abort", onParentAbort, { once: true });
+  inflightReads.add(record);
+
+  let response: Response | null = null;
+  try {
+    if (options.signal?.aborted || !isAssetAuthorizationCurrent(options.principal)) {
+      controller.abort(createRevokedError());
+      throw createRevokedError();
+    }
+
+    const headers = sanitizeHeadersForTransport(transport, options.headers);
+    const init: RequestInit = {
+      signal: controller.signal,
+      redirect: "error",
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(options.cache ? { cache: options.cache } : {}),
+      credentials:
+        transport.kind === "desktop-yoao-asset" ? "omit" : (options.credentials ?? "omit"),
+    };
+
+    response = await transport.fetchImpl(transport.url, init);
+    assertAssetAuthorizationCurrent(options.principal, controller.signal);
+    verifyNoUnexpectedRedirect(transport, response, options.allowStatus304 === true);
+    return await consume(response, controller.signal);
+  } finally {
+    if (response && !response.bodyUsed) {
+      await response.body?.cancel().catch(() => undefined);
+    }
+    inflightReads.delete(record);
+    options.signal?.removeEventListener("abort", onParentAbort);
+  }
+}
+
 export async function performAuthorizedTransportFetch(
   transport: ResolvedAssetTransport,
   options: {
@@ -1143,10 +1256,15 @@ async function readBoundedBytes(
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
+    const onAbort = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       for (;;) {
         assertAssetAuthorizationCurrent(principal, signal);
         const { done, value } = await reader.read();
+        assertAssetAuthorizationCurrent(principal, signal);
         if (done) break;
         if (!value || value.byteLength === 0) continue;
         total += value.byteLength;
@@ -1162,6 +1280,7 @@ async function readBoundedBytes(
         chunks.push(chunkCopy);
       }
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       await reader.cancel().catch(() => undefined);
     }
     const merged = new Uint8Array(total);
@@ -1600,189 +1719,187 @@ async function executeFullOriginalRead(
   }
 
   const transport = resolveAssetTransport(request.url, { fetchImpl: request.fetchImpl });
-  const response = await performAuthorizedTransportFetch(transport, {
-    principal: request.principal,
-    signal: request.signal,
-    headers: request.headers,
-    credentials: request.requestCredentials,
-    cache: "no-store",
-  });
-
-  try {
-    if (response.status !== 200) {
-      throw new AssetTransportError(
-        "unexpected_status",
-        `Full original read expected HTTP 200, got HTTP ${response.status}`,
-        response.status,
-        request.url,
-      );
-    }
-
-    const headerOwnerKind = response.headers.get("X-Original-Owner-Kind");
-    const headerContentId = response.headers.get("X-Original-Content-Id");
-    const headerSha256 = response.headers.get("X-Content-SHA256");
-    const headerLength = response.headers.get("Content-Length");
-
-    if (
-      request.requireIdentityHeaders &&
-      (headerOwnerKind === null || headerContentId === null || headerSha256 === null)
-    ) {
-      throw new AssetTransportError(
-        "content_identity_mismatch",
-        "Full original response is missing required identity headers",
-        409,
-        request.url,
-      );
-    }
-
-    let resolvedOwnerKind: AssetOwnerKind = request.expected.ownerKind ?? "dataset_asset";
-    if (headerOwnerKind !== null) {
-      if (!isAssetOwnerKind(headerOwnerKind)) {
+  return withAuthorizedTransportFetch(
+    transport,
+    {
+      principal: request.principal,
+      signal: request.signal,
+      headers: request.headers,
+      credentials: request.requestCredentials,
+      cache: "no-store",
+    },
+    async (response, fetchSignal) => {
+      if (response.status !== 200) {
         throw new AssetTransportError(
-          "content_identity_mismatch",
-          "Response X-Original-Owner-Kind is invalid",
-          409,
+          "unexpected_status",
+          `Full original read expected HTTP 200, got HTTP ${response.status}`,
+          response.status,
           request.url,
         );
       }
-      validateOwnerKind(headerOwnerKind, request.expected.allowedOwnerKinds);
-      if (request.expected.ownerKind && headerOwnerKind !== request.expected.ownerKind) {
-        throw new AssetTransportError(
-          "content_identity_mismatch",
-          "Response owner kind does not match expected resource ownership",
-          409,
-          request.url,
-        );
-      }
-      resolvedOwnerKind = headerOwnerKind;
-    }
 
-    if (
-      headerContentId !== null &&
-      headerContentId.toLowerCase() !== request.expected.contentId.toLowerCase()
-    ) {
-      throw new AssetTransportError(
-        "content_identity_mismatch",
-        "Response X-Original-Content-Id does not match expected content_id",
-        409,
-        request.url,
-      );
-    }
-    if (headerSha256 !== null && headerSha256 !== request.expected.sha256) {
-      throw new AssetTransportError(
-        "content_digest_mismatch",
-        "Response X-Content-SHA256 does not match expected SHA-256",
-        409,
-        request.url,
-      );
-    }
+      const headerOwnerKind = response.headers.get("X-Original-Owner-Kind");
+      const headerContentId = response.headers.get("X-Original-Content-Id");
+      const headerSha256 = response.headers.get("X-Content-SHA256");
+      const headerLength = response.headers.get("Content-Length");
 
-    let declaredLength: number | null = null;
-    if (headerLength !== null) {
-      if (!INTEGER_RE.test(headerLength)) {
-        throw new AssetTransportError(
-          "content_length_mismatch",
-          "Response Content-Length header is invalid",
-          409,
-          request.url,
-        );
-      }
-      declaredLength = Number(headerLength);
-      if (declaredLength > maxBytes) {
-        throw new AssetTransportError(
-          "size_limit_exceeded",
-          `Response Content-Length ${declaredLength} exceeds limit ${maxBytes}`,
-          413,
-          request.url,
-        );
-      }
       if (
-        request.expected.sizeBytes !== undefined &&
-        declaredLength !== request.expected.sizeBytes
+        request.requireIdentityHeaders &&
+        (headerOwnerKind === null || headerContentId === null || headerSha256 === null)
       ) {
         throw new AssetTransportError(
-          "content_length_mismatch",
-          `Response Content-Length ${declaredLength} does not match expected ${request.expected.sizeBytes}`,
+          "content_identity_mismatch",
+          "Full original response is missing required identity headers",
           409,
           request.url,
         );
       }
-    }
 
-    let blob: Blob;
-    let bodyBytes: Uint8Array | null = null;
-    if (request.readBody) {
-      const sizeHint = declaredLength ?? request.expected.sizeBytes ?? maxBytes;
-      blob = await request.readBody(response, sizeHint);
-      assertAssetAuthorizationCurrent(request.principal, request.signal);
-      if (blob.size > maxBytes) {
+      let resolvedOwnerKind: AssetOwnerKind = request.expected.ownerKind ?? "dataset_asset";
+      if (headerOwnerKind !== null) {
+        if (!isAssetOwnerKind(headerOwnerKind)) {
+          throw new AssetTransportError(
+            "content_identity_mismatch",
+            "Response X-Original-Owner-Kind is invalid",
+            409,
+            request.url,
+          );
+        }
+        validateOwnerKind(headerOwnerKind, request.expected.allowedOwnerKinds);
+        if (request.expected.ownerKind && headerOwnerKind !== request.expected.ownerKind) {
+          throw new AssetTransportError(
+            "content_identity_mismatch",
+            "Response owner kind does not match expected resource ownership",
+            409,
+            request.url,
+          );
+        }
+        resolvedOwnerKind = headerOwnerKind;
+      }
+
+      if (
+        headerContentId !== null &&
+        headerContentId.toLowerCase() !== request.expected.contentId.toLowerCase()
+      ) {
         throw new AssetTransportError(
-          "size_limit_exceeded",
-          `Full original body size ${blob.size} exceeds limit ${maxBytes}`,
-          413,
+          "content_identity_mismatch",
+          "Response X-Original-Content-Id does not match expected content_id",
+          409,
           request.url,
         );
       }
-    } else {
-      bodyBytes = await readBoundedBytes(response, maxBytes, request.principal, request.signal);
-      const bufferCopy = new ArrayBuffer(bodyBytes.byteLength);
-      new Uint8Array(bufferCopy).set(bodyBytes);
-      blob = new Blob([bufferCopy], {
-        type: response.headers.get("Content-Type") || "application/octet-stream",
-      });
-    }
-
-    if (declaredLength !== null && blob.size !== declaredLength) {
-      throw new AssetTransportError(
-        "content_length_mismatch",
-        `Full original byte length ${blob.size} does not match Content-Length ${declaredLength}`,
-        409,
-        request.url,
-      );
-    }
-    if (request.expected.sizeBytes !== undefined && blob.size !== request.expected.sizeBytes) {
-      throw new AssetTransportError(
-        "content_length_mismatch",
-        `Full original byte length ${blob.size} does not match expected ${request.expected.sizeBytes}`,
-        409,
-        request.url,
-      );
-    }
-
-    if (request.verifyDigest !== false) {
-      const bytesToHash = bodyBytes ?? (await readAssetBlobBytes(blob));
-      assertAssetAuthorizationCurrent(request.principal, request.signal);
-      const actualSha256 = await computeSha256Hex(bytesToHash);
-      if (actualSha256 !== request.expected.sha256) {
+      if (headerSha256 !== null && headerSha256 !== request.expected.sha256) {
         throw new AssetTransportError(
           "content_digest_mismatch",
-          "Full original body SHA-256 verification failed",
+          "Response X-Content-SHA256 does not match expected SHA-256",
           409,
           request.url,
         );
       }
-    }
 
-    assertAssetAuthorizationCurrent(request.principal, request.signal);
-    return {
-      kind: "full-original",
-      transport: transport.kind,
-      status: 200,
-      blob,
-      identity: {
-        ownerKind: resolvedOwnerKind,
-        contentId: request.expected.contentId,
-        sha256: request.expected.sha256,
-        sizeBytes: blob.size,
-        verificationState: "verified",
-      },
-      responseHeaders: response.headers,
-    };
-  } finally {
-    if (!response.bodyUsed) {
-      await response.body?.cancel().catch(() => undefined);
-    }
-  }
+      let declaredLength: number | null = null;
+      if (headerLength !== null) {
+        if (!INTEGER_RE.test(headerLength)) {
+          throw new AssetTransportError(
+            "content_length_mismatch",
+            "Response Content-Length header is invalid",
+            409,
+            request.url,
+          );
+        }
+        declaredLength = Number(headerLength);
+        if (declaredLength > maxBytes) {
+          throw new AssetTransportError(
+            "size_limit_exceeded",
+            `Response Content-Length ${declaredLength} exceeds limit ${maxBytes}`,
+            413,
+            request.url,
+          );
+        }
+        if (
+          request.expected.sizeBytes !== undefined &&
+          declaredLength !== request.expected.sizeBytes
+        ) {
+          throw new AssetTransportError(
+            "content_length_mismatch",
+            `Response Content-Length ${declaredLength} does not match expected ${request.expected.sizeBytes}`,
+            409,
+            request.url,
+          );
+        }
+      }
+
+      let blob: Blob;
+      let bodyBytes: Uint8Array | null = null;
+      if (request.readBody) {
+        const sizeHint = declaredLength ?? request.expected.sizeBytes ?? maxBytes;
+        blob = await request.readBody(response, sizeHint);
+        assertAssetAuthorizationCurrent(request.principal, request.signal);
+        if (blob.size > maxBytes) {
+          throw new AssetTransportError(
+            "size_limit_exceeded",
+            `Full original body size ${blob.size} exceeds limit ${maxBytes}`,
+            413,
+            request.url,
+          );
+        }
+      } else {
+        bodyBytes = await readBoundedBytes(response, maxBytes, request.principal, fetchSignal);
+        const bufferCopy = new ArrayBuffer(bodyBytes.byteLength);
+        new Uint8Array(bufferCopy).set(bodyBytes);
+        blob = new Blob([bufferCopy], {
+          type: response.headers.get("Content-Type") || "application/octet-stream",
+        });
+      }
+
+      if (declaredLength !== null && blob.size !== declaredLength) {
+        throw new AssetTransportError(
+          "content_length_mismatch",
+          `Full original byte length ${blob.size} does not match Content-Length ${declaredLength}`,
+          409,
+          request.url,
+        );
+      }
+      if (request.expected.sizeBytes !== undefined && blob.size !== request.expected.sizeBytes) {
+        throw new AssetTransportError(
+          "content_length_mismatch",
+          `Full original byte length ${blob.size} does not match expected ${request.expected.sizeBytes}`,
+          409,
+          request.url,
+        );
+      }
+
+      if (request.verifyDigest !== false) {
+        const bytesToHash = bodyBytes ?? (await readAssetBlobBytes(blob));
+        assertAssetAuthorizationCurrent(request.principal, fetchSignal);
+        const actualSha256 = await computeSha256Hex(bytesToHash);
+        if (actualSha256 !== request.expected.sha256) {
+          throw new AssetTransportError(
+            "content_digest_mismatch",
+            "Full original body SHA-256 verification failed",
+            409,
+            request.url,
+          );
+        }
+      }
+
+      assertAssetAuthorizationCurrent(request.principal, fetchSignal);
+      return {
+        kind: "full-original",
+        transport: transport.kind,
+        status: 200,
+        blob,
+        identity: {
+          ownerKind: resolvedOwnerKind,
+          contentId: request.expected.contentId,
+          sha256: request.expected.sha256,
+          sizeBytes: blob.size,
+          verificationState: "verified",
+        },
+        responseHeaders: response.headers,
+      };
+    },
+  );
 }
 
 async function executeConditionalRead(
@@ -1815,170 +1932,169 @@ async function executeConditionalRead(
   };
 
   const transport = resolveAssetTransport(request.url, { fetchImpl: request.fetchImpl });
-  const response = await performAuthorizedTransportFetch(transport, {
-    principal: request.principal,
-    signal: request.signal,
-    headers: conditionalHeaders,
-    credentials: request.requestCredentials,
-    cache: "no-store",
-    allowStatus304: true,
-  });
+  return withAuthorizedTransportFetch(
+    transport,
+    {
+      principal: request.principal,
+      signal: request.signal,
+      headers: conditionalHeaders,
+      credentials: request.requestCredentials,
+      cache: "no-store",
+      allowStatus304: true,
+    },
+    async (response, fetchSignal) => {
+      const ownerKind = response.headers.get("X-Original-Owner-Kind");
+      const contentId = response.headers.get("X-Original-Content-Id") ?? "";
+      const sha256 = response.headers.get("X-Content-SHA256") ?? "";
 
-  try {
-    const ownerKind = response.headers.get("X-Original-Owner-Kind");
-    const contentId = response.headers.get("X-Original-Content-Id") ?? "";
-    const sha256 = response.headers.get("X-Content-SHA256") ?? "";
+      if (response.status === 304) {
+        if (!validatedCache) {
+          throw new AssetTransportError(
+            "conditional_cache_missing",
+            "Received HTTP 304 without a matching verified cache entry",
+            409,
+            request.url,
+          );
+        }
+        assertAssetAuthorizationCurrent(request.principal, request.signal);
+        const sizeHeader =
+          response.headers.get("X-Original-Size-Bytes") ??
+          String(validatedCache.identity.sizeBytes);
+        if (
+          !isAssetOwnerKind(ownerKind) ||
+          ownerKind !== validatedCache.identity.ownerKind ||
+          contentId !== validatedCache.identity.contentId ||
+          sha256 !== validatedCache.identity.sha256 ||
+          !INTEGER_RE.test(sizeHeader) ||
+          Number(sizeHeader) !== validatedCache.identity.sizeBytes ||
+          validatedCache.blob.size !== validatedCache.identity.sizeBytes
+        ) {
+          throw new AssetTransportError(
+            "content_identity_mismatch",
+            "HTTP 304 metadata does not match verified cache entry",
+            409,
+            request.url,
+          );
+        }
+        validateOwnerKind(ownerKind, request.expectedOwnerKinds);
+        assertAssetAuthorizationCurrent(request.principal, request.signal);
+        return {
+          kind: "conditional-read",
+          transport: transport.kind,
+          status: 304,
+          fromCache: true,
+          blob: validatedCache.blob,
+          identity: validatedCache.identity,
+          responseHeaders: response.headers,
+        };
+      }
 
-    if (response.status === 304) {
-      if (!validatedCache) {
+      if (response.status !== 200) {
         throw new AssetTransportError(
-          "conditional_cache_missing",
-          "Received HTTP 304 without a matching verified cache entry",
-          409,
+          "unexpected_status",
+          `Conditional read expected HTTP 200 or 304, got HTTP ${response.status}`,
+          response.status,
           request.url,
         );
       }
-      assertAssetAuthorizationCurrent(request.principal, request.signal);
-      const sizeHeader =
-        response.headers.get("X-Original-Size-Bytes") ?? String(validatedCache.identity.sizeBytes);
+
+      const lengthHeader = response.headers.get("Content-Length");
       if (
         !isAssetOwnerKind(ownerKind) ||
-        ownerKind !== validatedCache.identity.ownerKind ||
-        contentId !== validatedCache.identity.contentId ||
-        sha256 !== validatedCache.identity.sha256 ||
-        !INTEGER_RE.test(sizeHeader) ||
-        Number(sizeHeader) !== validatedCache.identity.sizeBytes ||
-        validatedCache.blob.size !== validatedCache.identity.sizeBytes
+        !UUID_RE.test(contentId) ||
+        !SHA256_RE.test(sha256) ||
+        lengthHeader === null ||
+        !INTEGER_RE.test(lengthHeader)
       ) {
         throw new AssetTransportError(
           "content_identity_mismatch",
-          "HTTP 304 metadata does not match verified cache entry",
+          "Conditional read HTTP 200 response is missing verified identity headers",
           409,
           request.url,
         );
       }
       validateOwnerKind(ownerKind, request.expectedOwnerKinds);
-      assertAssetAuthorizationCurrent(request.principal, request.signal);
-      return {
-        kind: "conditional-read",
-        transport: transport.kind,
-        status: 304,
-        fromCache: true,
-        blob: validatedCache.blob,
-        identity: validatedCache.identity,
-        responseHeaders: response.headers,
-      };
-    }
 
-    if (response.status !== 200) {
-      throw new AssetTransportError(
-        "unexpected_status",
-        `Conditional read expected HTTP 200 or 304, got HTTP ${response.status}`,
-        response.status,
-        request.url,
-      );
-    }
-
-    const lengthHeader = response.headers.get("Content-Length");
-    if (
-      !isAssetOwnerKind(ownerKind) ||
-      !UUID_RE.test(contentId) ||
-      !SHA256_RE.test(sha256) ||
-      lengthHeader === null ||
-      !INTEGER_RE.test(lengthHeader)
-    ) {
-      throw new AssetTransportError(
-        "content_identity_mismatch",
-        "Conditional read HTTP 200 response is missing verified identity headers",
-        409,
-        request.url,
-      );
-    }
-    validateOwnerKind(ownerKind, request.expectedOwnerKinds);
-
-    const declaredLength = Number(lengthHeader);
-    if (declaredLength > maxBytes) {
-      throw new AssetTransportError(
-        "size_limit_exceeded",
-        `Conditional read body ${declaredLength} exceeds limit ${maxBytes}`,
-        413,
-        request.url,
-      );
-    }
-
-    let blob: Blob;
-    let bodyBytes: Uint8Array | null = null;
-    if (request.readBody) {
-      blob = await request.readBody(response, declaredLength);
-      assertAssetAuthorizationCurrent(request.principal, request.signal);
-      if (blob.size > maxBytes) {
+      const declaredLength = Number(lengthHeader);
+      if (declaredLength > maxBytes) {
         throw new AssetTransportError(
           "size_limit_exceeded",
-          `Conditional read body size ${blob.size} exceeds limit ${maxBytes}`,
+          `Conditional read body ${declaredLength} exceeds limit ${maxBytes}`,
           413,
           request.url,
         );
       }
-    } else {
-      bodyBytes = await readBoundedBytes(response, maxBytes, request.principal, request.signal);
-      const bufferCopy = new ArrayBuffer(bodyBytes.byteLength);
-      new Uint8Array(bufferCopy).set(bodyBytes);
-      blob = new Blob([bufferCopy], {
-        type: response.headers.get("Content-Type") || "application/octet-stream",
-      });
-    }
 
-    if (blob.size !== declaredLength) {
-      throw new AssetTransportError(
-        "content_length_mismatch",
-        `Conditional read byte length ${blob.size} does not match Content-Length ${declaredLength}`,
-        409,
-        request.url,
-      );
-    }
+      let blob: Blob;
+      let bodyBytes: Uint8Array | null = null;
+      if (request.readBody) {
+        blob = await request.readBody(response, declaredLength);
+        assertAssetAuthorizationCurrent(request.principal, request.signal);
+        if (blob.size > maxBytes) {
+          throw new AssetTransportError(
+            "size_limit_exceeded",
+            `Conditional read body size ${blob.size} exceeds limit ${maxBytes}`,
+            413,
+            request.url,
+          );
+        }
+      } else {
+        bodyBytes = await readBoundedBytes(response, maxBytes, request.principal, fetchSignal);
+        const bufferCopy = new ArrayBuffer(bodyBytes.byteLength);
+        new Uint8Array(bufferCopy).set(bodyBytes);
+        blob = new Blob([bufferCopy], {
+          type: response.headers.get("Content-Type") || "application/octet-stream",
+        });
+      }
 
-    if (request.verifyDigest !== false) {
-      const bytesToHash = bodyBytes ?? (await readAssetBlobBytes(blob));
-      assertAssetAuthorizationCurrent(request.principal, request.signal);
-      const actualSha256 = await computeSha256Hex(bytesToHash);
-      if (actualSha256 !== sha256) {
+      if (blob.size !== declaredLength) {
         throw new AssetTransportError(
-          "content_digest_mismatch",
-          "Conditional read HTTP 200 SHA-256 verification failed",
+          "content_length_mismatch",
+          `Conditional read byte length ${blob.size} does not match Content-Length ${declaredLength}`,
           409,
           request.url,
         );
       }
-    }
 
-    const identity: VerifiedOriginalMetadata = {
-      ownerKind,
-      contentId,
-      sha256,
-      sizeBytes: declaredLength,
-      verificationState: "verified",
-    };
+      if (request.verifyDigest !== false) {
+        const bytesToHash = bodyBytes ?? (await readAssetBlobBytes(blob));
+        assertAssetAuthorizationCurrent(request.principal, fetchSignal);
+        const actualSha256 = await computeSha256Hex(bytesToHash);
+        if (actualSha256 !== sha256) {
+          throw new AssetTransportError(
+            "content_digest_mismatch",
+            "Conditional read HTTP 200 SHA-256 verification failed",
+            409,
+            request.url,
+          );
+        }
+      }
 
-    assertAssetAuthorizationCurrent(request.principal, request.signal);
-    if (request.onVerifiedCacheWrite) {
-      await request.onVerifiedCacheWrite({ blob, identity });
-      assertAssetAuthorizationCurrent(request.principal, request.signal);
-    }
+      const identity: VerifiedOriginalMetadata = {
+        ownerKind,
+        contentId,
+        sha256,
+        sizeBytes: declaredLength,
+        verificationState: "verified",
+      };
 
-    return {
-      kind: "conditional-read",
-      transport: transport.kind,
-      status: 200,
-      fromCache: false,
-      blob,
-      identity,
-      responseHeaders: response.headers,
-    };
-  } finally {
-    if (!response.bodyUsed) {
-      await response.body?.cancel().catch(() => undefined);
-    }
-  }
+      assertAssetAuthorizationCurrent(request.principal, fetchSignal);
+      if (request.onVerifiedCacheWrite) {
+        await request.onVerifiedCacheWrite({ blob, identity });
+        assertAssetAuthorizationCurrent(request.principal, fetchSignal);
+      }
+
+      return {
+        kind: "conditional-read",
+        transport: transport.kind,
+        status: 200,
+        fromCache: false,
+        blob,
+        identity,
+        responseHeaders: response.headers,
+      };
+    },
+  );
 }
 
 async function executeLodManifestRead(
@@ -1991,121 +2107,120 @@ async function executeLodManifestRead(
     fetchImpl: request.fetchImpl,
   });
 
-  const response = await performAuthorizedTransportFetch(binding.transport, {
-    principal: request.principal,
-    signal: request.signal,
-    headers: {
-      Accept: "application/json",
-      ...(request.headers ?? {}),
+  return withAuthorizedTransportFetch(
+    binding.transport,
+    {
+      principal: request.principal,
+      signal: request.signal,
+      headers: {
+        Accept: "application/json",
+        ...(request.headers ?? {}),
+      },
+      credentials: request.requestCredentials,
+      cache: "no-store",
     },
-    credentials: request.requestCredentials,
-    cache: "no-store",
-  });
-
-  try {
-    if (response.status !== 200) {
-      throw new AssetTransportError(
-        "unexpected_status",
-        `LOD manifest read expected HTTP 200, got HTTP ${response.status}`,
-        response.status,
-        request.url,
-      );
-    }
-    let raw: unknown;
-    try {
-      raw = await response.json();
-    } catch {
-      throw new AssetTransportError(
-        "invalid_lod_manifest",
-        "LOD manifest response was not valid JSON",
-        422,
-        request.url,
-      );
-    }
-    assertAssetAuthorizationCurrent(request.principal, request.signal);
-
-    if (isRecord(raw)) {
-      if (
-        typeof raw.source_content_id === "string" &&
-        raw.source_content_id !== binding.sourceContentId
-      ) {
+    async (response, fetchSignal) => {
+      if (response.status !== 200) {
         throw new AssetTransportError(
-          "content_identity_mismatch",
-          "LOD manifest payload source_content_id does not match bound source",
-          409,
+          "unexpected_status",
+          `LOD manifest read expected HTTP 200, got HTTP ${response.status}`,
+          response.status,
           request.url,
         );
       }
-      if (typeof raw.source_sha256 === "string" && raw.source_sha256 !== binding.sourceSha256) {
+      let raw: unknown;
+      try {
+        raw = await response.json();
+      } catch {
+        assertAssetAuthorizationCurrent(request.principal, fetchSignal);
         throw new AssetTransportError(
-          "content_identity_mismatch",
-          "LOD manifest payload source_sha256 does not match bound source",
-          409,
+          "invalid_lod_manifest",
+          "LOD manifest response was not valid JSON",
+          422,
           request.url,
         );
       }
-    }
+      assertAssetAuthorizationCurrent(request.principal, fetchSignal);
 
-    const parseFn = request.parseManifest ?? parseLodManifestV1Schema;
-    const parsed = parseFn(raw);
-    if (!parsed) {
-      throw new AssetTransportError(
-        "invalid_lod_manifest",
-        "LOD manifest payload failed aap-pointcloud-lod/v1 schema validation",
-        422,
-        request.url,
-      );
-    }
-
-    let resolvedChunkUrl: string | null = null;
-    if (parsed.chunk_file.url) {
-      const validatedChunkUrl = validateControlledLodResourceUrl(binding, parsed.chunk_file.url);
-      const chunkPrefix = `${binding.manifestPath}/chunks/`;
-      if (!validatedChunkUrl.pathname.startsWith(chunkPrefix)) {
-        throw new AssetTransportError(
-          "uncontrolled_chunk_url",
-          "LOD manifest chunk URL must target controlled chunks path",
-          403,
-          parsed.chunk_file.url,
-        );
-      }
-      const chunkHash = validatedChunkUrl.pathname.slice(chunkPrefix.length);
-      if (SHA256_RE.test(parsed.chunk_file.sha256) && chunkHash !== parsed.chunk_file.sha256) {
-        throw new AssetTransportError(
-          "content_digest_mismatch",
-          "LOD manifest chunk URL digest does not match chunk_file.sha256",
-          409,
-          parsed.chunk_file.url,
-        );
-      }
-      resolvedChunkUrl = validatedChunkUrl.href;
-    }
-
-    assertAssetAuthorizationCurrent(request.principal, request.signal);
-    const normalizedManifest: AapPointCloudLodManifestV1 = resolvedChunkUrl
-      ? {
-          ...parsed,
-          chunk_file: {
-            ...parsed.chunk_file,
-            url: resolvedChunkUrl,
-          },
+      if (isRecord(raw)) {
+        if (
+          typeof raw.source_content_id === "string" &&
+          raw.source_content_id !== binding.sourceContentId
+        ) {
+          throw new AssetTransportError(
+            "content_identity_mismatch",
+            "LOD manifest payload source_content_id does not match bound source",
+            409,
+            request.url,
+          );
         }
-      : parsed;
+        if (typeof raw.source_sha256 === "string" && raw.source_sha256 !== binding.sourceSha256) {
+          throw new AssetTransportError(
+            "content_identity_mismatch",
+            "LOD manifest payload source_sha256 does not match bound source",
+            409,
+            request.url,
+          );
+        }
+      }
 
-    return {
-      kind: "lod-manifest",
-      transport: binding.transport.kind,
-      status: 200,
-      manifest: normalizedManifest,
-      sourceContentId: binding.sourceContentId,
-      sourceSha256: binding.sourceSha256,
-      chunkUrl: resolvedChunkUrl,
-    };
-  } finally {
-    if (!response.bodyUsed) {
-      await response.body?.cancel().catch(() => undefined);
-    }
-  }
+      const parseFn = request.parseManifest ?? parseLodManifestV1Schema;
+      const parsed = parseFn(raw);
+      if (!parsed) {
+        throw new AssetTransportError(
+          "invalid_lod_manifest",
+          "LOD manifest payload failed aap-pointcloud-lod/v1 schema validation",
+          422,
+          request.url,
+        );
+      }
+
+      let resolvedChunkUrl: string | null = null;
+      if (parsed.chunk_file.url) {
+        const validatedChunkUrl = validateControlledLodResourceUrl(binding, parsed.chunk_file.url);
+        const chunkPrefix = `${binding.manifestPath}/chunks/`;
+        if (!validatedChunkUrl.pathname.startsWith(chunkPrefix)) {
+          throw new AssetTransportError(
+            "uncontrolled_chunk_url",
+            "LOD manifest chunk URL must target controlled chunks path",
+            403,
+            parsed.chunk_file.url,
+          );
+        }
+        const chunkHash = validatedChunkUrl.pathname.slice(chunkPrefix.length);
+        if (SHA256_RE.test(parsed.chunk_file.sha256) && chunkHash !== parsed.chunk_file.sha256) {
+          throw new AssetTransportError(
+            "content_digest_mismatch",
+            "LOD manifest chunk URL digest does not match chunk_file.sha256",
+            409,
+            parsed.chunk_file.url,
+          );
+        }
+        resolvedChunkUrl = validatedChunkUrl.href;
+      }
+
+      assertAssetAuthorizationCurrent(request.principal, request.signal);
+      const normalizedManifest: AapPointCloudLodManifestV1 = resolvedChunkUrl
+        ? {
+            ...parsed,
+            chunk_file: {
+              ...parsed.chunk_file,
+              url: resolvedChunkUrl,
+            },
+          }
+        : parsed;
+
+      return {
+        kind: "lod-manifest",
+        transport: binding.transport.kind,
+        status: 200,
+        manifest: normalizedManifest,
+        sourceContentId: binding.sourceContentId,
+        sourceSha256: binding.sourceSha256,
+        chunkUrl: resolvedChunkUrl,
+      };
+    },
+  );
 }
 
 async function executeByteRangeRead(request: ByteRangeReadRequest): Promise<ByteRangeReadResult> {
@@ -2189,93 +2304,91 @@ async function executeByteRangeRead(request: ByteRangeReadRequest): Promise<Byte
   }
 
   const transport = resolveAssetTransport(request.url, { fetchImpl: request.fetchImpl });
-  const response = await performAuthorizedTransportFetch(transport, {
-    principal: request.principal,
-    signal: request.signal,
-    headers: {
-      ...(request.headers ?? {}),
-      Range: `bytes=${request.start}-${request.end}`,
+  return withAuthorizedTransportFetch(
+    transport,
+    {
+      principal: request.principal,
+      signal: request.signal,
+      headers: {
+        ...(request.headers ?? {}),
+        Range: `bytes=${request.start}-${request.end}`,
+      },
+      credentials: request.requestCredentials,
     },
-    credentials: request.requestCredentials,
-  });
+    async (response, fetchSignal) => {
+      if (response.status !== 206) {
+        throw new AssetTransportError(
+          "unexpected_status",
+          `Byte-range read expected HTTP 206, got HTTP ${response.status}`,
+          response.status,
+          request.url,
+        );
+      }
 
-  try {
-    if (response.status !== 206) {
-      throw new AssetTransportError(
-        "unexpected_status",
-        `Byte-range read expected HTTP 206, got HTTP ${response.status}`,
-        response.status,
-        request.url,
-      );
-    }
+      const parsedRange = parseContentRangeHeader(response.headers.get("Content-Range"));
+      if (
+        !parsedRange ||
+        parsedRange.start !== request.start ||
+        parsedRange.end !== request.end ||
+        (request.expectedTotalBytes !== undefined &&
+          parsedRange.totalBytes !== request.expectedTotalBytes)
+      ) {
+        throw new AssetTransportError(
+          "invalid_content_range",
+          `Content-Range mismatch for bytes ${request.start}-${request.end}`,
+          409,
+          request.url,
+        );
+      }
 
-    const parsedRange = parseContentRangeHeader(response.headers.get("Content-Range"));
-    if (
-      !parsedRange ||
-      parsedRange.start !== request.start ||
-      parsedRange.end !== request.end ||
-      (request.expectedTotalBytes !== undefined &&
-        parsedRange.totalBytes !== request.expectedTotalBytes)
-    ) {
-      throw new AssetTransportError(
-        "invalid_content_range",
-        `Content-Range mismatch for bytes ${request.start}-${request.end}`,
-        409,
-        request.url,
-      );
-    }
-
-    let bytes: Uint8Array;
-    try {
-      bytes = await readBoundedBytes(response, expectedLength, request.principal, request.signal);
-    } catch (error) {
-      if (error instanceof AssetTransportError && error.code === "size_limit_exceeded") {
+      let bytes: Uint8Array;
+      try {
+        bytes = await readBoundedBytes(response, expectedLength, request.principal, fetchSignal);
+      } catch (error) {
+        if (error instanceof AssetTransportError && error.code === "size_limit_exceeded") {
+          throw new AssetTransportError(
+            "range_length_mismatch",
+            `Byte-range response exceeded expected ${expectedLength} bytes`,
+            409,
+            request.url,
+          );
+        }
+        throw error;
+      }
+      if (bytes.byteLength !== expectedLength) {
         throw new AssetTransportError(
           "range_length_mismatch",
-          `Byte-range response exceeded expected ${expectedLength} bytes`,
+          `Byte-range returned ${bytes.byteLength} bytes, expected ${expectedLength}`,
           409,
           request.url,
         );
       }
-      throw error;
-    }
-    if (bytes.byteLength !== expectedLength) {
-      throw new AssetTransportError(
-        "range_length_mismatch",
-        `Byte-range returned ${bytes.byteLength} bytes, expected ${expectedLength}`,
-        409,
-        request.url,
-      );
-    }
 
-    if (request.integrity.kind === "chunk-sha256") {
-      const actualChunkSha256 = await computeSha256Hex(bytes);
-      assertAssetAuthorizationCurrent(request.principal, request.signal);
-      if (actualChunkSha256 !== request.integrity.sha256) {
-        throw new AssetTransportError(
-          "content_digest_mismatch",
-          "Byte-range chunk SHA-256 verification failed",
-          409,
-          request.url,
-        );
+      if (request.integrity.kind === "chunk-sha256") {
+        const actualChunkSha256 = await computeSha256Hex(bytes);
+        assertAssetAuthorizationCurrent(request.principal, fetchSignal);
+        if (actualChunkSha256 !== request.integrity.sha256) {
+          throw new AssetTransportError(
+            "content_digest_mismatch",
+            "Byte-range chunk SHA-256 verification failed",
+            409,
+            request.url,
+          );
+        }
       }
-    }
 
-    assertAssetAuthorizationCurrent(request.principal, request.signal);
-    return {
-      kind: "byte-range",
-      transport: transport.kind,
-      status: 206,
-      bytes,
-      start: parsedRange.start,
-      end: parsedRange.end,
-      totalBytes: parsedRange.totalBytes,
-    };
-  } finally {
-    if (!response.bodyUsed) {
-      await response.body?.cancel().catch(() => undefined);
-    }
-  }
+      assertAssetAuthorizationCurrent(request.principal, fetchSignal);
+      return {
+        kind: "byte-range",
+        transport: transport.kind,
+        status: 206,
+        bytes,
+        start: parsedRange.start,
+        end: parsedRange.end,
+        totalBytes: parsedRange.totalBytes,
+      };
+    },
+  );
 }
 
 export async function executeAssetRead(
@@ -2323,30 +2436,44 @@ export async function fetchAssetBlobWithTransport(
 ): Promise<{ readonly blob: Blob; readonly transport: AssetTransportKind }> {
   assertAssetAuthorizationCurrent(options.principal, options.signal);
   const transport = resolveAssetTransport(url, { fetchImpl: options.fetchImpl });
-  const response = await performAuthorizedTransportFetch(transport, {
-    principal: options.principal,
-    signal: options.signal,
-    headers: options.headers,
-    credentials: options.credentials,
-    cache: options.cache,
-  });
-  try {
-    if (!response.ok) {
-      throw new AssetTransportError(
-        "unexpected_status",
-        `Asset blob fetch failed with HTTP ${response.status}`,
-        response.status,
-        url,
-      );
-    }
-    const blob = await response.blob();
-    assertAssetAuthorizationCurrent(options.principal, options.signal);
-    return { blob, transport: transport.kind };
-  } finally {
-    if (!response.bodyUsed) {
-      await response.body?.cancel().catch(() => undefined);
-    }
-  }
+  return withAuthorizedTransportFetch(
+    transport,
+    {
+      principal: options.principal,
+      signal: options.signal,
+      headers: options.headers,
+      credentials: options.credentials,
+      cache: options.cache,
+    },
+    async (response, fetchSignal) => {
+      if (!response.ok) {
+        throw new AssetTransportError(
+          "unexpected_status",
+          `Asset blob fetch failed with HTTP ${response.status}`,
+          response.status,
+          url,
+        );
+      }
+      let blob: Blob;
+      if (response.body && typeof response.body.getReader === "function") {
+        const bytes = await readBoundedBytes(
+          response,
+          ASSET_TRANSPORT_MAX_FULL_ORIGINAL_BYTES,
+          options.principal,
+          fetchSignal,
+        );
+        const copy = new ArrayBuffer(bytes.byteLength);
+        new Uint8Array(copy).set(bytes);
+        blob = new Blob([copy], {
+          type: response.headers.get("Content-Type") || "application/octet-stream",
+        });
+      } else {
+        blob = await response.blob();
+      }
+      assertAssetAuthorizationCurrent(options.principal, fetchSignal);
+      return { blob, transport: transport.kind };
+    },
+  );
 }
 
 export function resetAssetTransportForTests(): void {
@@ -2357,12 +2484,14 @@ export function resetAssetTransportForTests(): void {
   }
   activeOwnerKey = "";
   activeSessionId = "";
+  principalInitialized = false;
   authorizationGeneration = 1;
   rootHandleRevision = 0;
   activeDesktopCapability = null;
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.removeItem(AUTH_GENERATION_STORAGE_KEY);
+      localStorage.removeItem(AUTH_PRINCIPAL_STORAGE_KEY);
     }
   } catch {
     return;

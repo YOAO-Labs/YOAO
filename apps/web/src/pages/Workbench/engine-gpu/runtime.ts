@@ -281,6 +281,20 @@ export class WorkbenchGpuRuntime implements GpuSessionResourceHost {
     return null;
   }
 
+  isDomainExternallyOwned(domain?: WorkbenchGpuDomain): boolean {
+    if (this.state.kind === "external-active") {
+      return domain === undefined || this.state.domain === domain;
+    }
+    if (
+      this.state.kind === "retiring" &&
+      this.state.ownerKind === "external-worker" &&
+      this.state.confirmationPending
+    ) {
+      return domain === undefined || this.state.domain === domain;
+    }
+    return false;
+  }
+
   getActiveGeneration(): number | null {
     if (
       this.state.kind === "ready" ||

@@ -343,13 +343,20 @@ export async function readTiffBytes(
   stream: ReadableStream<Uint8Array>,
   length: number,
   stopAtLength = false,
+  signal?: AbortSignal,
 ) {
   const output = new Uint8Array(length);
   const reader = stream.getReader();
   let used = 0;
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     while (!stopAtLength || used < length) {
+      signal?.throwIfAborted();
       const chunk = await reader.read();
+      signal?.throwIfAborted();
       if (chunk.done) break;
       if (!stopAtLength && chunk.value.byteLength > length - used) {
         throw new Error("tiff_output_limit_exceeded");
@@ -360,6 +367,7 @@ export async function readTiffBytes(
     }
     return output.subarray(0, used);
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     void reader.cancel().catch(() => undefined);
   }
 }

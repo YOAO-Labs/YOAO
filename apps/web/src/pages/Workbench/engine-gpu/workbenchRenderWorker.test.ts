@@ -2426,4 +2426,92 @@ describe("WorkbenchRenderWorker U3b pipeline", () => {
     runtime.dispose();
     coordinator.dispose();
   });
+
+  it("redraws an already-presented resident image frame when enhancement or smoothing settings change without changing the presentation version", async () => {
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const workerRig = createInProcessWorkerRig();
+    const runtime = new WorkbenchGpuRuntime({ coordinator, gpu: workerRig.gpuHarness.gpu });
+    const controller = new FramePresentationController<string>({
+      sourceIdentity: "image-enhance-redraw",
+      frameIndex: 0,
+      overlayRevision: 1,
+      viewportRevision: 1,
+    });
+    const client = new WorkbenchRenderWorkerClient({
+      runtime,
+      presentationController: controller,
+      createWorker: () => workerRig.workerHandle,
+      isolationScope: { crossOriginIsolated: false },
+    });
+
+    expect(
+      (
+        await client.start({
+          canvas: createFakeOffscreenCanvas(),
+          domain: "2d-media",
+          surfaceKind: "image",
+        })
+      ).ok,
+    ).toBe(true);
+
+    const target = controller.getTarget();
+    client.setTarget({
+      target,
+      overlayOnly: false,
+      smoothing: true,
+      enhanceParams: BASE_ENHANCE,
+    });
+    client.updateViewport({
+      sourceIdentity: target.sourceIdentity,
+      generation: target.generation,
+      viewportRevision: target.viewportRevision,
+      viewport: BASE_VIEWPORT,
+      imageWidth: 1280,
+      imageHeight: 720,
+    });
+    client.flushPendingViewport();
+    client.syncOverlay({
+      target,
+      vectors: createMinimalPackedVectors(1),
+      masks: null,
+      imageWidth: 1280,
+      imageHeight: 720,
+    });
+    const fakeBitmap = { width: 1280, height: 720, close: vi.fn() };
+    client.submitImageFrame({
+      sourceIdentity: target.sourceIdentity,
+      generation: target.generation,
+      frameIndex: target.frameIndex,
+      baseImage: fakeBitmap as unknown as ImageBitmap,
+      imageWidth: 1280,
+      imageHeight: 720,
+      tiles: [],
+      rasterFrame: null,
+      residentToken: "img-enhance-1",
+    });
+    workerRig.flushRaf();
+    expect(workerRig.renderedFrames).toHaveLength(1);
+
+    client.setTarget({
+      target,
+      overlayOnly: false,
+      smoothing: true,
+      enhanceParams: { ...BASE_ENHANCE, brightness: 1.4, contrast: 1.2 },
+    });
+    workerRig.flushRaf();
+    expect(workerRig.renderedFrames).toHaveLength(2);
+
+    client.setTarget({
+      target,
+      overlayOnly: false,
+      smoothing: false,
+      enhanceParams: { ...BASE_ENHANCE, brightness: 1.4, contrast: 1.2 },
+    });
+    workerRig.flushRaf();
+    expect(workerRig.renderedFrames).toHaveLength(3);
+
+    await client.retire("done");
+    runtime.dispose();
+    coordinator.dispose();
+  });
 });
