@@ -14,7 +14,7 @@ import {
   type AnnotationUpdatePayload,
   type TaskListParams,
 } from "../api/tasks";
-import type { AnnotationResponse, TaskResponse } from "@/types";
+import type { AnnotationResponse, ReviewClaimResponse, TaskResponse } from "@/types";
 import { ApiError } from "../api/client";
 import { randomId } from "@/utils/id";
 import {
@@ -943,7 +943,11 @@ export function useReviewClaim(taskId: string | undefined): ReviewClaimState {
   type Scope = NonNullable<typeof scope>;
   const currentScope = useRef<Scope | null>(null);
   const lastStartedScope = useRef<Scope | null>(null);
-  const [initialSettledScope, setInitialSettledScope] = useState<Scope | null>(null);
+  const [settled, setSettled] = useState<{
+    owner: Scope;
+    data?: ReviewClaimResponse;
+    error: Error | null;
+  } | null>(null);
   useLayoutEffect(() => {
     currentScope.current = scope;
     return () => {
@@ -958,7 +962,7 @@ export function useReviewClaim(taskId: string | undefined): ReviewClaimState {
       isCurrentAuthOwner(owner.userId),
     [],
   );
-  const { mutate, variables, data, error } = useMutation({
+  const { mutate } = useMutation({
     mutationFn: (owner: Scope) => {
       if (!ownsScope(owner)) throw new Error("Review claim context changed");
       return tasksApi.reviewClaim(owner.taskId);
@@ -967,8 +971,8 @@ export function useReviewClaim(taskId: string | undefined): ReviewClaimState {
     onSuccess: (_, owner) => {
       if (ownsScope(owner)) void qc.invalidateQueries({ queryKey: ["task", owner.taskId] });
     },
-    onSettled: (_data, _error, owner) => {
-      if (currentScope.current === owner) setInitialSettledScope(owner);
+    onSettled: (data, error, owner) => {
+      if (ownsScope(owner)) setSettled({ owner, data, error });
     },
   });
   useEffect(() => {
@@ -977,14 +981,14 @@ export function useReviewClaim(taskId: string | undefined): ReviewClaimState {
     mutate(scope);
   }, [mutate, scope]);
 
-  const current = scope !== null && variables === scope;
-  const claim = current && data?.task_id === scope.taskId ? data : null;
+  const current = settled?.owner === scope ? settled : null;
+  const claim = current && current.data?.task_id === current.owner.taskId ? current.data : null;
   const canDecide = claim?.is_self === true && claim.reviewer_id === scope?.userId;
   const ownsClaim = useCallback(
     () => canDecide && scope !== null && ownsScope(scope),
     [canDecide, ownsScope, scope],
   );
-  const currentError = current ? error : null;
+  const currentError = current?.error;
   const busy = isReviewClaimBusy(currentError);
   const canRetry =
     busy ||
@@ -1001,7 +1005,7 @@ export function useReviewClaim(taskId: string | undefined): ReviewClaimState {
       message = "任务已分配给其他审核员，无法认领";
     } else if (canRetry) {
       message = "未能认领审核任务，请重试";
-    } else if (currentError || (current && data)) {
+    } else if (currentError || current?.data) {
       message = "无法认领审核任务";
     } else {
       message = "正在认领审核任务，请稍候";
@@ -1010,12 +1014,14 @@ export function useReviewClaim(taskId: string | undefined): ReviewClaimState {
   return {
     canDecide,
     ownsClaim,
-    initialSettled: !scope || initialSettledScope === scope,
+    initialSettled: !scope || current !== null,
     message,
     retry:
       scope && canRetry
         ? () => {
-            if (ownsScope(scope)) mutate(scope);
+            if (!ownsScope(scope)) return;
+            setSettled({ owner: scope, error: null });
+            mutate(scope);
           }
         : undefined,
   };
