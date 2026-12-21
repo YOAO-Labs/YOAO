@@ -521,7 +521,6 @@ describe("PluginMarketPage", () => {
   });
 
   it("restores a retired deep link through A → B → C and blocks writes until C is visible", async () => {
-    // React Router uses Node’s Request, which rejects signals created by jsdom.
     vi.stubGlobal("AbortController", transferableAbortController().constructor);
     useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
     vi.mocked(adminInferencePluginsApi.list)

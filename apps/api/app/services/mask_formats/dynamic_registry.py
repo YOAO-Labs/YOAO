@@ -87,7 +87,6 @@ def descriptor_from_plugin(
     if plugin.protocol_version == FORMAT_ADAPTER_PROTOCOL_V2:
         import_spec = plugin.import_spec or {}
         export_spec = plugin.export_spec or {}
-        # Older remote plugins may predate a reserved family name.
         group = None if plugin.group in BUILTIN_FORMAT_GROUPS else plugin.group
         group_label = (plugin.group_label or plugin.group) if group else None
         group_description = plugin.group_description if group else None
@@ -177,7 +176,6 @@ def _builtin_option_schema(descriptor: FormatDescriptor) -> dict[str, Any]:
     return schema
 
 
-# Keep existing target IDs as management keys so no remote plugin ID is shadowed.
 _REPRESENTATIVES = {"png-mask": "indexed-png", "native-json": "native_json"}
 
 
@@ -202,7 +200,6 @@ def _capabilities(descriptor: FormatDescriptor) -> list[str]:
 def _family_state(
     members: list[FormatDescriptor], states: dict[str, BuiltinFormatState]
 ) -> BuiltinFormatState | None:
-    # Legacy mixed states fail closed, except for mandatory training formats.
     rows = [states[d.format_id] for d in members if d.format_id in states]
     if any(d.required_by for d in members):
         rows = [row for row in rows if row.status == "active"]
@@ -322,7 +319,6 @@ async def transition_builtin_family(
         raise FormatAdapterStoreError("format_adapter_revision_conflict")
     if current.status == target_status:
         raise FormatAdapterStoreError("format_adapter_status_unchanged")
-    # The request transaction commits only after all per-target CAS writes and audit.
     for member in _FAMILIES[_family_id(descriptor)]:
         key = member.format_id
         previous = states.get(key)

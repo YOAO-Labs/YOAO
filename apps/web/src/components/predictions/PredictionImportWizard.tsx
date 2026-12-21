@@ -129,7 +129,6 @@ export function PredictionImportWizard({
     const formats = (formatsQuery.data ?? []).filter((item) =>
       item.import_capability?.targets.includes("predictions"),
     );
-    // Older servers expose only the configurable YOLO alias.
     return formats.some((item) => item.format_id === "yolo-det")
       ? formats.filter((item) => item.format_id !== "yolo")
       : formats;
