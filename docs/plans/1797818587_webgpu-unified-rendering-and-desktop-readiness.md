@@ -1,6 +1,6 @@
 # WebGPU 统一渲染深化与 YOAO-P 桌面前置优化计划
 
-> Status: 本轮 Web 交付已完成并经 RTX 3090 合成基准与视觉 Oracle 验证，待真机隔离 `/annotate` 工作台 E2E 复核（见 [验证台账](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md) 与 [ADR-0219](../adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md)）。基线为 `perf/webgpu-unify` 当前工作树源码。承接 [ADR-0214](../adr/archive/0214-experimental-unified-webgpu-engine.md) 与 [工作台播放优化计划](1797424359_workbench-video-playback-performance.md)（见 [验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)），与 [YOAO-P 个人桌面版计划](1797590641_yoao-personal-desktop.md) 及 [插件修复与桌面交接计划](1797655886_plugin-reliability-and-desktop-handoff.md) 共享接口约束，不预设发布版本。
+> Status: 本轮 Web 交付（`U0`、`U1a`、`U1b-1..3`、`U2a`、`U2b`、`U3a`、`U3b`、`U4a`）及 10 项审查 P1 修复已完成，并经 RTX 3090 视觉 Oracle、合成基准、授权隔离环境全栈 Playwright E2E 与三模态 `--workbench` 实测验证（见 [验证台账](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md) 与 [ADR-0219](../adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md)）。基线为 `perf/webgpu-unify` 当前工作树源码。承接 [ADR-0214](../adr/archive/0214-experimental-unified-webgpu-engine.md) 与 [工作台播放优化计划](1797424359_workbench-video-playback-performance.md)（见 [验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)），与 [YOAO-P 个人桌面版计划](1797590641_yoao-personal-desktop.md) 及 [插件修复与桌面交接计划](1797655886_plugin-reliability-and-desktop-handoff.md) 共享接口约束，不预设发布版本。
 
 本轮先建立可复现的视觉基线，再让点云渲染、计算和相机投影共用设备，并将独立图片与视频的渲染移入 Worker。任何阶段都不得以丢失标注、错帧编辑或无法恢复场景换取性能。
 
@@ -330,10 +330,10 @@ U2b、U3b 稳定后，先对照 ADR-0214 的薄 Konva 层记录工作台加载�
 
 ## Outcome
 
-- Landed commits: `13889a8a3`、`590d1b1b7`、`5ae34c8d3`、`50a330e8d`、`2cf8c3df2`、`19a139cf0`、`5993f9afd`、`320d40b3d`、`114eda17e`、`9528c6660`、`4a0f9183c`、`71fae94aa`（均合入 `perf/webgpu-unify`）
+- Landed commits: `13889a8a3`、`590d1b1b7`、`5ae34c8d3`、`50a330e8d`、`2cf8c3df2`、`19a139cf0`、`5993f9afd`、`320d40b3d`、`114eda17e`、`9528c6660`、`4a0f9183c`、`71fae94aa`、`2bb2fdbc7`、`2ac2014ef`、`84d78647d`、`0463cfb9e` 及本轮全栈验证台账提交（均合入 `perf/webgpu-unify`）
 - Release milestone: Not yet determined
-- User documentation: 见 `CHANGELOG.md` `Unreleased` 节（`YOAO-Labs/YOAO-Docs` 外部文档仓库同步待合入主干时跟进）
+- User documentation: 已更新 `CHANGELOG.md` `Unreleased` 节，并在 `YOAO-Labs/YOAO-Docs` 本地分支 `docs/webgpu-unified-rendering`（`a4bd82f`）补齐统一渲染架构、排障与用户指南（通过 `check:all` 与 `vitepress build`，待随主干合入同步推送）
 - Developer documentation: [验证台账](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)
 - ADR: [docs/adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md](../adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md)
 - CHANGELOG: Unreleased entry added
-- Remaining work: 在授权隔离后端环境中补跑 `gpu:unified-bench --workbench` 及点云/WebCodecs 全栈 E2E；独立评估 `U2c` 活动编辑层实验；随桌面 D4a 推进 `U4b`；另案评审立项 `U5`。
+- Remaining work: 独立评估 `U2c` 活动编辑层实验；随桌面 D4a 推进 `U4b`；另案评审立项 `U5`；合入主干时同步推送 `YOAO-Labs/YOAO-Docs` 文档分支。

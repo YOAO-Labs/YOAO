@@ -2,7 +2,7 @@
 
 [返回优化计划](../../1797818587_webgpu-unified-rendering-and-desktop-readiness.md)
 
-本台账记录 `perf/webgpu-unify` 分支本轮 10 个 Web 交付切片（`U0`、`U2a`、`U4a`、`U1a`、`U3a`、`U1b-1`、`U1b-2`、`U3b`、`U1b-3`、`U2b`）的单元验收、合成硬件基准、故障注入与回退证据。区分合成基准与真实 `/annotate` 工作台取证；未通过的既有性能预算如实记录，不宣称完整资格通过。
+本台账记录 `perf/webgpu-unify` 分支本轮 10 个 Web 交付切片（`U0`、`U2a`、`U4a`、`U1a`、`U3a`、`U1b-1`、`U1b-2`、`U3b`、`U1b-3`、`U2b`）及审查 P1 阻塞项修复的单元验收、合成硬件基准、真实 `/annotate` 隔离工作台 E2E / `--workbench` 实测、故障注入与回退证据。严格区分合成基准与真实工作台取证；未通过的既有性能预算如实记录，不宣称完整资格通过。
 
 ## 环境基线
 
@@ -83,7 +83,51 @@
 | 1080p 增强 VP8 视频 GPU 围栏 p95                      |                14.1 ms |    `<= 8.0 ms` | 未通过 | Linux Chrome `hardwareVideoDecodeAdvertised: false`，CPU I420 上传主导                |
 | 4K 增强 VP8 视频 GPU 围栏 p95                         |                25.3 ms |   `<= 16.0 ms` | 未通过 | 同上，需桌面端 `U4b` 硬件视频解码补齐                                                 |
 
-### 4. 未在本轮离线环境覆盖的边界
+### 4. 审查阻塞项修复（`P1-01` 至 `P1-10`）与回归复核
 
-- 真实授权隔离后端环境下的 `gpu:unified-bench --workbench` 及全栈 Playwright E2E（`workbench-pointcloud-edit.spec.ts`、`workbench-pointcloud-playback.spec.ts`、`video-webcodecs-precise-frame.spec.ts`）未在本轮独立后端环境中启动运行；本台账仅记录合成硬件基准与单元测试/离线构建证据。
-- `U2c`（活动编辑层替代实验）、`U4b`（Electron 桌面壳与 `yoao-asset://` 主进程协议）与 `U5`（端侧 SAM 独立立项）按计划边界未实施。
+针对首轮代码审查提出的 10 项 P1 阻塞问题完成修复并合入 `perf/webgpu-unify`：
+
+| 提交哈希    | 覆盖项            | 核心修复与回归覆盖                                                                                                                                           |
+| ----------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `2ac2014ef` | `P1-04`           | 为非安全上下文局域网 HTTP 补齐纯 TypeScript FIPS 180-4 SHA-256 回退，避免 `crypto.subtle` 缺失导致原件图片加载失败                                           |
+| `84d78647d` | `P1-02`/`03`/`05` | 绑定设备丢失恢复源与点云提交修订，防止切帧恢复混用旧帧点云及回退画布投影旧数组；保留 `CameraProjectionView` 在 `pointerup -> click` 命中表                   |
+| `0463cfb9e` | `P1-01`/`06`–`10` | 纹理上传校验 `baseTexSourceRef` + `baseImageKey`；修复直连解码 A→B→A 驻留失效、Mask QC 当前帧确认、金字塔瓦片重绘保留、Worker 启动失败回退与同域租约排他退休 |
+
+修复后复测：24 个受影响单测套件 255/255 通过、`typecheck` / `lint` / `build` 通过、RTX 3090 `gpu:visual-oracle` 6/6 与黄金帧逐位一致、`gpu:unified-bench --smoke` 10/10 正确性门禁全过。
+
+### 5. 授权隔离环境全栈验证（真实 `/annotate` 工作台）
+
+在 worktree 独立 `e2e` 隔离实例（`552bc3120d91bc3e:e2e`，一次性 PostgreSQL `55432` + 专属 Redis + 10 个独立 MinIO 桶 + 预构建 `pnpm --filter web build --mode e2e` 静态预览）上执行全栈验收：
+
+#### 全栈 Playwright E2E
+
+- **点云 WebGPU E2E**（`PLAYWRIGHT_POINTCLOUD_WEBGPU=1`、`PLAYWRIGHT_CHROMIUM_CHANNEL=chrome`、`CI=1 PLAYWRIGHT_WEB_PREVIEW=1`）：
+  - `e2e/tests/workbench-pointcloud-edit.spec.ts`（15/15 通过，含 WebGPU 实验后端校验、`Browser.crashGpuProcess` 设备丢失降级 WebGL2 恢复，及同步更新测试夹具 `original_identity` 以满足 U4a 完整原件摘要/大小校验）
+  - `e2e/tests/workbench-pointcloud-playback.spec.ts`（6/6 通过）
+  - 合计：**21/21 通过**
+- **视频 WebCodecs 精准帧与原件播放 E2E**（`PLAYWRIGHT_REQUIRE_WEBCODECS=1`、`PLAYWRIGHT_CHROMIUM_CHANNEL=chrome`、`CI=1 PLAYWRIGHT_WEB_PREVIEW=1`）：
+  - `e2e/tests/video-original-playback.spec.ts`（6/6 通过，验证普通播放保持原生 `<video>` 平面 + Konva 叠加层、Cookie 租约与失效恢复）
+  - `e2e/tests/video-webcodecs-precise-frame.spec.ts`（9/9 通过，验证 baseline key/P、main B-frame 重排、GOP 边界、VFR 时间戳、pending chunk 自动恢复及异常配置降级）
+  - 合计：**15/15 通过**（精准帧路径通过不代表 Linux Chrome 硬件视频解码通过；主机 `hardwareVideoDecodeAdvertised` 仍为 `false`）
+
+#### `gpu:unified-bench --workbench` 真实工作台观测
+
+环境：Chrome `159.0.8154.58`、NVIDIA GeForce RTX 3090（Vulkan `1.4.329`，driver `595.99.2.0`）、视口 `1280×800` DPR `1`：
+
+| 模态 / 模式                   | 测试输入与轮次                      | 实测后端（前→后）  | 硬件 WebGPU   | `measurementValid` | 关键观测指标                                                                                                  |
+| ----------------------------- | ----------------------------------- | ------------------ | ------------- | ------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `image`（`--workbench`）      | 5K `5120×2880`，3 轮 × 24 次滚轮    | `webgpu -> webgpu` | `true`        | `true`（0 错误）   | `vectorBackend: "active"`、`konvaNodes: 4`；3 轮 rAF `p50=16.70 ms`、`p95=16.70–16.80 ms`、`max=16.80 ms`     |
+| `video`（`--workbench`）      | 180 帧 H.264 WebCodecs，3 轮×6 跳   | `webgpu -> webgpu` | `true`        | `true`（0 错误）   | `videoFramesOpen: 0`；首轮冷解码含 `761.8 ms`，热态第 2/3 轮输入至绘出 `p50=45.2–45.6 ms`、`p95=48.9–60.1 ms` |
+| `pointcloud`（`--workbench`） | nuScenes-mini 34,752 点，3 轮×24 轮 | `webgpu -> webgpu` | `true`        | `true`（0 错误）   | `mainPassCount: 5 -> 77`；3 轮 rAF `p50=16.70 ms`、`p95=16.70–16.80 ms`、`max=16.80 ms`                       |
+| `video`（`--playback`）       | 浏览器默认参数，2 轮播放+恢复       | `native` + `konva` | `false`（注） | `true`（0 错误）   | 0 掉帧、0 等待/卡顿、0 长任务；`pauseReady p50=133.9 ms / p95=175.6 ms`；rAF `p50=16.6 ms / p95=17.1–17.4 ms` |
+
+注：`--playback` 模式按脚本约定以 `browserDefaults: true` 启动，Linux Chrome 默认未启用硬件 Vulkan WebGPU（`webGpuStatus: "unavailable_software"`），且无增强普通播放按设计保持在原生 `<video>` 平面。
+
+#### 隔离环境回收回执
+
+- 已按环境保留规范核对标签并彻底回收全部一次性隔离资源：停止并移除容器 `yoao-wt-552bc3120d91bc3e-e2e-redis`、`yoao-wt-c4c7fb8d11eaf9a3-e2e-pg`、`aap-e07-673e4541b1923788eea6a45f65a34730-3` 及网络 `aap-e07-673e4541b1923788eea6a45f65a34730-2`，校验标签后删除全部 10 个 `yoao-wt-552bc3120d91bc3e-e2e-*` MinIO 桶，并清理 `.worktree/e2e`、`apps/web/test-results/`、`apps/web/playwright-report/`、`apps/web/e2e-results.json` 与临时鉴权文件；回收后复查进程、容器与网络均为 0 残留。
+
+### 6. 剩余范围与外部边界
+
+- 外部文档仓库 `YOAO-Labs/YOAO-Docs` 已在本地分支 `docs/webgpu-unified-rendering` 完成更新并提交（`a4bd82f`），新增概念与排障专题并同步更新 14 处现有指南/导航，通过 `pnpm --ignore-workspace check:all`（11/11）、7/7 单测与 `vitepress build` 零死链检查，待随主干合入同步推送。
+- `U2c`（活动编辑层替代实验）、`U4b`（Electron 桌面壳与 `yoao-asset://` 主进程协议）与 `U5`（端侧 SAM 独立立项）按计划边界暂未实施。
