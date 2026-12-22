@@ -253,6 +253,7 @@ export function MaskFormatImportWizard({
               }}
               className="h-(--sc-ctrl-h-md) rounded-sm border border-border bg-card px-(--sc-ctrl-px-sm) text-xs leading-none text-foreground"
               labelClassName="text-xs font-semibold text-foreground"
+              onBeforeNavigateToPlugins={onClose}
             />
             {selectedFormat?.description && (
               <p

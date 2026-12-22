@@ -52,3 +52,26 @@
   - Scenario 1 (200 committable tasks): `status=completed`, `preflight_parse_calls=1` (`84,643 B`), `celery_worker_parse_calls=1` (`84,643 B`), `annotations_committed=200`.
   - Scenario 2 (60 tasks, mid-flight cancel + `POST .../resume`): cancelled after 8 committed (`attempt1_parse_calls=1`), resumed via Celery (`resume_parse_calls=1`), `final_status=completed`, `final_annotations=60`, `duplicate_task_annotations=0`.
   - Note: No-token LAN path will be re-verified after integration with `PR-04a` as specified in the plan.
+
+### 2026-12-22 — PR-02 Built-in Format Governance Migration + RBAC Consolidation
+
+- **PR-02 Pre-change Perf Baseline (`590ddd428`, isolated `dev:worktree --mode dev`, `agent-browser`)**:
+  - `/plugins` catalog: `插件目录 36`, `已启用 13`, `builtinCards = 11` (11 built-in formats + 2 optional active inference fixtures in dev DB; on fresh DB with 0 optional plugins, baseline enabled count is `11`).
+  - `/plugins?view=enabled`: `builtinCards = 11`, `totalCards = 13`.
+  - `/plugins?tab=governance`: `totalRows = 25`, `builtinRows = 11`.
+  - `GET /api/v1/plugins/instances` (`pm`): `17` total, `11` built-in format rows.
+- **PR-02 Unit & Static Checks**:
+  - Web: `pnpm --filter web test src/pages/Settings/SystemSettingsSection.test.tsx src/pages/Settings/SettingsPages.test.tsx src/pages/PluginMarket/BuiltinFormatPlugins.test.tsx src/pages/PluginMarket/PluginMarketPage.test.tsx src/components/mask-formats/MaskFormatImportWizard.test.tsx src/components/predictions/PredictionImportWizard.test.tsx src/pages/Dashboard/ExportModal.test.tsx src/pages/Projects/data-manager/DataManagerTaskActions.export.test.tsx` -> **8 files, 86 passed** (15.89s).
+  - `pnpm --filter web typecheck` -> **0 errors**.
+  - `pnpm --filter web lint:css-tokens` -> **passed**.
+  - API (`yoao_wt_0afce056643c7cb2_test`): `.venv/bin/python -m pytest tests/test_builtin_format_governance.py tests/test_plugins_marketplace.py -v` -> **49 passed** (17.53s).
+- **PR-02 Post-change Perf & Live (`agent-browser`, isolated `dev:worktree --mode dev`)**:
+  - `/plugins?tier=builtin&mode=builtin&plugin=builtin.format.coco` -> cleaned URL to `/plugins`; `插件目录 25`, `已启用 2`, `builtinCards = 0`; zero optional plugins state verified in unit (`已启用 0`, 「尚未启用任何插件」).
+  - `/plugins?tab=governance` (`admin`): `totalRows = 14`, `builtinRows = 0`.
+  - `/plugins?tab=instances` (`pm`): `totalRows = 6`, `builtinRows = 0`.
+  - `/settings/system?tab=imports` (`admin`): tab「数据导入与格式」, `11` built-in families outside `<form>` (`cocoOutsideForm = true`), YOLO switch checked & disabled (`training:ultralytics-yolo`).
+  - Draft isolation & search (`admin`): edited `单次连接器导入文件数上限` (`50000` -> `50001`, `有 1 项未保存更改`), searched `nuScenes` (matched `nuScenes`, hid `COCO`), cleared search, confirmed disabling `COCO` -> `cocoChecked = false`, draft preserved (`50001`), batch form dirty delta = **0** (`有 1 项未保存更改` unchanged).
+  - Project `/formats` while `COCO` disabled: `export` (`count=9, has_coco=False`), `import annotations` (`count=11, has_coco=False`), `import predictions` (`count=5, has_coco=False`); `pm` `POST /api/v1/plugins/instances/format_adapter/{coco,coco-frames-seg,voc,png-mask}/start` all returned HTTP `403` (`builtin_format_super_admin_only`).
+  - DataManager export modal (`admin`): `COCO` absent, `YOLO` present, clicked「接入自定义格式插件」-> modal closed (`modalOpen = false`) and navigated to `/plugins?cat=format_adapter`. Re-enabled `COCO` -> `RESTORED_FORMATS: 10, has_coco = True`.
+  - Role direct-link checks: `pm`, `anno`, `viewer` visiting `/settings/system?tab=imports` all redirected to `/settings/profile`; `anno` and `viewer` on `/plugins` saw `0` built-in formats.
+  - Design Gate screenshots inspected: `admin-plugins-catalog.png`, `admin-settings-imports.png`, `admin-settings-builtin-formats.png`, `admin-dm-export-modal.png` (flat divided rows, zero nested cards, semantic tokens).

@@ -17,7 +17,11 @@ from app.api.v1.admin_plugin_installations import (
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db, require_roles
-from app.modules.labeling.format_adapter_contract import BuiltinFormatVariant
+from app.modules.labeling.format_adapter_contract import (
+    BUILTIN_FORMAT_GROUPS,
+    BUILTIN_FORMAT_IDS,
+    BuiltinFormatVariant,
+)
 from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
@@ -608,6 +612,7 @@ async def list_manageable_plugin_instances(
 
     try:
         fmt_store = FormatAdapterStorePostgresData(db)
+        is_super_admin = _actor.role == UserRole.SUPER_ADMIN
         for record in await list_builtin_format_records(db, store=fmt_store):
             items.append(
                 ManageablePluginInstanceOut(
@@ -623,8 +628,12 @@ async def list_manageable_plugin_instances(
                     status=record.status,
                     revision=record.revision,
                     capabilities=list(record.capabilities),
-                    can_start=record.status == "disabled",
-                    start_blocker_reason=None,
+                    can_start=is_super_admin and record.status == "disabled",
+                    start_blocker_reason=(
+                        "内置格式仅限超级管理员在系统设置中恢复启用"
+                        if (not is_super_admin and record.status == "disabled")
+                        else None
+                    ),
                     requires_host_runner=False,
                     runner_available=False,
                     required_by=list(record.required_by),
@@ -893,6 +902,19 @@ async def start_manageable_plugin_instance(
             builtin_adapter = format_registry.get(instance_id)
         except ValueError:
             builtin_adapter = None
+        is_builtin_target = (
+            builtin_adapter is not None
+            or instance_id in BUILTIN_FORMAT_IDS
+            or instance_id in BUILTIN_FORMAT_GROUPS
+        )
+        if is_builtin_target and actor.role != UserRole.SUPER_ADMIN:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "builtin_format_super_admin_only",
+                    "message": "内置格式仅限超级管理员在系统设置中启用或停用。",
+                },
+            )
         if builtin_adapter is not None:
             record = await get_builtin_record(store, builtin_adapter.descriptor)
             current_status = record.status

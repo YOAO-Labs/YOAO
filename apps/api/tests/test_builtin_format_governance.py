@@ -428,23 +428,77 @@ async def test_public_catalog_status_and_project_admin_reenable_rbac(
     assert by_id["coco"]["execution_mode"] == "builtin"
     assert by_id["coco"]["status"] == "disabled"
     assert by_id["coco"]["revision"] == 2
-    assert by_id["coco"]["can_start"] is True
+    assert by_id["coco"]["can_start"] is False
+    assert by_id["coco"]["start_blocker_reason"]
+    assert "超级管理员" in by_id["coco"]["start_blocker_reason"]
     assert by_id["yolo"]["status"] == "active"
     assert by_id["yolo"]["can_start"] is False
+    assert by_id["yolo"]["start_blocker_reason"] is None
     assert by_id["yolo"]["can_disable"] is False
     assert by_id["yolo"]["required_by"] == ["training:ultralytics-yolo"]
+
+    from sqlalchemy import func, select
+    from app.db.models.audit_log import AuditLog
+    from app.services.audit import AuditAction
+
+    before_audit_count = await db_session.scalar(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(AuditLog.action == AuditAction.PLUGIN_INSTANCE_STARTED)
+    )
+
+    for target_id in ("coco", "coco-frames-seg", "voc", "png-mask"):
+        denied = await httpx_client.post(
+            f"/api/v1/plugins/instances/format_adapter/{target_id}/start",
+            json={"expected_revision": 2},
+            headers=_auth(pa_token),
+        )
+        assert denied.status_code == 403, (
+            f"{target_id}: {denied.status_code} {denied.text}"
+        )
+        assert (
+            denied.json()["detail"]["error_code"] == "builtin_format_super_admin_only"
+        )
+
+    after_denied_audit_count = await db_session.scalar(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(AuditLog.action == AuditAction.PLUGIN_INSTANCE_STARTED)
+    )
+    assert after_denied_audit_count == before_audit_count
+
+    still_disabled = await httpx_client.get(
+        "/api/v1/admin/format-adapters/coco",
+        headers=_auth(admin_token),
+    )
+    assert still_disabled.status_code == 200
+    assert still_disabled.json()["status"] == "disabled"
+    assert still_disabled.json()["revision"] == 2
+
+    admin_instances = await httpx_client.get(
+        "/api/v1/plugins/instances",
+        headers=_auth(admin_token),
+    )
+    assert admin_instances.status_code == 200
+    admin_coco = next(
+        item
+        for item in admin_instances.json()
+        if item["extension_point"] == "format_adapter" and item["instance_id"] == "coco"
+    )
+    assert admin_coco["can_start"] is True
+    assert admin_coco["start_blocker_reason"] is None
 
     stale_start = await httpx_client.post(
         "/api/v1/plugins/instances/format_adapter/coco/start",
         json={"expected_revision": 1},
-        headers=_auth(pa_token),
+        headers=_auth(admin_token),
     )
     assert stale_start.status_code == 409
 
     started = await httpx_client.post(
         "/api/v1/plugins/instances/format_adapter/coco/start",
         json={"expected_revision": 2},
-        headers=_auth(pa_token),
+        headers=_auth(admin_token),
     )
     assert started.status_code == 200, started.text
     assert started.json()["status"] == "active"
@@ -453,7 +507,7 @@ async def test_public_catalog_status_and_project_admin_reenable_rbac(
     already_active = await httpx_client.post(
         "/api/v1/plugins/instances/format_adapter/coco/start",
         json={"expected_revision": 3},
-        headers=_auth(pa_token),
+        headers=_auth(admin_token),
     )
     assert already_active.status_code == 409
     assert (

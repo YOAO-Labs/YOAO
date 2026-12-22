@@ -4,6 +4,7 @@ import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Icon } from "@/components/ui/Icon";
 import { useState } from "react";
 import type { FormatDescriptor } from "@/api/maskFormats";
+import { FormatPluginMarketLink } from "@/components/mask-formats/FormatPluginMarketLink";
 import type { ExportTarget, VideoFrameMode } from "@/api/projects";
 import { cn } from "@/lib/utils";
 
@@ -77,10 +78,12 @@ export function ExportFormatPicker({
   formats,
   targets,
   toggleTarget,
+  onBeforeNavigateToPlugins,
 }: {
   formats: FormatDescriptor[];
   targets: ExportTarget[];
   toggleTarget: (id: ExportTarget) => void;
+  onBeforeNavigateToPlugins?: () => void;
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const renderOption = (format: FormatDescriptor) => (
@@ -126,6 +129,7 @@ export function ExportFormatPicker({
           </Collapsible>
         );
       })}
+      <FormatPluginMarketLink onBeforeNavigate={onBeforeNavigateToPlugins} />
     </div>
   );
 }

@@ -1,8 +1,10 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import type { FormatDescriptor } from "@/api/maskFormats";
+import { useAuthStore } from "@/stores/authStore";
 
 const { listFormats, importPredictions, importAnnotations } = vi.hoisted(() => ({
   listFormats: vi.fn(),
@@ -395,5 +397,81 @@ describe("PredictionImportWizard descriptor-driven UI", () => {
       target: { files: [jsonFile] },
     });
     expect(screen.getByRole("button", { name: "预览" })).toBeDisabled();
+  });
+
+  afterEach(() => {
+    useAuthStore.getState().logout();
+  });
+
+  it("shows non-misleading role-aware format plugin links, closes on click, and hides for non-managers", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u1",
+      name: "Admin",
+      email: "admin@test.local",
+      role: "super_admin",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+
+    function LocationEcho() {
+      const loc = useLocation();
+      return <output data-testid="pred-loc">{`${loc.pathname}${loc.search}`}</output>;
+    }
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/projects/p1"]}>
+          <LocationEcho />
+          <PredictionImportWizard
+            open
+            projectId="p1"
+            initialTarget="predictions"
+            onClose={onClose}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const link = await screen.findByRole("link", { name: "接入自定义格式插件" });
+    expect(link).toHaveAttribute("href", "/plugins?cat=format_adapter");
+    expect(screen.getByText(/预测导入仅支持内置格式/)).toBeInTheDocument();
+    await user.click(link);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("pred-loc")).toHaveTextContent("/plugins?cat=format_adapter");
+    unmount();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u2",
+      name: "PM",
+      email: "pm@test.local",
+      role: "project_admin",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    const { unmount: unmountPm } = renderWizard();
+    expect(await screen.findByRole("link", { name: "查看可用格式插件" })).toHaveAttribute(
+      "href",
+      "/plugins?cat=format_adapter",
+    );
+    unmountPm();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u3",
+      name: "Emp",
+      email: "emp@test.local",
+      role: "employee",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    renderWizard();
+    await screen.findByLabelText("格式");
+    expect(screen.queryByRole("link", { name: /格式插件/ })).toBeNull();
   });
 });

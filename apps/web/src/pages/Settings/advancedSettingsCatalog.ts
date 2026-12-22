@@ -57,8 +57,8 @@ export const ADVANCED_TABS: readonly AdvancedTabMeta[] = [
   },
   {
     key: "imports",
-    label: "数据导入",
-    description: "控制连接器导入的文件数、字节预算与同步建任务分支阈值。",
+    label: "数据导入与格式",
+    description: "控制连接器导入的文件数、字节预算、同步建任务分支阈值及平台内置数据格式启停。",
     editable: true,
   },
   {

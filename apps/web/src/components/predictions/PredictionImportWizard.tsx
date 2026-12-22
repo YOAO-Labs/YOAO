@@ -385,6 +385,8 @@ export function PredictionImportWizard({
                     setImageWidth("");
                     setImageHeight("");
                   }}
+                  onBeforeNavigateToPlugins={close}
+                  pluginLinkNote="外部格式插件用于标注导入与导出，预测导入仅支持内置格式。"
                 />
                 {formatsQuery.isError && (
                   <p className="text-xs leading-relaxed text-status-danger">

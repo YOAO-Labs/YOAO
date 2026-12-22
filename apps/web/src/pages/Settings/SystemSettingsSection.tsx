@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Check, Copy, RefreshCw, RotateCcw, Search, X } from "lucide-react";
 
+import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
 import { ApiError } from "@/api/client";
 import type {
   SystemSettingKey,
@@ -36,10 +38,16 @@ import {
   useTestSmtp,
   useUpdateSystemSettings,
 } from "@/hooks/useSystemSettings";
+import {
+  BuiltinFormatGovernanceSection,
+  isBuiltinFormatRecord,
+  matchesBuiltinFormatRecord,
+} from "./BuiltinFormatGovernanceSection";
 import { MLBackendOperationsSection } from "./MLBackendOperationsSection";
 import { PluginSecuritySettingsSection } from "./PluginSecuritySettingsSection";
 import { RuntimeBaselinePanel } from "./RuntimeBaselinePanel";
 import { SmtpSettingsBlock, type SmtpDraft, type SmtpFieldErrors } from "./SmtpSettingsBlock";
+import { ADMIN_FORMAT_ADAPTERS_QUERY_KEY } from "@/pages/PluginMarket/pluginMarketTypes";
 import {
   ADVANCED_TABS,
   bytesToGib,
@@ -505,6 +513,25 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
   const showAllowlistsInFiltered = statusFilter === "all" && matchesAllowlistSearch(search);
   const showMlOpsInFiltered = statusFilter === "all" && matchesMlOpsSearch(search);
 
+  const builtinFormatsQ = useQuery({
+    queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY,
+    queryFn: () => adminFormatAdaptersApi.list(true),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const builtinFormats = useMemo(
+    () => (builtinFormatsQ.data ?? []).filter(isBuiltinFormatRecord),
+    [builtinFormatsQ.data],
+  );
+
+  const filteredBuiltinFormats = useMemo(() => {
+    if (statusFilter !== "all" || !search.trim()) return [];
+    return builtinFormats.filter((record) => matchesBuiltinFormatRecord(record, search));
+  }, [builtinFormats, search, statusFilter]);
+
+  const showBuiltinFormatsInFiltered = filteredBuiltinFormats.length > 0;
+
   const validateSingleDefinition = useCallback(
     (definition: SettingDefinition, value: DraftValue): SystemSettingsPatch | string => {
       if (definition.input === "boolean") return { [definition.key]: value === true };
@@ -844,7 +871,8 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
     showSmtpInFiltered ||
     filteredBaselineItems.length > 0 ||
     showAllowlistsInFiltered ||
-    showMlOpsInFiltered;
+    showMlOpsInFiltered ||
+    showBuiltinFormatsInFiltered;
 
   return (
     <div className="flex flex-col gap-5">
@@ -1034,6 +1062,21 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
                 </form>
               )}
 
+              {showBuiltinFormatsInFiltered && (
+                <div className="border-t border-border pt-6">
+                  <BuiltinFormatGovernanceSection
+                    records={filteredBuiltinFormats}
+                    isLoading={builtinFormatsQ.isPending}
+                    isError={builtinFormatsQ.isError}
+                    errorMessage={
+                      builtinFormatsQ.error instanceof Error ? builtinFormatsQ.error.message : null
+                    }
+                    onRefetch={() => void builtinFormatsQ.refetch()}
+                    headingId="filtered-builtin-format-governance-heading"
+                  />
+                </div>
+              )}
+
               {showAllowlistsInFiltered && (
                 <div className="flex flex-col gap-8 border-t border-border pt-6">
                   <ConnectorAllowlistSettings surface="flat" />
@@ -1132,6 +1175,22 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
                     {renderEditableSaveBar()}
                   </fieldset>
                 </form>
+
+                {group.key === "imports" && (
+                  <div className="mt-8 border-t border-border pt-6">
+                    <BuiltinFormatGovernanceSection
+                      records={builtinFormats}
+                      isLoading={builtinFormatsQ.isPending}
+                      isError={builtinFormatsQ.isError}
+                      errorMessage={
+                        builtinFormatsQ.error instanceof Error
+                          ? builtinFormatsQ.error.message
+                          : null
+                      }
+                      onRefetch={() => void builtinFormatsQ.refetch()}
+                    />
+                  </div>
+                )}
               </TabsContent>
             );
           })}

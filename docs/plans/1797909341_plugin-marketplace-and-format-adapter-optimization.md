@@ -1,6 +1,6 @@
 # 插件市场职责解耦与格式适配器即插即用实施计划
 
-> Status: 实施中（`PR-01`、`PR-04b` 已完成并提交，待审阅；`PR-04a` 就绪；`PR-02` 等待项目管理员权限收回确认）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表权限变更、执行隔离方案或实机验收已经获批。
+> Status: 实施中（`PR-01`、`PR-02`、`PR-04b` 已完成并提交；维护者已批准 `PR-01` 布局、`PR-02` 权限收回及首期 Phase 1 & 2 推进；当前进入 `PR-03`）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表执行隔离方案或实机验收已经全部完成。
 
 `/plugins` 只展示可选扩展。11 组内置格式默认可用，治理入口迁至 `/settings/system?tab=imports`。远端推理回程问题在实例详情处理，跨实例总览移至模型市场。官方外置与第三方 `format_adapter` 留在插件市场。**首期保留 HTTP 直连和容器安装，用户只需决定是安装插件，还是连接已有服务。** 运行方式由平台选择。
 
@@ -72,15 +72,15 @@ flowchart LR
 
 ## PR-02 将内置格式治理迁入高级设置
 
-- [ ] **依赖与权限决策。** 依赖 `PR-01`。拟将平台级内置格式的启用与停用统一收归 `super_admin`。现有[项目管理员恢复用例](../../apps/web/src/pages/PluginMarket/BuiltinFormatPlugins.test.tsx)和[后端 RBAC 用例](../../apps/api/tests/test_builtin_format_governance.py)允许项目管理员重新启用 COCO。这是权限变更，须维护者明确批准后再实施，不能仅隐藏按钮或删除用例。若不批准，先改计划，保留可访问的仅重新启用入口，不开放高级设置。
-- [ ] **范围。** Web 的 `pages/Settings/{advancedSettingsCatalog.ts,SystemSettingsSection.tsx}`、新增 `BuiltinFormatGovernanceSection.tsx`、[BuiltinFormatVariants.tsx](../../apps/web/src/pages/PluginMarket/BuiltinFormatVariants.tsx)、`pages/PluginMarket/{PluginMarketPage.tsx,pluginMarketTypes.ts,ProjectAdminInstancesTab.tsx}`、[ImportFormatSelect.tsx](../../apps/web/src/components/mask-formats/ImportFormatSelect.tsx)、[ExportFormatPicker.tsx](../../apps/web/src/components/ExportFormatPicker.tsx) 及四类弹窗调用方。API 的 [plugins.py](../../apps/api/app/api/v1/plugins.py) 和内置格式治理接口。保留 [ADR-0218](../adr/0218-format-adapter-unified-registry-and-v2-protocol.md) 的家族聚合、训练保护和项目格式描述符。
-- [ ] **权限与数据。** `GET /api/v1/plugins/instances` 向项目管理员返回的内置项必须为 `can_start=false`，对已停用项用 `start_blocker_reason` 说明仅超管可恢复。项目管理员通过 `POST /api/v1/plugins/instances/format_adapter/{instance_id}/start` 启动内置家族、子目标或兼容别名时一律返回 `403`，不得改变状态、递增修订号或记录成功审计。保留超管治理接口及项目管理员对已部署外部实例原有的合法启动能力。目录状态、实例及管理列表仍保留原有响应结构。
-- [ ] **设置。** 将 `/settings/system?tab=imports` 改名为「数据导入与格式」。在批量 `<form>` 外独立展示 11 个家族、变体、模态、导入导出能力及 `required_by` 原因，支持顶部搜索。YOLO 常开且不可停用；其他开关即时提交 `expected_revision`，停用前确认，冲突时刷新状态。不得写入 `dirtyKeys` 或覆盖已有草稿。成功后失效 `admin/format-adapters`、`plugins/catalog-status`、`plugins/instances` 及项目 `formats` 查询；使用本地状态的向导重新打开时重取。
-- [ ] **市场与入口。** 在目录、已启用、治理、项目管理员实例、搜索和计数中排除内置格式，清理 `tier=builtin`、`mode=builtin` 及旧 URL，保留 LabelMe JSON、第三方 v1/v2 及个人通知渠道。标注导入、预测导入、项目导出、数据管理器选任务导出均链接到 `/plugins?cat=format_adapter`。超管显示「接入自定义格式插件」，项目管理员显示「查看可用格式插件」，普通成员不显示。跳转前关闭弹窗；没有 Router 时不调用导航钩子。预测入口不得暗示外部格式已支持预测导入。
-- [ ] **结果。** 新库未启用可选插件时计数为 0，显示「尚未启用任何插件」。超管在一处启停内置格式，项目管理员看不到无法执行的接入操作。
-- [ ] **Unit。** 运行 `SystemSettingsSection.test.tsx`、`SettingsPages.test.tsx`、`BuiltinFormatPlugins.test.tsx`、`PluginMarketPage.test.tsx`、`MaskFormatImportWizard.test.tsx`、`PredictionImportWizard.test.tsx`、`ExportModal.test.tsx`、`DataManagerTaskActions.export.test.tsx`、API 的 `test_builtin_format_governance.py` 和 `test_plugins_marketplace.py`。将原重新启用用例改为验证新权限、旧入口拒绝和超管可恢复，保留无 Router 场景。
-- [ ] **Live。** 四种角色核对页面和直达权限。超管搜索 `nuScenes`，停用 COCO 后核对项目 `/formats` 与四处选择器，再恢复。确认 YOLO 锁定、开关不触发未保存提示、已有草稿不丢失；管理角色分别验证文案、关闭和跳转。
-- [ ] **Perf。** 在无可选插件的新库记录旧计数和内置卡片数。新市场各视图内置格式条目数、未安装时的启用计数及单独切换开关产生的批量表单脏项增量均须为 0。对照项目列表响应，避免因查询失败误判为空。
+- [x] **依赖与权限决策。** 依赖 `PR-01`。拟将平台级内置格式的启用与停用统一收归 `super_admin`。现有[项目管理员恢复用例](../../apps/web/src/pages/PluginMarket/BuiltinFormatPlugins.test.tsx)和[后端 RBAC 用例](../../apps/api/tests/test_builtin_format_governance.py)允许项目管理员重新启用 COCO。这是权限变更，须维护者明确批准后再实施，不能仅隐藏按钮或删除用例。若不批准，先改计划，保留可访问的仅重新启用入口，不开放高级设置。（已获维护者批准并落地。）
+- [x] **范围。** Web 的 `pages/Settings/{advancedSettingsCatalog.ts,SystemSettingsSection.tsx}`、新增 `BuiltinFormatGovernanceSection.tsx`、[BuiltinFormatVariants.tsx](../../apps/web/src/pages/PluginMarket/BuiltinFormatVariants.tsx)、`pages/PluginMarket/{PluginMarketPage.tsx,pluginMarketTypes.ts,ProjectAdminInstancesTab.tsx}`、[ImportFormatSelect.tsx](../../apps/web/src/components/mask-formats/ImportFormatSelect.tsx)、[ExportFormatPicker.tsx](../../apps/web/src/components/ExportFormatPicker.tsx) 及四类弹窗调用方。API 的 [plugins.py](../../apps/api/app/api/v1/plugins.py) 和内置格式治理接口。保留 [ADR-0218](../adr/0218-format-adapter-unified-registry-and-v2-protocol.md) 的家族聚合、训练保护和项目格式描述符。
+- [x] **权限与数据。** `GET /api/v1/plugins/instances` 向项目管理员返回的内置项必须为 `can_start=false`，对已停用项用 `start_blocker_reason` 说明仅超管可恢复。项目管理员通过 `POST /api/v1/plugins/instances/format_adapter/{instance_id}/start` 启动内置家族、子目标或兼容别名时一律返回 `403`，不得改变状态、递增修订号或记录成功审计。保留超管治理接口及项目管理员对已部署外部实例原有的合法启动能力。目录状态、实例及管理列表仍保留原有响应结构。
+- [x] **设置。** 将 `/settings/system?tab=imports` 改名为「数据导入与格式」。在批量 `<form>` 外独立展示 11 个家族、变体、模态、导入导出能力及 `required_by` 原因，支持顶部搜索。YOLO 常开且不可停用；其他开关即时提交 `expected_revision`，停用前确认，冲突时刷新状态。不得写入 `dirtyKeys` 或覆盖已有草稿。成功后失效 `admin/format-adapters`、`plugins/catalog-status`、`plugins/instances` 及项目 `formats` 查询；使用本地状态的向导重新打开时重取。
+- [x] **市场与入口。** 在目录、已启用、治理、项目管理员实例、搜索和计数中排除内置格式，清理 `tier=builtin`、`mode=builtin` 及旧 URL，保留 LabelMe JSON、第三方 v1/v2 及个人通知渠道。标注导入、预测导入、项目导出、数据管理器选任务导出均链接到 `/plugins?cat=format_adapter`。超管显示「接入自定义格式插件」，项目管理员显示「查看可用格式插件」，普通成员不显示。跳转前关闭弹窗；没有 Router 时不调用导航钩子。预测入口不得暗示外部格式已支持预测导入。
+- [x] **结果。** 新库未启用可选插件时计数为 0，显示「尚未启用任何插件」。超管在一处启停内置格式，项目管理员看不到无法执行的接入操作。
+- [x] **Unit。** 运行 `SystemSettingsSection.test.tsx`、`SettingsPages.test.tsx`、`BuiltinFormatPlugins.test.tsx`、`PluginMarketPage.test.tsx`、`MaskFormatImportWizard.test.tsx`、`PredictionImportWizard.test.tsx`、`ExportModal.test.tsx`、`DataManagerTaskActions.export.test.tsx`、API 的 `test_builtin_format_governance.py` 和 `test_plugins_marketplace.py`。将原重新启用用例改为验证新权限、旧入口拒绝和超管可恢复，保留无 Router 场景。
+- [x] **Live。** 四种角色核对页面和直达权限。超管搜索 `nuScenes`，停用 COCO 后核对项目 `/formats` 与四处选择器，再恢复。确认 YOLO 锁定、开关不触发未保存提示、已有草稿不丢失；管理角色分别验证文案、关闭和跳转。
+- [x] **Perf。** 在无可选插件的新库记录旧计数和内置卡片数。新市场各视图内置格式条目数、未安装时的启用计数及单独切换开关产生的批量表单脏项增量均须为 0。对照项目列表响应，避免因查询失败误判为空。
 
 ## PR-03 按功能域重组市场，按需加载运行态
 

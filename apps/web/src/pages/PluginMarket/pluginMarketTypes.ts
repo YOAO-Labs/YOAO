@@ -427,10 +427,8 @@ export function formatSourceTierBadgeLabel(tier: PluginSourceTier): string {
   }
 }
 
-export function formatSourceTierFilterLabel(tier: PluginSourceTier): string {
+export function formatSourceTierFilterLabel(tier: ExternalPluginSourceTier): string {
   switch (tier) {
-    case "builtin":
-      return "平台内置";
     case "official":
       return "官方认证";
     case "third_party":
@@ -440,44 +438,6 @@ export function formatSourceTierFilterLabel(tier: PluginSourceTier): string {
       return _exhaustive;
     }
   }
-}
-
-export function builtinFormatStatusToCatalogItem(
-  status: PublicBackendPluginStatusItem,
-): Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }> {
-  const mediaTypes = status.media_types ?? [];
-  const requiredBy = status.required_by ?? [];
-  const canDisable = status.can_disable ?? requiredBy.length === 0;
-  const mediaLabels = mediaTypes.map((m) => BUILTIN_MEDIA_TYPE_LABELS[m] ?? m);
-  const capLabels = status.capabilities.map((c) => BUILTIN_CAPABILITY_LABELS[c] ?? c);
-  const capabilities = [
-    ...mediaLabels.map((m) => `${m}项目`),
-    ...capLabels.map((c) => `支持${c}`),
-    ...(canDisable ? [] : ["训练依赖保护"]),
-  ];
-
-  return {
-    catalogId: `builtin.format.${status.plugin_id}`,
-    category: "format_adapter",
-    scopeTier: "platform",
-    displayName: status.display_name,
-    version: status.version,
-    publisher: "YOAO 平台内置",
-    license: "Apache-2.0",
-    sourceTier: "builtin",
-    summary: status.description?.trim() || "YOAO 平台进程内内置数据格式适配器。",
-    capabilities,
-    backendBinding: {
-      extensionPoint: "format_adapter",
-      matchPluginIds: [status.plugin_id],
-      supportsWebDirectRegistration: false,
-      builtinFormat: true,
-      requiredBy,
-      canDisable,
-      disableBlockerReason: status.disable_blocker_reason ?? null,
-      mediaTypes,
-    },
-  };
 }
 
 export interface DetectedPluginFile {
@@ -780,6 +740,9 @@ export function normalizeInstalledPlugins(input: {
   }
 
   for (const fmt of input.formats) {
+    if (fmt.source_tier === "builtin" || fmt.mode === "builtin") {
+      continue;
+    }
     const capText = fmt.capabilities.map((cap) => (cap === "import" ? "导入" : "导出")).join("/");
     const requiredBy = fmt.required_by ?? [];
     const canDisable = fmt.can_disable ?? requiredBy.length === 0;
@@ -798,16 +761,10 @@ export function normalizeInstalledPlugins(input: {
       displayName: fmt.display_name,
       description: fmt.description,
       homepage: fmt.homepage,
-      publisher:
-        fmt.source_tier === "builtin"
-          ? "YOAO 平台内置"
-          : fmt.source_tier === "official"
-            ? "YOAO Labs"
-            : "第三方团队",
+      publisher: fmt.source_tier === "official" ? "YOAO Labs" : "第三方团队",
       license: "Apache-2.0",
       sourceTier: fmt.source_tier,
-      runtimeKind:
-        fmt.mode === "builtin" ? "builtin" : fmt.mode === "managed" ? "container" : "direct",
+      runtimeKind: fmt.mode === "managed" ? "container" : "direct",
       rawStatus: fmt.status,
       lifecycleGroup: toLifecycleGroup(fmt.status),
       revision: fmt.revision,
@@ -924,14 +881,13 @@ export type PluginCatalogView = "catalog" | "enabled";
 export type PluginDetailTab = "readme" | "install" | "manifest" | "subscribe" | "setup";
 export type CatalogCategoryFilter = "all" | PluginCategory;
 export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
-export type SourceTierFilter = "all" | PluginSourceTier;
+export type SourceTierFilter = "all" | ExternalPluginSourceTier;
 export type RuntimeModeFilter =
   | "all"
   | "direct"
   | "container"
   | "local_process"
-  | "builtin_personal"
-  | "builtin";
+  | "builtin_personal";
 export type LifecycleGroupFilter = "all" | "active" | "pending_gate" | "disabled";
 
 export interface PluginMarketUrlState {
@@ -995,14 +951,13 @@ const VALID_EXTS: readonly GovernanceExtensionFilter[] = [
   "format_adapter",
   "notification_channel",
 ];
-const VALID_TIERS: readonly SourceTierFilter[] = ["all", "builtin", "official", "third_party"];
+const VALID_TIERS: readonly SourceTierFilter[] = ["all", "official", "third_party"];
 const VALID_MODES: readonly RuntimeModeFilter[] = [
   "all",
   "direct",
   "container",
   "local_process",
   "builtin_personal",
-  "builtin",
 ];
 const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
   "all",
@@ -1049,7 +1004,9 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
         mode: pickEnum(params.get("mode"), VALID_MODES, "all"),
         status: pickEnum(params.get("status"), VALID_STATUSES, "all"),
         retired: params.get("retired") === "1",
-        plugin: params.get("plugin")?.trim() ?? "",
+        plugin: (params.get("plugin")?.trim() ?? "").startsWith("builtin.format.")
+          ? ""
+          : (params.get("plugin")?.trim() ?? ""),
         pTab: pickEnum(params.get("pTab"), VALID_DETAIL_TABS, "readme"),
         installUrl: params.get("installUrl")?.trim() ?? "",
         detail: params.get("detail")?.trim() ?? "",

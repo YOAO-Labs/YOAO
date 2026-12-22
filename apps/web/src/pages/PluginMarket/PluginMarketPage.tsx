@@ -122,7 +122,6 @@ import {
   PLUGIN_REMOTE_CATALOG_QUERY_KEY,
   RECOMMENDED_EXTERNAL_NOTIFICATION_EVENTS,
   USER_NOTIFICATION_CHANNELS_QUERY_KEY,
-  builtinFormatStatusToCatalogItem,
   formatSourceTierBadgeLabel,
   formatSourceTierFilterLabel,
   mergePersonalPluginPreferences,
@@ -184,13 +183,11 @@ const CATEGORY_FILTER_OPTIONS: FilterComboboxOption[] = [
 const TIER_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部来源层级" },
   { value: "official", label: "官方认证" },
-  { value: "builtin", label: "平台内置" },
   { value: "third_party", label: "第三方 / 自建" },
 ];
 
 const MODE_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部运行方式" },
-  { value: "builtin", label: "进程内内置" },
   { value: "builtin_personal", label: "个人免部署" },
   { value: "direct", label: "HTTP 直连" },
   { value: "container", label: "受管容器" },
@@ -356,6 +353,17 @@ export function PluginMarketPage({
       patchUrl({ tab: isSuperAdmin ? "governance" : "catalog" });
     }
   }, [isSuperAdmin, isProjectAdmin, url.tab, patchUrl]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const hasLegacyBuiltin =
+      params.get("tier") === "builtin" ||
+      params.get("mode") === "builtin" ||
+      (params.get("plugin")?.trim() ?? "").startsWith("builtin.format.");
+    if (hasLegacyBuiltin) {
+      patchUrl({}, { replace: true });
+    }
+  }, [search, patchUrl]);
 
   const [filterOpen, setFilterOpen] = useState(false);
   const [politeNotice, setPoliteNotice] = useState("");
@@ -558,9 +566,23 @@ export function PluginMarketPage({
 
   const personalPrefs = personalPrefsQ.data ?? DEFAULT_PERSONAL_PREFS;
   const userChannels = useMemo(() => userChannelsQ.data ?? [], [userChannelsQ.data]);
-  const backendStatuses = useMemo(() => catalogStatusQ.data ?? [], [catalogStatusQ.data]);
+  const backendStatuses = useMemo(
+    () =>
+      (catalogStatusQ.data ?? []).filter(
+        (status) =>
+          !(status.extension_point === "format_adapter" && status.source_tier === "builtin"),
+      ),
+    [catalogStatusQ.data],
+  );
   const manageableInstances = useMemo(
-    () => manageableInstancesQ.data ?? [],
+    () =>
+      (manageableInstancesQ.data ?? []).filter(
+        (inst) =>
+          !(
+            inst.extension_point === "format_adapter" &&
+            (inst.source_tier === "builtin" || inst.execution_mode === "builtin")
+          ),
+      ),
     [manageableInstancesQ.data],
   );
   const persistedUrlThemes = useMemo(
@@ -572,32 +594,17 @@ export function PluginMarketPage({
     () => mergeRemoteAndStaticCatalog(remoteCatalogQ.data, OFFICIAL_PLUGIN_CATALOG),
     [remoteCatalogQ.data],
   );
-  const builtinFormatCatalogItems = useMemo(
-    () =>
-      backendStatuses
-        .filter(
-          (status) =>
-            status.extension_point === "format_adapter" && status.source_tier === "builtin",
-        )
-        .map(builtinFormatStatusToCatalogItem),
-    [backendStatuses],
-  );
   const allCatalogItems = useMemo(() => {
     const seen = new Set<string>();
     const combined: StaticCatalogPluginManifest[] = [];
-    for (const item of [
-      ...persistedUrlThemes,
-      ...sessionUrlPlugins,
-      ...officialCatalogItems,
-      ...builtinFormatCatalogItems,
-    ]) {
+    for (const item of [...persistedUrlThemes, ...sessionUrlPlugins, ...officialCatalogItems]) {
       if (!seen.has(item.catalogId)) {
         seen.add(item.catalogId);
         combined.push(item);
       }
     }
     return combined;
-  }, [persistedUrlThemes, sessionUrlPlugins, officialCatalogItems, builtinFormatCatalogItems]);
+  }, [persistedUrlThemes, sessionUrlPlugins, officialCatalogItems]);
 
   useEffect(() => {
     const activeThemeId = personalPrefs.active_theme_plugin;
@@ -1458,10 +1465,6 @@ export function PluginMarketPage({
 
   const officialCatalog = useMemo(
     () => filteredCatalog.filter((item) => item.sourceTier === "official"),
-    [filteredCatalog],
-  );
-  const builtinCatalog = useMemo(
-    () => filteredCatalog.filter((item) => item.sourceTier === "builtin"),
     [filteredCatalog],
   );
   const thirdPartyCatalog = useMemo(
@@ -2668,13 +2671,10 @@ export function PluginMarketPage({
     (ch) => ch.source_tier !== "official",
   );
   const officialTotalInView = officialCatalog.length + officialOrphanChannels.length;
-  const builtinTotalInView = builtinCatalog.length;
   const thirdPartyTotalInView = thirdPartyCatalog.length + thirdPartyOrphanChannels.length;
   const showOfficialSection =
     (url.tier === "all" || url.tier === "official") &&
     (officialTotalInView > 0 || (pluginView === "catalog" && !hasCatalogFilters));
-  const showBuiltinSection =
-    (url.tier === "all" || url.tier === "builtin") && builtinTotalInView > 0;
   const showThirdPartySection =
     (url.tier === "all" || url.tier === "third_party") &&
     (thirdPartyTotalInView > 0 || (pluginView === "catalog" && !hasCatalogFilters));
@@ -2832,7 +2832,7 @@ export function PluginMarketPage({
             浏览插件目录
           </Button>
         </div>
-      ) : officialTotalInView === 0 && builtinTotalInView === 0 && thirdPartyTotalInView === 0 ? (
+      ) : officialTotalInView === 0 && thirdPartyTotalInView === 0 ? (
         <div className="sc-empty-enter flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="search" size={22} className="text-muted-foreground" />
           <div className="text-sm font-medium text-foreground">
@@ -2885,40 +2885,11 @@ export function PluginMarketPage({
             </section>
           )}
 
-          {showBuiltinSection && (
-            <section
-              aria-labelledby="plugins-section-builtin"
-              className={
-                showOfficialSection
-                  ? "flex flex-col gap-3 border-t border-border pt-6"
-                  : "flex flex-col gap-3"
-              }
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div className="flex items-baseline gap-2">
-                  <h2
-                    id="plugins-section-builtin"
-                    className="m-0 text-sm font-semibold text-foreground"
-                  >
-                    内置格式
-                  </h2>
-                  <span className="font-sans text-xs tabular-nums text-muted-foreground">
-                    {builtinTotalInView}
-                  </span>
-                </div>
-                <p className="m-0 text-xs text-muted-foreground">
-                  进程内内置数据格式，可按需停用；受训练等平台能力依赖的格式不可停用
-                </p>
-              </div>
-              <div className={CATALOG_GRID_CLASS}>{builtinCatalog.map(renderCatalogCard)}</div>
-            </section>
-          )}
-
           {showThirdPartySection && (
             <section
               aria-labelledby="plugins-section-third-party"
               className={
-                showOfficialSection || showBuiltinSection
+                showOfficialSection
                   ? "flex flex-col gap-3 border-t border-border pt-6"
                   : "flex flex-col gap-3"
               }
