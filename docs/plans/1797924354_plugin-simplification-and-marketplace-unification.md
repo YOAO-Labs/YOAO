@@ -1,6 +1,6 @@
 # 插件体系减法与市场体验统一实施计划
 
-> Status: 实施中（**W1a 格式插件只用 stdio 已完成并验证**，当前推进 **W1b 通知退出插件部署体系**，W2 至 W5 待实施；执行台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)）。本文替代[原市场计划](1797909341_plugin-marketplace-and-format-adapter-optimization.md)的 PR-06a、PR-06b 和 PR-07。PR-01 至 PR-05 的交付记录见[原执行台账](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。已提交的实现可以删除，旧协议、旧数据结构和旧操作习惯不构成兼容要求。
+> Status: 实施中（**W1a 格式插件只用 stdio 与 W1b 通知退出插件部署体系均已完成并验证**，当前推进 **W2 推理协议、凭据和网络策略一次切换**（同步按方案 A 吸收 `ui/yolo-setup-review` 后端调度变更），W3 至 W5 待实施；执行台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)）。本文替代[原市场计划](1797909341_plugin-marketplace-and-format-adapter-optimization.md)的 PR-06a、PR-06b 和 PR-07。PR-01 至 PR-05 的交付记录见[原执行台账](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。已提交的实现可以删除，旧协议、旧数据结构和旧操作习惯不构成兼容要求。
 
 **团队部署不用配置插件密钥或白名单。个人用户不用安装 Docker、配置 SSH 或进入管理员设置。插件开发者不用编写 YOAO 鉴权代码。** 从项目发起操作，成功以回到该项目完成一次真实任务为准，不以安装作业结束或探活成功为准。
 
@@ -50,13 +50,13 @@ flowchart LR
 
 ## W1b 通知退出插件部署体系
 
-- [ ] **范围。** 从主仓基线开始。修改[通知接口](../../apps/api/app/api/v1/notification_channels.py)、[内置驱动](../../apps/api/app/modules/notifications/personal_drivers/)、投递 Worker、渠道存储、市场、部署队列与 Runner。同步删除 SDK 通知服务协议、官方通知服务包及其构建发布流程，更新 [ADR-0217](../adr/0217-notification-channel-managed-deploy-and-personal-channels.md) 对应决策。
-- [ ] **只做出站集成。** 市场保留发现、配置、启停、试发和个人订阅，不再安装、部署、重启或卸载通知服务。复用宿主投递和限流逻辑，保留邮件、Slack、Bark、个人机器人、WxPusher、Server酱及自定义 Webhook。平台填入任务链接，按供应商协议换取访问凭据。成员只能维护自己的接收方式和订阅。
-- [ ] **只收供应商必需信息。** 组织管理员配置一次。飞书收 App ID 和 App Secret，钉钉收 AppKey、AppSecret 和 RobotCode，企微收 CorpID、AgentId 和 Secret。能可靠推导的字段不要求重复填写。成员分别绑定 `open_id`、`user_id` 或 `userid`，同页验证并确认订阅。个人 Webhook 只填 URL 和对端要求的可选签名信息，不要求企业应用。
-- [ ] **删除部署路径。** 删除 `yoao-notification-channel/v1`、`managed/direct` 服务模式、入站端点、`YOAO_CHANNEL_AUTH_TOKEN`、两项通知服务出站名单、容器作业和状态机、连接与部署弹窗、`server.mjs`、`config.mjs` 及镜像。切换前结清旧作业，核实归属后回收平台所有的容器和挂载。保留订阅、成员绑定和投递历史。无法取得的组织凭据标为待重新授权，不复用旧入站 Token，不重复投递。
-- [ ] **Unit。** 覆盖组织与个人凭据隔离、收件人错误、停用、撤销订阅、目标不可见、限流、供应商凭据失效及脱敏。普通用户自填地址在所有部署中只允许公网 HTTPS，保存、验证和实际投递执行相同规则，不依赖人工域名名单。
-- [ ] **Live。** 在没有插件部署 Runner 的环境完成三种组织渠道的管理员配置、成员绑定、真实事件送达和退订，核对收件人、链接和重复消息。个人用户只用 Webhook 完成试发和接收。验证升级后旧入口消失、订阅仍在。
-- [ ] **对照。** 对照受管容器方式，检查作业队列、进程和供应商回执。新增通知部署作业、常驻服务、入站令牌、用户填写的 YOAO 配置项或同一事件重复送达，任一超过 0 即拒收。
+- [x] **范围。** 从主仓基线开始。修改[通知接口](../../apps/api/app/api/v1/notification_channels.py)、[内置驱动](../../apps/api/app/modules/notifications/personal_drivers/)、投递 Worker、渠道存储、市场、部署队列与 Runner。同步删除 SDK 通知服务协议、官方通知服务包及其构建发布流程，更新 [ADR-0217](../adr/0217-notification-channel-managed-deploy-and-personal-channels.md) 对应决策。
+- [x] **只做出站集成。** 市场保留发现、配置、启停、试发和个人订阅，不再安装、部署、重启或卸载通知服务。复用宿主投递和限流逻辑，保留邮件、Slack、Bark、个人机器人、WxPusher、Server酱及自定义 Webhook。平台填入任务链接，按供应商协议换取访问凭据。成员只能维护自己的接收方式和订阅。
+- [x] **只收供应商必需信息。** 组织管理员配置一次。飞书收 App ID 和 App Secret，钉钉收 AppKey、AppSecret 和 RobotCode，企微收 CorpID、AgentId 和 Secret。能可靠推导的字段不要求重复填写。成员分别绑定 `open_id`、`user_id` 或 `userid`，同页验证并确认订阅。个人 Webhook 只填 URL 和对端要求的可选签名信息，不要求企业应用。
+- [x] **删除部署路径。** 删除 `yoao-notification-channel/v1`、`managed/direct` 服务模式、入站端点、`YOAO_CHANNEL_AUTH_TOKEN`、两项通知服务出站名单、容器作业和状态机、连接与部署弹窗、`server.mjs`、`config.mjs` 及镜像。切换前结清旧作业，核实归属后回收平台所有的容器和挂载。保留订阅、成员绑定和投递历史。无法取得的组织凭据标为待重新授权，不复用旧入站 Token，不重复投递。
+- [x] **Unit。** 覆盖组织与个人凭据隔离、收件人错误、停用、撤销订阅、目标不可见、限流、供应商凭据失效及脱敏。普通用户自填地址在所有部署中只允许公网 HTTPS，保存、验证和实际投递执行相同规则，不依赖人工域名名单。
+- [x] **Live。** 在没有插件部署 Runner 的环境完成三种组织渠道的管理员配置、成员绑定、真实事件送达和退订，核对收件人、链接和重复消息。个人用户只用 Webhook 完成试发和接收。验证升级后旧入口消失、订阅仍在。
+- [x] **对照。** 对照受管容器方式，检查作业队列、进程和供应商回执。新增通知部署作业、常驻服务、入站令牌、用户填写的 YOAO 配置项或同一事件重复送达，任一超过 0 即拒收。
 
 ## W2 推理协议、凭据和网络策略一次切换
 

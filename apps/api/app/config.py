@@ -243,8 +243,6 @@ class Settings(BaseSettings):
 
     @field_validator(
         "connector_host_allowlist",
-        "notification_channel_host_allowlist",
-        "notification_channel_allow_insecure_http_hosts",
         "personal_notification_egress_host_allowlist",
         "inference_plugin_private_host_allowlist",
         "inference_plugin_loopback_host_allowlist",
@@ -334,8 +332,6 @@ class Settings(BaseSettings):
     notification_subscribe_redis_url_file: str = ""
     notification_channel_encryption_key: str = Field(default="", repr=False)
     notification_channel_encryption_key_file: str = ""
-    notification_channel_host_allowlist: Annotated[list[str], NoDecode] = []
-    notification_channel_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
     personal_notification_egress_host_allowlist: Annotated[list[str], NoDecode] = []
     notification_channel_delivery_database_url: str = Field(default="", repr=False)
     notification_channel_delivery_database_url_file: str = ""

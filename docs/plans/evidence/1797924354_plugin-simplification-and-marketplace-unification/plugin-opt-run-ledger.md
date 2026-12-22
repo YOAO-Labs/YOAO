@@ -72,3 +72,57 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
 | Format HTTP requests                                | 3 (preflight + import + export)                     | **0**                                                                                                                                                                                                                         | PASS (`= 0`) |
 | Format allowlists & encryption key required         | 3 allowlist keys + `FORMAT_ADAPTER_ENCRYPTION_KEY`  | **0**                                                                                                                                                                                                                         | PASS         |
 | Note on unverified live item                        | —                                                   | Live HTTPS `stage-url` download against a public HTTPS archive host was not run against a live public host (verified in unit tests; live endpoint confirmed fail-closed `422 bundle_insecure_http_refused` on non-HTTPS URL). | Recorded     |
+
+### W1b — 通知退出插件部署体系
+
+#### Pre-change Baseline (`d76f3d8f7`, head `bo0575`, managed/direct notification container path)
+
+- **Admin setup (`super_admin`, `/plugins?cat=notification_channel`)**:
+  - Required either running a resident notification container via host Plugin Deployer Runner (`deploy_notification_channel_container`, Docker socket + `YOAO_CHANNEL_AUTH_TOKEN` secret mount + resident port) or manually running a standalone Node.js service (`server.mjs`) and filling YOAO inbound `endpoint_url` + `auth_token` in `NotificationChannelConnectModal`, plus maintaining `notification_channel_host_allowlist` and `notification_channel_allow_insecure_http_hosts`.
+  - Personal `generic_webhook` and self-hosted `bark` additionally required an administrator to manually pre-approve every target domain in `personal_notification_egress_host_allowlist`.
+- **Residual state**: 1 resident notification container / HTTP daemon per enabled org channel + 1 inbound Bearer token per channel + deploy job records per lifecycle action.
+
+#### Candidate Evidence (W1b Built-in Outbound Organization & Personal Channels)
+
+- **Cross-repo commits**:
+  - `third-party/Plugin-SDK` (`feat/notification-builtin`): `8561a52` (deleted `notification/` service module, removed `notification_channel` & `yoao-notification-channel/v1` from JS/Python manifests & CLI with explicit rejection tests).
+  - `third-party/YOAO-Plugins` (`feat/notification-builtin`): `4bb737c` (deleted `plugins/notification-channel/` 39 files & 2 notification workflows, catalog validated 13/13 OK).
+  - `third-party/YOAO-Docs` (`feat/notification-builtin`): `0349b41` (deleted 3 official notification-channel plugin pages, updated 33 docs/scripts/generated indexes, all 10 docs checks exit 0).
+  - Main repo (`ui/plugin-opt`, migration head `bo0576`): `0576_notification_channels_builtin_only` (`down_revision = "bo0575"`), `org_drivers/{registry,dispatcher}.py`, public-HTTPS-without-allowlist personal drivers, deleted `channel_http_client.py` / 4 notification container deploy actions / 2 notification service allowlists / `NotificationChannelConnectModal` / `NotificationChannelDeployModal`, added `NotificationChannelOrgConfigPanel`, updated `ADR-0217`, fixed `NotificationService.update_preference` `jsonb_set` `text[]` cast found during live browser verification.
+
+- **Unit & Contract Checks**:
+  - `Plugin-SDK`: JS `node --test` (**6/6 passed**); Python pytest (**68/68 passed**).
+  - `YOAO-Plugins`: `scripts/validate-catalog.py --check` (**13/13 OK**); `test_catalog_artifacts.py` (**1 passed, 1 skipped**).
+  - `YOAO-Docs`: all 10 catalog/SDK/API/home-stats/frontmatter/freshness/readability/navigation/snippets/dead-link checks (**all exit 0**).
+  - Main repo backend & ops (`yoao_wt_0afce056643c7cb2_test` at `bo0576`): `test_personal_notification_channels.py` + `test_plugins_marketplace.py` + `test_custom_plugin_catalog.py` + `test_plugin_deployments.py` + `test_notification_preference_commands.py` (**80/80 passed**; re-run post-fix **13/13 passed**); `scripts/tests/{test_yoao_init,test_grant_sql}.py` (**43/43 passed**).
+  - OpenAPI & Python SDK: `pnpm openapi:export`, `pnpm openapi:check`, `pnpm codegen`, `packages/python-sdk/tests/test_openapi_contract.py` (**15/15 passed**).
+  - Main repo Web: `pnpm --filter web typecheck` (0 errors), `pnpm --filter web lint:css-tokens` (passed), `pnpm --filter web lint` (0 errors), Vitest 6 suites (**70/70 passed**; post-fix re-run **7/7 passed**).
+
+- **Live Upgrade & End-to-End Verification** (isolated `dev:worktree` stack `:3100`/`:8100`, DB `yoao_wt_0afce056643c7cb2_dev`, **no plugin deployer runner running**):
+  - **Real `bo0575 -> bo0576` upgrade on seeded legacy data**:
+    - Seeded legacy `managed` `feishu_dm` (with `endpoint_url`, `auth_token_ciphertext`, `anno` binding `ou_legacy_anno_001`, `task.rejected` subscription, 1 `pending` & 1 `delivered` delivery) + legacy `direct` `legacy_custom_notify`.
+    - Applied `bo0576`: `endpoint_url`/`auth_token_ciphertext`/`auth_token_sha256`/`manifest` dropped; `feishu_dm` converted to `builtin_org`, `status=disabled`, `needs_reauth=true`, `config_ciphertext=NULL` (no old inbound token reused); `legacy_custom_notify` retired as `retired_legacy`; `anno` binding & subscription preserved; legacy `pending` delivery settled to `skipped (legacy_channel_migrated)`; historical `delivered` record untouched.
+  - **Live Browser flows (`agent-browser`, roles `super_admin` & `employee`, 0 console/page errors)**:
+    - `super_admin` `/plugins?cat=notification_channel`: 3 built-in org + 8 personal built-in channels rendered with static icons; zero connect/deploy buttons; configured & enabled Feishu (`App ID`/`App Secret`, cleared `needs_reauth`), DingTalk (`AppKey`/`AppSecret`/`RobotCode`), WeCom (`CorpID`/`AgentId`/`Secret`), and enabled `personal_generic_webhook`; hard reload persisted masked `config_hint` with zero plaintext secrets in DOM; `/settings/system` → `出网白名单` verified `5 组出网白名单` with both notification service allowlists removed.
+    - `employee` (`anno`): verified admin org config tab & secrets inaccessible (`403` on API, hidden in UI); verified preserved Feishu `ou_legacy_anno_001` binding & subscription; bound DingTalk `staff_live_001`, WeCom `wecom_live_001` (`@all` rejected `422`), and personal `generic_webhook` (`https://example.com/yoao-live-hook`, `http://127.0.0.1` and `https://10.0.0.5` rejected `422` without manual allowlist), enabling 6 recommended events on save (`200 OK` after fixing `jsonb_set` cast) and persisting masked `secret_hint` across hard reload.
+    - Review screenshots (temporary, Design Gate inspected & passed, zero nested cards):
+      - `/home/hehao/.gemini/antigravity-cli/brain/bf913abe-2be4-484a-b173-4f2a6e93e3f3/scratch/w1b-01-plugins-notifications.png`
+      - `/home/hehao/.gemini/antigravity-cli/brain/bf913abe-2be4-484a-b173-4f2a6e93e3f3/scratch/w1b-02-feishu-enabled.png`
+      - `/home/hehao/.gemini/antigravity-cli/brain/bf913abe-2be4-484a-b173-4f2a6e93e3f3/scratch/w1b-03-wecom-org-config.png`
+      - `/home/hehao/.gemini/antigravity-cli/brain/bf913abe-2be4-484a-b173-4f2a6e93e3f3/scratch/w1b-04-settings-egress.png`
+      - `/home/hehao/.gemini/antigravity-cli/brain/bf913abe-2be4-484a-b173-4f2a6e93e3f3/scratch/w1b-05-member-org-binding.png`
+      - `/home/hehao/.gemini/antigravity-cli/brain/bf913abe-2be4-484a-b173-4f2a6e93e3f3/scratch/w1b-06-member-personal-webhook.png`
+  - **API gates & Delivery Worker outbox**:
+    - Legacy routes/actions rejected: `POST /admin/notification-channels` → `405`, `POST /admin/notification-channels/feishu_dm/retire` → `404`, `deploy_notification_channel_container` → `422`, `notification_channel_host_allowlist` → `422`, member admin `PATCH` → `403`.
+    - Real Postgres outbox enqueue + idempotency (`operation_id` replay produced 0 duplicates) + `NotificationChannelDeliveryWorker` dispatch with mocked vendor transport delivered 4/4 (`feishu_dm` → `ou_legacy_anno_001`, `dingtalk_dm` → `staff_live_001`, `wecom_dm` → `wecom_live_001`, `personal_generic_webhook` → `https://example.com/yoao-live-hook`) with verified task links; unsubscribing `feishu_dm` excluded it from subsequent enqueue (`3/4` enqueued).
+
+- **Before vs After Comparison (W1b Acceptance Gate)**:
+
+| Metric                                             | Baseline (`bo0575`, managed container)    | Candidate (W1b built-in outbound)                                                                                                                                                                                                                                                 | Gate         |
+| -------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| New notification container deploy jobs             | ≥ 1 per org channel                       | **0** (no plugin deployer runner present)                                                                                                                                                                                                                                         | PASS (`= 0`) |
+| Resident notification services / listening ports   | ≥ 1 per org channel                       | **0**                                                                                                                                                                                                                                                                             | PASS (`= 0`) |
+| Inbound notification auth tokens                   | 1 per channel (`YOAO_CHANNEL_AUTH_TOKEN`) | **0** (`auth_token_ciphertext` & `auth_token_sha256` dropped)                                                                                                                                                                                                                     | PASS (`= 0`) |
+| User-entered YOAO config fields (URL/token/port)   | ≥ 2 (`endpoint_url` + `auth_token`)       | **0** (vendor fields only)                                                                                                                                                                                                                                                        | PASS (`= 0`) |
+| Duplicate deliveries per `(operation_id, ch, uid)` | 0                                         | **0**                                                                                                                                                                                                                                                                             | PASS (`= 0`) |
+| Note on unverified live item                       | —                                         | Live external HTTP delivery to real production Feishu/DingTalk/WeCom/public webhook endpoints was not executed without vendor authorization (recorded as unverified per plan rule; verified end-to-end against real DB/API/encryption/worker with mocked HTTPS vendor transport). | Recorded     |

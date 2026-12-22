@@ -12799,8 +12799,7 @@
             "enum": [
               "inference",
               "trainer",
-              "format_adapter",
-              "notification_channel"
+              "format_adapter"
             ],
             "title": "Extension Point",
             "type": "string"
@@ -13163,8 +13162,7 @@
                 "enum": [
                   "inference",
                   "trainer",
-                  "format_adapter",
-                  "notification_channel"
+                  "format_adapter"
                 ],
                 "type": "string"
               },
@@ -20056,103 +20054,6 @@
         "title": "DeployInferenceUvPayload",
         "type": "object"
       },
-      "DeployNotificationChannelContainerPayload": {
-        "additionalProperties": false,
-        "properties": {
-          "auto_allowlist_host": {
-            "default": true,
-            "title": "Auto Allowlist Host",
-            "type": "boolean"
-          },
-          "catalog_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Catalog Id"
-          },
-          "channel_id": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 2,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Channel Id"
-          },
-          "config_values": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Config Values",
-            "type": "object"
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "host_port": {
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Host Port",
-            "type": "integer"
-          },
-          "image": {
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Image",
-            "type": "string"
-          },
-          "rate_limit_per_minute": {
-            "default": 60,
-            "maximum": 600.0,
-            "minimum": 1.0,
-            "title": "Rate Limit Per Minute",
-            "type": "integer"
-          },
-          "secret_values": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Secret Values",
-            "type": "object"
-          },
-          "source_tier": {
-            "default": "official",
-            "enum": [
-              "official",
-              "third_party"
-            ],
-            "title": "Source Tier",
-            "type": "string"
-          }
-        },
-        "required": [
-          "image",
-          "host_port"
-        ],
-        "title": "DeployNotificationChannelContainerPayload",
-        "type": "object"
-      },
       "DetectedPluginFileOut": {
         "properties": {
           "detail": {
@@ -23172,134 +23073,6 @@
           }
         },
         "title": "ExportRequestBody",
-        "type": "object"
-      },
-      "ExtensionManifestV1": {
-        "additionalProperties": false,
-        "description": "Image-embedded universal extension manifest (without artifact or source_tier).",
-        "properties": {
-          "capabilities": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Capabilities",
-            "type": "array"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "entrypoint": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Entrypoint",
-            "type": "array"
-          },
-          "extension": {
-            "$ref": "#/components/schemas/NotificationChannelExtensionBlock"
-          },
-          "extension_point": {
-            "const": "notification_channel",
-            "title": "Extension Point",
-            "type": "string"
-          },
-          "homepage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Homepage"
-          },
-          "license": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "License",
-            "type": "string"
-          },
-          "manifest_schema": {
-            "const": "yoao-extension-manifest/v1",
-            "title": "Manifest Schema",
-            "type": "string"
-          },
-          "plugin_id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Plugin Id",
-            "type": "string"
-          },
-          "protocol_version": {
-            "const": "yoao-notification-channel/v1",
-            "title": "Protocol Version",
-            "type": "string"
-          },
-          "publisher": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Publisher",
-            "type": "string"
-          },
-          "resource": {
-            "$ref": "#/components/schemas/ExtensionResourceV1"
-          },
-          "version": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "manifest_schema",
-          "extension_point",
-          "plugin_id",
-          "version",
-          "publisher",
-          "license",
-          "protocol_version",
-          "entrypoint",
-          "capabilities",
-          "resource",
-          "extension"
-        ],
-        "title": "ExtensionManifestV1",
-        "type": "object"
-      },
-      "ExtensionResourceV1": {
-        "additionalProperties": false,
-        "properties": {
-          "memory_mb": {
-            "exclusiveMinimum": 0.0,
-            "title": "Memory Mb",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "memory_mb"
-        ],
-        "title": "ExtensionResourceV1",
         "type": "object"
       },
       "FailedPredictionItem": {
@@ -29015,7 +28788,6 @@
             "enum": [
               "inference",
               "trainer",
-              "notification_channel",
               "format_adapter",
               "theme"
             ],
@@ -32459,28 +32231,6 @@
           "operation"
         ],
         "title": "ManageInferenceSshPayload",
-        "type": "object"
-      },
-      "ManageNotificationChannelContainerPayload": {
-        "additionalProperties": false,
-        "properties": {
-          "channel_id": {
-            "maxLength": 32,
-            "minLength": 2,
-            "title": "Channel Id",
-            "type": "string"
-          },
-          "expected_revision": {
-            "minimum": 1.0,
-            "title": "Expected Revision",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "channel_id",
-          "expected_revision"
-        ],
-        "title": "ManageNotificationChannelContainerPayload",
         "type": "object"
       },
       "ManageablePluginInstanceOut": {
@@ -40798,10 +40548,6 @@
             "title": "Address Schema",
             "type": "object"
           },
-          "auth_token_sha256": {
-            "title": "Auth Token Sha256",
-            "type": "string"
-          },
           "builtin_driver": {
             "anyOf": [
               {
@@ -40823,6 +40569,29 @@
           "channel_id": {
             "title": "Channel Id",
             "type": "string"
+          },
+          "config_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Hint"
+          },
+          "config_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Schema"
           },
           "consecutive_auth_errors": {
             "title": "Consecutive Auth Errors",
@@ -40858,9 +40627,10 @@
             "title": "Display Name",
             "type": "string"
           },
-          "endpoint_url": {
-            "title": "Endpoint Url",
-            "type": "string"
+          "has_config": {
+            "default": false,
+            "title": "Has Config",
+            "type": "boolean"
           },
           "homepage": {
             "anyOf": [
@@ -40877,26 +40647,19 @@
             "title": "Id",
             "type": "string"
           },
-          "manifest": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manifest"
-          },
           "mode": {
             "enum": [
-              "direct",
-              "managed",
-              "builtin_personal"
+              "builtin_org",
+              "builtin_personal",
+              "retired_legacy"
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "needs_reauth": {
+            "default": false,
+            "title": "Needs Reauth",
+            "type": "boolean"
           },
           "protocol_version": {
             "title": "Protocol Version",
@@ -40931,7 +40694,6 @@
           },
           "status": {
             "enum": [
-              "prepared",
               "active",
               "disabled",
               "retired"
@@ -40952,8 +40714,6 @@
           "mode",
           "status",
           "revision",
-          "endpoint_url",
-          "auth_token_sha256",
           "protocol_version",
           "capabilities",
           "address_schema",
@@ -40963,46 +40723,6 @@
           "updated_at"
         ],
         "title": "NotificationChannelAdminOut",
-        "type": "object"
-      },
-      "NotificationChannelExtensionBlock": {
-        "additionalProperties": false,
-        "properties": {
-          "address_schema": {
-            "additionalProperties": true,
-            "title": "Address Schema",
-            "type": "object"
-          },
-          "allowed_egress_hosts": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Allowed Egress Hosts",
-            "type": "array"
-          },
-          "channel_id": {
-            "title": "Channel Id",
-            "type": "string"
-          },
-          "config_schema": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Config Schema"
-          }
-        },
-        "required": [
-          "channel_id",
-          "address_schema"
-        ],
-        "title": "NotificationChannelExtensionBlock",
         "type": "object"
       },
       "NotificationChannelProbeOut": {
@@ -41093,105 +40813,6 @@
         "title": "NotificationChannelProbeOut",
         "type": "object"
       },
-      "NotificationChannelRegisterIn": {
-        "properties": {
-          "auth_token": {
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Auth Token",
-            "type": "string"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "endpoint_url": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Endpoint Url",
-            "type": "string"
-          },
-          "homepage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Homepage"
-          },
-          "manifest": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ExtensionManifestV1"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "mode": {
-            "default": "direct",
-            "enum": [
-              "direct",
-              "managed"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
-          "rate_limit_per_minute": {
-            "default": 60,
-            "maximum": 600.0,
-            "minimum": 1.0,
-            "title": "Rate Limit Per Minute",
-            "type": "integer"
-          },
-          "source_tier": {
-            "default": "third_party",
-            "enum": [
-              "official",
-              "third_party"
-            ],
-            "title": "Source Tier",
-            "type": "string"
-          },
-          "status": {
-            "default": "active",
-            "enum": [
-              "prepared",
-              "active"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "endpoint_url",
-          "auth_token"
-        ],
-        "title": "NotificationChannelRegisterIn",
-        "type": "object"
-      },
       "NotificationChannelTransitionIn": {
         "properties": {
           "expected_revision": {
@@ -41208,18 +40829,19 @@
       },
       "NotificationChannelUpdateIn": {
         "properties": {
-          "auth_token": {
+          "config": {
             "anyOf": [
               {
-                "maxLength": 4096,
-                "minLength": 1,
-                "type": "string"
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Auth Token"
+            "title": "Config"
           },
           "description": {
             "anyOf": [
@@ -41242,19 +40864,6 @@
               }
             ],
             "title": "Display Name"
-          },
-          "endpoint_url": {
-            "anyOf": [
-              {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Endpoint Url"
           },
           "expected_revision": {
             "minimum": 1.0,
@@ -41284,21 +40893,6 @@
               }
             ],
             "title": "Rate Limit Per Minute"
-          },
-          "source_tier": {
-            "anyOf": [
-              {
-                "enum": [
-                  "official",
-                  "third_party"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Tier"
           }
         },
         "required": [
@@ -44110,8 +43704,6 @@
             "enum": [
               "inference_plugin_private_host_allowlist",
               "inference_plugin_loopback_host_allowlist",
-              "notification_channel_host_allowlist",
-              "notification_channel_allow_insecure_http_hosts",
               "personal_notification_egress_host_allowlist",
               "plugin_catalog_source_host_allowlist"
             ],
@@ -44182,8 +43774,6 @@
               "enum": [
                 "inference_plugin_private_host_allowlist",
                 "inference_plugin_loopback_host_allowlist",
-                "notification_channel_host_allowlist",
-                "notification_channel_allow_insecure_http_hosts",
                 "personal_notification_egress_host_allowlist",
                 "plugin_catalog_source_host_allowlist"
               ]
@@ -44755,11 +44345,7 @@
               "logs_inference_container",
               "onboard_trainer_container",
               "build_plugin_image",
-              "run_format_adapter_stdio",
-              "deploy_notification_channel_container",
-              "start_notification_channel_container",
-              "stop_notification_channel_container",
-              "retire_notification_channel_container"
+              "run_format_adapter_stdio"
             ],
             "title": "Action",
             "type": "string"
@@ -44902,11 +44488,7 @@
               "stop_inference_container",
               "retire_inference_container",
               "logs_inference_container",
-              "build_plugin_image",
-              "deploy_notification_channel_container",
-              "start_notification_channel_container",
-              "stop_notification_channel_container",
-              "retire_notification_channel_container"
+              "build_plugin_image"
             ],
             "title": "Action",
             "type": "string"
@@ -44925,16 +44507,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DeployInferenceContainerPayload"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "deploy_notification_channel": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DeployNotificationChannelContainerPayload"
               },
               {
                 "type": "null"
@@ -44977,16 +44549,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ManageInferenceContainerPayload"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "manage_notification_channel": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ManageNotificationChannelContainerPayload"
               },
               {
                 "type": "null"
@@ -57025,7 +56587,6 @@
           "category": {
             "enum": [
               "ui_theme",
-              "notification_channel",
               "inference",
               "trainer",
               "format_adapter"
@@ -57062,7 +56623,6 @@
           "extension_point": {
             "enum": [
               "theme",
-              "notification_channel",
               "inference",
               "trainer",
               "format_adapter"
@@ -59592,11 +59152,7 @@
               "logs_inference_container",
               "onboard_trainer_container",
               "build_plugin_image",
-              "run_format_adapter_stdio",
-              "deploy_notification_channel_container",
-              "start_notification_channel_container",
-              "stop_notification_channel_container",
-              "retire_notification_channel_container"
+              "run_format_adapter_stdio"
             ],
             "title": "Action",
             "type": "string"
@@ -81941,10 +81497,8 @@
             "type": "string"
           },
           "mode": {
-            "default": "direct",
             "enum": [
-              "direct",
-              "managed",
+              "builtin_org",
               "builtin_personal"
             ],
             "title": "Mode",
@@ -82021,6 +81575,7 @@
           "channel_id",
           "display_name",
           "source_tier",
+          "mode",
           "status",
           "capabilities",
           "address_schema",
@@ -91891,50 +91446,6 @@
         "tags": [
           "notification-channels"
         ]
-      },
-      "post": {
-        "operationId": "register_admin_notification_channel_api_v1_admin_notification_channels_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationChannelRegisterIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationChannelAdminOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Register Admin Notification Channel",
-        "tags": [
-          "notification-channels"
-        ]
       }
     },
     "/api/v1/admin/notification-channels/{channel_id}": {
@@ -92195,63 +91706,6 @@
           }
         ],
         "summary": "Probe Admin Notification Channel",
-        "tags": [
-          "notification-channels"
-        ]
-      }
-    },
-    "/api/v1/admin/notification-channels/{channel_id}/retire": {
-      "post": {
-        "operationId": "retire_admin_notification_channel_api_v1_admin_notification_channels__channel_id__retire_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "channel_id",
-            "required": true,
-            "schema": {
-              "title": "Channel Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationChannelTransitionIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationChannelAdminOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Retire Admin Notification Channel",
         "tags": [
           "notification-channels"
         ]
@@ -129265,8 +128719,6 @@
               "enum": [
                 "inference_plugin_private_host_allowlist",
                 "inference_plugin_loopback_host_allowlist",
-                "notification_channel_host_allowlist",
-                "notification_channel_allow_insecure_http_hosts",
                 "personal_notification_egress_host_allowlist",
                 "plugin_catalog_source_host_allowlist"
               ],

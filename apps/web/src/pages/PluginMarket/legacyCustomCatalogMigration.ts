@@ -1,4 +1,4 @@
-import type { BackendPluginExtensionPoint, CustomPluginCatalogUpsertRequest } from "@/api/plugins";
+import type { CustomCatalogExtensionPoint, CustomPluginCatalogUpsertRequest } from "@/api/plugins";
 
 export const LEGACY_CUSTOM_CATALOG_STORAGE_KEY = "yoao:plugin-market:custom-catalog:v1";
 
@@ -14,7 +14,7 @@ export interface LegacyCustomCatalogCandidate {
   rawSerialized: string;
   catalogId: string;
   displayName: string;
-  extensionPoint: BackendPluginExtensionPoint | null;
+  extensionPoint: CustomCatalogExtensionPoint | null;
   classification: LegacyCatalogClassification;
   classificationLabel: string;
   sourcePreview: string;
@@ -23,11 +23,10 @@ export interface LegacyCustomCatalogCandidate {
   payload: CustomPluginCatalogUpsertRequest | null;
 }
 
-const VALID_EXTENSION_POINTS = new Set<BackendPluginExtensionPoint>([
+const VALID_EXTENSION_POINTS = new Set<CustomCatalogExtensionPoint>([
   "inference",
   "trainer",
   "format_adapter",
-  "notification_channel",
 ]);
 
 function isSupportedRemoteSourceUrl(raw: string): boolean {
@@ -85,8 +84,8 @@ function classifyLegacyEntry(rawItem: unknown, index: number): LegacyCustomCatal
       ? obj.displayName.trim()
       : catalogId || `未命名记录 #${index + 1}`;
   const rawCategory = typeof obj.category === "string" ? obj.category.trim() : "";
-  const extPoint = VALID_EXTENSION_POINTS.has(rawCategory as BackendPluginExtensionPoint)
-    ? (rawCategory as BackendPluginExtensionPoint)
+  const extPoint = VALID_EXTENSION_POINTS.has(rawCategory as CustomCatalogExtensionPoint)
+    ? (rawCategory as CustomCatalogExtensionPoint)
     : null;
 
   if (!catalogId || !extPoint) {

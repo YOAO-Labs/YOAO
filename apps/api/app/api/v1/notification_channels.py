@@ -1,4 +1,4 @@
-"""REST endpoints for external notification channels and user channel bindings."""
+"""REST endpoints for built-in organization and personal notification channels."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from pydantic import (
     Field,
     StrictInt,
     StrictStr,
-    ValidationError,
     field_validator,
     model_validator,
 )
@@ -24,21 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db, require_roles
-from app.services.audit import AuditService
-from app.services.identity_contracts import IdentityActorFacts
-from app.services.notification import NotificationService
-from app.services.notification_channel_delivery import (
-    build_channel_http_client,
-    channel_encryption_key,
-)
-from app.services.plugin_egress_settings import (
-    get_notification_channel_allowlists,
-    get_personal_notification_egress_allowlist,
-)
-from app.services.system_settings_service import SystemSettingsService
 from app.modules.notifications.channel_contract import (
-    ChannelVerifyAddressRequest,
-    ExtensionManifestV1,
     validate_channel_id,
     validate_description,
     validate_display_name,
@@ -49,17 +34,19 @@ from app.modules.notifications.channel_contract import (
 from app.modules.notifications.channel_crypto import (
     NotificationChannelCryptoError,
     NotificationChannelKeyNotConfigured,
-    channel_token_sha256,
-    decrypt_channel_token,
+    decrypt_channel_config,
     decrypt_personal_secrets,
-    encrypt_channel_token,
+    encrypt_channel_config,
     encrypt_personal_secrets,
-    validate_channel_token_plaintext,
 )
-from app.modules.notifications.channel_host_guard import ChannelHostDenied
-from app.modules.notifications.channel_http_client import ChannelSetupError
 from app.modules.notifications.channel_store_postgres import (
     NotificationChannelStorePostgresData,
+)
+from app.modules.notifications.org_drivers import (
+    OrgChannelDispatcher,
+    OrgConfigValidationError,
+    get_org_driver_spec,
+    validate_org_config,
 )
 from app.modules.notifications.personal_drivers import (
     PersonalChannelDispatcher,
@@ -67,6 +54,11 @@ from app.modules.notifications.personal_drivers import (
     get_personal_driver_spec,
     validate_personal_binding_inputs,
 )
+from app.services.audit import AuditService
+from app.services.identity_contracts import IdentityActorFacts
+from app.services.notification import NotificationService
+from app.services.notification_channel_delivery import channel_encryption_key
+from app.services.system_settings_service import SystemSettingsService
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -124,30 +116,6 @@ async def _enforce_verify_rate_limit(
         )
 
 
-def _encrypt_or_503(plaintext: str) -> tuple[str, str]:
-    try:
-        validated = validate_channel_token_plaintext(plaintext)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    try:
-        key = channel_encryption_key()
-        return encrypt_channel_token(validated, key), channel_token_sha256(validated)
-    except (NotificationChannelKeyNotConfigured, ValueError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
-
-
-def _decrypt_or_503(ciphertext: str | None) -> str:
-    try:
-        key = channel_encryption_key()
-        return decrypt_channel_token(ciphertext or "", key)
-    except (
-        NotificationChannelKeyNotConfigured,
-        NotificationChannelCryptoError,
-        ValueError,
-    ) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
-
-
 def _validated_channel_id(channel_id: str) -> str:
     try:
         return validate_channel_id(channel_id)
@@ -169,6 +137,11 @@ def _map_transition_error(reply: dict[str, Any]) -> None:
                 "current_revision": reply.get("current_revision"),
             },
         )
+    if code == "config_required":
+        raise HTTPException(
+            status_code=422,
+            detail="请先保存并校验组织应用凭据，再启用该通知渠道",
+        )
     if code == "invalid_transition":
         raise HTTPException(
             status_code=409,
@@ -179,6 +152,16 @@ def _map_transition_error(reply: dict[str, Any]) -> None:
     )
 
 
+def _attach_admin_config_schema(row: dict[str, Any]) -> dict[str, Any]:
+    if row.get("mode") == "builtin_org":
+        spec = get_org_driver_spec(row.get("builtin_driver"))
+        return {
+            **row,
+            "config_schema": spec.config_schema if spec is not None else None,
+        }
+    return {**row, "config_schema": None}
+
+
 class NotificationChannelAdminOut(BaseModel):
     id: str
     channel_id: str
@@ -186,16 +169,17 @@ class NotificationChannelAdminOut(BaseModel):
     description: str | None = None
     homepage: str | None = None
     source_tier: Literal["official", "third_party"]
-    mode: Literal["direct", "managed", "builtin_personal"]
+    mode: Literal["builtin_org", "builtin_personal", "retired_legacy"]
     builtin_driver: str | None = None
-    status: Literal["prepared", "active", "disabled", "retired"]
+    status: Literal["active", "disabled", "retired"]
     revision: int
-    endpoint_url: str
-    auth_token_sha256: str
     protocol_version: str
     capabilities: list[str]
     address_schema: dict[str, Any]
-    manifest: dict[str, Any] | None = None
+    config_schema: dict[str, Any] | None = None
+    has_config: bool = False
+    config_hint: str | None = None
+    needs_reauth: bool = False
     rate_limit_per_minute: int
     consecutive_auth_errors: int
     created_at: str
@@ -208,55 +192,19 @@ class NotificationChannelAdminListOut(BaseModel):
     items: list[NotificationChannelAdminOut]
 
 
-class NotificationChannelRegisterIn(BaseModel):
-    endpoint_url: StrictStr = Field(min_length=1, max_length=2048)
-    auth_token: StrictStr = Field(min_length=1, max_length=4096)
-    source_tier: Literal["official", "third_party"] = "third_party"
-    mode: Literal["direct", "managed"] = "direct"
-    status: Literal["prepared", "active"] = "active"
-    rate_limit_per_minute: StrictInt = Field(default=60, ge=1, le=600)
-    display_name: StrictStr | None = None
-    description: StrictStr | None = None
-    homepage: StrictStr | None = None
-    manifest: ExtensionManifestV1 | None = None
-
-    @field_validator("display_name")
-    @classmethod
-    def _valid_display_name(cls, value: str | None) -> str | None:
-        return None if value is None else validate_display_name(value)
-
-    @field_validator("description")
-    @classmethod
-    def _valid_description(cls, value: str | None) -> str | None:
-        return validate_description(value)
-
-    @field_validator("homepage")
-    @classmethod
-    def _valid_homepage(cls, value: str | None) -> str | None:
-        return validate_homepage_url(value)
-
-
 class NotificationChannelUpdateIn(BaseModel):
     expected_revision: StrictInt = Field(ge=1)
     display_name: StrictStr | None = None
     description: StrictStr | None = None
     homepage: StrictStr | None = None
-    source_tier: Literal["official", "third_party"] | None = None
-    endpoint_url: StrictStr | None = Field(default=None, min_length=1, max_length=2048)
-    auth_token: StrictStr | None = Field(default=None, min_length=1, max_length=4096)
+    config: dict[str, str] | None = None
     rate_limit_per_minute: StrictInt | None = Field(default=None, ge=1, le=600)
 
     @model_validator(mode="before")
     @classmethod
     def _reject_null_required_fields(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            for key in (
-                "display_name",
-                "source_tier",
-                "endpoint_url",
-                "auth_token",
-                "rate_limit_per_minute",
-            ):
+            for key in ("display_name", "config", "rate_limit_per_minute"):
                 if key in data and data[key] is None:
                     raise ValueError(f"{key} must not be null")
         return data
@@ -298,7 +246,7 @@ class UserNotificationChannelOut(BaseModel):
     description: str | None = None
     homepage: str | None = None
     source_tier: Literal["official", "third_party"]
-    mode: Literal["direct", "managed", "builtin_personal"] = "direct"
+    mode: Literal["builtin_org", "builtin_personal"]
     builtin_driver: str | None = None
     status: Literal["active", "disabled"]
     capabilities: list[str]
@@ -364,126 +312,11 @@ async def list_admin_notification_channels(
         include_retired=include_retired
     )
     return NotificationChannelAdminListOut(
-        items=[NotificationChannelAdminOut.model_validate(row) for row in rows]
+        items=[
+            NotificationChannelAdminOut.model_validate(_attach_admin_config_schema(row))
+            for row in rows
+        ]
     )
-
-
-@router.post(
-    "/admin/notification-channels",
-    response_model=NotificationChannelAdminOut,
-    status_code=201,
-)
-async def register_admin_notification_channel(
-    data: NotificationChannelRegisterIn,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-):
-    ciphertext, token_sha = _encrypt_or_503(data.auth_token)
-
-    host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)
-    client = build_channel_http_client(
-        host_allowlist=host_allowlist,
-        allow_insecure_http_hosts=insecure_hosts,
-    )
-    try:
-        setup = await client.setup(
-            endpoint_url=data.endpoint_url, auth_token=data.auth_token
-        )
-    except ChannelHostDenied as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
-    except ChannelSetupError as exc:
-        status_code = 400 if isinstance(exc.__cause__, ChannelHostDenied) else 502
-        raise HTTPException(status_code=status_code, detail=str(exc)) from None
-
-    if data.manifest is not None:
-        if data.manifest.extension_point != "notification_channel":
-            raise HTTPException(
-                status_code=422,
-                detail="manifest.extension_point must be notification_channel",
-            )
-        if data.manifest.extension.channel_id != setup.channel_id:
-            raise HTTPException(
-                status_code=422,
-                detail="manifest.extension.channel_id does not match /setup channel_id",
-            )
-
-    display_name = (
-        data.display_name
-        or (data.manifest.display_name if data.manifest else None)
-        or setup.display_name
-    )
-    description = (
-        data.description
-        if data.description is not None
-        else (
-            data.manifest.description
-            if data.manifest and data.manifest.description is not None
-            else setup.description
-        )
-    )
-    homepage = (
-        data.homepage
-        if data.homepage is not None
-        else (
-            data.manifest.homepage
-            if data.manifest and data.manifest.homepage is not None
-            else setup.homepage
-        )
-    )
-
-    reply = await NotificationChannelStorePostgresData(db).register_channel(
-        {
-            "channel_id": setup.channel_id,
-            "display_name": display_name,
-            "description": description,
-            "homepage": homepage,
-            "source_tier": data.source_tier,
-            "mode": data.mode,
-            "status": data.status,
-            "endpoint_url": data.endpoint_url,
-            "auth_token_ciphertext": ciphertext,
-            "auth_token_sha256": token_sha,
-            "protocol_version": setup.protocol_version,
-            "capabilities": list(setup.capabilities),
-            "address_schema": setup.address_schema,
-            "manifest": (
-                data.manifest.model_dump(mode="json")
-                if data.manifest is not None
-                else None
-            ),
-            "rate_limit_per_minute": data.rate_limit_per_minute,
-        }
-    )
-    if reply.get("ok") is not True:
-        code = reply.get("error")
-        if code == "conflict":
-            raise HTTPException(
-                status_code=409,
-                detail=f"Notification channel {setup.channel_id!r} already exists",
-            )
-        raise HTTPException(
-            status_code=400, detail=f"Channel registration rejected: {code}"
-        )
-
-    channel = NotificationChannelAdminOut.model_validate(reply["channel"])
-    await AuditService.log(
-        db,
-        actor=admin,
-        action="notification_channel.registered",
-        target_type="notification_channel",
-        target_id=channel.id,
-        request=request,
-        status_code=201,
-        detail={
-            "channel_id": channel.channel_id,
-            "source_tier": channel.source_tier,
-            "mode": channel.mode,
-            "status": channel.status,
-        },
-    )
-    await db.commit()
-    return channel
 
 
 @router.get(
@@ -499,7 +332,7 @@ async def get_admin_notification_channel(
     row = await NotificationChannelStorePostgresData(db).get_channel(validated)
     if row is None:
         raise HTTPException(status_code=404, detail="Notification channel not found")
-    return NotificationChannelAdminOut.model_validate(row)
+    return NotificationChannelAdminOut.model_validate(_attach_admin_config_schema(row))
 
 
 @router.post(
@@ -519,8 +352,9 @@ async def probe_admin_notification_channel(
     if meta.get("status") == "retired":
         raise HTTPException(status_code=409, detail="Notification channel is retired")
 
+    key = channel_encryption_key()
     if meta.get("mode") == "builtin_personal":
-        key_ok = bool(channel_encryption_key())
+        key_ok = bool(key)
         return NotificationChannelProbeOut(
             healthy=key_ok,
             health_detail={
@@ -540,46 +374,74 @@ async def probe_admin_notification_channel(
             else "后端尚未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法加密存储个人通道凭据",
         )
 
-    secret = await store.open_channel_secret(validated)
-    if secret is None:
-        raise HTTPException(status_code=409, detail="Channel credentials unavailable")
-    token = _decrypt_or_503(secret.get("auth_token_ciphertext"))
+    if not key:
+        return NotificationChannelProbeOut(
+            healthy=False,
+            health_detail={
+                "status": "missing_encryption_key",
+                "mode": "builtin_org",
+                "driver": meta.get("builtin_driver"),
+            },
+            setup_ok=False,
+            protocol_version=str(
+                meta.get("protocol_version") or "yoao-builtin-org-channel/v1"
+            ),
+            channel_id=validated,
+            display_name=str(meta.get("display_name") or validated),
+            capabilities=list(meta.get("capabilities") or []),
+            error="后端尚未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法加解密组织凭据",
+        )
 
-    host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)
-    client = build_channel_http_client(
-        host_allowlist=host_allowlist,
-        allow_insecure_http_hosts=insecure_hosts,
-    )
-    healthy = await client.health(endpoint_url=str(secret["endpoint_url"]))
-    health_detail: dict[str, Any] | None = {"status": "ok"} if healthy else None
-    setup_ok = False
-    error_message: str | None = None
-    protocol_version: str | None = None
-    probed_channel_id: str | None = None
-    probed_display_name: str | None = None
-    probed_capabilities: list[str] | None = None
+    secret_row = await store.open_channel_config(validated)
+    config_cipher = secret_row.get("config_ciphertext") if secret_row else None
+    if not config_cipher:
+        return NotificationChannelProbeOut(
+            healthy=False,
+            health_detail={
+                "status": "needs_reauth"
+                if meta.get("needs_reauth")
+                else "unconfigured",
+                "mode": "builtin_org",
+                "driver": meta.get("builtin_driver"),
+            },
+            setup_ok=False,
+            protocol_version=str(
+                meta.get("protocol_version") or "yoao-builtin-org-channel/v1"
+            ),
+            channel_id=validated,
+            display_name=str(meta.get("display_name") or validated),
+            capabilities=list(meta.get("capabilities") or []),
+            error="尚未配置组织应用凭据，请填写并保存后重试",
+        )
 
     try:
-        setup = await client.setup(
-            endpoint_url=str(secret["endpoint_url"]), auth_token=token
-        )
-        setup_ok = True
-        protocol_version = setup.protocol_version
-        probed_channel_id = setup.channel_id
-        probed_display_name = setup.display_name
-        probed_capabilities = list(setup.capabilities)
-    except (ChannelHostDenied, ChannelSetupError) as exc:
-        error_message = str(exc)
+        org_config = decrypt_channel_config(str(config_cipher), key)
+    except (
+        NotificationChannelKeyNotConfigured,
+        NotificationChannelCryptoError,
+        ValueError,
+    ) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
 
+    probe = await OrgChannelDispatcher().probe_credentials(
+        driver_id=str(meta.get("builtin_driver") or ""),
+        config=org_config,
+    )
     return NotificationChannelProbeOut(
-        healthy=healthy,
-        health_detail=health_detail,
-        setup_ok=setup_ok,
-        protocol_version=protocol_version,
-        channel_id=probed_channel_id,
-        display_name=probed_display_name,
-        capabilities=probed_capabilities,
-        error=error_message,
+        healthy=probe.ok,
+        health_detail={
+            "status": "ok" if probe.ok else "vendor_auth_failed",
+            "mode": "builtin_org",
+            "driver": meta.get("builtin_driver"),
+        },
+        setup_ok=probe.ok,
+        protocol_version=str(
+            meta.get("protocol_version") or "yoao-builtin-org-channel/v1"
+        ),
+        channel_id=validated,
+        display_name=str(meta.get("display_name") or validated),
+        capabilities=list(meta.get("capabilities") or []),
+        error=probe.error,
     )
 
 
@@ -614,65 +476,33 @@ async def update_admin_notification_channel(
         "expected_revision": data.expected_revision,
     }
 
-    if "endpoint_url" in fields_set or "auth_token" in fields_set:
-        if existing.get("mode") == "builtin_personal":
+    if "config" in fields_set:
+        if existing.get("mode") != "builtin_org":
             raise HTTPException(
                 status_code=400,
-                detail="内置个人免部署通道无需配置外部服务地址或共享令牌",
+                detail="仅组织内置通知渠道支持配置组织应用凭据",
             )
-        target_url = (
-            data.endpoint_url
-            if data.endpoint_url is not None
-            else str(existing["endpoint_url"])
-        )
-        if data.auth_token is not None:
-            ciphertext, token_sha = _encrypt_or_503(data.auth_token)
-            probe_token = data.auth_token
-            payload["auth_token_ciphertext"] = ciphertext
-            payload["auth_token_sha256"] = token_sha
-        else:
-            secret = await store.open_channel_secret(validated)
-            if secret is None:
-                raise HTTPException(
-                    status_code=409, detail="Channel credentials unavailable"
-                )
-            probe_token = _decrypt_or_503(secret.get("auth_token_ciphertext"))
-
-        host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)
+        driver_id = str(existing.get("builtin_driver") or "")
         try:
-            setup = await build_channel_http_client(
-                host_allowlist=host_allowlist,
-                allow_insecure_http_hosts=insecure_hosts,
-            ).setup(endpoint_url=target_url, auth_token=probe_token)
-        except ChannelHostDenied as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        except ChannelSetupError as exc:
-            status_code = 400 if isinstance(exc.__cause__, ChannelHostDenied) else 502
-            raise HTTPException(status_code=status_code, detail=str(exc)) from None
+            cleaned_cfg, cfg_hint = validate_org_config(driver_id, data.config or {})
+        except OrgConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        try:
+            key = channel_encryption_key()
+            payload["config_ciphertext"] = encrypt_channel_config(cleaned_cfg, key)
+            payload["config_hint"] = cfg_hint
+        except (NotificationChannelKeyNotConfigured, ValueError) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from None
 
-        if setup.channel_id != validated:
-            raise HTTPException(
-                status_code=422,
-                detail="Re-probed /setup channel_id does not match existing channel",
-            )
-        if data.endpoint_url is not None:
-            payload["endpoint_url"] = data.endpoint_url
-        payload["capabilities"] = list(setup.capabilities)
-        payload["address_schema"] = setup.address_schema
-
-    for key in (
-        "display_name",
-        "description",
-        "homepage",
-        "source_tier",
-        "rate_limit_per_minute",
-    ):
+    for key in ("display_name", "description", "homepage", "rate_limit_per_minute"):
         if key in fields_set:
             payload[key] = getattr(data, key)
 
     reply = await store.transition_channel(payload)
     _map_transition_error(reply)
-    channel = NotificationChannelAdminOut.model_validate(reply["channel"])
+    channel = NotificationChannelAdminOut.model_validate(
+        _attach_admin_config_schema(reply["channel"])
+    )
     await AuditService.log(
         db,
         actor=admin,
@@ -694,7 +524,7 @@ async def update_admin_notification_channel(
 async def _run_status_transition(
     *,
     channel_id: str,
-    action: Literal["activate", "disable", "retire"],
+    action: Literal["activate", "disable"],
     expected_revision: int,
     audit_action: str,
     request: Request,
@@ -710,7 +540,9 @@ async def _run_status_transition(
         }
     )
     _map_transition_error(reply)
-    channel = NotificationChannelAdminOut.model_validate(reply["channel"])
+    channel = NotificationChannelAdminOut.model_validate(
+        _attach_admin_config_schema(reply["channel"])
+    )
     await AuditService.log(
         db,
         actor=admin,
@@ -742,11 +574,14 @@ async def enable_admin_notification_channel(
 ):
     validated = _validated_channel_id(channel_id)
     existing = await NotificationChannelStorePostgresData(db).get_channel(validated)
-    if existing is not None and existing.get("mode") == "builtin_personal":
+    if existing is not None and existing.get("mode") in {
+        "builtin_org",
+        "builtin_personal",
+    }:
         if not channel_encryption_key():
             raise HTTPException(
                 status_code=503,
-                detail="后端尚未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法开启内置个人免部署通道",
+                detail="后端尚未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法开启内置通知通道",
             )
     return await _run_status_transition(
         channel_id=channel_id,
@@ -781,35 +616,6 @@ async def disable_admin_notification_channel(
     )
 
 
-@router.post(
-    "/admin/notification-channels/{channel_id}/retire",
-    response_model=NotificationChannelAdminOut,
-)
-async def retire_admin_notification_channel(
-    channel_id: str,
-    data: NotificationChannelTransitionIn,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-):
-    validated = _validated_channel_id(channel_id)
-    existing = await NotificationChannelStorePostgresData(db).get_channel(validated)
-    if existing is not None and existing.get("mode") == "builtin_personal":
-        raise HTTPException(
-            status_code=409,
-            detail="内置个人免部署通道不支持永久退役，请使用停用开关关闭",
-        )
-    return await _run_status_transition(
-        channel_id=channel_id,
-        action="retire",
-        expected_revision=data.expected_revision,
-        audit_action="notification_channel.retired",
-        request=request,
-        db=db,
-        admin=admin,
-    )
-
-
 @router.get(
     "/notification-channels",
     response_model=UserNotificationChannelListOut,
@@ -833,6 +639,8 @@ async def list_user_notification_channels(
                     enabled_counts[cid] = enabled_counts.get(cid, 0) + 1
     items: list[UserNotificationChannelOut] = []
     for row in rows:
+        if row.get("mode") not in {"builtin_org", "builtin_personal"}:
+            continue
         cid = str(row.get("channel_id") or "")
         spec = (
             get_personal_driver_spec(row.get("builtin_driver"))
@@ -865,7 +673,7 @@ async def upsert_user_notification_channel_binding(
     validated = _validated_channel_id(channel_id)
     store = NotificationChannelStorePostgresData(db)
     channel = await store.get_channel(validated)
-    if channel is None or channel.get("status") in {"prepared", "retired"}:
+    if channel is None or channel.get("status") == "retired":
         raise HTTPException(status_code=404, detail="Notification channel not found")
     if channel.get("status") != "active":
         raise HTTPException(
@@ -875,6 +683,15 @@ async def upsert_user_notification_channel_binding(
         validate_recipient_address(data.address, channel["address_schema"])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    if (
+        channel.get("mode") == "builtin_org"
+        and channel.get("builtin_driver") == "wecom_dm"
+        and str(data.address.get("userid") or "").strip().lower() == "@all"
+    ):
+        raise HTTPException(
+            status_code=422, detail="企业微信成员 userid 不允许填写 @all"
+        )
 
     upsert_payload: dict[str, Any] = {
         "user_id": str(user.id),
@@ -891,14 +708,13 @@ async def upsert_user_notification_channel_binding(
             None,
         )
         existing_has_secret = bool(existing_item and existing_item.get("has_secret"))
-        custom_egress = await get_personal_notification_egress_allowlist(db)
         try:
             validated_secrets, secret_hint = validate_personal_binding_inputs(
                 driver_id,
                 address=data.address,
                 secrets=data.secrets,
                 existing_has_secret=existing_has_secret,
-                custom_egress_allowlist=custom_egress,
+                check_dns=True,
             )
         except PersonalSecretValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
@@ -940,7 +756,7 @@ async def verify_user_notification_channel_address(
     validated = _validated_channel_id(channel_id)
     store = NotificationChannelStorePostgresData(db)
     channel = await store.get_channel(validated)
-    if channel is None or channel.get("status") in {"prepared", "retired"}:
+    if channel is None or channel.get("status") == "retired":
         raise HTTPException(status_code=404, detail="Notification channel not found")
     if channel.get("status") != "active":
         raise HTTPException(
@@ -956,6 +772,7 @@ async def verify_user_notification_channel_address(
     verify_limit = await SystemSettingsService.get(
         db, "notification_channel_verify_rate_limit_per_minute"
     )
+    public_base_url = await SystemSettingsService.frontend_base_url(db)
 
     if channel.get("mode") == "builtin_personal":
         binding_secret = await store.open_user_binding_secret(user.id, validated)
@@ -987,10 +804,7 @@ async def verify_user_notification_channel_address(
         ) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from None
 
-        custom_egress = await get_personal_notification_egress_allowlist(db)
-        public_base_url = await SystemSettingsService.frontend_base_url(db)
         outcome = await PersonalChannelDispatcher(
-            custom_egress_allowlist=custom_egress,
             public_base_url=public_base_url,
         ).verify_address(
             driver_id=str(channel.get("builtin_driver") or ""),
@@ -999,11 +813,15 @@ async def verify_user_notification_channel_address(
             secrets=personal_secrets,
             locale=str(binding_secret.get("locale") or "zh-CN"),
         )
-    else:
-        secret = await store.open_channel_secret(validated)
-        if secret is None or secret.get("status") != "active":
+    elif channel.get("mode") == "builtin_org":
+        org_row = await store.open_channel_config(validated)
+        if (
+            org_row is None
+            or org_row.get("status") != "active"
+            or not org_row.get("config_ciphertext")
+        ):
             raise HTTPException(
-                status_code=409, detail="Channel credentials unavailable"
+                status_code=409, detail="Organization channel credentials unavailable"
             )
         bindings = await store.list_user_bindings(user.id)
         current = next(
@@ -1018,30 +836,36 @@ async def verify_user_notification_channel_address(
                 status_code=404,
                 detail="Bind an address before verifying this channel",
             )
-
         try:
-            validate_recipient_address(current["address"], secret["address_schema"])
-            req = ChannelVerifyAddressRequest(
-                channel_id=validated,
-                verification_id=uuid.uuid4(),
-                recipient_address=current["address"],
-                locale=str(current.get("locale") or "zh-CN"),
-            )
-        except (ValidationError, ValueError) as exc:
+            validate_recipient_address(current["address"], org_row["address_schema"])
+        except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
         await _enforce_verify_rate_limit(user.id, validated, limit=verify_limit)
-        token = _decrypt_or_503(secret.get("auth_token_ciphertext"))
+        try:
+            org_config = decrypt_channel_config(
+                str(org_row["config_ciphertext"]),
+                channel_encryption_key(),
+            )
+        except (
+            NotificationChannelKeyNotConfigured,
+            NotificationChannelCryptoError,
+            ValueError,
+        ) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from None
 
-        host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)
-        outcome = await build_channel_http_client(
-            host_allowlist=host_allowlist,
-            allow_insecure_http_hosts=insecure_hosts,
+        outcome = await OrgChannelDispatcher(
+            public_base_url=public_base_url,
         ).verify_address(
-            endpoint_url=str(secret["endpoint_url"]),
-            auth_token=token,
-            request=req,
+            driver_id=str(org_row.get("builtin_driver") or ""),
+            config=org_config,
+            channel_name=str(org_row.get("display_name") or validated),
+            address=current["address"],
+            locale=str(current.get("locale") or "zh-CN"),
         )
+    else:
+        raise HTTPException(status_code=409, detail="Notification channel is retired")
+
     if outcome.outcome == "delivered":
         verified = await store.mark_user_binding_verified(user.id, validated)
         if verified.get("ok") is not True:

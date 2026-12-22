@@ -49,12 +49,8 @@ _SLUG_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _LANG_SWITCHER_RE = re.compile(r"\[[^\]]+\]\([^)]*README[^)]*\)", re.IGNORECASE)
 
-ExtensionPointKind = Literal[
-    "theme", "notification_channel", "inference", "trainer", "format_adapter"
-]
-CatalogCategoryKind = Literal[
-    "ui_theme", "notification_channel", "inference", "trainer", "format_adapter"
-]
+ExtensionPointKind = Literal["theme", "inference", "trainer", "format_adapter"]
+CatalogCategoryKind = Literal["ui_theme", "inference", "trainer", "format_adapter"]
 ScopeTierKind = Literal["personal", "project", "platform"]
 
 JsonFetcher = Callable[[str], Awaitable[tuple[int, Any]]]
@@ -93,12 +89,6 @@ _DIR_KIND_SPECS: dict[str, PluginDirKindSpec] = {
         extension_point="format_adapter",
         category="format_adapter",
         scope_tier="project",
-    ),
-    "notification-channel": PluginDirKindSpec(
-        dir_kind="notification-channel",
-        extension_point="notification_channel",
-        category="notification_channel",
-        scope_tier="personal",
     ),
 }
 
@@ -1345,10 +1335,6 @@ async def _sync_single_plugin(
                 fmt_id = manifest.extension.get("format_id")
                 if isinstance(fmt_id, str):
                     match_ids.append(fmt_id)
-            elif spec.extension_point == "notification_channel":
-                ch_id = manifest.extension.get("channel_id")
-                if isinstance(ch_id, str):
-                    match_ids.append(ch_id)
             elif spec.extension_point == "inference":
                 match_ids.extend([slug, f"yoao.{slug}"])
             match_plugin_ids = _dedupe_strings(match_ids)

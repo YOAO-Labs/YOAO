@@ -10,6 +10,7 @@ import {
 import type { CustomThemePluginPreference } from "@/api/auth";
 import {
   pluginsApi,
+  type CustomCatalogExtensionPoint,
   type CustomPluginCatalogUpsertRequest,
   type PluginUrlInspectResponse,
 } from "@/api/plugins";
@@ -25,7 +26,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 
 import { parseStrictJsonObject } from "./pluginCanonicalHash";
-import type { BackendExtensionPoint, StaticCatalogPluginManifest } from "./pluginMarketTypes";
+import type { StaticCatalogPluginManifest } from "./pluginMarketTypes";
 import {
   buildLocalizedMarkdown,
   inferFallbackDocLocale,
@@ -44,11 +45,10 @@ export interface UrlPluginInstallModalProps {
 
 type AddCatalogMode = "url" | "manual";
 
-const MANUAL_CATEGORY_ITEMS: { value: BackendExtensionPoint; label: string }[] = [
+const MANUAL_CATEGORY_ITEMS: { value: CustomCatalogExtensionPoint; label: string }[] = [
   { value: "inference", label: "推理模型插件" },
   { value: "trainer", label: "训练框架插件" },
   { value: "format_adapter", label: "数据格式适配器" },
-  { value: "notification_channel", label: "通知渠道插件" },
 ];
 
 export function toCustomThemePreference(
@@ -87,7 +87,7 @@ export function toCatalogManifestFromUrl(
   const m = res.manifest;
   if (!res.ok || !m) return null;
   if (m.extension_point === "theme") return null;
-  const extPoint = m.extension_point as BackendExtensionPoint;
+  const extPoint = m.extension_point as CustomCatalogExtensionPoint;
   const detectedFiles = toDetectedPluginFiles(res.files);
   const customReadmeLocales = buildLocalizedMarkdown({
     zhCn: res.readme_markdown_zh_cn,
@@ -104,7 +104,7 @@ export function toCatalogManifestFromUrl(
   return {
     catalogId: m.plugin_id,
     category: extPoint,
-    scopeTier: extPoint === "notification_channel" ? "personal" : "project",
+    scopeTier: "project",
     displayName: m.display_name,
     version: m.version,
     publisher: m.publisher,
@@ -163,7 +163,7 @@ export function UrlPluginInstallModal({
   const [outcome, setOutcome] = useState<PluginUrlInspectResponse | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
 
-  const [manualCategory, setManualCategory] = useState<BackendExtensionPoint>("inference");
+  const [manualCategory, setManualCategory] = useState<CustomCatalogExtensionPoint>("inference");
   const [manualPluginId, setManualPluginId] = useState("");
   const [manualDisplayName, setManualDisplayName] = useState("");
   const [manualVersion, setManualVersion] = useState("1.0.0");
@@ -238,12 +238,7 @@ export function UrlPluginInstallModal({
     if (!parsed.ok) return;
     const obj = parsed.value;
     const ext = obj.extension_point;
-    if (
-      ext === "inference" ||
-      ext === "trainer" ||
-      ext === "format_adapter" ||
-      ext === "notification_channel"
-    ) {
+    if (ext === "inference" || ext === "trainer" || ext === "format_adapter") {
       setManualCategory(ext);
     }
     if (typeof obj.plugin_id === "string" && obj.plugin_id.trim()) {

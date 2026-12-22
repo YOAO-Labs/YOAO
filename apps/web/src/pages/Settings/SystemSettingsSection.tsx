@@ -883,7 +883,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
               {formatEnvironmentLabel(data.environment)}
             </Badge>
             <span>
-              {SETTING_DEFINITIONS.length + SMTP_KEYS.length} 项可调参数 · 8 组出网白名单
+              {SETTING_DEFINITIONS.length + SMTP_KEYS.length} 项可调参数 · 5 组出网白名单
               {baselineCount > 0 ? ` · ${baselineCount} 项部署基线` : ""}
             </span>
             {overrideKeys.size > 0 && <Badge variant="accent">已覆盖 {overrideKeys.size} 项</Badge>}

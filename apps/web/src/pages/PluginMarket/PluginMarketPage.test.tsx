@@ -84,8 +84,7 @@ describe("PluginMarketPage", () => {
         extension_point: (req.extension_point ?? "format_adapter") as
           | "inference"
           | "trainer"
-          | "format_adapter"
-          | "notification_channel",
+          | "format_adapter",
         source_type: req.source_type,
         source_url: req.source_type === "url" ? (req.source_url ?? null) : null,
         normalized_source: req.source_type === "url" ? (req.source_url ?? null) : null,
@@ -146,22 +145,10 @@ describe("PluginMarketPage", () => {
       version: "v1",
       allowlists: [
         {
-          key: "notification_channel_host_allowlist",
+          key: "personal_notification_egress_host_allowlist",
           group: "notification_channel",
-          label: "通知渠道私网主机白名单",
-          env_var: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
-          description: "",
-          entries: [],
-          deployment_default: [],
-          source: "deployment",
-          updated_at: null,
-          updated_by: null,
-        },
-        {
-          key: "notification_channel_allow_insecure_http_hosts",
-          group: "notification_channel",
-          label: "通知渠道明文 HTTP 主机",
-          env_var: "NOTIFICATION_CHANNEL_ALLOW_INSECURE_HTTP_HOSTS",
+          label: "个人自定义 Webhook 公网域名白名单",
+          env_var: "PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST",
           description: "",
           entries: [],
           deployment_default: [],
@@ -624,7 +611,7 @@ describe("PluginMarketPage", () => {
     expect(restored.getByText("C")).toBeInTheDocument();
   });
 
-  it("supports notification channel token rotation and endpoint editing via PATCH", async () => {
+  it("supports built-in org notification channel credential update and probe in governance detail modal", async () => {
     useAuthStore.setState({
       user: {
         id: "u-admin",
@@ -639,6 +626,16 @@ describe("PluginMarketPage", () => {
     const updateSpy = vi
       .spyOn(notificationChannelsApi, "updateAdmin")
       .mockResolvedValue({} as never);
+    const probeSpy = vi.spyOn(notificationChannelsApi, "probeAdmin").mockResolvedValue({
+      healthy: true,
+      setup_ok: true,
+      channel_id: "feishu_dm",
+      display_name: "飞书私信",
+      protocol_version: "yoao-builtin-org-channel/v1",
+      capabilities: ["deliver", "verify_address"],
+      error: null,
+      health_detail: { status: "ok" },
+    });
     vi.spyOn(notificationChannelsApi, "listAdmin").mockResolvedValue([
       {
         id: "ch-1",
@@ -647,15 +644,24 @@ describe("PluginMarketPage", () => {
         description: null,
         homepage: null,
         source_tier: "official",
-        mode: "direct",
+        mode: "builtin_org",
+        builtin_driver: "feishu_dm",
         status: "active",
         revision: 3,
-        endpoint_url: "https://notify.example.com",
-        auth_token_sha256: "c".repeat(64),
-        protocol_version: "yoao-notification-channel/v1",
+        protocol_version: "yoao-builtin-org-channel/v1",
         capabilities: ["deliver", "verify_address"],
         address_schema: {},
-        manifest: null,
+        config_schema: {
+          type: "object",
+          required: ["app_id", "app_secret"],
+          properties: {
+            app_id: { type: "string", title: "App ID", secret: false, minLength: 4 },
+            app_secret: { type: "string", title: "App Secret", secret: true, minLength: 8 },
+          },
+        },
+        has_config: true,
+        config_hint: "App ID: cli_****1234",
+        needs_reauth: true,
         rate_limit_per_minute: 60,
         consecutive_auth_errors: 2,
         created_at: "2026-12-14T00:00:00Z",
@@ -667,16 +673,36 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?tab=governance&detail=notification_channel:feishu_dm");
 
-    const tokenInput = await screen.findByLabelText(/轮换共享访问令牌/);
-    fireEvent.change(tokenInput, { target: { value: "t".repeat(40) } });
-    fireEvent.click(screen.getByRole("button", { name: "保存渠道配置" }));
+    expect(await screen.findByText(/当前组织通知凭据需要重新授权/)).toBeInTheDocument();
+    expect(screen.getByText("App ID: cli_****1234")).toBeInTheDocument();
+
+    const appIdInput = screen.getByLabelText(/App ID/);
+    const appSecretInput = screen.getByLabelText(/App Secret/);
+    expect(appSecretInput).toHaveAttribute("type", "password");
+
+    fireEvent.change(appIdInput, { target: { value: "cli_rotated_9999" } });
+    fireEvent.change(appSecretInput, { target: { value: "secret_rotated_9999" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存组织凭据" }));
 
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith("feishu_dm", {
         expected_revision: 3,
-        auth_token: "t".repeat(40),
+        config: {
+          app_id: "cli_rotated_9999",
+          app_secret: "secret_rotated_9999",
+        },
       });
     });
+
+    const probeBtn = screen.getByRole("button", { name: "验证凭据连通性" });
+    await waitFor(() => {
+      expect(probeBtn).toBeEnabled();
+    });
+    fireEvent.click(probeBtn);
+    await waitFor(() => {
+      expect(probeSpy).toHaveBeenCalledWith("feishu_dm");
+    });
+    expect(await within(screen.getByRole("dialog")).findByText(/凭据验证通过/)).toBeInTheDocument();
   });
 
   it("prefills registration modal from URL inspection result", async () => {
@@ -1062,10 +1088,6 @@ describe("PluginMarketPage", () => {
       created_at: "2026-12-14T10:00:00Z",
       updated_at: "2026-12-14T10:00:03Z",
     });
-    const regNotifSpy = vi
-      .spyOn(notificationChannelsApi, "registerAdmin")
-      .mockResolvedValue({} as never);
-
     const { unmount } = renderMarket("/plugins?plugin=yoao.trainer.libreyolo&pTab=setup");
 
     fireEvent.click(await screen.findByRole("button", { name: /容器自动接入/ }));
@@ -1091,30 +1113,6 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByText("试训产物未发布至模型列表")).toBeInTheDocument();
 
     unmount();
-    renderMarket("/plugins?plugin=yoao-feishu-dm&pTab=setup");
-
-    fireEvent.click(await screen.findByRole("button", { name: /HTTP 直连端点接入/ }));
-    expect(await screen.findByLabelText("全局投递限流（次/分钟）")).toBeInTheDocument();
-    expect(screen.queryByText("扩展点类型")).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("服务基础地址"), {
-      target: { value: "https://notify.example.com" },
-    });
-    fireEvent.change(screen.getByLabelText(/共享访问令牌/), {
-      target: { value: "n".repeat(36) },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "探活并接入通知渠道" }));
-
-    await waitFor(() => {
-      expect(regNotifSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          endpoint_url: "https://notify.example.com",
-          mode: "direct",
-          status: "active",
-          rate_limit_per_minute: 60,
-        }),
-      );
-    });
   });
 
   it("switches target deployment node to remote host, streams live logs, and animates deployment deck", async () => {
@@ -2903,6 +2901,8 @@ describe("PluginMarketPage", () => {
         description: null,
         homepage: null,
         source_tier: "official",
+        mode: "builtin_org",
+        builtin_driver: "feishu_dm",
         status: "active",
         capabilities: ["deliver", "verify_address"],
         address_schema: {
@@ -2931,7 +2931,7 @@ describe("PluginMarketPage", () => {
     renderMarket("/plugins?plugin=yoao-feishu-dm");
 
     expect(await screen.findByText("作用域：组织开通 · 个人自主订阅")).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: /部署与启动|平台接入与部署/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /部署与启动|组织凭据与启停/ })).toBeNull();
     const subscribeTab = screen.getByRole("tab", { name: /我的接收与订阅/ });
     fireEvent.click(subscribeTab);
 
@@ -2953,7 +2953,7 @@ describe("PluginMarketPage", () => {
     });
   });
 
-  it("checks encryption key readiness and offers one-click host allowlisting in NotificationChannelConnectModal", async () => {
+  it("configures, probes, and enables built-in org channel without container deployment controls", async () => {
     useAuthStore.setState({
       user: {
         id: "u-admin",
@@ -2965,167 +2965,112 @@ describe("PluginMarketPage", () => {
         permissions: [],
       } as never,
     });
-    const updateAllowlistsSpy = vi.spyOn(pluginSettingsApi, "updateAllowlists").mockResolvedValue({
-      version: "v2",
-      allowlists: [
-        {
-          key: "notification_channel_host_allowlist",
-          group: "notification_channel",
-          label: "通知渠道私网主机白名单",
-          env_var: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
-          description: "",
-          entries: ["notify-feishu.internal"],
-          deployment_default: [],
-          source: "database",
-          updated_at: "2026-12-15T08:00:00Z",
-          updated_by: "admin",
+    let savedConfig = false;
+    vi.spyOn(notificationChannelsApi, "listAdmin").mockImplementation(async () => [
+      {
+        id: "ch-dingtalk-1",
+        channel_id: "dingtalk_dm",
+        display_name: "钉钉企业通知",
+        description: null,
+        homepage: null,
+        source_tier: "official",
+        mode: "builtin_org",
+        builtin_driver: "dingtalk_dm",
+        status: "disabled",
+        revision: savedConfig ? 2 : 1,
+        protocol_version: "yoao-builtin-org-channel/v1",
+        capabilities: ["deliver", "verify_address"],
+        address_schema: {
+          type: "object",
+          required: ["user_id"],
+          properties: { user_id: { type: "string", title: "钉钉 UserId" } },
         },
-        {
-          key: "notification_channel_allow_insecure_http_hosts",
-          group: "notification_channel",
-          label: "通知渠道明文 HTTP 主机",
-          env_var: "NOTIFICATION_CHANNEL_ALLOW_INSECURE_HTTP_HOSTS",
-          description: "",
-          entries: ["notify-feishu.internal"],
-          deployment_default: [],
-          source: "database",
-          updated_at: "2026-12-15T08:00:00Z",
-          updated_by: "admin",
+        config_schema: {
+          type: "object",
+          required: ["app_key", "app_secret", "robot_code"],
+          properties: {
+            app_key: { type: "string", title: "AppKey", secret: false, minLength: 4 },
+            app_secret: { type: "string", title: "AppSecret", secret: true, minLength: 8 },
+            robot_code: { type: "string", title: "RobotCode", secret: false, minLength: 4 },
+          },
         },
-      ],
-      readiness: {
-        notification_channel_encryption_key_configured: true,
-        training_enabled: true,
-        training_heartbeat_timeout_seconds: 60,
-        notification_channel_verify_rate_limit_per_minute: 5,
-        notification_channel_sweep_interval_seconds: 10,
+        has_config: savedConfig,
+        config_hint: savedConfig ? "AppKey: ding****1234 · Robot: robo****5678" : null,
+        needs_reauth: false,
+        rate_limit_per_minute: 60,
+        consecutive_auth_errors: 0,
+        created_at: "2026-12-15T08:00:00Z",
+        updated_at: "2026-12-15T08:00:00Z",
+        disabled_at: null,
+        retired_at: null,
       },
+    ]);
+    const updateSpy = vi
+      .spyOn(notificationChannelsApi, "updateAdmin")
+      .mockImplementation(async () => {
+        savedConfig = true;
+        return {} as never;
+      });
+    const probeSpy = vi.spyOn(notificationChannelsApi, "probeAdmin").mockResolvedValue({
+      healthy: true,
+      setup_ok: true,
+      channel_id: "dingtalk_dm",
+      display_name: "钉钉企业通知",
+      protocol_version: "yoao-builtin-org-channel/v1",
+      capabilities: ["deliver", "verify_address"],
+      error: null,
+      health_detail: { status: "ok" },
     });
+    const enableSpy = vi
+      .spyOn(notificationChannelsApi, "enableAdmin")
+      .mockResolvedValue({} as never);
 
-    renderMarket("/plugins?register=notification_channel");
+    renderMarket("/plugins?plugin=yoao-dingtalk-dm&pTab=setup");
 
-    const urlInput = await screen.findByLabelText("服务基础地址");
-    fireEvent.change(urlInput, { target: { value: "http://notify-feishu.internal:8090" } });
+    expect(await screen.findByText("组织应用凭据配置")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /宿主机容器一键部署/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /HTTP 直连端点接入/ })).toBeNull();
 
-    const allowBtn = await screen.findByRole("button", { name: /一键放行该主机/ });
-    fireEvent.click(allowBtn);
+    const enableSwitch = screen.getByRole("switch", { name: "启用组织通知渠道：钉钉企业通知" });
+    expect(enableSwitch).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/AppKey/), { target: { value: "ding_key_1234" } });
+    fireEvent.change(screen.getByLabelText(/AppSecret/), { target: { value: "ding_secret_9999" } });
+    fireEvent.change(screen.getByLabelText(/RobotCode/), { target: { value: "robot_code_5678" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存组织凭据" }));
 
     await waitFor(() => {
-      expect(updateAllowlistsSpy).toHaveBeenCalledWith({
-        expected_version: "v1",
-        allowlists: {
-          notification_channel_host_allowlist: ["notify-feishu.internal"],
-          notification_channel_allow_insecure_http_hosts: ["notify-feishu.internal"],
+      expect(updateSpy).toHaveBeenCalledWith("dingtalk_dm", {
+        expected_revision: 1,
+        config: {
+          app_key: "ding_key_1234",
+          app_secret: "ding_secret_9999",
+          robot_code: "robot_code_5678",
         },
       });
     });
-  });
 
-  it("submits deploy_notification_channel_container with config_values and secret_values from super_admin setup tab", async () => {
-    useAuthStore.setState({
-      user: {
-        id: "u-admin",
-        username: "admin",
-        display_name: "超级管理员",
-        email: "admin@example.com",
-        role: "super_admin",
-        is_active: true,
-        permissions: [],
-      } as never,
-    });
-    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
-      available: true,
-      deployment: "notif-node",
-      runner_id: "runner-notif-1",
-      endpoint_host: "10.10.0.8",
-      allowed_image_hosts: ["ghcr.io"],
-      docker_network: "yoao-plugins",
-      allowed_ports: [18120],
-      available_gpus: [],
-      owned_installations: [],
-      requires_inspection: false,
-      nodes: [
-        {
-          deployment: "notif-node",
-          runner_id: "runner-notif-1",
-          endpoint_host: "10.10.0.8",
-          hostname: "notif-host",
-          transport: "http",
-          online: true,
-          available: true,
-          allowed_image_hosts: ["ghcr.io"],
-          docker_network: "yoao-plugins",
-          allowed_ports: [18120],
-          occupied_ports: [],
-          free_ports: [18120],
-          available_gpus: [],
-          owned_installations: [],
-          requires_inspection: false,
-          last_seen_at: "2026-12-15T08:00:00Z",
-        },
-      ],
-      jobs: [],
-    });
-    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
-      id: "job-notif-deploy-1",
-      action: "deploy_notification_channel_container",
-      status: "queued",
-      phase: "queued",
-      created_at: "2026-12-15T08:00:00Z",
-      updated_at: "2026-12-15T08:00:00Z",
-      deployment: "notif-node",
-      endpoint_host: "10.10.0.8",
-      events: [],
-      requires_inspection: false,
-    });
-    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue({
-      id: "job-notif-deploy-1",
-      action: "deploy_notification_channel_container",
-      status: "succeeded",
-      phase: "complete",
-      created_at: "2026-12-15T08:00:00Z",
-      updated_at: "2026-12-15T08:00:05Z",
-      deployment: "notif-node",
-      endpoint_host: "10.10.0.8",
-      events: [{ at: "2026-12-15T08:00:05Z", phase: "complete", message: "完成", kind: "success" }],
-      requires_inspection: false,
-    });
-
-    renderMarket("/plugins?plugin=yoao-feishu-dm&pTab=setup");
-
-    const openBtn = await screen.findByRole("button", { name: /宿主机容器一键部署/ });
-    fireEvent.click(openBtn);
-
-    const imgInput = await screen.findByLabelText(/容器镜像地址/);
-    fireEvent.change(imgInput, {
-      target: {
-        value: `ghcr.io/yoao-labs/yoao-feishu-dm@sha256:${"a".repeat(64)}`,
-      },
-    });
-    fireEvent.change(screen.getByLabelText(/飞书应用 App ID/), {
-      target: { value: "cli_deploy_test" },
-    });
-    fireEvent.change(screen.getByLabelText(/飞书应用 App Secret/), {
-      target: { value: "secret_deploy_test" },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "一键拉起并注册渠道" }));
-
+    expect(
+      await screen.findByText("AppKey: ding****1234 · Robot: robo****5678"),
+    ).toBeInTheDocument();
+    const enabledSwitch = screen.getByRole("switch", { name: "启用组织通知渠道：钉钉企业通知" });
     await waitFor(() => {
-      expect(submitSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "deploy_notification_channel_container",
-          expected_deployment: "notif-node",
-          expected_runner_id: "runner-notif-1",
-          deploy_notification_channel: expect.objectContaining({
-            channel_id: "feishu_dm",
-            host_port: 18120,
-            auto_allowlist_host: true,
-            config_values: expect.objectContaining({ FEISHU_APP_ID: "cli_deploy_test" }),
-            secret_values: { FEISHU_APP_SECRET: "secret_deploy_test" },
-          }),
-        }),
-      );
+      expect(enabledSwitch).toBeEnabled();
+    });
+
+    const probeBtn = screen.getByRole("button", { name: "验证凭据连通性" });
+    await waitFor(() => {
+      expect(probeBtn).toBeEnabled();
+    });
+    fireEvent.click(probeBtn);
+    await waitFor(() => {
+      expect(probeSpy).toHaveBeenCalledWith("dingtalk_dm");
+    });
+    expect((await screen.findAllByText(/凭据验证通过/)).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(enabledSwitch);
+    await waitFor(() => {
+      expect(enableSpy).toHaveBeenCalledWith("dingtalk_dm", 2);
     });
   });
 

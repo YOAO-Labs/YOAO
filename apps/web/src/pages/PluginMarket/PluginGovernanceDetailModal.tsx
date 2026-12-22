@@ -31,21 +31,21 @@ import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
 import { InferenceWeightsSection } from "./InferenceWeightsSection";
 import { formatAssetBytes, selectionKeyString } from "./inferenceWeights";
+import {
+  NotificationChannelOrgConfigPanel,
+  type OrgChannelProbeFeedback,
+} from "./NotificationChannelOrgConfigPanel";
 import { canonicalJsonSha256, inspectTrainerQualificationReport } from "./pluginCanonicalHash";
 import {
   extractFormatAdapterSpecDetails,
   formatSourceTierBadgeLabel,
   type BackendExtensionPoint,
-  type ExternalPluginSourceTier,
   type InstalledPluginEntry,
   type RawBackendPluginStatus,
 } from "./pluginMarketTypes";
 
 const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-foreground";
-const HINT_CLASS = "mt-1 text-xs text-muted-foreground";
 const FIELD_ERROR_CLASS = "mt-1 text-xs text-status-danger";
-const SELECT_CLASS =
-  "h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground aria-invalid:border-destructive";
 const TEXTAREA_CLASS =
   "w-full resize-y rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-2 text-sm text-foreground placeholder:text-muted-foreground aria-invalid:border-destructive";
 
@@ -70,13 +70,21 @@ const STATUS_BADGE_META: Record<
 };
 
 const RUNTIME_KIND_LABELS: Record<
-  "direct" | "container" | "uv_venv" | "local_process" | "builtin_personal" | "builtin" | "stdio",
+  | "direct"
+  | "container"
+  | "uv_venv"
+  | "local_process"
+  | "builtin_org"
+  | "builtin_personal"
+  | "builtin"
+  | "stdio",
   string
 > = {
   direct: "HTTP 直连",
   container: "受管容器",
   uv_venv: "独立 uv 环境",
   local_process: "本地隔离进程",
+  builtin_org: "组织内置",
   builtin_personal: "个人免部署",
   builtin: "进程内内置",
   stdio: "受限子进程 (stdio)",
@@ -113,10 +121,12 @@ export interface GovernanceInstanceDetailModalProps {
     patch: Omit<NotificationChannelUpdateIn, "expected_revision">,
   ) => Promise<void> | void;
   onEnableEntry?: (entry: InstalledPluginEntry) => Promise<void> | void;
+  onToggleEntry?: (entry: InstalledPluginEntry, nextChecked: boolean) => void;
   onOpenBindChannel?: (channelId: string) => void;
   onProbe: (uid: string) => void;
   probing: boolean;
   probeMessage: string | null;
+  probeFeedback?: OrgChannelProbeFeedback | null;
 }
 
 export function GovernanceInstanceDetailModal({
@@ -130,10 +140,12 @@ export function GovernanceInstanceDetailModal({
   onApproveInferenceAssets,
   onUpdateChannel,
   onEnableEntry,
+  onToggleEntry,
   onOpenBindChannel,
   onProbe,
   probing,
   probeMessage,
+  probeFeedback,
 }: GovernanceInstanceDetailModalProps): ReactNode {
   const idPrefix = useId();
   const { role } = usePermissions();
@@ -150,13 +162,9 @@ export function GovernanceInstanceDetailModal({
   const [computedReportSha256, setComputedReportSha256] = useState<string | null>(null);
 
   const [channelRate, setChannelRate] = useState("60");
-  const [channelEndpoint, setChannelEndpoint] = useState("");
-  const [channelNewToken, setChannelNewToken] = useState("");
   const [channelDisplayName, setChannelDisplayName] = useState("");
   const [channelDescription, setChannelDescription] = useState("");
   const [channelHomepage, setChannelHomepage] = useState("");
-  const [channelSourceTier, setChannelSourceTier] =
-    useState<ExternalPluginSourceTier>("third_party");
   const [channelAdvancedOpen, setChannelAdvancedOpen] = useState(false);
   const [channelUpdateError, setChannelUpdateError] = useState<string | null>(null);
   const [updatingChannel, setUpdatingChannel] = useState(false);
@@ -195,15 +203,12 @@ export function GovernanceInstanceDetailModal({
     setCancellingTrial(false);
     setFetchedTrainerReport(undefined);
     setChannelUpdateError(null);
-    setChannelNewToken("");
     if (entry.extensionPoint === "notification_channel") {
       setChannelRate(String(entry.raw.rate_limit_per_minute));
-      setChannelEndpoint(entry.raw.endpoint_url);
       setChannelDisplayName(entry.raw.display_name);
       setChannelDescription(entry.raw.description ?? "");
       setChannelHomepage(entry.raw.homepage ?? "");
-      setChannelSourceTier(entry.raw.source_tier);
-      setChannelAdvancedOpen(entry.raw.consecutive_auth_errors > 0);
+      setChannelAdvancedOpen(false);
     }
   }, [entry, open]);
 
@@ -504,10 +509,15 @@ export function GovernanceInstanceDetailModal({
   const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
   const isInferenceContainer =
     entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+  const isBuiltinOrgChannel =
+    entry.extensionPoint === "notification_channel" && entry.raw.mode === "builtin_org";
+  const orgChannelNeedsConfig =
+    isBuiltinOrgChannel && (!entry.raw.has_config || Boolean(entry.raw.needs_reauth));
   const supportsProbe =
     entry.extensionPoint !== "trainer" &&
     entry.extensionPoint !== "format_adapter" &&
     entry.runtimeKind !== "builtin" &&
+    !(isBuiltinOrgChannel && canManageDataChannels) &&
     !isRetired;
 
   const hasVerifiedTrainerEvidence = matchingSucceededTrial || storedTrainerEvidence.valid;
@@ -520,6 +530,7 @@ export function GovernanceInstanceDetailModal({
     !isActive &&
     !isInferenceContainer &&
     !weightPlan &&
+    !orgChannelNeedsConfig &&
     (entry.extensionPoint !== "trainer" || hasVerifiedTrainerEvidence);
 
   const handleStartTrainerTrial = async () => {
@@ -563,18 +574,6 @@ export function GovernanceInstanceDetailModal({
     if (parsedRate !== entry.raw.rate_limit_per_minute) {
       patch.rate_limit_per_minute = parsedRate;
     }
-    const trimmedEndpoint = channelEndpoint.trim();
-    if (trimmedEndpoint && trimmedEndpoint !== entry.raw.endpoint_url) {
-      patch.endpoint_url = trimmedEndpoint;
-    }
-    const trimmedToken = channelNewToken.trim();
-    if (trimmedToken) {
-      if (trimmedToken.length < 32) {
-        setChannelUpdateError("新访问令牌至少需要 32 位字符。");
-        return;
-      }
-      patch.auth_token = trimmedToken;
-    }
     const trimmedDisplay = channelDisplayName.trim();
     if (trimmedDisplay && trimmedDisplay !== entry.raw.display_name) {
       patch.display_name = trimmedDisplay;
@@ -587,9 +586,6 @@ export function GovernanceInstanceDetailModal({
     if (trimmedHp !== (entry.raw.homepage ?? "")) {
       patch.homepage = trimmedHp || null;
     }
-    if (channelSourceTier !== entry.raw.source_tier) {
-      patch.source_tier = channelSourceTier;
-    }
     if (Object.keys(patch).length === 0) {
       setChannelUpdateError("没有检测到变更字段，请修改至少一项配置后再保存。");
       return;
@@ -598,7 +594,6 @@ export function GovernanceInstanceDetailModal({
     setUpdatingChannel(true);
     try {
       await onUpdateChannel(entry.primaryId, patch);
-      setChannelNewToken("");
     } catch (err) {
       setChannelUpdateError(err instanceof Error ? err.message : "渠道配置更新失败");
     } finally {
@@ -1237,32 +1232,40 @@ export function GovernanceInstanceDetailModal({
             );
           })()}
 
+        {entry.extensionPoint === "notification_channel" &&
+          !isRetired &&
+          isBuiltinOrgChannel &&
+          canManageDataChannels && (
+            <div className="border-t border-border pt-4">
+              <NotificationChannelOrgConfigPanel
+                channel={entry.raw}
+                probing={probing}
+                probeFeedback={
+                  probeFeedback ??
+                  (probeMessage
+                    ? {
+                        ok:
+                          !probeMessage.startsWith("探活失败") &&
+                          !probeMessage.startsWith("探活异常"),
+                        message: probeMessage,
+                      }
+                    : null)
+                }
+                showEnableToggle={Boolean(onToggleEntry)}
+                onToggleEnabled={
+                  onToggleEntry ? (_ch, next) => onToggleEntry(entry, next) : undefined
+                }
+                onSaveConfig={async (channelId, config) => {
+                  await onUpdateChannel(channelId, { config });
+                }}
+                onProbe={() => onProbe(entry.uid)}
+              />
+            </div>
+          )}
+
         {entry.extensionPoint === "notification_channel" && !isRetired && (
           <section className="flex flex-col gap-3 border-t border-border pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="m-0 text-sm font-semibold text-foreground">
-                渠道速率限制、凭据轮换与端点配置
-              </h3>
-              <span className="text-xs text-muted-foreground">
-                Token 摘要{" "}
-                <span className="font-mono text-foreground">
-                  {entry.raw.auth_token_sha256.slice(0, 12)}…
-                </span>
-              </span>
-            </div>
-
-            {entry.raw.consecutive_auth_errors > 0 && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-md border border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution tabular-nums"
-              >
-                <Icon name="alert-triangle" size={14} className="mt-0.5 shrink-0" />
-                <span>
-                  该渠道已连续鉴权失败 {entry.raw.consecutive_auth_errors}{" "}
-                  次，建议立即在下方轮换访问令牌并重新探活。
-                </span>
-              </div>
-            )}
+            <h3 className="m-0 text-sm font-semibold text-foreground">渠道速率限制与展示信息</h3>
 
             <form
               noValidate
@@ -1292,7 +1295,7 @@ export function GovernanceInstanceDetailModal({
                   onClick={() => setChannelAdvancedOpen((prev) => !prev)}
                 >
                   <Icon name={channelAdvancedOpen ? "chevDown" : "chevRight"} size={12} />
-                  轮换令牌与端点配置
+                  编辑名称与说明
                 </Button>
                 <Button type="submit" size="sm" variant="default" disabled={updatingChannel}>
                   {updatingChannel && <Spinner className="size-3.5" />}
@@ -1303,62 +1306,15 @@ export function GovernanceInstanceDetailModal({
               {channelAdvancedOpen && (
                 <div className="flex flex-col gap-3 border-t border-border pt-3">
                   <div>
-                    <label htmlFor={`${idPrefix}-ch-endpoint`} className={LABEL_CLASS}>
-                      服务基础地址
+                    <label htmlFor={`${idPrefix}-ch-name`} className={LABEL_CLASS}>
+                      显示名称
                     </label>
                     <Input
-                      id={`${idPrefix}-ch-endpoint`}
-                      value={channelEndpoint}
-                      onChange={(e) => setChannelEndpoint(e.target.value)}
-                      className="font-mono"
+                      id={`${idPrefix}-ch-name`}
+                      maxLength={64}
+                      value={channelDisplayName}
+                      onChange={(e) => setChannelDisplayName(e.target.value)}
                     />
-                  </div>
-                  <div>
-                    <label htmlFor={`${idPrefix}-ch-token`} className={LABEL_CLASS}>
-                      轮换共享访问令牌 (留空保持现有凭据不变)
-                    </label>
-                    <Input
-                      id={`${idPrefix}-ch-token`}
-                      type="password"
-                      autoComplete="new-password"
-                      value={channelNewToken}
-                      placeholder="填写新 Bearer Token（至少 32 位）以触发探活并轮换"
-                      onChange={(e) => setChannelNewToken(e.target.value)}
-                      className="font-mono"
-                    />
-                    <p className={HINT_CLASS}>
-                      更新端点或轮换令牌时，服务端会实时请求 /setup 核验 channel_id
-                      一致性后原子写入新密文。
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-                    <div>
-                      <label htmlFor={`${idPrefix}-ch-name`} className={LABEL_CLASS}>
-                        显示名称
-                      </label>
-                      <Input
-                        id={`${idPrefix}-ch-name`}
-                        maxLength={64}
-                        value={channelDisplayName}
-                        onChange={(e) => setChannelDisplayName(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor={`${idPrefix}-ch-tier`} className={LABEL_CLASS}>
-                        来源治理层级
-                      </label>
-                      <select
-                        id={`${idPrefix}-ch-tier`}
-                        value={channelSourceTier}
-                        onChange={(e) =>
-                          setChannelSourceTier(e.target.value as ExternalPluginSourceTier)
-                        }
-                        className={SELECT_CLASS}
-                      >
-                        <option value="third_party">第三方 / 团队自建</option>
-                        <option value="official">官方认证制品</option>
-                      </select>
-                    </div>
                   </div>
                   <div>
                     <label htmlFor={`${idPrefix}-ch-hp`} className={LABEL_CLASS}>
@@ -1368,7 +1324,7 @@ export function GovernanceInstanceDetailModal({
                       id={`${idPrefix}-ch-hp`}
                       maxLength={255}
                       value={channelHomepage}
-                      placeholder="https://example.com/plugin"
+                      placeholder="https://example.com/docs"
                       onChange={(e) => setChannelHomepage(e.target.value)}
                       className="font-mono"
                     />
@@ -1398,10 +1354,21 @@ export function GovernanceInstanceDetailModal({
           <section className="flex flex-col gap-2.5 border-t border-border pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="m-0 text-sm font-semibold text-foreground">只读实时探活</h3>
+                <h3 className="m-0 text-sm font-semibold text-foreground">
+                  {entry.extensionPoint === "notification_channel"
+                    ? "通道就绪状态检测"
+                    : "只读实时探活"}
+                </h3>
                 <p className="m-0 mt-0.5 text-xs text-muted-foreground">
-                  只读请求端点 <span className="font-mono">/health</span> 与{" "}
-                  <span className="font-mono">/setup</span>，不改写任何已冻结清单或审批记录。
+                  {entry.extensionPoint === "notification_channel" ? (
+                    "检测平台凭据加密密钥与内置个人通道驱动是否就绪，不发送测试消息。"
+                  ) : (
+                    <>
+                      只读请求端点 <span className="font-mono">/health</span> 与{" "}
+                      <span className="font-mono">/setup</span>
+                      ，不改写任何已冻结清单或审批记录。
+                    </>
+                  )}
                 </p>
               </div>
               <Button

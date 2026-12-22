@@ -134,7 +134,7 @@ export function CatalogPluginCard({
   const channelMode = isNotif
     ? item.backendBinding.builtinPersonalChannel
       ? "个人免部署"
-      : "组织托管"
+      : "组织内置"
     : null;
   const suffix = channelMode && `（${channelMode}）`;
   const name =
@@ -213,7 +213,7 @@ export function CatalogPluginCard({
       <Badge variant="default">
         {isNotif && !isSuperAdmin
           ? "待管理员开通"
-          : item.backendBinding.builtinPersonalChannel
+          : item.backendBinding.builtinPersonalChannel || item.backendBinding.builtinOrgChannel
             ? "未开通"
             : "平台未部署"}
       </Badge>
@@ -307,15 +307,20 @@ export function CatalogPluginCard({
       </Link>
     );
   } else if (!isPersonalFrontend && isSuperAdmin) {
+    const setupLabel = isNotif
+      ? item.backendBinding.builtinOrgChannel
+        ? "配置凭据"
+        : "开启通道"
+      : "部署与启动";
     usageAction = (
       <Button
         type="button"
         size="xs"
         variant="default"
-        aria-label={`部署与启动：${item.displayName}`}
+        aria-label={`${setupLabel}：${item.displayName}`}
         onClick={() => onOpenDetail("setup")}
       >
-        部署与启动
+        {setupLabel}
       </Button>
     );
   }

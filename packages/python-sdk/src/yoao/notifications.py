@@ -12,7 +12,6 @@ from yoao.notification_models import (
     NotificationChannelAdmin,
     NotificationChannelAdminList,
     NotificationChannelProbeResult,
-    NotificationChannelRegisterRequest,
     NotificationChannelUpdateRequest,
     NotificationClearReadResult,
     NotificationMarkAllReadResult,
@@ -133,24 +132,13 @@ class Notifications:
     def list_admin_channels(
         self, *, include_retired: bool = False
     ) -> NotificationChannelAdminList:
-        """List registered external notification channels (super_admin)."""
+        """List built-in notification channels (super_admin)."""
         response = self._http.request(
             "GET",
             "/admin/notification-channels",
             params={"include_retired": include_retired},
         )
         return NotificationChannelAdminList.model_validate(response.json())
-
-    def register_admin_channel(
-        self, channel: NotificationChannelRegisterRequest
-    ) -> NotificationChannelAdmin:
-        """Register an external notification channel after live /setup verification."""
-        response = self._http.request(
-            "POST",
-            "/admin/notification-channels",
-            json=channel.model_dump(mode="json", exclude_none=True),
-        )
-        return NotificationChannelAdmin.model_validate(response.json())
 
     def get_admin_channel(self, channel_id: str) -> NotificationChannelAdmin:
         """Read one external notification channel record (super_admin)."""
@@ -195,17 +183,6 @@ class Notifications:
         response = self._http.request(
             "POST",
             f"/admin/notification-channels/{channel_id}/disable",
-            json={"expected_revision": expected_revision},
-        )
-        return NotificationChannelAdmin.model_validate(response.json())
-
-    def retire_admin_channel(
-        self, channel_id: str, *, expected_revision: int
-    ) -> NotificationChannelAdmin:
-        """Retire a prepared or disabled notification channel and wipe credentials."""
-        response = self._http.request(
-            "POST",
-            f"/admin/notification-channels/{channel_id}/retire",
             json={"expected_revision": expected_revision},
         )
         return NotificationChannelAdmin.model_validate(response.json())

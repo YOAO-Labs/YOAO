@@ -8,6 +8,7 @@ import {
   pluginSettingsApi,
   type PluginAllowlistGroup,
   type PluginAllowlistItem,
+  type PluginAllowlistKey,
 } from "@/api/pluginSettings";
 import { Alert, AlertDescription, AlertTitle } from "@/components/shadcn/ui/alert";
 import {
@@ -35,6 +36,13 @@ const GROUP_LABELS: Record<PluginAllowlistGroup, string> = {
   notification_channel: "通知渠道",
   catalog: "URL 插件源",
 };
+
+const SUPPORTED_ALLOWLIST_KEYS: ReadonlySet<PluginAllowlistKey> = new Set<PluginAllowlistKey>([
+  "inference_plugin_private_host_allowlist",
+  "inference_plugin_loopback_host_allowlist",
+  "personal_notification_egress_host_allowlist",
+  "plugin_catalog_source_host_allowlist",
+]);
 
 function validateHostEntry(raw: string, allowLoopback: boolean): string | null {
   const entry = raw.trim();
@@ -347,7 +355,9 @@ export function PluginSecuritySettingsSection({
   }
 
   const data = query.data;
-  const visibleItems = (data?.allowlists ?? []).filter((item) => item.group === activeGroup);
+  const visibleItems = (data?.allowlists ?? []).filter(
+    (item) => SUPPORTED_ALLOWLIST_KEYS.has(item.key) && item.group === activeGroup,
+  );
 
   return (
     <section id="plugin-egress-allowlists" aria-labelledby="plugin-egress-title">
@@ -368,7 +378,7 @@ export function PluginSecuritySettingsSection({
                 <InfoHint
                   kind="help"
                   label="查看插件白名单适用范围"
-                  content="覆盖推理插件、通知渠道及第三方插件源 URL 预检的私网与明文 HTTP 放行规则，并检查凭据加密密钥状态。"
+                  content="覆盖推理插件、个人自定义 Webhook 及第三方插件源 URL 预检的出网放行规则，并检查凭据加密密钥状态。"
                 />
               </div>
               <p className="m-0 max-w-prose text-xs text-muted-foreground">
@@ -479,7 +489,7 @@ export function PluginSecuritySettingsSection({
                 {!data.readiness.notification_channel_encryption_key_configured && (
                   <p className="m-0 text-xs text-status-caution">
                     未配置独立 Fernet
-                    加密密钥的通知渠道在注册写入时会失败关闭（503），请在部署环境配置{" "}
+                    加密密钥的通知渠道在保存组织凭据或个人绑定时会失败关闭（503），请在部署环境配置{" "}
                     <span className="font-mono">NOTIFICATION_CHANNEL_ENCRYPTION_KEY</span>。
                   </p>
                 )}

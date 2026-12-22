@@ -17,6 +17,7 @@ from typing import Any
 
 from sqlalchemy import (
     String,
+    Text,
     and_,
     case,
     cast,
@@ -32,7 +33,12 @@ from sqlalchemy import (
     union,
     update,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID, insert as pg_insert
+from sqlalchemy.dialects.postgresql import (
+    ARRAY as PG_ARRAY,
+    JSONB,
+    UUID as PG_UUID,
+    insert as pg_insert,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -437,7 +443,7 @@ class NotificationService:
             )
             merged_channels = func.jsonb_set(
                 NotificationPreference.channels.op("||")(patch_expr),
-                literal("{external}"),
+                cast(literal(["external"], type_=PG_ARRAY(Text)), PG_ARRAY(Text)),
                 merged_ext,
                 True,
             )

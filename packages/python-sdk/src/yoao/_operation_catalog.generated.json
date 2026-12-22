@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 881,
+  "operation_count": 879,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -2965,8 +2965,6 @@
             "enum": [
               "inference_plugin_private_host_allowlist",
               "inference_plugin_loopback_host_allowlist",
-              "notification_channel_host_allowlist",
-              "notification_channel_allow_insecure_http_hosts",
               "personal_notification_egress_host_allowlist",
               "plugin_catalog_source_host_allowlist"
             ]
@@ -36699,55 +36697,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/notification-channels",
-      "method": "POST",
-      "path": "/api/v1/admin/notification-channels",
-      "operation_id": "register_admin_notification_channel_api_v1_admin_notification_channels_post",
-      "summary": "Register Admin Notification Channel",
-      "description": null,
-      "tags": [
-        "notification-channels"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "notifications.register_admin_channel"
-      ],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "201": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationChannelAdminOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/NotificationChannelRegisterIn"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/notification-channels/{channel_id}/disable",
       "method": "POST",
       "path": "/api/v1/admin/notification-channels/{channel_id}/disable",
@@ -36909,65 +36858,6 @@
               "schema": {
                 "$ref": "#/components/schemas/HTTPValidationError"
               }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/notification-channels/{channel_id}/retire",
-      "method": "POST",
-      "path": "/api/v1/admin/notification-channels/{channel_id}/retire",
-      "operation_id": "retire_admin_notification_channel_api_v1_admin_notification_channels__channel_id__retire_post",
-      "summary": "Retire Admin Notification Channel",
-      "description": null,
-      "tags": [
-        "notification-channels"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "notifications.retire_admin_channel"
-      ],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "channel_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Channel Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationChannelAdminOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/NotificationChannelTransitionIn"
             }
           }
         }
@@ -72179,65 +72069,6 @@
       ],
       "api_operations": [
         "POST /api/v1/admin/notification-channels/{channel_id}/probe"
-      ],
-      "calls": [],
-      "external_http": false
-    },
-    {
-      "name": "notifications.register_admin_channel",
-      "module": "yoao.notifications",
-      "class": "Notifications",
-      "method": "register_admin_channel",
-      "parameters": [
-        {
-          "name": "channel",
-          "kind": "positional_or_keyword",
-          "annotation": "NotificationChannelRegisterRequest",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "NotificationChannelAdmin",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/notification-channels"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/notification-channels"
-      ],
-      "calls": [],
-      "external_http": false
-    },
-    {
-      "name": "notifications.retire_admin_channel",
-      "module": "yoao.notifications",
-      "class": "Notifications",
-      "method": "retire_admin_channel",
-      "parameters": [
-        {
-          "name": "channel_id",
-          "kind": "positional_or_keyword",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "expected_revision",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "NotificationChannelAdmin",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/notification-channels/{channel_id}/retire"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/notification-channels/{channel_id}/retire"
       ],
       "calls": [],
       "external_http": false

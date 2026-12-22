@@ -119,10 +119,11 @@ class PersonalPublicHttpsTransport:
             transport=_PinnedTransport(),
         )
 
-    async def post_json(
+    async def _request_json(
         self,
+        method: str,
         url: str,
-        payload: dict[str, Any] | bytes,
+        payload: dict[str, Any] | bytes | None = None,
         *,
         headers: dict[str, str] | None = None,
     ) -> PersonalHttpResponse:
@@ -138,24 +139,27 @@ class PersonalPublicHttpsTransport:
 
         req_headers = {
             "Accept": "application/json",
-            "Content-Type": "application/json; charset=utf-8",
-            "User-Agent": "YOAO-Personal-Notifications/1.0",
+            "User-Agent": "YOAO-Notifications/1.0",
         }
+        body_bytes: bytes | None = None
+        if payload is not None:
+            req_headers["Content-Type"] = "application/json; charset=utf-8"
+            body_bytes = (
+                bytes(payload)
+                if isinstance(payload, (bytes, bytearray))
+                else _json.dumps(
+                    payload, separators=(",", ":"), ensure_ascii=False
+                ).encode("utf-8")
+            )
         if headers:
             req_headers.update(headers)
-        body_bytes = (
-            payload
-            if isinstance(payload, (bytes, bytearray))
-            else _json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode(
-                "utf-8"
-            )
-        )
 
         try:
             async with self._make_client() as client:
-                async with client.stream(
-                    "POST", url, content=body_bytes, headers=req_headers
-                ) as response:
+                stream_kwargs: dict[str, Any] = {"headers": req_headers}
+                if body_bytes is not None:
+                    stream_kwargs["content"] = body_bytes
+                async with client.stream(method, url, **stream_kwargs) as response:
                     if 300 <= response.status_code < 400:
                         raise PersonalTransportError(
                             "redirect_forbidden", retryable=False
@@ -183,3 +187,20 @@ class PersonalPublicHttpsTransport:
             raise PersonalTransportError("timeout", retryable=True) from exc
         except httpx.HTTPError as exc:
             raise PersonalTransportError("network_error", retryable=True) from exc
+
+    async def get_json(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> PersonalHttpResponse:
+        return await self._request_json("GET", url, None, headers=headers)
+
+    async def post_json(
+        self,
+        url: str,
+        payload: dict[str, Any] | bytes,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> PersonalHttpResponse:
+        return await self._request_json("POST", url, payload, headers=headers)

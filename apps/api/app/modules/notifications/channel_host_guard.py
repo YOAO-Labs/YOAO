@@ -1,4 +1,4 @@
-"""SSRF host guard and connection-time IP pinning for external notification channels."""
+"""Public-only SSRF host guard and connection-time IP pinning for built-in notification drivers."""
 
 from __future__ import annotations
 
@@ -11,16 +11,17 @@ from urllib.parse import urlsplit
 _DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _MAX_ALLOWLIST_ENTRIES = 256
 _MAX_ALLOWLIST_ENTRY_LENGTH = 253
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 
 DnsResolver = Callable[[str], list[str]]
 
 
 class ChannelHostDenied(Exception):
-    """Notification channel endpoint violates scheme, allowlist, or SSRF guard."""
+    """Notification target violates public-HTTPS or SSRF guard."""
 
 
 class ChannelAllowlistInvalid(ValueError):
-    """Notification channel host allowlist contains invalid syntax."""
+    """Notification host allowlist contains invalid syntax."""
 
 
 def _unwrap_ip(
@@ -113,29 +114,21 @@ def _host_matches_entries(host: str, entries: Sequence[str]) -> bool:
     return False
 
 
-def _address_matches_entries(
-    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
-    entries: Sequence[str],
-) -> bool:
-    for entry in entries:
-        try:
-            network = ipaddress.ip_network(entry, strict=False)
-        except ValueError:
-            continue
-        if address.version == network.version and address in network:
-            return True
-    return False
-
-
 def _hard_blocked(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     unwrapped = _unwrap_ip(address)
-    return (
+    if (
         unwrapped.is_loopback
         or unwrapped.is_link_local
         or unwrapped.is_multicast
         or unwrapped.is_unspecified
         or unwrapped.is_reserved
-    )
+        or unwrapped.is_private
+        or not unwrapped.is_global
+    ):
+        return True
+    if unwrapped.version == 4 and unwrapped in _CGNAT_NETWORK:
+        return True
+    return False
 
 
 def _default_dns_resolve(host: str) -> list[str]:
@@ -155,48 +148,6 @@ def _default_dns_resolve(host: str) -> list[str]:
     return results
 
 
-def validate_channel_endpoint_url(
-    url: str,
-    *,
-    allow_insecure_http_hosts: Sequence[str] = (),
-) -> str:
-    """Validate URL shape and scheme policy (HTTPS by default; HTTP only on allowlist)."""
-    if type(url) is not str or not url or url != url.strip() or len(url) > 512:
-        raise ChannelHostDenied("invalid channel endpoint URL")
-    if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in url):
-        raise ChannelHostDenied("channel endpoint URL contains illegal characters")
-    try:
-        parsed = urlsplit(url)
-        hostname = parsed.hostname
-        port = parsed.port
-    except ValueError as exc:
-        raise ChannelHostDenied("invalid channel endpoint URL") from exc
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or "?" in url
-        or "#" in url
-        or parsed.netloc.endswith(":")
-        or (port is not None and not 1 <= port <= 65535)
-    ):
-        raise ChannelHostDenied(
-            "channel endpoint must be an HTTP(S) base URL without credentials, query, or fragment"
-        )
-    if parsed.scheme == "http":
-        insecure_allowed = normalize_channel_allowlist(allow_insecure_http_hosts)
-        if not insecure_allowed or not _host_matches_entries(
-            hostname, insecure_allowed
-        ):
-            raise ChannelHostDenied(
-                "insecure http:// channel endpoints require explicit host allowlisting"
-            )
-    return url.rstrip("/")
-
-
 def resolve_pinned_channel_ips(
     host_or_url: str,
     *,
@@ -204,24 +155,26 @@ def resolve_pinned_channel_ips(
     host_allowlist: Sequence[str] = (),
     resolver: DnsResolver | None = None,
 ) -> tuple[str, list[str]]:
-    """Resolve and validate every IP at connection time, returning (host, pinned_ips)."""
+    """Resolve and validate every IP at connection time, enforcing public global IPs only."""
+    _ = allow_insecure_http_hosts, host_allowlist
     if "://" in host_or_url:
-        normalized_url = validate_channel_endpoint_url(
-            host_or_url, allow_insecure_http_hosts=allow_insecure_http_hosts
-        )
-        host = urlsplit(normalized_url).hostname or ""
+        parsed = urlsplit(host_or_url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise ChannelHostDenied("notification channels require public HTTPS URLs")
+        host = parsed.hostname
     else:
         host = host_or_url.strip()
         if not host:
             raise ChannelHostDenied("empty channel host")
 
-    normalized_allowlist = normalize_channel_allowlist(host_allowlist)
-    host_allowed = _host_matches_entries(host, normalized_allowlist)
+    normalized_host = host.lower().rstrip(".")
+    if normalized_host == "localhost" or normalized_host.endswith(".localhost"):
+        raise ChannelHostDenied("localhost is forbidden for notification channels")
 
     try:
-        raw_ips = [str(_unwrap_ip(ipaddress.ip_address(host)))]
+        raw_ips = [str(_unwrap_ip(ipaddress.ip_address(normalized_host)))]
     except ValueError:
-        raw_ips = (resolver or _default_dns_resolve)(host)
+        raw_ips = (resolver or _default_dns_resolve)(normalized_host)
 
     pinned: list[str] = []
     for raw_ip in raw_ips:
@@ -231,19 +184,12 @@ def resolve_pinned_channel_ips(
             raise ChannelHostDenied("channel DNS returned an invalid address") from exc
         if _hard_blocked(addr):
             raise ChannelHostDenied(
-                "channel target resolves to a forbidden address (loopback/link-local/reserved)"
+                "notification target resolves to a non-public address"
             )
-        if addr.is_private or not addr.is_global:
-            if not (
-                host_allowed or _address_matches_entries(addr, normalized_allowlist)
-            ):
-                raise ChannelHostDenied(
-                    "channel target resolves to a private network not in NOTIFICATION_CHANNEL_HOST_ALLOWLIST"
-                )
         pinned.append(str(addr))
     if not pinned:
         raise ChannelHostDenied("channel target resolved to no usable addresses")
-    return host, pinned
+    return normalized_host, pinned
 
 
 def build_pinned_network_backend(
@@ -251,7 +197,7 @@ def build_pinned_network_backend(
     host_allowlist: Sequence[str] = (),
     resolver: DnsResolver | None = None,
 ):
-    """Build an httpcore AsyncNetworkBackend that pins TCP dials to validated IPs."""
+    """Build an httpcore AsyncNetworkBackend that pins TCP dials to validated public IPs."""
     import httpcore
 
     class _PinnedChannelBackend(httpcore.AsyncNetworkBackend):

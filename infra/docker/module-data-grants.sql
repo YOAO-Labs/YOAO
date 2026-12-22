@@ -6824,9 +6824,8 @@ ALTER FUNCTION yoao_notifications_v1._channel_public_projection(
 ) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.list_notification_channels(boolean) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.get_notification_channel(text) OWNER TO :"notifications_owner";
-ALTER FUNCTION yoao_notifications_v1.register_notification_channel(jsonb) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.transition_notification_channel(jsonb) OWNER TO :"notifications_owner";
-ALTER FUNCTION yoao_notifications_v1.open_notification_channel_secret(text) OWNER TO :"notifications_owner";
+ALTER FUNCTION yoao_notifications_v1.open_notification_channel_config(text) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.open_user_channel_binding_secret(uuid,text) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.list_user_channel_bindings(uuid) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.upsert_user_channel_binding(jsonb) OWNER TO :"notifications_owner";

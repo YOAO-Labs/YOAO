@@ -4,7 +4,6 @@ import type {
   NotificationChannelAdminListOut,
   NotificationChannelAdminOut,
   NotificationChannelProbeOut,
-  NotificationChannelRegisterIn,
   NotificationChannelTransitionIn,
   NotificationChannelUpdateIn,
   UserChannelBindingUpsertIn,
@@ -19,7 +18,6 @@ export type {
   NotificationChannelAdminListOut,
   NotificationChannelAdminOut,
   NotificationChannelProbeOut,
-  NotificationChannelRegisterIn,
   NotificationChannelTransitionIn,
   NotificationChannelUpdateIn,
   UserChannelBindingUpsertIn,
@@ -36,8 +34,6 @@ export const notificationChannelsApi = {
     );
     return res.items;
   },
-  registerAdmin: (payload: NotificationChannelRegisterIn) =>
-    apiClient.silentPost<NotificationChannelAdminOut>("/admin/notification-channels", payload),
   updateAdmin: (channelId: string, payload: NotificationChannelUpdateIn) =>
     apiClient.patch<NotificationChannelAdminOut>(
       `/admin/notification-channels/${encodeURIComponent(channelId)}`,
@@ -55,11 +51,6 @@ export const notificationChannelsApi = {
   disableAdmin: (channelId: string, expectedRevision: number) =>
     apiClient.silentPost<NotificationChannelAdminOut>(
       `/admin/notification-channels/${encodeURIComponent(channelId)}/disable`,
-      { expected_revision: expectedRevision } satisfies NotificationChannelTransitionIn,
-    ),
-  retireAdmin: (channelId: string, expectedRevision: number) =>
-    apiClient.silentPost<NotificationChannelAdminOut>(
-      `/admin/notification-channels/${encodeURIComponent(channelId)}/retire`,
       { expected_revision: expectedRevision } satisfies NotificationChannelTransitionIn,
     ),
   listUserChannels: async (): Promise<UserNotificationChannelOut[]> => {

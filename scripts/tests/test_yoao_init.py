@@ -238,9 +238,9 @@ class YoaoCredentialsInitTests(unittest.TestCase):
 
     def test_backup_restore_and_two_phase_rotation_with_real_consumers(self) -> None:
         from app.modules.notifications.channel_crypto import (
-            decrypt_channel_token,
-            encrypt_channel_token,
-            reencrypt_channel_token,
+            decrypt_channel_config,
+            encrypt_channel_config,
+            reencrypt_channel_config,
         )
         from yoao_inference.gpu.signing import GPUAdmissionTokenSigner
         from yoao_storage_gateway.connectors.crypto import (
@@ -263,9 +263,11 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         old_notif_key = notif_path.read_text(encoding="utf-8").strip()
         old_conn_key = conn_path.read_text(encoding="utf-8").strip()
 
-        notif_ct = encrypt_channel_token(
-            "notif-bearer-secret-1234567890", old_notif_key
-        )
+        org_cfg = {
+            "app_id": "cli_test1234",
+            "app_secret": "notif-app-secret-1234567890",
+        }
+        notif_ct = encrypt_channel_config(org_cfg, old_notif_key)
         conn_ct = encrypt_secret({"access_key": "ak", "secret_key": "sk"}, old_conn_key)
 
         backup_dir = self.root / "backup-1"
@@ -283,10 +285,10 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         )
         staged_notif_key = notif_path.read_text(encoding="utf-8").strip()
         self.assertEqual(
-            decrypt_channel_token(notif_ct, staged_notif_key),
-            "notif-bearer-secret-1234567890",
+            decrypt_channel_config(notif_ct, staged_notif_key),
+            org_cfg,
         )
-        notif_ct_new = reencrypt_channel_token(notif_ct, staged_notif_key)
+        notif_ct_new = reencrypt_channel_config(notif_ct, staged_notif_key)
         rotate_credential(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
@@ -294,10 +296,10 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             phase="finalize",
         )
         self.assertEqual(
-            decrypt_channel_token(
+            decrypt_channel_config(
                 notif_ct_new, notif_path.read_text(encoding="utf-8").strip()
             ),
-            "notif-bearer-secret-1234567890",
+            org_cfg,
         )
 
         rotate_credential(

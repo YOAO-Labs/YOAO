@@ -408,10 +408,16 @@ def test_normalize_plugin_allowlist_enforces_loopback_and_ssrf_rules():
         ["127.0.0.1", "localhost", "::1"],
     ) == ["127.0.0.1", "localhost", "::1"]
 
-    with pytest.raises(ValueError, match="回环"):
+    with pytest.raises(ValueError, match="不支持"):
         normalize_plugin_allowlist(
             "notification_channel_host_allowlist",
-            ["127.0.0.1"],
+            ["10.0.0.1"],
+        )
+
+    with pytest.raises(ValueError, match="不支持"):
+        normalize_plugin_allowlist(
+            "notification_channel_allow_insecure_http_hosts",
+            ["10.0.0.1"],
         )
 
     with pytest.raises(ValueError, match="链路本地"):
@@ -644,12 +650,14 @@ async def test_project_admin_instances_and_start_rbac_and_gates(monkeypatch):
         "description": None,
         "homepage": None,
         "source_tier": "official",
-        "mode": "direct",
-        "status": "prepared",
+        "mode": "builtin_org",
+        "builtin_driver": "feishu_dm",
+        "status": "disabled",
         "revision": 1,
-        "capabilities": ["deliver"],
-        "endpoint_url": "http://10.0.0.77:9200",
-        "auth_token_sha256": "f" * 64,
+        "has_config": True,
+        "config_hint": "App ID: cli_****1234",
+        "needs_reauth": False,
+        "capabilities": ["deliver", "verify_address"],
     }
 
     class FakeChannelStore:
@@ -989,20 +997,6 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         "capabilities": ["import", "export"],
         "extension": {"format_id": "labelme-json"},
     }
-    channel_manifest = {
-        "manifest_schema": "yoao-extension-manifest/v1",
-        "extension_point": "notification_channel",
-        "plugin_id": "yoao-feishu-dm",
-        "version": "1.0.0",
-        "display_name": "飞书私信",
-        "description": "飞书通知渠道",
-        "publisher": "YOAO Official",
-        "license": "MIT",
-        "protocol_version": "yoao-notification-channel/v1",
-        "entrypoint": ["node", "/app/src/server.mjs"],
-        "capabilities": ["deliver", "verify_address"],
-        "extension": {"channel_id": "feishu_dm"},
-    }
     yolo_pyproject = (
         "[project]\n"
         'name = "yoao-yolo-plugin"\n'
@@ -1040,11 +1034,6 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         ).encode("utf-8"),
         "plugins/format-adapter/labelme-json/README.zh-CN.md": b"# LabelMe\n",
         "plugins/format-adapter/labelme-json/icon.png": valid_png,
-        "plugins/notification-channel/feishu-dm/manifest.json": json.dumps(
-            channel_manifest
-        ).encode("utf-8"),
-        "plugins/notification-channel/feishu-dm/README.zh-CN.md": b"# Feishu\n",
-        "plugins/notification-channel/feishu-dm/icon.png": valid_png,
     }
 
 
@@ -1084,13 +1073,12 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert res1.removed_ids == []
     assert res1.updated_ids == []
     assert res1.unchanged_count == 0
-    assert len(res1.items) == 5
+    assert len(res1.items) == 4
     assert set(res1.added_ids) == {
         "yoao.theme.github",
         "yolo",
         "yoao.trainer.libreyolo",
         "yoao.format.labelme-json",
-        "yoao-feishu-dm",
     }
 
     by_id = {item.catalog_id: item for item in res1.items}
@@ -1135,10 +1123,6 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
         "yoao.format.labelme-json",
         "labelme-json",
     ]
-    assert by_id["yoao-feishu-dm"].match_plugin_ids == [
-        "yoao-feishu-dm",
-        "feishu_dm",
-    ]
     assert by_id["yoao.trainer.libreyolo"].icon_data_url is not None
     assert by_id["yoao.trainer.libreyolo"].icon_data_url.startswith(
         "data:image/png;base64,"
@@ -1147,12 +1131,12 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     cached_after = get_cached_official_plugin_catalog(cache_dir=cache_dir)
     assert cached_after.cached is True
     assert cached_after.commit_sha == "1" * 40
-    assert len(cached_after.items) == 5
+    assert len(cached_after.items) == 4
 
     blobs_v2 = {
         k: v
         for k, v in blobs_v1.items()
-        if not k.startswith("plugins/notification-channel/feishu-dm/")
+        if not k.startswith("plugins/format-adapter/labelme-json/")
     }
     blobs_v2["plugins/inference/yolo/pyproject.toml"] = (
         "[project]\n"
@@ -1186,8 +1170,8 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     )
     assert res2.added_ids == ["rapidocr"]
     assert res2.updated_ids == ["yolo"]
-    assert res2.removed_ids == ["yoao-feishu-dm"]
-    assert res2.unchanged_count == 3
+    assert res2.removed_ids == ["yoao.format.labelme-json"]
+    assert res2.unchanged_count == 2
     rapidocr = next(i for i in res2.items if i.catalog_id == "rapidocr")
     assert rapidocr.license == "Apache-2.0"
 
@@ -1236,7 +1220,7 @@ async def test_sync_official_plugin_catalog_isolates_invalid_entries_and_preserv
         json_fetcher=jf,
         bytes_fetcher=bf,
     )
-    assert len(res.items) == 5
+    assert len(res.items) == 4
     assert len(res.warnings) == 2
     assert any("lowcontrast" in w and "WCAG" in w for w in res.warnings)
     assert any("trainer/broken" in w for w in res.warnings)
@@ -1258,7 +1242,7 @@ async def test_sync_official_plugin_catalog_isolates_invalid_entries_and_preserv
     preserved = get_cached_official_plugin_catalog(cache_dir=cache_dir)
     assert preserved.cached is True
     assert preserved.commit_sha == "3" * 40
-    assert len(preserved.items) == 5
+    assert len(preserved.items) == 4
 
 
 @pytest.mark.asyncio
@@ -1878,10 +1862,11 @@ def test_custom_theme_plugin_preference_accepts_bilingual_docs_and_legacy_payloa
 
 
 @pytest.mark.asyncio
-async def test_notification_channel_delivery_worker_loads_db_allowlists(monkeypatch):
+async def test_notification_channel_delivery_worker_uses_builtin_dispatchers(
+    monkeypatch,
+):
     from contextlib import asynccontextmanager
     from app.services import notification_channel_delivery as delivery_mod
-    from app.services import plugin_egress_settings as egress_mod
     from app.services.system_settings_service import SystemSettingsService
 
     captured: dict[str, object] = {}
@@ -1890,44 +1875,32 @@ async def test_notification_channel_delivery_worker_loads_db_allowlists(monkeypa
     async def fake_session_factory():
         yield object()
 
-    async def fake_get_allowlists(_db):
-        return (["notify-gw.internal"], ["notify-gw.internal"])
-
-    async def fake_get_personal_allowlist(_db):
-        return ["hooks.example.com"]
-
     async def fake_frontend_base(_db):
         return "https://yoao.example.com"
 
-    def fake_build_client(*, host_allowlist=None, allow_insecure_http_hosts=None):
-        captured["host_allowlist"] = list(host_allowlist or [])
-        captured["allow_insecure_http_hosts"] = list(allow_insecure_http_hosts or [])
-        return object()
-
     class FakeWorker:
         def __init__(
-            self, data, http_client, *, encryption_key, personal_dispatcher=None
+            self,
+            data,
+            *,
+            encryption_key,
+            org_dispatcher=None,
+            personal_dispatcher=None,
         ):
             captured["encryption_key"] = encryption_key
-            captured["personal_allowlist"] = (
-                list(personal_dispatcher._custom_egress_allowlist)
+            captured["org_public_base"] = (
+                org_dispatcher._public_base_url if org_dispatcher is not None else None
+            )
+            captured["personal_public_base"] = (
+                personal_dispatcher._public_base_url
                 if personal_dispatcher is not None
-                else []
+                else None
             )
 
         async def run_once(self):
             return {"claimed": 0, "delivered": 0}
 
-    monkeypatch.setattr(
-        egress_mod, "get_notification_channel_allowlists", fake_get_allowlists
-    )
-    monkeypatch.setattr(
-        egress_mod,
-        "get_personal_notification_egress_allowlist",
-        fake_get_personal_allowlist,
-    )
     monkeypatch.setattr(SystemSettingsService, "frontend_base_url", fake_frontend_base)
-    monkeypatch.setattr(delivery_mod, "build_channel_http_client", fake_build_client)
     monkeypatch.setattr(delivery_mod, "NotificationChannelDeliveryWorker", FakeWorker)
     monkeypatch.setattr(
         delivery_mod, "optional_notification_secret", lambda *_args: None
@@ -1937,9 +1910,8 @@ async def test_notification_channel_delivery_worker_loads_db_allowlists(monkeypa
         session_factory=fake_session_factory
     )
     assert result == {"claimed": 0, "delivered": 0}
-    assert captured["host_allowlist"] == ["notify-gw.internal"]
-    assert captured["allow_insecure_http_hosts"] == ["notify-gw.internal"]
-    assert captured["personal_allowlist"] == ["hooks.example.com"]
+    assert captured["org_public_base"] == "https://yoao.example.com"
+    assert captured["personal_public_base"] == "https://yoao.example.com"
 
 
 @pytest.mark.asyncio
@@ -1962,6 +1934,8 @@ async def test_list_user_notification_channels_includes_enabled_event_counts(
                     "description": None,
                     "homepage": None,
                     "source_tier": "official",
+                    "mode": "builtin_org",
+                    "builtin_driver": "feishu_dm",
                     "status": "active",
                     "capabilities": ["deliver", "verify_address"],
                     "address_schema": {

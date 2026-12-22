@@ -40,6 +40,10 @@
 
 ### Changed
 
+- 通知渠道退出插件容器部署体系，改为平台内置出站集成（前向 Alembic 迁移 `bo0576`，同步更新 [ADR-0217](docs/adr/0217-notification-channel-managed-deploy-and-personal-channels.md)）：
+  - 飞书私信（`feishu_dm`）、钉钉企业通知（`dingtalk_dm`）、企业微信应用通知（`wecom_dm`）收口为平台内置组织出站驱动（`mode = 'builtin_org'`），超级管理员仅填写供应商必需字段（飞书 `App ID`/`App Secret`、钉钉 `AppKey`/`AppSecret`/`RobotCode`、企微 `CorpID`/`AgentId`/`Secret`）并启用即可生效，无需部署通知容器、监听端口或维护入站令牌；成员在同页绑定 `open_id`/`user_id`/`userid` 并管理事件订阅。
+  - 8 种个人内置出站通道（飞书/钉钉/企微机器人、WxPusher、Server酱、Bark、Slack、自定义 Webhook）保持可用；普通成员自填的自定义 Webhook 与自建 Bark 地址在保存、验证与实际投递统一执行公网 HTTPS 与拨号 IP 固定校验，不再依赖人工域名白名单。
+  - 删除 `yoao-notification-channel/v1`、`direct`/`managed` 通知服务模式、4 项通知容器部署动作、2 项通知服务出站白名单（`notification_channel_host_allowlist` / `notification_channel_allow_insecure_http_hosts`）、`NotificationChannelConnectModal` 与 `NotificationChannelDeployModal`、`POST /api/v1/admin/notification-channels` 与 `POST /api/v1/admin/notification-channels/{channel_id}/retire`；升级时结清旧待投递作业并保留成员绑定、订阅与历史投递，旧官方渠道标为待重新授权且不复用旧入站令牌。
 - 格式适配器插件统一为 `yoao-format-adapter/stdio-v1` 按作业子进程/沙箱协议，移除格式 HTTP 接入全链路（前向 Alembic 迁移 `bo0575`）：
   - 官方 `LabelMe JSON` 格式适配器改为在「插件市场」一次点击启用并通过断网受限子进程按需运行，无需 Docker、长驻进程、监听端口、Bearer 令牌或系统加密密钥；大体积（> 32 MiB）导入导出改为流式 NDJSON 分块与受限媒体句柄传输，并继续冻结 `installation_id`、`revision` 与 `artifact_sha256` 制品摘要。
   - 新增「安装格式插件包」弹窗，支持管理员通过本地归档上传或 URL 暂存预检并固化不可变第三方格式制品；第三方格式仅在可证明断网、只读包、限资源隔离环境（宿主机 `bwrap` 或在线宿主 Deployer Runner 临时容器）执行，隔离不可用时直接拒绝（`503 format_adapter_isolation_unavailable`），不退回裸进程。

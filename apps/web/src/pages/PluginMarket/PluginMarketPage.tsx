@@ -26,15 +26,14 @@ import {
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { authApi, type CustomThemePluginPreference, type UserPreferences } from "@/api/auth";
 import { ApiError } from "@/api/client";
-import { notificationChannelsApi } from "@/api/notificationChannels";
+import {
+  notificationChannelsApi,
+  type NotificationChannelUpdateIn,
+} from "@/api/notificationChannels";
 import { notificationsApi } from "@/api/notifications";
 import {
-  PLUGIN_SETTINGS_QUERY_KEY,
-  pluginSettingsApi,
-  type PluginAllowlistKey,
-} from "@/api/pluginSettings";
-import {
   pluginsApi,
+  type CustomCatalogExtensionPoint,
   type CustomPluginCatalogEntryOut,
   type CustomPluginCatalogUpsertRequest,
   type ManageablePluginInstanceOut,
@@ -58,6 +57,7 @@ import {
   readLegacyCustomCatalogCandidates,
   type LegacyCustomCatalogCandidate,
 } from "./legacyCustomCatalogMigration";
+import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
 import { PluginCatalogView } from "./PluginCatalogView";
 import type { PluginContainerDeployTarget, PluginDeployModalState } from "./PluginDeployJobViews";
@@ -92,6 +92,7 @@ import {
   type PluginCatalogView as PluginCatalogViewMode,
   type PluginDetailTab,
   type PublicBackendPluginStatusItem,
+  type RegisterableExtensionPoint,
   type StaticCatalogPluginManifest,
   type TrainerPluginRecord,
   type UserNotificationChannelRecord,
@@ -124,6 +125,7 @@ type RefreshableThirdPartyTarget =
   | {
       store: "platform_catalog";
       item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>;
+      extensionPoint: CustomCatalogExtensionPoint;
       sourceUrl: string;
       expectedRevision: number;
     };
@@ -161,7 +163,7 @@ async function inspectThirdPartyTarget(
         source_type: "url",
         source_url: target.sourceUrl,
         catalog_id: target.item.catalogId,
-        extension_point: target.item.category,
+        extension_point: target.extensionPoint,
         expected_revision: target.expectedRevision,
       });
       return {
@@ -319,7 +321,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const [approvedAssetIds, setApprovedAssetIds] = useState<ReadonlySet<string>>(() => new Set());
   const [quiescedRevisions, setQuiescedRevisions] = useState<Record<string, number>>({});
   const [probingUid, setProbingUid] = useState<string | null>(null);
-  const [probeMessages, setProbeMessages] = useState<Record<string, string>>({});
+  const [probeResults, setProbeResults] = useState<Record<string, OrgChannelProbeFeedback>>({});
   const [confirmState, setConfirmState] = useState<{
     entry: InstalledPluginEntry;
     kind: GovernanceConfirmKind;
@@ -330,10 +332,13 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const [refreshingCustomPluginId, setRefreshingCustomPluginId] = useState<string | null>(null);
   const [enablingRecommendedChannel, setEnablingRecommendedChannel] = useState(false);
 
-  const openRegisterModal = (prefill: PlatformRegisterPrefill | BackendExtensionPoint) => {
+  const openRegisterModal = (prefill: PlatformRegisterPrefill | RegisterableExtensionPoint) => {
     if (typeof prefill === "string") {
       setRegisterPrefill(null);
       patchUrl({ installUrl: "", ext: prefill, register: prefill });
+      return;
+    }
+    if (prefill.extensionPoint === "notification_channel") {
       return;
     }
     setRegisterPrefill(prefill);
@@ -395,7 +400,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         description: item.description ?? null,
         homepage: item.homepage ?? null,
         source_tier: item.source_tier === "official" ? "official" : "third_party",
-        mode: item.mode ?? "direct",
+        mode: item.mode === "builtin_org" ? "builtin_org" : "builtin_personal",
         builtin_driver: item.builtin_driver ?? null,
         status: item.status === "active" ? "active" : "disabled",
         capabilities: item.capabilities ?? [],
@@ -499,20 +504,17 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     isSuperAdmin &&
     (inGovernanceView ||
       url.detail.startsWith("notification_channel:") ||
-      (inSetupTab && selectedPluginItem?.category === "notification_channel") ||
-      deployModalState.kind === "notification_channel");
+      (inSetupTab && selectedPluginItem?.category === "notification_channel"));
 
   const needDeployerStatus =
     isSuperAdmin &&
     (inGovernanceView ||
       Boolean(url.detail) ||
-      inSetupTab ||
+      (inSetupTab &&
+        (selectedPluginItem?.category === "inference" ||
+          selectedPluginItem?.category === "trainer")) ||
       deployModalState.kind !== "closed" ||
       sshManageTarget !== null);
-
-  const needPluginSettings =
-    isSuperAdmin &&
-    (url.register === "notification_channel" || deployModalState.kind === "notification_channel");
 
   const manageableInstancesQ = useQuery({
     queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY,
@@ -549,14 +551,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       setPoliteNotice(`推理容器「${trackedStartJob.instanceName}」已启动并激活`);
     }
   }, [trackedStartJobQ.data, trackedStartJob, queryClient]);
-
-  const pluginSettingsQ = useQuery({
-    queryKey: PLUGIN_SETTINGS_QUERY_KEY,
-    queryFn: () => pluginSettingsApi.get(),
-    staleTime: 60_000,
-    enabled: needPluginSettings,
-    retry: false,
-  });
 
   const inferenceAdminQ = useQuery({
     queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
@@ -850,8 +844,9 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       if (isSuperAdmin) {
         for (const item of platformCustomCatalogItems) {
           if (
-            item.category !== "ui_theme" &&
-            item.category !== "workbench_preset" &&
+            (item.category === "inference" ||
+              item.category === "trainer" ||
+              item.category === "format_adapter") &&
             item.customCatalogSourceType === "url" &&
             item.installedFromUrl &&
             !seenIds.has(item.catalogId)
@@ -860,6 +855,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             thirdPartyTargets.push({
               store: "platform_catalog",
               item,
+              extensionPoint: item.category,
               sourceUrl: item.installedFromUrl,
               expectedRevision: item.customCatalogRevision ?? 1,
             });
@@ -1093,7 +1089,12 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
 
   const handleRefreshCustomUrlPlugin = async (item: StaticCatalogPluginManifest) => {
     if (!item.installedFromUrl || item.installedFromUrl.startsWith("manual://")) return;
-    if (item.category !== "ui_theme" && (!isSuperAdmin || item.category === "workbench_preset")) {
+    if (
+      item.category !== "ui_theme" &&
+      (!isSuperAdmin ||
+        item.category === "workbench_preset" ||
+        item.category === "notification_channel")
+    ) {
       return;
     }
     setRefreshingCustomPluginId(item.catalogId);
@@ -1108,6 +1109,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           : {
               store: "platform_catalog",
               item,
+              extensionPoint: item.category as CustomCatalogExtensionPoint,
               sourceUrl: item.installedFromUrl,
               expectedRevision: item.customCatalogRevision ?? 1,
             },
@@ -1223,31 +1225,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         kind: "error",
       });
     }
-  };
-
-  const handleAllowlistNotificationHost = async (host: string, allowInsecureHttp: boolean) => {
-    const current = pluginSettingsQ.data ?? (await pluginSettingsApi.get());
-    const findEntries = (key: PluginAllowlistKey) =>
-      current.allowlists.find((item) => item.key === key)?.entries ?? [];
-    const nextHosts = Array.from(
-      new Set([...findEntries("notification_channel_host_allowlist"), host]),
-    );
-    const allowlistsPatch: Partial<Record<PluginAllowlistKey, string[]>> = {
-      notification_channel_host_allowlist: nextHosts,
-    };
-    if (allowInsecureHttp) {
-      allowlistsPatch.notification_channel_allow_insecure_http_hosts = Array.from(
-        new Set([...findEntries("notification_channel_allow_insecure_http_hosts"), host]),
-      );
-    }
-    const updated = await pluginSettingsApi.updateAllowlists({
-      expected_version: current.version,
-      allowlists: allowlistsPatch,
-    });
-    queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, updated);
-    const msg = `已将 ${host} 加入通知渠道出网白名单`;
-    setPoliteNotice(msg);
-    pushToast({ msg, kind: "success" });
   };
 
   const handleVerifyChannelAddress = async (channelId: string) => {
@@ -1368,9 +1345,10 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         } else if (action === "disable") {
           await notificationChannelsApi.disableAdmin(entry.primaryId, entry.revision);
         } else {
-          await notificationChannelsApi.retireAdmin(entry.primaryId, entry.revision);
+          return;
         }
         await queryClient.invalidateQueries({ queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY });
+        await queryClient.invalidateQueries({ queryKey: userChannelsKey });
       }
       await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
       const msg =
@@ -1767,9 +1745,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     } else if (target.kind === "trainer") {
       const { kind: _kind, ...prefill } = target;
       setDeployModalState({ kind: "trainer", prefill });
-    } else if (target.kind === "notification_channel") {
-      const { kind: _kind, ...prefill } = target;
-      setDeployModalState({ kind: "notification_channel", prefill });
     } else {
       const { kind: _kind, ...prefill } = target;
       setDeployModalState({ kind: "build_image", prefill });
@@ -1864,35 +1839,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       });
       return;
     }
-    if (job.action === "deploy_notification_channel_container") {
-      setDeployModalState({
-        kind: "notification_channel",
-        prefill: {
-          catalogId:
-            typeof summary.catalog_id === "string"
-              ? summary.catalog_id
-              : selectedPluginItem?.catalogId,
-          channelId: typeof summary.channel_id === "string" ? summary.channel_id : undefined,
-          displayName:
-            typeof summary.display_name === "string"
-              ? summary.display_name
-              : selectedPluginItem?.displayName,
-          image: typeof summary.image === "string" ? summary.image : undefined,
-          deployment: job.deployment,
-          hostPort: typeof summary.host_port === "number" ? summary.host_port : undefined,
-          rateLimitPerMinute:
-            typeof summary.rate_limit_per_minute === "number"
-              ? summary.rate_limit_per_minute
-              : undefined,
-          sourceTier:
-            summary.source_tier === "official" || summary.source_tier === "third_party"
-              ? summary.source_tier
-              : undefined,
-          isRetry: true,
-        },
-      });
-      return;
-    }
     if (job.action === "build_plugin_image") {
       setDeployModalState({
         kind: "build_image",
@@ -1949,32 +1895,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       });
       return;
     }
-    const isNotif =
-      selectedPluginItem?.category === "notification_channel" ||
-      resultPluginId.includes("dm") ||
-      resultRepo.includes("notification") ||
-      resultRepo.includes("feishu") ||
-      resultRepo.includes("dingtalk") ||
-      resultRepo.includes("wecom");
-    if (isNotif && !isTrainer) {
-      const matchedChannelId =
-        selectedPluginItem?.category === "notification_channel"
-          ? selectedPluginItem.backendBinding.matchPluginIds[0]
-          : undefined;
-      setDeployModalState({
-        kind: "notification_channel",
-        prefill: {
-          catalogId: selectedPluginItem?.catalogId,
-          channelId: matchedChannelId,
-          displayName: selectedPluginItem?.displayName,
-          description: selectedPluginItem?.summary,
-          homepage: selectedPluginItem?.homepage,
-          image: imageRef,
-          sourceTier: selectedPluginItem?.sourceTier === "third_party" ? "third_party" : "official",
-        },
-      });
-      return;
-    }
     const baseName = (
       (job.request_summary && typeof job.request_summary.catalog_id === "string"
         ? job.request_summary.catalog_id
@@ -1999,9 +1919,8 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     entry: InstalledPluginEntry,
     action: ManagedContainerActionKind,
   ) => {
-    const isNotifAction = action.endsWith("_notification_channel_container");
     const status = deployerStatusQ.data;
-    const ownerNode = ownedContainerNodeMap.get(isNotifAction ? entry.uid : entry.primaryId);
+    const ownerNode = ownedContainerNodeMap.get(entry.primaryId);
     if (!ownerNode || !ownerNode.available) {
       pushToast({
         msg:
@@ -2031,34 +1950,19 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             ? isUvManaged
               ? "卸载受管推理实例"
               : "卸载推理容器"
-            : action === "logs_inference_container"
-              ? isUvManaged
-                ? "查看受管进程日志"
-                : "查看容器日志"
-              : action === "start_notification_channel_container"
-                ? "启动通知渠道容器"
-                : action === "stop_notification_channel_container"
-                  ? "停止通知渠道容器"
-                  : "退役通知渠道容器";
+            : isUvManaged
+              ? "查看受管进程日志"
+              : "查看容器日志";
     try {
       const created = await adminPluginDeploymentsApi.submitJob({
         action,
         expected_deployment: ownerNode.deployment,
         expected_runner_id: ownerNode.runner_id,
-        ...(isNotifAction
-          ? {
-              manage_notification_channel: {
-                channel_id: entry.primaryId,
-                expected_revision: entry.revision,
-              },
-            }
-          : {
-              manage_inference: {
-                installation_id: entry.primaryId,
-                expected_revision: entry.revision,
-                ...(action === "logs_inference_container" ? { tail: 120 } : {}),
-              },
-            }),
+        manage_inference: {
+          installation_id: entry.primaryId,
+          expected_revision: entry.revision,
+          ...(action === "logs_inference_container" ? { tail: 120 } : {}),
+        },
       });
       setDeployModalState({
         kind: "job",
@@ -2092,24 +1996,16 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     const isInfContainer =
       entry.extensionPoint === "inference" &&
       (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv");
-    const isNotifContainer =
-      entry.extensionPoint === "notification_channel" && entry.runtimeKind === "container";
     const runnerOwnsInf =
       isInfContainer &&
       Boolean(deployerStatusQ.data?.available) &&
       ownedContainerIds.has(entry.primaryId);
-    const runnerOwnsNotif =
-      isNotifContainer &&
-      Boolean(deployerStatusQ.data?.available) &&
-      ownedContainerIds.has(entry.uid);
     const sshOwned = sshTargetMap.get(entry.primaryId);
     if (nextChecked) {
       if (isInfContainer && sshOwned) {
         openSshManageModal(entry, "restart");
       } else if (isInfContainer && runnerOwnsInf) {
         void handleManagedContainerAction(entry, "start_inference_container");
-      } else if (isNotifContainer && runnerOwnsNotif) {
-        void handleManagedContainerAction(entry, "start_notification_channel_container");
       } else {
         void mutateEntryStatus(entry, "enable");
       }
@@ -2121,10 +2017,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     }
     if (isInfContainer && runnerOwnsInf) {
       void handleManagedContainerAction(entry, "stop_inference_container");
-      return;
-    }
-    if (isNotifContainer && runnerOwnsNotif) {
-      void handleManagedContainerAction(entry, "stop_notification_channel_container");
       return;
     }
     setConfirmState({ entry, kind: "disable" });
@@ -2254,11 +2146,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     item: StaticCatalogPluginManifest,
     jobs: readonly PluginDeployJobOut[],
   ): PluginDeployJobOut[] => {
-    if (
-      item.category !== "inference" &&
-      item.category !== "trainer" &&
-      item.category !== "notification_channel"
-    ) {
+    if (item.category !== "inference" && item.category !== "trainer") {
       return [];
     }
     const tokens = new Set<string>(
@@ -2301,40 +2189,13 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       action === "stop_inference_container" ||
       action === "retire_inference_container" ||
       action === "logs_inference_container";
-    const isNotifAction = (action: PluginDeployJobOut["action"]) =>
-      action === "deploy_notification_channel_container" ||
-      action === "start_notification_channel_container" ||
-      action === "stop_notification_channel_container" ||
-      action === "retire_notification_channel_container";
 
     return jobs.filter((job) => {
-      if (
-        item.category === "inference" &&
-        (isTrainerAction(job.action) || isNotifAction(job.action))
-      )
-        return false;
-      if (
-        item.category === "trainer" &&
-        (isInferenceAction(job.action) || isNotifAction(job.action))
-      )
-        return false;
-      if (
-        item.category === "notification_channel" &&
-        (isInferenceAction(job.action) || isTrainerAction(job.action))
-      )
-        return false;
+      if (item.category === "inference" && isTrainerAction(job.action)) return false;
+      if (item.category === "trainer" && isInferenceAction(job.action)) return false;
 
       const summary = job.request_summary ?? {};
       const result = job.result ?? {};
-      const channelId =
-        typeof summary.channel_id === "string"
-          ? summary.channel_id.trim().toLowerCase()
-          : typeof result.channel_id === "string"
-            ? result.channel_id.trim().toLowerCase()
-            : null;
-      if (channelId && item.category === "notification_channel") {
-        if (tokens.has(channelId)) return true;
-      }
       const installId =
         typeof summary.installation_id === "string"
           ? summary.installation_id
@@ -2510,16 +2371,19 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           return {
             checked: false,
             disabled: true,
-            label: item.backendBinding.builtinPersonalChannel
-              ? "未开通"
-              : item.category === "format_adapter"
-                ? "未安装"
-                : "未部署",
-            title: item.backendBinding.builtinPersonalChannel
-              ? "尚未在当前数据库预置该内置通道，完成最新数据库迁移后即可一键开启"
-              : item.category === "format_adapter"
-                ? "尚未安装该格式插件包，请点击「安装格式插件包」上传或从链接安装"
-                : "尚未部署实例，请进入插件详情「部署与启动」完成部署",
+            label:
+              item.backendBinding.builtinPersonalChannel || item.backendBinding.builtinOrgChannel
+                ? "未开通"
+                : item.category === "format_adapter"
+                  ? "未安装"
+                  : "未部署",
+            title: item.backendBinding.builtinOrgChannel
+              ? "请进入详情页「组织凭据与启停」填写应用凭据并启用"
+              : item.backendBinding.builtinPersonalChannel
+                ? "尚未在当前数据库预置该内置通道，完成最新数据库迁移后即可一键开启"
+                : item.category === "format_adapter"
+                  ? "尚未安装该格式插件包，请点击「安装格式插件包」上传或从链接安装"
+                  : "尚未部署实例，请进入插件详情「部署与启动」完成部署",
             onToggle: () => {},
           };
         }
@@ -2588,6 +2452,21 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           onToggle: () => {},
         };
       }
+      if (
+        targetEntry.extensionPoint === "notification_channel" &&
+        targetEntry.raw.mode === "builtin_org" &&
+        (!targetEntry.raw.has_config || Boolean(targetEntry.raw.needs_reauth))
+      ) {
+        return {
+          checked: false,
+          disabled: true,
+          label: targetEntry.raw.needs_reauth ? "需重授权" : "待配置",
+          title: targetEntry.raw.needs_reauth
+            ? "组织应用凭据需重新授权，请进入详情更新并验证"
+            : "请先进入详情填写并保存组织应用凭据",
+          onToggle: () => {},
+        };
+      }
       if (isInfContainer) {
         const assetReady = isUvTarget || Boolean(targetEntry.assetApproved);
         const canStart = targetEntry.rawStatus === "disabled" && assetReady && runnerOwns;
@@ -2649,7 +2528,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         disabled: true,
         label: match
           ? "不可开启"
-          : item.backendBinding.builtinPersonalChannel
+          : item.backendBinding.builtinPersonalChannel || item.backendBinding.builtinOrgChannel
             ? "未开通"
             : item.category === "format_adapter"
               ? item.sourceTier === "official"
@@ -2668,7 +2547,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         ? "已开启"
         : backendMatch
           ? "已关闭"
-          : item.backendBinding.builtinPersonalChannel
+          : item.backendBinding.builtinPersonalChannel || item.backendBinding.builtinOrgChannel
             ? "未开通"
             : item.category === "format_adapter"
               ? item.sourceTier === "official"
@@ -2678,6 +2557,82 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       title: "平台级插件开关由管理员控制",
       onToggle: () => {},
     };
+  };
+
+  const handleUpdateNotificationChannel = async (
+    channelId: string,
+    patch: Omit<NotificationChannelUpdateIn, "expected_revision">,
+  ) => {
+    const target = installedEntries.find(
+      (e) => e.extensionPoint === "notification_channel" && e.primaryId === channelId,
+    );
+    if (!target) return;
+    try {
+      await notificationChannelsApi.updateAdmin(channelId, {
+        expected_revision: target.revision,
+        ...patch,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
+      });
+      await queryClient.invalidateQueries({ queryKey: userChannelsKey });
+      await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+      const msg = patch.config
+        ? `组织通知渠道「${target.displayName}」应用凭据已加密保存`
+        : `通知渠道「${target.displayName}」配置已更新`;
+      setPoliteNotice(msg);
+      pushToast({ msg, kind: "success" });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        refreshGovernance();
+      }
+      pushToast({
+        msg: err instanceof Error ? err.message : "渠道配置更新失败",
+        kind: "error",
+      });
+      throw err;
+    }
+  };
+
+  const handleProbeEntry = (uid: string) => {
+    const target = installedEntries.find((e) => e.uid === uid);
+    if (!target || target.extensionPoint === "format_adapter") return;
+    setProbingUid(uid);
+    void (async () => {
+      try {
+        let feedback: OrgChannelProbeFeedback = {
+          ok: true,
+          message: "实时探活通过：端点 /health 与 /setup 响应正常。",
+        };
+        if (target.extensionPoint === "inference") {
+          const res = await adminInferencePluginsApi.probe(target.primaryId);
+          const ok = Boolean(res.healthy && res.matches_manifest);
+          feedback = {
+            ok,
+            message: ok
+              ? "实时探活通过：端点 /health 正常，/setup 声明与已冻结安装清单完全一致。"
+              : `探活发现异常或契约差异：${res.mismatch_reason || "请检查 /health 与 /setup 声明"}`,
+          };
+        } else if (target.extensionPoint === "notification_channel") {
+          const res = await notificationChannelsApi.probeAdmin(target.primaryId);
+          const ok = Boolean(res.healthy && res.setup_ok);
+          feedback = {
+            ok,
+            message: ok
+              ? `凭据验证通过：通道 ${res.display_name ?? res.channel_id ?? target.primaryId} 连通正常。`
+              : `探活异常：${res.error ?? "通道未通过连通性校验"}`,
+          };
+        }
+        setProbeResults((prev) => ({ ...prev, [uid]: feedback }));
+        setPoliteNotice(feedback.message);
+      } catch (err) {
+        const message = `探活失败：${err instanceof Error ? err.message : "网络或端点异常"}`;
+        setProbeResults((prev) => ({ ...prev, [uid]: { ok: false, message } }));
+        setPoliteNotice(message);
+      } finally {
+        setProbingUid(null);
+      }
+    })();
   };
 
   const isRefreshing =
@@ -2768,6 +2723,33 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             onUnbindChannel={(id) => void handleUnbindChannel(id)}
             onEnableRecommendedChannelEvents={(id) => void handleEnableRecommendedChannelEvents(id)}
             enablingRecommendedChannel={enablingRecommendedChannel}
+            onSaveOrgChannelConfig={
+              isSuperAdmin
+                ? (channelId, config) => handleUpdateNotificationChannel(channelId, { config })
+                : undefined
+            }
+            onProbeOrgChannel={
+              isSuperAdmin
+                ? (channelId) => handleProbeEntry(`notification_channel:${channelId}`)
+                : undefined
+            }
+            probingOrgChannelId={
+              probingUid?.startsWith("notification_channel:")
+                ? probingUid.slice("notification_channel:".length)
+                : null
+            }
+            orgChannelProbeFeedback={
+              selectedPluginItem.category === "notification_channel"
+                ? (() => {
+                    const orgEntry = resolveMatchingAdminEntries(selectedPluginItem).find(
+                      (entry) =>
+                        entry.extensionPoint === "notification_channel" &&
+                        entry.raw.mode === "builtin_org",
+                    );
+                    return orgEntry ? (probeResults[orgEntry.uid] ?? null) : null;
+                  })()
+                : null
+            }
             onOpenGovernance={(ext) => patchUrl({ plugin: "", tab: "governance", ext, q: "" })}
             onOpenEntryDetail={(entry) => patchUrl({ detail: entry.uid })}
             onToggleAdminEntry={handleToggleAdminEntry}
@@ -3069,7 +3051,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           new URLSearchParams(search).get("project_id") ??
           new URLSearchParams(search).get("project")
         }
-        pluginSettings={pluginSettingsQ.data ?? null}
         onCloseRegister={() => {
           setRegisterPrefill(null);
           patchUrl({ register: "" });
@@ -3095,35 +3076,14 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           setPoliteNotice(msg);
           pushToast({ msg, kind: "success" });
         }}
-        onSubmitNotificationChannel={async (created) => {
-          await notificationChannelsApi.registerAdmin({
-            endpoint_url: created.endpointUrl,
-            auth_token: created.authToken,
-            mode: "direct",
-            status: created.activateImmediately ? "active" : "prepared",
-            source_tier: created.sourceTier,
-            display_name: created.displayName,
-            description: created.description,
-            homepage: created.homepage,
-            rate_limit_per_minute: created.rateLimitPerMinute,
-          });
-          await queryClient.invalidateQueries({
-            queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
-          });
-          await queryClient.invalidateQueries({ queryKey: userChannelsKey });
-          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-          setRegisterPrefill(null);
-          patchUrl({ register: "" });
-          const msg = `已接入${EXTENSION_POINT_LABELS.notification_channel}插件「${created.displayName}」`;
-          setPoliteNotice(msg);
-          pushToast({ msg, kind: "success" });
-        }}
-        onAllowlistNotificationHost={handleAllowlistNotificationHost}
         governanceDetailEntry={governanceDetailEntry}
         pendingInference={pendingInference}
         probingUid={probingUid}
         probeMessage={
-          governanceDetailEntry ? (probeMessages[governanceDetailEntry.uid] ?? null) : null
+          governanceDetailEntry ? (probeResults[governanceDetailEntry.uid]?.message ?? null) : null
+        }
+        probeFeedback={
+          governanceDetailEntry ? (probeResults[governanceDetailEntry.uid] ?? null) : null
         }
         onCloseGovernanceDetail={() => patchUrl({ detail: "" })}
         onSupersededInference={followInferenceSuccessor}
@@ -3193,71 +3153,13 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             throw err;
           }
         }}
-        onUpdateChannel={async (channelId, patch) => {
-          const target = installedEntries.find(
-            (e) => e.extensionPoint === "notification_channel" && e.primaryId === channelId,
-          );
-          if (!target) return;
-          try {
-            await notificationChannelsApi.updateAdmin(channelId, {
-              expected_revision: target.revision,
-              ...patch,
-            });
-            await queryClient.invalidateQueries({
-              queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
-            });
-            await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-            const msg = patch.auth_token
-              ? `通知渠道「${channelId}」访问令牌与配置已更新`
-              : `通知渠道「${channelId}」配置已更新`;
-            setPoliteNotice(msg);
-            pushToast({ msg, kind: "success" });
-          } catch (err) {
-            if (err instanceof ApiError && err.status === 409) {
-              refreshGovernance();
-            }
-            pushToast({
-              msg: err instanceof Error ? err.message : "渠道配置更新失败",
-              kind: "error",
-            });
-            throw err;
-          }
-        }}
+        onUpdateChannel={handleUpdateNotificationChannel}
         onEnableEntry={async (entry) => {
           await mutateEntryStatus(entry, "enable");
         }}
+        onToggleEntry={handleToggleAdminEntry}
         onOpenBindChannel={(channelId) => patchUrl({ bind: channelId })}
-        onProbeEntry={(uid) => {
-          const target = installedEntries.find((e) => e.uid === uid);
-          if (!target || target.extensionPoint === "format_adapter") return;
-          setProbingUid(uid);
-          void (async () => {
-            try {
-              let message = "实时探活通过：端点 /health 与 /setup 响应正常。";
-              if (target.extensionPoint === "inference") {
-                const res = await adminInferencePluginsApi.probe(target.primaryId);
-                message =
-                  res.healthy && res.matches_manifest
-                    ? "实时探活通过：端点 /health 正常，/setup 声明与已冻结安装清单完全一致。"
-                    : `探活发现异常或契约差异：${res.mismatch_reason || "请检查 /health 与 /setup 声明"}`;
-              } else if (target.extensionPoint === "notification_channel") {
-                const res = await notificationChannelsApi.probeAdmin(target.primaryId);
-                message =
-                  res.healthy && res.setup_ok
-                    ? `实时探活通过：通道 ${res.channel_id ?? target.primaryId} 响应正常。`
-                    : `探活异常：${res.error ?? "端点未通过健康检查"}`;
-              }
-              setProbeMessages((prev) => ({ ...prev, [uid]: message }));
-              setPoliteNotice(message);
-            } catch (err) {
-              const message = `探活失败：${err instanceof Error ? err.message : "网络或端点异常"}`;
-              setProbeMessages((prev) => ({ ...prev, [uid]: message }));
-              setPoliteNotice(message);
-            } finally {
-              setProbingUid(null);
-            }
-          })();
-        }}
+        onProbeEntry={handleProbeEntry}
         confirmState={confirmState}
         onCloseConfirm={() => setConfirmState(null)}
         onQuiesceBeforeRetire={(installationId) => {

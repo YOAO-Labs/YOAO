@@ -59,6 +59,7 @@ export type PluginRuntimeKind =
   | "container"
   | "uv_venv"
   | "local_process"
+  | "builtin_org"
   | "builtin_personal"
   | "builtin"
   | "stdio";
@@ -189,6 +190,22 @@ export interface NotificationAddressSchema {
   properties: Readonly<Record<string, NotificationAddressProperty>>;
 }
 
+export interface NotificationConfigProperty {
+  type?: string;
+  title: string;
+  description?: string;
+  placeholder?: string;
+  secret?: boolean;
+  minLength?: number;
+  maxLength?: number;
+}
+
+export interface NotificationConfigSchema {
+  type?: "object";
+  required?: readonly string[];
+  properties: Readonly<Record<string, NotificationConfigProperty>>;
+}
+
 export interface NotificationChannelAdminRecord {
   id: string;
   channel_id: string;
@@ -196,15 +213,17 @@ export interface NotificationChannelAdminRecord {
   description: string | null;
   homepage: string | null;
   source_tier: ExternalPluginSourceTier;
-  mode: "direct" | "managed" | "builtin_personal";
+  mode: "builtin_org" | "builtin_personal" | "retired_legacy";
   builtin_driver?: string | null;
-  status: "prepared" | "active" | "disabled" | "retired";
+  status: "active" | "disabled" | "retired";
   revision: number;
-  endpoint_url: string;
-  auth_token_sha256: string;
   protocol_version: string;
   capabilities: readonly string[];
   address_schema: NotificationAddressSchema;
+  config_schema?: NotificationConfigSchema | null;
+  has_config?: boolean;
+  config_hint?: string | null;
+  needs_reauth?: boolean;
   rate_limit_per_minute: number;
   consecutive_auth_errors: number;
   updated_at: string;
@@ -216,7 +235,7 @@ export interface UserNotificationChannelRecord {
   description: string | null;
   homepage: string | null;
   source_tier: ExternalPluginSourceTier;
-  mode?: "direct" | "managed" | "builtin_personal";
+  mode?: "builtin_org" | "builtin_personal";
   builtin_driver?: string | null;
   status: "active" | "disabled";
   capabilities: readonly string[];
@@ -410,6 +429,7 @@ export type StaticCatalogPluginManifest =
         extensionPoint: BackendExtensionPoint;
         matchPluginIds: readonly string[];
         supportsWebDirectRegistration: boolean;
+        builtinOrgChannel?: boolean;
         builtinPersonalChannel?: boolean;
         builtinFormat?: boolean;
         requiredBy?: readonly string[];
@@ -591,6 +611,8 @@ export function buildRegisterPrefillFromCatalogItem(
   };
 }
 
+export type RegisterableExtensionPoint = Exclude<BackendExtensionPoint, "notification_channel">;
+
 export type PlatformPluginRegistrationPayload =
   | {
       extensionPoint: "inference";
@@ -612,17 +634,6 @@ export type PlatformPluginRegistrationPayload =
       extensionPoint: "trainer";
       displayName: string;
       request: RegisterTrainerPluginRequest;
-    }
-  | {
-      extensionPoint: "notification_channel";
-      displayName: string;
-      endpointUrl: string;
-      authToken: string;
-      sourceTier: ExternalPluginSourceTier;
-      activateImmediately: boolean;
-      rateLimitPerMinute: number;
-      description?: string;
-      homepage?: string;
     };
 
 export type DirectInferenceRegistrationPayload = Extract<
@@ -633,11 +644,6 @@ export type DirectInferenceRegistrationPayload = Extract<
 export type TrainerRegistrationPayload = Extract<
   PlatformPluginRegistrationPayload,
   { extensionPoint: "trainer" }
->;
-
-export type NotificationChannelRegistrationPayload = Extract<
-  PlatformPluginRegistrationPayload,
-  { extensionPoint: "notification_channel" }
 >;
 
 export function toLifecycleGroup(status: RawBackendPluginStatus): NormalizedLifecycleGroup {
@@ -798,6 +804,19 @@ export function normalizeInstalledPlugins(input: {
 
   for (const ch of input.channels) {
     const isPersonalBuiltin = ch.mode === "builtin_personal";
+    const isOrgBuiltin = ch.mode === "builtin_org";
+    const notRetired = ch.status !== "retired";
+    const attentionBadge: { label: string; variant: "warning" | "danger" } | null =
+      notRetired && ch.needs_reauth
+        ? { label: "需重新授权", variant: "danger" }
+        : notRetired && ch.consecutive_auth_errors > 0
+          ? {
+              label: `连续鉴权失败 ${ch.consecutive_auth_errors} 次`,
+              variant: ch.consecutive_auth_errors >= 3 ? "danger" : "warning",
+            }
+          : notRetired && isOrgBuiltin && !ch.has_config
+            ? { label: "待配置凭据", variant: "warning" }
+            : null;
     entries.push({
       uid: `notification_channel:${ch.channel_id}`,
       extensionPoint: "notification_channel",
@@ -810,11 +829,7 @@ export function normalizeInstalledPlugins(input: {
       publisher: ch.source_tier === "official" ? "YOAO Labs" : "企业自建集成",
       license: "MIT",
       sourceTier: ch.source_tier,
-      runtimeKind: isPersonalBuiltin
-        ? "builtin_personal"
-        : ch.mode === "managed"
-          ? "container"
-          : "direct",
+      runtimeKind: isPersonalBuiltin ? "builtin_personal" : isOrgBuiltin ? "builtin_org" : "direct",
       rawStatus: ch.status,
       lifecycleGroup: toLifecycleGroup(ch.status),
       revision: ch.revision,
@@ -823,17 +838,11 @@ export function normalizeInstalledPlugins(input: {
       artifact: null,
       gateSummary: isPersonalBuiltin
         ? `个人免部署 · 每用户限流 ${Math.min(ch.rate_limit_per_minute, 20)} 次/分 · 仅公网 HTTPS`
-        : `限流 ${ch.rate_limit_per_minute} 次/分 · ${
-            ch.capabilities.includes("verify_address") ? "支持投递与地址验证" : "仅单向投递"
-          }`,
-      needsAttention: ch.consecutive_auth_errors > 0 && ch.status !== "retired",
-      attentionBadge:
-        ch.consecutive_auth_errors > 0 && ch.status !== "retired"
-          ? {
-              label: `连续鉴权失败 ${ch.consecutive_auth_errors} 次`,
-              variant: ch.consecutive_auth_errors >= 3 ? "danger" : "warning",
-            }
-          : null,
+        : isOrgBuiltin
+          ? `${ch.has_config ? (ch.config_hint ? `已配置（${ch.config_hint}）` : "已配置组织凭据") : "待配置组织凭据"} · 限流 ${ch.rate_limit_per_minute} 次/分`
+          : `已退役旧版通道 · 限流 ${ch.rate_limit_per_minute} 次/分`,
+      needsAttention: attentionBadge !== null,
+      attentionBadge,
       raw: ch,
     });
   }
@@ -902,6 +911,7 @@ export type RuntimeModeFilter =
   | "direct"
   | "container"
   | "local_process"
+  | "builtin_org"
   | "builtin_personal"
   | "stdio";
 export type LifecycleGroupFilter = "all" | "active" | "pending_gate" | "disabled";
@@ -921,7 +931,7 @@ export interface PluginMarketUrlState {
   installUrl: string;
   detail: string;
   bind: string;
-  register: "" | BackendExtensionPoint;
+  register: "" | RegisterableExtensionPoint;
 }
 
 export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
@@ -973,6 +983,7 @@ const VALID_MODES: readonly RuntimeModeFilter[] = [
   "direct",
   "container",
   "local_process",
+  "builtin_org",
   "builtin_personal",
   "stdio",
 ];
@@ -982,11 +993,10 @@ const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
   "pending_gate",
   "disabled",
 ];
-const VALID_REGISTERS: readonly BackendExtensionPoint[] = [
+const VALID_REGISTERS: readonly RegisterableExtensionPoint[] = [
   "inference",
   "trainer",
   "format_adapter",
-  "notification_channel",
 ];
 
 function pickEnum<T extends string>(raw: string | null, allowed: readonly T[], fallback: T): T {
@@ -1001,7 +1011,7 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
     const params = new URLSearchParams(typeof search === "string" ? search : search.toString());
     const rawRegister = params.get("register")?.trim() ?? "";
     const register = (VALID_REGISTERS as readonly string[]).includes(rawRegister)
-      ? (rawRegister as BackendExtensionPoint)
+      ? (rawRegister as RegisterableExtensionPoint)
       : "";
     const rawTab = params.get("tab");
     const parsedTab = pickEnum(rawTab, VALID_TABS, "catalog");

@@ -2156,11 +2156,11 @@ class PluginDeployerRunner:
             self.build_push_registries or self.allowed_image_hosts
         )
 
-    def discover_owned_notification_channels(self) -> dict[str, Path]:
-        owned: dict[str, Path] = {}
+    def reclaim_legacy_notification_containers(self) -> list[dict[str, str]]:
+        reclaimed: list[dict[str, str]] = []
         root = self.state_root / "notification-channels"
         if not root.exists():
-            return owned
+            return reclaimed
         for child in sorted(root.iterdir()):
             try:
                 st = child.lstat()
@@ -2174,13 +2174,28 @@ class PluginDeployerRunner:
                 if stat.S_ISLNK(rst.st_mode) or not stat.S_ISREG(rst.st_mode):
                     continue
                 data = json.loads(receipt_path.read_text(encoding="utf-8"))
-                cid = str(data.get("channel_id") or "").strip()
-                if not cid or data.get("phase") == "retired":
-                    continue
-                owned[f"notification_channel:{cid}"] = child
-            except (OSError, ValueError, TypeError, KeyError):
+            except (OSError, ValueError, TypeError):
                 continue
-        return owned
+            cid = str(data.get("channel_id") or "").strip()
+            container_name = str(data.get("container_name") or "").strip()
+            if not cid or not container_name or data.get("phase") == "retired":
+                continue
+            if data.get("deployment") and data.get("deployment") != self.deployment:
+                continue
+            subprocess.run(
+                ["docker", "--context", "default", "rm", "-f", container_name],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            shutil.rmtree(child / "secrets", ignore_errors=True)
+            data["phase"] = "retired"
+            receipt_path.write_text(
+                json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            reclaimed.append({"channel_id": cid, "container_name": container_name})
+        return reclaimed
 
     def _detect_execution_capabilities(self) -> tuple[bool, bool, list[str]]:
         if self._docker_prober is not None:
@@ -2278,12 +2293,7 @@ class PluginDeployerRunner:
         return targets
 
     def _heartbeat_payload(self) -> dict[str, Any]:
-        owned = sorted(
-            {
-                *self.discover_owned_installations().keys(),
-                *self.discover_owned_notification_channels().keys(),
-            }
-        )
+        owned = sorted(self.discover_owned_installations().keys())
         ssh_targets = self.discover_owned_ssh_targets()
         docker_ok, uv_ok, execution_modes = self._detect_execution_capabilities()
         insecure_registries = (
@@ -7749,393 +7759,6 @@ class PluginDeployerRunner:
         finally:
             shutil.rmtree(work_root, ignore_errors=True)
 
-    def _notification_channel_api_post(
-        self, path: str, body: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        if not self.api_token:
-            raise DeployerRunnerError("部署节点未配置平台 API 凭据，无法登记通知渠道")
-        import httpx
-
-        with httpx.Client(
-            base_url=self.api_url,
-            headers={"Authorization": f"Bearer {self.api_token}"},
-            timeout=20.0,
-            follow_redirects=False,
-            trust_env=False,
-        ) as client:
-            resp = client.post(path, json=dict(body))
-        if resp.status_code >= 400:
-            raise DeployerRunnerError(
-                f"平台通知渠道 API {path} 返回 HTTP {resp.status_code}: {resp.text[:300]}"
-            )
-        return resp.json() if resp.content else {}
-
-    def _deploy_notification_channel_container(
-        self, job: dict[str, Any], reporter: _JobProgressReporter
-    ) -> dict[str, Any]:
-        payload = job["payload"]
-        image = str(payload["image"])
-        validate_digest_pinned_image(image, self.allowed_image_hosts)
-        host_port = int(payload["host_port"])
-        if host_port not in set(self.allowed_ports):
-            raise DeployerRunnerError(
-                f"端口 {host_port} 不在部署节点允许范围内", rolled_back=True
-            )
-        rate_limit = int(payload.get("rate_limit_per_minute", 60))
-        source_tier = str(payload.get("source_tier") or "official")
-        config_values = {
-            str(k): str(v)
-            for k, v in (payload.get("config_values") or {}).items()
-            if str(v)
-        }
-        secret_values = {
-            str(k): str(v)
-            for k, v in (payload.get("secret_values") or {}).items()
-            if str(v)
-        }
-
-        reporter.event("pulling", f"正在拉取通知渠道镜像 {image}", kind="info")
-        _stream_command(
-            ["docker", "--context", "default", "pull", image],
-            on_log=lambda s, line: reporter.log(line, stream=s, phase="pulling"),
-            timeout=300,
-            failure_prefix="拉取通知渠道镜像失败",
-        )
-        inspect_raw = subprocess.check_output(
-            ["docker", "--context", "default", "image", "inspect", image],
-            text=True,
-            timeout=30,
-        )
-        inspect_docs = json.loads(inspect_raw)
-        if not isinstance(inspect_docs, list) or not inspect_docs:
-            raise DeployerRunnerError("无法解析通知渠道镜像元数据", rolled_back=True)
-        labels = ((inspect_docs[0].get("Config") or {}).get("Labels")) or {}
-        manifest_raw = None
-        for key in TRAINER_MANIFEST_LABELS:
-            if isinstance(labels.get(key), str) and labels[key].strip():
-                manifest_raw = labels[key].strip()
-                break
-        if not manifest_raw:
-            raise DeployerRunnerError(
-                "通知渠道镜像缺少 io.yoao.plugin.manifest 清单标签", rolled_back=True
-            )
-        manifest = json.loads(manifest_raw)
-        if manifest.get("extension_point") != "notification_channel":
-            raise DeployerRunnerError(
-                "目标镜像的 extension_point 不是 notification_channel", rolled_back=True
-            )
-        ext = manifest.get("extension") or {}
-        channel_id = str(
-            payload.get("channel_id") or ext.get("channel_id") or ""
-        ).strip()
-        if not re.fullmatch(r"^[a-z][a-z0-9_-]{1,31}$", channel_id):
-            raise DeployerRunnerError(
-                f"无效的 channel_id: {channel_id!r}", rolled_back=True
-            )
-        memory_mb = max(
-            64, min(1024, int((manifest.get("resource") or {}).get("memory_mb") or 128))
-        )
-        config_schema = ext.get("config_schema") if isinstance(ext, Mapping) else None
-        file_env_by_env: dict[str, str] = {}
-        if isinstance(config_schema, Mapping):
-            props = config_schema.get("properties")
-            if isinstance(props, Mapping):
-                for prop_def in props.values():
-                    if (
-                        isinstance(prop_def, Mapping)
-                        and prop_def.get("env")
-                        and prop_def.get("file_env")
-                    ):
-                        file_env_by_env[str(prop_def["env"])] = str(
-                            prop_def["file_env"]
-                        )
-
-        container_name = f"yoao-notif-{channel_id}"
-        channel_dir = self.state_root / "notification-channels" / channel_id
-        secrets_dir = channel_dir / "secrets"
-        channel_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(channel_dir, 0o700)
-        if secrets_dir.exists():
-            shutil.rmtree(secrets_dir, ignore_errors=True)
-        secrets_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(secrets_dir, 0o700)
-
-        auth_token = secrets.token_urlsafe(36)
-        container_port = 8090
-
-        def _write_secret_file(filename: str, value: str) -> Path:
-            dest = secrets_dir / filename
-            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o400)
-            try:
-                os.write(fd, value.encode("utf-8"))
-            finally:
-                os.close(fd)
-            return dest
-
-        try:
-            reporter.event(
-                "preparing",
-                f"正在挂载只读密钥并启动通知容器 {container_name}",
-                kind="info",
-            )
-            token_path = _write_secret_file("YOAO_CHANNEL_AUTH_TOKEN", auth_token)
-            cmd = [
-                "docker",
-                "--context",
-                "default",
-                "run",
-                "-d",
-                "--name",
-                container_name,
-                "--restart",
-                "unless-stopped",
-                "--read-only",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges",
-                "--memory",
-                f"{memory_mb}m",
-                "--user",
-                "1000:1000",
-                "--network",
-                self.docker_network,
-                "-p",
-                f"{host_port}:{container_port}",
-                "-e",
-                "YOAO_CHANNEL_HOST=0.0.0.0",
-                "-e",
-                f"YOAO_CHANNEL_PORT={container_port}",
-                "-v",
-                f"{token_path}:/run/secrets/YOAO_CHANNEL_AUTH_TOKEN:ro",
-                "-e",
-                "YOAO_CHANNEL_AUTH_TOKEN_FILE=/run/secrets/YOAO_CHANNEL_AUTH_TOKEN",
-            ]
-            for env_key, env_val in sorted(config_values.items()):
-                cmd.extend(["-e", f"{env_key}={env_val}"])
-            for sec_key, sec_val in sorted(secret_values.items()):
-                sec_path = _write_secret_file(sec_key, sec_val)
-                mount_target = f"/run/secrets/{sec_key}"
-                file_env_name = file_env_by_env.get(sec_key, f"{sec_key}_FILE")
-                cmd.extend(
-                    [
-                        "-v",
-                        f"{sec_path}:{mount_target}:ro",
-                        "-e",
-                        f"{file_env_name}={mount_target}",
-                    ]
-                )
-            cmd.append(image)
-
-            subprocess.run(
-                ["docker", "--context", "default", "rm", "-f", container_name],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            _stream_command(
-                cmd,
-                on_log=lambda s, line: reporter.log(line, stream=s, phase="preparing"),
-                timeout=60,
-                failure_prefix="启动通知渠道容器失败",
-            )
-
-            reporter.event(
-                "activating",
-                f"等待容器 {container_name} 健康检查通过并登记渠道",
-                kind="info",
-            )
-            import httpx
-
-            health_url = f"http://127.0.0.1:{host_port}/health"
-            deadline = time.monotonic() + 30.0
-            healthy = False
-            while time.monotonic() < deadline:
-                try:
-                    resp = httpx.get(health_url, timeout=2.0, trust_env=False)
-                    if (
-                        resp.status_code == 200
-                        and (resp.json() or {}).get("status") == "ok"
-                    ):
-                        healthy = True
-                        break
-                except Exception:
-                    pass
-                time.sleep(0.5)
-            if not healthy:
-                logs_out = subprocess.run(
-                    [
-                        "docker",
-                        "--context",
-                        "default",
-                        "logs",
-                        "--tail",
-                        "40",
-                        container_name,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                )
-                if logs_out.stdout or logs_out.stderr:
-                    reporter.log(
-                        (logs_out.stdout + "\n" + logs_out.stderr).strip(),
-                        stream="stderr",
-                        phase="activating",
-                    )
-                raise DeployerRunnerError(f"通知容器 {container_name} 健康检查超时")
-
-            endpoint_host = (self.endpoint_host or "").strip()
-            if endpoint_host and endpoint_host not in {"127.0.0.1", "localhost", "::1"}:
-                endpoint_url = f"http://{endpoint_host}:{host_port}"
-            else:
-                endpoint_url = f"http://{container_name}:{container_port}"
-
-            reg_body: dict[str, Any] = {
-                "endpoint_url": endpoint_url,
-                "auth_token": auth_token,
-                "source_tier": source_tier,
-                "mode": "managed",
-                "status": "active",
-                "rate_limit_per_minute": rate_limit,
-                "manifest": manifest,
-            }
-            if payload.get("display_name"):
-                reg_body["display_name"] = str(payload["display_name"]).strip()
-            registered = self._notification_channel_api_post(
-                "/api/v1/admin/notification-channels", reg_body
-            )
-            receipt = {
-                "channel_id": channel_id,
-                "container_name": container_name,
-                "image": image,
-                "host_port": host_port,
-                "endpoint_url": endpoint_url,
-                "memory_mb": memory_mb,
-                "revision": registered.get("revision", 1),
-                "phase": "active",
-                "updated_at": _utc_now_iso(),
-            }
-            (channel_dir / "receipt.json").write_text(
-                json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
-            return {
-                "channel_id": channel_id,
-                "container_name": container_name,
-                "endpoint_url": endpoint_url,
-                "revision": registered.get("revision", 1),
-                "status": registered.get("status", "active"),
-            }
-        except Exception as exc:
-            subprocess.run(
-                ["docker", "--context", "default", "rm", "-f", container_name],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            shutil.rmtree(secrets_dir, ignore_errors=True)
-            if isinstance(exc, DeployerRunnerError):
-                raise DeployerRunnerError(str(exc), rolled_back=True) from None
-            raise DeployerRunnerError(str(exc), rolled_back=True) from None
-
-    def _manage_notification_channel_container(
-        self,
-        job: dict[str, Any],
-        reporter: _JobProgressReporter,
-        *,
-        op: str,
-    ) -> dict[str, Any]:
-        payload = job["payload"]
-        channel_id = str(payload["channel_id"]).strip()
-        expected_revision = int(payload["expected_revision"])
-        channel_dir = self.state_root / "notification-channels" / channel_id
-        receipt_path = channel_dir / "receipt.json"
-        if not receipt_path.is_file():
-            raise DeployerRunnerError(f"未找到通知渠道 {channel_id} 的本地托管收据")
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        container_name = str(
-            receipt.get("container_name") or f"yoao-notif-{channel_id}"
-        )
-
-        if op == "start":
-            reporter.event(
-                "activating", f"正在启动通知容器 {container_name}", kind="info"
-            )
-            _stream_command(
-                ["docker", "--context", "default", "start", container_name],
-                on_log=lambda s, line: reporter.log(line, stream=s, phase="activating"),
-                timeout=30,
-                failure_prefix="启动通知容器失败",
-            )
-            updated = self._notification_channel_api_post(
-                f"/api/v1/admin/notification-channels/{channel_id}/enable",
-                {"expected_revision": expected_revision},
-            )
-            receipt["phase"] = "active"
-            receipt["revision"] = updated.get("revision", expected_revision + 1)
-            receipt_path.write_text(
-                json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
-            return {
-                "channel_id": channel_id,
-                "status": "active",
-                "revision": receipt["revision"],
-            }
-
-        if op == "stop":
-            reporter.event(
-                "stopping", f"正在停止通知容器 {container_name}", kind="info"
-            )
-            updated = self._notification_channel_api_post(
-                f"/api/v1/admin/notification-channels/{channel_id}/disable",
-                {"expected_revision": expected_revision},
-            )
-            _stream_command(
-                ["docker", "--context", "default", "stop", "-t", "10", container_name],
-                on_log=lambda s, line: reporter.log(line, stream=s, phase="stopping"),
-                timeout=30,
-                failure_prefix="停止通知容器失败",
-            )
-            receipt["phase"] = "disabled"
-            receipt["revision"] = updated.get("revision", expected_revision + 1)
-            receipt_path.write_text(
-                json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
-            return {
-                "channel_id": channel_id,
-                "status": "disabled",
-                "revision": receipt["revision"],
-            }
-
-        reporter.event(
-            "retiring", f"正在退役通知容器 {container_name} 并清除只读密钥", kind="info"
-        )
-        updated = self._notification_channel_api_post(
-            f"/api/v1/admin/notification-channels/{channel_id}/retire",
-            {"expected_revision": expected_revision},
-        )
-        subprocess.run(
-            ["docker", "--context", "default", "rm", "-f", container_name],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
-        shutil.rmtree(channel_dir / "secrets", ignore_errors=True)
-        receipt["phase"] = "retired"
-        receipt["revision"] = updated.get("revision", expected_revision + 1)
-        receipt_path.write_text(
-            json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-        return {
-            "channel_id": channel_id,
-            "status": "retired",
-            "revision": receipt["revision"],
-        }
-
     def _write_update_job_ledger(
         self, job_id: str, data: Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -11166,20 +10789,6 @@ class PluginDeployerRunner:
                 result = self._build_plugin_image(job, reporter)
             elif action == "run_format_adapter_stdio":
                 result = self._run_format_adapter_stdio(job, reporter)
-            elif action == "deploy_notification_channel_container":
-                result = self._deploy_notification_channel_container(job, reporter)
-            elif action == "start_notification_channel_container":
-                result = self._manage_notification_channel_container(
-                    job, reporter, op="start"
-                )
-            elif action == "stop_notification_channel_container":
-                result = self._manage_notification_channel_container(
-                    job, reporter, op="stop"
-                )
-            elif action == "retire_notification_channel_container":
-                result = self._manage_notification_channel_container(
-                    job, reporter, op="retire"
-                )
             elif action in _OPEN_CHANNELS:
                 result = self._open_data_channel(job, reporter)
             elif action in _CLOSE_CHANNELS:

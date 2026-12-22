@@ -60,6 +60,7 @@ const TIER_FILTER_OPTIONS: FilterComboboxOption[] = [
 const MODE_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部运行方式" },
   { value: "stdio", label: "受限子进程 (stdio)" },
+  { value: "builtin_org", label: "组织内置" },
   { value: "builtin_personal", label: "个人免部署" },
   { value: "direct", label: "HTTP 直连" },
   { value: "container", label: "受管容器" },
@@ -77,10 +78,7 @@ export type ManagedContainerActionKind =
   | "start_inference_container"
   | "stop_inference_container"
   | "retire_inference_container"
-  | "logs_inference_container"
-  | "start_notification_channel_container"
-  | "stop_notification_channel_container"
-  | "retire_notification_channel_container";
+  | "logs_inference_container";
 
 export interface PluginGovernanceTableProps {
   installedEntries: readonly InstalledPluginEntry[];
@@ -378,12 +376,9 @@ export function PluginGovernanceTable({
                     (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv") &&
                     sshTargetMap.has(entry.primaryId)) ||
                   (deployerAvailable &&
-                    ((entry.extensionPoint === "inference" &&
-                      (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv") &&
-                      ownedContainerIds.has(entry.primaryId)) ||
-                      (entry.extensionPoint === "notification_channel" &&
-                        entry.runtimeKind === "container" &&
-                        ownedContainerIds.has(entry.uid))))
+                    entry.extensionPoint === "inference" &&
+                    (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv") &&
+                    ownedContainerIds.has(entry.primaryId))
                 }
                 onOpenDetail={() => onOpenDetail(entry.uid)}
                 onToggle={(checked) => onToggleEntry(entry, checked)}
@@ -431,10 +426,16 @@ function GovernanceTableRow({
   const blockedByRequiredDep =
     isActive && entry.extensionPoint === "format_adapter" && !entry.canDisable;
 
+  const orgNotifNeedsConfig =
+    entry.extensionPoint === "notification_channel" &&
+    entry.raw.mode === "builtin_org" &&
+    (!entry.raw.has_config || Boolean(entry.raw.needs_reauth));
+
   const canEnableInWeb =
     !isRetired &&
     !isActive &&
     !isInferenceContainer &&
+    !orgNotifNeedsConfig &&
     (entry.extensionPoint !== "trainer" ||
       entry.rawStatus === "qualified" ||
       entry.rawStatus === "disabled");
@@ -473,11 +474,15 @@ function GovernanceTableRow({
         ? `开启：${entry.displayName}`
         : entry.extensionPoint === "trainer" && entry.rawStatus === "registered"
           ? "需先提交隔离冒烟资格核验报告（qualify）"
-          : isInferenceContainer && !assetGateReady
-            ? "需先审批模型权重资产清单"
-            : isUvManaged
-              ? "宿主机部署器未在线或未纳管该受管推理进程"
-              : "宿主机部署器未在线或未纳管该推理容器";
+          : orgNotifNeedsConfig
+            ? entry.extensionPoint === "notification_channel" && entry.raw.needs_reauth
+              ? "组织应用凭据需要重新授权，请进入详情更新并验证"
+              : "请先进入详情填写并保存组织应用凭据"
+            : isInferenceContainer && !assetGateReady
+              ? "需先审批模型权重资产清单"
+              : isUvManaged
+                ? "宿主机部署器未在线或未纳管该受管推理进程"
+                : "宿主机部署器未在线或未纳管该推理容器";
 
   const needsTrainerQualify =
     entry.extensionPoint === "trainer" && entry.rawStatus === "registered";
@@ -698,18 +703,8 @@ function GovernanceTableRow({
                     {isUvManaged ? "卸载并清理受管实例" : "卸载并清理容器"}
                   </DropdownMenuItem>
                 ) : !isActive &&
-                  entry.extensionPoint === "notification_channel" &&
-                  entry.runtimeKind === "container" &&
-                  runnerOwnsContainer ? (
-                  <DropdownMenuItem
-                    className="text-status-danger"
-                    onClick={() => onContainerAction("retire_notification_channel_container")}
-                  >
-                    退役并清理容器与密钥
-                  </DropdownMenuItem>
-                ) : !isActive &&
                   !isInferenceContainer &&
-                  entry.runtimeKind !== "builtin_personal" ? (
+                  entry.extensionPoint !== "notification_channel" ? (
                   <DropdownMenuItem
                     className="text-status-danger"
                     onClick={() => onRequestConfirm("retire")}

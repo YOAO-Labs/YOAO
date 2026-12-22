@@ -97,15 +97,17 @@ class NotificationChannelAdmin(_SDKModel):
     description: str | None = None
     homepage: str | None = None
     source_tier: Literal["official", "third_party"]
-    mode: Literal["direct", "managed"]
-    status: Literal["prepared", "active", "disabled", "retired"]
+    mode: Literal["builtin_org", "builtin_personal", "retired_legacy"]
+    builtin_driver: str | None = None
+    status: Literal["active", "disabled", "retired"]
     revision: int
-    endpoint_url: str
-    auth_token_sha256: str
     protocol_version: str
     capabilities: list[str]
     address_schema: dict[str, Any]
-    manifest: dict[str, Any] | None = None
+    config_schema: dict[str, Any] | None = None
+    has_config: bool = False
+    config_hint: str | None = None
+    needs_reauth: bool = False
     rate_limit_per_minute: int
     consecutive_auth_errors: int
     created_at: str
@@ -118,21 +120,6 @@ class NotificationChannelAdminList(_SDKModel):
     items: list[NotificationChannelAdmin]
 
 
-class NotificationChannelRegisterRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    endpoint_url: StrictStr = Field(min_length=1, max_length=2048)
-    auth_token: StrictStr = Field(min_length=1, max_length=4096)
-    source_tier: Literal["official", "third_party"] = "third_party"
-    mode: Literal["direct", "managed"] = "direct"
-    status: Literal["prepared", "active"] = "active"
-    rate_limit_per_minute: StrictInt = Field(default=60, ge=1, le=600)
-    display_name: StrictStr | None = None
-    description: StrictStr | None = None
-    homepage: StrictStr | None = None
-    manifest: dict[str, Any] | None = None
-
-
 class NotificationChannelUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -140,9 +127,7 @@ class NotificationChannelUpdateRequest(BaseModel):
     display_name: StrictStr | None = None
     description: StrictStr | None = None
     homepage: StrictStr | None = None
-    source_tier: Literal["official", "third_party"] | None = None
-    endpoint_url: StrictStr | None = Field(default=None, min_length=1, max_length=2048)
-    auth_token: StrictStr | None = Field(default=None, min_length=1, max_length=4096)
+    config: dict[str, str] | None = None
     rate_limit_per_minute: StrictInt | None = Field(default=None, ge=1, le=600)
 
 
@@ -163,14 +148,21 @@ class UserNotificationChannel(_SDKModel):
     description: str | None = None
     homepage: str | None = None
     source_tier: Literal["official", "third_party"]
+    mode: Literal["builtin_org", "builtin_personal"] = "builtin_org"
+    builtin_driver: str | None = None
     status: Literal["active", "disabled"]
     capabilities: list[str]
     address_schema: dict[str, Any]
+    secret_schema: dict[str, Any] | None = None
     bound: bool
     address: dict[str, Any] | None = None
+    has_secret: bool = False
+    secret_hint: str | None = None
     locale: str = "zh-CN"
     verified_at: str | None = None
     updated_at: str | None = None
+    enabled_event_count: int = 0
+    total_event_count: int = 0
 
 
 class UserNotificationChannelList(_SDKModel):
@@ -180,13 +172,16 @@ class UserNotificationChannelList(_SDKModel):
 class UserChannelBindingUpsertRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    address: dict[str, Any]
+    address: dict[str, Any] = Field(default_factory=dict)
+    secrets: dict[str, str] | None = None
     locale: StrictStr = "zh-CN"
 
 
 class UserNotificationChannelBinding(_SDKModel):
     channel_id: str
     address: dict[str, Any]
+    has_secret: bool = False
+    secret_hint: str | None = None
     locale: str
     verified_at: str | None = None
     updated_at: str

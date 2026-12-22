@@ -77,45 +77,15 @@ export interface PluginImageBuildPrefill {
   injectSdk?: boolean;
 }
 
-export interface NotificationChannelConfigField {
-  env: string;
-  title: string;
-  description?: string;
-  placeholder?: string;
-  required?: boolean;
-  secret?: boolean;
-  fileEnv?: string;
-  defaultValue?: string;
-  defaultFromHost?: "public_base_url";
-}
-
-export interface NotificationChannelContainerDeployPrefill {
-  catalogId?: string;
-  channelId?: string;
-  displayName?: string;
-  description?: string;
-  homepage?: string;
-  image?: string;
-  sourceTier?: ExternalPluginSourceTier;
-  deployment?: string;
-  hostPort?: number;
-  rateLimitPerMinute?: number;
-  autoAllowlistHost?: boolean;
-  configFields?: readonly NotificationChannelConfigField[];
-  isRetry?: boolean;
-}
-
 export type PluginContainerDeployTarget =
   | ({ kind: "inference" } & InferenceContainerDeployPrefill)
   | ({ kind: "trainer" } & TrainerContainerOnboardPrefill)
-  | ({ kind: "notification_channel" } & NotificationChannelContainerDeployPrefill)
   | ({ kind: "build_image" } & PluginImageBuildPrefill);
 
 export type PluginDeployModalState =
   | { kind: "closed" }
   | { kind: "inference"; prefill: InferenceContainerDeployPrefill }
   | { kind: "trainer"; prefill: TrainerContainerOnboardPrefill }
-  | { kind: "notification_channel"; prefill: NotificationChannelContainerDeployPrefill }
   | { kind: "build_image"; prefill: PluginImageBuildPrefill }
   | { kind: "job"; jobId: string; title?: string };
 
@@ -811,7 +781,6 @@ export function DeployJobProgressPanel({
       activeJob.action === "deploy_inference_uv" ||
       activeJob.action === "deploy_inference_ssh" ||
       activeJob.action === "onboard_trainer_container" ||
-      activeJob.action === "deploy_notification_channel_container" ||
       activeJob.action === "build_plugin_image") &&
     onRetryJob,
   );

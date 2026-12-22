@@ -36,9 +36,7 @@ from app.services.plugin_url_inspector import (
     validate_public_https_url,
 )
 
-CustomCatalogExtensionPoint = Literal[
-    "inference", "trainer", "format_adapter", "notification_channel"
-]
+CustomCatalogExtensionPoint = Literal["inference", "trainer", "format_adapter"]
 CustomCatalogSourceType = Literal["url", "manual"]
 
 _CATALOG_ID_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
@@ -293,12 +291,6 @@ def _project_safe_extension(
                         f"extension.format_id 不合法：{exc}",
                     ) from None
                 projected["format_id"] = runtime_format_id
-        elif key == "channel_id" and extension_point == "notification_channel":
-            if isinstance(val, str) and val.strip():
-                cleaned = val.strip()
-                if len(cleaned) <= 64 and _CATALOG_ID_RE.fullmatch(cleaned):
-                    channel_id = cleaned
-                    projected["channel_id"] = cleaned
         elif key in ("media_types", "supported_tasks"):
             if isinstance(val, list):
                 cleaned_list = [
@@ -612,12 +604,7 @@ async def build_custom_catalog_upsert_payload(
         if validated_manifest is not None
         else request.extension_point
     )
-    if ext_point not in (
-        "inference",
-        "trainer",
-        "format_adapter",
-        "notification_channel",
-    ):
+    if ext_point not in ("inference", "trainer", "format_adapter"):
         raise CustomPluginCatalogError(
             422,
             "custom_catalog_extension_point_required",

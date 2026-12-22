@@ -46,14 +46,12 @@ def _fake_inspect_ok(
         "format_adapter": "yoao-format-adapter/stdio-v1",
         "inference": "yoao-inference/v2",
         "trainer": "yoao-trainer/v1",
-        "notification_channel": "yoao-notification-channel/v1",
         "theme": "yoao-theme/v1",
     }[extension_point]
     capabilities = {
         "format_adapter": ["import", "export"],
         "inference": ["detection"],
         "trainer": ["train"],
-        "notification_channel": ["deliver"],
         "theme": ["dark"],
     }[extension_point]
     manifest = InspectedManifestSummaryOut(

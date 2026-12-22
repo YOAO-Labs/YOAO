@@ -42,6 +42,18 @@ const MOCK_SETTINGS: PluginSettingsResponse = {
       updated_by: null,
     },
     {
+      key: "personal_notification_egress_host_allowlist",
+      group: "notification_channel",
+      label: "个人自定义 Webhook 公网域名白名单",
+      env_var: "PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST",
+      description: "放行个人自定义 HTTPS Webhook 公网域名",
+      entries: [],
+      deployment_default: [],
+      source: "deployment",
+      updated_at: null,
+      updated_by: null,
+    },
+    {
       key: "plugin_catalog_source_host_allowlist",
       group: "catalog",
       label: "URL 第三方插件源白名单",
@@ -171,5 +183,44 @@ describe("PluginSecuritySettingsSection", () => {
     });
     renderSection();
     expect(await screen.findByText("推理出网档位 局域网 (lan) · 已生效")).toBeTruthy();
+  });
+
+  it("shows only personal egress allowlist under notification_channel and omits deleted service allowlists", async () => {
+    vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
+      ...MOCK_SETTINGS,
+      allowlists: [
+        ...MOCK_SETTINGS.allowlists,
+        {
+          key: "notification_channel_host_allowlist" as never,
+          group: "notification_channel",
+          label: "通知渠道私网主机白名单",
+          env_var: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
+          description: "legacy",
+          entries: [],
+          deployment_default: [],
+          source: "deployment",
+          updated_at: null,
+          updated_by: null,
+        },
+        {
+          key: "notification_channel_allow_insecure_http_hosts" as never,
+          group: "notification_channel",
+          label: "通知渠道明文 HTTP 主机",
+          env_var: "NOTIFICATION_CHANNEL_ALLOW_INSECURE_HTTP_HOSTS",
+          description: "legacy",
+          entries: [],
+          deployment_default: [],
+          source: "deployment",
+          updated_at: null,
+          updated_by: null,
+        },
+      ],
+    });
+    renderSection();
+    await screen.findByText("10.0.1.0/24");
+    fireEvent.click(screen.getByRole("radio", { name: "通知渠道" }));
+    expect(await screen.findByText("个人自定义 Webhook 公网域名白名单")).toBeTruthy();
+    expect(screen.queryByText("通知渠道私网主机白名单")).toBeNull();
+    expect(screen.queryByText("通知渠道明文 HTTP 主机")).toBeNull();
   });
 });

@@ -5,18 +5,17 @@ import type { PluginDeployerStatusOut, PluginDeployJobOut } from "@/api/adminPlu
 import type { CustomThemePluginPreference } from "@/api/auth";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
 import type { CustomPluginCatalogEntryOut, CustomPluginCatalogUpsertRequest } from "@/api/plugins";
-import type { PluginSettingsResponse } from "@/api/pluginSettings";
 
 import type { SshManageTargetPrefill } from "./InferenceContainerDeployModal";
 import type { LegacyCustomCatalogCandidate } from "./legacyCustomCatalogMigration";
+import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import type { PluginDeployModalState } from "./PluginDeployJobViews";
 import type { GovernanceConfirmKind } from "./PluginMarketModals";
 import type {
-  BackendExtensionPoint,
   FormatAdapterPluginRecord,
   InstalledPluginEntry,
-  NotificationChannelRegistrationPayload,
   PlatformRegisterPrefill,
+  RegisterableExtensionPoint,
   TrainerRegistrationPayload,
   UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
@@ -49,11 +48,6 @@ const TrainerRegisterModal = lazy(() =>
 const FormatAdapterInstallModal = lazy(() =>
   import("./FormatAdapterInstallModal").then((m) => ({ default: m.FormatAdapterInstallModal })),
 );
-const NotificationChannelConnectModal = lazy(() =>
-  import("./NotificationChannelConnectModal").then((m) => ({
-    default: m.NotificationChannelConnectModal,
-  })),
-);
 const InferenceContainerDeployModal = lazy(() =>
   import("./InferenceContainerDeployModal").then((m) => ({
     default: m.InferenceContainerDeployModal,
@@ -65,11 +59,6 @@ const PluginImageBuildModal = lazy(() =>
 const TrainerContainerOnboardModal = lazy(() =>
   import("./TrainerContainerOnboardModal").then((m) => ({
     default: m.TrainerContainerOnboardModal,
-  })),
-);
-const NotificationChannelDeployModal = lazy(() =>
-  import("./NotificationChannelDeployModal").then((m) => ({
-    default: m.NotificationChannelDeployModal,
   })),
 );
 const PluginDeployJobProgressModal = lazy(() =>
@@ -104,22 +93,20 @@ export interface PluginMarketModalHostProps {
   onUnbindChannel: (channelId: string) => void;
   onEnableRecommendedChannelEvents: (channelId: string) => void;
 
-  registerExtensionPoint: "" | BackendExtensionPoint;
+  registerExtensionPoint: "" | RegisterableExtensionPoint;
   registerPrefill: PlatformRegisterPrefill | null;
   existingFormatRecords?: readonly FormatAdapterPluginRecord[];
   defaultProjectId: string | null;
-  pluginSettings: PluginSettingsResponse | null;
   onCloseRegister: () => void;
   onInferenceConnected: (connected: { name: string }) => void;
   onSubmitTrainer: (payload: TrainerRegistrationPayload) => Promise<void>;
   onFormatAdapterInstalled: (record: FormatAdapterPluginRecord) => Promise<void>;
-  onSubmitNotificationChannel: (payload: NotificationChannelRegistrationPayload) => Promise<void>;
-  onAllowlistNotificationHost: (host: string, allowInsecureHttp: boolean) => Promise<void>;
 
   governanceDetailEntry: InstalledPluginEntry | null;
   pendingInference: { installationId: string; loading: boolean } | null;
   probingUid: string | null;
   probeMessage: string | null;
+  probeFeedback?: OrgChannelProbeFeedback | null;
   onCloseGovernanceDetail: () => void;
   onSupersededInference: (installationId: string) => void;
   onRefreshInferenceDetail: () => void;
@@ -137,6 +124,7 @@ export interface PluginMarketModalHostProps {
     patch: Omit<NotificationChannelUpdateIn, "expected_revision">,
   ) => Promise<void>;
   onEnableEntry: (entry: InstalledPluginEntry) => Promise<void>;
+  onToggleEntry?: (entry: InstalledPluginEntry, nextChecked: boolean) => void;
   onOpenBindChannel: (channelId: string) => void;
   onProbeEntry: (uid: string) => void;
 
@@ -267,21 +255,6 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
         />
       )}
 
-      {isSuperAdmin && registerExtensionPoint === "notification_channel" && (
-        <NotificationChannelConnectModal
-          open
-          prefill={
-            props.registerPrefill?.extensionPoint === "notification_channel"
-              ? props.registerPrefill
-              : null
-          }
-          pluginSettings={props.pluginSettings}
-          onAllowlistHost={props.onAllowlistNotificationHost}
-          onClose={props.onCloseRegister}
-          onSubmit={props.onSubmitNotificationChannel}
-        />
-      )}
-
       {hasDetailModal && (
         <GovernanceInstanceDetailModal
           entry={pendingInference ? null : governanceDetailEntry}
@@ -295,10 +268,12 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onApproveInferenceAssets={props.onApproveInferenceAssets}
           onUpdateChannel={props.onUpdateChannel}
           onEnableEntry={props.onEnableEntry}
+          onToggleEntry={props.onToggleEntry}
           onOpenBindChannel={props.onOpenBindChannel}
           onProbe={props.onProbeEntry}
           probing={props.probingUid === governanceDetailEntry?.uid}
           probeMessage={props.probeMessage}
+          probeFeedback={props.probeFeedback}
         />
       )}
 
@@ -353,27 +328,6 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onJobCompleted={() =>
             props.onDeployJobCompleted("训练器容器自动接入已完成，插件状态已同步刷新")
           }
-        />
-      )}
-
-      {isSuperAdmin && deployModalState.kind === "notification_channel" && (
-        <NotificationChannelDeployModal
-          open
-          prefill={deployModalState.prefill}
-          deployerStatus={props.deployerStatus}
-          statusLoading={props.deployerStatusLoading}
-          encryptionKeyConfigured={
-            props.pluginSettings?.readiness.notification_channel_encryption_key_configured ?? true
-          }
-          onRefreshStatus={props.onRefreshDeployerStatus}
-          onClose={props.onCloseDeployModal}
-          onJobCompleted={() =>
-            props.onDeployJobCompleted(
-              "通知渠道容器部署与注册已完成，全体成员现在可绑定个人接收地址",
-              true,
-            )
-          }
-          onOpenBuildImage={props.onOpenBuildImage}
         />
       )}
 

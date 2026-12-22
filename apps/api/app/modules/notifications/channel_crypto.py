@@ -1,8 +1,7 @@
-"""Fail-closed Fernet encryption for external notification channel Bearer tokens."""
+"""Fail-closed Fernet encryption for built-in organization and personal notification credentials."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping
 
@@ -14,7 +13,7 @@ class NotificationChannelKeyNotConfigured(RuntimeError):
 
 
 class NotificationChannelCryptoError(RuntimeError):
-    """Notification channel token ciphertext is malformed or cannot be decrypted."""
+    """Notification channel credential ciphertext is malformed or cannot be decrypted."""
 
 
 def _fernet(key: str | bytes) -> MultiFernet:
@@ -38,89 +37,59 @@ def _fernet(key: str | bytes) -> MultiFernet:
         ) from exc
 
 
-def reencrypt_channel_token(ciphertext: str, key: str | bytes) -> str:
-    plaintext = decrypt_channel_token(ciphertext, key)
-    return encrypt_channel_token(plaintext, key)
-
-
-def reencrypt_personal_secrets(ciphertext: str, key: str | bytes) -> str:
-    secrets = decrypt_personal_secrets(ciphertext, key)
-    return encrypt_personal_secrets(secrets, key)
-
-
-def validate_channel_token_plaintext(token: str) -> str:
-    if (
-        type(token) is not str
-        or not token
-        or len(token) > 4096
-        or token != token.strip()
-        or any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in token)
-    ):
-        raise ValueError(
-            "channel auth_token must be 1..4096 printable ASCII characters"
-        )
-    return token
-
-
-def encrypt_channel_token(plaintext: str, key: str | bytes) -> str:
-    validated = validate_channel_token_plaintext(plaintext)
-    return _fernet(key).encrypt(validated.encode("ascii")).decode("ascii")
-
-
-def decrypt_channel_token(ciphertext: str, key: str | bytes) -> str:
-    if type(ciphertext) is not str or not ciphertext:
-        raise NotificationChannelCryptoError("channel auth token ciphertext is empty")
-    try:
-        raw = ciphertext.encode("ascii")
-        plaintext = _fernet(key).decrypt(raw).decode("ascii")
-    except NotificationChannelKeyNotConfigured:
-        raise
-    except (InvalidToken, UnicodeError, ValueError) as exc:
-        raise NotificationChannelCryptoError(
-            "channel auth token could not be decrypted"
-        ) from exc
-    try:
-        return validate_channel_token_plaintext(plaintext)
-    except ValueError as exc:
-        raise NotificationChannelCryptoError(
-            "decrypted channel auth token is malformed"
-        ) from exc
-
-
-def channel_token_sha256(plaintext: str) -> str:
-    validated = validate_channel_token_plaintext(plaintext)
-    return hashlib.sha256(validated.encode("ascii")).hexdigest()
-
-
-def encrypt_personal_secrets(secrets: Mapping[str, str], key: str | bytes) -> str:
+def _encrypt_secret_map(
+    secrets: Mapping[str, str], key: str | bytes, *, label: str
+) -> str:
     payload = json.dumps(
         {str(k): str(v) for k, v in secrets.items()},
         separators=(",", ":"),
         ensure_ascii=False,
     ).encode("utf-8")
     if len(payload) > 4096:
-        raise ValueError("personal notification secrets exceed size limit")
+        raise ValueError(f"{label} exceed size limit")
     return _fernet(key).encrypt(payload).decode("ascii")
 
 
-def decrypt_personal_secrets(ciphertext: str, key: str | bytes) -> dict[str, str]:
+def _decrypt_secret_map(
+    ciphertext: str, key: str | bytes, *, label: str
+) -> dict[str, str]:
     if type(ciphertext) is not str or not ciphertext:
-        raise NotificationChannelCryptoError(
-            "personal channel secret ciphertext is empty"
-        )
+        raise NotificationChannelCryptoError(f"{label} ciphertext is empty")
     try:
         raw = _fernet(key).decrypt(ciphertext.encode("ascii"))
         parsed = json.loads(raw.decode("utf-8"))
     except NotificationChannelKeyNotConfigured:
         raise
     except (InvalidToken, UnicodeError, ValueError) as exc:
-        raise NotificationChannelCryptoError(
-            "personal channel secrets could not be decrypted"
-        ) from exc
+        raise NotificationChannelCryptoError(f"{label} could not be decrypted") from exc
     if not isinstance(parsed, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()
     ):
-        raise NotificationChannelCryptoError(
-            "decrypted personal channel secrets are malformed"
-        )
+        raise NotificationChannelCryptoError(f"decrypted {label} are malformed")
     return parsed
+
+
+def encrypt_channel_config(config: Mapping[str, str], key: str | bytes) -> str:
+    return _encrypt_secret_map(config, key, label="organization channel credentials")
+
+
+def decrypt_channel_config(ciphertext: str, key: str | bytes) -> dict[str, str]:
+    return _decrypt_secret_map(
+        ciphertext, key, label="organization channel credentials"
+    )
+
+
+def reencrypt_channel_config(ciphertext: str, key: str | bytes) -> str:
+    return encrypt_channel_config(decrypt_channel_config(ciphertext, key), key)
+
+
+def encrypt_personal_secrets(secrets: Mapping[str, str], key: str | bytes) -> str:
+    return _encrypt_secret_map(secrets, key, label="personal notification secrets")
+
+
+def decrypt_personal_secrets(ciphertext: str, key: str | bytes) -> dict[str, str]:
+    return _decrypt_secret_map(ciphertext, key, label="personal channel secrets")
+
+
+def reencrypt_personal_secrets(ciphertext: str, key: str | bytes) -> str:
+    return encrypt_personal_secrets(decrypt_personal_secrets(ciphertext, key), key)

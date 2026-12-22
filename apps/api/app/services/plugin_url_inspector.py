@@ -120,7 +120,6 @@ _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish
 _PROTOCOLS_BY_POINT: dict[str, tuple[str, ...]] = {
     "inference": ("yoao-inference/v2",),
     "trainer": ("yoao-trainer/v1",),
-    "notification_channel": ("yoao-notification-channel/v1",),
     "format_adapter": ("yoao-format-adapter/stdio-v1",),
     "theme": ("yoao-theme/v1",),
 }
@@ -143,7 +142,6 @@ _CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
         }
     ),
     "trainer": frozenset({"train", "evaluate", "preview", "export_weights"}),
-    "notification_channel": frozenset({"deliver", "verify_address"}),
     "format_adapter": frozenset({"import", "export"}),
     "theme": frozenset({"light", "dark", "theme.light", "theme.dark", "wcag-aa"}),
 }
@@ -285,9 +283,7 @@ def append_detected_doc_files(
 
 class InspectedManifestSummaryOut(BaseModel):
     manifest_schema: str
-    extension_point: Literal[
-        "inference", "trainer", "notification_channel", "format_adapter", "theme"
-    ]
+    extension_point: Literal["inference", "trainer", "format_adapter", "theme"]
     plugin_id: str
     version: str
     display_name: str
@@ -1166,12 +1162,7 @@ async def inspect_plugin_url(
         execution_summary = "无网 stdio 格式插件（yoao-format-adapter/stdio-v1），无需独立端口、密钥或容器常驻服务。"
     else:
         ext_mode = manifest.extension.get("execution_mode")
-        execution = (
-            "direct"
-            if ext_mode == "direct"
-            or manifest.extension_point == "notification_channel"
-            else "container"
-        )
+        execution = "direct" if ext_mode == "direct" else "container"
         grants = [
             f"扩展点 {manifest.extension_point}（{manifest.protocol_version}）涉及受管容器或独立 HTTP 端点",
             "安装与启用必须由超级管理员核验审批指纹并在平台实例治理台完成准入",

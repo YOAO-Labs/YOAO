@@ -13,11 +13,9 @@ export type {
   PublicPluginCatalogStatusItem,
 };
 
-export type BackendPluginExtensionPoint =
-  | "inference"
-  | "trainer"
-  | "format_adapter"
-  | "notification_channel";
+export type CustomCatalogExtensionPoint = "inference" | "trainer" | "format_adapter";
+
+export type BackendPluginExtensionPoint = CustomCatalogExtensionPoint | "notification_channel";
 
 export interface ManageablePluginInstanceOut {
   extension_point: BackendPluginExtensionPoint;
@@ -52,8 +50,8 @@ export interface PluginInstanceStartResponse {
 
 export interface RemoteCatalogPluginItemOut {
   catalog_id: string;
-  category: "ui_theme" | "notification_channel" | "inference" | "trainer" | "format_adapter";
-  extension_point: "theme" | "notification_channel" | "inference" | "trainer" | "format_adapter";
+  category: "ui_theme" | "inference" | "trainer" | "format_adapter";
+  extension_point: "theme" | "inference" | "trainer" | "format_adapter";
   scope_tier: "personal" | "project" | "platform";
   display_name: string;
   version: string;
@@ -103,7 +101,7 @@ export type CustomCatalogSourceType = "url" | "manual";
 export interface CustomPluginCatalogEntryOut {
   id: string;
   catalog_id: string;
-  extension_point: BackendPluginExtensionPoint;
+  extension_point: CustomCatalogExtensionPoint;
   source_type: CustomCatalogSourceType;
   source_url: string | null;
   normalized_source: string | null;
@@ -144,7 +142,7 @@ export interface CustomPluginCatalogUpsertRequest {
   source_type: CustomCatalogSourceType;
   source_url?: string | null;
   catalog_id?: string | null;
-  extension_point?: BackendPluginExtensionPoint | null;
+  extension_point?: CustomCatalogExtensionPoint | null;
   display_name?: string | null;
   version?: string | null;
   publisher?: string | null;

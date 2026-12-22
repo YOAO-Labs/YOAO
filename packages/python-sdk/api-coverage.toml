@@ -581,11 +581,9 @@ watched_tags = ["*"]
 "POST /api/v1/admin/format-adapters/{format_id}/activate" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/format-adapters/{format_id}/disable" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/format-adapters/{format_id}/retire" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/notification-channels" = { status = "covered" }
 "POST /api/v1/admin/notification-channels/{channel_id}/disable" = { status = "covered" }
 "POST /api/v1/admin/notification-channels/{channel_id}/enable" = { status = "covered" }
 "POST /api/v1/admin/notification-channels/{channel_id}/probe" = { status = "covered" }
-"POST /api/v1/admin/notification-channels/{channel_id}/retire" = { status = "covered" }
 "POST /api/v1/admin/preannotate-queue/bulk-clear" = { status = "covered" }
 "POST /api/v1/annotations/{annotation_id}/comment-attachments/upload-init" = { status = "covered" }
 "POST /api/v1/annotations/{annotation_id}/comments" = { status = "covered" }

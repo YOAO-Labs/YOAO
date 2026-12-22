@@ -58,21 +58,6 @@ class NotificationChannelStorePostgresData:
         decoded = _decode_json(raw)
         return decoded if isinstance(decoded, dict) else None
 
-    async def register_channel(self, request: dict[str, Any]) -> dict[str, Any]:
-        raw = await self.session.scalar(
-            text(
-                "SELECT yoao_notifications_v1.register_notification_channel("
-                "CAST(:payload AS pg_catalog.jsonb))"
-            ),
-            {"payload": _encode_json(request)},
-        )
-        decoded = _decode_json(raw)
-        return (
-            decoded
-            if isinstance(decoded, dict)
-            else {"ok": False, "error": "invalid_reply"}
-        )
-
     async def transition_channel(self, request: dict[str, Any]) -> dict[str, Any]:
         raw = await self.session.scalar(
             text(
@@ -88,10 +73,10 @@ class NotificationChannelStorePostgresData:
             else {"ok": False, "error": "invalid_reply"}
         )
 
-    async def open_channel_secret(self, channel_id: str) -> dict[str, Any] | None:
+    async def open_channel_config(self, channel_id: str) -> dict[str, Any] | None:
         raw = await self.session.scalar(
             text(
-                "SELECT yoao_notifications_v1.open_notification_channel_secret("
+                "SELECT yoao_notifications_v1.open_notification_channel_config("
                 "CAST(:channel_id AS pg_catalog.text))"
             ),
             {"channel_id": channel_id},

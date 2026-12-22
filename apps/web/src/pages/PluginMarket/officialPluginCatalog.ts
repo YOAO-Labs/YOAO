@@ -1,13 +1,12 @@
 import barkIconUrl from "@/assets/plugin-icons/bark.svg";
+import dingtalkIconUrl from "@/assets/plugin-icons/dingtalk-dm.svg";
+import feishuIconUrl from "@/assets/plugin-icons/feishu-dm.png";
 import slackIconUrl from "@/assets/plugin-icons/slack.svg";
 import webhookIconUrl from "@/assets/plugin-icons/webhook.svg";
 import wechatPushIconUrl from "@/assets/plugin-icons/wechat-push.svg";
+import wecomIconUrl from "@/assets/plugin-icons/wecom-dm.svg";
 
 import type { StaticCatalogPluginManifest } from "./pluginMarketTypes";
-
-const feishuIconUrl = "/plugin-icons/feishu-dm.png";
-const dingtalkIconUrl = "/plugin-icons/dingtalk-dm.svg";
-const wecomIconUrl = "/plugin-icons/wecom-dm.svg";
 
 export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
   {
@@ -333,16 +332,22 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     license: "MIT",
     sourceTier: "official",
     summary:
-      "零依赖 Node.js 飞书自建应用通知渠道插件（yoao-notification-channel/v1），向绑定个人 open_id 的成员推送脱敏任务与作业卡片消息。",
-    capabilities: ["组织托管网关", "个人账号自主绑定", "测试消息核验", "按事件独立开关"],
-    homepage:
-      "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/notification-channel/feishu-dm",
+      "平台内置飞书企业自建应用私信驱动，无需部署独立容器；超级管理员填写 App ID 与 App Secret 并启用后，成员绑定个人 open_id 即可接收任务与作业卡片消息。",
+    capabilities: ["组织内置驱动", "无需容器部署", "测试消息核验", "按事件独立开关"],
     brandIconSrc: feishuIconUrl,
+    customReadmeLocales: {
+      zhCn: "# 飞书私信（组织内置）\n\n平台内置的飞书企业自建应用私信通知渠道，无需部署独立容器或外部网关。\n\n## 核心能力\n\n- 平台直接调用飞书开放平台官方接口向成员发送脱敏任务与作业卡片消息。\n- 超级管理员只需填写并保存一次企业自建应用的 `App ID` 与 `App Secret`。\n- 开通后，全体成员在「我的接收与订阅」绑定个人 `open_id`、发送测试验证并按事件独立开关提醒。",
+      en: "# Feishu Direct Message (Built-in Org)\n\nBuilt-in organization Feishu custom app notification channel with zero container deployment.\n\n## Capabilities\n\n- Calls official Feishu Open Platform APIs directly to deliver desensitized task and job cards.\n- Super admins enter the organization's `App ID` and `App Secret` once, verify credentials, and enable.\n- Members bind their personal `open_id` in My Subscription and control per-event alerts.",
+    },
+    customInstallLocales: {
+      zhCn: "# 配置与启用\n\n1. 在飞书开放平台创建企业自建应用，开启机器人能力与消息发送权限，获取 `App ID` 与 `App Secret`。\n2. 超级管理员在本页「组织凭据与启停」填写 `App ID` 与 `App Secret`，点击保存、验证凭据连通性并开启渠道开关。\n3. 开通后，成员在「我的接收与订阅」填写个人飞书 `open_id` 并发送测试验证即可接收通知。",
+      en: "# Configuration & Activation\n\n1. Create an internal Feishu app with bot messaging permissions and copy `App ID` and `App Secret`.\n2. Super admins enter `App ID` and `App Secret` in the Org Credentials tab, save, verify connectivity, and enable the channel.\n3. Members enter their personal `open_id` in My Subscription and verify delivery.",
+    },
     backendBinding: {
       extensionPoint: "notification_channel",
       matchPluginIds: ["feishu_dm", "yoao-feishu-dm"],
-      supportsWebDirectRegistration: true,
-      allowlistSettingHint: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
+      supportsWebDirectRegistration: false,
+      builtinOrgChannel: true,
     },
   },
   {
@@ -355,24 +360,22 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     license: "MIT",
     sourceTier: "official",
     summary:
-      "零依赖 Node.js 钉钉企业内部应用机器人插件，由组织管理员一次部署后，成员绑定钉钉员工 UserId 即可接收任务与评审卡片私信。",
-    capabilities: ["组织托管网关", "钉钉机器人单聊", "测试消息核验", "按事件独立开关"],
-    homepage:
-      "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/notification-channel/dingtalk-dm",
+      "平台内置钉钉企业内部应用机器人驱动，无需部署独立容器；超级管理员填写 AppKey、AppSecret 与 RobotCode 后，成员绑定钉钉员工 UserId 即可接收任务与评审卡片私信。",
+    capabilities: ["组织内置驱动", "无需容器部署", "测试消息核验", "按事件独立开关"],
     brandIconSrc: dingtalkIconUrl,
     customReadmeLocales: {
-      zhCn: "# 钉钉企业通知\n\n面向组织团队的钉钉企业内部应用机器人通知渠道插件。\n\n## 核心能力\n\n- 通过钉钉官方企业机器人单聊 API 直接向成员发送带任务跳转按钮的 ActionCard。\n- 支持 `delivery_id` 幂等去重与 `verify-address` 个人账号可达性验证。\n- 组织管理员只需部署一次网关，全体成员即可按个人偏好自主绑定与开关提醒。",
-      en: "# DingTalk Enterprise DM\n\nOrganization-hosted DingTalk enterprise bot notification plugin.\n\n## Capabilities\n\n- Delivers interactive ActionCards with deep links directly via official DingTalk bot APIs.\n- Supports `delivery_id` deduplication and `verify-address` verification.\n- Deployed once by a super admin; every member binds their own DingTalk UserId independently.",
+      zhCn: "# 钉钉企业通知（组织内置）\n\n平台内置的钉钉企业内部应用机器人通知渠道，无需运行独立容器或维护外部网关。\n\n## 核心能力\n\n- 直接通过钉钉官方企业机器人单聊 API 向成员发送带任务跳转按钮的 ActionCard。\n- 支持 `verify-address` 个人账号可达性验证与按事件精细开关。\n- 超级管理员配置一次组织应用凭据后，全体成员即可自主绑定钉钉员工 `user_id`。",
+      en: "# DingTalk Enterprise DM (Built-in Org)\n\nBuilt-in organization DingTalk enterprise bot notification channel requiring no container.\n\n## Capabilities\n\n- Delivers interactive ActionCards with deep links directly via official DingTalk bot APIs.\n- Supports `verify-address` verification and per-event notification toggles.\n- Configured once by a super admin; every member binds their own DingTalk `user_id` independently.",
     },
     customInstallLocales: {
-      zhCn: "# 安装与接入\n\n1. 在钉钉开放平台创建企业内部应用并开启机器人能力，记录 `Client ID`、`Client Secret` 与 `RobotCode`。\n2. 超级管理员在本页「平台接入与部署」点击「宿主机容器一键部署」填入凭据即可自动拉起并注册。\n3. 开通后，成员在「我的接收与订阅」填写个人钉钉员工 `user_id` 并发送测试验证即可使用。",
-      en: "# Installation\n\n1. Create a DingTalk internal enterprise app with bot capability and collect `Client ID`, `Client Secret`, and `RobotCode`.\n2. Super admins open the Platform Setup tab and run One-Click Managed Container Deploy.\n3. Once enabled, members enter their DingTalk `user_id` in My Subscription and verify delivery.",
+      zhCn: "# 配置与启用\n\n1. 在钉钉开放平台创建企业内部应用并开启机器人能力，记录 `AppKey`、`AppSecret` 与 `RobotCode`。\n2. 超级管理员在本页「组织凭据与启停」填写上述凭据，点击保存、验证凭据连通性并开启渠道开关。\n3. 开通后，成员在「我的接收与订阅」填写个人钉钉员工 `user_id` 并发送测试验证即可使用。",
+      en: "# Configuration & Activation\n\n1. Create a DingTalk internal enterprise app with bot capability and collect `AppKey`, `AppSecret`, and `RobotCode`.\n2. Super admins enter the credentials in the Org Credentials tab, save, verify connectivity, and enable the channel.\n3. Once enabled, members enter their DingTalk `user_id` in My Subscription and verify delivery.",
     },
     backendBinding: {
       extensionPoint: "notification_channel",
       matchPluginIds: ["dingtalk_dm", "yoao-dingtalk-dm"],
-      supportsWebDirectRegistration: true,
-      allowlistSettingHint: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
+      supportsWebDirectRegistration: false,
+      builtinOrgChannel: true,
     },
   },
   {
@@ -385,24 +388,22 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     license: "MIT",
     sourceTier: "official",
     summary:
-      "零依赖 Node.js 企业微信自建应用通知插件，发送标准文本卡片消息；开启企业微信「微信插件」后成员可直接在个人微信查收。",
-    capabilities: ["组织托管网关", "支持个人微信接收", "测试消息核验", "按事件独立开关"],
-    homepage:
-      "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/notification-channel/wecom-dm",
+      "平台内置企业微信自建应用通知驱动，无需部署独立容器；填写 CorpID、AgentId 与 Secret 后即可发送卡片消息，开启企业微信「微信插件」后成员可直接在个人微信查收。",
+    capabilities: ["组织内置驱动", "支持个人微信接收", "测试消息核验", "按事件独立开关"],
     brandIconSrc: wecomIconUrl,
     customReadmeLocales: {
-      zhCn: "# 企业微信应用通知（支持个人微信）\n\n面向组织团队的企业微信自建应用通知渠道插件，兼顾企业微信与个人微信合规接收。\n\n## 核心能力\n\n- 调用企业微信官方 `message/send` 推送标准 `textcard` 卡片消息并启用官方防重。\n- 成员在企业微信开启「微信插件」并扫码关注后，所有提醒将合规直达个人微信消息列表。\n- 组织管理员部署一次后，全体成员在「我的接收与订阅」绑定个人 `userid` 即可接收。",
-      en: "# WeCom Enterprise App (Personal WeChat Ready)\n\nOrganization-hosted WeCom custom app notification channel with compliant personal WeChat delivery.\n\n## Capabilities\n\n- Sends standard `textcard` notifications via the official WeCom `message/send` API with duplicate protection.\n- When members enable WeCom's official WeChat Plugin, notifications arrive natively inside personal WeChat.\n- Deployed once by a super admin; each member binds their WeCom `userid` independently.",
+      zhCn: "# 企业微信应用通知（组织内置 · 支持个人微信）\n\n平台内置的企业微信自建应用通知渠道，兼顾企业微信与个人微信合规接收，无需部署独立容器。\n\n## 核心能力\n\n- 直接调用企业微信官方 `message/send` 推送标准 `textcard` 卡片消息并启用官方防重。\n- 成员在企业微信开启「微信插件」并扫码关注后，所有提醒将合规直达个人微信消息列表。\n- 超级管理员配置一次组织凭据后，全体成员在「我的接收与订阅」绑定个人 `userid` 即可接收。",
+      en: "# WeCom Enterprise App (Built-in Org · Personal WeChat Ready)\n\nBuilt-in organization WeCom custom app notification channel with compliant personal WeChat delivery and zero container deployment.\n\n## Capabilities\n\n- Sends standard `textcard` notifications via the official WeCom `message/send` API with duplicate protection.\n- When members enable WeCom's official WeChat Plugin, notifications arrive natively inside personal WeChat.\n- Configured once by a super admin; each member binds their WeCom `userid` independently.",
     },
     customInstallLocales: {
-      zhCn: "# 安装与接入\n\n1. 在企业微信管理后台创建自建应用，获取 `CorpID`、`AgentId` 与 `Secret`，并配置应用可见范围与可信 IP。\n2. 超级管理员在本页「平台接入与部署」使用「宿主机容器一键部署」填入凭据完成拉起与注册。\n3. 成员在「我的接收与订阅」填写个人企业微信 `userid`；如需个人微信接收，扫码关注企业微信「微信插件」即可。",
-      en: "# Installation\n\n1. Create a WeCom custom application and collect `CorpID`, `AgentId`, and `Secret`.\n2. Super admins deploy the managed container from the Platform Setup tab.\n3. Members bind their WeCom `userid` in My Subscription and optionally subscribe to WeCom's WeChat Plugin for personal WeChat delivery.",
+      zhCn: "# 配置与启用\n\n1. 在企业微信管理后台创建自建应用，获取 `CorpID`、`AgentId` 与 `Secret`，并配置应用可见范围与可信 IP。\n2. 超级管理员在本页「组织凭据与启停」填写 `CorpID`、`AgentId` 与 `Secret`，点击保存、验证凭据连通性并开启渠道开关。\n3. 成员在「我的接收与订阅」填写个人企业微信 `userid`；如需个人微信接收，扫码关注企业微信「微信插件」即可。",
+      en: "# Configuration & Activation\n\n1. Create a WeCom custom application and collect `CorpID`, `AgentId`, and `Secret`.\n2. Super admins enter the credentials in the Org Credentials tab, save, verify connectivity, and enable the channel.\n3. Members bind their WeCom `userid` in My Subscription and optionally subscribe to WeCom's WeChat Plugin for personal WeChat delivery.",
     },
     backendBinding: {
       extensionPoint: "notification_channel",
       matchPluginIds: ["wecom_dm", "yoao-wecom-dm"],
-      supportsWebDirectRegistration: true,
-      allowlistSettingHint: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
+      supportsWebDirectRegistration: false,
+      builtinOrgChannel: true,
     },
   },
   {
@@ -555,23 +556,22 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     license: "MIT",
     sourceTier: "official",
     summary:
-      "面向 iPhone / iPad 的原生 APNs 推送通道：默认直连官方 api.day.app，也支持管理员放行的自建公网 HTTPS Bark 服务。",
-    capabilities: ["个人免部署", "iOS 原生推送", "仅公网 HTTPS", "支持自建白名单"],
+      "面向 iPhone / iPad 的原生 APNs 推送通道：默认直连官方 api.day.app，也支持个人自建公网 HTTPS Bark 服务。",
+    capabilities: ["个人免部署", "iOS 原生推送", "仅公网 HTTPS", "支持自建公网服务"],
     brandIconSrc: barkIconUrl,
     customReadmeLocales: {
-      zhCn: "# Bark iOS 推送（个人免部署）\n\n将 YOAO 任务与导出提醒直接推送至 iPhone / iPad 通知中心。\n\n## 安全与能力\n\n- 默认使用官方 `https://api.day.app/push`，只需填写 Bark App 首页的 Device Key。\n- 如需使用自建公网 HTTPS Bark 域名，管理员可在系统设置将其加入个人出网白名单。\n- 底层强制拦截私网、回环地址与非 HTTPS 请求。",
-      en: "# Bark iOS Push (Zero-Deploy Personal)\n\nDeliver YOAO notifications straight to iPhone and iPad via Bark.\n\n## Security & Capabilities\n\n- Defaults to `https://api.day.app/push` with your Bark Device Key.\n- Supports self-hosted public HTTPS Bark servers allowlisted by your admin.\n- Strictly blocks private IPs, loopback targets, and plaintext HTTP.",
+      zhCn: "# Bark iOS 推送（个人免部署）\n\n将 YOAO 任务与导出提醒直接推送至 iPhone / iPad 通知中心。\n\n## 安全与能力\n\n- 默认使用官方 `https://api.day.app/push`，只需填写 Bark App 首页的 Device Key。\n- 也支持填写个人自建的公网 HTTPS Bark 根地址。\n- 底层强制连接时公网 IP 校验，严禁私网、回环地址与非 HTTPS 请求。",
+      en: "# Bark iOS Push (Zero-Deploy Personal)\n\nDeliver YOAO notifications straight to iPhone and iPad via Bark.\n\n## Security & Capabilities\n\n- Defaults to `https://api.day.app/push` with your Bark Device Key.\n- Also supports a self-hosted public HTTPS Bark server URL.\n- Strictly blocks private IPs, loopback targets, and plaintext HTTP.",
     },
     customInstallLocales: {
-      zhCn: "# 启用与使用\n\n1. 超级管理员在本页一键开启该内置通道；若使用自建 Bark，先在系统设置配置个人出网白名单。\n2. 在 iOS 打开 Bark App 复制设备 Key。\n3. 在「我的接收与订阅」填入设备 Key 保存并发送测试验证。",
-      en: "# Setup & Usage\n\n1. A super admin enables this built-in channel (and optionally allowlists a custom public HTTPS Bark domain).\n2. Copy your Device Key from the Bark iOS app.\n3. Paste it in My Subscription, save, and run a test verification.",
+      zhCn: "# 启用与使用\n\n1. 超级管理员在本页一键开启该内置通道（无需部署容器）。\n2. 在 iOS 打开 Bark App 复制设备 Key（可选填写自建公网 HTTPS Bark 地址）。\n3. 在「我的接收与订阅」填入设备 Key 保存并发送测试验证。",
+      en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Copy your Device Key from the Bark iOS app (and optionally enter a self-hosted public HTTPS Bark URL).\n3. Paste it in My Subscription, save, and run a test verification.",
     },
     backendBinding: {
       extensionPoint: "notification_channel",
       matchPluginIds: ["personal_bark"],
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
-      allowlistSettingHint: "PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST",
     },
   },
   {
@@ -612,23 +612,22 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     license: "MIT",
     sourceTier: "official",
     summary:
-      "向管理员白名单内的公网 HTTPS 域名发送带 HMAC-SHA256 签名的标准 JSON 通知，兼容 ntfy、Gotify 及个人中继服务。",
-    capabilities: ["个人免部署", "HMAC-SHA256 验签", "公网域名白名单", "零容器"],
+      "向任意公网 HTTPS 端点发送带 HMAC-SHA256 签名的标准 JSON 通知，兼容 ntfy、Gotify 及个人中继服务。",
+    capabilities: ["个人免部署", "HMAC-SHA256 验签", "仅公网 HTTPS", "零容器"],
     brandIconSrc: webhookIconUrl,
     customReadmeLocales: {
-      zhCn: "# 自定义 HTTPS Webhook（个人免部署）\n\n面向进阶用户的通用公网 HTTPS 个人通知通道。\n\n## 安全与能力\n\n- 目标域名必须为公网 HTTPS 且已加入平台 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST`。\n- 底层强制连接时 IP 绑定，严禁私网 IP、回环地址、云元数据地址与 HTTP 重定向。\n- 支持可选 HMAC-SHA256 签名头 `X-YOAO-Timestamp` 与 `X-YOAO-Signature`。",
-      en: "# Custom HTTPS Webhook (Zero-Deploy Personal)\n\nGeneral-purpose public HTTPS webhook channel for personal relays such as ntfy or Gotify.\n\n## Security & Capabilities\n\n- Target hostname must be public HTTPS and listed in `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST`.\n- Enforces connection-time IP pinning and blocks private IPs, loopback, metadata endpoints, and redirects.\n- Supports optional HMAC-SHA256 `X-YOAO-Timestamp` and `X-YOAO-Signature` verification headers.",
+      zhCn: "# 自定义 HTTPS Webhook（个人免部署）\n\n面向进阶用户的通用公网 HTTPS 个人通知通道。\n\n## 安全与能力\n\n- 目标地址必须为公网 HTTPS 端点，无需提前配置外部容器。\n- 底层强制连接时 IP 绑定，严禁私网 IP、回环地址、云元数据地址与 HTTP 重定向。\n- 支持可选 HMAC-SHA256 签名头 `X-YOAO-Timestamp` 与 `X-YOAO-Signature`。",
+      en: "# Custom HTTPS Webhook (Zero-Deploy Personal)\n\nGeneral-purpose public HTTPS webhook channel for personal relays such as ntfy or Gotify.\n\n## Security & Capabilities\n\n- Target endpoint must use public HTTPS with no external container required.\n- Enforces connection-time IP pinning and blocks private IPs, loopback, metadata endpoints, and redirects.\n- Supports optional HMAC-SHA256 `X-YOAO-Timestamp` and `X-YOAO-Signature` verification headers.",
     },
     customInstallLocales: {
-      zhCn: "# 启用与使用\n\n1. 超级管理员先在「系统设置 → 插件出网白名单」将目标公网域名加入 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST`，并在本页开启开关。\n2. 成员在「我的接收与订阅」填入公网 HTTPS Webhook 地址与可选签名密钥。\n3. 保存后发送测试验证，在接收端校验 `X-YOAO-Signature` 即可。",
-      en: "# Setup & Usage\n\n1. A super admin adds allowed public hostnames to `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST` and enables the channel.\n2. Members enter their public HTTPS Webhook URL and optional HMAC signing secret in My Subscription.\n3. Save and send a verification request.",
+      zhCn: "# 启用与使用\n\n1. 超级管理员在本页一键开启开关（无需部署容器）。\n2. 成员在「我的接收与订阅」填入公网 HTTPS Webhook 地址与可选签名密钥。\n3. 保存后发送测试验证，在接收端校验 `X-YOAO-Signature` 即可。",
+      en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Members enter their public HTTPS Webhook URL and optional HMAC signing secret in My Subscription.\n3. Save and send a verification request.",
     },
     backendBinding: {
       extensionPoint: "notification_channel",
       matchPluginIds: ["personal_generic_webhook"],
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
-      allowlistSettingHint: "PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST",
     },
   },
   {

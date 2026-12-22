@@ -36,10 +36,6 @@ DeployAction = Literal[
     "onboard_trainer_container",
     "build_plugin_image",
     "run_format_adapter_stdio",
-    "deploy_notification_channel_container",
-    "start_notification_channel_container",
-    "stop_notification_channel_container",
-    "retire_notification_channel_container",
 ]
 
 DeployPhase = Literal[
@@ -486,37 +482,6 @@ def build_request_summary(
             "push",
             "inject_sdk",
         )
-    elif action == "deploy_notification_channel_container":
-        summary: dict[str, Any] = {
-            k: payload[k]
-            for k in (
-                "catalog_id",
-                "channel_id",
-                "display_name",
-                "image",
-                "host_port",
-                "rate_limit_per_minute",
-                "source_tier",
-                "auto_allowlist_host",
-            )
-            if k in payload
-        }
-        raw_cfg = payload.get("config_values")
-        raw_sec_keys = payload.get("configured_secret_keys")
-        raw_sec = payload.get("secret_values")
-        if isinstance(raw_cfg, Mapping):
-            summary["configured_config_keys"] = sorted(str(k) for k in raw_cfg)
-        if isinstance(raw_sec_keys, list):
-            summary["configured_secret_keys"] = sorted(str(k) for k in raw_sec_keys)
-        elif isinstance(raw_sec, Mapping):
-            summary["configured_secret_keys"] = sorted(str(k) for k in raw_sec)
-        return summary
-    elif action in {
-        "start_notification_channel_container",
-        "stop_notification_channel_container",
-        "retire_notification_channel_container",
-    }:
-        keys = ("channel_id", "expected_revision")
     elif action == "logs_inference_container":
         keys = ("installation_id", "expected_revision", "tail")
     else:
@@ -1216,27 +1181,6 @@ class PluginDeployJobStore:
                 return None
             queued.sort(key=lambda j: j["created_at"])
             chosen = queued[0]
-            transient_secrets: dict[str, str] | None = None
-            if chosen.get(
-                "action"
-            ) == "deploy_notification_channel_container" and isinstance(
-                chosen.get("payload"), dict
-            ):
-                enc_blob = chosen["payload"].pop("encrypted_secrets", None)
-                if isinstance(enc_blob, str) and enc_blob:
-                    from app.modules.notifications.channel_crypto import (
-                        decrypt_channel_token,
-                    )
-                    from app.services.notification_channel_delivery import (
-                        channel_encryption_key,
-                    )
-
-                    raw_json = decrypt_channel_token(enc_blob, channel_encryption_key())
-                    parsed = json.loads(raw_json)
-                    if isinstance(parsed, dict):
-                        transient_secrets = {str(k): str(v) for k, v in parsed.items()}
-                chosen["payload"]["secret_values"] = {}
-
             updated = self._record_event_unlocked(
                 chosen,
                 "validating",
@@ -1244,12 +1188,7 @@ class PluginDeployJobStore:
                 status="running",
                 kind="info",
             )
-            claimed_out = copy.deepcopy(updated)
-            if transient_secrets is not None and isinstance(
-                claimed_out.get("payload"), dict
-            ):
-                claimed_out["payload"]["secret_values"] = transient_secrets
-            return claimed_out
+            return copy.deepcopy(updated)
 
     def _append_logs_to_job(
         self,
@@ -2020,67 +1959,6 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     f"目标镜像仓库 {target_registry!r} 不在节点允许的仓库白名单内"
                 )
-        elif action == "deploy_notification_channel_container":
-            from app.modules.notifications.channel_contract import (
-                validate_channel_id,
-                validate_config_env_map,
-            )
-
-            image = str(payload.get("image") or "")
-            try:
-                validate_digest_pinned_image(image, hb["allowed_image_hosts"])
-            except ValueError as exc:
-                raise DeployerValidationError(str(exc)) from None
-            host_port = payload.get("host_port")
-            allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
-            if not isinstance(host_port, int) or host_port not in allowed_ports:
-                raise DeployerValidationError(
-                    f"宿主端口 {host_port} 不在部署节点 {hb['deployment']} 允许的端口白名单内"
-                )
-            channel_id = payload.get("channel_id")
-            if channel_id is not None and str(channel_id).strip():
-                try:
-                    validate_channel_id(str(channel_id).strip())
-                except ValueError as exc:
-                    raise DeployerValidationError(str(exc)) from None
-            rate_limit = payload.get("rate_limit_per_minute", 60)
-            if (
-                isinstance(rate_limit, bool)
-                or not isinstance(rate_limit, int)
-                or not (1 <= rate_limit <= 600)
-            ):
-                raise DeployerValidationError("限流配额必须为 1..600 之间的整数")
-            try:
-                cfg_map = validate_config_env_map(
-                    payload.get("config_values") or {}, label="config_values"
-                )
-                sec_map = validate_config_env_map(
-                    payload.get("secret_values") or {}, label="secret_values"
-                )
-            except ValueError as exc:
-                raise DeployerValidationError(str(exc)) from None
-            overlap = set(cfg_map) & set(sec_map)
-            if overlap:
-                raise DeployerValidationError(
-                    f"配置项与密钥项不能包含重复环境变量名: {sorted(overlap)}"
-                )
-        elif action in {
-            "start_notification_channel_container",
-            "stop_notification_channel_container",
-            "retire_notification_channel_container",
-        }:
-            from app.modules.notifications.channel_contract import validate_channel_id
-
-            raw_cid = str(payload.get("channel_id") or "").strip()
-            try:
-                cid = validate_channel_id(raw_cid)
-            except ValueError as exc:
-                raise DeployerValidationError(str(exc)) from None
-            owned = {str(x) for x in hb.get("owned_installations") or []}
-            if f"notification_channel:{cid}" not in owned:
-                raise DeployerValidationError(
-                    f"目标通知渠道容器 {cid!r} 不由部署节点 {hb['deployment']} 纳管"
-                )
         elif action == "run_format_adapter_stdio":
             if not hb.get("docker_available", False):
                 raise DeployerValidationError(
@@ -2154,35 +2032,6 @@ class PluginDeployJobStore:
                     "未找到该实例待核查的启动作业，请刷新节点状态"
                 )
             now_iso = utc_now_iso()
-            if action == "deploy_notification_channel_container":
-                raw_secrets = stored_payload.get("secret_values")
-                secret_dict = (
-                    {str(k): str(v) for k, v in raw_secrets.items() if str(v)}
-                    if isinstance(raw_secrets, Mapping)
-                    else {}
-                )
-                stored_payload["configured_secret_keys"] = sorted(secret_dict)
-                stored_payload["secret_values"] = {}
-                if secret_dict:
-                    from app.modules.notifications.channel_crypto import (
-                        encrypt_channel_token,
-                    )
-                    from app.services.notification_channel_delivery import (
-                        channel_encryption_key,
-                    )
-
-                    key = channel_encryption_key()
-                    if not key:
-                        raise DeployerValidationError(
-                            "服务端未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法加密托管通知渠道密钥"
-                        )
-                    stored_payload["encrypted_secrets"] = encrypt_channel_token(
-                        json.dumps(
-                            secret_dict, separators=(",", ":"), ensure_ascii=False
-                        ),
-                        key,
-                    )
-
             job = {
                 "id": str(uuid.uuid4()),
                 "action": action,

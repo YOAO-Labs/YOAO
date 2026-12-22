@@ -685,9 +685,10 @@ async def list_manageable_plugin_instances(
         for ch in channels:
             ch_id = str(ch.get("channel_id") or "")
             status = ch.get("status") or "disabled"
-            if not ch_id or status == "retired" or ch.get("mode") == "builtin_personal":
+            if not ch_id or status == "retired" or ch.get("mode") != "builtin_org":
                 continue
-            can_start = status in ("prepared", "disabled")
+            has_config = bool(ch.get("has_config"))
+            can_start = status == "disabled" and has_config
             items.append(
                 ManageablePluginInstanceOut(
                     extension_point="notification_channel",
@@ -697,19 +698,17 @@ async def list_manageable_plugin_instances(
                     display_name=str(ch.get("display_name") or ch_id),
                     description=ch.get("description"),
                     homepage=ch.get("homepage"),
-                    source_tier=(
-                        "official"
-                        if ch.get("source_tier") == "official"
-                        else "third_party"
-                    ),
-                    execution_mode=(
-                        "container" if ch.get("mode") == "managed" else "direct"
-                    ),
+                    source_tier="official",
+                    execution_mode="builtin",
                     status=status,
                     revision=int(ch.get("revision") or 1),
                     capabilities=list(ch.get("capabilities") or []),
                     can_start=can_start,
-                    start_blocker_reason=None,
+                    start_blocker_reason=(
+                        None
+                        if has_config
+                        else "请先由超级管理员配置组织应用凭据后再启用。"
+                    ),
                     requires_host_runner=False,
                     runner_available=False,
                 )
@@ -1047,6 +1046,14 @@ async def start_manageable_plugin_instance(
             detail={
                 "error_code": "builtin_personal_channel_super_admin_only",
                 "message": "内置个人免部署通知渠道仅限超级管理员在插件市场开启或停用。",
+            },
+        )
+    if existing_ch.get("mode") == "builtin_org" and not existing_ch.get("has_config"):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "notification_channel_config_required",
+                "message": "请先由超级管理员配置组织应用凭据后再启用该通知渠道。",
             },
         )
     if from_status == "active":

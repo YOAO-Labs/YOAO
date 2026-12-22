@@ -1,4 +1,5 @@
 import type {
+  CustomCatalogExtensionPoint,
   CustomPluginCatalogEntryOut,
   DetectedPluginFileOut,
   RemoteCatalogPluginItemOut,
@@ -8,7 +9,6 @@ import type {
 import {
   measureHexContrastRatio,
   validateThemeContrast,
-  type BackendExtensionPoint,
   type DeclarativeThemePayload,
   type DetectedPluginFile,
   type LocalizedPluginMarkdown,
@@ -194,7 +194,7 @@ function buildRemoteThemePayload(
 }
 
 const DEFAULT_BACKEND_BINDING_META: Record<
-  BackendExtensionPoint,
+  CustomCatalogExtensionPoint,
   {
     allowlistSettingHint?: string;
     projectActionLabel?: string;
@@ -213,9 +213,6 @@ const DEFAULT_BACKEND_BINDING_META: Record<
   format_adapter: {
     projectActionLabel: "前往数据集中心",
     projectActionHref: "/datasets",
-  },
-  notification_channel: {
-    allowlistSettingHint: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
   },
 };
 
@@ -331,7 +328,6 @@ export function mergeRemoteAndStaticCatalog(
   }
 
   const consumedRemoteIds = new Set<string>();
-  const channelIconsByLocalUrl = new Map<string, string>();
   const merged: StaticCatalogPluginManifest[] = [];
 
   for (const staticItem of staticItems) {
@@ -339,7 +335,8 @@ export function mergeRemoteAndStaticCatalog(
     if (
       !matched &&
       staticItem.category !== "ui_theme" &&
-      staticItem.category !== "workbench_preset"
+      staticItem.category !== "workbench_preset" &&
+      staticItem.category !== "notification_channel"
     ) {
       matched = remoteCatalog.items.find(
         (candidate) =>
@@ -352,29 +349,10 @@ export function mergeRemoteAndStaticCatalog(
 
     if (matched) {
       consumedRemoteIds.add(matched.catalog_id);
-      if (
-        staticItem.category === "notification_channel" &&
-        staticItem.brandIconSrc &&
-        matched.icon_data_url
-      ) {
-        channelIconsByLocalUrl.set(staticItem.brandIconSrc, matched.icon_data_url);
-      }
       merged.push(remoteItemToCatalogManifest(matched, staticItem, remoteCatalog.synced_at));
     } else {
       merged.push(staticItem);
     }
-  }
-
-  for (const [index, item] of merged.entries()) {
-    if (
-      item.category !== "notification_channel" ||
-      !item.backendBinding.builtinPersonalChannel ||
-      !item.brandIconSrc
-    ) {
-      continue;
-    }
-    const brandIconSrc = channelIconsByLocalUrl.get(item.brandIconSrc);
-    if (brandIconSrc) merged[index] = { ...item, brandIconSrc };
   }
 
   for (const remoteItem of remoteCatalog.items) {
@@ -426,7 +404,7 @@ export function customCatalogEntryToManifest(
   return {
     catalogId: entry.catalog_id,
     category: entry.extension_point,
-    scopeTier: entry.extension_point === "notification_channel" ? "personal" : "project",
+    scopeTier: "project",
     displayName: entry.display_name,
     version: entry.version,
     publisher: entry.publisher,

@@ -403,18 +403,6 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         "inference_plugin_loopback_host_allowlist",
         effect="直连推理插件本机回环白名单；仅本机裸机调试或本地验收显式放行。",
     ),
-    "notification_channel_host_allowlist": SettingSpec(
-        "notification_channel_host_allowlist",
-        "json",
-        "notification_channel_host_allowlist",
-        effect="通知渠道插件私网主机出网白名单；留空仅允许公网 HTTPS。",
-    ),
-    "notification_channel_allow_insecure_http_hosts": SettingSpec(
-        "notification_channel_allow_insecure_http_hosts",
-        "json",
-        "notification_channel_allow_insecure_http_hosts",
-        effect="通知渠道允许明文 HTTP 的私网/容器主机列表；留空强制 HTTPS。",
-    ),
     "personal_notification_egress_host_allowlist": SettingSpec(
         "personal_notification_egress_host_allowlist",
         "json",
@@ -432,8 +420,6 @@ SETTING_SPECS: dict[str, SettingSpec] = {
 PLUGIN_ALLOWLIST_KEYS: tuple[str, ...] = (
     "inference_plugin_private_host_allowlist",
     "inference_plugin_loopback_host_allowlist",
-    "notification_channel_host_allowlist",
-    "notification_channel_allow_insecure_http_hosts",
     "personal_notification_egress_host_allowlist",
     "plugin_catalog_source_host_allowlist",
 )

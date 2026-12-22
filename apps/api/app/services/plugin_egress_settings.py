@@ -48,20 +48,6 @@ PLUGIN_ALLOWLIST_SPECS: tuple[PluginAllowlistMeta, ...] = (
         description="仅本机裸机 venv/conda 直连调试时显式放行（如 127.0.0.1、::1、localhost）。",
     ),
     PluginAllowlistMeta(
-        key="notification_channel_host_allowlist",
-        group="notification_channel",
-        label="通知渠道私网主机白名单",
-        env_var="NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
-        description="放行外部通知渠道网关所在私网域名、IP 或 CIDR；留空仅允许公网 HTTPS。",
-    ),
-    PluginAllowlistMeta(
-        key="notification_channel_allow_insecure_http_hosts",
-        group="notification_channel",
-        label="通知渠道明文 HTTP 主机",
-        env_var="NOTIFICATION_CHANNEL_ALLOW_INSECURE_HTTP_HOSTS",
-        description="仅对可信内网/容器网主机放行 http://；留空强制 HTTPS。",
-    ),
-    PluginAllowlistMeta(
         key="personal_notification_egress_host_allowlist",
         group="notification_channel",
         label="个人自定义 Webhook 公网域名白名单",
@@ -222,18 +208,6 @@ async def get_inference_plugin_allowlists(
         db, "inference_plugin_loopback_host_allowlist"
     )
     return private_hosts, loopback_hosts
-
-
-async def get_notification_channel_allowlists(
-    db: AsyncSession,
-) -> tuple[list[str], list[str]]:
-    hosts = await get_effective_plugin_allowlist(
-        db, "notification_channel_host_allowlist"
-    )
-    insecure = await get_effective_plugin_allowlist(
-        db, "notification_channel_allow_insecure_http_hosts"
-    )
-    return hosts, insecure
 
 
 async def get_personal_notification_egress_allowlist(db: AsyncSession) -> list[str]:

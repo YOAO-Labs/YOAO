@@ -27,12 +27,12 @@ import { useElementStyle } from "@/components/ui/useElementStyle";
 
 import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
 import type { PluginContainerDeployTarget } from "./PluginDeployJobViews";
-import {
-  extractNotificationChannelIdFromManifest,
-  extractNotificationConfigFieldsFromManifest,
-} from "./NotificationChannelDeployModal";
 import { PluginInferenceRuntimeSection } from "./PluginInferenceRuntimeSection";
 import { ManualAndOfflineInstallPanel } from "./ManualAndOfflineInstallPanel";
+import {
+  NotificationChannelOrgConfigPanel,
+  type OrgChannelProbeFeedback,
+} from "./NotificationChannelOrgConfigPanel";
 import { NotificationChannelSubscriptionPanel } from "./NotificationChannelSubscriptionPanel";
 import {
   EXTENSION_POINT_LABELS,
@@ -390,6 +390,10 @@ export interface PluginDetailViewProps {
   onUnbindChannel?: (channelId: string) => void;
   onEnableRecommendedChannelEvents?: (channelId: string) => void;
   enablingRecommendedChannel?: boolean;
+  onSaveOrgChannelConfig?: (channelId: string, config: Record<string, string>) => Promise<void>;
+  onProbeOrgChannel?: (channelId: string) => void;
+  probingOrgChannelId?: string | null;
+  orgChannelProbeFeedback?: OrgChannelProbeFeedback | null;
   onOpenGovernance: (ext: BackendExtensionPoint) => void;
   onOpenEntryDetail?: (entry: InstalledPluginEntry) => void;
   onToggleAdminEntry?: (entry: InstalledPluginEntry, nextChecked: boolean) => void;
@@ -438,6 +442,10 @@ export function PluginDetailView({
   onUnbindChannel,
   onEnableRecommendedChannelEvents,
   enablingRecommendedChannel = false,
+  onSaveOrgChannelConfig,
+  onProbeOrgChannel,
+  probingOrgChannelId = null,
+  orgChannelProbeFeedback = null,
   onOpenGovernance,
   onOpenEntryDetail,
   onToggleAdminEntry,
@@ -479,8 +487,11 @@ export function PluginDetailView({
   );
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
+  const isBuiltinOrgNotif =
+    item.category === "notification_channel" && Boolean(item.backendBinding.builtinOrgChannel);
   const isBuiltinPersonalNotif =
     item.category === "notification_channel" && Boolean(item.backendBinding.builtinPersonalChannel);
+  const isBuiltinNotif = isBuiltinOrgNotif || isBuiltinPersonalNotif;
   const isBuiltinFormat =
     item.category === "format_adapter" && Boolean(item.backendBinding.builtinFormat);
   const builtinCanDisable = isBuiltinFormat
@@ -572,11 +583,7 @@ export function PluginDetailView({
   } else {
     statusBadge = (
       <Badge variant="default">
-        {isNotif && !isSuperAdmin
-          ? "待管理员开通"
-          : isBuiltinPersonalNotif
-            ? "未开通"
-            : "平台未部署"}
+        {isNotif && !isSuperAdmin ? "待管理员开通" : isBuiltinNotif ? "未开通" : "平台未部署"}
       </Badge>
     );
   }
@@ -656,7 +663,11 @@ export function PluginDetailView({
         usageAction = (
           <Button type="button" size="sm" variant="primary" onClick={() => onTabChange("setup")}>
             <Icon name="slidersHorizontal" size={13} />
-            {isNotif ? "前往平台接入" : "前往部署与启动"}
+            {isBuiltinOrgNotif
+              ? "配置组织凭据"
+              : isBuiltinPersonalNotif
+                ? "前往平台开关"
+                : "前往部署与启动"}
           </Button>
         );
       }
@@ -693,6 +704,18 @@ export function PluginDetailView({
     }
     if (entry.extensionPoint === "trainer" && entry.rawStatus === "registered") {
       return { allowed: false, reason: "请先完成断网冒烟资格核验（qualify）" };
+    }
+    if (
+      entry.extensionPoint === "notification_channel" &&
+      entry.raw.mode === "builtin_org" &&
+      (!entry.raw.has_config || Boolean(entry.raw.needs_reauth))
+    ) {
+      return {
+        allowed: false,
+        reason: entry.raw.needs_reauth
+          ? "组织凭据需要重新授权，请先更新并验证"
+          : "请先保存组织应用凭据后再启用",
+      };
     }
     if (isInfContainer) {
       if (entry.rawStatus !== "disabled") {
@@ -815,18 +838,20 @@ export function PluginDetailView({
           <span>
             执行模型：
             <span className="font-mono text-foreground">
-              {isBuiltinPersonalNotif
-                ? "builtin_personal"
-                : isBuiltinFormat
-                  ? "builtin"
-                  : inspection.execution}
+              {isBuiltinOrgNotif
+                ? "builtin_org"
+                : isBuiltinPersonalNotif
+                  ? "builtin_personal"
+                  : isBuiltinFormat
+                    ? "builtin"
+                    : inspection.execution}
             </span>
-            {isBuiltinPersonalNotif
-              ? "（平台内置安全直发 · 零容器部署）"
-              : isBuiltinFormat
-                ? "（平台进程内内置 · 零容器部署）"
-                : isNotif && !isSuperAdmin
-                  ? "（组织网关后台投递）"
+            {isBuiltinOrgNotif
+              ? "（平台内置组织驱动 · 零容器部署）"
+              : isBuiltinPersonalNotif
+                ? "（平台内置安全直发 · 零容器部署）"
+                : isBuiltinFormat
+                  ? "（平台进程内内置 · 零容器部署）"
                   : inspection.needsApproval
                     ? "（需超管审批指纹）"
                     : "（纯数据零代码 · 免审批）"}
@@ -893,7 +918,13 @@ export function PluginDetailView({
           {showSetupTab && (
             <TabsTrigger value="setup">
               <Icon name="slidersHorizontal" size={13} />
-              {isBuiltinFormat ? "启停与状态" : isNotif ? "平台接入与部署" : "部署与启动"}
+              {isBuiltinFormat
+                ? "启停与状态"
+                : isBuiltinOrgNotif
+                  ? "组织凭据与启停"
+                  : isBuiltinPersonalNotif
+                    ? "平台开关控制"
+                    : "部署与启动"}
             </TabsTrigger>
           )}
         </TabsList>
@@ -1062,17 +1093,17 @@ export function PluginDetailView({
                           ? `「${item.displayName}」当前处于关闭状态`
                           : `「${item.displayName}」尚未由管理员开启`
                         : isSuperAdmin
-                          ? `尚未开通「${item.displayName}」组织通知网关`
+                          ? `尚未开通「${item.displayName}」组织通知通道`
                           : `「${item.displayName}」尚未由管理员开通`}
                     </p>
                     <p className="m-0 text-xs text-muted-foreground">
                       {isBuiltinPersonalNotif
                         ? isSuperAdmin
-                          ? "该通道为平台内置个人免部署驱动，无需部署容器。打开右上角或「平台接入与部署」中的平台开关后，全体成员即可直接粘贴个人凭据接收提醒。"
+                          ? "该通道为平台内置个人免部署驱动，无需部署容器。打开右上角或「平台开关控制」中的平台开关后，全体成员即可直接粘贴个人凭据接收提醒。"
                           : "该个人免部署通道已内置于平台，仅需超级管理员一键开启开关（无需部署容器）。开启后您可在此直接填写个人 Webhook 或推送凭据。"
                         : isSuperAdmin
-                          ? "请先在「平台接入与部署」完成企业应用网关接入并启用，之后包括您在内的全体成员均可在此绑定个人接收地址。"
-                          : "该通知渠道需由超级管理员完成一次组织级应用接入。管理员开通后，您无需部署任何服务，直接在此绑定个人账号即可接收提醒。"}
+                          ? "请先在「组织凭据与启停」填写并保存企业应用凭据、验证连通并开启渠道，之后全体成员均可在此绑定个人接收地址。"
+                          : "该通知渠道已内置于平台，需由超级管理员填写企业应用凭据并开启。管理员开通后，您无需部署任何服务，直接在此绑定个人账号即可接收提醒。"}
                     </p>
                   </div>
                   {isSuperAdmin && (
@@ -1083,7 +1114,7 @@ export function PluginDetailView({
                       onClick={() => onTabChange("setup")}
                     >
                       <Icon name="slidersHorizontal" size={13} />
-                      前往平台接入与部署
+                      {isBuiltinOrgNotif ? "前往组织凭据与启停" : "前往平台开关控制"}
                     </Button>
                   )}
                 </div>
@@ -1202,7 +1233,7 @@ export function PluginDetailView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <h2 className="m-0 text-sm font-semibold text-foreground">
-                        {isBuiltinPersonalNotif || isBuiltinFormat
+                        {isBuiltinNotif || isBuiltinFormat
                           ? "平台开关控制"
                           : "已部署实例与启停控制"}
                       </h2>
@@ -1210,11 +1241,13 @@ export function PluginDetailView({
                         kind="help"
                         label="查看实例启停说明"
                         content={
-                          isBuiltinPersonalNotif
-                            ? "内置个人通道无需容器部署；开启开关后，全体成员即可在「我的接收与订阅」填入个人凭据。"
-                            : isBuiltinFormat
-                              ? "内置格式随平台进程加载，无需外部部署。停用后将从项目导入导出列表中隐藏；受训练能力依赖的格式不可停用。"
-                              : "开关控制平台实例是否对外提供服务；开启后可通过右侧入口在项目或个人设置中使用。"
+                          isBuiltinOrgNotif
+                            ? "组织内置通道无需容器部署；在下方保存并验证企业应用凭据后即可启用，全体成员随后可在「我的接收与订阅」绑定个人账号。"
+                            : isBuiltinPersonalNotif
+                              ? "内置个人通道无需容器部署；开启开关后，全体成员即可在「我的接收与订阅」填入个人凭据。"
+                              : isBuiltinFormat
+                                ? "内置格式随平台进程加载，无需外部部署。停用后将从项目导入导出列表中隐藏；受训练能力依赖的格式不可停用。"
+                                : "开关控制平台实例是否对外提供服务；开启后可通过右侧入口在项目或个人设置中使用。"
                         }
                       />
                     </div>
@@ -1235,8 +1268,8 @@ export function PluginDetailView({
                       <p className="m-0 text-xs text-muted-foreground">
                         {isBuiltinFormat
                           ? "正在同步平台内置格式状态，请稍后刷新查看。"
-                          : isBuiltinPersonalNotif
-                            ? `当前平台尚未预置「${item.displayName}」的内置通道记录。请先对当前数据库执行最新迁移，之后即可在此一键开启，无需部署容器。`
+                          : isBuiltinNotif
+                            ? `当前平台尚未预置「${item.displayName}」的内置通道记录。请先对当前数据库执行最新迁移，之后即可在此配置与开启，无需部署容器。`
                             : item.category === "format_adapter"
                               ? `当前尚未启用或安装「${item.displayName}」。官方格式插件支持一键启用，第三方格式插件请在下方安装插件包。`
                               : `当前尚未部署「${item.displayName}」的平台实例。请在下方选择容器部署或端点接入方式完成首次部署。`}
@@ -1446,32 +1479,34 @@ export function PluginDetailView({
 
                 {isSuperAdmin && (
                   <section className="flex flex-col gap-3 border-b border-border pb-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <h2 className="m-0 text-sm font-semibold text-foreground">
-                          {isBuiltinPersonalNotif
-                            ? "内置免部署通道说明"
-                            : isBuiltinFormat
-                              ? "进程内内置格式运行时说明"
-                              : `部署或接入新实例（${EXTENSION_POINT_LABELS[item.backendBinding.extensionPoint]}）`}
-                        </h2>
-                        {!isBuiltinFormat && item.category !== "format_adapter" && (
-                          <InfoHint
-                            kind="help"
-                            label="查看部署与接入说明"
-                            content="容器拉起、端点探活、训练器清单登记与资格核验均在此页发起。"
-                          />
+                    {!(item.category === "notification_channel" && isBuiltinOrgNotif) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <h2 className="m-0 text-sm font-semibold text-foreground">
+                            {isBuiltinPersonalNotif
+                              ? "内置免部署通道说明"
+                              : isBuiltinFormat
+                                ? "进程内内置格式运行时说明"
+                                : `部署或接入新实例（${EXTENSION_POINT_LABELS[item.backendBinding.extensionPoint]}）`}
+                          </h2>
+                          {!isBuiltinFormat && item.category !== "format_adapter" && !isNotif && (
+                            <InfoHint
+                              kind="help"
+                              label="查看部署与接入说明"
+                              content="容器拉起、端点探活、训练器清单登记与资格核验均在此页发起。"
+                            />
+                          )}
+                        </div>
+                        {!isBuiltinFormat && item.category !== "format_adapter" && !isNotif && (
+                          <Link
+                            to="/settings/system#plugin-egress-allowlists"
+                            className="text-xs text-foreground underline underline-offset-2"
+                          >
+                            配置系统出网白名单
+                          </Link>
                         )}
                       </div>
-                      {!isBuiltinFormat && item.category !== "format_adapter" && (
-                        <Link
-                          to="/settings/system#plugin-egress-allowlists"
-                          className="text-xs text-foreground underline underline-offset-2"
-                        >
-                          配置系统出网白名单
-                        </Link>
-                      )}
-                    </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-2">
                       {item.category === "inference" && (
@@ -1650,85 +1685,48 @@ export function PluginDetailView({
                             <strong>无需部署容器或外部服务</strong>
                             。只需在上方实例列表中一键开启开关，成员即可在「我的接收与订阅」填入个人凭据并使用。
                           </p>
-                          {item.backendBinding.allowlistSettingHint && (
-                            <p className="m-0">
-                              自建域名或自定义 Webhook 需先在系统出网白名单中放行目标公网域名（
-                              <span className="font-mono">
-                                {item.backendBinding.allowlistSettingHint}
-                              </span>
-                              ）。
-                            </p>
-                          )}
                         </div>
                       )}
 
-                      {item.category === "notification_channel" && !isBuiltinPersonalNotif && (
-                        <>
-                          {onOpenDeploy && (
-                            <>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="primary"
-                                onClick={() =>
-                                  onOpenDeploy({
-                                    kind: "notification_channel",
-                                    catalogId: item.catalogId,
-                                    channelId:
-                                      extractNotificationChannelIdFromManifest(
-                                        inspection.rawManifestJson,
-                                      ) ??
-                                      item.backendBinding.matchPluginIds.find(
-                                        (id) => !id.startsWith("yoao-"),
-                                      ) ??
-                                      item.backendBinding.matchPluginIds[0] ??
-                                      item.catalogId.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase(),
-                                    displayName: item.displayName,
-                                    description: item.summary,
-                                    homepage: item.homepage,
-                                    image: item.defaultArtifact,
-                                    sourceTier:
-                                      item.sourceTier === "builtin" ? "official" : item.sourceTier,
-                                    configFields:
-                                      extractNotificationConfigFieldsFromManifest(
-                                        inspection.rawManifestJson,
-                                      ) ?? undefined,
-                                  })
-                                }
-                              >
-                                <Icon name="box" size={13} />
-                                宿主机容器一键部署
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="default"
-                                onClick={() =>
-                                  onOpenDeploy({
-                                    kind: "build_image",
-                                    catalogId: item.catalogId,
-                                    displayName: item.displayName,
-                                  })
-                                }
-                              >
-                                <Hammer size={13} />
-                                构建容器镜像
-                              </Button>
-                            </>
-                          )}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={onOpenDeploy ? "default" : "primary"}
-                            onClick={() =>
-                              onOpenRegister(buildRegisterPrefillFromCatalogItem(item))
-                            }
-                          >
-                            <Icon name="link" size={13} />
-                            HTTP 直连端点接入
-                          </Button>
-                        </>
-                      )}
+                      {item.category === "notification_channel" &&
+                        isBuiltinOrgNotif &&
+                        (() => {
+                          const orgEntry = matchingAdminEntries.find(
+                            (entry) =>
+                              entry.extensionPoint === "notification_channel" &&
+                              entry.raw.mode === "builtin_org",
+                          );
+                          if (
+                            orgEntry &&
+                            orgEntry.extensionPoint === "notification_channel" &&
+                            onSaveOrgChannelConfig &&
+                            onProbeOrgChannel
+                          ) {
+                            return (
+                              <div className="w-full">
+                                <NotificationChannelOrgConfigPanel
+                                  channel={orgEntry.raw}
+                                  probing={probingOrgChannelId === orgEntry.primaryId}
+                                  probeFeedback={orgChannelProbeFeedback}
+                                  showEnableToggle={Boolean(onToggleAdminEntry)}
+                                  onToggleEnabled={
+                                    onToggleAdminEntry
+                                      ? (_ch, next) => onToggleAdminEntry(orgEntry, next)
+                                      : undefined
+                                  }
+                                  onSaveConfig={onSaveOrgChannelConfig}
+                                  onProbe={onProbeOrgChannel}
+                                />
+                              </div>
+                            );
+                          }
+                          return (
+                            <p className="m-0 text-xs text-muted-foreground">
+                              当前平台尚未预置「{item.displayName}
+                              」的内置组织通知记录。完成最新数据库迁移后，即可在此填写企业应用凭据并启用，无需部署独立容器。
+                            </p>
+                          );
+                        })()}
                     </div>
                     {item.category === "inference" && (
                       <ManualAndOfflineInstallPanel
@@ -1743,9 +1741,7 @@ export function PluginDetailView({
                 )}
 
                 {isSuperAdmin &&
-                  (item.category === "inference" ||
-                    item.category === "trainer" ||
-                    item.category === "notification_channel") &&
+                  (item.category === "inference" || item.category === "trainer") &&
                   recentDeployJobs.length > 0 &&
                   onOpenDeployJob &&
                   (() => {
@@ -1874,7 +1870,6 @@ export function PluginDetailView({
                                         job.request_summary &&
                                         (job.action === "deploy_inference_container" ||
                                           job.action === "onboard_trainer_container" ||
-                                          job.action === "deploy_notification_channel_container" ||
                                           job.action === "build_plugin_image") &&
                                         onRetryDeployJob && (
                                           <Button
