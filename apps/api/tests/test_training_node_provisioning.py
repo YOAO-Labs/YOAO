@@ -34,7 +34,11 @@ from app.schemas.training_run import (
     ExecutorUpload,
 )
 from app.services import training_remote_channel
-from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+from app.services.remote_compute_nodes import (
+    generate_node_ed25519_keypair,
+    upsert_remote_compute_node_row,
+    wrap_node_private_key,
+)
 from app.services.training_node_provisioner import (
     provision_and_start_training_node,
     revoke_training_node_and_stop_local,
@@ -281,14 +285,36 @@ async def test_local_provisioning_installs_supervisors_resumes_partial_failure_a
 
 
 @pytest.mark.asyncio
-async def test_ssh_training_node_provision_uses_ephemeral_vault_auto_probes_gpu_and_sftp_0600(
-    tmp_path: Path,
+async def test_ssh_training_node_provision_uses_paired_node_auto_probes_gpu_and_sftp_0600(
+    db_session, tmp_path: Path
 ) -> None:
     written_files: dict[str, bytes] = {}
     chmods: dict[str, int] = {}
     executed_cmds: list[str] = []
     closed_clients: list[bool] = []
     gpu_uuid = "GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    fp = "SHA256:" + "A" * 43
+    remote_node_id = uuid.uuid4()
+    pub_key, priv_pem, key_fp, comment = generate_node_ed25519_keypair(
+        remote_node_id, 1
+    )
+    await upsert_remote_compute_node_row(
+        db_session,
+        {
+            "id": str(remote_node_id),
+            "name": "Train Node N1",
+            "ssh_host": "192.168.1.77",
+            "ssh_port": 22,
+            "ssh_username": "ubuntu",
+            "host_key_fingerprint": fp,
+            "host_key_type": "ssh-ed25519",
+            "ssh_public_key": pub_key,
+            "ssh_key_fingerprint": key_fp,
+            "ssh_key_comment": comment,
+            "ssh_private_key_ciphertext": wrap_node_private_key(priv_pem),
+            "status": "paired",
+        },
+    )
 
     class _FakeSftpHandle:
         def __init__(self, path: str) -> None:
@@ -367,32 +393,30 @@ async def test_ssh_training_node_provision_uses_ephemeral_vault_auto_probes_gpu_
         ) as mock_connect,
     ):
         res = await provision_and_start_training_node(
-            None,
+            db_session,
             node_id="n1",
             host="192.168.1.77",
             install_mode="ssh",
             api_base_url="http://192.168.1.10:8000",
-            ssh_auth={
-                "port": 22,
-                "username": "ubuntu",
-                "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
-                "auth_method": "password",
-                "password": "ephemeral-one-shot-password",
-            },
+            remote_node_id=remote_node_id,
             base_dir=tmp_path,
         )
 
     assert mock_connect.called
+    assert mock_connect.call_args.kwargs["auth_method"] == "private_key"
+    assert mock_connect.call_args.kwargs["private_key"] == priv_pem
     assert closed_clients == [True]
-    assert ssh_ephemeral_vault._entries == {}
 
     raw_reg = (tmp_path / "training-nodes" / "registry.json").read_text(
         encoding="utf-8"
     )
-    assert "ephemeral-one-shot-password" not in raw_reg
+    assert "BEGIN OPENSSH PRIVATE KEY" not in raw_reg
+    assert priv_pem not in raw_reg
     assert "yoao_tn_" not in raw_reg
     assert "yoao_tn_" not in res["manual_setup_command"]
+    assert "BEGIN OPENSSH PRIVATE KEY" not in res["manual_setup_command"]
     assert all("yoao_tn_" not in cmd for cmd in executed_cmds)
+    assert res["node"]["ssh_target"]["remote_node_id"] == str(remote_node_id)
 
     assert res["node"]["lifecycle_state"] == "installed"
     slots = res["node"]["slots"]
@@ -460,7 +484,7 @@ async def test_ssh_training_node_provision_uses_ephemeral_vault_auto_probes_gpu_
 
 @pytest.mark.asyncio
 async def test_ssh_reprovision_syncs_verified_control_address_without_restarting_slots(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    db_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
     slot_dir = home / ".config/yoao-training-slots/node"
@@ -514,10 +538,31 @@ async def test_ssh_reprovision_syncs_verified_control_address_without_restarting
     reg = TrainingNodeRegistry(tmp_path)
     fingerprint = "SHA256:" + "A" * 43
     direct = "https://platform.example/api/v1/internal/training"
+    remote_node_id = uuid.uuid4()
+    pub_key, priv_pem, key_fp, comment = generate_node_ed25519_keypair(
+        remote_node_id, 1
+    )
+    await upsert_remote_compute_node_row(
+        db_session,
+        {
+            "id": str(remote_node_id),
+            "name": "Reprov Node",
+            "ssh_host": "remote.example",
+            "ssh_port": 2222,
+            "ssh_username": "trainer",
+            "host_key_fingerprint": fingerprint,
+            "host_key_type": "ssh-ed25519",
+            "ssh_public_key": pub_key,
+            "ssh_key_fingerprint": key_fp,
+            "ssh_key_comment": comment,
+            "ssh_private_key_ciphertext": wrap_node_private_key(priv_pem),
+            "status": "paired",
+        },
+    )
 
     async def install(cpu_slots=1):
         return await provision_and_start_training_node(
-            None,
+            db_session,
             node_id="node",
             host="remote.example",
             install_mode="ssh",
@@ -525,13 +570,7 @@ async def test_ssh_reprovision_syncs_verified_control_address_without_restarting
             cpu_slots=cpu_slots,
             state_root=str(tmp_path / "slots"),
             base_dir=tmp_path,
-            ssh_auth={
-                "port": 2222,
-                "username": "trainer",
-                "expected_host_key_fingerprint": fingerprint,
-                "auth_method": "password",
-                "password": "one-shot",
-            },
+            remote_node_id=remote_node_id,
         )
 
     first = await install()

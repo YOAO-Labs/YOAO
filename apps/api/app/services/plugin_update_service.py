@@ -108,7 +108,6 @@ class UpdateCandidateEvaluation:
     requires_reconfirmation: bool
     reconfirmation_reasons: tuple[str, ...]
     requires_approval: bool
-    requires_reauth: bool
     can_platform_update: bool
     can_auto_execute: bool
     offline: bool
@@ -149,7 +148,6 @@ class UpdateCandidateEvaluation:
             "requires_reconfirmation": self.requires_reconfirmation,
             "reconfirmation_reasons": list(self.reconfirmation_reasons),
             "requires_approval": self.requires_approval,
-            "requires_reauth": self.requires_reauth,
             "can_platform_update": self.can_platform_update,
             "can_auto_execute": self.can_auto_execute,
             "offline": self.offline,
@@ -316,7 +314,6 @@ def evaluate_installation_update_status(
     can_platform_update = (
         execution_mode != "direct" and effective_policy != "external_manual"
     )
-    requires_reauth = bool(is_ssh_managed and not has_remote_ssh_auth)
     requires_approval = security_profile == "strict"
 
     resolved_candidate = candidate_artifact
@@ -347,8 +344,6 @@ def evaluate_installation_update_status(
         blocked.append(f"候选版本扩大权限或来源范围，需人工确认（{r}）")
     if security_profile == "strict":
         blocked.append("严格安全档（strict）要求每次升级经人工审批确认")
-    if requires_reauth:
-        blocked.append("SSH 远端受管实例不留存一次性凭据，需重新授权后执行升级")
     if interruption_expected and effective_policy == "auto_compatible_idle":
         blocked.append(
             "当前节点无空闲双实例切换资源（单卡或端口不足），替换将产生短暂中断，需人工确认"
@@ -370,7 +365,6 @@ def evaluate_installation_update_status(
         and compatible
         and not reconfirm_reasons
         and can_platform_update
-        and not requires_reauth
         and not requires_approval
         and not offline
         and not traffic_halted
@@ -398,7 +392,6 @@ def evaluate_installation_update_status(
         requires_reconfirmation=bool(reconfirm_reasons),
         reconfirmation_reasons=tuple(reconfirm_reasons),
         requires_approval=requires_approval,
-        requires_reauth=requires_reauth,
         can_platform_update=can_platform_update and target_supported,
         can_auto_execute=can_auto_execute,
         offline=offline,

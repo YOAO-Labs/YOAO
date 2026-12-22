@@ -156,13 +156,11 @@ describe("InferenceUpdateSection", () => {
     });
   });
 
-  it("collects SSH re-auth credentials for ssh-managed installations and sends ssh_reauth payload", async () => {
-    const user = userEvent.setup();
+  it("updates ssh-managed installations directly without requesting SSH credentials", async () => {
     vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
       items: [
         buildStatus({
           is_ssh_managed: true,
-          requires_reauth: true,
           recommended_strategy: "blue_green",
           interruption_expected: false,
         }),
@@ -178,20 +176,11 @@ describe("InferenceUpdateSection", () => {
     const applyBtn = (await screen.findByRole("button", {
       name: /一键更新/,
     })) as HTMLButtonElement;
-    expect(applyBtn.disabled).toBe(true);
-
-    const authTrigger = screen.getByRole("combobox", { name: "SSH 认证方式" });
-    await user.click(authTrigger);
-    await user.click(screen.getByRole("option", { name: "私钥认证" }));
-
-    fireEvent.change(screen.getByLabelText("SSH 私钥"), {
-      target: { value: "-----BEGIN OPENSSH PRIVATE KEY-----\ntest-key" },
-    });
-    fireEvent.change(screen.getByLabelText("私钥口令（可选）"), {
-      target: { value: "secret-passphrase" },
-    });
-
     expect(applyBtn.disabled).toBe(false);
+    expect(screen.queryByRole("combobox", { name: "SSH 认证方式" })).toBeNull();
+    expect(screen.queryByLabelText("SSH 密码")).toBeNull();
+    expect(screen.queryByLabelText("SSH 私钥")).toBeNull();
+
     fireEvent.click(applyBtn);
 
     await waitFor(() => {
@@ -202,11 +191,6 @@ describe("InferenceUpdateSection", () => {
         allow_incompatible: false,
         confirm_strict_approval: false,
         defer_when_busy: true,
-        ssh_reauth: {
-          auth_method: "private_key",
-          ssh_private_key: "-----BEGIN OPENSSH PRIVATE KEY-----\ntest-key",
-          ssh_passphrase: "secret-passphrase",
-        },
       });
     });
   });

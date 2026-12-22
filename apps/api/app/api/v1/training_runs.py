@@ -1,6 +1,5 @@
 """Project training and the separately authenticated executor protocol."""
 
-import asyncio
 import uuid
 from copy import deepcopy
 from typing import Any, Literal
@@ -12,10 +11,6 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import data_channel_jobs as channels
-from app.services.plugin_deploy_operations import (
-    PluginDeployJobStore,
-    plugin_deploy_operations_directory,
-)
 from app.config import settings
 from app.core.cursor import (
     decode_created_uuid_cursor,
@@ -957,32 +952,6 @@ class TrainingNodeGpuIn(BaseModel):
     name: StrictStr | None = Field(default=None, max_length=255)
 
 
-class TrainingNodeSshAuthIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    port: StrictInt = Field(default=22, ge=1, le=65535)
-    username: StrictStr = Field(min_length=1, max_length=64)
-    expected_host_key_fingerprint: StrictStr = Field(min_length=10, max_length=128)
-    auth_method: Literal["password", "private_key"] = "password"
-    password: StrictStr | None = Field(default=None, max_length=512, repr=False)
-    private_key: StrictStr | None = Field(default=None, max_length=16384, repr=False)
-    passphrase: StrictStr | None = Field(default=None, max_length=512, repr=False)
-
-
-class TrainingNodeSshFingerprintProbeIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    host: StrictStr = Field(min_length=1, max_length=254)
-    port: StrictInt = Field(default=22, ge=1, le=65535)
-
-
-class TrainingNodeSshFingerprintProbeOut(BaseModel):
-    host: str
-    port: int
-    key_type: str
-    fingerprint: str
-
-
 class TrainingNodeProvisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -996,7 +965,7 @@ class TrainingNodeProvisionIn(BaseModel):
         default="/var/lib/yoao-training-executor", min_length=1, max_length=255
     )
     re_pair: StrictBool = False
-    ssh: TrainingNodeSshAuthIn | None = None
+    remote_node_id: uuid.UUID | None = None
 
 
 class DiscoveredLocalTrainerOut(BaseModel):
@@ -1050,6 +1019,7 @@ class TrainingNodeSlotOut(BaseModel):
 
 
 class TrainingNodeSshTargetOut(BaseModel):
+    remote_node_id: str | None = None
     port: int = 22
     username: str
     host_key_fingerprint: str
@@ -1101,30 +1071,6 @@ async def list_training_nodes(
     return [TrainingNodeOut.model_validate(item) for item in items]
 
 
-@admin_router.post(
-    "/nodes/ssh-fingerprint",
-    response_model=TrainingNodeSshFingerprintProbeOut,
-)
-async def probe_training_node_ssh_fingerprint(
-    body: TrainingNodeSshFingerprintProbeIn,
-) -> TrainingNodeSshFingerprintProbeOut:
-    from app.services.ssh_ephemeral_credentials import probe_ssh_host_fingerprint
-
-    try:
-        probed = await asyncio.to_thread(
-            probe_ssh_host_fingerprint, body.host, body.port
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "training_node_ssh_probe_failed",
-                "message": f"获取目标训练节点 SSH 指纹失败：{exc}",
-            },
-        ) from None
-    return TrainingNodeSshFingerprintProbeOut.model_validate(probed)
-
-
 @admin_router.post("/nodes/provision", response_model=TrainingNodeProvisionOut)
 async def provision_training_node(
     body: TrainingNodeProvisionIn,
@@ -1138,17 +1084,6 @@ async def provision_training_node(
         TrainingNodeError,
     )
 
-    ssh_dict = None
-    if body.ssh is not None:
-        ssh_dict = {
-            "port": body.ssh.port,
-            "username": body.ssh.username,
-            "expected_host_key_fingerprint": body.ssh.expected_host_key_fingerprint,
-            "auth_method": body.ssh.auth_method,
-            "password": body.ssh.password,
-            "private_key": body.ssh.private_key,
-            "passphrase": body.ssh.passphrase,
-        }
     try:
         res = await provision_and_start_training_node(
             db,
@@ -1160,7 +1095,7 @@ async def provision_training_node(
             cpu_slots=body.cpu_slots,
             state_root=body.state_root,
             re_pair=body.re_pair,
-            ssh_auth=ssh_dict,
+            remote_node_id=body.remote_node_id,
         )
     except TrainingNodeDrainingError as exc:
         raise HTTPException(
@@ -1251,18 +1186,6 @@ async def force_release_training_lease(
     return result
 
 
-class TrainingNodeDataChannelStorageHostIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    target_storage_host: StrictStr | None = Field(default=None, max_length=255)
-
-
-class TrainingNodeDataChannelDisconnectIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    reason: StrictStr = Field(default="operator_disconnected", max_length=255)
-
-
 @admin_router.get("/nodes/{node_id}/data-channel")
 async def get_training_node_data_channel(node_id: str) -> dict[str, Any]:
     from app.services import training_remote_channel as remote_channel
@@ -1283,61 +1206,3 @@ async def get_training_node_data_channel(node_id: str) -> dict[str, Any]:
         "guidance": resolution.guidance,
         "channel": doc,
     }
-
-
-@admin_router.put("/nodes/{node_id}/data-channel/storage-host")
-async def set_training_node_storage_host(
-    node_id: str,
-    body: TrainingNodeDataChannelStorageHostIn,
-) -> dict[str, Any]:
-    from app.services import training_remote_channel as remote_channel
-
-    store = remote_channel.get_training_channel_store()
-    try:
-        doc = store.configure_direct_storage_host(
-            node_id, target_storage_host=body.target_storage_host
-        )
-    except remote_channel.TrainingChannelError as exc:
-        raise exc.to_http_exception() from None
-    return doc
-
-
-@admin_router.post("/nodes/{node_id}/data-channel/authorize")
-async def authorize_training_node_data_channel(
-    node_id: str,
-    body: channels.ChannelAuthorization,
-    actor=Depends(get_current_user),
-) -> dict[str, Any]:
-    from app.services import training_remote_channel as remote_channel
-
-    try:
-        return channels.open_channel(
-            PluginDeployJobStore(plugin_deploy_operations_directory()),
-            remote_channel.get_training_channel_store(),
-            node_id,
-            body,
-            actor,
-        )
-    except remote_channel.TrainingChannelError as exc:
-        raise exc.to_http_exception() from None
-
-
-@admin_router.post("/nodes/{node_id}/data-channel/disconnect")
-async def disconnect_training_node_data_channel(
-    node_id: str,
-    body: TrainingNodeDataChannelDisconnectIn | None = None,
-    actor=Depends(get_current_user),
-) -> dict[str, Any]:
-    from app.services import training_remote_channel as remote_channel
-
-    store = remote_channel.get_training_channel_store()
-    try:
-        return channels.close_channel(
-            PluginDeployJobStore(plugin_deploy_operations_directory()),
-            store,
-            node_id,
-            actor,
-            reason=body.reason if body is not None else "operator_disconnected",
-        )
-    except remote_channel.TrainingChannelError as exc:
-        raise exc.to_http_exception() from None

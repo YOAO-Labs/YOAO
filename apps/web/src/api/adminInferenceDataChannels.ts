@@ -55,14 +55,6 @@ export interface InferenceDataChannelListOut {
   items: InferenceDataChannelStatusOut[];
 }
 
-export type AuthorizeDataChannelIn = {
-  remote_bind_port: number;
-  ttl_seconds: number;
-} & (
-  | { auth_method: "password"; ssh_password: string }
-  | { auth_method: "private_key"; ssh_private_key: string; ssh_passphrase?: string }
-);
-
 export const INFERENCE_DATA_CHANNELS_QUERY_KEY_PREFIX = [
   "admin",
   "inference-data-channels",
@@ -94,33 +86,6 @@ export const adminInferenceDataChannelsApi = {
   probeChannel(registryId: string): Promise<InferenceDataChannelStatusOut> {
     return apiClient.silentPost<InferenceDataChannelStatusOut>(
       `/admin/inference-data-channels/${encodeURIComponent(registryId)}/probe`,
-      {},
-    );
-  },
-
-  configureStorageHost(
-    registryId: string,
-    targetStorageHost: string | null,
-  ): Promise<InferenceDataChannelStatusOut> {
-    return apiClient.put<InferenceDataChannelStatusOut>(
-      `/admin/inference-data-channels/${encodeURIComponent(registryId)}/storage-host`,
-      { target_storage_host: targetStorageHost },
-    );
-  },
-
-  authorizeChannel(
-    registryId: string,
-    payload: AuthorizeDataChannelIn,
-  ): Promise<InferenceDataChannelStatusOut> {
-    return apiClient.silentPost<InferenceDataChannelStatusOut>(
-      `/admin/inference-data-channels/${encodeURIComponent(registryId)}/authorize`,
-      payload,
-    );
-  },
-
-  disconnectChannel(registryId: string): Promise<InferenceDataChannelStatusOut> {
-    return apiClient.silentPost<InferenceDataChannelStatusOut>(
-      `/admin/inference-data-channels/${encodeURIComponent(registryId)}/disconnect`,
       {},
     );
   },

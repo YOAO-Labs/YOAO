@@ -241,16 +241,22 @@ class RestrictedSshChannelSession:
         remote_bind_port: int,
         expires_at_monotonic: float,
     ) -> None:
-        if not 1024 <= remote_bind_port <= 65535:
+        if (
+            isinstance(remote_bind_port, bool)
+            or not isinstance(remote_bind_port, int)
+            or (remote_bind_port != 0 and not 1024 <= remote_bind_port <= 65535)
+        ):
             raise RestrictedDataChannelError("无效的受限转发端口")
         self.client = client
         self.channel_epoch = channel_epoch
         self.remote_bind_port = remote_bind_port
+        self.bound_port: int = remote_bind_port
         self.expires_at_monotonic = expires_at_monotonic
         self.closed = threading.Event()
         self.close_reason = ""
         self._close_lock = threading.Lock()
         self._relay_channel: paramiko.Channel | None = None
+        self._listening = False
         self._transport = client.get_transport()
         if self._transport is None or not self._transport.is_active():
             raise RestrictedDataChannelError("SSH 传输层未激活")
@@ -271,7 +277,20 @@ class RestrictedSshChannelSession:
         )
 
     def _listen(self, handler: Callable[[paramiko.Channel], None]) -> None:
-        self._transport.request_port_forward("127.0.0.1", self.remote_bind_port)
+        allocated = self._transport.request_port_forward(
+            "127.0.0.1", self.remote_bind_port
+        )
+        resolved = (
+            int(allocated)
+            if isinstance(allocated, int)
+            and not isinstance(allocated, bool)
+            and allocated > 0
+            else self.remote_bind_port
+        )
+        if not 1 <= resolved <= 65535:
+            raise RestrictedDataChannelError("无法确认远端受限转发绑定端口")
+        self.bound_port = resolved
+        self._listening = True
 
         def accept_loop() -> None:
             try:
@@ -306,7 +325,7 @@ class RestrictedSshChannelSession:
         if container_id:
             cmd = ["docker", "exec", "-i", container_id, *cmd]
         stdin, stdout, _ = self.client.exec_command(shlex.join(cmd), timeout=15)
-        args = [self.remote_bind_port, token, node, slot, control]
+        args = [self.bound_port, token, node, slot, control]
         stdin.write((json.dumps(args) + "\n").encode())
         stdin.flush()
         stdin.channel.shutdown_write()
@@ -319,6 +338,9 @@ class RestrictedSshChannelSession:
         ):
             raise RestrictedDataChannelError("消费端字节校验失败")
 
+    def stop(self, *, reason: str = "stopped") -> None:
+        self.close(reason=reason)
+
     def close(self, *, reason: str) -> None:
         with self._close_lock:
             if self.closed.is_set():
@@ -326,6 +348,14 @@ class RestrictedSshChannelSession:
             self.close_reason = (
                 "expired" if time.monotonic() >= self.expires_at_monotonic else reason
             )
+            if (
+                self._listening
+                and self._relay_channel is None
+                and self.bound_port > 0
+                and self._transport.is_active()
+            ):
+                with suppress(Exception):
+                    self._transport.cancel_port_forward("127.0.0.1", self.bound_port)
             if self._relay_channel is not None:
                 with suppress(OSError, EOFError):
                     self._relay_channel.shutdown_write()
@@ -342,8 +372,9 @@ listener = socket.socket()
 listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 listener.bind(('127.0.0.1', int(sys.argv[1])))
 listener.listen()
+actual_port = listener.getsockname()[1]
 source, sink = sys.stdin.buffer, sys.stdout.buffer
-sink.write(b'R')
+sink.write(f'R{actual_port}\n'.encode('ascii'))
 sink.flush()
 while source not in select.select([source, listener], [], [])[0]:
     conn, _ = listener.accept()
@@ -411,8 +442,22 @@ class RestrictedSshDataChannelSession(RestrictedSshChannelSession):
         )
         stdin, stdout, _ = self.client.exec_command(cmd, timeout=15)
         self._relay_channel = stdin.channel
-        if stdout.read(1) != b"R":
+        first = stdout.read(1)
+        if first != b"R":
             raise RestrictedDataChannelError("无法在目标容器回环地址建立受限转发")
+        port_buf = bytearray()
+        while len(port_buf) < 16:
+            ch = stdout.read(1)
+            if not ch or ch == b"\n":
+                break
+            port_buf.extend(ch)
+        raw_suffix = port_buf.decode("ascii", errors="ignore").strip()
+        resolved_port = (
+            int(raw_suffix) if raw_suffix.isdigit() else self.remote_bind_port
+        )
+        if not 1 <= resolved_port <= 65535:
+            raise RestrictedDataChannelError("无法确认目标容器回环转发端口")
+        self.bound_port = resolved_port
         stdout.channel.settimeout(None)
 
         def serve_container() -> None:

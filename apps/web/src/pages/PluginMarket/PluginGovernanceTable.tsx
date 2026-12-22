@@ -679,28 +679,25 @@ function GovernanceTableRow({
                 {isInferenceContainer && runnerOwnsContainer && sshTarget ? (
                   <>
                     <DropdownMenuItem onClick={() => onSshManageAction("logs")}>
-                      查看日志（SSH 重新授权）
+                      查看运行日志
                     </DropdownMenuItem>
                     {sshTarget.pending_start_job_id && (
                       <>
                         <DropdownMenuItem onClick={() => onSshManageAction("recover")}>
-                          恢复并启用远程实例（SSH 重新授权）
+                          恢复并启用远程实例
                         </DropdownMenuItem>
                         {entry.rawStatus === "disabled" && (
                           <DropdownMenuItem onClick={() => onSshManageAction("stop")}>
-                            停止未决远程实例（SSH 重新授权）
+                            停止未决远程实例
                           </DropdownMenuItem>
                         )}
                       </>
                     )}
                     {canRestartManaged && !sshTarget.pending_start_job_id && (
                       <DropdownMenuItem onClick={() => onSshManageAction("restart")}>
-                        {isActive ? "重启远程实例（SSH 重新授权）" : "启动远程实例（SSH 重新授权）"}
+                        {isActive ? "重启远程实例" : "启动远程实例"}
                       </DropdownMenuItem>
                     )}
-                    <DropdownMenuItem onClick={() => onSshManageAction("reauth_preflight")}>
-                      更新预授权核验（SSH 重新授权）
-                    </DropdownMenuItem>
                   </>
                 ) : (
                   <>
@@ -737,7 +734,7 @@ function GovernanceTableRow({
                     className="text-status-danger"
                     onClick={() => onSshManageAction("uninstall")}
                   >
-                    卸载远程实例（SSH 重新授权）
+                    卸载远程实例
                   </DropdownMenuItem>
                 ) : entry.extensionPoint === "inference" && isInferenceContainer ? (
                   <DropdownMenuItem

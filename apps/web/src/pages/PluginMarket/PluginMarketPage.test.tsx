@@ -17,6 +17,7 @@ import { adminInferenceDataChannelsApi } from "@/api/adminInferenceDataChannels"
 import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
+import { adminRemoteNodesApi } from "@/api/adminRemoteNodes";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { adminTrainingNodesApi } from "@/api/adminTrainingNodes";
 import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
@@ -3443,6 +3444,29 @@ describe("PluginMarketPage", () => {
       },
     ] as never);
 
+    const pairedNodeId = "11111111-aaaa-4bbb-8ccc-dddddddddddd";
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({
+      items: [
+        {
+          id: pairedNodeId,
+          name: "ssh-node-50",
+          ssh_host: "192.168.10.50",
+          ssh_port: 22,
+          ssh_username: "ubuntu",
+          host_key_fingerprint: pinnedFp,
+          host_key_type: "ssh-ed25519",
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest",
+          ssh_key_fingerprint: "SHA256:keyfp",
+          ssh_key_comment: "yoao",
+          key_generation: 1,
+          status: "paired",
+          remote_cleanup_status: "none",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          has_private_key: true,
+        },
+      ],
+    });
     vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
       available: true,
       deployment: "local",
@@ -3457,11 +3481,11 @@ describe("PluginMarketPage", () => {
         {
           installation_id: sshInstId,
           deployment: "local",
+          remote_node_id: pairedNodeId,
           ssh_host: "192.168.10.50",
           ssh_port: 22,
           ssh_username: "ubuntu",
           expected_host_key_fingerprint: pinnedFp,
-          auth_method: "password",
           runtime_mode: "container",
           host_port: 8005,
         },
@@ -3487,11 +3511,11 @@ describe("PluginMarketPage", () => {
             {
               installation_id: sshInstId,
               deployment: "local",
+              remote_node_id: pairedNodeId,
               ssh_host: "192.168.10.50",
               ssh_port: 22,
               ssh_username: "ubuntu",
               expected_host_key_fingerprint: pinnedFp,
-              auth_method: "password",
               runtime_mode: "container",
               host_port: 8005,
             },
@@ -3536,23 +3560,13 @@ describe("PluginMarketPage", () => {
       name: "更多操作：RapidOCR 远程受管实例",
     });
     await user.click(menuTrigger);
-    expect(screen.getByRole("menuitem", { name: "查看日志（SSH 重新授权）" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: "重启远程实例（SSH 重新授权）" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: "更新预授权核验（SSH 重新授权）" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: "卸载远程实例（SSH 重新授权）" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "查看运行日志" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "重启远程实例" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /更新预授权核验/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "卸载远程实例" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("menuitem", { name: "重启远程实例（SSH 重新授权）" }));
-    expect(submitSpy).not.toHaveBeenCalled();
-
-    const pwInput = await screen.findByLabelText("临时 SSH 密码");
-    fireEvent.change(pwInput, { target: { value: "SingleUseReauthPw!" } });
-    fireEvent.click(screen.getByRole("button", { name: "授权并执行远程动作" }));
+    await user.click(screen.getByRole("menuitem", { name: "重启远程实例" }));
+    expect(screen.queryByLabelText("临时 SSH 密码")).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(submitSpy).toHaveBeenCalledWith(
@@ -3563,9 +3577,7 @@ describe("PluginMarketPage", () => {
           manage_ssh: expect.objectContaining({
             installation_id: sshInstId,
             expected_revision: 3,
-            ssh_host: "192.168.10.50",
-            expected_host_key_fingerprint: pinnedFp,
-            ssh_password: "SingleUseReauthPw!",
+            remote_node_id: pairedNodeId,
             operation: "restart",
           }),
         }),
@@ -3645,6 +3657,48 @@ describe("PluginMarketPage", () => {
       },
     ] as never);
 
+    const pendingNodeId = "22222222-aaaa-4bbb-8ccc-dddddddddddd";
+    const retryNodeId = "33333333-aaaa-4bbb-8ccc-dddddddddddd";
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({
+      items: [
+        {
+          id: pendingNodeId,
+          name: "ssh-node-95",
+          ssh_host: "192.168.10.95",
+          ssh_port: 22,
+          ssh_username: "ubuntu",
+          host_key_fingerprint: pinnedFp,
+          host_key_type: "ssh-ed25519",
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest",
+          ssh_key_fingerprint: "SHA256:keyfp",
+          ssh_key_comment: "yoao",
+          key_generation: 1,
+          status: "paired",
+          remote_cleanup_status: "none",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          has_private_key: true,
+        },
+        {
+          id: retryNodeId,
+          name: "ssh-node-88",
+          ssh_host: "192.168.10.88",
+          ssh_port: 2222,
+          ssh_username: "deployer",
+          host_key_fingerprint: pinnedFp,
+          host_key_type: "ssh-ed25519",
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest2",
+          ssh_key_fingerprint: "SHA256:keyfp2",
+          ssh_key_comment: "yoao",
+          key_generation: 1,
+          status: "paired",
+          remote_cleanup_status: "none",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          has_private_key: true,
+        },
+      ],
+    });
     const statusMock = vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
       available: false,
       deployment: "local",
@@ -3659,11 +3713,11 @@ describe("PluginMarketPage", () => {
         {
           installation_id: preparedInstId,
           deployment: "local",
+          remote_node_id: pendingNodeId,
           ssh_host: "192.168.10.95",
           ssh_port: 22,
           ssh_username: "ubuntu",
           expected_host_key_fingerprint: pinnedFp,
-          auth_method: "password",
           runtime_mode: "container",
           host_port: 8015,
         },
@@ -3690,11 +3744,11 @@ describe("PluginMarketPage", () => {
               installation_id: preparedInstId,
               pending_start_job_id: lockedJobId,
               deployment: "local",
+              remote_node_id: pendingNodeId,
               ssh_host: "192.168.10.95",
               ssh_port: 22,
               ssh_username: "ubuntu",
               expected_host_key_fingerprint: pinnedFp,
-              auth_method: "password",
               runtime_mode: "container",
               host_port: 8015,
             },
@@ -3734,11 +3788,11 @@ describe("PluginMarketPage", () => {
           request_summary: {
             catalog_id: "rapidocr",
             name: "remote-drop-ocr",
+            remote_node_id: pendingNodeId,
             ssh_host: "192.168.10.95",
             ssh_port: 22,
             ssh_username: "ubuntu",
             expected_host_key_fingerprint: pinnedFp,
-            auth_method: "password",
             runtime_mode: "container",
             host_port: 8015,
           },
@@ -3756,11 +3810,7 @@ describe("PluginMarketPage", () => {
           request_summary: {
             catalog_id: "rapidocr",
             name: "remote-retry-ocr",
-            ssh_host: "192.168.10.88",
-            ssh_port: 2222,
-            ssh_username: "deployer",
-            expected_host_key_fingerprint: pinnedFp,
-            auth_method: "password",
+            remote_node_id: retryNodeId,
             runtime_mode: "container",
             image: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"c".repeat(64)}`,
             host_port: 8025,
@@ -3773,6 +3823,16 @@ describe("PluginMarketPage", () => {
       ],
     });
 
+    vi.spyOn(adminPluginDeploymentsApi, "resolveTarget").mockResolvedValue({
+      plugin_id: "rapidocr",
+      version: "1.2.0",
+      license: "Apache-2.0",
+      target: { os: "linux", arch: "amd64", device: "cpu", execution_mode: "container" },
+      execution_mode: "container",
+      supported_targets: [],
+      resolved_image: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"c".repeat(64)}`,
+      weights: [],
+    });
     const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
       id: "job-reconcile-1",
       action: "manage_inference_ssh",
@@ -3797,11 +3857,7 @@ describe("PluginMarketPage", () => {
           request_summary: {
             catalog_id: "rapidocr",
             name: "remote-retry-ocr",
-            ssh_host: "192.168.10.88",
-            ssh_port: 2222,
-            ssh_username: "deployer",
-            expected_host_key_fingerprint: pinnedFp,
-            auth_method: "password",
+            remote_node_id: retryNodeId,
             runtime_mode: "container",
             image: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"c".repeat(64)}`,
             host_port: 8025,
@@ -3829,13 +3885,7 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByText("RapidOCR 待核查远端实例")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "更多操作：RapidOCR 待核查远端实例" }));
-    await user.click(screen.getByRole("menuitem", { name: "卸载远程实例（SSH 重新授权）" }));
-
-    const pwInput = await screen.findByLabelText("临时 SSH 密码");
-    fireEvent.change(pwInput, { target: { value: "ReconcileUninstallPw!" } });
-    const uninstallSubmitBtn = screen.getByRole("button", { name: "授权并卸载远端实例" });
-    expect(uninstallSubmitBtn).not.toBeDisabled();
-    fireEvent.click(uninstallSubmitBtn);
+    await user.click(screen.getByRole("menuitem", { name: "卸载远程实例" }));
 
     await waitFor(() => {
       expect(submitSpy).toHaveBeenCalledWith(
@@ -3844,6 +3894,7 @@ describe("PluginMarketPage", () => {
           expected_deployment: "local",
           manage_ssh: expect.objectContaining({
             installation_id: preparedInstId,
+            remote_node_id: pendingNodeId,
             operation: "uninstall",
           }),
         }),
@@ -3862,21 +3913,18 @@ describe("PluginMarketPage", () => {
     const retryBtn = await screen.findByRole("button", { name: "修改参数并重试" });
     await user.click(retryBtn);
 
-    expect(await screen.findByDisplayValue("192.168.10.88")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("deployer")).toBeInTheDocument();
+    expect(await screen.findByText("ssh-node-88")).toBeInTheDocument();
     const storedDraft = window.sessionStorage.getItem("yoao:plugin-deploy-draft:v1:rapidocr") ?? "";
-    expect(storedDraft).toContain("192.168.10.88");
-    expect(storedDraft).not.toContain("ReconcileUninstallPw!");
+    expect(storedDraft).toContain(retryNodeId);
     expect(storedDraft).not.toContain("ssh_password");
     expect(storedDraft).not.toContain("ssh_private_key");
   });
 
   it.each([
-    ["logs", "查看日志"],
-    ["reauth_preflight", "更新预授权核验"],
+    ["logs", "查看运行日志"],
     ["stop", "停止未决远程实例"],
     ["recover", "恢复并启用远程实例"],
-    ["foreign", "查看日志"],
+    ["foreign", "查看运行日志"],
   ])("binds only explicit recovery to the pending SSH restart: %s", async (operation, menu) => {
     const user = userEvent.setup();
     useAuthStore.setState({
@@ -3893,8 +3941,31 @@ describe("PluginMarketPage", () => {
 
     const disabledInstId = "77777777-3434-4567-89ab-cdef01234567";
     const pendingRestartJobId = "88888888-1212-4567-89ab-cdef01234567";
+    const remoteNodeId = "44444444-aaaa-4bbb-8ccc-dddddddddddd";
     const pinnedFp = `SHA256:${"E".repeat(43)}`;
 
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({
+      items: [
+        {
+          id: remoteNodeId,
+          name: "ssh-node-99",
+          ssh_host: "192.168.10.99",
+          ssh_port: 22,
+          ssh_username: "deployer",
+          host_key_fingerprint: pinnedFp,
+          host_key_type: "ssh-ed25519",
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest",
+          ssh_key_fingerprint: "SHA256:keyfp",
+          ssh_key_comment: "yoao",
+          key_generation: 1,
+          status: "paired",
+          remote_cleanup_status: "none",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          has_private_key: true,
+        },
+      ],
+    });
     vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([
       {
         registry_id: disabledInstId,
@@ -3961,11 +4032,11 @@ describe("PluginMarketPage", () => {
         {
           installation_id: disabledInstId,
           deployment: "local",
+          remote_node_id: remoteNodeId,
           ssh_host: "192.168.10.99",
           ssh_port: 22,
           ssh_username: "deployer",
           expected_host_key_fingerprint: pinnedFp,
-          auth_method: "password",
           runtime_mode: "container",
           host_port: 18220,
         },
@@ -3992,11 +4063,11 @@ describe("PluginMarketPage", () => {
               installation_id: disabledInstId,
               pending_start_job_id: pendingRestartJobId,
               deployment: "local",
+              remote_node_id: remoteNodeId,
               ssh_host: "192.168.10.99",
               ssh_port: 22,
               ssh_username: "deployer",
               expected_host_key_fingerprint: pinnedFp,
-              auth_method: "password",
               runtime_mode: "container",
               host_port: 18220,
             },
@@ -4049,29 +4120,18 @@ describe("PluginMarketPage", () => {
     await user.click(screen.getByRole("button", { name: "更多操作：RapidOCR 重启失联实例" }));
     if (operation === "foreign") {
       expect(screen.queryByRole("menuitem", { name: /恢复并启用/ })).not.toBeInTheDocument();
-    }
-    await user.click(screen.getByRole("menuitem", { name: menu + "（SSH 重新授权）" }));
-    const pwInput = await screen.findByLabelText("临时 SSH 密码");
-    expect(screen.queryByRole("button", { name: /解除锁定/ })).not.toBeInTheDocument();
-    if (operation === "logs") {
-      expect(screen.getByRole("dialog", { name: /查看脱敏运行日志/ })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /恢复启用/ })).not.toBeInTheDocument();
-    }
-    fireEvent.change(pwInput, { target: { value: "ReconcileDisabledRestartPw!" } });
-    const submitBtn = screen.getByRole("button", {
-      name: operation === "recover" ? "授权并恢复启用" : "授权并执行远程动作",
-    });
-    if (operation === "foreign") {
-      expect(submitBtn).toBeDisabled();
+      await user.click(screen.getByRole("menuitem", { name: menu }));
+      expect(submitSpy).not.toHaveBeenCalled();
       return;
     }
-    await user.click(submitBtn);
+    await user.click(screen.getByRole("menuitem", { name: menu }));
     await waitFor(() => expect(submitSpy).toHaveBeenCalledOnce());
     const request = submitSpy.mock.calls[0][0].manage_ssh;
     expect(request).toMatchObject({
       installation_id: disabledInstId,
       operation,
       expected_revision: 4,
+      remote_node_id: remoteNodeId,
     });
     if (operation === "recover") expect(request?.reconcile_job_id).toBe(pendingRestartJobId);
     else expect(request).not.toHaveProperty("reconcile_job_id");
@@ -4084,14 +4144,14 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins");
     expect(await screen.findByRole("heading", { name: "插件市场" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).not.toBeInTheDocument();
     expect(listSpy).not.toHaveBeenCalled();
     expect(getSpy).not.toHaveBeenCalled();
 
     cleanup();
     renderMarket("/plugins?view=enabled");
     expect(await screen.findByRole("heading", { name: "插件市场" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).not.toBeInTheDocument();
     expect(listSpy).not.toHaveBeenCalled();
     expect(getSpy).not.toHaveBeenCalled();
   });

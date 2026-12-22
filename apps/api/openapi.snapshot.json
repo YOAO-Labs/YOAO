@@ -6118,89 +6118,6 @@
         "title": "AuditSummaryTotals",
         "type": "object"
       },
-      "AuthorizeDataChannelIn": {
-        "additionalProperties": false,
-        "properties": {
-          "auth_method": {
-            "enum": [
-              "password",
-              "private_key"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "deployment": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deployment"
-          },
-          "remote_bind_port": {
-            "default": 18940,
-            "maximum": 65535.0,
-            "minimum": 1024.0,
-            "title": "Remote Bind Port",
-            "type": "integer"
-          },
-          "ssh_passphrase": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Passphrase"
-          },
-          "ssh_password": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Password"
-          },
-          "ssh_private_key": {
-            "anyOf": [
-              {
-                "maxLength": 16384,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Private Key"
-          },
-          "ttl_seconds": {
-            "default": 3600,
-            "maximum": 86400.0,
-            "minimum": 60.0,
-            "title": "Ttl Seconds",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "auth_method"
-        ],
-        "title": "AuthorizeDataChannelIn",
-        "type": "object"
-      },
       "AvatarBindingApply": {
         "additionalProperties": false,
         "properties": {
@@ -11935,89 +11852,6 @@
         "title": "CeleryWorkerHealth",
         "type": "object"
       },
-      "ChannelAuthorization": {
-        "additionalProperties": false,
-        "properties": {
-          "auth_method": {
-            "enum": [
-              "password",
-              "private_key"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "deployment": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deployment"
-          },
-          "remote_bind_port": {
-            "maximum": 65535.0,
-            "minimum": 1024.0,
-            "title": "Remote Bind Port",
-            "type": "integer"
-          },
-          "ssh_passphrase": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Passphrase"
-          },
-          "ssh_password": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Password"
-          },
-          "ssh_private_key": {
-            "anyOf": [
-              {
-                "maxLength": 16384,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Private Key"
-          },
-          "ttl_seconds": {
-            "default": 3600,
-            "maximum": 86400.0,
-            "minimum": 60.0,
-            "title": "Ttl Seconds",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "remote_bind_port",
-          "auth_method"
-        ],
-        "title": "ChannelAuthorization",
-        "type": "object"
-      },
       "ChannelProbeIn": {
         "additionalProperties": false,
         "properties": {
@@ -12467,24 +12301,6 @@
           }
         },
         "title": "ComputeInfo",
-        "type": "object"
-      },
-      "ConfigureStorageHostIn": {
-        "properties": {
-          "target_storage_host": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Storage Host"
-          }
-        },
-        "title": "ConfigureStorageHostIn",
         "type": "object"
       },
       "ConfusionCount": {
@@ -19715,14 +19531,6 @@
       "DeployInferenceSshPayload": {
         "additionalProperties": false,
         "properties": {
-          "auth_method": {
-            "enum": [
-              "password",
-              "private_key"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
           "catalog_id": {
             "anyOf": [
               {
@@ -19755,12 +19563,6 @@
             "gt": 0,
             "le": 256,
             "title": "Cpus"
-          },
-          "expected_host_key_fingerprint": {
-            "maxLength": 128,
-            "minLength": 10,
-            "title": "Expected Host Key Fingerprint",
-            "type": "string"
           },
           "gpu_resource_id": {
             "anyOf": [
@@ -19848,6 +19650,11 @@
             ],
             "title": "Package Url"
           },
+          "remote_node_id": {
+            "format": "uuid",
+            "title": "Remote Node Id",
+            "type": "string"
+          },
           "return_probe_url": {
             "anyOf": [
               {
@@ -19877,69 +19684,11 @@
             ],
             "title": "Source Tier",
             "type": "string"
-          },
-          "ssh_host": {
-            "maxLength": 254,
-            "minLength": 1,
-            "title": "Ssh Host",
-            "type": "string"
-          },
-          "ssh_passphrase": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Passphrase"
-          },
-          "ssh_password": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Password"
-          },
-          "ssh_port": {
-            "default": 22,
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Ssh Port",
-            "type": "integer"
-          },
-          "ssh_private_key": {
-            "anyOf": [
-              {
-                "maxLength": 16384,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Private Key"
-          },
-          "ssh_username": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Ssh Username",
-            "type": "string"
           }
         },
         "required": [
           "name",
-          "ssh_host",
-          "ssh_username",
-          "expected_host_key_fingerprint",
-          "auth_method",
+          "remote_node_id",
           "host_port"
         ],
         "title": "DeployInferenceSshPayload",
@@ -32236,20 +31985,6 @@
       "ManageInferenceSshPayload": {
         "additionalProperties": false,
         "properties": {
-          "auth_method": {
-            "enum": [
-              "password",
-              "private_key"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "expected_host_key_fingerprint": {
-            "maxLength": 128,
-            "minLength": 10,
-            "title": "Expected Host Key Fingerprint",
-            "type": "string"
-          },
           "expected_launch_identity": {
             "anyOf": [
               {
@@ -32285,7 +32020,6 @@
               "restart",
               "stop",
               "uninstall",
-              "reauth_preflight",
               "recover",
               "prepare_weights"
             ],
@@ -32304,6 +32038,11 @@
             ],
             "title": "Reconcile Job Id"
           },
+          "remote_node_id": {
+            "format": "uuid",
+            "title": "Remote Node Id",
+            "type": "string"
+          },
           "runtime_mode": {
             "default": "container",
             "enum": [
@@ -32311,61 +32050,6 @@
               "uv_venv"
             ],
             "title": "Runtime Mode",
-            "type": "string"
-          },
-          "ssh_host": {
-            "maxLength": 254,
-            "minLength": 1,
-            "title": "Ssh Host",
-            "type": "string"
-          },
-          "ssh_passphrase": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Passphrase"
-          },
-          "ssh_password": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Password"
-          },
-          "ssh_port": {
-            "default": 22,
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Ssh Port",
-            "type": "integer"
-          },
-          "ssh_private_key": {
-            "anyOf": [
-              {
-                "maxLength": 16384,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Private Key"
-          },
-          "ssh_username": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Ssh Username",
             "type": "string"
           },
           "tail": {
@@ -32388,10 +32072,7 @@
         },
         "required": [
           "installation_id",
-          "ssh_host",
-          "ssh_username",
-          "expected_host_key_fingerprint",
-          "auth_method",
+          "remote_node_id",
           "operation"
         ],
         "title": "ManageInferenceSshPayload",
@@ -42568,6 +42249,126 @@
         "title": "OriginalPlaybackRelease",
         "type": "object"
       },
+      "PairRemoteComputeNodeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "bootstrap_auth_method": {
+            "default": "password",
+            "enum": [
+              "password",
+              "private_key",
+              "manual_command"
+            ],
+            "title": "Bootstrap Auth Method",
+            "type": "string"
+          },
+          "bootstrap_passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bootstrap Passphrase"
+          },
+          "bootstrap_password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bootstrap Password"
+          },
+          "bootstrap_private_key": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bootstrap Private Key"
+          },
+          "expected_host_key_fingerprint": {
+            "maxLength": 128,
+            "minLength": 16,
+            "title": "Expected Host Key Fingerprint",
+            "type": "string"
+          },
+          "host_key_type": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Host Key Type",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "ssh_host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "ssh_username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Ssh Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ssh_host",
+          "ssh_username",
+          "expected_host_key_fingerprint"
+        ],
+        "title": "PairRemoteComputeNodeIn",
+        "type": "object"
+      },
+      "PairRemoteComputeNodeOut": {
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/RemoteComputeNodeOut"
+          },
+          "pairing_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairing Command"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "title": "PairRemoteComputeNodeOut",
+        "type": "object"
+      },
       "PasswordChange": {
         "properties": {
           "new_password": {
@@ -44281,6 +44082,7 @@
               "close_inference_data_channel",
               "open_training_data_channel",
               "close_training_data_channel",
+              "probe_inference_return_path",
               "deploy_inference_container",
               "deploy_inference_uv",
               "deploy_inference_ssh",
@@ -45336,11 +45138,6 @@
           "requires_approval": {
             "default": false,
             "title": "Requires Approval",
-            "type": "boolean"
-          },
-          "requires_reauth": {
-            "default": false,
-            "title": "Requires Reauth",
             "type": "boolean"
           },
           "requires_reconfirmation": {
@@ -46452,6 +46249,17 @@
             ],
             "title": "Python Version"
           },
+          "remote_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Node Id"
+          },
           "runtime_mode": {
             "default": "container",
             "enum": [
@@ -46620,16 +46428,6 @@
             "default": true,
             "title": "Defer When Busy",
             "type": "boolean"
-          },
-          "ssh_reauth": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PluginUpdateSshReauthIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "title": "PluginUpdateApplyIn",
@@ -46727,60 +46525,6 @@
           "policy"
         ],
         "title": "PluginUpdatePolicyIn",
-        "type": "object"
-      },
-      "PluginUpdateSshReauthIn": {
-        "additionalProperties": false,
-        "properties": {
-          "auth_method": {
-            "enum": [
-              "password",
-              "private_key"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "ssh_passphrase": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Passphrase"
-          },
-          "ssh_password": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Password"
-          },
-          "ssh_private_key": {
-            "anyOf": [
-              {
-                "maxLength": 16384,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ssh Private Key"
-          }
-        },
-        "required": [
-          "auth_method"
-        ],
-        "title": "PluginUpdateSshReauthIn",
         "type": "object"
       },
       "PluginUpdatesCheckIn": {
@@ -56782,6 +56526,252 @@
         "title": "RemoteCatalogPluginItemOut",
         "type": "object"
       },
+      "RemoteComputeNodeListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteComputeNodeOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RemoteComputeNodeListOut",
+        "type": "object"
+      },
+      "RemoteComputeNodeOut": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By User Id"
+          },
+          "has_private_key": {
+            "title": "Has Private Key",
+            "type": "boolean"
+          },
+          "host_key_fingerprint": {
+            "title": "Host Key Fingerprint",
+            "type": "string"
+          },
+          "host_key_type": {
+            "title": "Host Key Type",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key_generation": {
+            "title": "Key Generation",
+            "type": "integer"
+          },
+          "last_observed_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Observed Fingerprint"
+          },
+          "last_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Verified At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paired At"
+          },
+          "remote_cleanup_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Cleanup Error"
+          },
+          "remote_cleanup_status": {
+            "enum": [
+              "none",
+              "pending",
+              "verified",
+              "failed"
+            ],
+            "title": "Remote Cleanup Status",
+            "type": "string"
+          },
+          "remote_cleanup_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Cleanup Verified At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "ssh_host": {
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_key_comment": {
+            "title": "Ssh Key Comment",
+            "type": "string"
+          },
+          "ssh_key_fingerprint": {
+            "title": "Ssh Key Fingerprint",
+            "type": "string"
+          },
+          "ssh_port": {
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "ssh_public_key": {
+            "title": "Ssh Public Key",
+            "type": "string"
+          },
+          "ssh_username": {
+            "title": "Ssh Username",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending_pair",
+              "paired",
+              "fingerprint_mismatch",
+              "revoked_local",
+              "cleanup_pending",
+              "unpaired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "ssh_host",
+          "ssh_port",
+          "ssh_username",
+          "host_key_fingerprint",
+          "host_key_type",
+          "ssh_public_key",
+          "ssh_key_fingerprint",
+          "ssh_key_comment",
+          "key_generation",
+          "status",
+          "remote_cleanup_status",
+          "created_at",
+          "updated_at",
+          "has_private_key"
+        ],
+        "title": "RemoteComputeNodeOut",
+        "type": "object"
+      },
+      "RemoteNodeFingerprintProbeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "ssh_host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Ssh Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ssh_host"
+        ],
+        "title": "RemoteNodeFingerprintProbeIn",
+        "type": "object"
+      },
+      "RemoteNodeFingerprintProbeOut": {
+        "properties": {
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "key_type": {
+            "title": "Key Type",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "key_type",
+          "fingerprint"
+        ],
+        "title": "RemoteNodeFingerprintProbeOut",
+        "type": "object"
+      },
       "RemotePluginCatalogResponse": {
         "properties": {
           "cached": {
@@ -56924,89 +56914,6 @@
           "ref"
         ],
         "title": "RemotePluginCatalogSyncResponse",
-        "type": "object"
-      },
-      "RemoteTargetProbeIn": {
-        "additionalProperties": false,
-        "properties": {
-          "auth_method": {
-            "enum": [
-              "password",
-              "private_key"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "expected_host_key_fingerprint": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Expected Host Key Fingerprint",
-            "type": "string"
-          },
-          "host": {
-            "maxLength": 254,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
-            "title": "Host",
-            "type": "string"
-          },
-          "passphrase": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Passphrase"
-          },
-          "password": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password"
-          },
-          "port": {
-            "default": 22,
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Port",
-            "type": "integer"
-          },
-          "private_key": {
-            "anyOf": [
-              {
-                "maxLength": 16384,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Private Key"
-          },
-          "username": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Username",
-            "type": "string"
-          }
-        },
-        "required": [
-          "host",
-          "username",
-          "expected_host_key_fingerprint",
-          "auth_method"
-        ],
-        "title": "RemoteTargetProbeIn",
         "type": "object"
       },
       "RequestValidationErrorResponse": {
@@ -57571,15 +57478,17 @@
             ],
             "title": "Python Version"
           },
-          "ssh": {
+          "remote_node_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/RemoteTargetProbeIn"
+                "format": "uuid",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Remote Node Id"
           },
           "target_arch": {
             "anyOf": [
@@ -58984,6 +58893,23 @@
             "title": "Deployment",
             "type": "string"
           },
+          "direct_presigned_origin": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direct Presigned Origin"
+          },
+          "direct_presigned_verified": {
+            "default": false,
+            "title": "Direct Presigned Verified",
+            "type": "boolean"
+          },
           "forwarder_pid": {
             "anyOf": [
               {
@@ -59035,6 +58961,19 @@
               }
             ],
             "title": "Registry Id"
+          },
+          "remote_bind_port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1024.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Bind Port"
           },
           "runner_id": {
             "title": "Runner Id",
@@ -59106,6 +59045,7 @@
               "close_inference_data_channel",
               "open_training_data_channel",
               "close_training_data_channel",
+              "probe_inference_return_path",
               "deploy_inference_container",
               "deploy_inference_uv",
               "deploy_inference_ssh",
@@ -59257,145 +59197,46 @@
         "title": "RunnerClaimedJobOut",
         "type": "object"
       },
-      "RunnerEphemeralConsumeIn": {
+      "RunnerFingerprintMismatchIn": {
         "additionalProperties": false,
         "properties": {
-          "action": {
-            "anyOf": [
-              {
-                "enum": [
-                  "deploy_inference_ssh",
-                  "manage_inference_ssh",
-                  "update_inference_plugin",
-                  "open_training_data_channel",
-                  "open_inference_data_channel"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Action"
-          },
           "deployment": {
             "maxLength": 64,
             "minLength": 1,
             "title": "Deployment",
             "type": "string"
           },
-          "installation_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Installation Id"
-          },
           "job_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Job Id"
-          },
-          "runner_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runner Id"
-          }
-        },
-        "required": [
-          "deployment"
-        ],
-        "title": "RunnerEphemeralConsumeIn",
-        "type": "object"
-      },
-      "RunnerEphemeralConsumeOut": {
-        "properties": {
-          "auth_method": {
-            "enum": [
-              "password",
-              "private_key"
-            ],
-            "title": "Auth Method",
+            "format": "uuid",
+            "title": "Job Id",
             "type": "string"
           },
-          "passphrase": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Passphrase"
+          "observed_fingerprint": {
+            "maxLength": 128,
+            "minLength": 10,
+            "title": "Observed Fingerprint",
+            "type": "string"
           },
-          "password": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password"
+          "remote_node_id": {
+            "format": "uuid",
+            "title": "Remote Node Id",
+            "type": "string"
           },
-          "private_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Private Key"
-          },
-          "probe_sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Probe Sha256"
-          },
-          "probe_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Probe Token"
+          "runner_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Runner Id",
+            "type": "string"
           }
         },
         "required": [
-          "auth_method"
+          "job_id",
+          "deployment",
+          "runner_id",
+          "remote_node_id",
+          "observed_fingerprint"
         ],
-        "title": "RunnerEphemeralConsumeOut",
+        "title": "RunnerFingerprintMismatchIn",
         "type": "object"
       },
       "RunnerGpuSlotIn": {
@@ -59772,6 +59613,112 @@
         "title": "RunnerLogLineIn",
         "type": "object"
       },
+      "RunnerPairedNodeCredentialIn": {
+        "additionalProperties": false,
+        "properties": {
+          "deployment": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Deployment",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "remote_node_id": {
+            "format": "uuid",
+            "title": "Remote Node Id",
+            "type": "string"
+          },
+          "runner_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Runner Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "deployment",
+          "runner_id",
+          "remote_node_id"
+        ],
+        "title": "RunnerPairedNodeCredentialIn",
+        "type": "object"
+      },
+      "RunnerPairedNodeCredentialOut": {
+        "properties": {
+          "auth_method": {
+            "const": "private_key",
+            "default": "private_key",
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "expected_host_key_fingerprint": {
+            "title": "Expected Host Key Fingerprint",
+            "type": "string"
+          },
+          "key_generation": {
+            "title": "Key Generation",
+            "type": "integer"
+          },
+          "probe_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Sha256"
+          },
+          "probe_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Token"
+          },
+          "remote_node_id": {
+            "title": "Remote Node Id",
+            "type": "string"
+          },
+          "ssh_host": {
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "ssh_private_key": {
+            "title": "Ssh Private Key",
+            "type": "string"
+          },
+          "ssh_username": {
+            "title": "Ssh Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "remote_node_id",
+          "ssh_host",
+          "ssh_port",
+          "ssh_username",
+          "expected_host_key_fingerprint",
+          "ssh_private_key",
+          "key_generation"
+        ],
+        "title": "RunnerPairedNodeCredentialOut",
+        "type": "object"
+      },
       "RunnerProgressIn": {
         "additionalProperties": false,
         "properties": {
@@ -59985,6 +59932,18 @@
               }
             ],
             "title": "Python Version"
+          },
+          "remote_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Node Id"
           },
           "runtime_mode": {
             "default": "container",
@@ -64210,57 +64169,6 @@
           "enabled"
         ],
         "title": "SourceSyncScheduleUpdate",
-        "type": "object"
-      },
-      "SshFingerprintProbeIn": {
-        "additionalProperties": false,
-        "properties": {
-          "host": {
-            "maxLength": 254,
-            "minLength": 1,
-            "title": "Host",
-            "type": "string"
-          },
-          "port": {
-            "default": 22,
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Port",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "host"
-        ],
-        "title": "SshFingerprintProbeIn",
-        "type": "object"
-      },
-      "SshFingerprintProbeOut": {
-        "properties": {
-          "fingerprint": {
-            "title": "Fingerprint",
-            "type": "string"
-          },
-          "host": {
-            "title": "Host",
-            "type": "string"
-          },
-          "key_type": {
-            "title": "Key Type",
-            "type": "string"
-          },
-          "port": {
-            "title": "Port",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "host",
-          "port",
-          "key_type",
-          "fingerprint"
-        ],
-        "title": "SshFingerprintProbeOut",
         "type": "object"
       },
       "StageFormatAdapterUrlRequest": {
@@ -77925,38 +77833,6 @@
         "title": "TrainingLeaseForceReleaseResponse",
         "type": "object"
       },
-      "TrainingNodeDataChannelDisconnectIn": {
-        "additionalProperties": false,
-        "properties": {
-          "reason": {
-            "default": "operator_disconnected",
-            "maxLength": 255,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "title": "TrainingNodeDataChannelDisconnectIn",
-        "type": "object"
-      },
-      "TrainingNodeDataChannelStorageHostIn": {
-        "additionalProperties": false,
-        "properties": {
-          "target_storage_host": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Storage Host"
-          }
-        },
-        "title": "TrainingNodeDataChannelStorageHostIn",
-        "type": "object"
-      },
       "TrainingNodeGpuIn": {
         "additionalProperties": false,
         "properties": {
@@ -78145,15 +78021,17 @@
             "title": "Re Pair",
             "type": "boolean"
           },
-          "ssh": {
+          "remote_node_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TrainingNodeSshAuthIn"
+                "format": "uuid",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Remote Node Id"
           },
           "state_root": {
             "default": "/var/lib/yoao-training-executor",
@@ -78431,132 +78309,6 @@
         "title": "TrainingNodeSlotOut",
         "type": "object"
       },
-      "TrainingNodeSshAuthIn": {
-        "additionalProperties": false,
-        "properties": {
-          "auth_method": {
-            "default": "password",
-            "enum": [
-              "password",
-              "private_key"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "expected_host_key_fingerprint": {
-            "maxLength": 128,
-            "minLength": 10,
-            "title": "Expected Host Key Fingerprint",
-            "type": "string"
-          },
-          "passphrase": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Passphrase"
-          },
-          "password": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password"
-          },
-          "port": {
-            "default": 22,
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Port",
-            "type": "integer"
-          },
-          "private_key": {
-            "anyOf": [
-              {
-                "maxLength": 16384,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Private Key"
-          },
-          "username": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Username",
-            "type": "string"
-          }
-        },
-        "required": [
-          "username",
-          "expected_host_key_fingerprint"
-        ],
-        "title": "TrainingNodeSshAuthIn",
-        "type": "object"
-      },
-      "TrainingNodeSshFingerprintProbeIn": {
-        "additionalProperties": false,
-        "properties": {
-          "host": {
-            "maxLength": 254,
-            "minLength": 1,
-            "title": "Host",
-            "type": "string"
-          },
-          "port": {
-            "default": 22,
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Port",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "host"
-        ],
-        "title": "TrainingNodeSshFingerprintProbeIn",
-        "type": "object"
-      },
-      "TrainingNodeSshFingerprintProbeOut": {
-        "properties": {
-          "fingerprint": {
-            "title": "Fingerprint",
-            "type": "string"
-          },
-          "host": {
-            "title": "Host",
-            "type": "string"
-          },
-          "key_type": {
-            "title": "Key Type",
-            "type": "string"
-          },
-          "port": {
-            "title": "Port",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "host",
-          "port",
-          "key_type",
-          "fingerprint"
-        ],
-        "title": "TrainingNodeSshFingerprintProbeOut",
-        "type": "object"
-      },
       "TrainingNodeSshTargetOut": {
         "properties": {
           "host_key_fingerprint": {
@@ -78567,6 +78319,17 @@
             "default": 22,
             "title": "Port",
             "type": "integer"
+          },
+          "remote_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Node Id"
           },
           "username": {
             "title": "Username",
@@ -80793,6 +80556,39 @@
           }
         },
         "title": "UIPreferences",
+        "type": "object"
+      },
+      "UnpairRemoteComputeNodeOut": {
+        "properties": {
+          "cleanup_command": {
+            "title": "Cleanup Command",
+            "type": "string"
+          },
+          "disconnected_inference_channels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Disconnected Inference Channels",
+            "type": "array"
+          },
+          "disconnected_training_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Disconnected Training Nodes",
+            "type": "array"
+          },
+          "node": {
+            "$ref": "#/components/schemas/RemoteComputeNodeOut"
+          }
+        },
+        "required": [
+          "node",
+          "cleanup_command",
+          "disconnected_inference_channels",
+          "disconnected_training_nodes"
+        ],
+        "title": "UnpairRemoteComputeNodeOut",
         "type": "object"
       },
       "UnreadCount": {
@@ -88802,117 +88598,9 @@
         ]
       }
     },
-    "/api/v1/admin/inference-data-channels/{registry_id}/authorize": {
-      "post": {
-        "description": "Authorize an isolated time-bounded restricted data forward for a remote inference backend.",
-        "operationId": "authorize_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__authorize_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "registry_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Registry Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AuthorizeDataChannelIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Authorize Inference Data Channel",
-        "tags": [
-          "admin-inference-data-channels"
-        ]
-      }
-    },
-    "/api/v1/admin/inference-data-channels/{registry_id}/disconnect": {
-      "post": {
-        "description": "Immediately disconnect the data channel and revoke all outstanding input grants.",
-        "operationId": "disconnect_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__disconnect_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "registry_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Registry Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Disconnect Inference Data Channel",
-        "tags": [
-          "admin-inference-data-channels"
-        ]
-      }
-    },
     "/api/v1/admin/inference-data-channels/{registry_id}/probe": {
       "post": {
-        "description": "Separately probe platform -> model and model -> input reachability.",
+        "description": "Probe platform -> model reachability and auto-recover paired SSH reverse tunnel when direct presigned is unavailable.",
         "operationId": "probe_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__probe_post",
         "parameters": [
           {
@@ -88954,65 +88642,6 @@
           }
         ],
         "summary": "Probe Inference Data Channel",
-        "tags": [
-          "admin-inference-data-channels"
-        ]
-      }
-    },
-    "/api/v1/admin/inference-data-channels/{registry_id}/storage-host": {
-      "put": {
-        "description": "Configure or clear the target-reachable object storage host:port for direct short-lived signing.",
-        "operationId": "configure_inference_storage_host_api_v1_admin_inference_data_channels__registry_id__storage_host_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "registry_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Registry Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConfigureStorageHostIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Configure Inference Storage Host",
         "tags": [
           "admin-inference-data-channels"
         ]
@@ -92551,64 +92180,6 @@
         ]
       }
     },
-    "/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume": {
-      "post": {
-        "operationId": "consume_ephemeral_ssh_credential_api_v1_admin_plugin_deployments_runners_ephemeral_credentials__credential_id__consume_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "credential_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Credential Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunnerEphemeralConsumeIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunnerEphemeralConsumeOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Consume Ephemeral Ssh Credential",
-        "tags": [
-          "admin-plugin-deployments"
-        ]
-      }
-    },
     "/api/v1/admin/plugin-deployments/runners/heartbeat": {
       "post": {
         "operationId": "report_plugin_deployer_heartbeat_api_v1_admin_plugin_deployments_runners_heartbeat_post",
@@ -92713,14 +92284,14 @@
         ]
       }
     },
-    "/api/v1/admin/plugin-deployments/ssh/fingerprint": {
+    "/api/v1/admin/plugin-deployments/runners/paired-node-credentials": {
       "post": {
-        "operationId": "probe_remote_ssh_fingerprint_api_v1_admin_plugin_deployments_ssh_fingerprint_post",
+        "operationId": "fetch_runner_paired_node_credentials_api_v1_admin_plugin_deployments_runners_paired_node_credentials_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SshFingerprintProbeIn"
+                "$ref": "#/components/schemas/RunnerPairedNodeCredentialIn"
               }
             }
           },
@@ -92731,7 +92302,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SshFingerprintProbeOut"
+                  "$ref": "#/components/schemas/RunnerPairedNodeCredentialOut"
                 }
               }
             },
@@ -92753,7 +92324,55 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Probe Remote Ssh Fingerprint",
+        "summary": "Fetch Runner Paired Node Credentials",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/runners/paired-node-fingerprint-mismatch": {
+      "post": {
+        "operationId": "report_runner_paired_node_fingerprint_mismatch_api_v1_admin_plugin_deployments_runners_paired_node_fingerprint_mismatch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerFingerprintMismatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Report Runner Paired Node Fingerprint Mismatch Api V1 Admin Plugin Deployments Runners Paired Node Fingerprint Mismatch Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report Runner Paired Node Fingerprint Mismatch",
         "tags": [
           "admin-plugin-deployments"
         ]
@@ -93298,6 +92917,446 @@
         "summary": "Get Alias Frequency",
         "tags": [
           "admin-alias-freq"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes": {
+      "get": {
+        "operationId": "list_paired_remote_nodes_api_v1_admin_remote_nodes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_unpaired",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Unpaired",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteComputeNodeListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Paired Remote Nodes",
+        "tags": [
+          "admin-remote-nodes"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes/fingerprint": {
+      "post": {
+        "operationId": "probe_remote_node_fingerprint_api_v1_admin_remote_nodes_fingerprint_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteNodeFingerprintProbeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteNodeFingerprintProbeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Probe Remote Node Fingerprint",
+        "tags": [
+          "admin-remote-nodes"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes/pair": {
+      "post": {
+        "operationId": "pair_remote_node_api_v1_admin_remote_nodes_pair_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRemoteComputeNodeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairRemoteComputeNodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pair Remote Node",
+        "tags": [
+          "admin-remote-nodes"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes/{node_id}": {
+      "get": {
+        "operationId": "get_paired_remote_node_api_v1_admin_remote_nodes__node_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteComputeNodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Paired Remote Node",
+        "tags": [
+          "admin-remote-nodes"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes/{node_id}/cleanup-command": {
+      "get": {
+        "operationId": "get_remote_node_cleanup_command_api_v1_admin_remote_nodes__node_id__cleanup_command_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Remote Node Cleanup Command Api V1 Admin Remote Nodes  Node Id  Cleanup Command Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Remote Node Cleanup Command",
+        "tags": [
+          "admin-remote-nodes"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes/{node_id}/confirm-pair": {
+      "post": {
+        "operationId": "confirm_remote_node_pair_api_v1_admin_remote_nodes__node_id__confirm_pair_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteComputeNodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm Remote Node Pair",
+        "tags": [
+          "admin-remote-nodes"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes/{node_id}/mark-cleaned": {
+      "post": {
+        "operationId": "mark_remote_node_cleaned_api_v1_admin_remote_nodes__node_id__mark_cleaned_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteComputeNodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark Remote Node Cleaned",
+        "tags": [
+          "admin-remote-nodes"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes/{node_id}/re-pair": {
+      "post": {
+        "operationId": "repair_remote_node_api_v1_admin_remote_nodes__node_id__re_pair_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRemoteComputeNodeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairRemoteComputeNodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Repair Remote Node",
+        "tags": [
+          "admin-remote-nodes"
+        ]
+      }
+    },
+    "/api/v1/admin/remote-nodes/{node_id}/unpair": {
+      "post": {
+        "operationId": "unpair_remote_node_api_v1_admin_remote_nodes__node_id__unpair_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnpairRemoteComputeNodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unpair Remote Node",
+        "tags": [
+          "admin-remote-nodes"
         ]
       }
     },
@@ -94010,52 +94069,6 @@
         ]
       }
     },
-    "/api/v1/admin/training/nodes/ssh-fingerprint": {
-      "post": {
-        "operationId": "probe_training_node_ssh_fingerprint_api_v1_admin_training_nodes_ssh_fingerprint_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Probe Training Node Ssh Fingerprint",
-        "tags": [
-          "admin-training"
-        ]
-      }
-    },
     "/api/v1/admin/training/nodes/{node_id}/data-channel": {
       "get": {
         "operationId": "get_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_get",
@@ -94100,190 +94113,6 @@
           }
         ],
         "summary": "Get Training Node Data Channel",
-        "tags": [
-          "admin-training"
-        ]
-      }
-    },
-    "/api/v1/admin/training/nodes/{node_id}/data-channel/authorize": {
-      "post": {
-        "operationId": "authorize_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_authorize_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "node_id",
-            "required": true,
-            "schema": {
-              "title": "Node Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChannelAuthorization"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Authorize Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Authorize Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Authorize Training Node Data Channel",
-        "tags": [
-          "admin-training"
-        ]
-      }
-    },
-    "/api/v1/admin/training/nodes/{node_id}/data-channel/disconnect": {
-      "post": {
-        "operationId": "disconnect_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_disconnect_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "node_id",
-            "required": true,
-            "schema": {
-              "title": "Node Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/TrainingNodeDataChannelDisconnectIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Disconnect Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Disconnect Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Disconnect Training Node Data Channel",
-        "tags": [
-          "admin-training"
-        ]
-      }
-    },
-    "/api/v1/admin/training/nodes/{node_id}/data-channel/storage-host": {
-      "put": {
-        "operationId": "set_training_node_storage_host_api_v1_admin_training_nodes__node_id__data_channel_storage_host_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "node_id",
-            "required": true,
-            "schema": {
-              "title": "Node Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrainingNodeDataChannelStorageHostIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Set Training Node Storage Host Api V1 Admin Training Nodes  Node Id  Data Channel Storage Host Put",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Set Training Node Storage Host",
         "tags": [
           "admin-training"
         ]

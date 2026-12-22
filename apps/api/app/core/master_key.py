@@ -105,7 +105,14 @@ async def verify_or_initialize_master_key_in_db(db: AsyncSession) -> str:
                 )
             )
         )
-        has_encrypted = has_inf or has_notif
+        has_remote_nodes = bool(
+            await db.scalar(
+                text(
+                    "SELECT yoao_inference_topology_v1.has_encrypted_remote_node_keys()"
+                )
+            )
+        )
+        has_encrypted = has_inf or has_notif or has_remote_nodes
         if has_encrypted:
             try:
                 key_bytes = resolve_app_master_key(auto_create=False)

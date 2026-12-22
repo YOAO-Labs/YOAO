@@ -13,7 +13,6 @@ vi.mock("@/api/adminTrainingNodes", async (importOriginal) => {
     adminTrainingNodesApi: {
       ...actual.adminTrainingNodesApi,
       listNodes: vi.fn().mockResolvedValue([]),
-      probeSshFingerprint: vi.fn(),
       provisionNode: vi.fn(),
       revokeNode: vi.fn(),
     },

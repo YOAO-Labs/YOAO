@@ -283,7 +283,9 @@ def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
     store = InferenceDataChannelStore(tmp_path / "channels")
     payload = b"authorized-jpeg-bytes-for-task-1"
     digest = hashlib.sha256(payload).hexdigest()
-    fake_s3 = _FakeS3Client({("accepted-inputs", "inputs/t1.jpg", "ver-1"): payload})
+    fake_s3 = _FakeS3Client(
+        {(settings.minio_inputs_bucket, "inputs/t1.jpg", "ver-1"): payload}
+    )
 
     reg_id = uuid.uuid4()
     project_id = uuid.uuid4()
@@ -292,7 +294,7 @@ def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
         fake_s3.boto,
         "get_object",
         params={
-            "Bucket": "accepted-inputs",
+            "Bucket": settings.minio_inputs_bucket,
             "Key": "inputs/t1.jpg",
             "VersionId": "ver-1",
         },
@@ -421,7 +423,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
             project_id=project_id,
             job_id=job_id,
             task_id="t-1",
-            bucket="accepted-inputs",
+            bucket=settings.minio_inputs_bucket,
             object_key="k.jpg",
             object_version="v1",
             content_sha256=digest,
@@ -435,7 +437,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
         project_id=project_id,
         job_id=job_id,
         task_id="t-1",
-        bucket="accepted-inputs",
+        bucket=settings.minio_inputs_bucket,
         object_key="k.jpg",
         object_version="v1",
         content_sha256=digest,
@@ -452,7 +454,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
     assert err_scope.value.code == "grant_scope_mismatch"
 
     tampered_s3 = _FakeS3Client(
-        {("accepted-inputs", "k.jpg", "v1"): b"tampered-26-bytes-payload!"}
+        {(settings.minio_inputs_bucket, "k.jpg", "v1"): b"tampered-26-bytes-payload!"}
     )
     with pytest.raises(DataChannelAccessError) as err_digest:
         read_granted_object_stream(grant, s3_client=tampered_s3)
@@ -474,7 +476,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
         project_id=project_id,
         job_id=job_id,
         task_id="t-2",
-        bucket="accepted-inputs",
+        bucket=settings.minio_inputs_bucket,
         object_key="k.jpg",
         object_version="v1",
         content_sha256=digest,
@@ -495,7 +497,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
         project_id=project_id,
         job_id=job_id,
         task_id="t-3",
-        bucket="accepted-inputs",
+        bucket=settings.minio_inputs_bucket,
         object_key="k.jpg",
         object_version="v1",
         content_sha256=digest,
@@ -577,11 +579,13 @@ async def test_target_aware_port_blocks_duplicate_replay_after_uncertain_disconn
     store.configure_direct_storage_host(reg.id, target_storage_host="192.168.77.1:9000")
 
     payload = b"single-dispatch-bytes"
-    fake_s3 = _FakeS3Client({("datasets", "d/img.jpg", None): payload})
+    fake_s3 = _FakeS3Client(
+        {(settings.minio_datasets_bucket, "d/img.jpg", None): payload}
+    )
     internal_url = storage_presigning.generate_url(
         fake_s3.boto,
         "get_object",
-        params={"Bucket": "datasets", "Key": "d/img.jpg"},
+        params={"Bucket": settings.minio_datasets_bucket, "Key": "d/img.jpg"},
         expires_in=300,
         audience="internal",
     )
@@ -681,7 +685,9 @@ async def test_admin_inference_data_channels_router_lifecycle(
 
     payload = b"router-streamed-input-bytes"
     digest = hashlib.sha256(payload).hexdigest()
-    fake_s3 = _FakeS3Client({("accepted-inputs", "job/img.jpg", "v9"): payload})
+    fake_s3 = _FakeS3Client(
+        {(settings.minio_inputs_bucket, "job/img.jpg", "v9"): payload}
+    )
     monkeypatch.setattr("app.services.storage.storage_service.client", fake_s3)
 
     try:
@@ -706,156 +712,173 @@ async def test_admin_inference_data_channels_router_lifecycle(
 
         runners = "/api/v1/admin/plugin-deployments/runners"
         endpoint = f"/api/v1/admin/inference-data-channels/{reg.id}"
-        monkeypatch.setattr(settings, "ml_backend_storage_host", "10.88.0.1:9000")
         with monkeypatch.context() as probes:
             from app.api.v1 import admin_inference_data_channels as admin
+            import app.services.remote_compute_nodes as rcn
 
             async def reachable_model(url):
                 return True, "HTTP 200"
 
             probes.setattr(admin, "probe_platform_to_model", reachable_model)
+            probes.setattr(rcn, "check_remote_node_egress_allowed", lambda _host: None)
+            probes.setattr(rcn, "bootstrap_install_and_verify_sync", lambda **_kw: None)
             probes.setattr(
-                admin, "probe_tcp_host_port", lambda host: (False, "refused")
+                rcn, "cleanup_remote_node_key_sync", lambda **_kw: (True, None)
             )
             probed = await httpx_client.post(f"{endpoint}/probe", headers=headers)
-        assert probed.status_code == 200, probed.text
-        assert probed.json()["connection_state"] == "return_unreachable"
-        assert probed.json()["channel_state"] is None
-        reread = await httpx_client.get(endpoint, headers=headers)
-        assert reread.json()["reachability"]["model_to_input_ok"] is False
-        owner = {"deployment": "local", "runner_id": "runner-1"}
-        hb = await httpx_client.post(
-            f"{runners}/heartbeat",
-            headers=headers,
-            json={
+            assert probed.status_code == 200, probed.text
+            assert probed.json()["connection_state"] == "return_unreachable"
+            assert probed.json()["channel_state"] is None
+            reread = await httpx_client.get(endpoint, headers=headers)
+            assert reread.json()["reachability"]["model_to_input_ok"] is False
+
+            paired = await httpx_client.post(
+                "/api/v1/admin/remote-nodes/pair",
+                headers=headers,
+                json={
+                    "name": "Inference Remote 15",
+                    "ssh_host": "10.88.0.15",
+                    "ssh_port": 22,
+                    "ssh_username": "operator",
+                    "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
+                    "host_key_type": "ssh-ed25519",
+                    "bootstrap_auth_method": "password",
+                    "bootstrap_password": "one-use-password",
+                },
+            )
+            assert paired.status_code == 200, paired.text
+            node_id = paired.json()["node"]["id"]
+
+            owner = {"deployment": "local", "runner_id": "runner-1"}
+            deploy_store.record_node_heartbeat(
+                {
+                    **owner,
+                    "allowed_image_hosts": ["ghcr.io"],
+                    "docker_network": "plugins",
+                    "allowed_ports": [18100],
+                    "available_gpus": [],
+                    "supports_data_channels": True,
+                    "owned_installations": [installation_id],
+                    "ssh_targets": [
+                        {
+                            "installation_id": installation_id,
+                            "remote_node_id": node_id,
+                            "ssh_host": "10.88.0.15",
+                            "ssh_username": "operator",
+                            "host_port": 18100,
+                            "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
+                            "runtime_mode": "container",
+                        }
+                    ],
+                }
+            )
+
+            opened = await httpx_client.post(f"{endpoint}/probe", headers=headers)
+            assert opened.status_code == 200, opened.text
+            authed = await httpx_client.get(
+                f"/api/v1/admin/inference-data-channels/{reg.id}", headers=headers
+            )
+            assert authed.status_code == 200, authed.text
+            assert authed.json()["connection_state"] == "channel_authorized"
+            assert authed.json()["grant_expires_at"] is not None
+            claimed = await httpx_client.post(
+                f"{runners}/claim", headers=headers, json=owner
+            )
+            job = claimed.json()["job"]
+            assert job["action"] == "open_inference_data_channel"
+            assert job["payload"]["remote_bind_port"] == 0
+            assert job["payload"]["remote_node_id"] == node_id
+            job_disk = (deploy_store.directory / f"{job['id']}.json").read_text()
+            assert "one-use-password" not in job_disk
+            assert "BEGIN OPENSSH PRIVATE KEY" not in job_disk
+            cred_url = f"{runners}/paired-node-credentials"
+            binding = {**owner, "job_id": job["id"], "remote_node_id": node_id}
+            wrong = await httpx_client.post(
+                cred_url, headers=headers, json={**binding, "runner_id": "other"}
+            )
+            assert wrong.status_code == 409
+            secret = await httpx_client.post(cred_url, headers=headers, json=binding)
+            assert secret.status_code == 200, secret.text
+            assert "BEGIN OPENSSH PRIVATE KEY" in secret.json()["ssh_private_key"]
+            report = {
                 **owner,
-                "allowed_image_hosts": ["ghcr.io"],
-                "docker_network": "plugins",
-                "allowed_ports": [18100],
-                "supports_data_channels": True,
-                "owned_installations": [installation_id],
-                "ssh_targets": [
-                    {
-                        "installation_id": installation_id,
-                        "ssh_host": "10.88.0.15",
-                        "ssh_username": "operator",
-                        "host_port": 18100,
-                        "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
-                        "runtime_mode": "container",
-                    }
-                ],
-            },
-        )
-        assert hb.status_code == 200, hb.text
-        opened = await httpx_client.post(
-            f"{endpoint}/authorize",
-            headers=headers,
-            json={
+                "job_id": job["id"],
+                "registry_id": str(reg.id),
+                "state": "connected",
+                "channel_epoch": job["payload"]["channel_epoch"],
                 "remote_bind_port": 18945,
-                "ttl_seconds": 1800,
-                "auth_method": "password",
-                "ssh_password": "one-use-password",
-            },
-        )
-        assert opened.status_code == 200, opened.text
-        authed = await httpx_client.get(
-            f"/api/v1/admin/inference-data-channels/{reg.id}", headers=headers
-        )
-        assert authed.status_code == 200, authed.text
-        assert authed.json()["connection_state"] == "channel_authorized"
-        assert authed.json()["grant_expires_at"] is not None
-        claimed = await httpx_client.post(
-            f"{runners}/claim", headers=headers, json=owner
-        )
-        job = claimed.json()["job"]
-        assert job["action"] == "open_inference_data_channel"
-        assert (
-            "one-use-password"
-            not in (deploy_store.directory / f"{job['id']}.json").read_text()
-        )
-        key = job["payload"]["ephemeral_credential_id"]
-        consume = f"{runners}/ephemeral-credentials/{key}/consume"
-        binding = {**owner, "job_id": job["id"], "action": job["action"]}
-        wrong = await httpx_client.post(
-            consume, headers=headers, json={**binding, "runner_id": "other"}
-        )
-        assert wrong.status_code == 409
-        secret = await httpx_client.post(consume, headers=headers, json=binding)
-        assert secret.json()["password"] == "one-use-password"
-        assert (
-            await httpx_client.post(consume, headers=headers, json=binding)
-        ).status_code == 404
-        report = {
-            **owner,
-            "job_id": job["id"],
-            "registry_id": str(reg.id),
-            "state": "connected",
-            "channel_epoch": job["payload"]["channel_epoch"],
-            "forwarder_pid": os.getpid(),
-            "consumer_probe_ok": True,
-            "consumer_probe_namespace": "container",
-            "consumer_access_host": "127.0.0.1",
-        }
-        state_url = f"{runners}/channel-state"
-        assert (
-            await httpx_client.post(state_url, headers=headers, json=report)
-        ).status_code == 409
-        probe_path = (
-            "/api/v1/admin/inference-data-channels/inputs/"
-            + secret.json()["probe_token"]
-        )
-        probe_headers = {**headers, "X-YOAO-Channel-Registry": str(reg.id)}
-        probe = await httpx_client.get(probe_path, headers=probe_headers)
-        assert (
-            hashlib.sha256(probe.content).hexdigest() == secret.json()["probe_sha256"]
-        )
-        assert (
-            await httpx_client.get(probe_path, headers=probe_headers)
-        ).status_code == 403
-        connected = await httpx_client.post(state_url, headers=headers, json=report)
-        assert connected.status_code == 200, connected.text
+                "forwarder_pid": os.getpid(),
+                "consumer_probe_ok": True,
+                "consumer_probe_namespace": "container",
+                "consumer_access_host": "127.0.0.1",
+            }
+            state_url = f"{runners}/channel-state"
+            assert (
+                await httpx_client.post(state_url, headers=headers, json=report)
+            ).status_code == 409
+            probe_path = (
+                "/api/v1/admin/inference-data-channels/inputs/"
+                + secret.json()["probe_token"]
+            )
+            probe_headers = {**headers, "X-YOAO-Channel-Registry": str(reg.id)}
+            probe = await httpx_client.get(probe_path, headers=probe_headers)
+            assert (
+                hashlib.sha256(probe.content).hexdigest()
+                == secret.json()["probe_sha256"]
+            )
+            assert (
+                await httpx_client.get(probe_path, headers=probe_headers)
+            ).status_code == 403
+            connected = await httpx_client.post(state_url, headers=headers, json=report)
+            assert connected.status_code == 200, connected.text
 
-        token, _grant, _ = store.issue_grant(
-            registry_id=reg.id,
-            project_id=uuid.uuid4(),
-            job_id=uuid.uuid4(),
-            task_id="task-9",
-            bucket="accepted-inputs",
-            object_key="job/img.jpg",
-            object_version="v9",
-            content_sha256=digest,
-            byte_size=len(payload),
-        )
+            token, _grant, _ = store.issue_grant(
+                registry_id=reg.id,
+                project_id=uuid.uuid4(),
+                job_id=uuid.uuid4(),
+                task_id="task-9",
+                bucket=settings.minio_inputs_bucket,
+                object_key="job/img.jpg",
+                object_version="v9",
+                content_sha256=digest,
+                byte_size=len(payload),
+            )
 
-        unauth_read = await httpx_client.get(
-            f"/api/v1/admin/inference-data-channels/inputs/{token}"
-        )
-        assert unauth_read.status_code in {401, 403}
+            unauth_read = await httpx_client.get(
+                f"/api/v1/admin/inference-data-channels/inputs/{token}"
+            )
+            assert unauth_read.status_code in {401, 403}
 
-        ok_read = await httpx_client.get(
-            f"/api/v1/admin/inference-data-channels/inputs/{token}",
-            headers={**headers, "X-YOAO-Channel-Registry": str(reg.id)},
-        )
-        assert ok_read.status_code == 200
-        assert ok_read.content == payload
+            ok_read = await httpx_client.get(
+                f"/api/v1/admin/inference-data-channels/inputs/{token}",
+                headers={**headers, "X-YOAO-Channel-Registry": str(reg.id)},
+            )
+            assert ok_read.status_code == 200
+            assert ok_read.content == payload
 
-        disc = await httpx_client.post(
-            f"/api/v1/admin/inference-data-channels/{reg.id}/disconnect",
-            headers=headers,
-        )
-        assert disc.status_code == 200
-        assert disc.json()["connection_state"] == "channel_disconnected"
-        assert disc.json()["active_input_grants"] == 0
-        assert (
-            await httpx_client.post(state_url, headers=headers, json=report)
-        ).status_code == 409
+            unpaired = await httpx_client.post(
+                f"/api/v1/admin/remote-nodes/{node_id}/unpair",
+                headers=headers,
+            )
+            assert unpaired.status_code == 200, unpaired.text
+            assert str(reg.id) in unpaired.json()["disconnected_inference_channels"]
+            disc = await httpx_client.get(endpoint, headers=headers)
+            assert disc.status_code == 200
+            assert disc.json()["connection_state"] == "channel_disconnected"
+            assert disc.json()["active_input_grants"] == 0
+            assert (
+                await httpx_client.post(state_url, headers=headers, json=report)
+            ).status_code == 409
+            assert (
+                await httpx_client.post(cred_url, headers=headers, json=binding)
+            ).status_code == 409
 
-        after_disc = await httpx_client.get(
-            f"/api/v1/admin/inference-data-channels/inputs/{token}",
-            headers={**headers, "X-YOAO-Channel-Registry": str(reg.id)},
-        )
-        assert after_disc.status_code == 403
-        assert payload not in after_disc.content
+            after_disc = await httpx_client.get(
+                f"/api/v1/admin/inference-data-channels/inputs/{token}",
+                headers={**headers, "X-YOAO-Channel-Registry": str(reg.id)},
+            )
+            assert after_disc.status_code == 403
+            assert payload not in after_disc.content
     finally:
         app.dependency_overrides.pop(get_data_channel_store, None)
         app.dependency_overrides.pop(get_deploy_job_store, None)
@@ -1116,13 +1139,20 @@ async def test_batch_channel_capability_cannot_administer_or_expand_grants(
                 f"{c.path}/{action}", headers=headers, json=payload
             )
             assert denied.status_code == 403
-    for action, payload in (
-        ("authorize", {"remote_bind_port": 29000}),
-        ("disconnect", None),
+    for url, payload in (
+        (f"{c.path}/probe", None),
+        ("/api/v1/admin/remote-nodes/pair", {}),
+        (
+            "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+            {
+                "job_id": str(uuid.uuid4()),
+                "deployment": "local",
+                "runner_id": "runner-1",
+                "remote_node_id": str(uuid.uuid4()),
+            },
+        ),
     ):
-        denied = await httpx_client.post(
-            f"{c.path}/{action}", headers=c.headers, json=payload
-        )
+        denied = await httpx_client.post(url, headers=c.headers, json=payload)
         assert denied.status_code in {401, 403}
 
     denied = await httpx_client.post(
@@ -1355,7 +1385,7 @@ def test_fail_closed_when_s3_version_id_is_missing_or_etag_changes(tmp_path):
         project_id=uuid.uuid4(),
         job_id=uuid.uuid4(),
         task_id="t-ver",
-        bucket="accepted-inputs",
+        bucket=settings.minio_inputs_bucket,
         object_key="k.jpg",
         object_version="v-expected",
         content_sha256=digest,
@@ -1380,7 +1410,7 @@ def test_fail_closed_when_s3_version_id_is_missing_or_etag_changes(tmp_path):
         project_id=uuid.uuid4(),
         job_id=uuid.uuid4(),
         task_id="t-etag",
-        bucket="datasets",
+        bucket=settings.minio_datasets_bucket,
         object_key="k.jpg",
         object_version="etag:expected-etag",
         content_sha256=digest,
@@ -1413,12 +1443,14 @@ async def test_single_image_interactive_predict_multi_member_pool_idempotency_an
     store = InferenceDataChannelStore(tmp_path / "channels")
     payload = b"single-image-interactive-bytes"
     digest = hashlib.sha256(payload).hexdigest()
-    fake_s3 = _FakeS3Client({("accepted-inputs", "single/t.jpg", "v-s1"): payload})
+    fake_s3 = _FakeS3Client(
+        {(settings.minio_inputs_bucket, "single/t.jpg", "v-s1"): payload}
+    )
     internal_url = storage_presigning.generate_url(
         fake_s3.boto,
         "get_object",
         params={
-            "Bucket": "accepted-inputs",
+            "Bucket": settings.minio_inputs_bucket,
             "Key": "single/t.jpg",
             "VersionId": "v-s1",
         },
@@ -1762,15 +1794,6 @@ async def test_admin_inference_data_channels_excludes_retired_plugin_registries(
     assert listed_ids == {str(active_id), str(disabled_id)}
     assert str(retired_id) not in listed_ids
 
-    storage_req = router_mod.ConfigureStorageHostIn(
-        target_storage_host="172.26.1.23:9000"
-    )
-    auth_req = router_mod.AuthorizeDataChannelIn(
-        remote_bind_port=18940,
-        ttl_seconds=300,
-        auth_method="password",
-        ssh_password="ephemeral-test-password",
-    )
     for call in (
         router_mod.get_inference_data_channel(
             retired_id,
@@ -1782,22 +1805,6 @@ async def test_admin_inference_data_channels_excludes_retired_plugin_registries(
         router_mod.probe_inference_data_channel(
             retired_id,
             db=None,
-            _actor=actor,
-            store=store,
-            deploy_store=deploy_store,
-        ),
-        router_mod.configure_inference_storage_host(
-            retired_id,
-            storage_req,
-            db=None,
-            _admin=actor,
-            store=store,
-            deploy_store=deploy_store,
-        ),
-        router_mod.authorize_inference_data_channel(
-            retired_id,
-            auth_req,
-            db=None,
             actor=actor,
             store=store,
             deploy_store=deploy_store,
@@ -1806,12 +1813,3 @@ async def test_admin_inference_data_channels_excludes_retired_plugin_registries(
         with pytest.raises(HTTPException) as exc_info:
             await call
         assert exc_info.value.status_code == 404
-
-    disconnected = await router_mod.disconnect_inference_data_channel(
-        retired_id,
-        db=None,
-        _actor=actor,
-        store=store,
-        deploy_store=deploy_store,
-    )
-    assert disconnected.registry_id == str(retired_id)

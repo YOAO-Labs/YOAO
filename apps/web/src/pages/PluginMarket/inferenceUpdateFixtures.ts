@@ -55,7 +55,6 @@ export function buildStatus(
     requires_reconfirmation: false,
     reconfirmation_reasons: [],
     requires_approval: false,
-    requires_reauth: false,
     can_platform_update: true,
     can_auto_execute: false,
     offline: false,

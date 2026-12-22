@@ -26,7 +26,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 
 import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
 import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
-import { InstanceInferenceDataChannelSection } from "./InferenceDataChannelPanel";
+import { InstanceReturnPathDiagnosticsSection } from "./InstanceReturnPathDiagnosticsSection";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
 import { InferenceWeightsSection } from "./InferenceWeightsSection";
@@ -707,7 +707,7 @@ export function GovernanceInstanceDetailModal({
           entry.extensionPoint === "inference" &&
           !isRetired &&
           Boolean(entry.raw.registry_id?.trim()) && (
-            <InstanceInferenceDataChannelSection
+            <InstanceReturnPathDiagnosticsSection
               key={entry.raw.registry_id.trim()}
               registryId={entry.raw.registry_id.trim()}
             />

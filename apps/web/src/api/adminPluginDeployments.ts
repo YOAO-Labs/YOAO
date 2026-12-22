@@ -34,26 +34,23 @@ export type PluginDeployPhase =
 
 export type PluginDeployLogStream = "stdout" | "stderr" | "system";
 
-export type SshManageOperation =
-  | "logs"
-  | "restart"
-  | "stop"
-  | "uninstall"
-  | "reauth_preflight"
-  | "recover";
+export type SshManageOperation = "logs" | "restart" | "stop" | "uninstall" | "recover";
 
 export interface PluginSshTargetOut {
   installation_id: string;
   pending_start_job_id?: string | null;
   deployment?: string | null;
+  remote_node_id?: string | null;
   ssh_host: string;
   ssh_port: number;
   ssh_username: string;
   expected_host_key_fingerprint: string;
-  auth_method?: "password" | "private_key";
   runtime_mode: "container" | "uv_venv";
   host_port: number;
   last_verified_at?: string | null;
+  host_os?: string | null;
+  host_arch?: string | null;
+  python_version?: string | null;
 }
 
 export interface PluginDeployEventOut {
@@ -199,14 +196,7 @@ export type DeployInferenceUvPayload = UvPackageSource & {
 
 export type DeployInferenceSshPayload = {
   name: string;
-  ssh_host: string;
-  ssh_port?: number;
-  ssh_username: string;
-  expected_host_key_fingerprint: string;
-  auth_method: "password" | "private_key";
-  ssh_password?: string | null;
-  ssh_private_key?: string | null;
-  ssh_passphrase?: string | null;
+  remote_node_id: string;
   host_port: number;
   container_port?: number;
   cpus?: number;
@@ -241,29 +231,10 @@ export type ManageInferenceSshPayload = SshManageRequest & {
   installation_id: string;
   expected_revision?: number | null;
   reconcile_job_id?: string | null;
-  ssh_host: string;
-  ssh_port?: number;
-  ssh_username: string;
-  expected_host_key_fingerprint: string;
-  auth_method: "password" | "private_key";
-  ssh_password?: string | null;
-  ssh_private_key?: string | null;
-  ssh_passphrase?: string | null;
+  remote_node_id: string;
   runtime_mode?: "container" | "uv_venv";
   tail?: number;
 };
-
-export interface SshFingerprintProbeIn {
-  host: string;
-  port?: number;
-}
-
-export interface SshFingerprintProbeOut {
-  host: string;
-  port: number;
-  key_type: string;
-  fingerprint: string;
-}
 
 export type PluginUpdatePolicy =
   | "notify_only"
@@ -300,13 +271,6 @@ export interface PluginUpdateLastResultOut {
   candidate_installation_id: string | null;
 }
 
-export interface PluginUpdateSshReauthIn {
-  auth_method: "password" | "private_key";
-  ssh_password?: string;
-  ssh_private_key?: string;
-  ssh_passphrase?: string;
-}
-
 export interface PluginInstallationUpdateStatusOut {
   installation_id: string;
   plugin_id: string;
@@ -331,7 +295,6 @@ export interface PluginInstallationUpdateStatusOut {
   requires_reconfirmation: boolean;
   reconfirmation_reasons: string[];
   requires_approval: boolean;
-  requires_reauth: boolean;
   can_platform_update: boolean;
   can_auto_execute: boolean;
   offline: boolean;
@@ -379,7 +342,6 @@ export interface PluginUpdateApplyIn {
   allow_incompatible?: boolean;
   confirm_strict_approval?: boolean;
   defer_when_busy?: boolean;
-  ssh_reauth?: PluginUpdateSshReauthIn | null;
 }
 
 export interface ManageInferenceContainerPayload {
@@ -458,15 +420,7 @@ export interface ResolvePluginTargetIn {
   target_arch?: string | null;
   python_version?: string | null;
   image_ref?: string | null;
-  ssh?: {
-    host: string;
-    port: number;
-    username: string;
-    expected_host_key_fingerprint: string;
-  } & (
-    | { auth_method: "password"; password: string }
-    | { auth_method: "private_key"; private_key: string; passphrase?: string }
-  );
+  remote_node_id?: string | null;
 }
 
 export interface ResolvePluginTargetOut {
@@ -624,8 +578,6 @@ export const adminPluginDeploymentsApi = {
     apiClient.silentPost<ResolvePluginImageOut>("/admin/plugin-deployments/resolve-image", body),
   resolveTarget: (body: ResolvePluginTargetIn) =>
     apiClient.silentPost<ResolvePluginTargetOut>("/admin/plugin-deployments/resolve-target", body),
-  probeSshFingerprint: (body: SshFingerprintProbeIn) =>
-    apiClient.silentPost<SshFingerprintProbeOut>("/admin/plugin-deployments/ssh/fingerprint", body),
   getUpdateStatuses: () =>
     apiClient.get<PluginUpdatesStatusListOut>("/admin/plugin-deployments/updates/status"),
   checkUpstreamUpdates: (body: PluginUpdatesCheckIn = {}) =>

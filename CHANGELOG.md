@@ -40,6 +40,11 @@
 
 ### Changed
 
+- 远端计算节点一次配对、按执行位置自动选路与随机端口受限反向通道（前向 Alembic 迁移 `bo0580`，同步更新 Python SDK 与 `YOAO-Docs`）：
+  - 新增 `yoao_inference_topology_v1.remote_compute_nodes` 及 `/api/v1/admin/remote-nodes/*` 一次配对体系：首次添加或显式重新配对时核对并固定主机指纹，为目标节点生成专属受限 Ed25519 密钥对（远端 `~/.ssh/authorized_keys` 限定 `restrict,port-forwarding,permitlisten="127.0.0.1:*"`），私钥由平台经 `HKDF-SHA256`（`node_ssh_key_wrap`）加密保管并纳入主根密钥守卫（`has_encrypted_remote_node_keys()`）。
+  - 远端推理部署、启停/日志/权重/卸载、上游升级与训练节点安装统一复用已配对 `remote_node_id`，彻底删除 180 秒临时 SSH 凭据库（`ssh_ephemeral_credentials.py`）、`ssh_reauth` / `reauth_preflight`、`POST /runners/ephemeral-credentials/{id}/consume` 及常规操作中的密码/私钥重填表单；主机指纹变化时立即置为 `fingerprint_mismatch` 并中止操作，直至管理员重新确认指纹。
+  - 解除配对立即在本地清零加密私钥、断开关联推理/训练通道并撤销输入与训练槽位授权，同时核实远端 `authorized_keys` 清理状态，离线时明确区分本地已撤销与远端待清理（`cleanup_pending`）并提供一键清理命令。
+  - 删除手工数据通道开关页与 `PUT/POST .../storage-host|authorize|disconnect`、固定端口 `18940`/`19444` 及 TTL 表单；改由模型实际执行命名空间（宿主机进程或目标容器）实测预签名对象可读性，直连可用时直接签发单对象短期只读 URL 且不建隧道，仅在直连不可达且节点已配对时自动建立操作系统分配随机回环端口（`0`）的受限反向通道，绝不自动接管无 SSH 管理权的外部服务。
 - 训练器接入改为在线执行器自动发现与试训核验，移除手工清单登记与本机白名单文件（前向 Alembic 迁移 `bo0579`，同步更新 Python SDK 与 `YOAO-Docs`）：
   - 删除 `POST /api/v1/admin/trainer-plugins`、`POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify`、对应 Python SDK / CLI 命令与 `TrainerRegisterModal` 手工粘贴 `TrainerCapabilitiesV1` / 上传资格报告入口，以及 `TRAINING_LOCAL_PLUGINS_FILE`、`TRAINING_LOCAL_PLUGINS_JSON`、`local-plugins.json` 和旧 SSH 本机白名单探测。
   - 在线训练执行器（`training_executor`）支持无 Docker 本地进程模式（`TRAINING_CONTAINER_RUNTIME=none`），按次动态发现 `TRAINING_LOCAL_PLUGIN_ROOTS` 下的 `yoao-extension-manifest/v1` 本机训练器包并上报完整 `artifact_identity`（节点、目录、入口、依赖锁、`manifest.json` 与全包树摘要 `package_digest`），每次启动前在盘复算全树摘要并在文件变更时拒绝执行。

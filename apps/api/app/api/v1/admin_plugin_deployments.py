@@ -116,6 +116,7 @@ class PluginCatalogImageOut(BaseModel):
 class PluginSshTargetOut(BaseModel):
     installation_id: str
     pending_start_job_id: str | None = None
+    remote_node_id: str | None = None
     deployment: str | None = None
     ssh_host: str
     ssh_port: int = 22
@@ -298,15 +299,6 @@ class PluginUpdateLastResultOut(BaseModel):
     candidate_installation_id: str | None = None
 
 
-class PluginUpdateSshReauthIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    auth_method: Literal["password", "private_key"]
-    ssh_password: StrictStr | None = Field(default=None, max_length=512)
-    ssh_private_key: StrictStr | None = Field(default=None, max_length=16384)
-    ssh_passphrase: StrictStr | None = Field(default=None, max_length=512)
-
-
 class PluginInstallationUpdateStatusOut(BaseModel):
     installation_id: str
     plugin_id: str
@@ -338,7 +330,6 @@ class PluginInstallationUpdateStatusOut(BaseModel):
     requires_reconfirmation: bool = False
     reconfirmation_reasons: list[str] = Field(default_factory=list)
     requires_approval: bool = False
-    requires_reauth: bool = False
     can_platform_update: bool = True
     can_auto_execute: bool = False
     offline: bool = False
@@ -400,7 +391,6 @@ class PluginUpdateApplyIn(BaseModel):
     allow_incompatible: StrictBool = False
     confirm_strict_approval: StrictBool = False
     defer_when_busy: StrictBool = True
-    ssh_reauth: PluginUpdateSshReauthIn | None = None
 
 
 class DeployInferenceSshPayload(BaseModel):
@@ -408,14 +398,7 @@ class DeployInferenceSshPayload(BaseModel):
 
     catalog_id: StrictStr | None = Field(default=None, max_length=128)
     name: StrictStr = Field(min_length=1, max_length=255)
-    ssh_host: StrictStr = Field(min_length=1, max_length=254)
-    ssh_port: StrictInt = Field(default=22, ge=1, le=65535)
-    ssh_username: StrictStr = Field(min_length=1, max_length=64)
-    expected_host_key_fingerprint: StrictStr = Field(min_length=10, max_length=128)
-    auth_method: Literal["password", "private_key"]
-    ssh_password: StrictStr | None = Field(default=None, max_length=512)
-    ssh_private_key: StrictStr | None = Field(default=None, max_length=16384)
-    ssh_passphrase: StrictStr | None = Field(default=None, max_length=512)
+    remote_node_id: uuid.UUID
     runtime_mode: Literal["container", "uv_venv"] = "container"
     image: StrictStr | None = Field(default=None, max_length=512)
     package_path: StrictStr | None = Field(default=None, max_length=512)
@@ -436,24 +419,16 @@ class ManageInferenceSshPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     installation_id: uuid.UUID
+    remote_node_id: uuid.UUID
     expected_revision: StrictInt | None = Field(default=None, ge=1)
     expected_launch_identity: dict[str, Any] | None = None
     reconcile_job_id: uuid.UUID | None = None
-    ssh_host: StrictStr = Field(min_length=1, max_length=254)
-    ssh_port: StrictInt = Field(default=22, ge=1, le=65535)
-    ssh_username: StrictStr = Field(min_length=1, max_length=64)
-    expected_host_key_fingerprint: StrictStr = Field(min_length=10, max_length=128)
-    auth_method: Literal["password", "private_key"]
-    ssh_password: StrictStr | None = Field(default=None, max_length=512)
-    ssh_private_key: StrictStr | None = Field(default=None, max_length=16384)
-    ssh_passphrase: StrictStr | None = Field(default=None, max_length=512)
     runtime_mode: Literal["container", "uv_venv"] = "container"
     operation: Literal[
         "logs",
         "restart",
         "stop",
         "uninstall",
-        "reauth_preflight",
         "recover",
         "prepare_weights",
     ]
@@ -461,46 +436,36 @@ class ManageInferenceSshPayload(BaseModel):
     tail: StrictInt = Field(default=120, ge=1, le=500)
 
 
-class SshFingerprintProbeIn(BaseModel):
+class RunnerPairedNodeCredentialIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    host: StrictStr = Field(min_length=1, max_length=254)
-    port: StrictInt = Field(default=22, ge=1, le=65535)
-
-
-class SshFingerprintProbeOut(BaseModel):
-    host: str
-    port: int
-    key_type: str
-    fingerprint: str
-
-
-class RunnerEphemeralConsumeIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    job_id: uuid.UUID | None = None
-    runner_id: StrictStr | None = None
-
+    job_id: uuid.UUID
     deployment: StrictStr = Field(min_length=1, max_length=64)
-    action: (
-        Literal[
-            "deploy_inference_ssh",
-            "manage_inference_ssh",
-            "update_inference_plugin",
-            "open_training_data_channel",
-            "open_inference_data_channel",
-        ]
-        | None
-    ) = None
-    installation_id: uuid.UUID | None = None
+    runner_id: StrictStr = Field(min_length=1, max_length=128)
+    remote_node_id: uuid.UUID
 
 
-class RunnerEphemeralConsumeOut(BaseModel):
+class RunnerPairedNodeCredentialOut(BaseModel):
+    remote_node_id: str
+    ssh_host: str
+    ssh_port: int
+    ssh_username: str
+    expected_host_key_fingerprint: str
+    auth_method: Literal["private_key"] = "private_key"
+    ssh_private_key: str
+    key_generation: int
     probe_token: str | None = None
     probe_sha256: str | None = None
-    auth_method: Literal["password", "private_key"]
-    password: str | None = None
-    private_key: str | None = None
-    passphrase: str | None = None
+
+
+class RunnerFingerprintMismatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: uuid.UUID
+    deployment: StrictStr = Field(min_length=1, max_length=64)
+    runner_id: StrictStr = Field(min_length=1, max_length=128)
+    remote_node_id: uuid.UUID
+    observed_fingerprint: StrictStr = Field(min_length=10, max_length=128)
 
 
 SubmitDeployAction = Literal[
@@ -650,25 +615,10 @@ class ResolvePluginImageOut(BaseModel):
     asset_manifest_sha256: str | None = None
 
 
-class RemoteTargetProbeIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    host: StrictStr = Field(
-        min_length=1, max_length=254, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$"
-    )
-    port: StrictInt = Field(default=22, ge=1, le=65535)
-    username: StrictStr = Field(min_length=1, max_length=64)
-    expected_host_key_fingerprint: StrictStr = Field(min_length=1, max_length=128)
-    auth_method: Literal["password", "private_key"]
-    password: StrictStr | None = Field(default=None, max_length=512, repr=False)
-    private_key: StrictStr | None = Field(default=None, max_length=16384, repr=False)
-    passphrase: StrictStr | None = Field(default=None, max_length=512, repr=False)
-
-
 class ResolvePluginTargetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    ssh: RemoteTargetProbeIn | None = None
+    remote_node_id: uuid.UUID | None = None
 
     plugin_id: StrictStr = Field(min_length=1, max_length=128)
     deployment: StrictStr | None = Field(default=None, min_length=1, max_length=64)
@@ -765,6 +715,7 @@ class RunnerSshTargetIn(BaseModel):
 
     installation_id: uuid.UUID
     pending_start_job_id: uuid.UUID | None = None
+    remote_node_id: uuid.UUID | None = None
     ssh_host: StrictStr = Field(min_length=1, max_length=254)
     ssh_port: StrictInt = Field(default=22, ge=1, le=65535)
     ssh_username: StrictStr = Field(min_length=1, max_length=64)
@@ -1026,20 +977,20 @@ async def _validated_ssh_ips(host: str, db: AsyncSession) -> list[str]:
     return ips
 
 
-def _probe_ssh_target(ssh: RemoteTargetProbeIn, ip: str) -> tuple[str, str, str | None]:
+def _probe_paired_ssh_target(
+    paired_cred: Mapping[str, Any], ip: str
+) -> tuple[str, str, str | None]:
     from app.services.training_node_provisioner import load_ssh_deployer_module
 
     deployer = load_ssh_deployer_module()
     try:
         with deployer.connect_pinned_ssh(
             host=ip,
-            port=ssh.port,
-            username=ssh.username,
-            expected_fingerprint=ssh.expected_host_key_fingerprint,
-            auth_method=ssh.auth_method,
-            password=ssh.password,
-            private_key=ssh.private_key,
-            passphrase=ssh.passphrase,
+            port=int(paired_cred["ssh_port"]),
+            username=str(paired_cred["ssh_username"]),
+            expected_fingerprint=str(paired_cred["expected_host_key_fingerprint"]),
+            auth_method="private_key",
+            private_key=str(paired_cred["ssh_private_key"]),
         ) as client:
             return deployer.probe_remote_platform(client)
     except (
@@ -1049,7 +1000,7 @@ def _probe_ssh_target(ssh: RemoteTargetProbeIn, ip: str) -> tuple[str, str, str 
         ValueError,
     ):
         raise HTTPException(
-            422, "无法预检远端系统、架构和 Python，请检查 SSH 指纹、凭据和网络。"
+            422, "无法预检已配对远端节点的系统、架构和 Python，请检查节点状态与网络。"
         ) from None
 
 
@@ -1088,7 +1039,12 @@ async def resolve_plugin_target(
     cached_images = (
         list(target_node.get("catalog_images") or []) if target_node is not None else []
     )
-    if data.ssh:
+    if data.remote_node_id is not None:
+        from app.services.remote_compute_nodes import (
+            RemoteNodeError,
+            unwrap_paired_node_credential_for_runtime,
+        )
+
         if (
             data.execution_mode != "uv_venv"
             or not data.deployment
@@ -1099,9 +1055,18 @@ async def resolve_plugin_target(
             raise HTTPException(
                 422, "远端 uv 预检须选择部署节点，且不能指定本机目标参数。"
             )
-        ips = await _validated_ssh_ips(data.ssh.host, db)
+        try:
+            paired_cred = await unwrap_paired_node_credential_for_runtime(
+                db, data.remote_node_id
+            )
+        except RemoteNodeError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from None
+        ips = await _validated_ssh_ips(str(paired_cred["ssh_host"]), db)
         os_name, arch, python = await asyncio.to_thread(
-            _probe_ssh_target, data.ssh, ips[0]
+            _probe_paired_ssh_target, paired_cred, ips[0]
         )
         if not python:
             raise HTTPException(422, "无法确认远端 Python 版本，请检查 python3。")
@@ -1438,7 +1403,6 @@ async def list_runner_pending_inspection_jobs(
                     not in {
                         "encrypted_secrets",
                         "secret_values",
-                        "ephemeral_credential_id",
                         "ssh_password",
                         "ssh_private_key",
                         "ssh_passphrase",
@@ -2627,7 +2591,6 @@ async def run_shared_plugin_update_check_and_auto_apply(
                     allow_incompatible=False,
                     confirm_strict_approval=False,
                     defer_when_busy=True,
-                    ssh_reauth=None,
                 ),
                 actor=system_actor,
                 request=None,
@@ -2789,19 +2752,10 @@ async def enqueue_plugin_installation_update_job(
             status_code=422,
             detail={
                 "error_code": "plugin_update_scheduled_gate_blocked",
-                "message": "定时自动升级禁止绕过权限扩权、主版本不兼容、严格档审批或 SSH 重新授权。",
+                "message": "定时自动升级禁止绕过权限扩权、主版本不兼容或严格档审批。",
             },
         )
 
-    has_reauth = apply_in.ssh_reauth is not None
-    if ev.is_ssh_managed and not has_reauth:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_update_ssh_reauth_required",
-                "message": "缺少远端 SSH 授权，请重新提供一次性 SSH 凭据后再执行更新。",
-            },
-        )
     if not ev.compatible and not apply_in.allow_incompatible:
         raise HTTPException(
             status_code=422,
@@ -2955,7 +2909,6 @@ async def enqueue_plugin_installation_update_job(
         "expected_target_device": inst.manifest.resource.device,
         "expected_execution_mode": inst.execution_mode,
     }
-    ephemeral_ssh_cred_id: str | None = None
     payload: dict[str, Any] = {
         "installation_id": inst_id_str,
         "expected_revision": inst_resp.installation.revision,
@@ -2989,61 +2942,46 @@ async def enqueue_plugin_installation_update_job(
         payload["candidate_installation_id"] = str(uuid.uuid4())
         payload["expected_asset_revision"] = approval.revision
     if ev.is_ssh_managed:
-        assert apply_in.ssh_reauth is not None
-        from app.services.ssh_ephemeral_credentials import (
-            EphemeralSshCredential,
-            ssh_ephemeral_vault,
+        from app.services.remote_compute_nodes import (
+            get_remote_compute_node,
+            list_remote_compute_nodes,
         )
 
-        reauth = apply_in.ssh_reauth
-        if reauth.auth_method == "password" and not reauth.ssh_password:
+        paired_node: dict[str, Any] | None = None
+        raw_nid = (ssh_target or {}).get("remote_node_id")
+        if raw_nid:
+            try:
+                paired_node = await get_remote_compute_node(db, uuid.UUID(str(raw_nid)))
+            except ValueError:
+                paired_node = None
+        if paired_node is None and ssh_target is not None:
+            all_nodes = await list_remote_compute_nodes(db, include_unpaired=False)
+            paired_node = next(
+                (
+                    n
+                    for n in all_nodes
+                    if n["status"] == "paired"
+                    and n["ssh_host"].lower()
+                    == str(ssh_target.get("ssh_host") or "").lower()
+                    and int(n["ssh_port"]) == int(ssh_target.get("ssh_port") or 22)
+                    and n["ssh_username"] == str(ssh_target.get("ssh_username") or "")
+                ),
+                None,
+            )
+        if paired_node is None or paired_node.get("status") != "paired":
             raise HTTPException(
-                status_code=422,
+                status_code=409,
                 detail={
-                    "error_code": "plugin_deploy_validation_failed",
-                    "message": "SSH 密码重新授权必须提供临时密码。",
+                    "error_code": "remote_node_not_paired",
+                    "message": "该远端实例对应的节点未配对或指纹已变化，请先重新配对后再更新。",
                 },
             )
-        if reauth.auth_method == "private_key" and not (
-            reauth.ssh_private_key and reauth.ssh_private_key.strip()
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "plugin_deploy_validation_failed",
-                    "message": "SSH 密钥重新授权必须提供私钥。",
-                },
-            )
-        ephemeral_ssh_cred_id = ssh_ephemeral_vault.put(
-            EphemeralSshCredential(
-                auth_method=reauth.auth_method,
-                password=(
-                    reauth.ssh_password if reauth.auth_method == "password" else None
-                ),
-                private_key=(
-                    reauth.ssh_private_key
-                    if reauth.auth_method == "private_key"
-                    else None
-                ),
-                passphrase=(
-                    reauth.ssh_passphrase
-                    if reauth.auth_method == "private_key"
-                    else None
-                ),
-            ),
-            deployment=owner_node["deployment"],
-            action="update_inference_plugin",
-            installation_id=inst_id_str,
-        )
-        payload["ephemeral_credential_id"] = ephemeral_ssh_cred_id
-        payload["auth_method"] = reauth.auth_method
+        payload["remote_node_id"] = paired_node["id"]
+        payload["ssh_host"] = paired_node["ssh_host"]
+        payload["ssh_port"] = int(paired_node["ssh_port"])
+        payload["ssh_username"] = paired_node["ssh_username"]
+        payload["expected_host_key_fingerprint"] = paired_node["host_key_fingerprint"]
         if ssh_target is not None:
-            payload["ssh_host"] = ssh_target.get("ssh_host")
-            payload["ssh_port"] = ssh_target.get("ssh_port")
-            payload["ssh_username"] = ssh_target.get("ssh_username")
-            payload["expected_host_key_fingerprint"] = ssh_target.get(
-                "expected_host_key_fingerprint"
-            )
             payload["runtime_mode"] = ssh_target.get("runtime_mode")
 
     try:
@@ -3056,10 +2994,6 @@ async def enqueue_plugin_installation_update_job(
             expected_runner_id=owner_node["runner_id"],
         )
     except DeployerTargetChanged:
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=409,
             detail={
@@ -3068,10 +3002,6 @@ async def enqueue_plugin_installation_update_job(
             },
         ) from None
     except DeployerValidationError as exc:
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=422,
             detail={
@@ -3080,10 +3010,6 @@ async def enqueue_plugin_installation_update_job(
             },
         ) from None
     except DeployerConflict as exc:
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         active_now, _ = find_installation_update_jobs(store, inst_id_str)
         if (
             trigger == "manual"
@@ -3100,10 +3026,6 @@ async def enqueue_plugin_installation_update_job(
             },
         ) from None
     except (DeployerUnavailable, OSError, ValueError):
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=503,
             detail={
@@ -3131,10 +3053,6 @@ async def enqueue_plugin_installation_update_job(
         )
         await db.commit()
     except BaseException:
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         store.abort_reservation(job["id"])
         raise
 
@@ -3164,53 +3082,6 @@ async def apply_plugin_installation_update(
     )
 
 
-@router.post("/ssh/fingerprint", response_model=SshFingerprintProbeOut)
-async def probe_remote_ssh_fingerprint(
-    data: SshFingerprintProbeIn,
-    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-) -> SshFingerprintProbeOut:
-    from yoao_inference.host_guard import (
-        InferenceHostDenied,
-        resolve_pinned_inference_ips,
-    )
-    from app.services.ssh_ephemeral_credentials import probe_ssh_host_fingerprint
-
-    try:
-        resolve_pinned_inference_ips(
-            data.host,
-            security_profile="default",
-        )
-    except InferenceHostDenied as exc:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "ssh_target_host_denied",
-                "message": str(exc),
-            },
-        ) from None
-    try:
-        probed = await asyncio.to_thread(
-            probe_ssh_host_fingerprint, data.host, data.port
-        )
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "ssh_fingerprint_probe_invalid",
-                "message": str(exc),
-            },
-        ) from None
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail={
-                "error_code": "ssh_fingerprint_probe_failed",
-                "message": f"无法连接远程 SSH 服务获取主机指纹：{exc}",
-            },
-        ) from None
-    return SshFingerprintProbeOut.model_validate(probed)
-
-
 @router.post("/runners/channel-state")
 async def report_runner_channel_state(
     data: channels.RunnerChannelState,
@@ -3220,49 +3091,102 @@ async def report_runner_channel_state(
 
 
 @router.post(
-    "/runners/ephemeral-credentials/{credential_id}/consume",
-    response_model=RunnerEphemeralConsumeOut,
+    "/runners/paired-node-credentials",
+    response_model=RunnerPairedNodeCredentialOut,
 )
-async def consume_ephemeral_ssh_credential(
-    credential_id: uuid.UUID,
-    data: RunnerEphemeralConsumeIn,
+async def fetch_runner_paired_node_credentials(
+    data: RunnerPairedNodeCredentialIn,
+    db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
-) -> RunnerEphemeralConsumeOut:
-    from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-    if data.action in {"open_training_data_channel", "open_inference_data_channel"}:
-        return RunnerEphemeralConsumeOut(
-            **channels.consume_opening(
-                get_plugin_deploy_store(),
-                str(credential_id),
-                action=data.action,
-                deployment=data.deployment,
-                runner_id=data.runner_id,
-                job_id=data.job_id,
-            )
-        )
-    cred = ssh_ephemeral_vault.consume(
-        str(credential_id),
-        deployment=data.deployment,
-        action=data.action,
-        installation_id=(
-            str(data.installation_id) if data.installation_id is not None else None
-        ),
+) -> RunnerPairedNodeCredentialOut:
+    from app.services.remote_compute_nodes import (
+        RemoteNodeError,
+        unwrap_paired_node_credential_for_runtime,
     )
-    if cred is None:
+
+    store = get_plugin_deploy_store()
+    try:
+        job = store.read(f"{data.job_id}.json")
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="目标部署作业不存在") from None
+    payload = job.get("payload") or {}
+    if (
+        job.get("status") != "running"
+        or not job.get("submitted")
+        or job.get("deployment") != data.deployment
+        or job.get("runner_id") != data.runner_id
+        or str(payload.get("remote_node_id") or "") != str(data.remote_node_id)
+    ):
         raise HTTPException(
-            status_code=404,
+            status_code=409,
             detail={
-                "error_code": "ephemeral_ssh_credential_not_found",
-                "message": "一次性 SSH 凭据已过期、已被消费或部署节点不匹配，请重新发起认证。",
+                "error_code": "paired_node_job_mismatch",
+                "message": "没有匹配此 Runner 已领取作业的远端配对节点引用。",
             },
         )
-    return RunnerEphemeralConsumeOut(
-        auth_method="password" if cred.auth_method == "password" else "private_key",
-        password=cred.password,
-        private_key=cred.private_key,
-        passphrase=cred.passphrase,
+    try:
+        unwrapped = await unwrap_paired_node_credential_for_runtime(
+            db, data.remote_node_id
+        )
+    except RemoteNodeError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error_code": exc.code, "message": exc.message},
+        ) from None
+
+    probe_fields: dict[str, str] = {}
+    if job.get("action") in {
+        "open_training_data_channel",
+        "open_inference_data_channel",
+    }:
+        probe_fields = channels.issue_channel_probe_for_job(
+            store,
+            job_id=data.job_id,
+            action=str(job["action"]),
+            deployment=data.deployment,
+            runner_id=data.runner_id,
+        )
+    return RunnerPairedNodeCredentialOut(
+        remote_node_id=unwrapped["remote_node_id"],
+        ssh_host=unwrapped["ssh_host"],
+        ssh_port=int(unwrapped["ssh_port"]),
+        ssh_username=unwrapped["ssh_username"],
+        expected_host_key_fingerprint=unwrapped["expected_host_key_fingerprint"],
+        ssh_private_key=unwrapped["ssh_private_key"],
+        key_generation=int(unwrapped["key_generation"]),
+        probe_token=probe_fields.get("probe_token"),
+        probe_sha256=probe_fields.get("probe_sha256"),
     )
+
+
+@router.post("/runners/paired-node-fingerprint-mismatch")
+async def report_runner_paired_node_fingerprint_mismatch(
+    data: RunnerFingerprintMismatchIn,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> dict[str, Any]:
+    from app.services.remote_compute_nodes import (
+        mark_remote_compute_node_fingerprint_mismatch,
+    )
+
+    store = get_plugin_deploy_store()
+    try:
+        job = store.read(f"{data.job_id}.json")
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="目标部署作业不存在") from None
+    payload = job.get("payload") or {}
+    if (
+        job.get("deployment") != data.deployment
+        or job.get("runner_id") != data.runner_id
+        or str(payload.get("remote_node_id") or "") != str(data.remote_node_id)
+    ):
+        raise HTTPException(status_code=409, detail="作业与远端节点不匹配")
+    updated = await mark_remote_compute_node_fingerprint_mismatch(
+        db, data.remote_node_id, data.observed_fingerprint
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="远端配对节点不存在")
+    return {"recorded": True, "status": updated["status"]}
 
 
 @router.post("/jobs", status_code=202, response_model=PluginDeployJobOut)
@@ -3295,53 +3219,53 @@ async def submit_plugin_deploy_job(
             PluginWeightRequest.model_validate(payload["weights"]).resolve(plan, state)
         except ValueError as exc:
             raise HTTPException(422, detail=str(exc)) from None
-    ephemeral_ssh_cred_id: str | None = None
     if data.action in {"deploy_inference_ssh", "manage_inference_ssh"}:
-        from app.services.ssh_ephemeral_credentials import (
-            EphemeralSshCredential,
-            ssh_ephemeral_vault,
-        )
+        from app.services.remote_compute_nodes import get_remote_compute_node
 
-        await _validated_ssh_ips(str(payload.get("ssh_host") or "").strip(), db)
-        auth_method = str(payload.get("auth_method") or "")
-        raw_password = payload.pop("ssh_password", None)
-        raw_private_key = payload.pop("ssh_private_key", None)
-        raw_passphrase = payload.pop("ssh_passphrase", None)
-        if auth_method == "password":
-            if not isinstance(raw_password, str) or not raw_password:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "error_code": "plugin_deploy_validation_failed",
-                        "message": "SSH 密码认证必须提供临时密码。",
-                    },
-                )
-        elif auth_method == "private_key":
-            if not isinstance(raw_private_key, str) or not raw_private_key.strip():
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "error_code": "plugin_deploy_validation_failed",
-                        "message": "SSH 密钥认证必须提供私钥内容。",
-                    },
-                )
-        target_inst_for_vault = (
-            str(payload["installation_id"])
-            if payload.get("installation_id") is not None
-            else None
+        raw_node_id = str(payload.get("remote_node_id") or "").strip()
+        try:
+            node_uuid = uuid.UUID(raw_node_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_deploy_validation_failed",
+                    "message": "必须选择已配对的远端节点。",
+                },
+            ) from None
+        paired_node = await get_remote_compute_node(db, node_uuid)
+        if paired_node is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error_code": "remote_node_not_found",
+                    "message": "所选远端配对节点不存在。",
+                },
+            )
+        if paired_node["status"] == "fingerprint_mismatch":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "ssh_host_key_mismatch",
+                    "message": "该远端节点主机指纹已变化，操作已暂停，请重新确认指纹并配对。",
+                },
+            )
+        if paired_node["status"] != "paired":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "remote_node_not_paired",
+                    "message": f"远端节点当前状态为 {paired_node['status']}，不可执行远程操作。",
+                },
+            )
+        await _validated_ssh_ips(str(paired_node["ssh_host"]).strip(), db)
+        payload["remote_node_id"] = str(node_uuid)
+        payload["ssh_host"] = str(paired_node["ssh_host"])
+        payload["ssh_port"] = int(paired_node["ssh_port"])
+        payload["ssh_username"] = str(paired_node["ssh_username"])
+        payload["expected_host_key_fingerprint"] = str(
+            paired_node["host_key_fingerprint"]
         )
-        ephemeral_ssh_cred_id = ssh_ephemeral_vault.put(
-            EphemeralSshCredential(
-                auth_method=auth_method,
-                password=raw_password if auth_method == "password" else None,
-                private_key=raw_private_key if auth_method == "private_key" else None,
-                passphrase=raw_passphrase if auth_method == "private_key" else None,
-            ),
-            deployment=data.expected_deployment,
-            action=data.action,
-            installation_id=target_inst_for_vault,
-        )
-        payload["ephemeral_credential_id"] = ephemeral_ssh_cred_id
     if data.action in {
         "deploy_inference_container",
         "deploy_inference_uv",
@@ -3355,8 +3279,6 @@ async def submit_plugin_deploy_job(
             store.heartbeat(data.expected_deployment), store.directory
         )
         if node is None:
-            if ephemeral_ssh_cred_id:
-                ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
             raise HTTPException(
                 status_code=503,
                 detail={
@@ -3374,8 +3296,6 @@ async def submit_plugin_deploy_job(
                 node=node,
             )
         except ImageResolveError as exc:
-            if ephemeral_ssh_cred_id:
-                ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
             detail = (
                 exc.to_detail()
                 if isinstance(exc, TargetUnsupportedImageError)
@@ -3418,12 +3338,6 @@ async def submit_plugin_deploy_job(
                 raw_exp_rev is not None
                 and int(raw_exp_rev) != existing_inst.installation.revision
             ):
-                if ephemeral_ssh_cred_id is not None:
-                    from app.services.ssh_ephemeral_credentials import (
-                        ssh_ephemeral_vault,
-                    )
-
-                    ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
                 raise HTTPException(
                     status_code=409,
                     detail={
@@ -3446,8 +3360,6 @@ async def submit_plugin_deploy_job(
                     key in supplied and supplied[key] != value
                     for key, value in snapshot.items()
                 ):
-                    if ephemeral_ssh_cred_id is not None:
-                        ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
                     raise HTTPException(
                         status_code=409, detail="实例启动身份已变更，请刷新后重试。"
                     )
@@ -3474,12 +3386,6 @@ async def submit_plugin_deploy_job(
                 db, existing_inst.registry_id
             )
             if usage.active_releases or usage.frozen_executions:
-                if ephemeral_ssh_cred_id is not None:
-                    from app.services.ssh_ephemeral_credentials import (
-                        ssh_ephemeral_vault,
-                    )
-
-                    ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
                 raise HTTPException(
                     status_code=409,
                     detail={
@@ -3498,10 +3404,6 @@ async def submit_plugin_deploy_job(
             expected_runner_id=data.expected_runner_id,
         )
     except DeployerTargetChanged:
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=409,
             detail={
@@ -3510,10 +3412,6 @@ async def submit_plugin_deploy_job(
             },
         ) from None
     except DeployerValidationError as exc:
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=422,
             detail={
@@ -3522,10 +3420,6 @@ async def submit_plugin_deploy_job(
             },
         ) from None
     except DeployerConflict as exc:
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=409,
             detail={
@@ -3535,10 +3429,6 @@ async def submit_plugin_deploy_job(
             },
         ) from None
     except (DeployerUnavailable, OSError, ValueError):
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         raise HTTPException(
             status_code=503,
             detail={
@@ -3575,10 +3465,6 @@ async def submit_plugin_deploy_job(
         )
         await db.commit()
     except BaseException:
-        if ephemeral_ssh_cred_id is not None:
-            from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-            ssh_ephemeral_vault.revoke(ephemeral_ssh_cred_id)
         store.abort_reservation(job["id"])
         raise
 

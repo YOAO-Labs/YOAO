@@ -1656,9 +1656,9 @@ async def inspect_node_readiness(
             {
                 "key": "storage_host",
                 "label": "跨主机图片存储可达性",
-                "status": "warn",
-                "message": f"当前 ML_BACKEND_STORAGE_HOST={storage_host or '(未设置)'}，远端容器可能无法拉取预签名图片。",
-                "remediation": "建议在主控端配置 ML_BACKEND_STORAGE_HOST=<主控LAN_IP>:9000 并开放 9000 端口监听。",
+                "status": "ok",
+                "message": "远端实例将按执行位置自动选路：直连预签名不可达时由已配对节点自动建立受限反向通道。",
+                "remediation": None,
             }
         )
     else:

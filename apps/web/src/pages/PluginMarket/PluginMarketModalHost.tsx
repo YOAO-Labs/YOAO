@@ -6,7 +6,6 @@ import type { CustomThemePluginPreference } from "@/api/auth";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
 import type { CustomPluginCatalogUpsertRequest } from "@/api/plugins";
 
-import type { SshManageTargetPrefill } from "./InferenceContainerDeployModal";
 import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import type { PluginDeployModalState } from "./PluginDeployJobViews";
 import type { GovernanceConfirmKind } from "./PluginMarketModals";
@@ -124,7 +123,6 @@ export interface PluginMarketModalHostProps {
   onConfirmGovernanceAction: (entry: InstalledPluginEntry, kind: GovernanceConfirmKind) => void;
 
   deployModalState: PluginDeployModalState;
-  sshManageTarget: SshManageTargetPrefill | null;
   deployerStatus: PluginDeployerStatusOut | null;
   deployerStatusLoading: boolean;
   onRefreshDeployerStatus: () => void;
@@ -147,7 +145,6 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
     pendingInference,
     confirmState,
     deployModalState,
-    sshManageTarget,
   } = props;
 
   const hasInstallModal = Boolean(installUrl);
@@ -156,8 +153,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
   const hasRegisterModal = isSuperAdmin && Boolean(registerExtensionPoint);
   const hasDetailModal = Boolean(governanceDetailEntry || pendingInference);
   const hasConfirmModal = confirmState !== null;
-  const hasDeployModal =
-    isSuperAdmin && (deployModalState.kind !== "closed" || sshManageTarget !== null);
+  const hasDeployModal = isSuperAdmin && deployModalState.kind !== "closed";
 
   if (
     !hasInstallModal &&
@@ -263,11 +259,10 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
         />
       )}
 
-      {isSuperAdmin && (deployModalState.kind === "inference" || sshManageTarget !== null) && (
+      {isSuperAdmin && deployModalState.kind === "inference" && (
         <InferenceContainerDeployModal
           open
-          prefill={deployModalState.kind === "inference" ? deployModalState.prefill : null}
-          sshManageTarget={sshManageTarget}
+          prefill={deployModalState.prefill}
           defaultProjectId={props.defaultProjectId}
           edition={props.edition}
           deployerStatus={props.deployerStatus}

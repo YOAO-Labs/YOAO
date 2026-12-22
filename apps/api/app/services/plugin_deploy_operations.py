@@ -23,6 +23,7 @@ DeployAction = Literal[
     "close_inference_data_channel",
     "open_training_data_channel",
     "close_training_data_channel",
+    "probe_inference_return_path",
     "deploy_inference_container",
     "deploy_inference_uv",
     "deploy_inference_ssh",
@@ -102,7 +103,6 @@ _ALLOWED_SSH_MANAGE_OPERATIONS = frozenset(
         "restart",
         "stop",
         "uninstall",
-        "reauth_preflight",
         "recover",
         "prepare_weights",
     }
@@ -353,11 +353,19 @@ def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
             and item["last_verified_at"].strip()
             else None
         )
+        raw_remote_node_id = item.get("remote_node_id")
+        remote_node_id = None
+        if isinstance(raw_remote_node_id, str) and raw_remote_node_id.strip():
+            try:
+                remote_node_id = str(uuid.UUID(raw_remote_node_id.strip()))
+            except ValueError:
+                remote_node_id = None
         seen_ids.add(normalized_id)
         result.append(
             {
                 "installation_id": normalized_id,
                 "pending_start_job_id": pending_id,
+                "remote_node_id": remote_node_id,
                 "ssh_host": ssh_host.strip(),
                 "ssh_port": int(ssh_port),
                 "ssh_username": ssh_username.strip(),
@@ -750,8 +758,7 @@ def _matches_pending_start(
         payload.get("pending_start_job_id") == pending["id"]
         and payload.get("reconcile_job_id")
         == (pending["id"] if payload.get("operation") == "recover" else None)
-        and payload.get("operation")
-        in {"logs", "reauth_preflight", "stop", "uninstall", "recover"}
+        and payload.get("operation") in {"logs", "stop", "uninstall", "recover"}
         and all(
             original.get(key) == payload.get(key)
             for key in (
@@ -1120,7 +1127,7 @@ class PluginDeployJobStore:
                                 job["action"] == "manage_inference_ssh"
                                 and (
                                     payload.get("operation")
-                                    in {"logs", "reauth_preflight", "prepare_weights"}
+                                    in {"logs", "prepare_weights"}
                                     or payload.get("pending_start_job_id")
                                 )
                             )
@@ -1449,7 +1456,6 @@ class PluginDeployJobStore:
                     not in {
                         "encrypted_secrets",
                         "secret_values",
-                        "ephemeral_credential_id",
                         "ssh_password",
                         "ssh_private_key",
                         "ssh_passphrase",
@@ -1585,16 +1591,22 @@ class PluginDeployJobStore:
                     raise DeployerValidationError(
                         f"所选 GPU 槽位不在部署节点 {hb['deployment']} 上报的可用 GPU 列表中"
                     )
-        elif action in {"deploy_inference_ssh", "manage_inference_ssh"}:
+        elif action in {
+            "deploy_inference_ssh",
+            "manage_inference_ssh",
+            "probe_inference_return_path",
+        }:
             if any(
                 payload.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS
             ):
+                raise DeployerValidationError("SSH 密码或私钥禁止写入持久化任务队列")
+            remote_node_id = str(payload.get("remote_node_id") or "").strip()
+            try:
+                uuid.UUID(remote_node_id)
+            except ValueError:
                 raise DeployerValidationError(
-                    "临时 SSH 密码或私钥禁止写入持久化任务队列"
-                )
-            cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
-            if not cred_id:
-                raise DeployerValidationError("缺少一次性 SSH 凭据引用")
+                    "缺少有效的已配对远端节点 ID（remote_node_id）"
+                ) from None
             ssh_host = str(payload.get("ssh_host") or "").strip()
             if not _SSH_HOST_RE.fullmatch(ssh_host):
                 raise DeployerValidationError("无效的远程 SSH 主机地址")
@@ -1615,8 +1627,6 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     "必须先核对并固定远程主机的 SHA256 SSH 主机指纹"
                 )
-            if payload.get("auth_method") not in {"password", "private_key"}:
-                raise DeployerValidationError("不支持的 SSH 认证方式")
             runtime_mode = str(payload.get("runtime_mode") or "container")
             if runtime_mode not in {"container", "uv_venv"}:
                 raise DeployerValidationError("不支持的远程运行方式")
@@ -1772,11 +1782,13 @@ class PluginDeployJobStore:
             ):
                 raise DeployerTargetChanged()
             if inst_id in ssh_owned or bool(payload.get("is_ssh_managed")):
-                cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
-                if not cred_id:
+                remote_node_id = str(payload.get("remote_node_id") or "").strip()
+                try:
+                    uuid.UUID(remote_node_id)
+                except ValueError:
                     raise DeployerValidationError(
-                        "SSH 远端实例升级缺少一次性重新授权凭据"
-                    )
+                        "远端受管实例升级缺少有效的已配对节点 ID（remote_node_id）"
+                    ) from None
             candidate_image = str(payload.get("candidate_image") or "").strip()
             if candidate_image:
                 try:
@@ -1855,8 +1867,13 @@ class PluginDeployJobStore:
             if not payload.get("node_id" if "training" in action else "registry_id"):
                 raise DeployerValidationError("数据通道缺少目标")
             if action.startswith("open_"):
-                if not payload.get("ephemeral_credential_id"):
-                    raise DeployerValidationError("数据通道缺少一次性凭据")
+                remote_node_id = str(payload.get("remote_node_id") or "").strip()
+                try:
+                    uuid.UUID(remote_node_id)
+                except ValueError:
+                    raise DeployerValidationError(
+                        "数据通道缺少有效的已配对远端节点 ID"
+                    ) from None
                 if action == "open_inference_data_channel" and not any(
                     all(
                         payload.get(key) == target[key]
@@ -1871,7 +1888,9 @@ class PluginDeployJobStore:
                     and payload.get("execution_mode") == target["runtime_mode"]
                     for target in hb["ssh_targets"]
                 ):
-                    raise DeployerValidationError("SSH 目标已变化，请重新授权")
+                    raise DeployerValidationError(
+                        "SSH 目标已变化，请刷新节点状态后重试"
+                    )
         elif action == "build_plugin_image":
             if not bool(hb.get("build_enabled", False)):
                 raise DeployerValidationError(

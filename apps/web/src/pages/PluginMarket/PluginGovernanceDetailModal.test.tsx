@@ -585,19 +585,19 @@ describe("PluginGovernanceDetailModal (remote data channel guards)", () => {
     );
 
     const { rerender } = render(renderModal(active, false));
-    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).toBeNull();
 
     rerender(renderModal(retired, true));
-    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).toBeNull();
 
     rerender(renderModal(unregistered, true));
-    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).toBeNull();
 
     rerender(renderModal(active, true));
-    expect(screen.getByRole("region", { name: "远端推理数据通道" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "样本回程诊断" })).toBeInTheDocument();
     expect(getChannelSpy).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "查看通道状态" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看回程诊断" }));
     await waitFor(() => {
       expect(getChannelSpy).toHaveBeenCalledWith("registry-A", expect.any(AbortSignal));
     });

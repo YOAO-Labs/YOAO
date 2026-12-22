@@ -294,3 +294,45 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
     - LabelMe stdio export completed cleanly without re-enabling.
     - `yoao.trainer.w3b-live` remained `enabled` with identical `approved_artifact.package_digest`, and `/api/v1/internal/training/claim` immediately returned `approved_local_plugins: ["yoao.trainer.w3b-live"]`.
 - **Handoff Documentation**: Updated [1797590641_yoao-personal-desktop.md](../../1797590641_yoao-personal-desktop.md) to record W3 local personal plugin handoff explicitly independent of W4/W5/remote SSH or multi-tenant operations; desktop platform packaging and distribution remain governed by the personal desktop plan.
+
+---
+
+## Wave W4 — 远端节点只配对一次
+
+- **Date**: 2026-12-22
+- **Migration**: `bo0579 -> bo0580` (`apps/api/alembic/versions/0580_w4_paired_remote_nodes.py` & `apps/api/alembic/sql/0580_w4_paired_remote_nodes.sql`: `yoao_inference_topology_v1.remote_compute_nodes` + 8 `SECURITY DEFINER` RPCs including `has_encrypted_remote_node_keys()` registered in `infra/docker/{m2b-runtime-grants,module-data-grants,ordinary-runtime-verify}.sql` and wired into `app/core/master_key.py::verify_or_initialize_master_key_in_db`).
+- **Sibling Repo Commits**:
+  - `third-party/YOAO-Docs` (`feat/w4-remote-node-pairing`): `9b2529e` (14 files, 871 API routes synced, `check:all` + `vitepress build` PASS).
+
+### Baseline vs Candidate (W4 Comparison Gate)
+
+| Dimension                                                   | Baseline (`bo0579`)                                                                                                                       | W4 Candidate (`bo0580`)                                                                                                                                                                                                                                         | Verdict     |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------- | ---- |
+| Routine SSH password/key re-entry                           | 180s `ssh_ephemeral_credentials.py` vault + per-op SSH password/key forms + `ssh_reauth` / `reauth_preflight`                             | Deleted (`ssh_ephemeral_credentials.py` removed, `/ephemeral-credentials/*/consume` `404`); one-time Ed25519 pairing (`restrict,port-forwarding,permitlisten="127.0.0.1:*"`, HKDF `node_ssh_key_wrap`); routine ops take `remote_node_id` (0 secret re-entry)   | PASS        |
+| Manual data-channel page & fixed `18940`/TTL/`storage-host` | `DataChannelForm.tsx`, `InferenceDataChannelPanel.tsx`, `TrainingNodeSetupPanelChannel.tsx`, `"channels"` tab, `PUT/POST .../storage-host | authorize                                                                                                                                                                                                                                                       | disconnect` | All deleted (`404`/`405`); concise read-only `InstanceReturnPathDiagnosticsSection` | PASS |
+| Host fingerprint drift & unpair revocation                  | No persistent node state or offline cleanup tracking                                                                                      | `SshHostKeyMismatchError` exposes `observed_fingerprint` -> DB flips to `fingerprint_mismatch` & blocks unwrap (`409`); unpair zeroes key + disconnects channels/grants immediately, distinguishing `unpaired` (`verified`) vs `cleanup_pending` (`pending`)    | PASS        |
+| Consumer-side routing & ephemeral-port tunnel               | Platform-side TCP check + static `18940` manual forward                                                                                   | `probe_consumer_presigned_url` executes inside actual model process/container (`direct_url` opens **0** tunnels); automatic fallback binds OS-allocated ephemeral loopback port (`0` -> e.g. `41617`), single-object read-only grant, admin API blocked (`403`) | PASS        |
+
+### Unit & Contract Gate
+
+- OpenAPI & Web/SDK codegen: `pnpm openapi:export`, `pnpm openapi:check`, `pnpm codegen` PASS; `packages/python-sdk` `test_openapi_contract.py` + `test_discovery.py` **35/35 passed**.
+- Backend pytest (`yoao_wt_0afce056643c7cb2_test` at `bo0580`):
+  - `test_w4_remote_node_pairing.py` — **7/7 passed** (including master-key guard with paired node keys).
+  - Updated suites (`test_plugin_ssh_deploy.py` 32, `test_inference_data_channel.py` 25, `test_training_remote_channel.py` 6, `test_training_node_provisioning.py` 6, `test_training_registered_channel.py` 3, `test_plugin_updates.py` 38) — **110/110 passed** (**117/117** total backend tests passed).
+- Ops & Runner pytest (`scripts/tests/test_remote_plugin_deployer.py`): **9/9 passed**; `uvx ruff==0.15.22 check` & `format --check` PASS.
+- Web checks: `pnpm --filter web typecheck` PASS, `pnpm --filter web lint:css-tokens` PASS, `pnpm --filter web lint` PASS, Vitest (`adminInferenceDataChannels`, `PluginMarket`, `ModelMarket`, `Training`) — **35/35 files, 341/341 tests passed**.
+
+### Live Verification, Defects Caught/Fixed & Visual Design Gate
+
+1. **Real `bo0579 -> bo0580` Upgrade (`yoao_wt_0afce056643c7cb2_dev` & `_test`)**:
+   - Upgraded cleanly via `dev:worktree -- init`, including hardened `aap_app` role grants and `ordinary-runtime-verify.sql`.
+2. **Real Live SSH Pairing, Consumer Probe, Ephemeral Tunnel & Unpair (`scratch/w4_live_verify.py` against live `:8100` + live Paramiko SSH servers)**:
+   - **Defects caught & fixed during verification**:
+     - `apps/api/app/api/v1/admin_plugin_deployments.py`: added missing `remote_node_id` on `RunnerSshTargetIn` (`extra="forbid"`) and `PluginSshTargetOut` so runner heartbeats with paired SSH targets pass validation cleanly.
+     - `apps/api/app/services/remote_compute_nodes.py`: fixed `build_pairing_cleanup_command()` single-line `;if ak.exists():` Python syntax error to a clean multi-line script verified live on real SSH execution.
+   - Verified all 6 legacy route groups return `404` live.
+   - Paired real SSH server Node A via `/fingerprint` + `/pair`: confirmed `restrict,port-forwarding,permitlisten="127.0.0.1:*"` + `yoao-node:<id>:g1` written to `~/.ssh/authorized_keys` and Ed25519 key login verified + HKDF wrapped in DB.
+   - Verified `probe_consumer_presigned_url` over paired SSH (`direct_presigned_ok: true`, `direct_unreachable_detected: true`), and verified live `RestrictedSshDataChannelSession(remote_bind_port=0)` allocated ephemeral loopback port `41617` (`!= 18940`), served exact single-object bytes (`200`), and blocked `/api/v1/admin/remote-nodes` (`403`).
+   - Rotated live host key -> `SshHostKeyMismatchError.observed_fingerprint` matched rotated fingerprint; re-paired -> online unpair verified `status: "unpaired"`, `remote_cleanup_status: "verified"`, and key removed from `authorized_keys`; offline Node B unpair verified immediate local key revocation (`has_private_key: false`) + `status: "cleanup_pending"`, `remote_cleanup_status: "pending"`.
+3. **Live Browser Verification (`agent-browser --session w4-verify`, `super_admin`, 0 console errors) & Temporary Review Screenshots (Design Gate PASS)**:
+   - Inspected `scratch/w4-01-remote-node-pairing.png` and `scratch/w4-03-instance-return-path-diag.png` via `read_file`: flat `已配对远端节点` list showing live paired `Lab GPU-01 (RTX 4090)` (`已选定` / `已配对`) and offline `W4 Live Offline Node B` (`远端待清理` / `已清理确认`) with zero routine SSH password/key forms; flat `样本回程诊断` disclosure in instance detail with zero `18940` / `storage-host` / TTL controls; zero nested cards; zero console errors. Temporary live processes and browser session retired cleanly.

@@ -20,7 +20,7 @@ import {
   registryEditTarget,
   type GlobalRegistryEditTarget,
 } from "./ConnectInferenceServiceModal";
-import { InstanceInferenceDataChannelSection } from "./InferenceDataChannelPanel";
+import { InstanceReturnPathDiagnosticsSection } from "./InstanceReturnPathDiagnosticsSection";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { STATUS_BADGE_META } from "./PluginMarketModals";
 import type { InstalledPluginEntry } from "./pluginMarketTypes";
@@ -437,7 +437,7 @@ export function PluginInferenceRuntimeSection({
               )}
 
               {canManageAdmin && channelRegistryId && (
-                <InstanceInferenceDataChannelSection
+                <InstanceReturnPathDiagnosticsSection
                   key={channelRegistryId}
                   registryId={channelRegistryId}
                   className="border-border/60"

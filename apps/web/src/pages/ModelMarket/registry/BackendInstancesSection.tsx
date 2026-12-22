@@ -58,7 +58,7 @@ import {
   useRegistryUnload,
   useResumePoolMember,
 } from "../useGlobalRegistry";
-import { InstanceInferenceDataChannelSection } from "../../PluginMarket/InferenceDataChannelPanel";
+import { InstanceReturnPathDiagnosticsSection } from "../../PluginMarket/InstanceReturnPathDiagnosticsSection";
 
 function isRetiredPluginBackend(backend: GlobalBackendItem): boolean {
   const extra = backend.extra_params;
@@ -493,7 +493,7 @@ function DetailBody({
         </DetailSection>
 
         {isSuperAdmin && Boolean(backend.id?.trim()) && !isRetiredPluginBackend(backend) && (
-          <InstanceInferenceDataChannelSection
+          <InstanceReturnPathDiagnosticsSection
             key={backend.id.trim()}
             registryId={backend.id.trim()}
           />

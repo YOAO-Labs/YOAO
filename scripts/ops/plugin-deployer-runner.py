@@ -718,7 +718,10 @@ class _InstallationControlClient:
         use_env_proxy = not _is_private_or_loopback_host(parsed_netloc)
         return httpx.Client(
             base_url=self.api_url,
-            headers={"Authorization": f"Bearer {self.api_token}"},
+            headers={
+                "Authorization": f"Bearer {self.api_token}",
+                "X-Plugin-Deployer-Token": self.api_token,
+            },
             timeout=self.timeout,
             trust_env=use_env_proxy,
         )
@@ -2285,6 +2288,11 @@ class PluginDeployerRunner:
                     else None
                 ),
             }
+            raw_remote_node_id = locator.get("remote_node_id") or data.get(
+                "remote_node_id"
+            )
+            if isinstance(raw_remote_node_id, str) and raw_remote_node_id.strip():
+                entry["remote_node_id"] = raw_remote_node_id.strip()
             for plat_key in ("host_os", "host_arch", "python_version"):
                 raw_val = locator.get(plat_key)
                 if isinstance(raw_val, str) and raw_val.strip():
@@ -5499,65 +5507,77 @@ class PluginDeployerRunner:
             "lines": sanitized_lines,
         }
 
-    def _consume_ephemeral_ssh_credential(
+    def _fetch_paired_node_credential(
         self,
-        credential_id: str,
-        *,
-        action: str | None = None,
-        installation_id: str | None = None,
-        job_id: str | None = None,
+        job_id: str,
+        remote_node_id: str,
     ) -> dict[str, Any]:
-        if job_id is not None:
-            return self.transport.post_runner_api(
-                f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{uuid.UUID(credential_id)}/consume",
-                {
-                    "deployment": self.deployment,
-                    "action": action,
-                    "job_id": job_id,
-                    "runner_id": self.runner_id,
-                },
-                timeout=15,
+        cleaned_node_id = str(remote_node_id or "").strip()
+        if not cleaned_node_id:
+            raise DeployerRunnerError(
+                "缺少已配对远端节点标识 remote_node_id", rolled_back=True
             )
         if self._ssh_credential_consumer is not None:
             consumed = self._ssh_credential_consumer(
-                credential_id,
+                cleaned_node_id,
+                job_id=job_id,
                 deployment=self.deployment,
-                action=action,
-                installation_id=installation_id,
+                runner_id=self.runner_id,
+                remote_node_id=cleaned_node_id,
             )
             if not isinstance(consumed, Mapping):
                 raise DeployerRunnerError(
-                    "一次性 SSH 凭据响应格式异常", rolled_back=True
+                    "已配对远端节点凭据响应格式异常", rolled_back=True
                 )
             return dict(consumed)
-        if not self.api_token:
-            raise DeployerRunnerError(
-                "未配置平台部署器 API 凭据，无法领取一次性 SSH 认证信息",
-                rolled_back=True,
+        try:
+            data = self.transport.post_runner_api(
+                "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+                {
+                    "job_id": job_id,
+                    "deployment": self.deployment,
+                    "runner_id": self.runner_id,
+                    "remote_node_id": cleaned_node_id,
+                },
+                timeout=15,
             )
-        import httpx
+        except DeployerRunnerError as exc:
+            raise DeployerRunnerError(
+                str(exc),
+                rolled_back=True,
+                http_status=exc.http_status,
+                transport_error=exc.transport_error,
+            ) from None
+        if not isinstance(data, Mapping):
+            raise DeployerRunnerError(
+                "已配对远端节点凭据响应格式异常", rolled_back=True
+            )
+        return dict(data)
 
-        url = f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume"
-        body: dict[str, Any] = {"deployment": self.deployment}
-        if action:
-            body["action"] = action
-        if installation_id:
-            body["installation_id"] = installation_id
-        with httpx.Client(
-            base_url=self.api_url,
-            headers={"Authorization": f"Bearer {self.api_token}"},
-            timeout=15.0,
-        ) as client:
-            resp = client.post(url, json=body)
-        if resp.status_code != 200:
-            raise DeployerRunnerError(
-                f"一次性 SSH 凭据已失效或不可用（HTTP {resp.status_code}），请重新发起认证",
-                rolled_back=True,
+    def _report_paired_node_fingerprint_mismatch(
+        self,
+        job_id: str,
+        remote_node_id: str,
+        observed_fingerprint: str,
+    ) -> None:
+        cleaned_node_id = str(remote_node_id or "").strip()
+        cleaned_fp = str(observed_fingerprint or "").strip()
+        if not cleaned_node_id or not cleaned_fp:
+            return
+        try:
+            self.transport.post_runner_api(
+                "/api/v1/admin/plugin-deployments/runners/paired-node-fingerprint-mismatch",
+                {
+                    "job_id": job_id,
+                    "deployment": self.deployment,
+                    "runner_id": self.runner_id,
+                    "remote_node_id": cleaned_node_id,
+                    "observed_fingerprint": cleaned_fp,
+                },
+                timeout=10,
             )
-        data = resp.json()
-        if not isinstance(data, dict):
-            raise DeployerRunnerError("一次性 SSH 凭据响应格式异常", rolled_back=True)
-        return data
+        except Exception:
+            pass
 
     def _open_pinned_ssh_client(
         self,
@@ -5567,6 +5587,8 @@ class PluginDeployerRunner:
         username: str,
         expected_fingerprint: str,
         cred: Mapping[str, Any],
+        job_id: str | None = None,
+        remote_node_id: str | None = None,
     ) -> Any:
         import plugin_ssh_deployer
 
@@ -5574,16 +5596,33 @@ class PluginDeployerRunner:
             "password" if cred.get("auth_method") == "password" else "private_key"
         )
         factory = self._ssh_client_factory or plugin_ssh_deployer.connect_pinned_ssh
-        return factory(
-            host=host,
-            port=port,
-            username=username,
-            expected_fingerprint=expected_fingerprint,
-            auth_method=auth_method,
-            password=cred.get("password"),
-            private_key=cred.get("private_key"),
-            passphrase=cred.get("passphrase"),
-        )
+        try:
+            return factory(
+                host=host,
+                port=port,
+                username=username,
+                expected_fingerprint=expected_fingerprint,
+                auth_method=auth_method,
+                password=cred.get("ssh_password") or cred.get("password"),
+                private_key=cred.get("ssh_private_key") or cred.get("private_key"),
+                passphrase=cred.get("ssh_passphrase") or cred.get("passphrase"),
+            )
+        except plugin_ssh_deployer.SshHostKeyMismatchError as exc:
+            effective_node_id = str(
+                remote_node_id or cred.get("remote_node_id") or ""
+            ).strip()
+            observed_fp = getattr(exc, "observed_fingerprint", None)
+            if not observed_fp:
+                matches = re.findall(r"SHA256:[A-Za-z0-9+/]{43}", str(exc))
+                for candidate in reversed(matches):
+                    if candidate != expected_fingerprint:
+                        observed_fp = candidate
+                        break
+            if job_id and effective_node_id and observed_fp:
+                self._report_paired_node_fingerprint_mismatch(
+                    job_id, effective_node_id, str(observed_fp)
+                )
+            raise
 
     def _save_ssh_target_mapping(
         self, installation_id: str, record: Mapping[str, Any]
@@ -5933,14 +5972,7 @@ class PluginDeployerRunner:
             )
 
         payload = job["payload"]
-        cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
-        ssh_host = str(payload.get("ssh_host") or "").strip()
-        ssh_port = int(payload.get("ssh_port") or 22)
-        ssh_username = str(payload.get("ssh_username") or "").strip()
-        fingerprint = str(payload.get("expected_host_key_fingerprint") or "").strip()
-        auth_method: Literal["password", "private_key"] = (
-            "private_key" if payload.get("auth_method") == "private_key" else "password"
-        )
+        remote_node_id = str(payload.get("remote_node_id") or "").strip()
         runtime_mode: Literal["container", "uv_venv"] = (
             "uv_venv" if payload.get("runtime_mode") == "uv_venv" else "container"
         )
@@ -5961,10 +5993,23 @@ class PluginDeployerRunner:
         registry_host: str | None = None
         reporter.event(
             "validating",
-            f"正在领取一次性 SSH 凭据并核对远端主机 {ssh_host}:{ssh_port} 指纹",
+            f"正在领取已配对远端节点 {remote_node_id or payload.get('ssh_host') or ''} 的 SSH 凭据并核对主机指纹",
         )
-        cred = self._consume_ephemeral_ssh_credential(
-            cred_id, action="deploy_inference_ssh"
+        cred = self._fetch_paired_node_credential(str(job["id"]), remote_node_id)
+        ssh_host = str(cred.get("ssh_host") or payload.get("ssh_host") or "").strip()
+        ssh_port = int(cred.get("ssh_port") or payload.get("ssh_port") or 22)
+        ssh_username = str(
+            cred.get("ssh_username") or payload.get("ssh_username") or ""
+        ).strip()
+        fingerprint = str(
+            cred.get("expected_host_key_fingerprint")
+            or payload.get("expected_host_key_fingerprint")
+            or ""
+        ).strip()
+        auth_method: Literal["password", "private_key"] = (
+            "password"
+            if (cred.get("auth_method") or payload.get("auth_method")) == "password"
+            else "private_key"
         )
         try:
             client = self._open_pinned_ssh_client(
@@ -5973,13 +6018,13 @@ class PluginDeployerRunner:
                 username=ssh_username,
                 expected_fingerprint=fingerprint,
                 cred=cred,
+                job_id=str(job["id"]),
+                remote_node_id=remote_node_id,
             )
         except plugin_ssh_deployer.SshDeployError as exc:
-            cred.clear()
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
-        except Exception:
+        finally:
             cred.clear()
-            raise
 
         transfer_strategy: str | None = None
         ssh_bytes_transferred = 0
@@ -6206,6 +6251,7 @@ class PluginDeployerRunner:
             state_dir = _safe_private_dir(self.state_root / prepared_id)
             ssh_target_record = {
                 "installation_id": prepared_id,
+                "remote_node_id": remote_node_id,
                 "ssh_host": ssh_host,
                 "ssh_port": ssh_port,
                 "ssh_username": ssh_username,
@@ -6541,6 +6587,7 @@ class PluginDeployerRunner:
             "control_authority": "ssh_reauth_managed",
             "endpoint_url": endpoint_url,
             "backend_url": endpoint_url,
+            "remote_node_id": remote_node_id,
             "ssh_host": ssh_host,
             "ssh_port": ssh_port,
             "host_port": host_port,
@@ -6580,7 +6627,6 @@ class PluginDeployerRunner:
             )
 
         payload = job["payload"]
-        cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
         raw_inst_id = str(payload.get("installation_id") or "").strip()
         try:
             normalized_uuid = str(uuid.UUID(raw_inst_id))
@@ -6590,10 +6636,6 @@ class PluginDeployerRunner:
                 rolled_back=True,
             ) from None
 
-        ssh_host = str(payload.get("ssh_host") or "").strip()
-        ssh_port = int(payload.get("ssh_port") or 22)
-        ssh_username = str(payload.get("ssh_username") or "").strip()
-        fingerprint = str(payload.get("expected_host_key_fingerprint") or "").strip()
         runtime_mode: Literal["container", "uv_venv"] = (
             "uv_venv" if payload.get("runtime_mode") == "uv_venv" else "container"
         )
@@ -6603,7 +6645,6 @@ class PluginDeployerRunner:
             "restart",
             "stop",
             "uninstall",
-            "reauth_preflight",
             "recover",
             "prepare_weights",
         }:
@@ -6652,6 +6693,26 @@ class PluginDeployerRunner:
             if isinstance(receipt.get("ssh_target"), Mapping)
             else {}
         )
+        recorded_node_id = str(ssh_target.get("remote_node_id") or "").strip()
+        payload_node_id = str(payload.get("remote_node_id") or "").strip()
+        if recorded_node_id and payload_node_id and recorded_node_id != payload_node_id:
+            raise DeployerRunnerError(
+                "请求的配对节点与受管实例登记节点不一致，拒绝跨节点操作",
+                rolled_back=True,
+            )
+        remote_node_id = payload_node_id or recorded_node_id
+        ssh_host = str(
+            payload.get("ssh_host") or ssh_target.get("ssh_host") or ""
+        ).strip()
+        ssh_port = int(payload.get("ssh_port") or ssh_target.get("ssh_port") or 22)
+        ssh_username = str(
+            payload.get("ssh_username") or ssh_target.get("ssh_username") or ""
+        ).strip()
+        fingerprint = str(
+            payload.get("expected_host_key_fingerprint")
+            or ssh_target.get("expected_host_key_fingerprint")
+            or ""
+        ).strip()
         if (
             ssh_target.get("ssh_host") != ssh_host
             or ssh_target.get("ssh_port") != ssh_port
@@ -6718,13 +6779,9 @@ class PluginDeployerRunner:
 
         reporter.event(
             "validating",
-            f"正在领取一次性 SSH 凭据并连接 {ssh_host}:{ssh_port} 执行受管动作 {operation_raw}",
+            f"正在领取已配对节点 SSH 凭据并连接 {ssh_host}:{ssh_port} 执行受管动作 {operation_raw}",
         )
-        cred = self._consume_ephemeral_ssh_credential(
-            cred_id,
-            action="manage_inference_ssh",
-            installation_id=normalized,
-        )
+        cred = self._fetch_paired_node_credential(str(job["id"]), remote_node_id)
         secret_tokens: list[str] = []
         if isinstance(receipt.get("token"), str) and receipt["token"].strip():
             secret_tokens.append(receipt["token"].strip())
@@ -6740,13 +6797,13 @@ class PluginDeployerRunner:
                 username=ssh_username,
                 expected_fingerprint=fingerprint,
                 cred=cred,
+                job_id=str(job["id"]),
+                remote_node_id=remote_node_id,
             )
         except plugin_ssh_deployer.SshDeployError as exc:
-            cred.clear()
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
-        except Exception:
+        finally:
             cred.clear()
-            raise
 
         recorded_launch = (
             dict(receipt["launch"])
@@ -6941,6 +6998,8 @@ class PluginDeployerRunner:
                 launch_json = rec_proc.model_dump(mode="json")
 
             current = self.api_client.plugins.activate(normalized, act_req)
+            if remote_node_id:
+                ssh_target["remote_node_id"] = remote_node_id
             ssh_target["expected_host_key_fingerprint"] = fingerprint
             ssh_target["last_verified_at"] = _utc_now_iso()
             receipt["phase"] = current.installation.status
@@ -7009,11 +7068,10 @@ class PluginDeployerRunner:
                     raise DeployerRunnerError(
                         "请选择已核验的远程 uv 实例", rolled_back=True
                     )
-                plugin_ssh_deployer.manage_remote_instance(
+                plugin_ssh_deployer.verify_remote_instance_identity(
                     client,
                     installation_id=normalized,
                     runtime_mode=runtime_mode,
-                    operation="reauth_preflight",
                     expected_process=expected_proc,
                 )
                 return {
@@ -7023,16 +7081,6 @@ class PluginDeployerRunner:
                     "operation": operation_raw,
                     "ssh_disconnected": True,
                 }
-            elif operation_raw == "reauth_preflight":
-                res = plugin_ssh_deployer.manage_remote_instance(
-                    client,
-                    installation_id=normalized,
-                    runtime_mode=runtime_mode,
-                    operation="reauth_preflight",
-                    expected_container_id=expected_cid,
-                    expected_image_id=expected_img_id,
-                    expected_process=expected_proc,
-                )
             elif operation_raw in {"stop", "uninstall"}:
                 if current.installation.status == "prepared":
                     if operation_raw != "uninstall":
@@ -7042,11 +7090,10 @@ class PluginDeployerRunner:
                         )
                 else:
                     if current.installation.status == "active":
-                        plugin_ssh_deployer.manage_remote_instance(
+                        plugin_ssh_deployer.verify_remote_instance_identity(
                             client,
                             installation_id=normalized,
                             runtime_mode=runtime_mode,
-                            operation="reauth_preflight",
                             expected_container_id=expected_cid,
                             expected_image_id=expected_img_id,
                             expected_process=expected_proc,
@@ -7080,11 +7127,10 @@ class PluginDeployerRunner:
                 )
             elif operation_raw == "restart":
                 if current.installation.status == "active":
-                    plugin_ssh_deployer.manage_remote_instance(
+                    plugin_ssh_deployer.verify_remote_instance_identity(
                         client,
                         installation_id=normalized,
                         runtime_mode=runtime_mode,
-                        operation="reauth_preflight",
                         expected_container_id=expected_cid,
                         expected_image_id=expected_img_id,
                         expected_process=expected_proc,
@@ -7221,7 +7267,6 @@ class PluginDeployerRunner:
         except Exception as exc:
             if not quiesced and operation_raw in {
                 "logs",
-                "reauth_preflight",
                 "prepare_weights",
                 "stop",
                 "restart",
@@ -7261,17 +7306,6 @@ class PluginDeployerRunner:
                 "ssh_disconnected": True,
             }
 
-        if operation_raw == "reauth_preflight":
-            return {
-                "installation_id": normalized,
-                "ssh_host": ssh_host,
-                "runtime_mode": runtime_mode,
-                "status": current.installation.status,
-                "revision": current.installation.revision,
-                "ssh_disconnected": True,
-                **res,
-            }
-
         if pending_id:
             self.transport.reconcile_job(
                 job_id=pending_id,
@@ -7289,6 +7323,8 @@ class PluginDeployerRunner:
             receipt.pop("pending_launch", None)
 
         if operation_raw == "stop":
+            if remote_node_id:
+                ssh_target["remote_node_id"] = remote_node_id
             ssh_target["expected_host_key_fingerprint"] = fingerprint
             ssh_target["last_verified_at"] = _utc_now_iso()
             receipt["ssh_target"] = ssh_target
@@ -7406,6 +7442,8 @@ class PluginDeployerRunner:
                 rolled_back=False,
             ) from None
 
+        if remote_node_id:
+            ssh_target["remote_node_id"] = remote_node_id
         ssh_target["expected_host_key_fingerprint"] = fingerprint
         ssh_target["last_verified_at"] = _utc_now_iso()
         receipt["ssh_target"] = ssh_target
@@ -9385,16 +9423,19 @@ class PluginDeployerRunner:
     ) -> dict[str, Any]:
 
         payload = job["payload"]
-        cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
-        if not cred_id:
-            raise DeployerRunnerError(
-                "SSH 远端受管实例更新必须提供一次性重新授权凭据", rolled_back=True
-            )
         ssh_target = (
             dict(old_receipt["ssh_target"])
             if isinstance(old_receipt.get("ssh_target"), Mapping)
             else {}
         )
+        remote_node_id = str(
+            payload.get("remote_node_id") or ssh_target.get("remote_node_id") or ""
+        ).strip()
+        if not remote_node_id:
+            raise DeployerRunnerError(
+                "SSH 远端受管实例更新必须绑定已配对远端节点 remote_node_id",
+                rolled_back=True,
+            )
         ssh_host = str(
             ssh_target.get("ssh_host") or payload.get("ssh_host") or ""
         ).strip()
@@ -9408,10 +9449,10 @@ class PluginDeployerRunner:
             or ""
         ).strip()
         auth_method: Literal["password", "private_key"] = (
-            "private_key"
+            "password"
             if (payload.get("auth_method") or ssh_target.get("auth_method"))
-            == "private_key"
-            else "password"
+            == "password"
+            else "private_key"
         )
         if not ssh_host or not ssh_username or not fingerprint:
             raise DeployerRunnerError(
@@ -9473,11 +9514,7 @@ class PluginDeployerRunner:
                 "message": msg,
             }
 
-        cred = self._consume_ephemeral_ssh_credential(
-            cred_id,
-            action="update_inference_plugin",
-            installation_id=normalized,
-        )
+        cred = self._fetch_paired_node_credential(job_id, remote_node_id)
         try:
             client = self._open_pinned_ssh_client(
                 host=ssh_host,
@@ -9485,11 +9522,15 @@ class PluginDeployerRunner:
                 username=ssh_username,
                 expected_fingerprint=fingerprint,
                 cred=cred,
+                job_id=job_id,
+                remote_node_id=remote_node_id,
             )
         except Exception as exc:
-            cred.clear()
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
+        finally:
+            cred.clear()
 
+        ssh_target["remote_node_id"] = remote_node_id
         try:
             return self._execute_ssh_managed_plugin_update(
                 client=client,
@@ -9515,7 +9556,6 @@ class PluginDeployerRunner:
                 reporter=reporter,
             )
         finally:
-            cred.clear()
             client.close()
 
     def _execute_ssh_managed_plugin_update(
@@ -9616,11 +9656,10 @@ class PluginDeployerRunner:
         transfer_strategy: str | None = None
         ssh_bytes_transferred = 0
         try:
-            plugin_ssh_deployer.manage_remote_instance(
+            plugin_ssh_deployer.verify_remote_instance_identity(
                 client,
                 installation_id=normalized,
                 runtime_mode=runtime_mode,
-                operation="reauth_preflight",
                 expected_container_id=expected_cid,
                 expected_image_id=expected_img_id,
                 expected_process=expected_proc,
@@ -9856,6 +9895,7 @@ class PluginDeployerRunner:
             cand_state_dir = _safe_private_dir(self.state_root / cand_id)
             cand_ssh_target = {
                 "installation_id": cand_id,
+                "remote_node_id": ssh_target.get("remote_node_id"),
                 "ssh_host": ssh_host,
                 "ssh_port": ssh_port,
                 "ssh_username": ssh_username,
@@ -10462,8 +10502,15 @@ class PluginDeployerRunner:
             or receipt.get("registry_id") != payload["registry_id"]
             or receipt.get("execution_mode") != payload["execution_mode"]
             or target.get("installation_id") != installation_id
+            or (
+                target.get("remote_node_id")
+                and payload.get("remote_node_id")
+                and target.get("remote_node_id") != payload.get("remote_node_id")
+            )
             or any(
-                target.get(key) != payload[key]
+                key in payload
+                and payload[key] is not None
+                and target.get(key) != payload[key]
                 for key in (
                     "ssh_host",
                     "ssh_port",
@@ -10479,6 +10526,91 @@ class PluginDeployerRunner:
         if not container_id:
             raise DeployerRunnerError("缺少 SSH 安装收据中的容器启动身份")
         return container_id
+
+    def _probe_inference_return_path(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        import plugin_ssh_deployer
+
+        payload = job["payload"]
+        job_id = str(job["id"])
+        remote_node_id = str(payload.get("remote_node_id") or "").strip()
+        presigned_url = str(
+            payload.get("presigned_url") or payload.get("presigned_probe_url") or ""
+        ).strip()
+        expected_sha256 = str(
+            payload.get("expected_sha256")
+            or payload.get("presigned_probe_sha256")
+            or ""
+        ).strip()
+        runtime_mode = str(
+            payload.get("runtime_mode") or payload.get("execution_mode") or "container"
+        ).strip()
+        container_id = str(payload.get("container_id") or "").strip() or None
+        if (
+            container_id is None
+            and runtime_mode == "container"
+            and payload.get("installation_id")
+        ):
+            _, _, receipt = self._require_owned_state(str(payload["installation_id"]))
+            raw_cid = (receipt.get("launch") or {}).get("container_id")
+            if isinstance(raw_cid, str) and raw_cid.strip():
+                container_id = raw_cid.strip()
+        timeout = float(payload.get("timeout") or 8.0)
+
+        reporter.event(
+            "validating",
+            f"正在从已配对节点 {remote_node_id} 的实际消费命名空间探测预签名对象直连回程",
+        )
+        cred = self._fetch_paired_node_credential(job_id, remote_node_id)
+        ssh_host = str(cred.get("ssh_host") or payload.get("ssh_host") or "").strip()
+        ssh_port = int(cred.get("ssh_port") or payload.get("ssh_port") or 22)
+        ssh_username = str(
+            cred.get("ssh_username") or payload.get("ssh_username") or ""
+        ).strip()
+        fingerprint = str(
+            cred.get("expected_host_key_fingerprint")
+            or payload.get("expected_host_key_fingerprint")
+            or ""
+        ).strip()
+        try:
+            client = self._open_pinned_ssh_client(
+                host=ssh_host,
+                port=ssh_port,
+                username=ssh_username,
+                expected_fingerprint=fingerprint,
+                cred=cred,
+                job_id=job_id,
+                remote_node_id=remote_node_id,
+            )
+        except plugin_ssh_deployer.SshDeployError as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
+        finally:
+            cred.clear()
+
+        try:
+            probe_res = plugin_ssh_deployer.probe_consumer_presigned_url(
+                client,
+                presigned_url=presigned_url,
+                expected_sha256=expected_sha256,
+                runtime_mode=runtime_mode,
+                container_id=container_id,
+                timeout=timeout,
+            )
+        except plugin_ssh_deployer.SshDeployError as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
+        finally:
+            client.close()
+
+        result: dict[str, Any] = {
+            **probe_res,
+            "remote_node_id": remote_node_id,
+            "ssh_disconnected": True,
+        }
+        for opt_key in ("installation_id", "registry_id"):
+            if payload.get(opt_key) is not None:
+                result[opt_key] = payload[opt_key]
+        return result
 
     def _open_data_channel(
         self, job: dict[str, Any], reporter: _JobProgressReporter
@@ -10513,7 +10645,7 @@ class PluginDeployerRunner:
         failure = "SSH 通道授权已过期或目标无效"
         try:
             reporter.event(
-                "preparing", "正在核验 SSH 通道的目标、授权代次和一次性凭据。"
+                "preparing", "正在核验 SSH 通道的目标、授权代次和已配对节点凭据。"
             )
             expires_at = datetime.fromisoformat(payload["expires_at"])
             remaining = min(
@@ -10523,6 +10655,7 @@ class PluginDeployerRunner:
             previous = self._data_channels.get(key)
             if remaining <= 0 or (previous and previous.session.channel_epoch >= epoch):
                 raise DeployerRunnerError(failure)
+            container_id: str | None = None
             if training:
                 slots = payload["training_slots"]
                 slot_ids = [item["slot_id"] for item in slots]
@@ -10543,32 +10676,104 @@ class PluginDeployerRunner:
             else:
                 container_id = self._channel_container_id(payload)
 
-            failure = "无法领取本次通道作业的一次性 SSH 凭据和探测授权"
-            cred = self._consume_ephemeral_ssh_credential(
-                payload["ephemeral_credential_id"], action=action, job_id=job_id
-            )
-            token, digest = cred["probe_token"], cred["probe_sha256"]
-            if (
-                not re.fullmatch(r"probe_[A-Za-z0-9_-]{10,122}", token)
-                or not re.fullmatch(r"[0-9a-f]{64}", digest)
-                or cred["auth_method"] not in {"password", "private_key"}
-            ):
+            failure = "无法领取本次通道作业的已配对节点 SSH 凭据"
+            remote_node_id = str(payload.get("remote_node_id") or "").strip()
+            cred = self._fetch_paired_node_credential(job_id, remote_node_id)
+            ssh_host = str(
+                cred.get("ssh_host") or payload.get("ssh_host") or ""
+            ).strip()
+            ssh_port = int(cred.get("ssh_port") or payload.get("ssh_port") or 22)
+            ssh_username = str(
+                cred.get("ssh_username") or payload.get("ssh_username") or ""
+            ).strip()
+            expected_fingerprint = str(
+                cred.get("expected_host_key_fingerprint")
+                or payload.get("expected_host_key_fingerprint")
+                or ""
+            ).strip()
+            token = str(
+                payload.get("probe_token") or cred.get("probe_token") or ""
+            ).strip()
+            digest = str(
+                payload.get("probe_sha256") or cred.get("probe_sha256") or ""
+            ).strip()
+            auth_method = str(cred.get("auth_method") or "private_key")
+            if auth_method not in {"password", "private_key"}:
+                cred.clear()
                 raise DeployerRunnerError(failure)
 
             failure = "SSH 主机指纹核验、认证或受限通道建立失败"
+            try:
+                client = self._open_pinned_ssh_client(
+                    host=ssh_host,
+                    port=ssh_port,
+                    username=ssh_username,
+                    expected_fingerprint=expected_fingerprint,
+                    cred=cred,
+                    job_id=job_id,
+                    remote_node_id=remote_node_id,
+                )
+            finally:
+                cred.clear()
+
+            presigned_probe_url = str(payload.get("presigned_probe_url") or "").strip()
+            presigned_probe_sha256 = str(
+                payload.get("presigned_probe_sha256") or ""
+            ).strip()
+            if not training and presigned_probe_url and presigned_probe_sha256:
+                probe_res = plugin_ssh_deployer.probe_consumer_presigned_url(
+                    client,
+                    presigned_url=presigned_probe_url,
+                    expected_sha256=presigned_probe_sha256,
+                    runtime_mode=str(payload.get("execution_mode") or "container"),
+                    container_id=container_id,
+                )
+                if probe_res.get("ok") is True:
+                    if previous:
+                        previous.session.close(reason="superseded")
+                        previous.monitor.join()
+                        self._data_channels.pop(key)
+                    client.close()
+                    client = None
+                    try:
+                        self.transport.post_runner_api(
+                            _CHANNEL_STATE_PATH,
+                            {
+                                **state,
+                                "state": "disconnected",
+                                "forwarder_pid": None,
+                                "consumer_probe_ok": True,
+                                "consumer_probe_namespace": probe_res["namespace"],
+                                "control_path_verified": False,
+                                "reason": "direct_presigned_verified",
+                            },
+                            timeout=4,
+                        )
+                    except DeployerRunnerError:
+                        pass
+                    return {
+                        **state,
+                        "state": "direct_verified",
+                        "direct_presigned_verified": True,
+                        "tunnel_opened": False,
+                        "consumer_probe_ok": True,
+                        "consumer_probe_namespace": probe_res["namespace"],
+                        "probe_result": probe_res,
+                        "remote_bind_port": None,
+                        "owner_runner_id": self.runner_id,
+                    }
+
+            if not re.fullmatch(
+                r"probe_[A-Za-z0-9_-]{10,122}", token
+            ) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                failure = "无法领取本次通道作业的探测授权"
+                raise DeployerRunnerError(failure)
+
             if previous:
                 previous.session.close(reason="superseded")
                 previous.monitor.join()
                 self._data_channels.pop(key)
-            client = self._open_pinned_ssh_client(
-                host=payload["ssh_host"],
-                port=payload["ssh_port"],
-                username=payload["ssh_username"],
-                expected_fingerprint=payload["expected_host_key_fingerprint"],
-                cred=cred,
-            )
-            del cred
-            port = payload["remote_bind_port"]
+            port = int(payload.get("remote_bind_port", 0))
             session_type = (
                 RestrictedSshTrainingChannelSession
                 if training
@@ -10585,6 +10790,7 @@ class PluginDeployerRunner:
             reporter.event("activating", "正在从实际消费端验证受限 SSH 回程。")
             if training:
                 session.start(api_base_url=self.api_url, slot_purposes=slot_purposes)
+                actual_port = session.bound_port
                 failure = "远端训练槽位到平台的数据回程探测失败"
                 session.probe(token, digest, node=target, slot=slot_ids[0])
                 failure = "远端训练槽位到平台的控制回程探测失败"
@@ -10593,7 +10799,10 @@ class PluginDeployerRunner:
                 )
                 failure = "训练槽位控制通道配置同步失败"
                 plugin_ssh_deployer.sync_remote_training_channel(
-                    client, node_id=target, slot_ids=slot_ids, control_channel_port=port
+                    client,
+                    node_id=target,
+                    slot_ids=slot_ids,
+                    control_channel_port=actual_port,
                 )
             else:
 
@@ -10606,6 +10815,7 @@ class PluginDeployerRunner:
                     )
 
                 session.start(fetch, container_id=container_id)
+                actual_port = session.bound_port
                 failure = "远端推理消费端到平台的授权数据回程探测失败"
                 session.probe(token, digest, container_id=container_id)
 
@@ -10616,6 +10826,7 @@ class PluginDeployerRunner:
                 raise DeployerRunnerError(failure)
             state.update(
                 state="connected",
+                remote_bind_port=actual_port,
                 forwarder_pid=os.getpid(),
                 consumer_probe_ok=True,
                 control_path_verified=training,
@@ -10634,10 +10845,14 @@ class PluginDeployerRunner:
             self._report_disconnected(state, failure)
             raise DeployerRunnerError(failure, rolled_back=True) from None
 
-        result = {**state, "remote_bind_port": port, "owner_runner_id": self.runner_id}
+        result = {
+            **state,
+            "remote_bind_port": actual_port,
+            "owner_runner_id": self.runner_id,
+        }
         if training:
             result["training_api_url"] = (
-                f"http://127.0.0.1:{port}/api/v1/internal/training"
+                f"http://127.0.0.1:{actual_port}/api/v1/internal/training"
             )
         return result
 
@@ -10789,6 +11004,8 @@ class PluginDeployerRunner:
                 result = self._build_plugin_image(job, reporter)
             elif action == "run_format_adapter_stdio":
                 result = self._run_format_adapter_stdio(job, reporter)
+            elif action == "probe_inference_return_path":
+                result = self._probe_inference_return_path(job, reporter)
             elif action in _OPEN_CHANNELS:
                 result = self._open_data_channel(job, reporter)
             elif action in _CLOSE_CHANNELS:
@@ -10830,12 +11047,12 @@ class PluginDeployerRunner:
                 "build_plugin_image",
                 "logs_inference_container",
                 "prepare_inference_weights",
+                "probe_inference_return_path",
             } or (
                 action == "manage_inference_ssh"
                 and (
                     job["payload"].get("pending_start_job_id")
-                    or job["payload"].get("operation")
-                    in {"logs", "reauth_preflight", "prepare_weights"}
+                    or job["payload"].get("operation") in {"logs", "prepare_weights"}
                 )
             ):
                 uncertain = False

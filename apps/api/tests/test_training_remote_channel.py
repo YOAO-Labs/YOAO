@@ -495,9 +495,6 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
     monkeypatch.setattr(storage_service, "client", fake_s3)
     monkeypatch.setattr(settings, "ml_backend_storage_host", "")
     monkeypatch.setattr(settings, "training_enabled", True)
-    monkeypatch.setattr(
-        settings, "training_executor_token", "global-executor-secret-" + "g" * 32
-    )
     monkeypatch.setattr(settings, "training_node_id", "local")
     monkeypatch.setattr(settings, "training_gpu_uuid", "")
 
@@ -607,12 +604,15 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
         )
         assert "guidance" in blocked_resp.json()["detail"]
 
-        set_host = await httpx_client.put(
-            "/api/v1/admin/training/nodes/remote-ssh-1/data-channel/storage-host",
-            headers=admin_headers,
-            json={"target_storage_host": "10.88.1.1:9000"},
+        channel_store.configure_direct_storage_host(
+            "remote-ssh-1", target_storage_host="10.88.1.1:9000"
         )
-        assert set_host.status_code == 200, set_host.text
+        ch_status = await httpx_client.get(
+            "/api/v1/admin/training/nodes/remote-ssh-1/data-channel",
+            headers=admin_headers,
+        )
+        assert ch_status.status_code == 200, ch_status.text
+        assert ch_status.json()["mode"] == "direct_url"
 
         lan_claim_resp = await httpx_client.post(
             "/api/v1/internal/training/claim",
@@ -663,12 +663,9 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
         )
         assert fin_lan.status_code == 200, fin_lan.text
 
-        clear_host = await httpx_client.put(
-            "/api/v1/admin/training/nodes/remote-ssh-1/data-channel/storage-host",
-            headers=admin_headers,
-            json={"target_storage_host": None},
+        channel_store.configure_direct_storage_host(
+            "remote-ssh-1", target_storage_host=None
         )
-        assert clear_host.status_code == 200
         auth_ch = channel_store.authorize_channel(
             "remote-ssh-1",
             remote_bind_port=19444,
@@ -949,12 +946,10 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
         assert resume_read_resp.status_code == 200, resume_read_resp.text
         assert resume_read_resp.content == resume_cp_bytes
 
-        disc = await httpx_client.post(
-            "/api/v1/admin/training/nodes/remote-ssh-1/data-channel/disconnect",
-            headers=admin_headers,
-            json={"reason": "session_complete"},
+        disc = channel_store.disconnect_channel(
+            "remote-ssh-1", reason="session_complete"
         )
-        assert disc.status_code == 200
+        assert disc["state"] == "disconnected"
         after_disc = await httpx_client.get(
             f"/api/v1/internal/training/channel/inputs/{input_grant_tok}",
             headers={"X-Training-Executor-Token": train_slot_token},

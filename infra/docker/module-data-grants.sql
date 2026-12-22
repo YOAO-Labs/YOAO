@@ -6920,6 +6920,26 @@ ALTER FUNCTION yoao_inference_topology_v1.migrate_plugin_project_pool_bindings(u
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_topology_v1.has_encrypted_plugin_credentials()
     OWNER TO :"inference_owner";
+ALTER TABLE yoao_inference_topology_v1.remote_compute_nodes
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1._remote_compute_node_projection(yoao_inference_topology_v1.remote_compute_nodes,boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.list_remote_compute_nodes(boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.get_remote_compute_node(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.get_remote_compute_node_secret(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.upsert_remote_compute_node(jsonb)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.confirm_remote_compute_node_pair(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.mark_remote_compute_node_fingerprint_mismatch(uuid,text)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.revoke_remote_compute_node(uuid,text,text,text)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.has_encrypted_remote_node_keys()
+    OWNER TO :"inference_owner";
 ALTER TABLE yoao_inference_topology_v1.plugin_removal_jobs
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_topology_v1.lock_video_prediction_pool_for_edition(uuid,uuid,uuid,boolean)

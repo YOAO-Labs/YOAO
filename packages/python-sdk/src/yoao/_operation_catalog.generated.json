@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 880,
+  "operation_count": 882,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -5059,6 +5059,155 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/admin/remote-nodes",
+      "method": "GET",
+      "path": "/api/v1/admin/remote-nodes",
+      "operation_id": "list_paired_remote_nodes_api_v1_admin_remote_nodes_get",
+      "summary": "List Paired Remote Nodes",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "include_unpaired",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Unpaired",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteComputeNodeListOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/remote-nodes/{node_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/remote-nodes/{node_id}",
+      "operation_id": "get_paired_remote_node_api_v1_admin_remote_nodes__node_id__get",
+      "summary": "Get Paired Remote Node",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/remote-nodes/{node_id}/cleanup-command",
+      "method": "GET",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/cleanup-command",
+      "operation_id": "get_remote_node_cleanup_command_api_v1_admin_remote_nodes__node_id__cleanup_command_get",
+      "summary": "Get Remote Node Cleanup Command",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Get Remote Node Cleanup Command Api V1 Admin Remote Nodes  Node Id  Cleanup Command Get",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/system-health",
@@ -35363,120 +35512,12 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/authorize",
-      "method": "POST",
-      "path": "/api/v1/admin/inference-data-channels/{registry_id}/authorize",
-      "operation_id": "authorize_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__authorize_post",
-      "summary": "Authorize Inference Data Channel",
-      "description": "Authorize an isolated time-bounded restricted data forward for a remote inference backend.",
-      "tags": [
-        "admin-inference-data-channels"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "registry_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Registry Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/AuthorizeDataChannelIn"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/disconnect",
-      "method": "POST",
-      "path": "/api/v1/admin/inference-data-channels/{registry_id}/disconnect",
-      "operation_id": "disconnect_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__disconnect_post",
-      "summary": "Disconnect Inference Data Channel",
-      "description": "Immediately disconnect the data channel and revoke all outstanding input grants.",
-      "tags": [
-        "admin-inference-data-channels"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "registry_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Registry Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented"
-    },
-    {
       "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/probe",
       "method": "POST",
       "path": "/api/v1/admin/inference-data-channels/{registry_id}/probe",
       "operation_id": "probe_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__probe_post",
       "summary": "Probe Inference Data Channel",
-      "description": "Separately probe platform -> model and model -> input reachability.",
+      "description": "Probe platform -> model reachability and auto-recover paired SSH reverse tunnel when direct presigned is unavailable.",
       "tags": [
         "admin-inference-data-channels"
       ],
@@ -37567,65 +37608,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume",
-      "method": "POST",
-      "path": "/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume",
-      "operation_id": "consume_ephemeral_ssh_credential_api_v1_admin_plugin_deployments_runners_ephemeral_credentials__credential_id__consume_post",
-      "summary": "Consume Ephemeral Ssh Credential",
-      "description": null,
-      "tags": [
-        "admin-plugin-deployments"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "credential_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Credential Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunnerEphemeralConsumeOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/RunnerEphemeralConsumeIn"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/plugin-deployments/runners/heartbeat",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/runners/heartbeat",
@@ -37733,11 +37715,11 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/plugin-deployments/ssh/fingerprint",
+      "name": "POST /api/v1/admin/plugin-deployments/runners/paired-node-credentials",
       "method": "POST",
-      "path": "/api/v1/admin/plugin-deployments/ssh/fingerprint",
-      "operation_id": "probe_remote_ssh_fingerprint_api_v1_admin_plugin_deployments_ssh_fingerprint_post",
-      "summary": "Probe Remote Ssh Fingerprint",
+      "path": "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+      "operation_id": "fetch_runner_paired_node_credentials_api_v1_admin_plugin_deployments_runners_paired_node_credentials_post",
+      "summary": "Fetch Runner Paired Node Credentials",
       "description": null,
       "tags": [
         "admin-plugin-deployments"
@@ -37752,7 +37734,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SshFingerprintProbeOut"
+                "$ref": "#/components/schemas/RunnerPairedNodeCredentialOut"
               }
             }
           }
@@ -37774,7 +37756,57 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/SshFingerprintProbeIn"
+              "$ref": "#/components/schemas/RunnerPairedNodeCredentialIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/runners/paired-node-fingerprint-mismatch",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/runners/paired-node-fingerprint-mismatch",
+      "operation_id": "report_runner_paired_node_fingerprint_mismatch_api_v1_admin_plugin_deployments_runners_paired_node_fingerprint_mismatch_post",
+      "summary": "Report Runner Paired Node Fingerprint Mismatch",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Report Runner Paired Node Fingerprint Mismatch Api V1 Admin Plugin Deployments Runners Paired Node Fingerprint Mismatch Post",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RunnerFingerprintMismatchIn"
             }
           }
         }
@@ -37985,6 +38017,308 @@
           }
         }
       }
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/fingerprint",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/fingerprint",
+      "operation_id": "probe_remote_node_fingerprint_api_v1_admin_remote_nodes_fingerprint_post",
+      "summary": "Probe Remote Node Fingerprint",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteNodeFingerprintProbeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RemoteNodeFingerprintProbeIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/pair",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/pair",
+      "operation_id": "pair_remote_node_api_v1_admin_remote_nodes_pair_post",
+      "summary": "Pair Remote Node",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PairRemoteComputeNodeIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/{node_id}/confirm-pair",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/confirm-pair",
+      "operation_id": "confirm_remote_node_pair_api_v1_admin_remote_nodes__node_id__confirm_pair_post",
+      "summary": "Confirm Remote Node Pair",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/{node_id}/mark-cleaned",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/mark-cleaned",
+      "operation_id": "mark_remote_node_cleaned_api_v1_admin_remote_nodes__node_id__mark_cleaned_post",
+      "summary": "Mark Remote Node Cleaned",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/{node_id}/re-pair",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/re-pair",
+      "operation_id": "repair_remote_node_api_v1_admin_remote_nodes__node_id__re_pair_post",
+      "summary": "Repair Remote Node",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PairRemoteComputeNodeIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/{node_id}/unpair",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/unpair",
+      "operation_id": "unpair_remote_node_api_v1_admin_remote_nodes__node_id__unpair_post",
+      "summary": "Unpair Remote Node",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnpairRemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "POST /api/v1/admin/trainer-plugins/trials",
@@ -38424,182 +38758,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/TrainingNodeProvisionIn"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/training/nodes/ssh-fingerprint",
-      "method": "POST",
-      "path": "/api/v1/admin/training/nodes/ssh-fingerprint",
-      "operation_id": "probe_training_node_ssh_fingerprint_api_v1_admin_training_nodes_ssh_fingerprint_post",
-      "summary": "Probe Training Node Ssh Fingerprint",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeIn"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/training/nodes/{node_id}/data-channel/authorize",
-      "method": "POST",
-      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/authorize",
-      "operation_id": "authorize_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_authorize_post",
-      "summary": "Authorize Training Node Data Channel",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "node_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Node Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response Authorize Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Authorize Post",
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ChannelAuthorization"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/training/nodes/{node_id}/data-channel/disconnect",
-      "method": "POST",
-      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/disconnect",
-      "operation_id": "disconnect_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_disconnect_post",
-      "summary": "Disconnect Training Node Data Channel",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "node_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Node Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response Disconnect Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Disconnect Post",
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": false,
-        "content": {
-          "application/json": {
-            "schema": {
-              "title": "Body",
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/TrainingNodeDataChannelDisconnectIn"
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           }
         }
@@ -58656,65 +58814,6 @@
       }
     },
     {
-      "name": "PUT /api/v1/admin/inference-data-channels/{registry_id}/storage-host",
-      "method": "PUT",
-      "path": "/api/v1/admin/inference-data-channels/{registry_id}/storage-host",
-      "operation_id": "configure_inference_storage_host_api_v1_admin_inference_data_channels__registry_id__storage_host_put",
-      "summary": "Configure Inference Storage Host",
-      "description": "Configure or clear the target-reachable object storage host:port for direct short-lived signing.",
-      "tags": [
-        "admin-inference-data-channels"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "registry_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Registry Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ConfigureStorageHostIn"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets",
       "method": "PUT",
       "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets",
@@ -59098,66 +59197,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PluginUpdatePolicyIn"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "PUT /api/v1/admin/training/nodes/{node_id}/data-channel/storage-host",
-      "method": "PUT",
-      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/storage-host",
-      "operation_id": "set_training_node_storage_host_api_v1_admin_training_nodes__node_id__data_channel_storage_host_put",
-      "summary": "Set Training Node Storage Host",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "node_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Node Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response Set Training Node Storage Host Api V1 Admin Training Nodes  Node Id  Data Channel Storage Host Put",
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/TrainingNodeDataChannelStorageHostIn"
             }
           }
         }

@@ -14,7 +14,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
@@ -34,6 +33,7 @@ from yoao_inference_contract.plugin import (
 )
 
 from app.api.v1 import admin_plugin_deployments as deployments_api
+from app.api.v1 import admin_remote_nodes as remote_nodes_api
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db, require_plugin_deployer_auth
 from app.services.identity_contracts import IdentityActorFacts
@@ -42,10 +42,12 @@ from app.services.plugin_deploy_operations import (
     DeployerValidationError,
     PluginDeployJobStore,
 )
-from app.services.ssh_ephemeral_credentials import (
-    EphemeralSshCredential,
-    EphemeralSshVault,
-    ssh_ephemeral_vault,
+from app.services.remote_compute_nodes import (
+    RemoteNodeError,
+    build_restricted_authorized_keys_line,
+    generate_node_ed25519_keypair,
+    unwrap_node_private_key,
+    wrap_node_private_key,
 )
 
 import importlib.util
@@ -441,65 +443,33 @@ def _make_rsa_key() -> tuple[paramiko.PKey, str]:
     return key, fp
 
 
-def test_ephemeral_vault_scoping_single_consume_ttl_and_redaction() -> None:
-    vault = EphemeralSshVault(default_ttl_seconds=60.0)
-    cred = EphemeralSshCredential(
-        auth_method="password", password="super-secret-password"
-    )
-    assert "super-secret-password" not in repr(cred)
-    assert "super-secret-password" not in str(cred)
+def test_paired_node_keypair_wrap_unwrap_and_revocation_guard() -> None:
+    node_id = uuid.uuid4()
+    pub, priv, key_fp, comment = generate_node_ed25519_keypair(node_id, 1)
+    assert pub.startswith("ssh-ed25519 ")
+    assert "BEGIN OPENSSH PRIVATE KEY" in priv
+    assert key_fp.startswith("SHA256:")
+    assert comment == f"yoao-node:{node_id}:g1"
 
-    inst_id = str(uuid.uuid4())
-    cid = vault.put(
-        cred,
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
+    restricted = build_restricted_authorized_keys_line(pub, comment)
+    assert restricted.startswith(
+        'restrict,port-forwarding,permitlisten="127.0.0.1:*" ssh-ed25519 '
     )
-    assert vault.consume(cid, deployment="local") is None
-    assert vault.consume(cid, deployment="other-node") is None
-    assert vault.consume(cid, deployment="local", action="deploy_inference_ssh") is None
-    assert (
-        vault.consume(
-            cid,
-            deployment="local",
-            action="manage_inference_ssh",
-        )
-        is None
-    )
-    assert (
-        vault.consume(
-            cid,
-            deployment="local",
-            action="manage_inference_ssh",
-            installation_id=str(uuid.uuid4()),
-        )
-        is None
-    )
-    consumed = vault.consume(
-        cid,
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
-    assert consumed is not None
-    assert consumed.password == "super-secret-password"
-    assert (
-        vault.consume(
-            cid,
-            deployment="local",
-            action="manage_inference_ssh",
-            installation_id=inst_id,
-        )
-        is None
-    )
+    assert comment in restricted
 
-    short_cid = vault.put(cred, deployment="local", ttl_seconds=1.0)
-    with patch(
-        "app.services.ssh_ephemeral_credentials.time.monotonic",
-        return_value=time.monotonic() + 5.0,
-    ):
-        assert vault.consume(short_cid, deployment="local") is None
+    wrapped = wrap_node_private_key(priv)
+    assert wrapped != priv
+    assert "BEGIN OPENSSH PRIVATE KEY" not in wrapped
+    assert unwrap_node_private_key(wrapped) == priv
+
+    with pytest.raises(RemoteNodeError) as revoked_exc:
+        unwrap_node_private_key("")
+    assert revoked_exc.value.code == "remote_node_key_revoked"
+    assert revoked_exc.value.status_code == 409
+
+    with pytest.raises(RemoteNodeError) as tampered_exc:
+        unwrap_node_private_key(wrapped[:-4] + "AAAA")
+    assert tampered_exc.value.code == "remote_node_key_decrypt_failed"
 
 
 def test_strict_host_key_policy_rejects_changed_fingerprint() -> None:
@@ -810,10 +780,13 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
             return 0, "", ""
         return 0, "", ""
 
-    vault = EphemeralSshVault(default_ttl_seconds=60.0)
+    remote_node_id = str(uuid.uuid4())
+    paired_priv_key = "-----BEGIN OPENSSH PRIVATE KEY-----\npaired-container-key\n-----END OPENSSH PRIVATE KEY-----\n"
 
     def _open_client(**kwargs):
         assert kwargs["expected_fingerprint"] == fp
+        assert kwargs["auth_method"] == "private_key"
+        assert kwargs["private_key"] == paired_priv_key
         c = _FakeSshClient(_ssh_handler)
         opened_clients.append(c)
         return c
@@ -840,30 +813,26 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
         api_token="runner-secret-api-token",
         runtime=MagicMock(),
         retirement_checker=lambda _id: None,
-        ssh_credential_consumer=lambda cid, **kw: (
-            vault.consume(cid, **kw).__dict__  # type: ignore[union-attr]
-        ),
+        ssh_credential_consumer=lambda nid, **kw: {
+            "remote_node_id": nid,
+            "auth_method": "private_key",
+            "ssh_private_key": paired_priv_key,
+        },
         ssh_client_factory=_open_client,
         remote_endpoint_prober=_probe_remote,
     )
     runner.write_heartbeat()
 
-    cred_deploy = vault.put(
-        EphemeralSshCredential(auth_method="password", password="OneTimePw123!"),
-        deployment="local",
-        action="deploy_inference_ssh",
-    )
     deploy_job = store.reserve(
         action="deploy_inference_ssh",
         payload={
             "catalog_id": "rapidocr",
             "name": "remote-ocr-ssh",
+            "remote_node_id": remote_node_id,
             "ssh_host": "192.168.10.50",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": cred_deploy,
             "runtime_mode": "container",
             "image": image_ref,
             "host_port": 8005,
@@ -890,14 +859,15 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
     assert opened_clients[-1].closed is True
     assert plugins_api.calls == [("prepare", inst_id), ("activate", inst_id)]
     for sftp_content in opened_clients[-1].sftp_files.values():
-        assert b"OneTimePw123!" not in sftp_content
+        assert b"paired-container-key" not in sftp_content
 
     hb = store.heartbeat("local")
     assert hb is not None
     assert inst_id in hb["owned_installations"]
     assert len(hb["ssh_targets"]) == 1
     assert hb["ssh_targets"][0]["installation_id"] == inst_id
-    assert "OneTimePw123!" not in json.dumps(hb)
+    assert hb["ssh_targets"][0]["remote_node_id"] == remote_node_id
+    assert "paired-container-key" not in json.dumps(hb)
 
     local_stop_job = store.reserve(
         action="stop_inference_container",
@@ -913,23 +883,16 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
     assert "SSH 重新授权" in (rejected_local["error"] or "")
     assert rejected_local["requires_inspection"] is False
 
-    cred_logs = vault.put(
-        EphemeralSshCredential(auth_method="password", password="OneTimePw123!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     logs_job = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": remote_node_id,
             "expected_revision": 2,
             "ssh_host": "192.168.10.50",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": cred_logs,
             "runtime_mode": "container",
             "operation": "logs",
             "tail": 50,
@@ -948,23 +911,16 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
     assert "[REDACTED]" in joined_logs
     assert opened_clients[-1].closed is True
 
-    cred_restart = vault.put(
-        EphemeralSshCredential(auth_method="password", password="OneTimePw123!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     restart_job = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": remote_node_id,
             "expected_revision": 2,
             "ssh_host": "192.168.10.50",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": cred_restart,
             "runtime_mode": "container",
             "operation": "restart",
         },
@@ -983,23 +939,16 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
     assert done_restart["result"]["revision"] == 5
 
     remote_state["foreign_replace_cid"] = "f" * 64
-    cred_tampered = vault.put(
-        EphemeralSshCredential(auth_method="password", password="OneTimePw123!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     tampered_job = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": remote_node_id,
             "expected_revision": 5,
             "ssh_host": "192.168.10.50",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": cred_tampered,
             "runtime_mode": "container",
             "operation": "uninstall",
         },
@@ -1017,23 +966,16 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
     remote_state["foreign_replace_cid"] = None
 
     remote_state["fail_remove"] = True
-    cred_stuck = vault.put(
-        EphemeralSshCredential(auth_method="password", password="OneTimePw123!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     stuck_job = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": remote_node_id,
             "expected_revision": 5,
             "ssh_host": "192.168.10.50",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": cred_stuck,
             "runtime_mode": "container",
             "operation": "uninstall",
         },
@@ -1051,23 +993,16 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
     remote_state["fail_remove"] = False
     store.acknowledge(stuck_job["id"])
     cur_rev = plugins_api.get(inst_id).installation.revision
-    cred_uninstall = vault.put(
-        EphemeralSshCredential(auth_method="password", password="OneTimePw123!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     uninstall_job = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": remote_node_id,
             "expected_revision": cur_rev,
             "ssh_host": "192.168.10.50",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": cred_uninstall,
             "runtime_mode": "container",
             "operation": "uninstall",
         },
@@ -1188,7 +1123,7 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
             return 0, "", ""
         return 0, "", ""
 
-    vault = EphemeralSshVault(default_ttl_seconds=60.0)
+    uv_remote_node_id = str(uuid.uuid4())
     runner = runner_mod.PluginDeployerRunner(
         deployment="local",
         api_url="http://127.0.0.1:8000",
@@ -1202,9 +1137,11 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
         api_token="runner-api-tok",
         runtime=MagicMock(),
         retirement_checker=lambda _id: None,
-        ssh_credential_consumer=lambda cid, **kw: (
-            vault.consume(cid, **kw).__dict__  # type: ignore[union-attr]
-        ),
+        ssh_credential_consumer=lambda nid, **kw: {
+            "remote_node_id": nid,
+            "auth_method": "private_key",
+            "ssh_private_key": "paired-uv-private-key",
+        },
         ssh_client_factory=lambda **_kw: _FakeSshClient(_uv_ssh_handler),
         remote_endpoint_prober=lambda _h, _p, _t: (
             {"ready": True, "compute": {"effective_device": "cpu"}},
@@ -1213,22 +1150,16 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     )
     runner.write_heartbeat()
 
-    c1 = vault.put(
-        EphemeralSshCredential(auth_method="password", password="UvPass!"),
-        deployment="local",
-        action="deploy_inference_ssh",
-    )
     j_uv = store.reserve(
         action="deploy_inference_ssh",
         payload={
             "catalog_id": "rapidocr",
             "name": "remote-uv-ocr",
+            "remote_node_id": uv_remote_node_id,
             "ssh_host": "192.168.10.60",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": c1,
             "runtime_mode": "uv_venv",
             "package_path": "/opt/yoao-plugins/rapidocr",
             "host_port": 8006,
@@ -1251,23 +1182,16 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     assert uv_res["failed_direction"] == "remote_to_platform"
     assert uv_remote["venv_builds"] == 1
 
-    c_restart = vault.put(
-        EphemeralSshCredential(auth_method="password", password="UvPass!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     j_restart = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": uv_remote_node_id,
             "expected_revision": 2,
             "ssh_host": "192.168.10.60",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": c_restart,
             "runtime_mode": "uv_venv",
             "operation": "restart",
         },
@@ -1286,23 +1210,16 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     assert uv_remote["venv_builds"] == 1
 
     uv_remote["reused_pid_ticks"] = "111111"
-    c_pid_reuse = vault.put(
-        EphemeralSshCredential(auth_method="password", password="UvPass!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     j_pid_reuse = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": uv_remote_node_id,
             "expected_revision": 5,
             "ssh_host": "192.168.10.60",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": c_pid_reuse,
             "runtime_mode": "uv_venv",
             "operation": "uninstall",
         },
@@ -1319,22 +1236,15 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     assert uv_remote["alive"] is True
 
     uv_remote["reused_pid_ticks"] = None
-    c_uv_uninst = vault.put(
-        EphemeralSshCredential(auth_method="password", password="UvPass4!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     j_uv_uninst = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": uv_remote_node_id,
             "ssh_host": "192.168.10.60",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": c_uv_uninst,
             "runtime_mode": "uv_venv",
             "operation": "uninstall",
         },
@@ -1648,7 +1558,7 @@ def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
             )
         return 0, "", ""
 
-    vault = EphemeralSshVault(default_ttl_seconds=60.0)
+    reconcile_node_id = str(uuid.uuid4())
     runner = runner_mod.PluginDeployerRunner(
         deployment="local",
         api_url="http://192.168.10.1:8000",
@@ -1660,9 +1570,11 @@ def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
         api_client=SimpleNamespace(plugins=plugins_api),
         api_token="runner-tok",
         runtime=MagicMock(),
-        ssh_credential_consumer=lambda cid, **kw: (
-            vault.consume(cid, **kw).__dict__  # type: ignore[union-attr]
-        ),
+        ssh_credential_consumer=lambda nid, **kw: {
+            "remote_node_id": nid,
+            "auth_method": "private_key",
+            "ssh_private_key": "paired-reconcile-key",
+        },
         ssh_client_factory=lambda **_kw: _FakeSshClient(_reconcile_ssh_handler),
         remote_endpoint_prober=lambda _h, _p, _t: (
             {"ready": True, "compute": {"effective_device": "cpu"}},
@@ -1675,12 +1587,11 @@ def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
         action="deploy_inference_ssh",
         payload={
             "name": "lost-receipt-ocr",
+            "remote_node_id": reconcile_node_id,
             "ssh_host": "192.168.10.70",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": str(uuid.uuid4()),
             "runtime_mode": "container",
             "image": image_ref,
             "host_port": 8007,
@@ -1708,11 +1619,12 @@ def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
     state_dir.mkdir(mode=0o700, parents=True)
     ssh_target = {
         "installation_id": inst_id,
+        "remote_node_id": reconcile_node_id,
         "ssh_host": "192.168.10.70",
         "ssh_port": 22,
         "ssh_username": "ubuntu",
         "expected_host_key_fingerprint": fp,
-        "auth_method": "password",
+        "auth_method": "private_key",
         "runtime_mode": "container",
         "host_port": 8007,
     }
@@ -1740,23 +1652,16 @@ def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
     runner._save_ssh_target_mapping(inst_id, ssh_target)
     runner.write_heartbeat()
 
-    c_bad = vault.put(
-        EphemeralSshCredential(auth_method="password", password="RecPass!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     j_bad = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": reconcile_node_id,
             "reconcile_job_id": orig_job["id"],
             "ssh_host": "192.168.10.70",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": c_bad,
             "runtime_mode": "container",
             "operation": "recover",
         },
@@ -1773,23 +1678,16 @@ def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
     assert store.read(f"{orig_job['id']}.json")["requires_inspection"] is True
 
     remote_meta["job_id"] = orig_job["id"]
-    c_good = vault.put(
-        EphemeralSshCredential(auth_method="password", password="RecPass!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=inst_id,
-    )
     j_good = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": reconcile_node_id,
             "reconcile_job_id": orig_job["id"],
             "ssh_host": "192.168.10.70",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": c_good,
             "runtime_mode": "container",
             "operation": "recover",
         },
@@ -1811,7 +1709,10 @@ def test_ssh_http_routes_keep_secrets_off_disk_reject_fabricated_ids_and_block_m
     queue_dir = tmp_path / "queue"
     store = PluginDeployJobStore(queue_dir)
     managed_inst_id = str(uuid.uuid4())
+    paired_node_id = uuid.uuid4()
+    meta_node_id = uuid.uuid4()
     fp_value = "SHA256:" + "A" * 43
+    _, secret_priv, _, _ = generate_node_ed25519_keypair(paired_node_id, 1)
     store.record_node_heartbeat(
         {
             "deployment": "local",
@@ -1825,11 +1726,12 @@ def test_ssh_http_routes_keep_secrets_off_disk_reject_fabricated_ids_and_block_m
             "ssh_targets": [
                 {
                     "installation_id": managed_inst_id,
+                    "remote_node_id": str(paired_node_id),
                     "ssh_host": "192.168.1.90",
                     "ssh_port": 22,
                     "ssh_username": "ubuntu",
                     "expected_host_key_fingerprint": fp_value,
-                    "auth_method": "password",
+                    "auth_method": "private_key",
                     "runtime_mode": "container",
                     "host_port": 8005,
                 }
@@ -1852,137 +1754,208 @@ def test_ssh_http_routes_keep_secrets_off_disk_reject_fabricated_ids_and_block_m
 
     test_app = FastAPI()
     test_app.include_router(deployments_api.router, prefix="/api/v1")
+    test_app.include_router(remote_nodes_api.router, prefix="/api/v1")
     test_app.dependency_overrides[get_current_user] = lambda: admin
     test_app.dependency_overrides[require_plugin_deployer_auth] = lambda: admin
     test_app.dependency_overrides[get_db] = lambda: fake_db
 
-    try:
-        with (
-            patch(
-                "app.api.v1.admin_plugin_deployments.AuditService.log",
-                new=AsyncMock(),
-            ),
-            patch(
-                "app.services.ssh_ephemeral_credentials.probe_ssh_host_fingerprint",
-                return_value={
-                    "host": "192.168.1.90",
-                    "port": 22,
-                    "key_type": "ssh-ed25519",
-                    "fingerprint": fp_value,
+    nodes_map = {
+        paired_node_id: {
+            "id": str(paired_node_id),
+            "name": "Remote 90",
+            "ssh_host": "192.168.1.90",
+            "ssh_port": 22,
+            "ssh_username": "ubuntu",
+            "host_key_fingerprint": fp_value,
+            "status": "paired",
+            "key_generation": 1,
+        },
+        meta_node_id: {
+            "id": str(meta_node_id),
+            "name": "Meta Blocked",
+            "ssh_host": "169.254.169.254",
+            "ssh_port": 22,
+            "ssh_username": "ubuntu",
+            "host_key_fingerprint": fp_value,
+            "status": "paired",
+            "key_generation": 1,
+        },
+    }
+
+    async def _fake_get_node(_db, nid: uuid.UUID):
+        return nodes_map.get(nid)
+
+    async def _fake_unwrap(_db, nid: uuid.UUID):
+        row = nodes_map.get(nid)
+        if row is None or row["status"] != "paired":
+            raise RemoteNodeError("remote_node_not_paired", "unpaired", status_code=409)
+        return {
+            "remote_node_id": row["id"],
+            "name": row["name"],
+            "ssh_host": row["ssh_host"],
+            "ssh_port": row["ssh_port"],
+            "ssh_username": row["ssh_username"],
+            "expected_host_key_fingerprint": row["host_key_fingerprint"],
+            "auth_method": "private_key",
+            "ssh_private_key": secret_priv,
+            "key_generation": row["key_generation"],
+            "ssh_key_comment": f"yoao-node:{nid}:g1",
+        }
+
+    with (
+        patch(
+            "app.api.v1.admin_plugin_deployments.AuditService.log",
+            new=AsyncMock(),
+        ),
+        patch(
+            "app.services.remote_compute_nodes.probe_ssh_host_fingerprint",
+            return_value={
+                "host": "192.168.1.90",
+                "port": 22,
+                "key_type": "ssh-ed25519",
+                "fingerprint": fp_value,
+            },
+        ),
+        patch(
+            "app.services.remote_compute_nodes.get_remote_compute_node",
+            side_effect=_fake_get_node,
+        ),
+        patch(
+            "app.services.remote_compute_nodes.unwrap_paired_node_credential_for_runtime",
+            side_effect=_fake_unwrap,
+        ),
+    ):
+        client = TestClient(test_app)
+
+        meta_resp = client.post(
+            "/api/v1/admin/remote-nodes/fingerprint",
+            json={"ssh_host": "169.254.169.254", "ssh_port": 22},
+        )
+        assert meta_resp.status_code == 422
+
+        fp_resp = client.post(
+            "/api/v1/admin/remote-nodes/fingerprint",
+            json={"ssh_host": "192.168.1.90", "ssh_port": 22},
+        )
+        assert fp_resp.status_code == 200
+        assert fp_resp.json()["fingerprint"] == fp_value
+
+        meta_job_resp = client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "deploy_inference_ssh",
+                "expected_deployment": "local",
+                "expected_runner_id": "runner-local-1",
+                "deploy_ssh": {
+                    "name": "meta-blocked",
+                    "remote_node_id": str(meta_node_id),
+                    "runtime_mode": "container",
+                    "image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'b' * 64}",
+                    "host_port": 8005,
                 },
-            ),
-        ):
-            client = TestClient(test_app)
+            },
+        )
+        assert meta_job_resp.status_code == 422
 
-            meta_resp = client.post(
-                "/api/v1/admin/plugin-deployments/ssh/fingerprint",
-                json={"host": "169.254.169.254", "port": 22},
-            )
-            assert meta_resp.status_code == 422
-
-            fp_resp = client.post(
-                "/api/v1/admin/plugin-deployments/ssh/fingerprint",
-                json={"host": "192.168.1.90", "port": 22},
-            )
-            assert fp_resp.status_code == 200
-            assert fp_resp.json()["fingerprint"] == fp_value
-
-            meta_job_resp = client.post(
-                "/api/v1/admin/plugin-deployments/jobs",
-                json={
-                    "action": "deploy_inference_ssh",
-                    "expected_deployment": "local",
-                    "expected_runner_id": "runner-local-1",
-                    "deploy_ssh": {
-                        "name": "meta-blocked",
-                        "ssh_host": "169.254.169.254",
-                        "ssh_port": 22,
-                        "ssh_username": "ubuntu",
-                        "expected_host_key_fingerprint": fp_value,
-                        "auth_method": "password",
-                        "ssh_password": "pw",
-                        "runtime_mode": "container",
-                        "image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'b' * 64}",
-                        "host_port": 8005,
-                    },
+        raw_pw_resp = client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "deploy_inference_ssh",
+                "expected_deployment": "local",
+                "expected_runner_id": "runner-local-1",
+                "deploy_ssh": {
+                    "name": "raw-pw-rejected",
+                    "remote_node_id": str(paired_node_id),
+                    "ssh_password": "pw",
+                    "runtime_mode": "container",
+                    "image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'b' * 64}",
+                    "host_port": 8005,
                 },
-            )
-            assert meta_job_resp.status_code == 422
+            },
+        )
+        assert raw_pw_resp.status_code == 422
 
-            fake_id_resp = client.post(
-                "/api/v1/admin/plugin-deployments/jobs",
-                json={
-                    "action": "manage_inference_ssh",
-                    "expected_deployment": "local",
-                    "expected_runner_id": "runner-local-1",
-                    "manage_ssh": {
-                        "installation_id": "ssh-abc123",
-                        "ssh_host": "192.168.1.90",
-                        "ssh_port": 22,
-                        "ssh_username": "ubuntu",
-                        "expected_host_key_fingerprint": fp_value,
-                        "auth_method": "password",
-                        "ssh_password": "pw",
-                        "runtime_mode": "container",
-                        "operation": "logs",
-                    },
+        fake_id_resp = client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "manage_inference_ssh",
+                "expected_deployment": "local",
+                "expected_runner_id": "runner-local-1",
+                "manage_ssh": {
+                    "installation_id": "ssh-abc123",
+                    "remote_node_id": str(paired_node_id),
+                    "runtime_mode": "container",
+                    "operation": "logs",
                 },
-            )
-            assert fake_id_resp.status_code == 422
+            },
+        )
+        assert fake_id_resp.status_code == 422
 
-            secret_pw = "Temp-Ssh-Pass-987654!"
-            submit_resp = client.post(
-                "/api/v1/admin/plugin-deployments/jobs",
-                json={
-                    "action": "deploy_inference_ssh",
-                    "expected_deployment": "local",
-                    "expected_runner_id": "runner-local-1",
-                    "deploy_ssh": {
-                        "name": "remote-ocr",
-                        "ssh_host": "192.168.1.90",
-                        "ssh_port": 22,
-                        "ssh_username": "ubuntu",
-                        "expected_host_key_fingerprint": fp_value,
-                        "auth_method": "password",
-                        "ssh_password": secret_pw,
-                        "runtime_mode": "container",
-                        "image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'b' * 64}",
-                        "host_port": 8005,
-                        "source_tier": "official",
-                    },
+        submit_resp = client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            json={
+                "action": "deploy_inference_ssh",
+                "expected_deployment": "local",
+                "expected_runner_id": "runner-local-1",
+                "deploy_ssh": {
+                    "name": "remote-ocr",
+                    "remote_node_id": str(paired_node_id),
+                    "runtime_mode": "container",
+                    "image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'b' * 64}",
+                    "host_port": 8005,
+                    "source_tier": "official",
                 },
-            )
-            assert submit_resp.status_code == 202
-            job_data = submit_resp.json()
-            assert secret_pw not in json.dumps(job_data)
+            },
+        )
+        assert submit_resp.status_code == 202
+        job_data = submit_resp.json()
+        assert secret_priv not in json.dumps(job_data)
 
-            job_file = queue_dir / f"{job_data['id']}.json"
-            raw_disk = job_file.read_text(encoding="utf-8")
-            assert secret_pw not in raw_disk
-            assert "ssh_password" not in raw_disk
-            persisted = json.loads(raw_disk)
-            cred_id = persisted["payload"]["ephemeral_credential_id"]
+        job_file = queue_dir / f"{job_data['id']}.json"
+        raw_disk = job_file.read_text(encoding="utf-8")
+        assert secret_priv not in raw_disk
+        assert "ssh_password" not in raw_disk
+        assert "ssh_private_key" not in raw_disk
+        persisted = json.loads(raw_disk)
+        assert persisted["payload"]["remote_node_id"] == str(paired_node_id)
 
-            consume_wrong = client.post(
-                f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{cred_id}/consume",
-                json={"deployment": "wrong-node"},
-            )
-            assert consume_wrong.status_code == 404
+        claimed = store.claim_next_job(deployment="local", runner_id="runner-local-1")
+        assert claimed is not None and claimed["id"] == job_data["id"]
 
-            consume_ok = client.post(
-                f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{cred_id}/consume",
-                json={"deployment": "local", "action": "deploy_inference_ssh"},
-            )
-            assert consume_ok.status_code == 200
-            assert consume_ok.json()["password"] == secret_pw
+        cred_wrong = client.post(
+            "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+            json={
+                "job_id": job_data["id"],
+                "deployment": "wrong-node",
+                "runner_id": "runner-local-1",
+                "remote_node_id": str(paired_node_id),
+            },
+        )
+        assert cred_wrong.status_code == 409
 
-            consume_twice = client.post(
-                f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{cred_id}/consume",
-                json={"deployment": "local"},
-            )
-            assert consume_twice.status_code == 404
-    finally:
-        ssh_ephemeral_vault._entries.clear()
+        cred_ok = client.post(
+            "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+            json={
+                "job_id": job_data["id"],
+                "deployment": "local",
+                "runner_id": "runner-local-1",
+                "remote_node_id": str(paired_node_id),
+            },
+        )
+        assert cred_ok.status_code == 200
+        assert cred_ok.json()["ssh_private_key"] == secret_priv
+
+        nodes_map[paired_node_id]["status"] = "unpaired"
+        cred_revoked = client.post(
+            "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+            json={
+                "job_id": job_data["id"],
+                "deployment": "local",
+                "runner_id": "runner-local-1",
+                "remote_node_id": str(paired_node_id),
+            },
+        )
+        assert cred_revoked.status_code == 409
 
 
 def test_store_rejects_raw_ssh_secret_and_unowned_manage_target(tmp_path: Path) -> None:
@@ -2003,13 +1976,12 @@ def test_store_rejects_raw_ssh_secret_and_unowned_manage_target(tmp_path: Path) 
             action="deploy_inference_ssh",
             payload={
                 "name": "bad",
+                "remote_node_id": str(uuid.uuid4()),
                 "ssh_host": "192.168.1.90",
                 "ssh_port": 22,
                 "ssh_username": "ubuntu",
                 "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
-                "auth_method": "password",
                 "ssh_password": "leaked-password",
-                "ephemeral_credential_id": str(uuid.uuid4()),
                 "runtime_mode": "container",
                 "image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'a' * 64}",
                 "host_port": 8005,
@@ -2025,13 +1997,12 @@ def test_store_rejects_raw_ssh_secret_and_unowned_manage_target(tmp_path: Path) 
             action="manage_inference_ssh",
             payload={
                 "installation_id": str(uuid.uuid4()),
+                "remote_node_id": str(uuid.uuid4()),
                 "expected_revision": 1,
                 "ssh_host": "192.168.1.90",
                 "ssh_port": 22,
                 "ssh_username": "ubuntu",
                 "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
-                "auth_method": "password",
-                "ephemeral_credential_id": str(uuid.uuid4()),
                 "runtime_mode": "container",
                 "operation": "logs",
             },
@@ -2130,7 +2101,7 @@ def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retr
             return 0, "", ""
         return 0, "", ""
 
-    vault = EphemeralSshVault(default_ttl_seconds=60.0)
+    drop_node_id = str(uuid.uuid4())
     runner = runner_mod.PluginDeployerRunner(
         deployment="local",
         api_url="http://127.0.0.1:8000",
@@ -2143,9 +2114,11 @@ def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retr
         api_token="runner-api-tok",
         runtime=MagicMock(),
         retirement_checker=lambda _id: None,
-        ssh_credential_consumer=lambda cid, **kw: (
-            vault.consume(cid, **kw).__dict__  # type: ignore[union-attr]
-        ),
+        ssh_credential_consumer=lambda nid, **kw: {
+            "remote_node_id": nid,
+            "auth_method": "private_key",
+            "ssh_private_key": "paired-drop-key",
+        },
         ssh_client_factory=lambda **_kw: _FakeSshClient(_drop_handler),
         remote_endpoint_prober=lambda _h, _p, _t: (
             {"ready": True, "compute": {"effective_device": "cpu"}},
@@ -2154,22 +2127,16 @@ def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retr
     )
     runner.write_heartbeat()
 
-    c1 = vault.put(
-        EphemeralSshCredential(auth_method="password", password="DropPass1!"),
-        deployment="local",
-        action="deploy_inference_ssh",
-    )
     j1 = store.reserve(
         action="deploy_inference_ssh",
         payload={
             "catalog_id": "rapidocr",
             "name": "remote-drop-ocr",
+            "remote_node_id": drop_node_id,
             "ssh_host": "192.168.10.95",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": c1,
             "runtime_mode": "container",
             "image": image_ref,
             "host_port": 8015,
@@ -2191,23 +2158,17 @@ def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retr
     assert plugins_api.get(prepared_inst_id).installation.status == "prepared"
     assert ("cancel_prepared", prepared_inst_id) not in plugins_api.calls
 
-    c_dup = vault.put(
-        EphemeralSshCredential(auth_method="password", password="DropPass2!"),
-        deployment="local",
-        action="deploy_inference_ssh",
-    )
     with pytest.raises(DeployerConflict):
         store.reserve(
             action="deploy_inference_ssh",
             payload={
                 "catalog_id": "rapidocr",
                 "name": "remote-drop-ocr",
+                "remote_node_id": drop_node_id,
                 "ssh_host": "192.168.10.95",
                 "ssh_port": 22,
                 "ssh_username": "ubuntu",
                 "expected_host_key_fingerprint": fp,
-                "auth_method": "password",
-                "ephemeral_credential_id": c_dup,
                 "runtime_mode": "container",
                 "image": image_ref,
                 "host_port": 8015,
@@ -2222,23 +2183,16 @@ def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retr
 
     remote_box["drop_ssh"] = False
     runner.write_heartbeat()
-    c_cleanup = vault.put(
-        EphemeralSshCredential(auth_method="password", password="DropPass3!"),
-        deployment="local",
-        action="manage_inference_ssh",
-        installation_id=prepared_inst_id,
-    )
     j_cleanup = store.reserve(
         action="manage_inference_ssh",
         payload={
             "installation_id": prepared_inst_id,
+            "remote_node_id": drop_node_id,
             "expected_revision": 1,
             "ssh_host": "192.168.10.95",
             "ssh_port": 22,
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": c_cleanup,
             "runtime_mode": "container",
             "operation": "uninstall",
         },
@@ -2549,8 +2503,6 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
         }
 
     def _fake_manage_remote(client, *, operation: str, restart_spec=None, **kw):
-        if operation == "reauth_preflight":
-            return {"ok": True, "container_id": remote_state["cid"]}
         if operation == "restart":
             remote_state["cid"] = cid_gen2
             remote_state["last_job_id"] = (restart_spec or {}).get("job_id")
@@ -2582,6 +2534,11 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
     monkeypatch.setattr(
         plugin_ssh_deployer, "manage_remote_instance", _fake_manage_remote
     )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "verify_remote_instance_identity",
+        lambda *a, **k: {"ok": True, "container_id": remote_state["cid"]},
+    )
 
     creds_seen: list[dict] = []
 
@@ -2590,8 +2547,14 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
             raise plugin_ssh_deployer.SshDeployError("SSH 主机指纹不匹配，拒绝接管")
         return _FakeSshClient(_inspect_launch)
 
-    def _consume_cred(cid: str, **kw):
-        return {"auth_method": "password", "password": f"one-time-pw-{cid}"}
+    r3_node_id = str(uuid.uuid4())
+
+    def _consume_cred(nid: str, **kw):
+        return {
+            "remote_node_id": nid,
+            "auth_method": "private_key",
+            "ssh_private_key": f"paired-priv-key-{nid}",
+        }
 
     fail_next_activate = {"flag": False}
     orig_activate = plugins_api.activate
@@ -2634,12 +2597,11 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
         payload={
             "name": "rapidocr-ssh-r3",
             "image": pinned_img,
+            "remote_node_id": r3_node_id,
             "ssh_host": "10.20.0.88",
             "ssh_port": 22,
             "ssh_username": "yoao",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": "cred-deploy-1",
             "runtime_mode": "container",
             "host_port": 18220,
             "cpus": 2,
@@ -2661,14 +2623,13 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": r3_node_id,
             "expected_revision": rev_v1,
             "expected_launch_identity": {"container_id": cid_gen1},
             "ssh_host": "10.20.0.88",
             "ssh_port": 22,
             "ssh_username": "yoao",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": "cred-restart-1",
             "runtime_mode": "container",
             "operation": "restart",
         },
@@ -2695,13 +2656,12 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
             action="manage_inference_ssh",
             payload={
                 "installation_id": inst_id,
+                "remote_node_id": r3_node_id,
                 "expected_revision": plugins_api.get(inst_id).installation.revision,
                 "ssh_host": "10.20.0.88",
                 "ssh_port": 22,
                 "ssh_username": "yoao",
                 "expected_host_key_fingerprint": fp,
-                "auth_method": "password",
-                "ephemeral_credential_id": str(uuid.uuid4()),
                 "runtime_mode": "container",
                 "operation": operation,
                 **overrides,
@@ -2722,7 +2682,9 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
             reserve("recover", **(recovery | invalid))
     with pytest.raises(DeployerValidationError):
         reserve("recover")
-    for op in ("logs", "reauth_preflight", "stop", "uninstall"):
+    with pytest.raises(DeployerValidationError):
+        reserve("reauth_preflight")
+    for op in ("logs", "stop", "uninstall"):
         with pytest.raises(DeployerValidationError):
             reserve(op, **recovery)
     assert creds_seen[-1] == {}
@@ -2739,26 +2701,26 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
     assert [j["id"] for j in store.pending_inspection_jobs(deployment="ssh-r3")] == [
         restart_job["id"]
     ]
-    for op in ("logs", "reauth_preflight"):
-        read_job = reserve(op)
-        store.publish(read_job["id"])
-        finished = runner.poll_once()
-        assert (
-            finished["status"] == "succeeded"
-            and finished["result"]["status"] == "disabled"
-        )
-        assert plugins_api.get(inst_id) == before
-        assert (
-            json.loads((state_root / inst_id / "receipt.json").read_text())
-            == receipt_after_drop
-        )
-        assert [
-            j["id"] for j in store.pending_inspection_jobs(deployment="ssh-r3")
-        ] == [restart_job["id"]]
-        assert remote_state["stop_calls"] == []
+    read_job = reserve("logs")
+    store.publish(read_job["id"])
+    finished = runner.poll_once()
+    assert (
+        finished["status"] == "succeeded" and finished["result"]["status"] == "disabled"
+    )
+    assert plugins_api.get(inst_id) == before
+    assert (
+        json.loads((state_root / inst_id / "receipt.json").read_text())
+        == receipt_after_drop
+    )
+    assert [j["id"] for j in store.pending_inspection_jobs(deployment="ssh-r3")] == [
+        restart_job["id"]
+    ]
+    assert remote_state["stop_calls"] == []
     for p in state_root.rglob("*"):
         if p.is_file():
-            assert "one-time-pw-" not in p.read_text(encoding="utf-8", errors="ignore")
+            assert "paired-priv-key-" not in p.read_text(
+                encoding="utf-8", errors="ignore"
+            )
 
     remote_state["cid"] = cid_gen1
     mismatch = reserve("recover", **recovery)
@@ -2790,14 +2752,13 @@ def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_re
             action="manage_inference_ssh",
             payload={
                 "installation_id": inst_id,
+                "remote_node_id": r3_node_id,
                 "expected_revision": rev_v1,
                 "expected_launch_identity": {"container_id": cid_gen1},
                 "ssh_host": "10.20.0.88",
                 "ssh_port": 22,
                 "ssh_username": "yoao",
                 "expected_host_key_fingerprint": fp,
-                "auth_method": "password",
-                "ephemeral_credential_id": f"cred-stale-{stale_op}",
                 "runtime_mode": "container",
                 "operation": stale_op,
             },
@@ -3387,8 +3348,6 @@ def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualificati
         }
 
     def _fake_manage_remote(client, *, operation: str, restart_spec=None, **kw):
-        if operation == "reauth_preflight":
-            return {"ok": True, "container_id": "1" * 64}
         if operation == "restart":
             assert restart_spec is not None and restart_spec.get("qualification_sha256")
             if len(qual_runs) > 1:
@@ -3445,6 +3404,11 @@ def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualificati
     monkeypatch.setattr(
         plugin_ssh_deployer, "manage_remote_instance", _fake_manage_remote
     )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "verify_remote_instance_identity",
+        lambda *a, **k: {"ok": True, "container_id": "1" * 64},
+    )
 
     def inspect_launch(cmd, _client):
         if lose_launch:
@@ -3457,6 +3421,7 @@ def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualificati
             )
         return 1, "", ""
 
+    r4_node_id = str(uuid.uuid4())
     runner = runner_mod.PluginDeployerRunner(
         deployment="ssh-r4",
         api_url="http://127.0.0.1:8000",
@@ -3467,9 +3432,10 @@ def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualificati
         allowed_ports=[18230],
         api_client=SimpleNamespace(plugins=plugins_api),
         runtime=SimpleNamespace(),
-        ssh_credential_consumer=lambda cid, **kw: {
-            "auth_method": "password",
-            "password": f"pw-{cid}",
+        ssh_credential_consumer=lambda nid, **kw: {
+            "remote_node_id": nid,
+            "auth_method": "private_key",
+            "ssh_private_key": f"paired-r4-key-{nid}",
         },
         ssh_client_factory=lambda **kw: _FakeSshClient(inspect_launch),
         remote_endpoint_prober=lambda h, p, tok: (
@@ -3486,12 +3452,11 @@ def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualificati
         payload={
             "name": "libreyolo-ssh-cuda",
             "image": pinned_img,
+            "remote_node_id": r4_node_id,
             "ssh_host": "10.20.0.88",
             "ssh_port": 22,
             "ssh_username": "yoao",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": "cred-r4-1",
             "runtime_mode": "container",
             "host_port": 18230,
             "cpus": 2,
@@ -3529,13 +3494,12 @@ def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualificati
         action="manage_inference_ssh",
         payload={
             "installation_id": inst_id,
+            "remote_node_id": r4_node_id,
             "expected_revision": plugins_api.get(inst_id).installation.revision,
             "ssh_host": "10.20.0.88",
             "ssh_port": 22,
             "ssh_username": "yoao",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": "cred-r4-2",
             "runtime_mode": "container",
             "operation": "restart",
         },
@@ -3563,7 +3527,6 @@ def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualificati
                 **j_restart["payload"],
                 "operation": operation,
                 "expected_revision": plugins_api.get(inst_id).installation.revision,
-                "ephemeral_credential_id": str(uuid.uuid4()),
                 **extra,
             },
             requested_by_id=str(uuid.uuid4()),
@@ -3674,12 +3637,11 @@ def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualificati
             "target_version": "1.0.1",
             "update_strategy": "drain_and_replace",
             "confirm_interruption": True,
+            "remote_node_id": r4_node_id,
             "ssh_host": "10.20.0.88",
             "ssh_port": 22,
             "ssh_username": "yoao",
             "expected_host_key_fingerprint": fp,
-            "auth_method": "password",
-            "ephemeral_credential_id": "cred-r4-5",
             "runtime_mode": "container",
         },
         requested_by_id=str(uuid.uuid4()),
@@ -3838,11 +3800,15 @@ def test_runner_channel_jobs_verify_remote_bytes_and_bound_their_lifetime(
     training = mode == "training"
     target = {"node_id": "node-17"} if training else {"registry_id": str(uuid.uuid4())}
     kind = "training" if training else "inference"
-    credential_id, job_id = str(uuid.uuid4()), str(uuid.uuid4())
+    remote_node_id, job_id = str(uuid.uuid4()), str(uuid.uuid4())
     token = "probe_" + secrets.token_urlsafe(32)
     probe = secrets.token_bytes(64)
     slot_token, preview_token = secrets.token_hex(32), secrets.token_hex(32)
-    password = secrets.token_hex(16)
+    private_key = (
+        "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+        + secrets.token_hex(16)
+        + "\n-----END OPENSSH PRIVATE KEY-----\n"
+    )
     host = {
         "ssh_host": "192.168.1.90",
         "ssh_port": 22,
@@ -3855,12 +3821,11 @@ def test_runner_channel_jobs_verify_remote_bytes_and_bound_their_lifetime(
     payload = {
         **target,
         **host,
+        "remote_node_id": remote_node_id,
         "remote_bind_port": port,
         "channel_epoch": 3,
         "ttl_seconds": 300,
-        "auth_method": "password",
         "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
-        "ephemeral_credential_id": credential_id,
     }
     if failure == "expired":
         payload["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
@@ -3977,12 +3942,15 @@ def test_runner_channel_jobs_verify_remote_bytes_and_bound_their_lifetime(
             if route == f"jobs/{job['id']}/progress":
                 job.update(data)
                 return self.respond(job)
-            if route == f"ephemeral-credentials/{credential_id}/consume":
+            if route == "paired-node-credentials":
                 consumed.append(data)
                 return self.respond(
                     {
-                        "auth_method": "password",
-                        "password": password,
+                        "remote_node_id": remote_node_id,
+                        **host,
+                        "auth_method": "private_key",
+                        "ssh_private_key": private_key,
+                        "key_generation": 1,
                         "probe_token": None if failure == "missing_token" else token,
                         "probe_sha256": None
                         if failure == "missing_digest"
@@ -4002,7 +3970,7 @@ def test_runner_channel_jobs_verify_remote_bytes_and_bound_their_lifetime(
     worker.start()
 
     def connect(**kwargs):
-        assert kwargs["password"] == password
+        assert kwargs["private_key"] == private_key
         return ssh
 
     store = PluginDeployJobStore(tmp_path / "queue") if training else None
@@ -4051,13 +4019,13 @@ def test_runner_channel_jobs_verify_remote_bytes_and_bound_their_lifetime(
             return
         assert consumed == [
             {
+                "job_id": job_id,
                 "deployment": "ssh-chan",
                 "runner_id": "test-runner",
-                "action": action,
-                "job_id": job_id,
+                "remote_node_id": remote_node_id,
             }
         ]
-        for secret in (password, slot_token, token):
+        for secret in (private_key, slot_token, token):
             assert secret not in json.dumps([finished, reports, ssh.commands])
         if failure:
             assert finished["status"] == "failed"

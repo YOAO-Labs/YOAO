@@ -26,6 +26,11 @@ import {
   type PluginSshTargetOut,
   type SshManageOperation,
 } from "@/api/adminPluginDeployments";
+import {
+  adminRemoteNodesApi,
+  adminRemoteNodesListQueryKey,
+  findPairedRemoteNodeForTarget,
+} from "@/api/adminRemoteNodes";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { authApi, type CustomThemePluginPreference, type UserPreferences } from "@/api/auth";
 import { ApiError } from "@/api/client";
@@ -55,7 +60,6 @@ import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { userPreferencesQueryKey } from "@/pages/Workbench/state/useUserPreferences";
 
 import { customPrefToCatalogItem } from "./ActiveThemePluginHost";
-import type { SshManageTargetPrefill } from "./InferenceContainerDeployModal";
 import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
 import { PluginCatalogView } from "./PluginCatalogView";
@@ -316,7 +320,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const [deployModalState, setDeployModalState] = useState<PluginDeployModalState>({
     kind: "closed",
   });
-  const [sshManageTarget, setSshManageTarget] = useState<SshManageTargetPrefill | null>(null);
   const [approvedAssetIds, setApprovedAssetIds] = useState<ReadonlySet<string>>(() => new Set());
   const [quiescedRevisions, setQuiescedRevisions] = useState<Record<string, number>>({});
   const [probingUid, setProbingUid] = useState<string | null>(null);
@@ -477,8 +480,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     (inGovernanceView ||
       url.detail.startsWith("inference:") ||
       (inSetupTab && selectedPluginItem?.category === "inference") ||
-      deployModalState.kind === "inference" ||
-      sshManageTarget !== null);
+      deployModalState.kind === "inference");
 
   const needTrainerAdmin =
     isSuperAdmin &&
@@ -507,8 +509,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       (inSetupTab &&
         (selectedPluginItem?.category === "inference" ||
           selectedPluginItem?.category === "trainer")) ||
-      deployModalState.kind !== "closed" ||
-      sshManageTarget !== null);
+      deployModalState.kind !== "closed");
 
   const manageableInstancesQ = useQuery({
     queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY,
@@ -1754,7 +1755,10 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     return map;
   }, [deployerNodes, deployerStatusQ.data?.jobs]);
 
-  const openSshManageModal = (entry: InstalledPluginEntry, operation: SshManageOperation) => {
+  const handleSshManageAction = async (
+    entry: InstalledPluginEntry,
+    operation: SshManageOperation,
+  ) => {
     const sshRecord = sshTargetMap.get(entry.primaryId);
     if (!sshRecord) {
       pushToast({
@@ -1763,25 +1767,85 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       });
       return;
     }
-    setDeployModalState({ kind: "closed" });
-    setSshManageTarget({
-      installationId: entry.primaryId,
-      displayName: entry.displayName,
-      expectedRevision: entry.revision,
-      deployment: sshRecord.node.deployment,
-      sshHost: sshRecord.target.ssh_host,
-      sshPort: sshRecord.target.ssh_port || 22,
-      sshUsername: sshRecord.target.ssh_username,
-      expectedHostKeyFingerprint: sshRecord.target.expected_host_key_fingerprint,
-      authMethod: sshRecord.target.auth_method ?? "password",
-      runtimeMode:
-        sshRecord.target.runtime_mode === "uv_venv" || entry.runtimeKind === "uv_venv"
-          ? "uv_venv"
-          : "container",
-      hostPort: sshRecord.target.host_port,
-      operation,
-      pendingStartJobId: sshRecord.target.pending_start_job_id,
-    });
+    const { node, target } = sshRecord;
+    const pendingStart = target.pending_start_job_id;
+    const canManage =
+      node.online &&
+      !node.active_job_id &&
+      (pendingStart
+        ? node.requires_inspection && operation !== "restart"
+        : node.available && !node.requires_inspection && operation !== "recover");
+    if (!canManage) {
+      pushToast({
+        msg: node.reason ?? "节点或实例状态已变化，当前无法执行此操作，请刷新后重试。",
+        kind: "error",
+      });
+      return;
+    }
+
+    let remoteNodeId = target.remote_node_id ?? null;
+    if (!remoteNodeId) {
+      try {
+        const list = await queryClient.fetchQuery({
+          queryKey: adminRemoteNodesListQueryKey(false),
+          queryFn: ({ signal }) => adminRemoteNodesApi.listNodes(false, signal),
+          staleTime: 10_000,
+        });
+        remoteNodeId = findPairedRemoteNodeForTarget(list.items, target)?.id ?? null;
+      } catch (err) {
+        pushToast({
+          msg: err instanceof Error ? err.message : "读取已配对远端节点失败",
+          kind: "error",
+        });
+        return;
+      }
+    }
+    if (!remoteNodeId) {
+      pushToast({
+        msg: "该远端实例对应的节点未配对或指纹已变化，请先重新配对后再操作。",
+        kind: "error",
+      });
+      return;
+    }
+
+    const actionLabels: Record<SshManageOperation, string> = {
+      logs: "查看运行日志",
+      restart: entry.rawStatus === "active" ? "重启远程实例" : "启动远程实例",
+      recover: "恢复并启用远程实例",
+      stop: "停止远程实例",
+      uninstall: "卸载远程实例并退役",
+    };
+
+    try {
+      const created = await adminPluginDeploymentsApi.submitJob({
+        action: "manage_inference_ssh",
+        expected_deployment: node.deployment,
+        expected_runner_id: node.runner_id,
+        manage_ssh: {
+          installation_id: entry.primaryId,
+          expected_revision: entry.revision,
+          ...(operation === "recover" && pendingStart ? { reconcile_job_id: pendingStart } : {}),
+          remote_node_id: remoteNodeId,
+          runtime_mode:
+            target.runtime_mode === "uv_venv" || entry.runtimeKind === "uv_venv"
+              ? "uv_venv"
+              : "container",
+          operation,
+          tail: 120,
+        },
+      });
+      setDeployModalState({
+        kind: "job",
+        jobId: created.id,
+        title: `${actionLabels[operation]} · ${entry.displayName}`,
+      });
+      void deployerStatusQ.refetch();
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "提交远程 SSH 受管操作失败",
+        kind: "error",
+      });
+    }
   };
 
   const openDeployModal = (target: PluginContainerDeployTarget) => {
@@ -2031,7 +2095,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     const sshOwned = sshTargetMap.get(entry.primaryId);
     if (nextChecked) {
       if (isInfContainer && sshOwned) {
-        openSshManageModal(entry, "restart");
+        void handleSshManageAction(entry, "restart");
       } else if (isInfContainer && runnerOwnsInf) {
         void handleManagedContainerAction(entry, "start_inference_container");
       } else {
@@ -2040,7 +2104,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       return;
     }
     if (isInfContainer && sshOwned) {
-      openSshManageModal(entry, "stop");
+      void handleSshManageAction(entry, "stop");
       return;
     }
     if (isInfContainer && runnerOwnsInf) {
@@ -2675,8 +2739,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     Boolean(url.register) ||
     Boolean(governanceDetailEntry || pendingInference) ||
     confirmState !== null ||
-    deployModalState.kind !== "closed" ||
-    sshManageTarget !== null;
+    deployModalState.kind !== "closed";
 
   return (
     <Page>
@@ -2804,7 +2867,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               onContainerAction={(entry, action) =>
                 void handleManagedContainerAction(entry, action)
               }
-              onSshManageAction={openSshManageModal}
+              onSshManageAction={(entry, op) => void handleSshManageAction(entry, op)}
               onRequestConfirm={(entry, kind) => setConfirmState({ entry, kind })}
               onQuiesce={(entry) => {
                 void (async () => {
@@ -3193,12 +3256,10 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           void mutateEntryStatus(entry, kind);
         }}
         deployModalState={deployModalState}
-        sshManageTarget={sshManageTarget}
         deployerStatus={deployerStatusQ.data ?? null}
         deployerStatusLoading={deployerStatusQ.isPending}
         onRefreshDeployerStatus={() => void deployerStatusQ.refetch()}
         onCloseDeployModal={() => {
-          setSshManageTarget(null);
           setDeployModalState({ kind: "closed" });
         }}
         onDeployJobCompleted={(message, refetchUserChannels) => {

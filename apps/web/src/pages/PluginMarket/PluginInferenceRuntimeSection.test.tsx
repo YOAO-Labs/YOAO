@@ -77,14 +77,14 @@ describe("PluginInferenceRuntimeSection (PR-01 data channel + PR-03 failure isol
     );
 
     const { rerender } = render(renderSection(false));
-    expect(screen.queryAllByRole("region", { name: "远端推理数据通道" })).toHaveLength(0);
+    expect(screen.queryAllByRole("region", { name: "样本回程诊断" })).toHaveLength(0);
 
     rerender(renderSection(true));
-    const regions = screen.getAllByRole("region", { name: "远端推理数据通道" });
+    const regions = screen.getAllByRole("region", { name: "样本回程诊断" });
     expect(regions).toHaveLength(1);
     expect(getSpy).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "查看通道状态" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看回程诊断" }));
     await waitFor(() => {
       expect(getSpy).toHaveBeenCalledWith("registry-A", expect.any(AbortSignal));
     });
@@ -156,7 +156,7 @@ describe("PluginInferenceRuntimeSection (PR-01 data channel + PR-03 failure isol
       "href",
       "/model-market?tab=registry&registry_view=projects",
     );
-    expect(screen.getByRole("region", { name: "远端推理数据通道" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "样本回程诊断" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /健康检查/ }));
     await waitFor(() => expect(healthSpy).toHaveBeenCalledWith("registry-A"));
