@@ -30,8 +30,6 @@ from yoao_inference_contract.topology import (
 )
 from yoao_inference_contract.plugin import (
     PluginInstallationResponse,
-    PluginManifest,
-    PluginResourceBinding,
     PreparePluginInstallation,
     RegisterDirectPluginRequest,
 )
@@ -490,50 +488,10 @@ class InferenceTopologyData:
         self,
         installation_id: UUID,
         payload: RegisterDirectPluginRequest,
+        evidence: Mapping[str, Any],
     ) -> PluginInstallationResponse:
         from yoao_inference.topology import BackendTopologyCoordinator
 
-        normalized_url = payload.url.rstrip("/")
-        if not normalized_url:
-            raise ValueError("invalid plugin endpoint URL")
-        provisional_manifest = PluginManifest.model_validate(
-            {
-                "manifest_schema": "yoao-extension-manifest/v1",
-                "plugin_id": "pending.direct",
-                "version": "0",
-                "display_name": payload.display_name,
-                "description": payload.description,
-                "homepage": payload.homepage,
-                "publisher": payload.publisher or "direct",
-                "license": payload.license or "unspecified",
-                "protocol_version": "yoao-inference/v2",
-                "execution_mode": "direct",
-                "sdk_compatibility": None,
-                "entrypoint": None,
-                "capabilities": ["inference"],
-                "models": [
-                    {
-                        "id": "pending",
-                        "task": "detect",
-                        "is_interactive": False,
-                        "supported_prompts": ["none"],
-                        "supported_inputs": ["full_image"],
-                        "supported_geometric_outputs": ["bbox"],
-                    }
-                ],
-                "pools": {"default": {"cap": 1}},
-                "resource": {"device": "cpu", "memory_mb": None, "gpu_memory_mb": 0},
-                "asset_manifest_sha256": None,
-                "managed_model_compatibility": [],
-                "allowed_asset_sources": [],
-                "artifact": None,
-            }
-        )
-        resource = PluginResourceBinding(
-            gpu_resource_id=None,
-            physical_gpu_uuid=None,
-            logical_device="cpu",
-        )
         if payload.auth_token is not None:
             stored_token, token_sha256 = self._prepare_plugin_auth_token(
                 payload.auth_token
@@ -545,11 +503,11 @@ class InferenceTopologyData:
         intent: dict[str, Any] = {
             "installation_id": str(installation_id),
             "name": payload.name,
-            "url": normalized_url,
+            "url": evidence["endpoint"],
             "auth_method": auth_method,
             "auth_token": stored_token,
-            "manifest": provisional_manifest.model_dump(mode="json"),
-            "resource": resource.model_dump(mode="json"),
+            "manifest": evidence["manifest"],
+            "resource": evidence["resource"],
             "execution_mode": "direct",
             "source_tier": payload.source_tier,
         }
@@ -743,7 +701,7 @@ class InferenceTopologyData:
         if (container_id is None) == (process_identity is None):
             raise ValueError("invalid_identity")
         if container_id is not None:
-            if container_id != "direct" and (
+            if (
                 not isinstance(container_id, str)
                 or re.fullmatch(r"^[0-9a-f]{64}$", container_id) is None
             ):

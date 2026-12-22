@@ -3,20 +3,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib.util
-from io import BytesIO
 import json
 import os
-from pathlib import Path
 import secrets
+import uuid
+from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
-import uuid
 
-from fastapi.testclient import TestClient
-from PIL import Image
 import pytest
-from sqlalchemy import text
-
 from app.api.v1 import admin_plugin_deployments as deployments_api
 from app.core.master_key import internal_capability_token
 from app.db.enums import UserRole
@@ -30,12 +26,10 @@ from app.services.plugin_update_service import (
     PluginUpdateStateStore,
     evaluate_installation_update_status,
 )
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import text
 from yoao_inference_contract.master_key import generate_master_key
-from yoao_inference_contract.plugin_assets import (
-    PluginAssetApprovalState,
-    PluginAssetApprovalUpdate,
-    PluginWeightPlan,
-)
 from yoao_inference_contract.plugin import (
     PluginActivateRequest,
     PluginInstallation,
@@ -50,6 +44,13 @@ from yoao_inference_contract.plugin import (
     PluginResourceRequirements,
     PreparePluginInstallation,
 )
+from yoao_inference_contract.plugin_assets import (
+    PluginAssetApprovalState,
+    PluginAssetApprovalUpdate,
+    PluginWeightPlan,
+)
+
+from tests.plugin_catalog_fixtures import inference_manifest_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER_PATH = REPO_ROOT / "scripts/ops/plugin-deployer-runner.py"
@@ -3256,7 +3257,8 @@ def test_r1_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
         else:
             argv.extend(["--transport", "http"])
         try:
-            rc = runner_mod.main(argv)
+            with patch.dict(os.environ):
+                rc = runner_mod.main(argv)
             assert rc == 0
         except BaseException as exc:
             cli_errors.append(exc)
@@ -4738,7 +4740,7 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
                 "tree": [
                     {
                         "type": "blob",
-                        "path": "plugins/inference/libreyolo/pyproject.toml",
+                        "path": "plugins/inference/libreyolo/manifest.json",
                     },
                     {
                         "type": "blob",
@@ -4749,8 +4751,8 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
         return 404, {}
 
     async def broken_bytes_fetcher(url: str, _max: int):
-        if url.endswith("pyproject.toml"):
-            return 200, b'[project]\nname = "libreyolo"\nversion = "1.2.3"\n'
+        if url.endswith("manifest.json"):
+            return 200, inference_manifest_bytes("libreyolo", "1.2.3")
         if url.endswith("catalog-artifacts.json"):
             return 200, b"{not valid json"
         return 404, b""

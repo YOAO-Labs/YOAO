@@ -4402,6 +4402,7 @@ class PluginDeployerRunner:
             prepare_uv_package_weights,
             spawn_uv_plugin_process,
             stop_uv_plugin_process,
+            UvPluginError,
             validate_uv_package_source,
         )
         from yoao.plugin_artifact_cache import (
@@ -4461,7 +4462,7 @@ class PluginDeployerRunner:
                 allowed_roots=effective_roots,
                 target=local_uv_target,
             )
-        except UnsupportedTargetError as exc:
+        except (UnsupportedTargetError, UvPluginError) as exc:
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
         if validated.manifest.resource.device == "cuda" and not (
             gpu_resource_id and physical_gpu_uuid
@@ -4485,11 +4486,6 @@ class PluginDeployerRunner:
                 validated.package_dir,
                 validated.lockfile_path,
                 validated.lockfile_sha256,
-                **(
-                    {"python_preference": sys.executable}
-                    if identity.package_sha256
-                    else {}
-                ),
             )
             reporter.log(
                 f"独立 uv 环境就绪（rebuilt={rebuilt}, lock={validated.lockfile_sha256[:12]}...）",
@@ -4965,11 +4961,6 @@ class PluginDeployerRunner:
             package_dir,
             lockfile_path,
             lockfile_sha256,
-            **(
-                {"python_preference": sys.executable}
-                if receipt.get("package_sha256")
-                else {}
-            ),
         )
         reporter.log(
             f"核验 uv 虚拟环境完成（锁与解释器未变更则跳过重建，rebuilt={rebuilt}, generation={next_generation}）",
@@ -8905,6 +8896,7 @@ class PluginDeployerRunner:
             ensure_isolated_venv,
             prepare_uv_package_weights,
             spawn_uv_plugin_process,
+            UvPluginError,
             validate_uv_package_source,
         )
         from yoao.plugin_artifact_cache import (
@@ -8953,7 +8945,7 @@ class PluginDeployerRunner:
                 allowed_roots=effective_roots,
                 target=local_uv_target,
             )
-        except UnsupportedTargetError as exc:
+        except (UnsupportedTargetError, UvPluginError) as exc:
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
         identity.check_manifest(
             validated.manifest,
@@ -9070,11 +9062,6 @@ class PluginDeployerRunner:
                 validated.package_dir,
                 validated.lockfile_path,
                 validated.lockfile_sha256,
-                **(
-                    {"python_preference": sys.executable}
-                    if identity.package_sha256
-                    else {}
-                ),
             )
             cand_uuid = (
                 uuid.UUID(payload["candidate_installation_id"])

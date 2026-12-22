@@ -48,6 +48,18 @@ def _patch_slot_env(
         monkeypatch.setenv("TRAINING_CPU_SLOT", str(cpu_slot))
 
 
+def test_raw_executor_token_cannot_replace_slot_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRAINING_STATE_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRAINING_EXECUTOR_TOKEN", "yoao_tn_" + "x" * 40)
+    monkeypatch.delenv("TRAINING_EXECUTOR_TOKEN_FILE", raising=False)
+    with pytest.raises(ValueError, match="slot credential file"):
+        worker.Supervisor(container_runtime=None)
+    monkeypatch.setenv("TRAINING_EXECUTOR_TOKEN_FILE", str(tmp_path / "missing"))
+    with pytest.raises(FileNotFoundError):
+        worker.Supervisor(container_runtime=None)
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("role", ["training", "preview"])
 def test_live_slot_switches_authenticated_claims_and_lease_renewals_to_new_channel(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, role: str

@@ -1,18 +1,18 @@
 # YOAO-P 个人桌面版实施计划
 
-> Status: 待评审，未实施。本机插件链路前置已由[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)的 **W3 个人版本机交接**在隔离 `YOAO_EDITION=personal`（无 Docker、无远端节点、无 SSH）环境下单独完成实机交接验证（台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)），不以 W4 远端节点、W5 合验、跨机回程或多租户运维配置为本机插件前置；其余通用宿主前置仍参考[插件修复与桌面前置计划](1797580472_plugin-installation-and-updates.md)的 P0 合验和 D0a 至 D0d。桌面端三端适配、进程管理、目录授权与发行包验收仍归本文。本文不把 Linux 源码、组件候选或单测当作三端交付证据。
+> Status: 待评审，未实施。[W3 个人版本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)待复验。原记录中的模型直调不能证明个人项目可以派发并保存结果，见[验收更正](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#复审与验收更正)。本机工作不等 W4、W5 或双机回程。三端适配、进程管理、目录授权与发行包验收仍归本文，Linux 单机结果不外推到其他平台。
 
 用户双击打开应用，选择本机文件夹就能标注、保存、完成和导出。已有本地数据和模型时，断网也能工作。需要 AI 时，用户可以在本机安装模型，或把推理和训练交给实验室的 Linux GPU 主机。整个流程不要求注册账号、分配成员、安装 Docker 或维护服务配置。
 
 ## 先交付什么
 
-1. 验收共用前置。D0a 提供可指定目录和端口的宿主启动命令，D0b 提供按设备选择的插件与权重，D0c 证明远端可读取获准的本机输入，D0d 证明远端训练能恢复并回传产物。逐项核对[交接证据](1797580472_plugin-installation-and-updates.md#交接与变更约束)，缺项退回原计划修复，不在桌面版另写一套。
+1. 分开验收本机和远端。本文的 D0 指[宿主前置](1797580472_plugin-installation-and-updates.md#交接与变更约束)中适用的本机 P0、D0a 指定目录与端口、D0b 按设备选择插件与权重，以及 W3 本机交接。用隔离的 `YOAO_EDITION=personal` 工作区验证官方安装、新旧项目真实派发与结果回读、LabelMe 往返、官方试训和断网重启。用户不需要 Docker、SSH、终端、管理员设置或手工绑定。D0c 远端读图、D0d 训练回传和 W4 只约束 D4b，缺项退回对应计划修复。
 2. 从通过交接的同一提交并行开始 D1a、D2a、D3a。尽早知道 Windows 和 macOS 上哪些组件不能随包运行。个人工作流先在宿主版验收，不等 Electron。
 3. 每节是一个可单独验收的 PR。箭头表示必须合入的前置项。先证明不装 Docker 的宿主能工作，再接入桌面壳。共卡、快照与远端计算可分别验证，三者都通过后才验收安装包。
 
 ```mermaid
 flowchart TD
-    D0{共享前置验收} --> D1a[ D1a 跨平台进程 ]
+    D0{本机 P0、D0a、D0b 与 W3} --> D1a[ D1a 跨平台进程 ]
     D0 --> D2a[ D2a 本地会话 ]
     D0 --> D3a[ D3a 三端运行库验证 ]
     D1a --> D1b[ D1b 本机设备与模型 ]
@@ -31,6 +31,7 @@ flowchart TD
     D2b --> D4a
     D2c --> D4a
     D4a --> D4b[ D4b 远端计算与休眠恢复 ]
+    Remote[D0c、D0d 与 W4] --> D4b
     D1b --> D4b
     D4b --> D4c[ D4c 安装与更新 ]
     D1c --> D4c
@@ -106,7 +107,7 @@ flowchart TD
 - [ ] 按[共享快捷键计划](1797769957_yoao-personal-hotkeys.md) K2a，用同一本地账号验证默认字符模式、切换物理键位、离线重启后回读、恢复字符模式。切换前后核对改绑和停用项。复用 `workbench.shortcuts.matchMode`，不另存桌面偏好。
 
 - [ ] 依赖 D0。由宿主初始化唯一持久的本地 `super_admin`。通过仅本次启动可用的私有凭据换取短期会话。沿 `config.py`、`deps.py`、`api/v1/auth.py`、`api/v1/ws.py`、`authStore.ts`、[RequireAuth](../../apps/web/src/components/routing/RequireAuth.tsx) 和 `api/originals.ts` 复用身份、续期和失效逻辑。宿主阶段先用受限启动入口验证，D4a 接入桌面主进程。
-- [ ] API、WebSocket 和媒体入口只接受已授权的本地会话，验证来源和 Host。不因请求来自回环就授予超管权限。启动凭据不进 URL、日志或渲染进程持久存储。插件、Runner、训练执行器继续用各自凭据。新建个人库默认采用 LAN 插件策略，不能改变团队环境。
+- [ ] API、WebSocket 和媒体入口只接受已授权的本地会话，验证来源和 Host。不因请求来自回环就授予超管权限。启动凭据不进 URL、日志或渲染进程持久存储。插件、Runner、训练执行器继续用各自凭据。新建个人库使用平台默认出站策略，不切换安全档位，不改变团队环境。
 - [ ] 测试 `test_auth_refresh.py`、`test_auth_and_audit_integrity.py`、`RequireAuth.test.tsx`。覆盖重复初始化、错误数据库、过期或重放凭据、其他网页访问回环、跨进程访问和团队版正常登录。
 - [ ] 实机冷启动、刷新、续期、重启后进入同一项目，检查原图、标注写入和实时通知。另用无授权浏览器直访本机端口，验证 HTTP 和 WebSocket 均被拒绝。
 - [ ] 对照用户表和登录流程。手输密码超过 0 次、重启新增 1 个用户或匿名请求获准 1 次即失败。
@@ -160,7 +161,7 @@ flowchart TD
 
 ### D4b 笔记本使用远端 GPU，休眠后能继续工作
 
-- [ ] 依赖 D4a、D1b，复用 D0c、D0d。`apps/desktop`、插件市场和训练页显示目标机、数据通道、传输进度、任务状态和恢复操作。安装 SSH 关闭不等于撤销数据通道。只有一次性凭据时，重新连接须再次授权。不能向远端开放本机管理接口。
+- [ ] 依赖 D4a、D1b、D0c、D0d 和 [W4 远端节点配对与回程](1797924354_plugin-simplification-and-marketplace-unification.md#w4-远端节点只配对一次)。`apps/desktop`、插件市场和训练页显示目标机、传输进度、任务状态和恢复操作。正常重连复用配对，指纹变化先停用并重新确认。断开管理 SSH 不等于撤销数据授权。解绑立即撤权，离线时显示远端待清理。不能向远端开放本机管理接口。
 - [ ] 休眠、网络切换或退出前说明远端任务能否继续。仍有独立可达回程和有效租约时按原协议运行。仅依靠桌面通道时不能保证离线继续。保留远端日志、检查点与待传结果。唤醒先核实原尝试和租约，再补传或引导恢复，不自动重复开训。
 - [ ] 测试断线、旧响应、凭据过期、同一任务多次唤醒和取消竞态。远端不可达不阻塞本地标注，退出桌面也不误杀用户自行管理的远端服务。
 - [ ] 实机三端各连接 Linux GPU 主机。用本地原图运行交互分割和批量检测，再冻结、远端训练、取回权重并在原项目试用。分别测试双向 LAN、只出站 SSH、回程受阻、短时休眠和超过租期的断线。

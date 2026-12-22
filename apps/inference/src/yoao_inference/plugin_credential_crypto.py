@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import hashlib
-import os
 from collections.abc import Mapping
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.fernet import Fernet, InvalidToken
 from yoao_inference_contract.master_key import (
-    DERIVED_CREDENTIAL_FILE_ENV_VAR,
+    INFERENCE_KEY_FILE_ENV_VAR,
     MasterKeyError,
-    derive_fernet_key,
     read_derived_credential_file,
-    resolve_master_key_bytes,
 )
 
 ENC_V1_PREFIX = "enc:v1:"
@@ -60,19 +57,15 @@ def plugin_token_sha256(plaintext: str) -> str:
     return hashlib.sha256(validated.encode("ascii")).hexdigest()
 
 
-def _fernet(key: str | bytes | None) -> MultiFernet:
+def _fernet(key: str | bytes | None) -> Fernet:
     if not key:
         raise InferencePluginKeyNotConfigured(
-            "YOAO_MASTER_KEY is required for inference plugin credentials"
+            "The inference credential key is unavailable"
         )
     try:
-        raw_text = key.decode("ascii") if isinstance(key, bytes) else str(key)
-        parts = [item.strip() for item in raw_text.split(",") if item.strip()]
-        if not parts:
-            raise InferencePluginKeyNotConfigured("YOAO_MASTER_KEY is required")
-        return MultiFernet([Fernet(part.encode("ascii")) for part in parts])
-    except InferencePluginKeyNotConfigured:
-        raise
+        if len(key) != 44:
+            raise ValueError("Expected one encoded Fernet key")
+        return Fernet(key)
     except (ValueError, TypeError, UnicodeError) as exc:
         raise InferencePluginKeyNotConfigured(
             "Derived inference plugin encryption key is invalid"
@@ -82,18 +75,10 @@ def _fernet(key: str | bytes | None) -> MultiFernet:
 def resolve_runtime_inference_plugin_key(
     environ: Mapping[str, str] | None = None,
 ) -> str:
-    source = os.environ if environ is None else environ
-    derived_file = (source.get(DERIVED_CREDENTIAL_FILE_ENV_VAR) or "").strip()
-    if derived_file:
-        try:
-            return read_derived_credential_file(derived_file)
-        except MasterKeyError as exc:
-            raise InferencePluginKeyNotConfigured(str(exc)) from exc
     try:
-        master_bytes = resolve_master_key_bytes(environ=source, auto_create=False)
+        return read_derived_credential_file(INFERENCE_KEY_FILE_ENV_VAR, environ=environ)
     except MasterKeyError as exc:
         raise InferencePluginKeyNotConfigured(str(exc)) from exc
-    return derive_fernet_key(master_bytes, "inference_credentials")
 
 
 def encrypt_plugin_token(plaintext: str, key: str | bytes) -> str:

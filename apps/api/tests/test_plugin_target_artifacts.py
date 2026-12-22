@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from functools import partial
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import sys
 import tarfile
+from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 import httpx
 import pytest
+
+from tests.plugin_catalog_fixtures import inference_manifest_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_OPS = REPO_ROOT / "scripts/ops"
@@ -24,12 +24,7 @@ if str(SCRIPTS_OPS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_OPS))
 
 from app.api.v1 import admin_plugin_bundles, admin_plugin_deployments  # noqa: E402
-from app.api.v1.admin_plugin_bundles import router as bundles_router  # noqa: E402
-from app.api.v1.admin_plugin_deployments import router as deployments_router  # noqa: E402
 from app.config import settings  # noqa: E402
-from app.db.enums import UserRole  # noqa: E402
-from app.deps import get_current_user, get_db  # noqa: E402
-from app.services.identity_contracts import IdentityActorFacts  # noqa: E402
 from app.services.plugin_catalog_sync import (  # noqa: E402
     PluginCatalogCacheStore,
     get_builtin_official_catalog_item,
@@ -81,37 +76,6 @@ def _load_deployer_runner_module():
     sys.modules["plugin_deployer_runner_d0b"] = mod
     spec.loader.exec_module(mod)
     return mod
-
-
-def _make_admin_app(*routers) -> FastAPI:
-    app = FastAPI()
-    for router in routers:
-        app.include_router(router, prefix="/api/v1")
-
-    admin_id = uuid4()
-
-    async def _fake_user() -> IdentityActorFacts:
-        return IdentityActorFacts(
-            id=admin_id,
-            name="super",
-            email="super@example.com",
-            role=UserRole.SUPER_ADMIN,
-            is_active=True,
-        )
-
-    class _FakeDB:
-        async def commit(self):
-            return None
-
-        async def rollback(self):
-            return None
-
-    async def _fake_db():
-        yield _FakeDB()
-
-    app.dependency_overrides[get_current_user] = _fake_user
-    app.dependency_overrides[get_db] = _fake_db
-    return app
 
 
 @pytest.mark.asyncio
@@ -212,27 +176,24 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
     }
 
     tree_entries = [
-        {"type": "blob", "path": "plugins/inference/rapidocr/pyproject.toml"},
+        {"type": "blob", "path": "plugins/inference/rapidocr/manifest.json"},
         {"type": "blob", "path": "plugins/inference/rapidocr/uv.lock"},
         {"type": "blob", "path": "plugins/inference/rapidocr/catalog-artifacts.json"},
-        {"type": "blob", "path": "plugins/inference/yolo/pyproject.toml"},
+        {"type": "blob", "path": "plugins/inference/yolo/manifest.json"},
         {"type": "blob", "path": "plugins/inference/yolo/uv.lock"},
         {"type": "blob", "path": "plugins/inference/yolo/catalog-artifacts.json"},
     ]
 
     files_map: dict[str, bytes] = {
-        "plugins/inference/rapidocr/pyproject.toml": (
-            b'[project]\nname = "yoao-rapidocr-plugin"\nversion = "0.1.0"\n'
-            b'requires-python = ">=3.10"\ndescription = "RapidOCR OCR plugin"\n'
+        "plugins/inference/rapidocr/manifest.json": inference_manifest_bytes(
+            "rapidocr", "0.1.0"
         ),
         "plugins/inference/rapidocr/uv.lock": rapid_lock,
         "plugins/inference/rapidocr/catalog-artifacts.json": json.dumps(
             rapid_artifacts
         ).encode("utf-8"),
-        "plugins/inference/yolo/pyproject.toml": (
-            b'[project]\nname = "yoao-yolo-plugin"\nversion = "0.1.0"\n'
-            b'requires-python = ">=3.11,<3.14"\nlicense = "AGPL-3.0-only"\n'
-            b'description = "YOLO detection plugin"\n'
+        "plugins/inference/yolo/manifest.json": inference_manifest_bytes(
+            "yolo", "0.1.0"
         ),
         "plugins/inference/yolo/uv.lock": yolo_lock,
         "plugins/inference/yolo/catalog-artifacts.json": json.dumps(
@@ -349,9 +310,7 @@ async def _publish_targets(cache_dir: Path, **plugins: list[dict]):
     files: dict[str, bytes] = {}
     for slug, targets in plugins.items():
         prefix = f"plugins/inference/{slug}"
-        files[f"{prefix}/pyproject.toml"] = (
-            f'[project]\nname = "{slug}"\nversion = "2.0.0"\nrequires-python = ">=3.9"\n'
-        ).encode()
+        files[f"{prefix}/manifest.json"] = inference_manifest_bytes(slug, "2.0.0")
         files[f"{prefix}/uv.lock"] = b"version = 1"
         files[f"{prefix}/catalog-artifacts.json"] = json.dumps(
             {
@@ -394,7 +353,7 @@ async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path
     assert proof.pop("supported_targets")[1]["arch"] == "arm64"
     assert proof == {
         "catalog_id": "testocr",
-        "expected_plugin_ids": ["testocr", "yoao.testocr"],
+        "expected_plugin_ids": ["testocr"],
         "expected_version": "2.0.0",
         "expected_target_os": "linux",
         "expected_target_arch": "arm64",
@@ -510,8 +469,8 @@ async def test_legacy_cache_does_not_turn_builtin_templates_into_official_proof(
     store = PluginCatalogCacheStore(tmp_path)
     store.snapshot_path.write_text(catalog.model_dump_json(), encoding="utf-8")
     cached = store.read()
-    assert cached.items[0].version == "2.0.0"
-    assert not cached.items[0].target_artifacts
+    assert not cached.items
+    assert get_official_catalog_item("rapidocr", catalog_cache_dir=tmp_path) is None
     assert cached.warnings
 
 
@@ -804,7 +763,7 @@ async def test_oci_image_resolver_picks_target_arch_never_hardcodes_amd64():
 
 @pytest.mark.asyncio
 async def test_local_deploy_and_offline_endpoints_reject_unsupported_target_without_source_dir_prompt(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, httpx_client, auth_headers
 ):
     cache_dir = tmp_path / "catalog"
     monkeypatch.setattr(settings, "plugin_catalog_cache_dir", str(cache_dir))
@@ -845,11 +804,9 @@ async def test_local_deploy_and_offline_endpoints_reject_unsupported_target_with
     )
     monkeypatch.setattr(admin_plugin_bundles, "get_plugin_deploy_store", lambda: store)
 
-    app = _make_admin_app(deployments_router, bundles_router)
-    client = TestClient(app)
-
-    res_unsupported = client.post(
+    res_unsupported = await httpx_client.post(
         "/api/v1/admin/plugin-deployments/resolve-target",
+        headers=auth_headers,
         json={
             "plugin_id": "yolo",
             "deployment": "edge-arm64",
@@ -864,8 +821,9 @@ async def test_local_deploy_and_offline_endpoints_reject_unsupported_target_with
     assert len(detail["supported_targets"]) >= 1
     assert "源码目录" not in detail["message"]
 
-    res_supported = client.post(
+    res_supported = await httpx_client.post(
         "/api/v1/admin/plugin-deployments/resolve-target",
+        headers=auth_headers,
         json={
             "plugin_id": "rapidocr",
             "deployment": "edge-arm64",
@@ -877,12 +835,15 @@ async def test_local_deploy_and_offline_endpoints_reject_unsupported_target_with
     body = res_supported.json()
     assert body["plugin_id"] == "rapidocr"
     assert body["target"]["arch"] == "arm64"
+    assert body["single_target_auto"] is True
+    assert body["suggested_host_port"] == 18105
     assert body["package_url"] == "https://releases.example/arm64.tar.gz"
     assert body["package_sha256"] == "c" * 64
     assert body["weights"][0]["sha256"] == "d" * 64
 
-    res_darwin = client.post(
+    res_darwin = await httpx_client.post(
         "/api/v1/admin/plugin-bundles/manual-plan",
+        headers=auth_headers,
         json={
             "plugin_id": "rapidocr",
             "execution_mode": "uv_venv",
@@ -926,8 +887,8 @@ def test_ssh_deploy_resolves_image_by_remote_target_arch_not_relay_host(
         runtime=MagicMock(),
         image_resolver=fake_resolver,
         ssh_credential_consumer=lambda cid, **_kw: {
-            "auth_method": "password",
-            "password": "ephemeral-pass",
+            "auth_method": "private_key",
+            "ssh_private_key": "node-key",
         },
         ssh_client_factory=lambda **_kw: MagicMock(),
     )
@@ -963,12 +924,12 @@ def test_ssh_deploy_resolves_image_by_remote_target_arch_not_relay_host(
     job = {
         "id": str(uuid4()),
         "payload": {
-            "ephemeral_credential_id": str(uuid4()),
+            "remote_node_id": str(uuid4()),
             "ssh_host": "10.0.0.55",
             "ssh_port": 22,
             "ssh_username": "yoao",
             "expected_host_key_fingerprint": "SHA256:testfingerprint1234",
-            "auth_method": "password",
+            "auth_method": "private_key",
             "runtime_mode": "container",
             "image": "ghcr.io/yoao-labs/plugin-rapidocr:cpu",
             "host_port": 18105,
@@ -1560,11 +1521,12 @@ def test_ssh_update_resolves_untagged_image_by_remote_arch_after_inspect_and_per
         },
         "ssh_target": {
             "installation_id": old_id,
+            "remote_node_id": str(uuid4()),
             "ssh_host": "10.0.0.55",
             "ssh_port": 22,
             "ssh_username": "yoao",
             "expected_host_key_fingerprint": "SHA256:testfingerprint1234",
-            "auth_method": "password",
+            "auth_method": "private_key",
             "runtime_mode": "container",
             "host_port": 18105,
             "host_os": "linux",
@@ -1587,8 +1549,8 @@ def test_ssh_update_resolves_untagged_image_by_remote_arch_after_inspect_and_per
         image_resolver=fake_resolver,
         in_flight_checker=lambda _iid: {"in_flight_jobs": 0},
         ssh_credential_consumer=lambda cid, **_kw: {
-            "auth_method": "password",
-            "password": "ephemeral-pass",
+            "auth_method": "private_key",
+            "ssh_private_key": "node-key",
         },
         ssh_client_factory=lambda **_kw: MagicMock(),
     )
@@ -1617,7 +1579,7 @@ def test_ssh_update_resolves_untagged_image_by_remote_arch_after_inspect_and_per
     )
 
     monkeypatch.setattr(
-        "plugin_ssh_deployer.manage_remote_instance",
+        "plugin_ssh_deployer.verify_remote_instance_identity",
         lambda *_a, **_kw: {"ok": True},
     )
 
@@ -1653,7 +1615,7 @@ def test_ssh_update_resolves_untagged_image_by_remote_arch_after_inspect_and_per
             job={
                 "id": str(uuid4()),
                 "payload": {
-                    "ephemeral_credential_id": str(uuid4()),
+                    "remote_node_id": str(uuid4()),
                     "candidate_host_port": 18106,
                 },
             },
@@ -1693,8 +1655,8 @@ def test_ssh_uv_deploy_rejects_incompatible_remote_target_machine(
         api_client=SimpleNamespace(plugins=MagicMock()),
         runtime=MagicMock(),
         ssh_credential_consumer=lambda cid, **_kw: {
-            "auth_method": "password",
-            "password": "ephemeral-pass",
+            "auth_method": "private_key",
+            "ssh_private_key": "node-key",
         },
         ssh_client_factory=lambda **_kw: MagicMock(),
     )
@@ -1769,12 +1731,12 @@ def test_ssh_uv_deploy_rejects_incompatible_remote_target_machine(
     job = {
         "id": str(uuid4()),
         "payload": {
-            "ephemeral_credential_id": str(uuid4()),
+            "remote_node_id": str(uuid4()),
             "ssh_host": "10.0.0.55",
             "ssh_port": 22,
             "ssh_username": "yoao",
             "expected_host_key_fingerprint": "SHA256:testfingerprint1234",
-            "auth_method": "password",
+            "auth_method": "private_key",
             "runtime_mode": "uv_venv",
             "package_path": "/opt/yoao/yolo",
             "host_port": 18105,

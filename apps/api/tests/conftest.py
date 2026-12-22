@@ -143,6 +143,22 @@ def _resolve_test_db_url() -> str:
     return _validate_test_db_target(derived)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def isolated_plugin_data(tmp_path_factory):
+    from app.config import settings
+    from yoao_inference_contract.master_key import resolve_master_key_bytes
+
+    directory = tmp_path_factory.mktemp("plugin-data")
+    resolve_master_key_bytes(environ={}, data_dir=directory, auto_create=True)
+    with pytest.MonkeyPatch.context() as scoped:
+        scoped.setattr(settings, "yoao_data_dir", str(directory))
+        scoped.setattr(settings, "yoao_master_key", "")
+        scoped.setattr(settings, "yoao_master_key_file", "")
+        scoped.delenv("YOAO_MASTER_KEY", raising=False)
+        scoped.delenv("YOAO_MASTER_KEY_FILE", raising=False)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def reset_rate_limiter():
     """Keep request limits active while isolating the shared ASGI client IP."""

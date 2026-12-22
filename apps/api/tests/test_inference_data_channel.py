@@ -886,8 +886,9 @@ async def test_admin_inference_data_channels_router_lifecycle(
 
 @pytest.fixture
 async def pending_batch_channel(tmp_path, monkeypatch, db_session, super_admin):
+    from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
+    from app.services.storage import storage_service
     from yoao_inference_contract.master_key import (
-        DERIVED_CREDENTIAL_FILE_ENV_VAR,
         MASTER_KEY_ENV_VAR,
         MASTER_KEY_FILE_ENV_VAR,
         generate_master_key,
@@ -896,8 +897,7 @@ async def pending_batch_channel(tmp_path, monkeypatch, db_session, super_admin):
         RoutingScopeStatusResult,
         RoutingScopeView,
     )
-    from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
-    from app.services.storage import storage_service
+
     from tests.conftest import create_registry_with_pool
     from tests.factory import create_project, create_task
 
@@ -910,9 +910,12 @@ async def pending_batch_channel(tmp_path, monkeypatch, db_session, super_admin):
     monkeypatch.setattr(settings, "yoao_master_key_file", "")
     monkeypatch.setenv(MASTER_KEY_ENV_VAR, generate_master_key())
     monkeypatch.delenv(MASTER_KEY_FILE_ENV_VAR, raising=False)
-    monkeypatch.delenv(DERIVED_CREDENTIAL_FILE_ENV_VAR, raising=False)
     monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "")
     plugin_control_access.initialize_control_capabilities()
+    monkeypatch.setenv(
+        "YOAO_CHANNEL_CAP_FILE",
+        str(plugin_control_access.derived_capability_file("channel")),
+    )
 
     def headers(role):
         token = plugin_control_access.derived_capability_file(role).read_text().strip()
@@ -1331,11 +1334,9 @@ async def test_batch_worker_and_single_share_live_generation_and_revocation(
 
 
 def test_batch_route_failure_does_not_use_local_store(tmp_path, monkeypatch):
-    from yoao_inference_contract.master_key import DERIVED_CREDENTIAL_FILE_ENV_VAR
-
     monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "http://api:8000")
     monkeypatch.setenv(
-        DERIVED_CREDENTIAL_FILE_ENV_VAR, str(tmp_path / "missing" / "channel.cap")
+        "YOAO_CHANNEL_CAP_FILE", str(tmp_path / "missing" / "channel.cap")
     )
     store = InferenceDataChannelStore(tmp_path / "channels")
     registry_id = uuid.uuid4()

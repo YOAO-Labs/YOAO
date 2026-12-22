@@ -1112,7 +1112,7 @@ async def resolve_plugin_target(
             },
         ) from None
     suggested_host_port: int | None = None
-    if target_node is not None and not data.ssh:
+    if target_node is not None and data.remote_node_id is None:
         from urllib.parse import urlparse
 
         from app.services.inference_topology_data import InferenceTopologyData
@@ -1138,7 +1138,9 @@ async def resolve_plugin_target(
         if target_node and isinstance(target_node.get("deployment"), str)
         else None
     )
-    resolved["single_target_auto"] = len(online_nodes) == 1 and not data.ssh
+    resolved["single_target_auto"] = (
+        len(online_nodes) == 1 and data.remote_node_id is None
+    )
     return ResolvePluginTargetOut.model_validate(resolved)
 
 

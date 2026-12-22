@@ -120,6 +120,7 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
         "PLUGIN_DEPLOY_OPERATIONS_DIR",
         "PLUGIN_DEPLOYER_STATE_ROOT",
         "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
+        "YOAO_DEPLOYER_CAP_FILE",
     }
     assert "YOAO_MASTER_KEY" not in runner_env
     assert "YOAO_MASTER_KEY_FILE" not in runner_env
@@ -130,49 +131,59 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
     assert len(PRIVILEGED_ENV_GRANTS) >= 20
 
 
-def _assert_control_isolation(services: dict, *, private_volume: bool) -> None:
+def _assert_control_isolation(services: dict) -> None:
     api = services["api"]
     api_env = api["environment"]
     assert not api_env.get("PLUGIN_CONTROL_API_URL")
-    assert not api_env.get("YOAO_DERIVED_CREDENTIAL_FILE")
-    assert api_env.get("YOAO_DATA_DIR") == "/var/lib/yoao"
-    state = "plugin_control_state"
-    caps = "plugin_derived_capabilities"
-    if private_volume:
-        assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == "/var/lib/yoao-plugin-control"
-    else:
-        assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == "/existing-api-state"
-    protected = {state, caps}
+    assert api_env["YOAO_SUPERVISOR_SERVICE"] == "api"
+    assert api_env["YOAO_DATA_DIR"] == "/var/lib/yoao"
+    assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == "/var/lib/yoao-plugin-control"
     master_key_mount = next(
         v for v in api["volumes"] if v["target"] == "/run/secrets/yoao_master_key"
     )
     assert master_key_mount["read_only"]
     project_dir = Path(master_key_mount["source"]).parent
-    worker_cap_files = {
-        "celery-worker": "/run/yoao-derived-capabilities/schedule.cap",
-        "celery-worker-gpu": "/run/yoao-derived-capabilities/channel.cap",
-        "celery-worker-cpu": "/run/yoao-derived-capabilities/channel.cap",
+    role_files = {
+        "schedule": ("YOAO_SCHEDULE_CAP_FILE", "schedule.cap"),
+        "channel": ("YOAO_CHANNEL_CAP_FILE", "channel.cap"),
+        "notification": ("YOAO_NOTIFICATION_KEY_FILE", "notification.key"),
+        "inference": ("YOAO_INFERENCE_KEY_FILE", "inference.key"),
+        "deployer": ("YOAO_DEPLOYER_CAP_FILE", "deployer-runner.cap"),
     }
+    worker_roles = {
+        "celery-worker": {"schedule", "notification"},
+        "celery-worker-gpu": {"channel"},
+        "celery-worker-cpu": {"channel"},
+    }
+    api_mounts = {v["target"]: v for v in api["volumes"]}
+    root = api_mounts["/var/lib/yoao"]
+    assert root["type"] == "bind" and not root.get("read_only")
+    assert Path(root["source"]) == project_dir / "data/plugin-keys"
+    queue = api_mounts["/var/lib/yoao-plugin-control"]
+    issued = {
+        role: api_mounts[f"/var/lib/yoao/derived-capabilities/{role}"]["source"]
+        for role in role_files
+    }
+    assert len(set(issued.values())) == len(issued)
+    assert (
+        Path(issued["deployer"]) == project_dir / "data/derived-capabilities/deployer"
+    )
     for name, service in services.items():
+        if name == "api":
+            continue
         env = service.get("environment", {})
         volumes = service.get("volumes", [])
-        expected = {}
-        if name == "api":
-            if private_volume:
-                expected[state] = ("/var/lib/yoao-plugin-control", False)
-            expected[caps] = ("/var/lib/yoao/derived-capabilities", False)
-        elif name in worker_cap_files:
-            assert env.get("YOAO_DERIVED_CREDENTIAL_FILE") == worker_cap_files[name], (
-                name
-            )
-            expected[caps] = ("/run/yoao-derived-capabilities", True)
-        else:
-            assert not env.get("YOAO_DERIVED_CREDENTIAL_FILE"), name
-        assert {
-            v["source"]: (v["target"], v.get("read_only", False))
-            for v in volumes
-            if v.get("source") in protected
-        } == expected, name
+        expected = worker_roles.get(name, set())
+        sources = {v.get("source"): v for v in volumes}
+        assert queue["source"] not in sources and root["source"] not in sources
+        for role, (key, filename) in role_files.items():
+            if role in expected:
+                mount = sources[issued[role]]
+                assert mount["read_only"]
+                assert env[key] == f"{mount['target']}/{filename}"
+            else:
+                assert not env.get(key), (name, key)
+                assert issued[role] not in sources, (name, role)
         if not name.startswith("celery-"):
             continue
         assert not service.get("privileged")
@@ -203,7 +214,7 @@ def _assert_control_isolation(services: dict, *, private_volume: bool) -> None:
             "PLUGIN_CATALOG_GITHUB_TOKEN",
         ):
             assert not env.get(key), (name, key)
-        if name in worker_cap_files:
+        if name in worker_roles:
             assert env["PLUGIN_CONTROL_API_URL"] == "http://api:8000"
             command = service["command"]
             queues = command[command.index("-Q") + 1].split(",")
@@ -244,7 +255,11 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
                 f"INSIGHTS_REFRESH_DATABASE_URL_FILE={insights_file}",
                 "YOAO_MASTER_KEY=test-master-key-value",
                 f"YOAO_MASTER_KEY_FILE={tmp_path / 'master.key'}",
-                "YOAO_DERIVED_CREDENTIAL_FILE=/unscoped-cap",
+                "YOAO_DEPLOYER_CAP_FILE=/unscoped-runner",
+                "YOAO_SCHEDULE_CAP_FILE=/unscoped-schedule",
+                "YOAO_CHANNEL_CAP_FILE=/unscoped-channel",
+                "YOAO_NOTIFICATION_KEY_FILE=/unscoped-notification",
+                "YOAO_INFERENCE_KEY_FILE=/unscoped-inference",
                 "PLUGIN_DEPLOY_OPERATIONS_DIR=/existing-api-state",
                 "PLUGIN_DEPLOYER_STATE_ROOT=/private-state",
                 "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS=/private-builds",
@@ -320,19 +335,19 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
     assert worker_names.issubset(lan_default)
     assert "celery-beat" in lan_default
     assert len(lan_default) == 13
-    _assert_control_isolation(prod_services, private_volume=False)
-    _assert_control_isolation(lan_services, private_volume=True)
+    _assert_control_isolation(prod_services)
+    _assert_control_isolation(lan_services)
     for stack in (
         ["docker-compose.yml", "docker-compose.prod.yml"],
         ["docker-compose.lan-prod.yml"],
     ):
         deployed = render([*stack, "infra/compose/docker-compose.plugin-deployer.yml"])
-        _assert_control_isolation(deployed, private_volume=True)
+        _assert_control_isolation(deployed)
 
     compact_lan = render(
         ["docker-compose.lan-prod.yml", "infra/compose/docker-compose.compact.yml"]
     )
-    _assert_control_isolation(compact_lan, private_volume=True)
+    _assert_control_isolation(compact_lan)
     assert len([name for name in compact_lan if "beat" in name]) == 1
     assert "--concurrency=2" in " ".join(compact_lan["celery-worker"]["command"])
     assert "--concurrency=2" in " ".join(compact_lan["celery-worker-cpu"]["command"])

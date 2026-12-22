@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-import json
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from yoao_protocol_v2.lifecycle import AdmissionScope
-
 import yoao_inference.backend_transport as backend_transport
 from yoao_inference.backend_transport import (
     BackendTransport,
@@ -22,23 +20,20 @@ from yoao_inference.backend_transport import (
 )
 from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
 from yoao_inference_contract.master_key import (
-    MASTER_KEY_ENV_VAR,
-    derive_fernet_key,
+    INFERENCE_KEY_FILE_ENV_VAR,
     generate_master_key,
-    resolve_master_key_bytes,
 )
+from yoao_protocol_v2.lifecycle import AdmissionScope
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
-_TEST_MASTER_KEY = generate_master_key()
-_TEST_FERNET_KEY = derive_fernet_key(
-    resolve_master_key_bytes(environ={MASTER_KEY_ENV_VAR: _TEST_MASTER_KEY}),
-    "inference_credentials",
-)
+_TEST_FERNET_KEY = generate_master_key()
 
 
 @pytest.fixture(autouse=True)
-def _set_test_master_key(monkeypatch):
-    monkeypatch.setenv(MASTER_KEY_ENV_VAR, _TEST_MASTER_KEY)
+def _set_inference_key(tmp_path, monkeypatch):
+    path = tmp_path / "inference.key"
+    path.write_text(_TEST_FERNET_KEY, encoding="ascii")
+    monkeypatch.setenv(INFERENCE_KEY_FILE_ENV_VAR, str(path))
 
 
 def _enc(plaintext: str) -> str:
@@ -205,6 +200,44 @@ async def test_predict_uses_mock_http_dispatch_headers_result_and_live_timeouts(
     assert timeouts == [7.0, 13.5]
     assert requests[1].headers["authorization"] == "Bearer secret-token"
     assert backend_transport.get_semaphore("backend-1", 2) is transport._semaphore
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auth_method", ["none", "token"])
+async def test_direct_prediction_is_bound_to_the_activated_process(
+    monkeypatch, auth_method
+):
+    requests = []
+
+    async def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"results": []})
+
+    _install_mock_transport(monkeypatch, handler)
+    backend = _backend(
+        auth_method=auth_method,
+        extra_params={
+            "plugin": {
+                "execution_mode": "direct",
+                "installation_id": "backend-1",
+                "status": "active",
+            },
+            "plugin_lifecycle": {
+                "activation": {"endpoint": "http://backend.test", "boot_id": "boot-1"}
+            },
+        },
+    )
+    backend.health_meta["residency"] = {"boot_id": "boot-1"}
+    transport, _, _ = _transport(backend)
+    await transport.predict([{"id": "task-9"}])
+    assert requests[0].headers["X-YOAO-Direct-Boot-ID"] == "boot-1"
+    assert ("authorization" in requests[0].headers) == (auth_method == "token")
+
+    backend.health_meta["residency"]["boot_id"] = "boot-2"
+    with pytest.raises(BackendTransportError) as rejected:
+        await transport.predict([{"id": "task-9"}])
+    assert rejected.value.status_code == 409
+    assert len(requests) == 1
 
 
 @pytest.mark.asyncio

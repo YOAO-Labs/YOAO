@@ -388,10 +388,8 @@ def token_for(
     resource_id_override: str | None = None,
     fence_epoch: int | None = None,
 ):
-    from app.core.master_key import training_preview_lease_hmac_key
-    from app.services.training_lease_tokens import issue_versioned_lease_token
+    from app.services.training_lease_tokens import issue_lease_token
 
-    lease_key = f"hkdf1:{training_preview_lease_hmac_key()}"
     resolved_resource = str(
         resource_id_override
         if resource_id_override is not None
@@ -402,44 +400,12 @@ def token_for(
         if fence_epoch is not None
         else int(getattr(preview, "lease_fence_epoch", 0) or 0)
     )
-    return issue_versioned_lease_token(
+    return issue_lease_token(
         domain="preview",
         resource_id=resolved_resource,
         subject_id=str(preview.id),
         claim_id=str(claim_id),
         fence_token=resolved_fence,
-        keyring_raw=lease_key,
-    )
-
-
-def candidate_preview_tokens(
-    preview,
-    claim_id,
-    *,
-    resource_id_override: str | None = None,
-    fence_epoch: int | None = None,
-) -> list[str]:
-    from app.core.master_key import training_preview_lease_hmac_key
-    from app.services.training_lease_tokens import candidate_versioned_lease_tokens
-
-    lease_key = f"hkdf1:{training_preview_lease_hmac_key()}"
-    resolved_resource = str(
-        resource_id_override
-        if resource_id_override is not None
-        else (getattr(preview, "resource_id", "") or resource_id())
-    )
-    resolved_fence = (
-        int(fence_epoch)
-        if fence_epoch is not None
-        else int(getattr(preview, "lease_fence_epoch", 0) or 0)
-    )
-    return candidate_versioned_lease_tokens(
-        domain="preview",
-        resource_id=resolved_resource,
-        subject_id=str(preview.id),
-        claim_id=str(claim_id),
-        fence_token=resolved_fence,
-        keyring_raw=lease_key,
     )
 
 
@@ -624,22 +590,19 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 if preview.lease_fence_epoch is not None
                 else int(lease.fence_epoch or 0)
             )
-            for candidate in candidate_preview_tokens(
-                preview,
-                body.claim_id,
-                resource_id_override=preview.resource_id or body.resource_id,
-                fence_epoch=replay_fence,
-            ):
-                proof = ExecutorFence(
-                    executor_id=body.executor_id,
-                    boot_id=body.boot_id,
-                    lease_token=candidate,
-                )
-                if await data.preview_matches(db, preview.id, proof):
-                    break
-            else:
+            proof = ExecutorFence(
+                executor_id=body.executor_id,
+                boot_id=body.boot_id,
+                lease_token=token_for(
+                    preview,
+                    body.claim_id,
+                    resource_id_override=preview.resource_id or body.resource_id,
+                    fence_epoch=replay_fence,
+                ),
+            )
+            if not await data.preview_matches(db, preview.id, proof):
                 raise HTTPException(
-                    status_code=409, detail="执行器密钥变化，CPU 租约需要协调"
+                    status_code=409, detail="CPU 租约签名不匹配，请先协调旧租约"
                 )
             _, preview = await fenced(db, preview.id, proof)
             stop = bool(due_to_stop(preview))

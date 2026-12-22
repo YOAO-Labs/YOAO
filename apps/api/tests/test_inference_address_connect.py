@@ -109,9 +109,7 @@ def _compatible_health(
 
 
 @pytest.mark.asyncio
-async def test_address_only_lan_inspect_discovers_unauthenticated_external_backend() -> (
-    None
-):
+async def test_address_only_inspect_discovers_unauthenticated_plugin() -> None:
     hits: list[tuple[str, str | None]] = []
 
     class _Handler(BaseHTTPRequestHandler):
@@ -151,6 +149,13 @@ async def test_address_only_lan_inspect_discovers_unauthenticated_external_backe
                 raw_address=f"127.0.0.1:{port}",
                 security_profile="strict",
             )
+        for invalid in ("", "   ", "secret\nheader", "口令"):
+            rejected = await inspect_inference_address(
+                raw_address=f"127.0.0.1:{port}",
+                auth_token=invalid,
+                security_profile="default",
+            )
+            assert rejected["status"] == "auth_failed"
         assert hits == []
 
         result = await inspect_inference_address(
@@ -477,81 +482,26 @@ async def test_connect_rejects_strict_anonymous_and_duplicate_url(monkeypatch) -
 
 
 @pytest.mark.asyncio
-async def test_direct_plugin_token_digest_fails_closed_and_self_reported_official_rejected(
+async def test_connection_identity_excludes_credentials_and_rejects_unverified_official(
     monkeypatch,
 ) -> None:
-    from yoao_inference.plugin_credential_crypto import plugin_token_sha256
-
-    inst_id = uuid4()
     good_token = "direct-plugin-live-token-0123456789abcdef"
-    inspected_direct = {
-        "plugin_id": "demo.direct",
-        "version": "1.2.3",
+    installation = uuid4()
+    observed = {"plugin_id": "demo.direct", "version": "1.2.3"}
+    plugin = {
+        "installation_id": str(installation),
+        "execution_mode": "direct",
+        "manifest": observed,
     }
-
-    post_0565_existing = SimpleNamespace(
-        id=uuid4(),
-        name="demo-direct",
-        auth_method="token",
-        extra_params={
-            "plugin_auth_token_sha256": plugin_token_sha256(good_token),
-            "plugin": {
-                "installation_id": str(inst_id),
-                "execution_mode": "direct",
-                "status": "active",
-                "manifest": {
-                    "plugin_id": "demo.direct",
-                    "version": "1.2.3",
-                    "execution_mode": "direct",
-                },
-            },
-        },
-    )
-
-    matched, matched_id = admin_ml_integrations._static_target_identity_matches(
-        existing=post_0565_existing,
-        inspected=inspected_direct,
-        token=good_token,
-        require_name_match=True,
-        derived_name="demo-direct",
-    )
-    assert matched is True
-    assert matched_id == inst_id
-
-    wrong_match, wrong_id = admin_ml_integrations._static_target_identity_matches(
-        existing=post_0565_existing,
-        inspected=inspected_direct,
-        token="different-direct-plugin-token-9999999999",
-        require_name_match=False,
-    )
-    assert wrong_match is False
-    assert wrong_id is None
-
-    missing_digest_existing = SimpleNamespace(
-        id=uuid4(),
-        name="demo-direct",
-        auth_method="token",
-        extra_params={
-            "plugin": {
-                "installation_id": str(inst_id),
-                "execution_mode": "direct",
-                "status": "active",
-                "manifest": {
-                    "plugin_id": "demo.direct",
-                    "version": "1.2.3",
-                    "execution_mode": "direct",
-                },
-            }
-        },
-    )
-    missing_match, missing_id = admin_ml_integrations._static_target_identity_matches(
-        existing=missing_digest_existing,
-        inspected=inspected_direct,
-        token=good_token,
-        require_name_match=False,
-    )
-    assert missing_match is False
-    assert missing_id is None
+    for method in ("none", "token"):
+        existing = SimpleNamespace(auth_method=method, extra_params={"plugin": plugin})
+        assert admin_ml_integrations._static_target_identity_matches(
+            existing=existing, inspected=observed
+        ) == (True, installation)
+        assert admin_ml_integrations._static_target_identity_matches(
+            existing=existing,
+            inspected={**observed, "version": "2.0"},
+        ) == (False, None)
 
     monkeypatch.setattr(
         admin_ml_integrations,
@@ -817,7 +767,7 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
     project = await create_project(db_session, owner_id=admin_user.id)
     other_project = await create_project(db_session, owner_id=pm_user.id)
 
-    from app.api.v1 import admin_plugin_installations
+    setup = {**_compatible_setup(include_d1_identity=True), "registry_id": str(uuid4())}
     from app.services import (
         inference_health_observation,
         plugin_installation_observation,
@@ -849,9 +799,7 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
                 self.wfile.write(body)
                 return
             if self.path == "/setup":
-                body = json.dumps(_compatible_setup(include_d1_identity=True)).encode(
-                    "utf-8"
-                )
+                body = json.dumps(setup).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -898,13 +846,6 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
                 raise RuntimeError("setup unavailable")
             return self._setup_payload
 
-    async def _mock_reconcile(registry_id, routing_id):
-        return SimpleNamespace(
-            registry_id=registry_id,
-            control_id=routing_id,
-            phase="completed",
-        )
-
     monkeypatch.setattr(
         inference_health_observation,
         "HealthObservationClient",
@@ -915,14 +856,56 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
         "HealthObservationClient",
         _LiveLocalHealthObservationClient,
     )
-    monkeypatch.setattr(
-        admin_plugin_installations, "_reconcile_routing", _mock_reconcile
-    )
-
     server, port = _start_mock_server(_LiveExternalHandler)
     normalized_url = f"http://127.0.0.1:{port}"
     auth_headers = {"Authorization": f"Bearer {admin_token}"}
     try:
+        auth = {"auth_token": expected_token}
+        for path, data in (
+            ("connect", {"address": normalized_url}),
+            ("plugins/direct", {"url": normalized_url, "name": "unbound"}),
+        ):
+            rejected = await httpx_client.post(
+                f"/api/v1/admin/ml-integrations/{path}",
+                headers=auth_headers,
+                json={**data, **auth},
+            )
+            assert rejected.status_code == 422, rejected.text
+            assert "已绑定" in rejected.json()["detail"]["message"]
+        assert (
+            await db_session.scalar(
+                select(MLBackendRegistry.id).where(
+                    MLBackendRegistry.url == normalized_url
+                )
+            )
+            is None
+        )
+        del setup["registry_id"]
+
+        async def reject_activation(*args, **kwargs):
+            raise ValueError("activation conflict")
+
+        with monkeypatch.context() as fault:
+            from app.services.inference_topology_data import InferenceTopologyData
+
+            fault.setattr(
+                InferenceTopologyData, "command_plugin_installation", reject_activation
+            )
+            failed = await httpx_client.post(
+                "/api/v1/admin/ml-integrations/connect",
+                headers=auth_headers,
+                json={"address": normalized_url, **auth},
+            )
+            assert failed.status_code == 409, failed.text
+        assert (
+            await db_session.scalar(
+                select(MLBackendRegistry.id).where(
+                    MLBackendRegistry.url == normalized_url
+                )
+            )
+            is None
+        )
+
         missing_proj = await httpx_client.post(
             "/api/v1/admin/ml-integrations/connect",
             headers=auth_headers,
@@ -1187,7 +1170,7 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
     db_session,
     super_admin,
 ) -> None:
-    """Verify PostgreSQL _routing_step_0279 (bo0569) under enforce across all 3 backend classes."""
+    """Direct and external services never receive managed route authority."""
     from datetime import UTC, datetime
     import hashlib
     from sqlalchemy import text
@@ -1390,6 +1373,8 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
     for label, auth_method, auth_token in (
         ("anon-ext", "none", None),
         ("bearer-ext", "token", "plain-external-bearer-token-0123456789"),
+        ("anon-direct", "none", None),
+        ("bearer-direct", "token", "native-secret"),
     ):
         reg, pool, member = await _seed_backend_with_pool(
             name=label,
@@ -1397,6 +1382,41 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
             auth_token=auth_token,
             extra_params={"connection_mode": "external_backend", "max_concurrency": 2},
         )
+        if label.endswith("-direct"):
+            reg.extra_params = {
+                "plugin": {
+                    "execution_mode": "direct",
+                    "status": "active",
+                    "installation_id": str(reg.id),
+                    "manifest": {
+                        "plugin_id": "demo.direct",
+                        "version": "1.0",
+                        "execution_mode": "direct",
+                        "protocol_version": "yoao-inference/v2",
+                    },
+                    "resource": {"logical_device": "cpu"},
+                },
+                "plugin_lifecycle": {
+                    "activation": {
+                        "endpoint": reg.url,
+                        "boot_id": "native-1",
+                        "control_epoch": None,
+                    }
+                },
+            }
+            reg.health_meta = {
+                "capabilities": caps,
+                "residency": {"boot_id": "native-1"},
+            }
+            await db_session.flush()
+            control = await _step(
+                "prepare_epoch",
+                {"control_id": str(uuid4()), "registry_id": str(reg.id)},
+            )
+            assert (
+                control["status"] == "rejected"
+                and control["reason"] == "backend_not_ready"
+            )
         scope, attempt_id, begun = await _reserve_and_begin(
             pool, reg, owner=f"test:{label}"
         )
@@ -1487,22 +1507,22 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
         assert q_after_cancel.status == "ok"
         assert q_after_cancel.continuity == "unverified"
 
-    direct_token = "direct-plugin-control-token-0123456789abcdef"
-    direct_reg, direct_pool, direct_member = await _seed_backend_with_pool(
-        name="direct-ctrl",
+    managed_token = "managed-plugin-control-token-0123456789abcdef"
+    managed_reg, managed_pool, managed_member = await _seed_backend_with_pool(
+        name="managed-ctrl",
         auth_method="token",
-        auth_token=direct_token,
+        auth_token=managed_token,
         extra_params={
             "plugin": {
                 "installation_id": str(uuid4()),
-                "execution_mode": "direct",
+                "execution_mode": "uv_venv",
                 "status": "active",
             }
         },
     )
 
     pre_scope, _pre_attempt, pre_begin = await _reserve_and_begin(
-        direct_pool, direct_reg, owner="test:direct-pre"
+        managed_pool, managed_reg, owner="test:managed-pre"
     )
     assert pre_begin["status"] == "rejected"
     assert pre_begin["reason"] == "continuity_unverified"
@@ -1515,18 +1535,18 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
         },
     )
 
-    direct_member.traffic_state = "draining"
+    managed_member.traffic_state = "draining"
     await db_session.flush()
-    q_unbound = await _query_quiescence(direct_reg.id)
+    q_unbound = await _query_quiescence(managed_reg.id)
     assert q_unbound.status == "rejected"
     assert q_unbound.reason == "continuity_unverified"
-    direct_member.traffic_state = "active"
+    managed_member.traffic_state = "active"
     await db_session.flush()
 
     control_id = uuid4()
     prepared = await _step(
         "prepare_epoch",
-        {"control_id": str(control_id), "registry_id": str(direct_reg.id)},
+        {"control_id": str(control_id), "registry_id": str(managed_reg.id)},
     )
     assert prepared["status"] == "ok", prepared
     finished = await _step(
@@ -1536,7 +1556,7 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
             "reply": {
                 "schema": "aap-backend-route-control-reply/v1",
                 "command_id": str(control_id),
-                "registry_id": str(direct_reg.id),
+                "registry_id": str(managed_reg.id),
                 "authority_epoch": prepared["new_epoch"],
                 "backend_incarnation": str(uuid4()),
                 "challenge": prepared["challenge"],
@@ -1548,16 +1568,16 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
     assert finished["status"] == "ok", finished
 
     post_scope, post_attempt, post_begin = await _reserve_and_begin(
-        direct_pool, direct_reg, owner="test:direct-post"
+        managed_pool, managed_reg, owner="test:managed-post"
     )
     assert post_begin["status"] == "ok", post_begin
     assert ROUTE_ADMISSION_HEADER in {k.lower() for k in post_begin["headers"]}
 
-    direct_member.traffic_state = "draining"
+    managed_member.traffic_state = "draining"
     await db_session.flush()
-    q_direct_inflight = await _query_quiescence(direct_reg.id)
-    assert q_direct_inflight.status == "rejected"
-    assert q_direct_inflight.reason == "member_not_quiescent"
+    q_managed_inflight = await _query_quiescence(managed_reg.id)
+    assert q_managed_inflight.status == "rejected"
+    assert q_managed_inflight.reason == "member_not_quiescent"
 
     await _step(
         "settle_attempt",
@@ -1578,11 +1598,11 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
             "outcome": "success",
         },
     )
-    q_direct_drained = await _query_quiescence(direct_reg.id)
-    assert q_direct_drained.status == "ok"
-    assert q_direct_drained.continuity == "ready"
-    assert q_direct_drained.active_scopes == 0
-    assert q_direct_drained.uncertain_scopes == 0
+    q_managed_drained = await _query_quiescence(managed_reg.id)
+    assert q_managed_drained.status == "ok"
+    assert q_managed_drained.continuity == "ready"
+    assert q_managed_drained.active_scopes == 0
+    assert q_managed_drained.uncertain_scopes == 0
 
 
 @pytest.mark.asyncio
@@ -1596,8 +1616,6 @@ async def test_r9_direct_connect_probe_failure_never_resumable_and_asset_manifes
     from fastapi import HTTPException
 
     from app.api.v1 import admin_ml_integrations as integrations_api
-
-    plugin_token_sha256 = integrations_api.plugin_token_sha256
 
     inst_id = uuid4()
     reg_id = uuid4()
@@ -1616,7 +1634,6 @@ async def test_r9_direct_connect_probe_failure_never_resumable_and_asset_manifes
             "plugin": {
                 "installation_id": str(inst_id),
                 "execution_mode": "direct",
-                "auth_token_sha256": plugin_token_sha256(token),
                 "manifest": {
                     "plugin_id": "rapidocr",
                     "version": "1.0.0",
@@ -1626,7 +1643,6 @@ async def test_r9_direct_connect_probe_failure_never_resumable_and_asset_manifes
                     "models": [{"id": "ocr-v4"}],
                 },
             },
-            "plugin_auth_token_sha256": plugin_token_sha256(token),
         },
     )
     existing_pool = SimpleNamespace(id=pool_id, enabled=True)

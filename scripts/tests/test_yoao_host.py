@@ -687,6 +687,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             if compose_rel == "infra/compose/docker-compose.plugin-deployer.yml":
                 self.assertNotIn("plugin-deployer", services)
                 self.assertIn("x-yoao-host-plugin-deployer", doc)
+                continue
             for svc_name, svc_cfg in services.items():
                 if not svc_name.startswith("celery-"):
                     continue

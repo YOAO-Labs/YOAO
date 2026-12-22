@@ -1,6 +1,6 @@
 # 插件市场职责解耦与格式适配器即插即用实施计划
 
-> Status: 已归档（由[插件体系减法与市场体验统一实施计划](../1797924354_plugin-simplification-and-marketplace-unification.md)承接并完成替代收口；`PR-01`、`PR-02`、`PR-03`、`PR-04a`、`PR-04b`、`PR-05` 保留为基线，原 `PR-06a`、`PR-06b`、`PR-07` 已由新计划的 W1a–W5 替代完成）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](../evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。
+> Status: 已归档。`PR-01`、`PR-02`、`PR-03`、`PR-04a`、`PR-04b`、`PR-05` 保留为基线。原 `PR-06a`、`PR-06b`、`PR-07` 由[插件体系减法与市场体验统一实施计划](../1797924354_plugin-simplification-and-marketplace-unification.md)替代，后续修复和验收只在新计划跟踪。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](../evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。
 
 `/plugins` 只展示可选扩展。11 组内置格式默认可用，治理入口迁至 `/settings/system?tab=imports`。远端推理回程问题在实例详情处理，跨实例总览移至模型市场。官方外置与第三方 `format_adapter` 留在插件市场。**首期保留 HTTP 直连和容器安装，用户只需决定是安装插件，还是连接已有服务。** 运行方式由平台选择。
 
@@ -189,6 +189,6 @@ flowchart LR
 
 - Landed commits (`PR-01`–`PR-05` retained as baseline on `ui/plugin-opt`): `4bfdfe86b` (PR-01), `590ddd428` (PR-04b), `4b922f249` (PR-02), `bb9321583` (PR-03), `a5c5105e4` (PR-04a), `41d31bf62` (PR-05)
 - Release milestone: Not yet determined
-- Superseded by: [1797924354_plugin-simplification-and-marketplace-unification.md](../1797924354_plugin-simplification-and-marketplace-unification.md) (W1a–W5 completed and verified; `PR-06a`, `PR-06b`, and `PR-07` superseded by stdio-v1 format adapters, built-in notifications, unified manifest/master-key/policy cutover, market drawer/async removal, trainer auto-verification, and one-time remote node pairing)
+- Superseded by: [1797924354_plugin-simplification-and-marketplace-unification.md](../1797924354_plugin-simplification-and-marketplace-unification.md) (`PR-06a`, `PR-06b`, and `PR-07`; see the successor plan for current acceptance status)
 - Execution ledger: [plugin-opt-run-ledger.md](../evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)
 - Remaining work: None under this archived plan; follow-up desktop packaging remains tracked under [1797590641_yoao-personal-desktop.md](../1797590641_yoao-personal-desktop.md).

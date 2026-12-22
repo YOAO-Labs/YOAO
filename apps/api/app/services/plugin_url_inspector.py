@@ -16,6 +16,7 @@ from urllib.parse import parse_qsl, urlparse
 
 import httpx
 from pydantic import BaseModel, Field
+from yoao_inference_contract.plugin import InferenceExtensionManifestV1
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
 
@@ -547,6 +548,9 @@ def validate_extension_manifest_v1(
             raise ValueError("entrypoint must be a non-empty array of strings")
         if entrypoint[0].lower() in _SHELL_EXECUTABLES:
             raise ValueError("entrypoint must not invoke a shell executable")
+
+    if point == "inference":
+        InferenceExtensionManifestV1.model_validate(parsed)
 
     if point != "theme" and point != "inference" and entrypoint is None:
         raise ValueError(f"{point} manifest requires entrypoint")

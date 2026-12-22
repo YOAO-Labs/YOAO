@@ -148,4 +148,4 @@ flowchart TD
 - [x] 台账按分项记录提交、运行方式、实际命令、目标设备、浏览器动作、作业与尝试标识、制品摘要、故障注入点、恢复前后状态及清理结果。失败记录与后续通过记录并存。仅保留脱敏证据。使用独立测试环境，按归属回收进程、容器、数据库和存储。不得重启共享开发机。（Run 1 与 Run 2 台账及双机彻底清理记录已落盘）
 - [ ] 网页用新命名的 `agent-browser` 会话操作正式控件并刷新。跨机验收使用两台独立物理主机、独立 Docker Daemon 和隔离网络，不共享制品目录。同机 `sshd`、独立 Session 类、手填候选目录或手工补权限只能定位问题，不能替代相应的验收。
 - [ ] 接口变更同步 OpenAPI、生成类型、SDK 与调用方。更新实际受影响的 `README.md`、`DEV.md`、`.env.example`、`CHANGELOG.md` 和 `YOAO-Docs`。变更原计划列出的 ADR 边界前取得维护者确认。验收后按[计划约定](README.md)补 `Outcome`，不预定发布版本。
-- [ ] 将 P0、D0a、D0b、D0c、D0d 五项分别链接到同一候选提交的通过证据。在原计划更正对应状态并标明本次复验结论。任一项未通过，桌面计划仍停在前置验收。五项全部通过后，仅交接已验证的 Linux 能力，不推定 Windows、macOS、ARM64 或 MPS 已通过。
+- [ ] 将 P0、D0a、D0b、D0c、D0d 分别链接到同一候选提交的通过证据，在原计划回填复验结论。整体验收仍需五项。桌面 D1a、D2a、D3a 只等本机适用的 P0、D0a、D0b 和 [W3 本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)，D0c、D0d 和 W4 只约束 D4b。仅交接已验证的 Linux 能力，不推定 Windows、macOS、ARM64 或 MPS 已通过。

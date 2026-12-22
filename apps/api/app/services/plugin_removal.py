@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
 from typing import Any, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -152,38 +151,18 @@ async def _attempt_direct_retire_once(
         return updated or {}
 
     try:
-        registry = await topology.registry_facts(inst.registry_id)
-        pool = await topology.pool_for_registry(inst.registry_id)
-        pool_ids = [str(pool.id)] if pool is not None else [str(inst.registry_id)]
-        lifecycle_raw = (
-            registry.extra_params.get("plugin_lifecycle")
-            if registry is not None and isinstance(registry.extra_params, Mapping)
-            else None
-        )
-        active_raw = (
-            lifecycle_raw.get("activation")
-            if isinstance(lifecycle_raw, Mapping)
-            and isinstance(lifecycle_raw.get("activation"), Mapping)
-            else None
-        )
-        proof_raw = (
-            lifecycle_raw.get("proof")
-            if isinstance(lifecycle_raw, Mapping)
-            and isinstance(lifecycle_raw.get("proof"), Mapping)
-            else None
-        )
+        pool_ids = sorted(inst.installation.manifest.pools)
+        lifecycle = await topology.get_plugin_installation_evidence(installation_id)
+        if lifecycle is None:
+            raise ValueError("Direct plugin lifecycle missing")
+        active_raw = lifecycle.get("activation")
+        proof_raw = lifecycle.get("proof")
         needs_quiesce = not (proof_raw is not None and proof_raw.get("revision") == rev)
         if needs_quiesce:
-            boot_id = (
-                str(active_raw.get("boot_id") or "").strip()
-                if active_raw is not None
-                else ""
-            ) or "unobserved"
-            endpoint = (
-                str(active_raw.get("endpoint") or "").strip()
-                if active_raw is not None
-                else ""
-            ) or (registry.url if registry is not None else "")
+            if not active_raw or not active_raw.get("boot_id"):
+                raise ValueError("Direct plugin activation evidence missing")
+            boot_id = active_raw["boot_id"]
+            endpoint = active_raw["endpoint"]
             operation_id = uuid5(
                 NAMESPACE_URL,
                 f"yoao-plugin-quiesce:{installation_id}:direct:{boot_id}",
@@ -377,13 +356,15 @@ async def start_plugin_removal(
     lifecycle = evidence.get("plugin_lifecycle") if isinstance(evidence, dict) else None
     launch_id = launch_identity_snapshot(exec_mode, lifecycle)
 
-    rev_after_stop = await _stop_dispatch_immediately(
-        db,
-        topology,
-        installation_id,
-        inst.installation.revision,
-        inst.installation.status,
-    )
+    rev_after_stop = inst.installation.revision
+    if not (exec_mode == "direct" and inst.installation.status == "prepared"):
+        rev_after_stop = await _stop_dispatch_immediately(
+            db,
+            topology,
+            installation_id,
+            rev_after_stop,
+            inst.installation.status,
+        )
 
     deploy_job_id: str | None = None
     initial_status = "draining"

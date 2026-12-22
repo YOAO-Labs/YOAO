@@ -6,7 +6,6 @@ import subprocess
 import tempfile
 import unittest
 
-
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION = {
     "ENVIRONMENT": "production",
@@ -918,9 +917,9 @@ class ComposeMailTests(unittest.TestCase):
             "YOAO_MASTER_KEY_FILE": str(master_file),
         }
         expected_derived = {
-            "celery-worker": "/run/yoao-derived-capabilities/schedule.cap",
-            "celery-worker-gpu": "/run/yoao-derived-capabilities/channel.cap",
-            "celery-worker-cpu": "/run/yoao-derived-capabilities/channel.cap",
+            "celery-worker": {"YOAO_SCHEDULE_CAP_FILE", "YOAO_NOTIFICATION_KEY_FILE"},
+            "celery-worker-gpu": {"YOAO_CHANNEL_CAP_FILE"},
+            "celery-worker-cpu": {"YOAO_CHANNEL_CAP_FILE"},
         }
         for lan in (False, True):
             with self.subTest(lan=lan):
@@ -936,27 +935,22 @@ class ComposeMailTests(unittest.TestCase):
                         self.assert_read_only_bind(
                             service, "/run/secrets/yoao_master_key", master_file
                         )
-                        self.assertFalse(env.get("YOAO_DERIVED_CREDENTIAL_FILE"))
                     else:
                         self.assertFalse(env.get("YOAO_MASTER_KEY"), name)
                         self.assertFalse(env.get("YOAO_MASTER_KEY_FILE"), name)
                         self.assertNotIn("/run/secrets/yoao_master_key", targets, name)
-                        if name in expected_derived:
-                            self.assertEqual(
-                                env.get("YOAO_DERIVED_CREDENTIAL_FILE"),
-                                expected_derived[name],
-                                name,
-                            )
-                        else:
-                            self.assertFalse(
-                                env.get("YOAO_DERIVED_CREDENTIAL_FILE"), name
-                            )
+                    granted = {
+                        key
+                        for key, value in env.items()
+                        if key.startswith("YOAO_")
+                        and key != "YOAO_MASTER_KEY_FILE"
+                        and key.endswith(("_CAP_FILE", "_KEY_FILE"))
+                        and value
+                    }
+                    self.assertEqual(granted, expected_derived.get(name, set()), name)
 
     def test_inference_and_plugin_deployer_overlays_wire_w2_credentials_only(self):
-        derived_file = self.root / "inference_derived_key"
-        derived_file.write_text("derived-key-fixture\n", encoding="utf-8")
         inf_vars = {
-            "YOAO_DERIVED_CREDENTIAL_FILE": str(derived_file),
             "PLUGIN_SECURITY_PROFILE": "strict",
             "TRUSTED_INTERNAL_NETWORKS": "10.0.0.0/8",
             **{
@@ -999,16 +993,16 @@ class ComposeMailTests(unittest.TestCase):
         )
         inf = inf_services["inference"]
         self.assertEqual(
-            inf["environment"]["YOAO_DERIVED_CREDENTIAL_FILE"],
-            "/run/secrets/yoao_derived_credential",
+            inf["environment"]["YOAO_INFERENCE_KEY_FILE"],
+            "/run/yoao/inference/inference.key",
         )
         self.assertEqual(inf["environment"]["PLUGIN_SECURITY_PROFILE"], "strict")
         self.assertEqual(inf["environment"]["TRUSTED_INTERNAL_NETWORKS"], "10.0.0.0/8")
         self.assertNotIn("YOAO_MASTER_KEY", inf["environment"])
         self.assertNotIn("YOAO_MASTER_KEY_FILE", inf["environment"])
-        self.assert_read_only_bind(
-            inf, "/run/secrets/yoao_derived_credential", derived_file
-        )
+        issued = next(v for v in inf["volumes"] if v["target"] == "/run/yoao/inference")
+        self.assertTrue(issued["read_only"])
+        self.assertEqual(issued["type"], "volume")
 
         master_file = self.root / "master.key"
         master_file.write_text("master-key-fixture\n", encoding="utf-8")
@@ -1022,6 +1016,14 @@ class ComposeMailTests(unittest.TestCase):
         )
         self.assert_read_only_bind(
             deployer_services["api"], "/run/secrets/yoao_master_key", master_file
+        )
+        self.assertIn(
+            issued["source"],
+            [
+                v["source"]
+                for v in deployer_services["api"]["volumes"]
+                if v["target"] == "/var/lib/yoao/derived-capabilities/inference"
+            ],
         )
         for name, svc in deployer_services.items():
             if name != "api":

@@ -465,6 +465,13 @@ class Supervisor:
             raise ValueError(
                 "Preview-only supervisor requires TRAINING_DEVICE_KIND=cpu"
             )
+        token_path = os.environ.get("TRAINING_EXECUTOR_TOKEN_FILE")
+        if not token_path:
+            raise ValueError("Missing provisioned training slot credential file")
+        token_file = Path(token_path)
+        token = token_file.read_text(encoding="ascii").strip()
+        if len(token) < 32:
+            raise ValueError("Executor authentication token is too short")
         self.role = cleaned_role
         self.models = Path(os.environ.get("TRAINING_MODELS_DIR", "/models"))
         self.boot = str(uuid.uuid4())
@@ -530,22 +537,13 @@ class Supervisor:
                 identity_payload["resource"] = self.resource
                 atomic_json(identity_path, identity_payload)
         self.executor_id = identity_payload["id"]
-        token_file = os.environ.get("TRAINING_EXECUTOR_TOKEN_FILE")
-        token = (
-            Path(token_file).read_text().strip()
-            if token_file
-            else os.environ["TRAINING_EXECUTOR_TOKEN"]
-        )
-        if len(token) < 32:
-            self.close()
-            raise ValueError("Executor authentication token is too short")
         self.redaction_secrets = (token,)
         self._slot_env_file: Path | None = None
-        if token_file and (
+        if (
             "TRAINING_DIRECT_API_URL" in os.environ
-            or Path(token_file).parent.parent.name == "yoao-training-slots"
+            or token_file.parent.parent.name == "yoao-training-slots"
         ):
-            self._slot_env_file = Path(token_file).with_suffix(".env")
+            self._slot_env_file = token_file.with_suffix(".env")
         self._direct_api_url = os.environ.get(
             "TRAINING_DIRECT_API_URL", os.environ["TRAINING_API_URL"]
         ).rstrip("/")

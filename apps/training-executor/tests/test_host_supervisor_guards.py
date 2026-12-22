@@ -31,7 +31,11 @@ def test_scrubbed_local_env_strips_control_secrets_and_pins_gpu() -> None:
             "SECRET_KEY": "leaked",
             "TRAINING_EXECUTOR_TOKEN": "leaked",
             "YOAO_MASTER_KEY": "leaked",
-            "YOAO_DERIVED_CREDENTIAL_FILE": "/tmp/leaked.cap",
+            "YOAO_DEPLOYER_CAP_FILE": "/tmp/leaked.cap",
+            "YOAO_NOTIFICATION_KEY_FILE": "/tmp/leaked.key",
+            "YOAO_SCHEDULE_CAP_FILE": "/tmp/schedule.cap",
+            "YOAO_CHANNEL_CAP_FILE": "/tmp/channel.cap",
+            "YOAO_INFERENCE_KEY_FILE": "/tmp/inference.key",
             "CUSTOM_SAFE": "ok",
         },
         base_env={"PATH": "/usr/bin", "DATABASE_URL": "postgres://secret"},
@@ -43,7 +47,11 @@ def test_scrubbed_local_env_strips_control_secrets_and_pins_gpu() -> None:
         "DATABASE_URL",
         "TRAINING_EXECUTOR_TOKEN",
         "YOAO_MASTER_KEY",
-        "YOAO_DERIVED_CREDENTIAL_FILE",
+        "YOAO_DEPLOYER_CAP_FILE",
+        "YOAO_NOTIFICATION_KEY_FILE",
+        "YOAO_SCHEDULE_CAP_FILE",
+        "YOAO_CHANNEL_CAP_FILE",
+        "YOAO_INFERENCE_KEY_FILE",
     ):
         assert forbidden not in env
 

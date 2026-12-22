@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-import pytest
 
+import pytest
 from app.api.v1.plugins import PublicPluginCatalogStatusItem
 from app.modules.identity.preferences import (
     PreferenceValidationError,
@@ -14,6 +14,8 @@ from app.services.plugin_url_inspector import (
     inspect_plugin_url,
     resolve_source_layout,
 )
+
+from tests.plugin_catalog_fixtures import inference_manifest_bytes
 
 
 def _valid_theme_entry() -> dict:
@@ -986,13 +988,13 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         "capabilities": ["import", "export"],
         "extension": {"format_id": "labelme-json"},
     }
-    yolo_pyproject = (
-        "[project]\n"
-        'name = "yoao-yolo-plugin"\n'
-        'version = "0.2.0"\n'
-        'description = "YOLO inference backend"\n'
-        'license = "MIT"\n'
-    ).encode("utf-8")
+    yolo_manifest = inference_manifest_bytes(
+        "yolo",
+        "0.2.0",
+        display_name="Ultralytics YOLO 推理插件",
+        description="目标检测服务",
+        license="AGPL-3.0-only",
+    )
     yolo_readme = (
         "# Ultralytics YOLO 推理插件\n\n"
         "[English](README.md) | 简体中文\n\n"
@@ -1007,7 +1009,7 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         "plugins/theme/github/tokens.json": json.dumps(theme_tokens).encode("utf-8"),
         "plugins/theme/github/README.zh-CN.md": b"# GitHub Theme\n",
         "plugins/theme/github/icon.svg": valid_svg,
-        "plugins/inference/yolo/pyproject.toml": yolo_pyproject,
+        "plugins/inference/yolo/manifest.json": yolo_manifest,
         "plugins/inference/yolo/README.zh-CN.md": yolo_readme,
         "plugins/inference/yolo/LICENSE": b"MIT License\n",
         "plugins/inference/yolo/AGPL-3.0.txt": b"GNU AFFERO GENERAL PUBLIC LICENSE\n",
@@ -1041,6 +1043,9 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert empty_cached.items == []
 
     blobs_v1 = _sample_five_kind_blobs()
+    blobs_v1["plugins/inference/not-a-plugin/pyproject.toml"] = (
+        b'[project]\nname = "legacy"\nversion = "1"\n'
+    )
     jf1, bf1 = _build_fake_remote_repo(
         commit_sha="1" * 40,
         tree_sha="a" * 40,
@@ -1058,7 +1063,6 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert res1.ref == "main"
     assert res1.commit_sha == "1" * 40
     assert res1.cached is True
-    assert res1.warnings == []
     assert res1.removed_ids == []
     assert res1.updated_ids == []
     assert res1.unchanged_count == 0
@@ -1085,26 +1089,18 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert yolo_item.extension_point == "inference"
     assert yolo_item.scope_tier == "project"
     assert yolo_item.display_name == "Ultralytics YOLO 推理插件"
-    assert (
-        yolo_item.summary
-        == "yoao-yolo-plugin 提供目标检测与实例分割推理能力，支持受管训练模型。"
-    )
+    assert yolo_item.summary == "目标检测服务"
     assert yolo_item.version == "0.2.0"
     assert yolo_item.license == "AGPL-3.0-only"
     assert yolo_item.publisher == "YOAO Official"
-    assert yolo_item.raw_manifest_json is None
-    assert yolo_item.match_plugin_ids == [
-        "yolo",
-        "yoao.yolo",
-        "yolo-backend",
-        "ultralytics-inference",
-        "yoao-yolo-plugin",
-    ]
+    assert json.loads(yolo_item.raw_manifest_json)["plugin_id"] == "yolo"
+    assert yolo_item.match_plugin_ids == ["yolo"]
     assert any(
-        f.path == "pyproject.toml"
-        and f.role_label == "Python 项目清单"
-        and f.status == "valid"
-        for f in yolo_item.files
+        "not-a-plugin" in warning and "manifest.json" in warning
+        for warning in res1.warnings
+    )
+    assert any(
+        f.path == "manifest.json" and f.status == "valid" for f in yolo_item.files
     )
     assert len(yolo_item.content_hash) == 64
 
@@ -1127,19 +1123,12 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
         for k, v in blobs_v1.items()
         if not k.startswith("plugins/format-adapter/labelme-json/")
     }
-    blobs_v2["plugins/inference/yolo/pyproject.toml"] = (
-        "[project]\n"
-        'name = "yoao-yolo-plugin"\n'
-        'version = "0.3.0"\n'
-        'description = "YOLO inference backend"\n'
-        'license = "MIT"\n'
-    ).encode("utf-8")
-    blobs_v2["plugins/inference/rapidocr/pyproject.toml"] = (
-        "[project]\n"
-        'name = "yoao-rapidocr-plugin"\n'
-        'version = "0.1.0"\n'
-        'license = { file = "LICENSE" }\n'
-    ).encode("utf-8")
+    blobs_v2["plugins/inference/yolo/manifest.json"] = inference_manifest_bytes(
+        "yolo", "0.3.0"
+    )
+    blobs_v2["plugins/inference/rapidocr/manifest.json"] = inference_manifest_bytes(
+        "rapidocr", "0.1.0"
+    )
     blobs_v2["plugins/inference/rapidocr/README.zh-CN.md"] = (
         "# RapidOCR 推理插件\n\n[English](README.md) | 简体中文\n\n轻量 OCR 推理插件。\n"
     ).encode("utf-8")
@@ -1522,20 +1511,20 @@ async def test_sync_official_plugin_catalog_fetches_bilingual_docs_and_loads_leg
             "--sc-foreground": "#e6edf3",
         }
     }
-    yolo_pyproject = (
-        "[project]\n"
-        'name = "yoao-yolo-plugin"\n'
-        'version = "0.2.0"\n'
-        'description = "YOLO inference backend"\n'
-        'license = "MIT"\n'
-    ).encode("utf-8")
+    yolo_manifest = inference_manifest_bytes(
+        "yolo",
+        "0.2.0",
+        display_name="Ultralytics YOLO 推理插件",
+        description="目标检测服务",
+        license="AGPL-3.0-only",
+    )
     zh_readme = "# YOLO 推理插件\n\n支持目标检测。\n" + ("说明内容。\n" * 900)
     en_readme = "# YOLO Inference Plugin\n\nSupports video tracking and OCR.\n"
     zh_install = "# 安装指南\n\n运行 `docker compose up`。\n"
     en_install = "# Installation\n\nRun `docker compose up`.\n"
 
     blobs = {
-        "plugins/inference/yolo/pyproject.toml": yolo_pyproject,
+        "plugins/inference/yolo/manifest.json": yolo_manifest,
         "plugins/inference/yolo/README.zh-CN.md": zh_readme.encode("utf-8"),
         "plugins/inference/yolo/README.md": en_readme.encode("utf-8"),
         "plugins/inference/yolo/INSTALL.zh-CN.md": zh_install.encode("utf-8"),
@@ -1570,7 +1559,7 @@ async def test_sync_official_plugin_catalog_fetches_bilingual_docs_and_loads_leg
     assert yolo.install_markdown == zh_install
     assert yolo.install_markdown_zh_cn == zh_install
     assert yolo.install_markdown_en == en_install
-    assert {"detection", "video_tracking", "ocr"}.issubset(set(yolo.capabilities))
+    assert yolo.capabilities == ["inference", "detection"]
     yolo_files = {f.path: f for f in yolo.files}
     assert yolo_files["README.zh-CN.md"].status == "valid"
     assert yolo_files["README.zh-CN.md"].role_label == "详情页说明文档（中文）"

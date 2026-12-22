@@ -3,70 +3,61 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import secrets
+from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import Header, HTTPException
 import httpx
+from fastapi import Header, HTTPException
 from yoao_inference_contract.master_key import (
-    DERIVED_CREDENTIAL_FILE_ENV_VAR,
+    CAPABILITY_FILES,
+    CapabilityScope,
     MasterKeyError,
+    materialize_role_credentials,
     read_derived_credential_file,
-    write_derived_credential_file,
 )
 
 from app.config import settings
-from app.core.master_key import internal_capability_token
+from app.core.master_key import internal_capability_token, resolve_app_master_key
 
-Scope = Literal["schedule", "channel", "deployer_runner"]
-
-_DERIVED_SCOPE_FILENAMES: dict[Scope, str] = {
-    "schedule": "schedule.cap",
-    "channel": "channel.cap",
-    "deployer_runner": "deployer-runner.cap",
+_CALLER_FILES = {
+    "schedule": "YOAO_SCHEDULE_CAP_FILE",
+    "channel": "YOAO_CHANNEL_CAP_FILE",
 }
 
 
-def derived_capability_file(scope: Scope) -> Path:
+def derived_capability_file(scope: CapabilityScope) -> Path:
     return (
-        Path(settings.yoao_data_dir)
-        / "derived-capabilities"
-        / _DERIVED_SCOPE_FILENAMES[scope]
+        Path(settings.yoao_data_dir) / "derived-capabilities" / CAPABILITY_FILES[scope]
     )
 
 
-def initialize_control_capabilities() -> None:
-    """Materialize per-scope derived capability files (0600) from the root master key."""
-    for scope in ("schedule", "channel", "deployer_runner"):
-        token = internal_capability_token(scope)
-        write_derived_credential_file(derived_capability_file(scope), token)
+def initialize_control_capabilities(*, fingerprint: str | None = None) -> None:
+    materialize_role_credentials(
+        resolve_app_master_key(existing_fingerprint=fingerprint),
+        Path(settings.yoao_data_dir),
+        inference_uid=settings.yoao_inference_key_uid,
+    )
 
 
-def _expected_token(scope: Scope) -> str:
+def _expected_token(scope: CapabilityScope) -> str:
     try:
         return internal_capability_token(scope)
     except MasterKeyError as exc:
         raise RuntimeError(f"Plugin {scope} capability unavailable") from exc
 
 
-def _caller_token(scope: Scope) -> str:
-    explicit_file = os.environ.get(DERIVED_CREDENTIAL_FILE_ENV_VAR, "").strip()
-    if explicit_file:
-        try:
-            return read_derived_credential_file(explicit_file)
-        except MasterKeyError as exc:
-            raise RuntimeError(f"Plugin {scope} capability unavailable") from exc
-    local_file = derived_capability_file(scope)
-    if local_file.exists():
-        try:
-            return read_derived_credential_file(local_file)
-        except MasterKeyError as exc:
-            raise RuntimeError(f"Plugin {scope} capability unavailable") from exc
-    return _expected_token(scope)
+def _caller_token(scope: Literal["schedule", "channel"]) -> str:
+    try:
+        token = read_derived_credential_file(_CALLER_FILES[scope])
+    except MasterKeyError as exc:
+        raise RuntimeError(f"Plugin {scope} capability unavailable") from exc
+    if not token.startswith(f"yoao_cap_{scope}_"):
+        raise RuntimeError(f"Invalid plugin {scope} capability")
+    return token
 
 
-def _require(scope: Scope, authorization: str | None) -> None:
+def _require(scope: CapabilityScope, authorization: str | None) -> None:
     try:
         expected = f"Bearer {_expected_token(scope)}"
     except RuntimeError as exc:

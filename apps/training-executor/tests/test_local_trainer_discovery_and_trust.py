@@ -93,7 +93,9 @@ def _configure_local_only_env(
     monkeypatch.setenv("TRAINING_CPU_SLOT", "0")
     monkeypatch.setenv("TRAINING_NODE_ID", node_id)
     monkeypatch.setenv("TRAINING_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setenv("TRAINING_EXECUTOR_TOKEN", "k" * 40)
+    token_file = tmp_path / "slot.token"
+    token_file.write_text("yoao_tn_" + "k" * 40)
+    monkeypatch.setenv("TRAINING_EXECUTOR_TOKEN_FILE", str(token_file))
     monkeypatch.setenv(
         "TRAINING_API_URL", "http://127.0.0.1:9999/api/v1/internal/training"
     )

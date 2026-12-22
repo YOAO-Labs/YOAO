@@ -55,9 +55,9 @@
   - 官方推理安装通过 `POST /api/v1/admin/ml-integrations/plugins/deployments/resolve-target` 自动选择唯一本机目标与空闲端口，团队版通过 `GET /api/v1/plugins/manageable-projects` 仅列出当前账号有管理权的兼容项目并在项目启用部分失败时提供 `仅重试项目启用`；新增显式运行版本配置 `YOAO_EDITION`（`team` 默认 / `personal`，经 `GET /api/v1/auth/me` 返回 `edition`），个人版对已获准且兼容的推理服务按需实时对新旧项目可用而不批量写入 `project_ml_backend_pool`（显式停用仍优先）。
   - 受管实例「卸载」与外部直连服务「断开」收口为单次确认异步作业（`POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove` 返回 `202`，支持去重、`GET /remove-jobs` 跨刷新展示 `正在移除` 与 `POST /remove-jobs/{job_id}/recheck` 的 `继续核对`）：立即停止新派发、后台排空在途任务后清理平台记录，断开外部直连服务绝不停止外部进程。
 - 推理插件协议、单根密钥与网络策略一次切换（前向 Alembic 迁移 `bo0577`，同步更新 `Plugin-SDK`、`YOAO-Plugins` 与 `YOAO-Docs`）：
-  - 统一推理接入身份与协议：删除 `managed:<provider>`、`/api/v1/admin/ml-integrations/managed-auth`、`ML_MANAGED_BACKEND_URLS`/`ML_MANAGED_AUTH_DIR`、`registration_mode`（`external_backend` 与 `direct_plugin` 分支）以及旧令牌别名（`YOAO_PLUGIN_AUTH_TOKEN_FILE`、`ROUTE_CONTROL_TOKEN*`、`BACKEND_AUTH_DIR`、`YOLO_MANAGED_MODELS_TOKEN`、`AAP_*`）。插件运行时仅读取 `YOAO_PLUGIN_TOKEN_FILE`（回环未设置时支持免令牌本地开发，非回环或无效文件严格拒启；`/health` 公开，`/setup`、`/predict`、`/control/*`、`/v1/yoao-routing/*` 共用同一令牌），并新增停流后在线修改调度参数接口 `PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling`。
-  - 统一扩展清单：全部官方推理插件（`yolo`、`rapidocr`、`sam3`、`grounded-sam2`、`onnxtools`、`libreyolo`）与 SDK/OCI/uv 校验收口为单一分层 `manifest.json`（`yoao-extension-manifest/v1`），移除 `yoao-plugin.json`、平铺清单兼容与 `catalog-artifacts.json` 重复身份字段。
-  - 单根密钥与零手工密钥部署：普通部署无需配置任何插件密钥或白名单；`api` 启动时在数据目录原子生成 `0600` 权限的 `master.key` 并持久化数据库指纹（错钥/缺钥严格拒启），经 `HKDF-SHA256` 分域派生推理凭据、通知凭据、训练/预览租约、节点私钥封装及跨进程最小权限能力文件（`YOAO_DERIVED_CREDENTIAL_FILE`）。删除 `INFERENCE_PLUGIN_ENCRYPTION_KEY*`、`NOTIFICATION_CHANNEL_ENCRYPTION_KEY*`、`TRAINING_*` 签名键、`PLUGIN_*_CAPABILITY_DIR`、`PLUGIN_DEPLOYER_RUNNER_TOKEN*` 与在线明文回退，并提供离线升级工具 `scripts/ops/yoao-init.py w2-cutover`。
+  - 统一推理接入身份与协议：删除 `managed:<provider>`、`/api/v1/admin/ml-integrations/managed-auth`、`ML_MANAGED_BACKEND_URLS`/`ML_MANAGED_AUTH_DIR`、`registration_mode`（`external_backend` 与 `direct_plugin` 分支）以及旧令牌别名（`YOAO_PLUGIN_AUTH_TOKEN_FILE`、`ROUTE_CONTROL_TOKEN*`、`BACKEND_AUTH_DIR`、`YOLO_MANAGED_MODELS_TOKEN`、`AAP_*`）。插件运行时仅读取 `YOAO_PLUGIN_TOKEN_FILE`（仅受监督的回环本机插件可免令牌，无效文件拒启；`/health` 公开，`/setup`、`/predict`、`/control/*`、`/v1/yoao-routing/*` 共用同一令牌），并新增停流后在线修改调度参数接口 `PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling`。
+  - 统一扩展清单：全部官方推理插件（`yolo`、`rapidocr`、`sam3`、`grounded-sam2`、`onnxtools`、`libreyolo`）与 SDK/OCI/uv 校验收口为单一分层 `manifest.json`（`yoao-extension-manifest/v1`），移除 `yoao-plugin.json`、平铺清单兼容与 `catalog-artifacts.json` 重复身份字段。 目录不再从包名和说明文档猜测插件身份、版本或能力。
+  - 生产与 LAN Compose 重建 API 容器后保留原根密钥。Host 与 Compose 按职责分发凭据，不再要求手工配置插件密钥或执行器令牌。备份和恢复必须同时提供数据库导出和制品归档；缺钥、错钥或文件不配套时停止，不覆盖原密钥。
   - 彻底移除 4 组剩余插件出站白名单矩阵、`PUT/DELETE /api/v1/settings/plugins/allowlists`、`PLUGIN_LAN_POLICY_ENABLED` 与旧 `lan` 枚举：`PLUGIN_SECURITY_PROFILE` 仅保留 `default`（默认允许授权管理员接入回环与 RFC1918 内网，硬拦截元数据/链接本地/危险 IPv6/混合 DNS/3xx 重定向，公网仅限 HTTPS）与 `strict`（仅允许 `TRUSTED_INTERNAL_NETWORKS` 且强制 Bearer 认证）；高级设置仅保留存储连接器出网白名单。
 - 通知渠道退出插件容器部署体系，改为平台内置出站集成（前向 Alembic 迁移 `bo0576`，同步更新 [ADR-0217](docs/adr/0217-notification-channel-managed-deploy-and-personal-channels.md)）：
   - 飞书私信（`feishu_dm`）、钉钉企业通知（`dingtalk_dm`）、企业微信应用通知（`wecom_dm`）收口为平台内置组织出站驱动（`mode = 'builtin_org'`），超级管理员仅填写供应商必需字段（飞书 `App ID`/`App Secret`、钉钉 `AppKey`/`AppSecret`/`RobotCode`、企微 `CorpID`/`AgentId`/`Secret`）并启用即可生效，无需部署通知容器、监听端口或维护入站令牌；成员在同页绑定 `open_id`/`user_id`/`userid` 并管理事件订阅。
@@ -303,6 +303,8 @@
 
 ### Fixed
 
+- 修复插件市场连接已有服务时，免认证服务能探测却无法预测、独立启动的插件缺少身份，以及连接失败后地址被占用的问题。已由平台管理的服务请从原安装启用项目。断开直连不会停止外部进程。
+- 修复多版本 Python 共存时本机插件预检通过却选错解释器的问题。推理服务健康检查过期时，预标注会提示刷新状态，不再误报权重不可用。
 - 修复引用视频跨节点生成派生文件和播放兼容转码时的校验失败。时序点云挂载后可首次关联场景项目；不同数据源的同名帧和标定不再混用。同步时，迟到相机、传感器冲突和影响已有帧的标定进入人工复核，登记部分失败时不自动建任务。
 - 修复站点 Agent 协商大文件读取时可能突破管理员明确设置的 64 MiB 上限的问题。
 - 修复多模态回放切帧时点云投影与相机画面错位、视频质检定位在精确帧显示前就绪的问题。

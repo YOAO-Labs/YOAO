@@ -5,6 +5,11 @@ import json
 
 import httpx
 import pytest
+from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
+from yoao_inference_contract.master_key import (
+    INFERENCE_KEY_FILE_ENV_VAR,
+    generate_master_key,
+)
 from yoao_protocol_v2.routing import (
     ROUTE_CONTROL_PATH,
     ROUTE_CONTROL_REPLY_PROTOCOL,
@@ -25,11 +30,21 @@ CHALLENGE = "a" * 64
 SIGNING_KEY = base64.urlsafe_b64encode(b"k" * 32).rstrip(b"=").decode("ascii")
 
 
+_INFERENCE_KEY = generate_master_key()
+
+
+@pytest.fixture(autouse=True)
+def _inference_key(tmp_path, monkeypatch):
+    path = tmp_path / "inference.key"
+    path.write_text(_INFERENCE_KEY, encoding="ascii")
+    monkeypatch.setenv(INFERENCE_KEY_FILE_ENV_VAR, str(path))
+
+
 def _context(**endpoint_overrides):
     endpoint = {
         "url": "https://backend.example.test/base/",
         "auth_method": "token",
-        "auth_token": "registry-token",
+        "auth_token": encrypt_plugin_token("registry-token", _INFERENCE_KEY),
     }
     endpoint.update(endpoint_overrides)
     return {

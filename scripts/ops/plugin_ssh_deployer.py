@@ -1678,7 +1678,7 @@ def inspect_remote_uv_package(
         "if manifest_raw is None:\n"
         "    sys.exit('missing_manifest')\n"
         "doc = json.loads(manifest_raw)\n"
-        "ep = doc.get('entrypoint') or (doc.get('extension') or {}).get('entrypoint') or []\n"
+        "ep = doc.get('entrypoint') or []\n"
         "h = hashlib.sha256()\n"
         "h.update(json.dumps(list(ep), separators=(',', ':')).encode('utf-8'))\n"
         "for tok in ep:\n"
@@ -1733,9 +1733,9 @@ def inspect_remote_uv_package(
         if isinstance(raw_manifest.get("extension"), Mapping)
         else {}
     )
-    plugin_id_hint = str(
-        raw_manifest.get("plugin_id") or raw_manifest.get("id") or real_pkg
-    ).strip()
+    if ext_raw.get("lockfile") not in (None, lock_name):
+        raise SshDeployError("远端 uv 环境与插件包声明的依赖锁文件不一致")
+    plugin_id_hint = str(raw_manifest.get("plugin_id") or "").strip()
     raw_targets = raw_manifest.get("target_artifacts") or ext_raw.get(
         "target_artifacts"
     )
@@ -1807,9 +1807,7 @@ def inspect_remote_uv_package(
         entrypoint=validated_ep,
         entrypoint_sha256=entrypoint_sha256,
         python_requirement=python_requirement,
-        declared_execution_mode=raw_manifest.get(
-            "execution_mode", ext_raw.get("execution_mode")
-        ),
+        declared_execution_mode=manifest.execution_mode,
     )
 
 

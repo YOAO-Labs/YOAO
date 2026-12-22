@@ -93,8 +93,8 @@ async def lifespan(app: FastAPI):
     from app.services.plugin_control_access import initialize_control_capabilities
 
     async with AsyncSessionLocal() as master_key_session:
-        await verify_or_initialize_master_key_in_db(master_key_session)
-    initialize_control_capabilities()
+        fingerprint = await verify_or_initialize_master_key_in_db(master_key_session)
+    initialize_control_capabilities(fingerprint=fingerprint)
     storage_service.ensure_all_buckets()
     try:
         from app.services.ml_backend_env_sync import sync_env_backends

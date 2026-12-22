@@ -163,6 +163,16 @@ def test_master_key_concurrent_creation_permissions_hkdf_separation_and_mismatch
             }
         )
 
+    key_file.chmod(0o644)
+    with pytest.raises(MasterKeyConfigError, match="private"):
+        _init_once(0)
+    key_file.chmod(0o600)
+    original = key_file.rename(data_dir / "original.key")
+    key_file.symlink_to(original)
+    with pytest.raises(MasterKeyConfigError, match="private"):
+        _init_once(0)
+    assert original.read_bytes() == key_file.read_bytes()
+
     inf_k = derive_fernet_key(first, "inference_credentials")
     notif_k = derive_fernet_key(first, "notification_credentials")
     ssh_k = derive_fernet_key(first, "node_ssh_key_wrap")
@@ -181,6 +191,45 @@ def test_master_key_concurrent_creation_permissions_hkdf_separation_and_mismatch
         decrypt_plugin_token(ct, notif_k)
     with pytest.raises(InferencePluginCredentialError):
         decrypt_plugin_token("plaintext-token-not-allowed", inf_k)
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        "master.key.fingerprint",
+        "derived-capabilities/schedule/schedule.cap",
+        "artifacts/model",
+    ],
+)
+def test_api_cannot_rekey_existing_files_without_a_database_fingerprint(
+    existing, tmp_path, monkeypatch
+):
+    from app.config import settings
+    from app.core.master_key import resolve_app_master_key
+
+    monkeypatch.setattr(settings, "yoao_data_dir", str(tmp_path))
+    original = tmp_path / existing
+    original.parent.mkdir(parents=True, exist_ok=True)
+    original.write_bytes(b"existing")
+    with pytest.raises(MasterKeyMismatchError, match="Restore"):
+        resolve_app_master_key(auto_create=True)
+    assert not (tmp_path / "master.key").exists()
+    assert original.read_bytes() == b"existing"
+
+
+def test_concurrent_api_startup_with_empty_compose_mounts(tmp_path, monkeypatch):
+    from app.config import settings
+    from app.core.master_key import resolve_app_master_key
+
+    monkeypatch.setattr(settings, "yoao_data_dir", str(tmp_path))
+    for role in ("schedule", "channel", "deployer", "notification", "inference"):
+        (tmp_path / "derived-capabilities" / role).mkdir(parents=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        keys = list(
+            pool.map(lambda _: resolve_app_master_key(auto_create=True), range(16))
+        )
+    assert set(keys) == {resolve_app_master_key()}
+    assert stat.S_IMODE((tmp_path / "master.key").stat().st_mode) == 0o600
 
 
 def test_cross_role_capabilities_cannot_impersonate(monkeypatch):
@@ -336,20 +385,56 @@ async def test_w2_database_bo0577_allowlists_wiped_and_tokenless_direct_plugin_a
 
     topology = InferenceTopologyData(db_session)
     inst_id = uuid4()
+    from app.services.plugin_installation_observation import (
+        derive_direct_plugin_observation,
+    )
+    from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
+
+    request = RegisterDirectPluginRequest(
+        installation_id=inst_id,
+        name="tokenless-local-yolo",
+        url=f"http://127.0.0.1:18003/{inst_id}",
+    )
+    challenge = "b" * 64
+    evidence = derive_direct_plugin_observation(
+        request,
+        endpoint=request.url,
+        challenge=challenge,
+        healthy=True,
+        health={**_sample_health(), GPU_HEALTH_CHALLENGE_ECHO_MARKER: challenge},
+        setup=_sample_setup(),
+    )
     prepared = await topology.prepare_direct_plugin_installation(
-        inst_id,
-        RegisterDirectPluginRequest(
-            installation_id=inst_id,
-            name="tokenless-local-yolo",
-            url=f"http://127.0.0.1:18003/{inst_id}",
-            auth_token=None,
-        ),
+        inst_id, request, evidence
     )
     assert prepared.registry_id == inst_id
     facts = await topology.registry_facts(inst_id)
     assert facts is not None
     assert facts.auth_method == "none"
     assert facts.credential_configured is False
+
+    control = uuid4()
+    await db_session.execute(
+        text("""
+            INSERT INTO yoao_inference_routing_v1.controls
+                (id, registry_id, kind, phase, new_epoch, challenge, config_revision, realm)
+            SELECT :control, registry_id, 'epoch', 'prepared', gen_random_uuid(),
+                   repeat('a', 64), config_revision, realm
+            FROM yoao_inference_routing_v1.registry_state WHERE registry_id = :id
+        """),
+        {"id": inst_id, "control": control},
+    )
+    cancelled = await topology.command_plugin_installation(
+        inst_id, prepared.installation.revision, "cancel_prepared"
+    )
+    assert cancelled.installation.status == "retired"
+    assert await topology.registry_url_owner(request.url) is None
+    replacement = await topology.prepare_direct_plugin_installation(
+        uuid4(), request, evidence
+    )
+    assert replacement.registry_id != inst_id
+    lifecycle = await topology.get_plugin_installation_evidence(inst_id)
+    assert lifecycle["cancelled_control_id"] == str(control)
 
 
 def test_network_policy_default_vs_strict_and_ssrf_boundaries():

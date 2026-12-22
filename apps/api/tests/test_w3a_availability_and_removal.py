@@ -144,6 +144,7 @@ async def _seed_active_direct_plugin(
     url: str,
     supported_inputs: list[str],
     auth_token: str | None = None,
+    asset_manifest_sha256: str | None = None,
 ):
     topology = InferenceTopologyData(db_session)
     inst_id = uuid.uuid4()
@@ -152,20 +153,34 @@ async def _seed_active_direct_plugin(
         url=url,
         auth_token=auth_token,
     )
-    prepared = await topology.prepare_direct_plugin_installation(inst_id, req)
-    manifest_payload = prepared.installation.manifest.model_dump(mode="json")
-    manifest_payload["plugin_id"] = f"demo.{inst_id.hex[:8]}"
-    manifest_payload["version"] = "1.0.0"
-    manifest_payload["models"] = [
-        {
-            "id": "demo-model",
-            "task": "3d_detect" if "point_cloud" in supported_inputs else "detect",
-            "is_interactive": False,
-            "supported_prompts": ["none"],
-            "supported_inputs": supported_inputs,
-            "supported_geometric_outputs": ["bbox"],
-        }
-    ]
+    manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "protocol_version": "yoao-inference/v2",
+        "plugin_id": f"demo.{inst_id.hex[:8]}",
+        "version": "1.0.0",
+        "publisher": "demo",
+        "license": "Apache-2.0",
+        "execution_mode": "direct",
+        "capabilities": ["inference"],
+        "resource": {"device": "cpu"},
+        "pools": {"default": {"cap": 1}},
+        "asset_manifest_sha256": asset_manifest_sha256,
+        "models": [
+            {
+                "id": "demo-model",
+                "task": "3d_detect" if "point_cloud" in supported_inputs else "detect",
+                "is_interactive": False,
+                "supported_prompts": ["none"],
+                "supported_inputs": supported_inputs,
+                "supported_geometric_outputs": ["bbox"],
+            }
+        ],
+    }
+    prepared = await topology.prepare_direct_plugin_installation(
+        inst_id,
+        req,
+        {"endpoint": url, "manifest": manifest, "resource": {"logical_device": "cpu"}},
+    )
     activated = await topology.command_plugin_installation(
         inst_id,
         prepared.installation.revision,
@@ -175,12 +190,6 @@ async def _seed_active_direct_plugin(
             "boot_id": f"boot-{inst_id.hex[:8]}",
             "control_epoch": None,
             "terminal_drain_supported": False,
-            "manifest": manifest_payload,
-            "resource": {
-                "gpu_resource_id": None,
-                "physical_gpu_uuid": None,
-                "logical_device": "cpu",
-            },
         },
     )
     pool = await topology.pool_for_registry(activated.registry_id)
@@ -209,6 +218,36 @@ async def _seed_active_direct_plugin(
     )
     await db_session.flush()
     return activated, pool
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("digest", [None, "f" * 64])
+async def test_stale_plugin_health_does_not_report_a_missing_weight(db_session, digest):
+    from app.services.model_catalog import pool_asset_candidates
+
+    installed, _ = await _seed_active_direct_plugin(
+        db_session,
+        name="stale service",
+        url="http://127.0.0.1:29341",
+        supported_inputs=["full_image"],
+        asset_manifest_sha256=digest,
+    )
+    topology = InferenceTopologyData(db_session)
+    backend = await topology.registry_facts(installed.registry_id)
+    assert await pool_asset_candidates(db_session, backend, "demo-model", {}) == (
+        [],
+        "health_stale",
+    )
+    await db_session.execute(
+        text(
+            "UPDATE public.ml_backend_registry SET last_checked_at = now() WHERE id = :id"
+        ),
+        {"id": installed.registry_id},
+    )
+    expected = ([], "plugin_asset_unapproved") if digest else (None, None)
+    assert (
+        await pool_asset_candidates(db_session, backend, "demo-model", {}) == expected
+    )
 
 
 @pytest.mark.asyncio
@@ -428,6 +467,7 @@ async def test_direct_credential_update_and_single_confirm_async_removal_dedup_a
         activated.installation.installation_id
     )
     assert retired is not None and retired.installation.status == "retired"
+    assert await topology.registry_url_owner(facts.url) is None
 
 
 @pytest.mark.asyncio

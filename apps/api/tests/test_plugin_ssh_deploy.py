@@ -1027,10 +1027,12 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     fp = f"SHA256:{'D' * 43}"
     lock_sha = "e" * 64
     ep_sha = "f" * 64
-    uv_manifest = _sample_manifest_dict(
-        execution_mode="uv_venv",
-        lockfile_sha256=lock_sha,
-        entrypoint=["serve_ocr.py", "--workers", "1"],
+    uv_manifest = _sample_oci_manifest_dict(
+        entrypoint=["serve_ocr.py", "--workers", "1"]
+    )
+    uv_manifest["extension"].pop("asset_manifest_sha256")
+    uv_manifest["extension"].update(
+        execution_mode="uv_venv", lockfile="uv.lock", lockfile_sha256=lock_sha
     )
 
     uv_remote: dict[str, object] = {

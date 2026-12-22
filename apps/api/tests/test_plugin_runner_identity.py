@@ -180,7 +180,11 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         runtime=runtime,
         api_client=SimpleNamespace(plugins=plugins),
         allowed_build_roots=[str(tmp_path)],
-        ssh_credential_consumer=lambda *a, **kw: {"auth_method": "password"},
+        ssh_credential_consumer=lambda nid, **kw: {
+            "auth_method": "private_key",
+            "remote_node_id": nid,
+            "ssh_private_key": "node-key",
+        },
         ssh_client_factory=lambda **kw: client,
         in_flight_checker=lambda _: {"in_flight_jobs": 0},
     )
@@ -201,8 +205,9 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         ssh, "probe_remote_platform", lambda _: ("linux", "aarch64", "3.12.3")
     )
 
-    def manage(*args, operation, **kwargs):
-        assert operation == "reauth_preflight"
+    def verify(client, *, installation_id, runtime_mode, **kwargs):
+        assert installation_id == inst_id
+        assert runtime_mode == receipt["execution_mode"]
         return {"ok": True}
 
     def execute(_client, cmd, **kwargs):
@@ -227,7 +232,7 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         )
         return result.returncode, result.stdout, result.stderr
 
-    monkeypatch.setattr(ssh, "manage_remote_instance", manage)
+    monkeypatch.setattr(ssh, "verify_remote_instance_identity", verify)
     monkeypatch.setattr(ssh, "_exec_fixed", execute)
     monkeypatch.setattr(
         "httpx.Client.stream", lambda *a, **kw: pytest.fail("unverified download")
@@ -250,6 +255,7 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
     receipt_path = runner.state_root / inst_id / "receipt.json"
     receipt_path.parent.mkdir(mode=0o700)
     target = {
+        "remote_node_id": str(uuid4()),
         "ssh_host": "example.org",
         "ssh_username": "runner",
         "ssh_port": 22,
@@ -265,7 +271,7 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         "name": "RapidOCR",
         "cutover_strategy": "drain_and_replace",
         "confirm_interruption": True,
-        "ephemeral_credential_id": "one-use",
+        "remote_node_id": target["remote_node_id"],
         **target,
     }
     receipt = {

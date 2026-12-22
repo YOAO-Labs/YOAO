@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -101,7 +102,7 @@ def fetch(manifest, sha256, output, packages=(), *, keep_manifest=False):
 
 
 PLUGIN_MANIFEST_SHA256 = (
-    "04eb8fa4a1fca5f028175db00d896cfa2576896fee763b6dd82eb15bf33dbd8e"
+    "a254f69d1e823dbdd6ed421c4a77078fc49f24b2ec0864f31891f52211a16ddf"
 )
 
 
@@ -127,7 +128,8 @@ def stage_plugin_sdk(output, cache_from=None, *, release_manifest=None):
                 continue
     if not release_manifest:
         raise ValueError(
-            "Missing pinned Plugin-SDK wheel. Pass --plugin-manifest with the published "
+            "Missing pinned Plugin-SDK wheel. Set YOAO_INFERENCE_MANIFEST or pass "
+            "--plugin-manifest with the published "
             "SDK pair manifest or --cache-from with the output of "
             "Plugin-SDK/scripts/build-inference-wheels.py "
             f"(manifest SHA256 {PLUGIN_MANIFEST_SHA256})."
@@ -175,7 +177,10 @@ if __name__ == "__main__":
             or Path(__file__).resolve().parents[2] / ".artifacts/python/plugin-sdk"
         )
         wheels = stage_plugin_sdk(
-            output, args.cache_from, release_manifest=args.plugin_manifest
+            output,
+            args.cache_from,
+            release_manifest=args.plugin_manifest
+            or os.environ.get("YOAO_INFERENCE_MANIFEST"),
         )
     for wheel in wheels:
         print(wheel.resolve())

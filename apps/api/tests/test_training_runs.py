@@ -32,6 +32,7 @@ from app.services.training_datasets import bind_training_authority
 from tests.factory import create_membership, create_project
 
 TOKEN = "yoao_tn_" + "a" * 40
+PREVIEW_TOKEN = "yoao_tn_" + "b" * 40
 GPU = "GPU-11111111-2222-3333-4444-555555555555"
 IMAGE = "sha256:" + "1" * 64
 TRAINER_VERSION = "8.4.177"
@@ -67,13 +68,12 @@ async def training_config(request, db_session, monkeypatch, tmp_path):
         cpu_slots=0,
         state_root=str(tmp_path / "state"),
     )
-    tok_sha = hashlib.sha256(TOKEN.encode("utf-8")).hexdigest()
     state = reg._read_raw()
     test_node = state["nodes"]["test"]
     for slot in test_node["slots"]:
-        if slot.get("purpose") == "training":
-            slot["token_sha256"] = tok_sha
-            slot["installed"] = True
+        token = {"training": TOKEN, "preview": PREVIEW_TOKEN}[slot["purpose"]]
+        slot["token_sha256"] = hashlib.sha256(token.encode("ascii")).hexdigest()
+        slot["installed"] = True
     reg._write_raw(state)
     monkeypatch.setattr(
         service,

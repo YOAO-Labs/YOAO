@@ -7,16 +7,16 @@ from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from yoao_inference_contract.master_key import (
-    CapabilityScope,
-    DERIVED_CREDENTIAL_FILE_ENV_VAR,
     MASTER_KEY_ENV_VAR,
     MASTER_KEY_FILE_ENV_VAR,
+    NOTIFICATION_KEY_FILE_ENV_VAR,
+    CapabilityScope,
     MasterKeyConfigError,
     MasterKeyError,
     MasterKeyMismatchError,
     compute_master_key_fingerprint,
+    default_master_key_path,
     derive_capability_token,
     derive_fernet_key,
     derive_hmac_secret,
@@ -26,43 +26,63 @@ from yoao_inference_contract.master_key import (
 
 from app.config import settings
 
-_FINGERPRINT_KEY = "master_key_fingerprint"
 
-
-def _effective_environ() -> dict[str, str]:
-    env = dict(os.environ)
-    if settings.yoao_master_key and MASTER_KEY_ENV_VAR not in env:
-        env[MASTER_KEY_ENV_VAR] = settings.yoao_master_key
-    if settings.yoao_master_key_file and MASTER_KEY_FILE_ENV_VAR not in env:
-        env[MASTER_KEY_FILE_ENV_VAR] = settings.yoao_master_key_file
-    return env
+def _empty_key_directory(directory: Path) -> bool:
+    if not directory.exists():
+        return True
+    for entry in directory.iterdir():
+        if entry.name == "derived-capabilities" and not entry.is_symlink():
+            if entry.is_dir() and all(
+                not child.is_symlink() and child.is_dir() and not any(child.iterdir())
+                for child in entry.iterdir()
+            ):
+                continue
+        if entry.match(".master.key.*.tmp") and entry.is_file():
+            continue
+        return False
+    return True
 
 
 def resolve_app_master_key(
     *,
-    auto_create: bool = True,
+    auto_create: bool = False,
     existing_fingerprint: str | None = None,
 ) -> bytes:
-    data_dir = Path(settings.yoao_data_dir) if settings.yoao_data_dir else None
+    if os.environ.get("YOAO_SUPERVISOR_SERVICE", "api") != "api":
+        raise MasterKeyConfigError("Only the API can access the platform master key")
+    source = {
+        MASTER_KEY_ENV_VAR: os.environ.get(
+            MASTER_KEY_ENV_VAR, settings.yoao_master_key
+        ),
+        MASTER_KEY_FILE_ENV_VAR: os.environ.get(
+            MASTER_KEY_FILE_ENV_VAR, settings.yoao_master_key_file
+        ),
+    }
+    directory = Path(settings.yoao_data_dir)
+    if (
+        auto_create
+        and not any(value.strip() for value in source.values())
+        and not _empty_key_directory(directory)
+        and not default_master_key_path(data_dir=directory).exists()
+    ):
+        raise MasterKeyMismatchError(
+            "Existing data directory has no master key. Restore the matching backup."
+        )
     return resolve_master_key_bytes(
-        environ=_effective_environ(),
-        data_dir=data_dir,
+        environ=source,
+        data_dir=directory,
         auto_create=auto_create,
         existing_fingerprint=existing_fingerprint,
     )
 
 
 def inference_credential_fernet_key() -> str:
-    derived = os.environ.get(DERIVED_CREDENTIAL_FILE_ENV_VAR, "").strip()
-    if derived:
-        return read_derived_credential_file(derived)
     return derive_fernet_key(resolve_app_master_key(), "inference_credentials")
 
 
 def notification_credential_fernet_key() -> str:
-    derived = os.environ.get(DERIVED_CREDENTIAL_FILE_ENV_VAR, "").strip()
-    if derived:
-        return read_derived_credential_file(derived)
+    if os.environ.get("YOAO_SUPERVISOR_SERVICE", "api") != "api":
+        return read_derived_credential_file(NOTIFICATION_KEY_FILE_ENV_VAR)
     return derive_fernet_key(resolve_app_master_key(), "notification_credentials")
 
 
@@ -86,63 +106,36 @@ async def verify_or_initialize_master_key_in_db(db: AsyncSession) -> str:
     stored = await db.scalar(
         text("SELECT yoao_settings_v1.get_master_key_fingerprint()")
     )
-    existing_fp = (
-        str(stored).strip() if isinstance(stored, str) and stored.strip() else None
-    )
+    if stored is not None:
+        if not isinstance(stored, str) or not stored.strip():
+            raise MasterKeyMismatchError("Invalid stored master key fingerprint")
+        resolve_app_master_key(existing_fingerprint=stored)
+        return stored
 
-    if existing_fp is None:
-        has_inf = bool(
-            await db.scalar(
-                text(
-                    "SELECT yoao_inference_topology_v1.has_encrypted_plugin_credentials()"
-                )
-            )
+    has_ciphertext = await db.scalar(
+        text(
+            "SELECT yoao_inference_topology_v1.has_encrypted_plugin_credentials() "
+            "OR yoao_notifications_v1.has_encrypted_notification_credentials() "
+            "OR yoao_inference_topology_v1.has_encrypted_remote_node_keys()"
         )
-        has_notif = bool(
-            await db.scalar(
-                text(
-                    "SELECT yoao_notifications_v1.has_encrypted_notification_credentials()"
-                )
-            )
-        )
-        has_remote_nodes = bool(
-            await db.scalar(
-                text(
-                    "SELECT yoao_inference_topology_v1.has_encrypted_remote_node_keys()"
-                )
-            )
-        )
-        has_encrypted = has_inf or has_notif or has_remote_nodes
-        if has_encrypted:
-            try:
-                key_bytes = resolve_app_master_key(auto_create=False)
-            except MasterKeyError as exc:
-                raise MasterKeyMismatchError(
-                    "Existing database contains encrypted plugin credentials, but no "
-                    "YOAO_MASTER_KEY is configured. Refusing to generate a new key; "
-                    "restore the original master key or run offline cutover."
-                ) from exc
-            fp = compute_master_key_fingerprint(key_bytes)
-        else:
-            key_bytes = resolve_app_master_key(auto_create=True)
-            fp = compute_master_key_fingerprint(key_bytes)
-        persisted = await db.scalar(
-            text("SELECT yoao_settings_v1.set_master_key_fingerprint_if_absent(:fp)"),
-            {"fp": fp},
-        )
-        await db.commit()
-        if isinstance(persisted, str) and persisted.strip() and persisted.strip() != fp:
-            resolve_app_master_key(
-                auto_create=False,
-                existing_fingerprint=persisted.strip(),
-            )
-        return fp
-
-    key_bytes = resolve_app_master_key(
-        auto_create=False,
-        existing_fingerprint=existing_fp,
     )
-    return compute_master_key_fingerprint(key_bytes)
+    if has_ciphertext:
+        raise MasterKeyMismatchError(
+            "Encrypted data has no verified master key fingerprint. "
+            "Restore the matching backup or run offline cutover."
+        )
+    fp = compute_master_key_fingerprint(resolve_app_master_key(auto_create=True))
+    persisted = await db.scalar(
+        text("SELECT yoao_settings_v1.set_master_key_fingerprint_if_absent(:fp)"),
+        {"fp": fp},
+    )
+    if persisted != fp:
+        raise MasterKeyMismatchError(
+            "The database was initialized with another master key. "
+            "Restore the matching key before starting."
+        )
+    await db.commit()
+    return fp
 
 
 __all__ = [

@@ -3,32 +3,32 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from datetime import UTC, datetime
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import tempfile
-import tomllib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
+from yoao.plugin_artifact_cache import normalize_target_arch
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
 from app.services.plugin_url_inspector import (
-    DetectedPluginFileOut,
     MAX_ICON_BYTES,
     MAX_LICENSE_BYTES,
     MAX_MANIFEST_BYTES,
     MAX_README_BYTES,
     MAX_TOKENS_BYTES,
     PLUGIN_DOC_SPECS,
+    DetectedPluginFileOut,
     append_detected_doc_files,
     contrast_ratio_hex,
     decode_plugin_docs,
@@ -37,7 +37,6 @@ from app.services.plugin_url_inspector import (
     validate_extension_manifest_v1,
     validate_safe_relative_path,
 )
-from yoao.plugin_artifact_cache import normalize_target_arch
 
 CACHE_FILENAME = "official-catalog.json"
 MAX_CONCURRENT_PLUGIN_FETCHES = 8
@@ -46,8 +45,6 @@ MAX_GITHUB_API_JSON_BYTES = 16 * 1024 * 1024
 _CATALOG_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,64}$")
 _REPO_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-_LANG_SWITCHER_RE = re.compile(r"\[[^\]]+\]\([^)]*README[^)]*\)", re.IGNORECASE)
 
 ExtensionPointKind = Literal["theme", "inference", "trainer", "format_adapter"]
 CatalogCategoryKind = Literal["ui_theme", "inference", "trainer", "format_adapter"]
@@ -92,58 +89,6 @@ _DIR_KIND_SPECS: dict[str, PluginDirKindSpec] = {
     ),
 }
 
-_INFERENCE_CAPABILITY_SIGNALS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "detection",
-        re.compile(
-            r"`detect`|目标检测|开放词汇检测|车辆检测|\bobject detection\b|\bdetection\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "segmentation",
-        re.compile(
-            r"`segment`|实例分割|图像分割|掩码分割|\bsegmentation\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "interactive",
-        re.compile(r"交互式|\binteractive\b|\bpvs\b", re.IGNORECASE),
-    ),
-    (
-        "video_tracking",
-        re.compile(
-            r"视频跟踪|视频时序|视频目标跟踪|\bvideo tracking\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "ocr",
-        re.compile(r"\bocr\b|文本识别|文字识别", re.IGNORECASE),
-    ),
-    (
-        "classification",
-        re.compile(r"属性分类|车辆属性|\bclassification\b", re.IGNORECASE),
-    ),
-    (
-        "obb",
-        re.compile(r"`obb`|旋转框", re.IGNORECASE),
-    ),
-    (
-        "pose",
-        re.compile(r"`pose`|姿态估计", re.IGNORECASE),
-    ),
-    (
-        "doc_layout",
-        re.compile(r"版面分析|\bdoc_layout\b", re.IGNORECASE),
-    ),
-    (
-        "managed_models",
-        re.compile(r"受管训练|受管模型|\bmanaged_models\b", re.IGNORECASE),
-    ),
-)
-
 
 class PluginCatalogSyncError(Exception):
     """Structured error raised when official remote plugin catalog sync fails."""
@@ -181,6 +126,18 @@ class CatalogTargetArtifactOut(BaseModel):
     lockfile_sha256: str | None = None
     entrypoint: list[str] | None = None
     weights: list[CatalogWeightAssetOut] = Field(default_factory=list)
+
+
+class _ReleaseMetadata(BaseModel, extra="forbid"):
+    schema_version: Literal[1] = 1
+    python_version: str | None = None
+    lockfile: str | None = None
+    lockfile_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
+    artifact: str | None = None
+    entrypoint: list[str] | None = None
+    weights: list[dict[str, Any]] = Field(default_factory=list)
+    target_artifacts: list[dict[str, Any]]
+    models: list[Any] = Field(default_factory=list)
 
 
 class RemoteCatalogPluginItemOut(BaseModel):
@@ -879,90 +836,6 @@ def _build_github_headers(
     return headers
 
 
-def _extract_readme_title_and_intro(markdown: str) -> tuple[str | None, str | None]:
-    """Extract clean H1 heading and first intro paragraph from README Markdown."""
-    title: str | None = None
-    intro_lines: list[str] = []
-    in_html_comment = False
-
-    for raw_line in markdown.splitlines():
-        line = raw_line.strip()
-        if in_html_comment:
-            if "-->" in line:
-                in_html_comment = False
-            continue
-        if line.startswith("<!--"):
-            if "-->" not in line:
-                in_html_comment = True
-            continue
-        if not line:
-            if intro_lines:
-                break
-            continue
-        if line.startswith("#"):
-            if title is None and line.startswith("# "):
-                candidate = line[2:].strip()
-                if candidate:
-                    title = candidate
-            elif intro_lines:
-                break
-            continue
-        if intro_lines and (
-            line.startswith(("|", "```", "~~~", "---", "***", "- ", "* ", "> "))
-        ):
-            break
-        if not intro_lines:
-            if line.startswith(("|", "```", "~~~", "---", "***", "[![", "![")):
-                continue
-            if _LANG_SWITCHER_RE.search(line) and "|" in line:
-                continue
-        intro_lines.append(line)
-
-    if not intro_lines:
-        return title, None
-    joined = " ".join(intro_lines)
-    cleaned = _MD_LINK_RE.sub(r"\1", joined).replace("`", "").strip()
-    return title, cleaned or None
-
-
-def _detect_pyproject_license(
-    project: dict[str, Any], rel_files: set[str], license_bytes: bytes | None
-) -> str:
-    if "AGPL-3.0.txt" in rel_files:
-        return "AGPL-3.0-only"
-
-    raw_license = project.get("license")
-    if isinstance(raw_license, str) and raw_license.strip():
-        return raw_license.strip()
-    if isinstance(raw_license, dict):
-        text_val = raw_license.get("text")
-        if isinstance(text_val, str) and text_val.strip():
-            return text_val.strip()
-
-    if license_bytes:
-        head = license_bytes[:1024].decode("utf-8", errors="replace").lower()
-        if "gnu affero general public license" in head or "agpl" in head:
-            return "AGPL-3.0-only"
-        if "apache license" in head:
-            return "Apache-2.0"
-        if "mit license" in head:
-            return "MIT"
-        if "bsd 3-clause" in head:
-            return "BSD-3-Clause"
-        if "bsd 2-clause" in head:
-            return "BSD-2-Clause"
-    return "MIT"
-
-
-def _infer_inference_capabilities(readme_markdown: str, description: str) -> list[str]:
-    haystack = f"{description}\n{readme_markdown[:8196]}"
-    capabilities: list[str] = ["inference"]
-    for capability, pattern in _INFERENCE_CAPABILITY_SIGNALS:
-        if pattern.search(haystack):
-            capabilities.append(capability)
-    return capabilities
-
-
 def _dedupe_strings(values: list[str]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -1226,11 +1099,7 @@ async def _sync_single_plugin(
     default_homepage = f"https://github.com/{owner}/{repo}/tree/{ref}/{repo_path}"
 
     async with semaphore:
-        has_manifest = "manifest.json" in rel_files
-        has_inference_pyproject = (
-            dir_kind == "inference" and "pyproject.toml" in rel_files
-        )
-        if not has_manifest and not has_inference_pyproject:
+        if "manifest.json" not in rel_files:
             return None, f"{repo_path}: 缺少 manifest.json，已跳过"
 
         files: list[DetectedPluginFileOut] = []
@@ -1254,274 +1123,169 @@ async def _sync_single_plugin(
         docs = decode_plugin_docs(docs_bytes)
         readme_markdown = docs.primary_readme
 
-        if has_manifest:
-            m_code, manifest_bytes = await _safe_fetch_bytes(
-                bytes_fetcher, f"{raw_base}/manifest.json", MAX_MANIFEST_BYTES
+        m_code, manifest_bytes = await _safe_fetch_bytes(
+            bytes_fetcher, f"{raw_base}/manifest.json", MAX_MANIFEST_BYTES
+        )
+        if m_code != 200 or not manifest_bytes:
+            return None, f"{repo_path}: 拉取 manifest.json 失败（HTTP {m_code}）"
+        try:
+            parsed_manifest = loads_strict_json(
+                manifest_bytes, max_bytes=MAX_MANIFEST_BYTES, label="manifest.json"
             )
-            if m_code != 200 or not manifest_bytes:
-                return None, f"{repo_path}: 拉取 manifest.json 失败（HTTP {m_code}）"
-            try:
-                parsed_manifest = loads_strict_json(
-                    manifest_bytes, max_bytes=MAX_MANIFEST_BYTES, label="manifest.json"
-                )
-                manifest = validate_extension_manifest_v1(parsed_manifest)
-            except (ValueError, UnicodeDecodeError) as exc:
-                return None, f"{repo_path}: manifest.json 校验失败（{exc}）"
+            manifest = validate_extension_manifest_v1(parsed_manifest)
+        except (ValueError, UnicodeDecodeError) as exc:
+            return None, f"{repo_path}: manifest.json 校验失败（{exc}）"
 
-            if manifest.extension_point != spec.extension_point:
+        if manifest.extension_point != spec.extension_point:
+            return (
+                None,
+                f"{repo_path}: manifest extension_point={manifest.extension_point!r} 与目录分类 {spec.extension_point!r} 不一致",
+            )
+
+        hashed_files["manifest.json"] = manifest_bytes
+        files.append(
+            DetectedPluginFileOut(
+                path="manifest.json",
+                role_label="扩展主清单",
+                required=True,
+                status="valid",
+                size_bytes=len(manifest_bytes),
+                detail=f"通过 {manifest.manifest_schema} 校验（{manifest.extension_point} / {manifest.protocol_version}）",
+            )
+        )
+        catalog_id = manifest.plugin_id
+        display_name = manifest.display_name
+        version = manifest.version
+        publisher = manifest.publisher
+        license_name = manifest.license
+        summary = manifest.description
+        capabilities = list(manifest.capabilities)
+        homepage = manifest.homepage or default_homepage
+        raw_manifest_json = json.dumps(parsed_manifest, indent=2, ensure_ascii=False)
+        artifact = manifest.artifact
+        declared_icon = manifest.icon
+        raw_py = manifest.extension.get("python_version") or manifest.extension.get(
+            "requires_python"
+        )
+        if isinstance(raw_py, str) and raw_py.strip():
+            python_version = raw_py.strip()
+        raw_lock = manifest.extension.get("lockfile")
+        if isinstance(raw_lock, str) and raw_lock.strip():
+            lockfile_name = raw_lock.strip()
+        raw_lock_sha = _normalize_catalog_sha256(
+            manifest.extension.get("lockfile_sha256")
+        )
+        if raw_lock_sha:
+            lockfile_sha256 = raw_lock_sha
+        raw_entry = manifest.extension.get("entrypoint")
+        if isinstance(raw_entry, list):
+            cleaned_entry = [str(tok).strip() for tok in raw_entry if str(tok).strip()]
+            if cleaned_entry:
+                entrypoint = cleaned_entry
+        catalog_weights = _parse_catalog_weight_list(
+            manifest.extension.get("weights"),
+            default_license=license_name,
+        )
+        target_artifacts = _parse_catalog_target_artifacts(
+            manifest.extension.get(
+                "target_artifacts", manifest.extension.get("targets")
+            ),
+            default_license=license_name,
+        )
+        catalog_models = _catalog_model_ids(manifest.extension.get("models"))
+
+        match_ids = [manifest.plugin_id]
+        if spec.extension_point == "format_adapter":
+            fmt_id = manifest.extension.get("format_id")
+            if isinstance(fmt_id, str):
+                match_ids.append(fmt_id)
+        match_plugin_ids = _dedupe_strings(match_ids)
+
+        if spec.extension_point == "theme":
+            raw_tokens_file = manifest.extension.get("tokens_file", "tokens.json")
+            try:
+                tokens_file = validate_safe_relative_path(str(raw_tokens_file))
+            except ValueError as exc:
+                return None, f"{repo_path}: 主题令牌路径非法（{exc}）"
+            if tokens_file not in rel_files:
+                return None, f"{repo_path}: 缺少主题令牌文件 {tokens_file}"
+            t_code, tokens_bytes = await _safe_fetch_bytes(
+                bytes_fetcher, f"{raw_base}/{tokens_file}", MAX_TOKENS_BYTES
+            )
+            if t_code != 200 or not tokens_bytes:
                 return (
                     None,
-                    f"{repo_path}: manifest extension_point={manifest.extension_point!r} 与目录分类 {spec.extension_point!r} 不一致",
+                    f"{repo_path}: 拉取主题令牌文件 {tokens_file} 失败（HTTP {t_code}）",
                 )
-
-            hashed_files["manifest.json"] = manifest_bytes
-            files.append(
-                DetectedPluginFileOut(
-                    path="manifest.json",
-                    role_label="扩展主清单",
-                    required=True,
-                    status="valid",
-                    size_bytes=len(manifest_bytes),
-                    detail=f"通过 {manifest.manifest_schema} 校验（{manifest.extension_point} / {manifest.protocol_version}）",
-                )
-            )
-            catalog_id = manifest.plugin_id
-            display_name = manifest.display_name
-            version = manifest.version
-            publisher = manifest.publisher
-            license_name = manifest.license
-            summary = manifest.description
-            capabilities = list(manifest.capabilities)
-            homepage = manifest.homepage or default_homepage
-            raw_manifest_json = json.dumps(
-                parsed_manifest, indent=2, ensure_ascii=False
-            )
-            artifact = manifest.artifact
-            declared_icon = manifest.icon
-            raw_py = manifest.extension.get("python_version") or manifest.extension.get(
-                "requires_python"
-            )
-            if isinstance(raw_py, str) and raw_py.strip():
-                python_version = raw_py.strip()
-            raw_lock = manifest.extension.get("lockfile")
-            if isinstance(raw_lock, str) and raw_lock.strip():
-                lockfile_name = raw_lock.strip()
-            raw_lock_sha = _normalize_catalog_sha256(
-                manifest.extension.get("lockfile_sha256")
-            )
-            if raw_lock_sha:
-                lockfile_sha256 = raw_lock_sha
-            raw_entry = manifest.extension.get("entrypoint")
-            if isinstance(raw_entry, list):
-                cleaned_entry = [
-                    str(tok).strip() for tok in raw_entry if str(tok).strip()
-                ]
-                if cleaned_entry:
-                    entrypoint = cleaned_entry
-            catalog_weights = _parse_catalog_weight_list(
-                manifest.extension.get("weights"),
-                default_license=license_name,
-            )
-            target_artifacts = _parse_catalog_target_artifacts(
-                manifest.extension.get(
-                    "target_artifacts", manifest.extension.get("targets")
-                ),
-                default_license=license_name,
-            )
-            catalog_models = _catalog_model_ids(manifest.extension.get("models"))
-
-            match_ids = [manifest.plugin_id]
-            if spec.extension_point == "format_adapter":
-                fmt_id = manifest.extension.get("format_id")
-                if isinstance(fmt_id, str):
-                    match_ids.append(fmt_id)
-            elif spec.extension_point == "inference":
-                match_ids.extend([slug, f"yoao.{slug}"])
-            match_plugin_ids = _dedupe_strings(match_ids)
-
-            if spec.extension_point == "theme":
-                raw_tokens_file = manifest.extension.get("tokens_file", "tokens.json")
-                try:
-                    tokens_file = validate_safe_relative_path(str(raw_tokens_file))
-                except ValueError as exc:
-                    return None, f"{repo_path}: 主题令牌路径非法（{exc}）"
-                if tokens_file not in rel_files:
-                    return None, f"{repo_path}: 缺少主题令牌文件 {tokens_file}"
-                t_code, tokens_bytes = await _safe_fetch_bytes(
-                    bytes_fetcher, f"{raw_base}/{tokens_file}", MAX_TOKENS_BYTES
-                )
-                if t_code != 200 or not tokens_bytes:
-                    return (
-                        None,
-                        f"{repo_path}: 拉取主题令牌文件 {tokens_file} 失败（HTTP {t_code}）",
-                    )
-                try:
-                    parsed_tokens = loads_strict_json(
-                        tokens_bytes, max_bytes=MAX_TOKENS_BYTES, label=tokens_file
-                    )
-                    validated_tokens = validate_theme_tokens_map(parsed_tokens)
-                except (ValueError, UnicodeDecodeError) as exc:
-                    return None, f"{repo_path}: {tokens_file} 安全校验失败（{exc}）"
-
-                for mode_name, mode_tokens in validated_tokens.items():
-                    card = mode_tokens.get("--sc-card") or mode_tokens.get(
-                        "--sc-background"
-                    )
-                    fg = mode_tokens.get("--sc-foreground")
-                    if card and fg:
-                        ratio = contrast_ratio_hex(fg, card)
-                        if ratio is not None and ratio < 4.5:
-                            return (
-                                None,
-                                f"{repo_path}: 主题 {mode_name} 模式正文对比度 {ratio:.2f}:1 低于 WCAG 2.2 AA 4.5:1 要求",
-                            )
-                theme_tokens = validated_tokens
-                hashed_files[tokens_file] = tokens_bytes
-                files.append(
-                    DetectedPluginFileOut(
-                        path=tokens_file,
-                        role_label="声明式色板令牌",
-                        required=True,
-                        status="valid",
-                        size_bytes=len(tokens_bytes),
-                        detail=f"通过 yoao-theme/v1 白名单与禁注入校验（覆盖模式：{', '.join(validated_tokens.keys())}）",
-                    )
-                )
-        else:
-            p_code, pyproject_bytes = await _safe_fetch_bytes(
-                bytes_fetcher, f"{raw_base}/pyproject.toml", MAX_MANIFEST_BYTES
-            )
-            if p_code != 200 or not pyproject_bytes:
-                return None, f"{repo_path}: 拉取 pyproject.toml 失败（HTTP {p_code}）"
             try:
-                parsed_toml = tomllib.loads(pyproject_bytes.decode("utf-8"))
-            except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-                return None, f"{repo_path}: pyproject.toml 解析失败（{exc}）"
-            project = parsed_toml.get("project")
-            if not isinstance(project, dict):
-                return None, f"{repo_path}: pyproject.toml 缺少 [project] 段"
+                parsed_tokens = loads_strict_json(
+                    tokens_bytes, max_bytes=MAX_TOKENS_BYTES, label=tokens_file
+                )
+                validated_tokens = validate_theme_tokens_map(parsed_tokens)
+            except (ValueError, UnicodeDecodeError) as exc:
+                return None, f"{repo_path}: {tokens_file} 安全校验失败（{exc}）"
 
-            pkg_name = str(project.get("name") or slug).strip() or slug
-            raw_version = project.get("version")
-            if not isinstance(raw_version, str) or not raw_version.strip():
-                return None, f"{repo_path}: pyproject.toml 缺少发布版本，已跳过"
-            version = raw_version.strip()
-            pyproject_desc = str(project.get("description") or "").strip()
-            raw_req_py = project.get("requires-python")
-            if isinstance(raw_req_py, str) and raw_req_py.strip():
-                python_version = raw_req_py.strip()
-            license_name = _detect_pyproject_license(project, rel_files, license_bytes)
-            readme_title, readme_intro = _extract_readme_title_and_intro(
-                readme_markdown
-            )
-
-            catalog_id = slug
-            display_name = readme_title or pkg_name
-            publisher = "YOAO Official"
-            summary = readme_intro or pyproject_desc or display_name
-            capability_readme = (
-                f"{readme_markdown[:4096]}\n{docs.readme_en[:4096]}"
-                if docs.readme_en and docs.readme_en != readme_markdown
-                else readme_markdown[:4096]
-            )
-            capabilities = _infer_inference_capabilities(
-                capability_readme, pyproject_desc
-            )
-            homepage = default_homepage
-            builtin = BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS.get(slug)
-            match_plugin_ids = _dedupe_strings(
-                [
-                    slug,
-                    f"yoao.{slug}",
-                    *(builtin["match_plugin_ids"] if builtin else ()),
-                ]
-            )
-
-            hashed_files["pyproject.toml"] = pyproject_bytes
+            for mode_name, mode_tokens in validated_tokens.items():
+                card = mode_tokens.get("--sc-card") or mode_tokens.get(
+                    "--sc-background"
+                )
+                fg = mode_tokens.get("--sc-foreground")
+                if card and fg:
+                    ratio = contrast_ratio_hex(fg, card)
+                    if ratio is not None and ratio < 4.5:
+                        return (
+                            None,
+                            f"{repo_path}: 主题 {mode_name} 模式正文对比度 {ratio:.2f}:1 低于 WCAG 2.2 AA 4.5:1 要求",
+                        )
+            theme_tokens = validated_tokens
+            hashed_files[tokens_file] = tokens_bytes
             files.append(
                 DetectedPluginFileOut(
-                    path="pyproject.toml",
-                    role_label="Python 项目清单",
+                    path=tokens_file,
+                    role_label="声明式色板令牌",
                     required=True,
                     status="valid",
-                    size_bytes=len(pyproject_bytes),
-                    detail=f"Python 包 {pkg_name}（版本 {version}）",
+                    size_bytes=len(tokens_bytes),
+                    detail=f"通过 yoao-theme/v1 白名单与禁注入校验（覆盖模式：{', '.join(validated_tokens.keys())}）",
                 )
             )
 
-            release_file = (
-                "catalog-artifacts.json"
-                if "catalog-artifacts.json" in rel_files
-                else "manifest.json"
+        if (
+            spec.extension_point == "inference"
+            and "catalog-artifacts.json" in rel_files
+        ):
+            name = "catalog-artifacts.json"
+            code, body = await _safe_fetch_bytes(
+                bytes_fetcher, f"{raw_base}/{name}", MAX_MANIFEST_BYTES
             )
-            for aux_name in (
-                "catalog-artifacts.json",
-                "manifest.json",
-                "pretrained-assets.json",
-                f"{slug}_plugin/pretrained-assets.json",
-            ):
-                if aux_name not in rel_files:
-                    continue
-                a_code, aux_bytes = await _safe_fetch_bytes(
-                    bytes_fetcher, f"{raw_base}/{aux_name}", MAX_MANIFEST_BYTES
+            if code != 200 or not body:
+                aux_parse_warnings.append(
+                    f"{repo_path}/{name}: 制品清单读取失败（HTTP {code}）"
                 )
-                if a_code != 200 or not aux_bytes:
-                    if aux_name == release_file:
-                        aux_parse_warnings.append(
-                            f"{repo_path}/{aux_name}: 制品清单读取失败（HTTP {a_code}）"
-                        )
-                    continue
+            else:
+                hashed_files[name] = body
                 try:
-                    aux_doc = loads_strict_json(
-                        aux_bytes, max_bytes=MAX_MANIFEST_BYTES, label=aux_name
-                    )
-                except (ValueError, UnicodeDecodeError) as exc:
-                    aux_parse_warnings.append(
-                        f"{repo_path}/{aux_name}: 清单 JSON 解析失败（{exc}）"
-                    )
-                    files.append(
-                        DetectedPluginFileOut(
-                            path=aux_name,
-                            role_label="制品与权重清单",
-                            required=False,
-                            status="invalid",
-                            size_bytes=len(aux_bytes),
-                            detail=f"JSON 解析失败：{exc}",
+                    release = _ReleaseMetadata.model_validate(
+                        loads_strict_json(
+                            body, max_bytes=MAX_MANIFEST_BYTES, label=name
                         )
                     )
-                    continue
-                hashed_files[aux_name] = aux_bytes
-                if aux_name == release_file and (
-                    aux_doc.get("version", version) != version
-                    or aux_doc.get("plugin_id", slug) not in match_plugin_ids
-                ):
+                except ValueError as exc:
                     aux_parse_warnings.append(
-                        f"{repo_path}/{aux_name}: 制品清单插件 ID 或版本与发布信息不符"
+                        f"{repo_path}/{name}: 清单 JSON 解析失败（{exc}）"
                     )
-                    continue
-                if not catalog_weights:
+                else:
+                    python_version = release.python_version
+                    lockfile_name = release.lockfile
+                    lockfile_sha256 = release.lockfile_sha256
+                    artifact = release.artifact
+                    entrypoint = release.entrypoint
                     catalog_weights = _parse_catalog_weight_list(
-                        aux_doc.get("weights") or aux_doc.get("assets"),
-                        default_license=license_name,
+                        release.weights, default_license=license_name
                     )
-                if aux_name != release_file:
-                    continue
-                raw_python = aux_doc.get("python_version")
-                if isinstance(raw_python, str) and raw_python.strip():
-                    python_version = raw_python.strip()
-                raw_entry = aux_doc.get("entrypoint")
-                if isinstance(raw_entry, list) and all(
-                    isinstance(arg, str) and arg.strip() for arg in raw_entry
-                ):
-                    entrypoint = raw_entry or None
-                raw_artifact = aux_doc.get("artifact")
-                if isinstance(raw_artifact, str) and raw_artifact.strip():
-                    artifact = raw_artifact.strip()
-                catalog_models = _catalog_model_ids(aux_doc.get("models"))
-                target_artifacts = _parse_catalog_target_artifacts(
-                    aux_doc.get("target_artifacts", aux_doc.get("targets")),
-                    default_license=license_name,
-                )
+                    target_artifacts = _parse_catalog_target_artifacts(
+                        release.target_artifacts, default_license=license_name
+                    )
 
         lock_digests: dict[str, str] = {}
         for name in dict.fromkeys(
@@ -1685,13 +1449,11 @@ class PluginCatalogCacheStore:
             parsed = RemotePluginCatalogResponse.model_validate(raw_data)
         except ValidationError:
             return self._empty_response(source_repo=source_repo, ref=ref)
-        if raw_data.get("_target_artifacts_source") != "release":
-            for item in parsed.items:
-                if item.extension_point == "inference" and item.target_artifacts:
-                    item.target_artifacts.clear()
-                    parsed.warnings.append(
-                        f"{item.catalog_id}: 旧缓存无法区分发布制品与内置模板，请重新同步目录"
-                    )
+        if raw_data.get("_target_artifacts_source") != "layered-v1":
+            parsed.items = [
+                item for item in parsed.items if item.extension_point != "inference"
+            ]
+            parsed.warnings.append("推理目录需要重新同步 manifest.json 和发布制品")
         return parsed.model_copy(update={"cached": True})
 
     def _write_atomic(self, snapshot: RemotePluginCatalogResponse) -> None:
@@ -1731,7 +1493,10 @@ class PluginCatalogCacheStore:
         os.close(dir_fd)
 
         serialized = json.dumps(
-            {**snapshot.model_dump(mode="json"), "_target_artifacts_source": "release"},
+            {
+                **snapshot.model_dump(mode="json"),
+                "_target_artifacts_source": "layered-v1",
+            },
             ensure_ascii=False,
             indent=2,
         )

@@ -12,95 +12,22 @@ x-yoao-host-plugin-deployer:
   docker_network: ${PLUGIN_DEPLOYER_DOCKER_NETWORK:-yoao-plugins}
   allowed_image_hosts: ${PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS:-ghcr.io,docker.io}
   allowed_ports: ${PLUGIN_DEPLOYER_ALLOWED_PORTS:-18100-18120}
-  derived_credential_file: ${YOAO_DERIVED_CREDENTIAL_FILE:-./data/derived-capabilities/deployer-runner.cap}
+  deployer_cap_file: ${YOAO_DATA_DIR:-./data}/derived-capabilities/deployer/deployer-runner.cap
   state_root: ${PLUGIN_DEPLOYER_STATE_ROOT:-./data/plugin-deployer-state}
-
-x-strip-plugin-secrets: &strip-plugin-secrets
-  YOAO_MASTER_KEY: ""
-  YOAO_MASTER_KEY_FILE: ""
-  YOAO_DERIVED_CREDENTIAL_FILE: ""
-  PLUGIN_DEPLOY_OPERATIONS_DIR: ""
-  PLUGIN_DEPLOYER_STATE_ROOT: ""
-  PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS: ""
-  PLUGIN_CATALOG_GITHUB_TOKEN: ""
-  PLUGIN_CONTROL_API_URL: ""
 
 services:
   api:
-    environment:
-      YOAO_MASTER_KEY: ${YOAO_MASTER_KEY:-}
-      YOAO_MASTER_KEY_FILE: ${YOAO_MASTER_KEY_FILE:+/run/secrets/yoao_master_key}
-      YOAO_DATA_DIR: /var/lib/yoao
-      YOAO_DERIVED_CREDENTIAL_FILE: ""
-      PLUGIN_SECURITY_PROFILE: ${PLUGIN_SECURITY_PROFILE:-default}
-      TRUSTED_INTERNAL_NETWORKS: ${TRUSTED_INTERNAL_NETWORKS:-}
-      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
-      PLUGIN_CONTROL_API_URL: ""
-    volumes:
-      - type: bind
-        source: ${YOAO_MASTER_KEY_FILE:-/dev/null}
-        target: /run/secrets/yoao_master_key
-        read_only: true
-        bind:
-          create_host_path: false
-      - plugin_control_state:/var/lib/yoao-plugin-control
-      - plugin_derived_capabilities:/var/lib/yoao/derived-capabilities
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  celery-worker:
-    environment:
-      <<: *strip-plugin-secrets
-      PLUGIN_CONTROL_API_URL: http://api:8000
-      YOAO_DERIVED_CREDENTIAL_FILE: /run/yoao-derived-capabilities/schedule.cap
-    volumes:
-      - plugin_derived_capabilities:/run/yoao-derived-capabilities:ro
-
-  celery-worker-maintenance:
-    environment:
-      <<: *strip-plugin-secrets
-
   celery-worker-gpu:
-    environment:
-      <<: *strip-plugin-secrets
-      PLUGIN_CONTROL_API_URL: http://api:8000
-      YOAO_DERIVED_CREDENTIAL_FILE: /run/yoao-derived-capabilities/channel.cap
-    volumes:
-      - plugin_derived_capabilities:/run/yoao-derived-capabilities:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
   celery-worker-cpu:
-    environment:
-      <<: *strip-plugin-secrets
-      PLUGIN_CONTROL_API_URL: http://api:8000
-      YOAO_DERIVED_CREDENTIAL_FILE: /run/yoao-derived-capabilities/channel.cap
-    volumes:
-      - plugin_derived_capabilities:/run/yoao-derived-capabilities:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  celery-worker-export:
-    environment:
-      <<: *strip-plugin-secrets
-
-  celery-worker-image-pyramid:
-    environment:
-      <<: *strip-plugin-secrets
-
   celery-worker-gpu-control:
-    environment:
-      <<: *strip-plugin-secrets
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  celery-beat:
-    environment:
-      <<: *strip-plugin-secrets
-
-volumes:
-  plugin_control_state:
-  plugin_derived_capabilities:
 
 networks:
   yoao-plugins:

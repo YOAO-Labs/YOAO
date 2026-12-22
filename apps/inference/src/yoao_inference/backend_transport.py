@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Callable, Protocol
@@ -19,6 +20,7 @@ from yoao_task_contract import (
 )
 from yoao_protocol_v2.lifecycle import (
     AdmissionScope,
+    DIRECT_BOOT_ID_HEADER,
     DrainTransitionResponse,
     GPU_ADMISSION_TOKEN_HEADER,
     GPU_GENERATION_HEADER,
@@ -380,6 +382,34 @@ class BackendTransport:
             headers[GPU_ADMISSION_TOKEN_HEADER] = grant.admission_token
         return headers
 
+    def _prediction_headers(self, grant: BackendDispatchGrant | None) -> dict[str, str]:
+        headers = self._headers(grant)
+        plugin = self._extra_params.get("plugin")
+        if isinstance(plugin, Mapping) and plugin.get("execution_mode") == "direct":
+            lifecycle = self._extra_params.get("plugin_lifecycle")
+            activation = (
+                lifecycle.get("activation") if isinstance(lifecycle, Mapping) else None
+            )
+            residency = (self._backend.health_meta or {}).get("residency")
+            boot_id = (
+                activation.get("boot_id") if isinstance(activation, Mapping) else None
+            )
+            if (
+                plugin.get("installation_id") != self.backend_id
+                or plugin.get("status") != "active"
+                or not isinstance(activation, Mapping)
+                or activation.get("endpoint") != self.base_url
+                or not isinstance(residency, Mapping)
+                or not isinstance(boot_id, str)
+                or not boot_id
+                or boot_id != residency.get("boot_id")
+            ):
+                raise self.error_factory(
+                    status_code=409, detail={"error_code": "plugin_endpoint_mismatch"}
+                )
+            headers[DIRECT_BOOT_ID_HEADER] = boot_id
+        return headers
+
     def _raise_for_backend_status(self, response: httpx.Response) -> None:
         raise_for_backend_status(response, error_factory=self.error_factory)
 
@@ -578,14 +608,14 @@ class BackendTransport:
                             resp = await client.post(
                                 f"{self.base_url}/predict",
                                 json=payload,
-                                headers=self._headers(grant),
+                                headers=self._prediction_headers(grant),
                             )
                         else:
                             async with client.stream(
                                 "POST",
                                 f"{self.base_url}/predict",
                                 json=payload,
-                                headers=self._headers(grant),
+                                headers=self._prediction_headers(grant),
                             ) as streamed:
                                 resp = await self._bounded_stream_response(
                                     streamed,
@@ -656,7 +686,7 @@ class BackendTransport:
                         ) as client:
                             request_kwargs = {
                                 "json": {"task": task_data, "context": context},
-                                "headers": self._headers(grant),
+                                "headers": self._prediction_headers(grant),
                             }
                             if max_response_bytes is None:
                                 resp = await client.post(

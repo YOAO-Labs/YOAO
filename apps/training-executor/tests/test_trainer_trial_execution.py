@@ -37,7 +37,9 @@ def _make_supervisor(
     monkeypatch.setenv("TRAINING_CPU_SLOT", "0")
     monkeypatch.setenv("TRAINING_NODE_ID", "node-a")
     monkeypatch.setenv("TRAINING_STATE_DIR", str(state_dir))
-    monkeypatch.setenv("TRAINING_EXECUTOR_TOKEN", "t" * 40)
+    token_file = tmp_path / "slot.token"
+    token_file.write_text("yoao_tn_" + "t" * 40)
+    monkeypatch.setenv("TRAINING_EXECUTOR_TOKEN_FILE", str(token_file))
     monkeypatch.setenv(
         "TRAINING_API_URL", "http://127.0.0.1:9999/api/v1/internal/training"
     )

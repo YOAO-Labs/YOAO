@@ -384,3 +384,133 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
 - Archived superseded plan to [archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md) and updated all Markdown references.
 - Appended `## Outcome` to [1797924354_plugin-simplification-and-marketplace-unification.md](../../1797924354_plugin-simplification-and-marketplace-unification.md) and [archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md).
 - Confirmed all 4 repositories clean (`ui/plugin-opt`, `Plugin-SDK`, `YOAO-Plugins`, `YOAO-Docs`), temporary `/tmp/yoao-w*` artifacts cleaned, and all live services/browser sessions retired.
+
+## 复审与验收更正
+
+**撤回上轮 W3 个人版本机交接和 W5 联合验收通过的结论。** 上文的 `PASS` 和归档说明仅记录当时执行过的场景。静态复审范围为 `ui/plugin-opt` 的 `41d31bf62..3f247faf5` 及关联仓库。复审没有重新运行应用、发布制品或验证外部服务。4 组 P0 和 10 组 P1 均待[主计划](../../1797924354_plugin-simplification-and-marketplace-unification.md)按生产入口复验，不恢复原市场计划的旧协议。
+
+### 原交付基线
+
+- 主仓 `bo0574` 至 `bo0580`：W1a `d76f3d8f7`，W1b `ce46c5c38`，W2 `4f852ff28`，W3a `6fb38cb8d`，W3b `a95b763af`，W3 本机记录 `5b2374dd3`，W4 `254095e84`，W5 记录 `3f247faf5`。
+- `Plugin-SDK`：`b920794`、`8561a52`、`ac6abe5`、`88298f9`。`YOAO-Plugins`：`fc4ec38`、`4bb737c`、`b059496`。
+- `YOAO-Docs`：`3f680ea`、`0349b41`、`750e99f`、`2bdd50b`、`68b4072`、`9b2529e`。原文档涉及 `plugins/`、`user-guide/`、`api/`、`dev/concepts/`、`dev/reference/env-vars.md` 及主仓 `README.md`、`DEV.md`、`.env.example`、ADR-0217、`CHANGELOG.md` 的 Unreleased。
+- 上述提交用于定位原工作，不证明跨仓已合并、远端 CI 已通过或用户可安装对应制品。发行里程碑未指定。
+
+### 旧证据能证明什么
+
+- W1b 的真实发件箱和模拟供应商传输可证明入队、去重及收件人选择，不能证明独立投递进程解密成功或供应商实际送达。
+- W2 的开发栈没有独立 Inference。数据库用例不证明生产与 LAN Compose 的权限隔离、消费者读密或容器重建后的密钥恢复。
+- W3 的 `w2-demo-det` 直接 `/predict` 返回结果，未经过个人项目准入、持久派发和结果写入。W3b 的 `yoao.trainer.w3b-live` 发现记录不能证明官方训练器能正式领取、预览或换包重验。
+- W4 的 SSH 测试与探测脚本不代替网页安装后由实际模型读图、训练回传、重新配对及离线解绑清理。
+- W5 的 SDK 测试把源码加入 `PYTHONPATH`，不能证明正式 wheel、OCI、离线包和安装锁一致。格式示例往返也不能替代正式镜像内跨进程安装、隔离执行和取消。
+
+后续按阻塞项编号追加结果，分别记录环境、制品、消费者、用户操作、独立回读和未验证项。只在本机证据成立后更新[个人桌面版交接](../../1797590641_yoao-personal-desktop.md)，跨机与供应商结果单独记录。
+
+## 首批实施与本机验收
+
+2026-12-22，Linux x86_64，`ui/plugin-opt`，基线 `3f247faf5`。以下是本地工作树和候选制品的证据，不是发布记录。主仓初始化与备份 `f9e1e8f2f`、Host 隔离 `675d8d538`、发行工具 `4d6322836`、SDK `36373b1de` 与 `0f54985cb`。API、Compose、执行器、市场文案、最终制品固定值及 `YOAO-Docs` 含未提交的工作树变更。
+
+### W2-K：密钥、权限和消费者
+
+- **P0-02。** 原部署仅保留派生目录，不能恢复根密钥。现在 Host 和两种 Compose 持久化实际密钥；`yoao-init.py backup` 和 `restore` 必须同时提供 `--database-dump` 和 `--artifacts-archive`。备份检查明文 `pg_dump` 的 `COPY` 指纹并绑定两个导出摘要，不代替数据库、制品导出或外管密钥保管。
+- 在只监听回环的一次性 PostgreSQL 16 上执行 `alembic upgrade head` 至 `bo0580`、`yoao-init.py init --mode bare-metal`、写入指纹并加密推理凭据。重启后能解密同一密文。缺钥不新建、错钥不覆盖。独立空库遇到遗留部署凭据时，原文件和数据库指纹都不变；移除测试残留、只保留空挂载目录后能首次启动，文件权限 `0600`。实际 `pg_dump`、制品归档与凭据快照还原到另一空库和空目录，`psql` 导入后原密文可解密，根密钥逐字节相同，五个候选包通过 `sha256sum -c`。
+- **P0-03、P1-05。** 原普通 Worker 能读整套凭据，同账号插件能读宿主文件。按生产和 LAN Compose 加独立 Inference 覆盖层渲染挂载，用 `python:3.11-slim` 逐角色启动真实容器：普通 Worker（UID 0）只读调度和通知材料，CPU/GPU Worker（UID 0）只读通道材料，Inference（UID 10008）只读推理材料，Beat 无上述材料。普通角色不能读根密钥或部署凭据，不能写入获授文件。API 重建后指纹相同，非 root 部署器可读部署凭据。此项为挂载探针，**不是生产镜像验收**。
+- 实际 API 的部署心跳和领取接口：无凭据、调度凭据、通道凭据均为 401，部署凭据均为 200。队列为空，不算执行过部署作业。Host 测试包含同账号隔离和非 root Celery `ml.cpu` 进程。独立 Inference 解密、通知密文、训练与预览租约的用途隔离有用例覆盖；未以生产全栈证明消费闭环。
+- 浏览器连接隔离的 Vite、API、PostgreSQL、Redis、MinIO。超级管理员从「插件市场 → 飞书机器人 Webhook → 详情」打开中英文安装说明和技术摘要，不再要求手配平台密钥。通过实例开关启用，`enable` 返回 200；API 复启后密钥未变，刷新原详情页，两次渠道列表回读为 200，开关仍已开启。没有填写供应商凭据或投递消息。此次 UI 环境未启动独立 Inference，API 启动时报告注册表环境同步不可用。
+
+### W2-D：协议与发行候选
+
+- **P1-07。** 旧 `python-sdk-085b046de95f` 制品仍导入已移除的 `BACKEND_SERVICES`。平台 SDK 使用 `0f54985cb9e5ef92feae68b59237b84f67582583`，Plugin-SDK 使用 `1c062bab2717d0691a89cad1d54e2d03c219737d`，YOAO-Plugins 使用 `3efb234ef321cad743a175d73540a3cfb7d84480`。以 `prepare-inference-wheels.sh` 从两份固定源码重建，清单和两只 wheel 逐字节相同。`fetch-python-artifacts.py` 以本地清单走空缓存、预置缓存和复用路径，不代表远端 CI 已拉取。
+- `build-plugin-artifacts.py` 按各自构建依赖打出六个插件和一个原生辅助 wheel。`build-uv-packages.py` 生成 RapidOCR 的 amd64 CPU、amd64 CUDA、arm64 CPU 以及 YOLO 的 amd64 CPU、amd64 CUDA 归档。五个归档中两只 SDK wheel 均与候选逐字节相同。六份仓库清单和五份归档清单通过 Python、JS 校验；将本地目录覆盖层输入 API 目录解析器，六个身份无警告，回读的五个下载摘要与归档相同。五份 `uv.lock` 均通过 `uv lock --check`，SAM3 在独立副本使用发布源指定的子模块 `4cbac146c1b5a1e3a7f5c6a894901090b4dfd65b`。
+- 首次启动 RapidOCR 时，沙箱未保留 uv 的解释器目录别名，进程在执行 Python 前退出。修复后重建并重新固定整套候选。在无源码挂载、无 `PYTHONPATH` 的新虚拟环境中按锁安装，`uv pip check` 通过。真实启动器运行 amd64 CPU 包：受监督回环免令牌时 `/health`、`/setup` 返回 200；配置实例凭据时 `/health` 仍公开，`/setup` 缺少和错误凭据均为 403，正确凭据为 200。两个进程均按启动回执停止。**没有发起模型预测**。
+- **P0-01 的直接前置修复。** 修正有效制品预检访问不存在的 `data.ssh`，覆盖部署请求、目标选择与 Runner 测试。未完成从官方市场安装到来源项目派发，不关闭 P0-01。
+
+| 候选文件                                 | SHA-256                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| SDK 配对清单                             | `a7513964c48ba9e55bc93190c634e26a0d425e7201cb4bdb29aedd18e48da474` |
+| `yoao_sdk-0.20.0-py3-none-any.whl`       | `402114c3eff5061bfcdf47e32a62be216f62d1b89100f547b55c336bc0b71298` |
+| `yoao_plugin_sdk-0.1.0-py3-none-any.whl` | `edcdb1b27303ea922b5a82b71ecaaf8ce7c3f5baf5a6c72c801a2a070218a9f5` |
+| RapidOCR amd64 CPU                       | `865464e9892aa93dcd4b76f33a4bff51a26e0d01b3c73cfe9a93e4e45de29c05` |
+| RapidOCR amd64 CUDA                      | `8055b670681b213cd49169023c2498fd6dfa56d8a8d519295e4e7cee2952c9ff` |
+| RapidOCR arm64 CPU                       | `e11d7c86edb12b405e5602b86a1afd62953d5a3ea758f0f1e09ad485762bd2c8` |
+| YOLO amd64 CPU                           | `013e420e240b88954c45c6a9ff77eaa13f7d4f4e354f993aa29e8570f6fcf858` |
+| YOLO amd64 CUDA                          | `ee45485486bf1530af3846e67bb23030b50c81ce913d7ff685efd085a77a3c3e` |
+
+### 测试、清理与未验证项
+
+- `pytest`：API 关联用例 312、平台 SDK 48、安装后的双 SDK 契约与服务 16、独立 Inference 10、训练执行器 32、Host / 初始化 / Compose 等脚本 63、制品获取 6、发行目录 3，均通过。JS SDK 6 项、工作树 12 项、工作树安装脚本、工作流命名检查通过。网络测试覆盖公开健康检查与受保护的接入、认证失败不降级、默认和严格策略、成员出站、元数据、IPv6 映射、混合解析及重定向。
+- Web 4 个关联测试文件 70 项通过，`typecheck`、`lint` 退出码为 0，后者仍有 49 个非本轮文件警告。`YOAO-Docs` 重新生成环境变量并通过 `check:snippets`。
+- 本地忽略目录 `.artifacts/plugin-wave2-3efb234e/` 保留 `SHA256SUMS`、配对清单、wheel、插件归档、目录覆盖层和脱敏回执。测试浏览器、服务、容器、卷、辅助工作树均已回收。未改动工作树原有用户密钥。
+- **未验收：** 正式发布及远端 CI、生产与 LAN 完整进程和同一部署作业的拒绝与成功、六个正式入口、OCI 与离线安装、真实预测、租约和通知实际消费、同条件流程对照。未发布候选，未更改版本，未将上述本地结果折算为 W2 完成、W3 交接或 W5 联合验收。
+
+## 本机受管安装到工作台回读
+
+2026-12-22 至 23 日（本机时间），Linux amd64，团队模式，超级管理员，隔离的新项目。沿用[上批候选](#首批实施与本机验收)及四仓工作树，没有发布、换包或修改产品代码。仅验证 RapidOCR CPU 的本机路径。**受管路径通过；按地址直连未通过。**
+
+### 环境与输入
+
+- `sha256sum --check SHA256SUMS` 核对原批次。用空缓存解包安装 RapidOCR amd64 CPU，`uv pip install --require-hashes -r requirements.lock`、`uv pip check` 通过。锁文件 SHA-256：`81a6aba32342faef7d55f9c8d76a7a66a2c33cb2cceb0757b2f9565c54d9f1b9`。Runner 创建的独立 venv 从自身 `site-packages` 加载入口和两只 SDK，未挂载插件源码或设置 `PYTHONPATH`。
+- 一次性 PostgreSQL 16，`alembic upgrade head` 到 `bo0580`。按仓库的模块、普通运行、Inference、Jobs 发布与 Assets 图片角色授权脚本配置。API 使用普通运行账号；独立 Inference、CPU Worker、HTTP Runner 分别使用推理、通道、部署凭据。Redis 和 MinIO 均隔离。未改迁移或直接写业务表。
+- 项目 `458e7546-0b4e-4fe7-a9bb-93d763b45fd5`，任务 `3bd11ba0-a2dd-4d1d-bfdc-3377af7d728f`。通过上传 API 和 MinIO PUT 提交自制双行 PNG，SHA-256 `bf64d782c31c0090ff792fc3931fcf7fc8f09c10eff0a9b2addfc8a9884900e7`。预期 `LOCAL 5729` 和 `Invoice number: 5729` 各一个四点多边形。另一个大字单行样本返回 HTTP 200 但检测为空，未算通过。
+
+### P0-03、P1-05、P1-07：本机 Runner 和项目消费
+
+1. 用安装了同批 SDK 的 `plugin-deployer-runner.py --transport http` 连接真实 API。通过 `POST /admin/plugin-deployments/jobs` 提交 `deploy_inference_uv`，指定目录条目 `rapidocr` 和受控本地包路径。作业 `979825ec-1492-42a2-8373-d9df84e5460c` 在安装锁定依赖时失败：Runner 使用 Python 3.11，但本地目录分支没有把解释器传给 uv，实际选了 3.14；锁定的 `onnxruntime==1.23.2` 没有对应 wheel。未修改锁，改用系统 Python 首选 3.11.13 的隔离环境。此操作不是用户侧解决方案。
+2. 安装作业 `95a4b448-cf47-4fb9-a514-00f126d54a7b`：以相同部署名和 Runner ID 请求领取，无凭据、通道、调度三次均为 401，每次回读仍为 `queued`。随后指定 Runner 领取同一作业并成功激活，安装与注册 ID 均为 `95df5217-783a-48ff-a1e4-bdba0e63c479`。此时仍为 `trial_ready=false`。这里只证明控制接口鉴权，不替代生产进程读权限和挂载检查。
+3. 权重作业 `f31811a7-bf42-45f6-a7b4-f1c68a9f1ae4` 选择 `ocr-e2e / v5 / mobile / universal`，从清单指定的 ModelScope 源下载三个 ONNX 文件，散列与清单一致。显式为项目启用服务。试跑返回两行，任务预测列表仍为空。再走当前任务 `preannotate`、Redis、`ml.cpu`、独立 Inference、受管进程和 `GET /tasks/{task_id}/predictions`。每轮均由 CPU Worker 消费一次，独立核对任务、模型服务、两段文字及归一化四点坐标。
+
+| 发起方式                                            | 预标注作业（也是 Celery 任务 ID）      | 写回的预测 ID                          |
+| --------------------------------------------------- | -------------------------------------- | -------------------------------------- |
+| 首次 API 派发                                       | `5066760d-bebc-4d6c-9437-614ca6cfa850` | `fe8b7d01-668b-497a-b930-24eb2bc7611a` |
+| 重启后 API 派发                                     | `4c9f6500-2766-44a0-a3fb-5edff806517a` | `05ff8937-54f1-4282-8067-02e270bcd7c5` |
+| 工作台「单图 → 高级配置 → 端到端 OCR → 运行下一轮」 | `4a17b05e-2409-4991-bc4c-196a0f37600e` | `856a8e11-fa16-41e4-af79-893e4836cfd0` |
+
+- 两轮 API 派发分别以原幂等键重提，返回原作业和原预测，不重复执行。停用作业 `705554bf-f2cc-4aac-8432-52bb62c6870a` 后端口关闭、试跑 404，原预测可读。重启 API、独立 Inference 和 Runner，首次预测回读内容不变。启动作业 `c2c35f7d-f70e-497a-ae2e-d96b0509c115` 复用原安装、项目绑定及 venv，启动代次 1 → 2，启动标识变化，三份权重和选择仍有效。未重新输入插件凭据或授权权重。
+- 独立命名浏览器会话登录，从概览进入工作台，实际触发第三轮。提交、作业查询、重新获取预测均为 200。刷新后同一张图仍有两个待审框，控制台和页面未见报错。最终停用 `04329756-33dc-47e6-9902-7285146f9ef9`、退役 `e3151519-a970-457b-88aa-909f4cd67c08` 成功，原任务仍能回读第三轮结果。不是市场安装界面或在途卸载验收。
+
+### W2-D：直连与失败恢复
+
+- 默认档免令牌回环服务探测为 `ready`，直接预测有结果；严格档拒绝匿名登记（422）。默认档登记两次均为 409 `plugin_routing_control_rejected / backend_not_ready`，失败项退役。当前 `_routing_step_0279` 准备路由时要求令牌，未验证连续性的例外排除了带插件元数据的记录。不能通过去掉插件身份、伪造令牌或恢复旧注册分支绕过。
+- 受保护的回环进程：两档下缺凭据与错凭据均被 `/setup` 拒绝（403），平台区分 `auth_required` 与 `auth_failed`，登记均为 422；正确凭据均能探测同一插件。对已绑定其他注册 ID 的进程再按地址登记，插件拒绝路由控制（409），平台返回 503 `plugin_routing_control_unavailable`。重启后 `551f1f74-6327-46c9-be57-409ffd57bbbc` 仍为 `prepared`，原 ID 续连和取消均为 409。拒绝接管是正确行为，留下占址记录不是。
+- 独立对照：同一 wheel 仅配服务自身的令牌文件和 CPU 模型目录，不注入注册身份。正确令牌能直接预测两行，平台探测为 `incompatible`，明确指出 `/setup` 缺少 `plugin_identity`。需要原生直连协议，不能把受管启动参数转嫁给部署者。
+- 环境与可用性：临时 `import` 桶未启用版本时试跑返回 503，按就绪提示启用后通过。健康快照超过默认 90 秒时当前任务返回 409 `plugin_asset_unavailable`；授权及三份文件未改，调用正常健康检查后即可派发。本次没有运行定时健康刷新，不证明长期自动恢复。
+
+### 证据和边界
+
+本机忽略目录 `.artifacts/plugin-wave2-3efb234e/receipts/local-ocr-hct830xx/` 保留脱敏作业事件、请求与消费记录、输入、实际输出及刷新截图 `confirmed.png`。17 份文件的 `SHA256SUMS` 摘要为 `cee2334ba462b9871fca1d1a0fc7eee80dde257d450c1c4c8821e88848b14393`。已关闭浏览器、Worker、Runner、服务和测试容器，删除临时库、密钥、缓存及进程目录，未触碰现有用户密钥。
+
+未做发布源空缓存安装、远端 CI、六插件全矩阵、OCI、离线包、生产与 LAN 全栈、整机恢复、租约与通知消费、个人版免绑定、跨机及等条件体验对照。当轮直连与解释器选择未通过，后续结果见下节。
+
+## 本机直连与解释器复验
+
+2026-12-23，Linux amd64、团队版、本机独立进程。复验上次五项阻塞。使用隔离的 PostgreSQL 16（迁移到 `bo0581`）、Redis、MinIO、普通权限 API、独立推理服务、部署 Runner 和 `ml.cpu` 消费者。未挂载插件源码，未设置 `PYTHONPATH`，未调整 `PATH` 选择 Python。实际走的是回环网络，不代表跨机 LAN。
+
+### 候选输入
+
+- 平台 SDK 源码快照 `3b30bac2fd1e10952c4f2fe719ef9340f95cee54`、Plugin-SDK `6e12eb529baa651363e1b4670631a8c09f0802f8`、YOAO-Plugins `71fdb2f30914ce6b1ab6b6d7a199f049824663ff`。平台快照仅用于构建 SDK，不代表整棵 API 工作树。双 wheel 的 `manifest.json` SHA-256：`a254f69d1e823dbdd6ed421c4a77078fc49f24b2ec0864f31891f52211a16ddf`。
+- 生成并核验 RapidOCR 的 amd64 CPU、amd64 CUDA、arm64 CPU，以及 YOLO 的 amd64 CPU、amd64 CUDA 共五个归档。实际运行 RapidOCR amd64 CPU，ZIP SHA-256：`1b96dd9be829c69cf3f8587de8de7c023d19903ccd452bfe71b1227207f8ca9a`。已安装的入口和两个 SDK 均来自独立环境的 `site-packages`。按锁安装、依赖检查和三个 ONNX 权重的清单散列核验通过。
+- 在 `uv python find --no-project` 默认选择 Python 3.14 的机器上，预检使用 Python 3.11.13。受控目录和校验解包后的归档分别创建并复用环境，两种来源的实际解释器、版本和预检一致。受管安装第 1 代新建环境，第 2 代复用。未用正式发布源，也未将解包验证算作离线交付包验收。
+
+### 登记、派发与回收
+
+- 匿名对照使用受监督的回环进程，不注入注册 ID。带凭据对照仅配置服务自己的令牌文件和 CPU 模型目录。二者均从安装包声明 `rapidocr` 身份。默认档连接匿名服务，严格档拒绝匿名登记并允许正确凭据。缺失、错误和非法凭据均未降级。另一台已绑定注册 ID 的实例在正确凭据下连续两次被拒绝，登记数为零。
+- 两个独立进程收到错误启动标识时均返回 409。替换匿名进程但保持地址和模型不变，旧登记的重连和试跑均返回 409。显式停用、重新启用后可再次派发。两类直连分别完成异步断开、同址重新连接和再派发；同一轮重复连接复用登记，重复派发复用作业和预测。直连的路由控制记录均为零，受管实例仍使用签名路由。
+- 缩短严格档的健康有效期为 4 秒，并对照默认档过期快照。第一次无权重审批的直连仍被放行；补齐检查后，匿名、带凭据和受管服务均返回 409 `health_stale`，刷新后可试跑和派发。数据库用例另验健康新鲜但权重未经批准时为 `plugin_asset_unapproved`。登记途中失败回滚、未完成初始绑定的安全取消与原址重试由数据库用例验证。
+- 首次部署在 Runner 接单前被取消。重提作业 `09737a68-0586-4ad3-a85d-bc84c614edd0`，无凭据、通道凭据和调度凭据均返回 401，作业仍在队列；部署 Runner 领取并完成同一作业。准备权重、启用项目、试跑、停用、确认停止、重启和再派发均通过。
+
+项目 `510f2c15-9b0b-4c23-b3c2-3ea431d20e82`，图片任务 `279191a0-aaa3-498a-a794-dea5a01f7cb8`。上传自制 PNG，试跑不写入预测。下表各轮都经真实队列，回读到两条四点多边形和文字 `LOCAL 5729`、`Invoice number: 5729`。
+
+| 路径                             | 作业                                   | 预测                                   |
+| -------------------------------- | -------------------------------------- | -------------------------------------- |
+| 受管重启后                       | `7ecd9219-49f8-478c-91ba-37952de09625` | `8537aae8-a641-4c42-b3f5-ae71cbf72b24` |
+| 带凭据同址重连                   | `59168bf8-22bb-4706-b7b5-98b8e046a423` | `094a9622-553e-4f77-8f1e-7c99981b3510` |
+| 匿名同址重连                     | `2e16d3be-d3a5-4b82-bd9f-1fa094810c21` | `7cbac35f-3878-46ae-a86b-053a8c51dc34` |
+| 工作台选择带凭据服务后运行下一轮 | `b8a64c4d-6015-4393-8c78-9c9627834865` | `16c9144e-4f4a-42d2-9393-43434429b8d8` |
+
+独立浏览器会话从概览进入工作台，确认匿名预测的两个待审框，再通过「单图 → 高级配置 → OCR secured → 端到端 OCR → 运行下一轮」提交。预标注、作业查询和预测回读均为 200。刷新后仍有两个候选，页面和控制台未见错误。断开两类直连并退役受管实例后，两个独立服务仍可访问，地址占用为零，历史预测 ID 和内容不变。
+
+### 记录与范围
+
+本机忽略目录 `.artifacts/plugin-direct-d9s8u1xq/` 保留制品与 `receipts/` 中的脱敏事件、环境、作业、实际输出和截图。制品总清单 SHA-256：`ede72950a3de38f6773bb61dfe8f1bab8067ae76d29c263ca63572bfb980760c`；16 份回执清单 SHA-256：`be858fe613160c6747cbaadb1fe0a3f83e59566c90ced0b680c1c9464819e0f4`。相关 API、推理和 Python SDK 用例共 179 项通过。隔离浏览器、进程、容器和构建工作树已回收。
+
+本次未发布制品，未核验远端 CI、正式源空缓存安装、六插件实际推理矩阵、GPU、OCI、离线交付包、生产与 LAN 全栈、个人版交接或 W5 联合验收。

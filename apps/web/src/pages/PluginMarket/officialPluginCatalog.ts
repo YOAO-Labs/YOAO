@@ -424,8 +424,8 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Feishu Bot Webhook (Zero-Deploy Personal)\n\nBuilt-in zero-deploy personal notification channel with no container required.\n\n## Security & Capabilities\n\n- Accepts only official `https://open.feishu.cn/open-apis/bot/v2/hook/...` endpoints.\n- Supports optional HMAC-SHA256 signing secrets.\n- Encrypted per user at rest with per-user rate limiting.",
     },
     customInstallLocales: {
-      zhCn: "# 启用与使用\n\n1. 超级管理员只需在本页开启开关（无需部署容器，仅需配置 `NOTIFICATION_CHANNEL_ENCRYPTION_KEY`）。\n2. 任意成员在飞书群添加「自定义机器人」并复制 Webhook 地址（建议同时开启签名校验）。\n3. 切换到「我的接收与订阅」粘贴地址保存并发送测试验证即可。",
-      en: "# Setup & Usage\n\n1. A super admin flips the channel switch on (zero containers; requires `NOTIFICATION_CHANNEL_ENCRYPTION_KEY`).\n2. Add a custom bot in your Feishu chat and copy its Webhook URL and optional signing secret.\n3. Paste them in My Subscription, save, and send a verification message.",
+      zhCn: "# 启用与使用\n\n1. 超级管理员在本页启用飞书机器人通道。\n2. 在飞书群添加「自定义机器人」，复制 Webhook 地址。建议开启签名校验并复制签名密钥。\n3. 在「我的接收与订阅」填写地址和已启用的签名密钥，保存后发送测试消息。",
+      en: "# Setup & Usage\n\n1. A super admin enables the Feishu bot channel on this page.\n2. Add a custom bot in your Feishu chat and copy its Webhook URL. If you enable signature verification, copy the signing secret too.\n3. Enter the URL and optional signing secret in My Subscription, save, and send a test message.",
     },
     backendBinding: {
       extensionPoint: "notification_channel",

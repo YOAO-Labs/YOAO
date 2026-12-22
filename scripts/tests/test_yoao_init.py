@@ -473,7 +473,23 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertEqual(report["mode"], "bare-metal")
         source = first.data_dir / "master.key"
         cap = Path(report["host_runner"]["deployer_cap_file"])
-        snapshot = ["--backup-dir", str(self.root / "snapshot")]
+        dump = self.root / "database.sql"
+        archive = self.root / "artifacts.tar"
+        fingerprint = (first.data_dir / "master.key.fingerprint").read_text().strip()
+        dump.write_text(
+            "COPY public.system_settings (key, value_json) FROM stdin;\n"
+            f'master_key_fingerprint\t"{fingerprint}"\n'
+            "\\.\n-- PostgreSQL database dump complete\n"
+        )
+        archive.write_bytes(b"plugin-artifacts")
+        snapshot = [
+            "--backup-dir",
+            str(self.root / "snapshot"),
+            "--database-dump",
+            str(dump),
+            "--artifacts-archive",
+            str(archive),
+        ]
         cli("backup", first, *snapshot)
         cli("restore", second, *snapshot)
         checked = cli("check", second, "--existing-data")
@@ -1568,12 +1584,17 @@ class YoaoCredentialsInitTests(unittest.TestCase):
     def test_plugin_control_state_is_private_to_api(self) -> None:
         import yaml
 
+        class ComposeLoader(yaml.SafeLoader):
+            pass
+
+        ComposeLoader.add_constructor("!reset", lambda _loader, _node: None)
+
         for compose_rel in (
             "docker-compose.lan-prod.yml",
             "docker-compose.prod.yml",
         ):
-            compose_doc = yaml.safe_load(
-                (ROOT / compose_rel).read_text(encoding="utf-8")
+            compose_doc = yaml.load(
+                (ROOT / compose_rel).read_text(encoding="utf-8"), Loader=ComposeLoader
             )
             self.assertIn("plugin_control_state", compose_doc.get("volumes") or {})
             services = compose_doc["services"]
@@ -1582,7 +1603,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 services["api"]["volumes"],
             )
             for svc_name, svc in services.items():
-                vols = svc.get("volumes") or []
+                vols = (svc or {}).get("volumes") or []
                 vol_strs = [
                     v if isinstance(v, str) else f"{v.get('source')}:{v.get('target')}"
                     for v in vols
@@ -1597,7 +1618,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                     f"{compose_rel}:{svc_name} must never mount docker.sock",
                 )
                 if svc_name != "api":
-                    env_block = svc.get("environment") or {}
+                    env_block = (svc or {}).get("environment") or {}
                     self.assertEqual(env_block.get("YOAO_MASTER_KEY", ""), "")
                     self.assertEqual(env_block.get("YOAO_MASTER_KEY_FILE", ""), "")
 

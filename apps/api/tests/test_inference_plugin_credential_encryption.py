@@ -3,12 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+import pytest
+from app.db.models.ml_backend_registry import MLBackendRegistry
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
-import pytest
 from sqlalchemy import Text
-
-from app.db.models.ml_backend_registry import MLBackendRegistry
 from yoao_inference.backend_control_manager import _endpoint_headers
 from yoao_inference.backend_transport import BackendTransport
 from yoao_inference.plugin_credential_crypto import (
@@ -26,8 +25,10 @@ from yoao_inference.plugin_credential_crypto import (
 )
 from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
 from yoao_inference_contract.master_key import (
+    INFERENCE_KEY_FILE_ENV_VAR,
     derive_fernet_key,
     generate_master_key,
+    materialize_role_credentials,
     resolve_master_key_bytes,
 )
 from yoao_inference_contract.plugin import PluginInstallationResponse
@@ -67,31 +68,26 @@ def test_wrong_key_missing_key_plaintext_and_retired_digest_fail_closed() -> Non
         decrypt_plugin_token(f"{RETIRED_PREFIX}{plugin_token_sha256(plaintext)}", key_a)
 
 
-def test_master_key_derivation_and_env_file_mutual_exclusion(tmp_path) -> None:
-    master_key_b64 = generate_master_key()
-    master_key_bytes = resolve_master_key_bytes(
-        environ={"YOAO_MASTER_KEY": master_key_b64}
+def test_standalone_inference_only_uses_its_issued_key(tmp_path) -> None:
+    master = resolve_master_key_bytes(environ={}, data_dir=tmp_path, auto_create=True)
+    materialize_role_credentials(master, tmp_path)
+    for env in (
+        {"YOAO_MASTER_KEY": generate_master_key()},
+        {"YOAO_MASTER_KEY_FILE": str(tmp_path / "master.key")},
+        {"YOAO_DATA_DIR": str(tmp_path)},
+        {"YOAO_SCHEDULE_CAP_FILE": str(tmp_path / "schedule.cap")},
+        {INFERENCE_KEY_FILE_ENV_VAR: str(tmp_path / "missing.key")},
+    ):
+        with pytest.raises(InferencePluginKeyNotConfigured):
+            resolve_runtime_inference_plugin_key(env)
+    key_file = tmp_path / "derived-capabilities/inference/inference.key"
+    key = resolve_runtime_inference_plugin_key(
+        {INFERENCE_KEY_FILE_ENV_VAR: str(key_file)}
     )
-    derived = derive_fernet_key(master_key_bytes, "inference_credentials")
-    assert (
-        resolve_runtime_inference_plugin_key({"YOAO_MASTER_KEY": master_key_b64})
-        == derived
-    )
-
-    key_file = tmp_path / "master.key"
-    key_file.write_text(master_key_b64 + "\n", encoding="utf-8")
-    key_file.chmod(0o600)
-    assert (
-        resolve_runtime_inference_plugin_key({"YOAO_MASTER_KEY_FILE": str(key_file)})
-        == derived
-    )
-    with pytest.raises(InferencePluginKeyNotConfigured):
-        resolve_runtime_inference_plugin_key(
-            {
-                "YOAO_MASTER_KEY": master_key_b64,
-                "YOAO_MASTER_KEY_FILE": str(key_file),
-            }
-        )
+    assert key == derive_fernet_key(master, "inference_credentials")
+    other_key = derive_fernet_key(master, "notification_credentials")
+    with pytest.raises(InferencePluginCredentialError):
+        decrypt_plugin_token(encrypt_plugin_token("vendor-secret", other_key), key)
 
 
 def test_public_installation_contract_forbids_internal_digest_and_widened_column_holds_max_token() -> (
@@ -164,14 +160,18 @@ def test_public_installation_contract_forbids_internal_digest_and_widened_column
 
 def test_transport_and_control_consumers_decrypt_ciphertext_and_never_send_raw_enc(
     monkeypatch,
+    tmp_path,
 ) -> None:
     master_key_b64 = generate_master_key()
     master_key_bytes = resolve_master_key_bytes(
         environ={"YOAO_MASTER_KEY": master_key_b64}
     )
     derived_key = derive_fernet_key(master_key_bytes, "inference_credentials")
-    monkeypatch.setenv("YOAO_MASTER_KEY", master_key_b64)
-    monkeypatch.delenv("YOAO_MASTER_KEY_FILE", raising=False)
+    materialize_role_credentials(master_key_bytes, tmp_path)
+    monkeypatch.setenv(
+        INFERENCE_KEY_FILE_ENV_VAR,
+        str(tmp_path / "derived-capabilities/inference/inference.key"),
+    )
     plaintext = "plugin-live-bearer-token-0123456789abcdef"
     ct = encrypt_plugin_token(plaintext, derived_key)
 

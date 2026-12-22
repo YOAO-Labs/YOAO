@@ -10,51 +10,49 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import re
 import time
+import uuid
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
-
-import uuid
 from uuid import UUID
 
 import httpx
-from yoao_inference.gpu.contracts import (
-    GPUArbiterDispatchError,
-    GPUArbiterErrorCode,
-)
-from yoao_inference.gpu.policy import GPUClaimConfigurationError
-from yoao_inference_contract.topology import to_record
-from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
-from yoao_inference.gpu.policy import strict_gpu_loaded_evidence
-from yoao_inference.host_guard import (
-    InferenceAllowlistInvalid,
-    InferenceHostDenied,
-    normalize_inference_address,
-    resolve_pinned_inference_ips,
-)
-from yoao_inference.plugin_credential_crypto import plugin_token_sha256
-from yoao_inference_contract.plugin import (
-    ManagedModelCompatibility,
-    PluginSourceTier,
-    RegisterDirectPluginRequest,
-    has_reserved_plugin_metadata,
-)
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from yoao_inference.gpu.contracts import (
+    GPUArbiterDispatchError,
+    GPUArbiterErrorCode,
+)
+from yoao_inference.gpu.policy import (
+    GPUClaimConfigurationError,
+    strict_gpu_loaded_evidence,
+)
+from yoao_inference.host_guard import (
+    InferenceAllowlistInvalid,
+    InferenceHostDenied,
+    normalize_inference_address,
+    resolve_pinned_inference_ips,
+)
+from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
+from yoao_inference_contract.plugin import (
+    ManagedModelCompatibility,
+    PluginSourceTier,
+    RegisterDirectPluginRequest,
+    has_reserved_plugin_metadata,
+)
+from yoao_inference_contract.topology import to_record
 
 from app.application.ml_registry_deletion import (
     delete_registry as delete_registry_command,
 )
 from app.config import settings
-from app.services.system_settings_service import SystemSettingsService
 from app.db.enums import UserRole
 from app.db.models.project import Project
 from app.deps import get_db, require_plugin_deployer_auth, require_roles, require_scopes
@@ -66,10 +64,10 @@ from app.schemas.ml_backend import (
     HealthMeta,
     MLBackendHealthResponse,
     MLBackendOut,
-    MLBackendUnloadResponse,
     MLBackendRegistryConflictResponse,
     MLBackendRegistryCreate,
     MLBackendRegistryUpdate,
+    MLBackendUnloadResponse,
     RequestValidationErrorResponse,
     ResidencyInfo,
 )
@@ -79,7 +77,6 @@ from app.schemas.ml_routing import (
     TopologyResponse,
 )
 from app.schemas.storage import BucketsResponse
-from app.services.storage_usage import read_usage, require_admin
 from app.services.audit import AuditService
 from app.services.identity_commands import IdentityCommandService
 from app.services.identity_contracts import IdentityActorFacts
@@ -99,12 +96,14 @@ from app.services.ml_backend import (
     MLBackendService,
     MLBackendURLConflict,
 )
-from app.services.project_aggregates import count_visible_projects_by_primary_pool
 from app.services.plugin_egress_settings import (
     get_inference_security_profile,
     get_trusted_internal_networks,
 )
 from app.services.plugin_installation_observation import inspect_inference_address
+from app.services.project_aggregates import count_visible_projects_by_primary_pool
+from app.services.storage_usage import read_usage, require_admin
+from app.services.system_settings_service import SystemSettingsService
 from app.services.workspace_read_relations import project_rows
 
 
@@ -523,25 +522,8 @@ def _static_target_identity_matches(
     *,
     existing: Any,
     inspected: Mapping[str, Any],
-    token: str | None,
-    require_name_match: bool,
-    explicit_name: str | None = None,
-    derived_name: str | None = None,
 ) -> tuple[bool, UUID | None]:
     if _is_retired_plugin_registry(existing):
-        return False, None
-    if (
-        require_name_match
-        and explicit_name is not None
-        and getattr(existing, "name", None) != explicit_name
-    ):
-        return False, None
-    if (
-        require_name_match
-        and explicit_name is None
-        and derived_name is not None
-        and getattr(existing, "name", None) != derived_name
-    ):
         return False, None
 
     extra = getattr(existing, "extra_params", None)
@@ -555,19 +537,6 @@ def _static_target_identity_matches(
         or plugin_meta.get("execution_mode") != "direct"
     ):
         return False, None
-    expected_auth = "token" if token is not None else "none"
-    if getattr(existing, "auth_method", None) != expected_auth:
-        return False, None
-    if token is not None:
-        stored_plugin_sha = extra_map.get(
-            "plugin_auth_token_sha256"
-        ) or plugin_meta.get("auth_token_sha256")
-        if not (
-            isinstance(stored_plugin_sha, str)
-            and stored_plugin_sha
-            and hmac.compare_digest(stored_plugin_sha, plugin_token_sha256(token))
-        ):
-            return False, None
     manifest = plugin_meta.get("manifest")
     if not isinstance(manifest, Mapping):
         return False, None
@@ -613,11 +582,7 @@ async def inspect_inference_service(
     effective_profile = get_inference_security_profile()
     trusted_networks = get_trusted_internal_networks()
     health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
-    token = (
-        payload.auth_token.strip()
-        if payload.auth_token and payload.auth_token.strip()
-        else None
-    )
+    token = payload.auth_token
     try:
         result = await inspect_inference_address(
             raw_address=payload.address,
@@ -649,8 +614,6 @@ async def inspect_inference_service(
             matched, _ = _static_target_identity_matches(
                 existing=existing,
                 inspected=result,
-                token=token,
-                require_name_match=False,
             )
             result["existing_resumable"] = matched
     return InferenceConnectInspectResponse(**result)
@@ -668,12 +631,36 @@ async def connect_inference_service(
     health_timeout = float(
         (await SystemSettingsService.get(db, "ml_health_timeout")) or 10.0
     )
-    token = (
-        payload.auth_token.strip()
-        if payload.auth_token and payload.auth_token.strip()
-        else None
+    token = payload.auth_token
+
+    from app.api.v1.admin_plugin_installations import (
+        register_observed_direct,
+        require_ready_direct,
     )
 
+    explicit_name = (
+        payload.name.strip()[:120] if payload.name and payload.name.strip() else None
+    )
+    try:
+        direct_req = RegisterDirectPluginRequest(
+            name=explicit_name or "inspect",
+            url=payload.address,
+            auth_token=token,
+            source_tier=payload.source_tier,
+            display_name=payload.display_name,
+            description=payload.description,
+            homepage=payload.homepage,
+            publisher=payload.publisher,
+            license=payload.license,
+            asset_manifest_sha256=payload.asset_manifest_sha256,
+            approved_managed_model_compatibility=payload.approved_managed_model_compatibility,
+            approved_managed_evaluation=payload.approved_managed_evaluation,
+        )
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": "plugin_installation_invalid_endpoint"},
+        ) from None
     try:
         inspected = await inspect_inference_address(
             raw_address=payload.address,
@@ -681,6 +668,7 @@ async def connect_inference_service(
             security_profile=effective_profile,
             trusted_internal_networks=trusted_networks,
             timeout_seconds=health_timeout,
+            registration=direct_req,
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
         raise HTTPException(
@@ -691,77 +679,12 @@ async def connect_inference_service(
             },
         ) from None
 
-    status = inspected["status"]
-    if status == "auth_required":
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "inference_auth_required",
-                "upstream_status_code": inspected["status_code"] or 401,
-                "message": inspected["message"]
-                or "该服务需要认证凭据，请提供 Bearer Token。",
-            },
-        )
-    if status == "auth_failed":
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "inference_auth_failed",
-                "upstream_status_code": inspected["status_code"] or 401,
-                "message": inspected["message"] or "凭据认证失败，不会降级为匿名连接。",
-            },
-        )
-    if status == "gpu_collision":
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "plugin_direct_gpu_local_collision",
-                "message": inspected["message"] or "外部 GPU 服务与本机受管 GPU 冲突。",
-            },
-        )
-    if status == "incompatible":
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "inference_protocol_incompatible",
-                "message": inspected["message"] or "服务协议不兼容或缺少推理能力。",
-                "missing_capabilities": inspected["missing_capabilities"],
-            },
-        )
-    if status != "ready":
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error_code": "inference_endpoint_unreachable",
-                "message": inspected["message"] or "无法连接到目标推理服务。",
-            },
-        )
-
-    if effective_profile == "strict" and token is None:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "strict_mode_requires_auth",
-                "message": "严格模式要求提供访问令牌，不允许匿名连接外部推理服务。",
-            },
-        )
-
-    if payload.source_tier == "official":
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "unverified_official_source_tier",
-                "message": "地址直连不包含已验证的官方目录制品，不接受自报 official 来源。",
-            },
-        )
+    require_ready_direct(direct_req, inspected, effective_profile)
 
     if payload.project_id is not None:
         await _verify_project_bind_access(db, admin, payload.project_id)
 
     normalized_url = inspected["normalized_url"]
-    explicit_name = (
-        payload.name.strip()[:120] if payload.name and payload.name.strip() else None
-    )
     derived_name = (explicit_name or (inspected["suggested_name"] or normalized_url))[
         :120
     ]
@@ -803,29 +726,21 @@ async def connect_inference_service(
             if hasattr(db, "scalar")
             else None
         )
-        static_same_target, static_inst_id = _static_target_identity_matches(
+        static_same_target, matched_inst_id = _static_target_identity_matches(
             existing=existing,
             inspected=inspected,
-            token=token,
-            require_name_match=False,
         )
-        matched, matched_inst_id = _static_target_identity_matches(
-            existing=existing,
-            inspected=inspected,
-            token=token,
-            require_name_match=(payload.resume_registry_id != existing.id),
-            explicit_name=explicit_name,
-            derived_name=derived_name,
+        matched = static_same_target and (
+            payload.resume_registry_id == existing.id or existing.name == derived_name
         )
         probe_failed = False
-        probe_inst_id = matched_inst_id or static_inst_id
-        if static_same_target and probe_inst_id is not None and hasattr(db, "scalar"):
+        if static_same_target and matched_inst_id is not None and hasattr(db, "scalar"):
             from app.services.plugin_installation_observation import (
                 probe_plugin_installation,
             )
 
-            existing_inst = await topology.get_plugin_installation(probe_inst_id)
-            if existing_inst is None:
+            existing_inst = await topology.get_plugin_installation(matched_inst_id)
+            if existing_inst is None or existing_inst.installation.status != "active":
                 matched = False
                 probe_failed = True
             else:
@@ -844,7 +759,7 @@ async def connect_inference_service(
                 conflict_message = f"该地址已连接为同名/异名推理服务 ({existing.name})，经核验为同一实例，确认后可续绑到项目。"
             else:
                 conflict_reason = "identity_mismatch"
-                conflict_message = f"该地址已连接为其他推理服务 ({existing.name})，目标身份、凭据或模型清单不一致，禁止覆盖或续绑。"
+                conflict_message = f"该地址已连接为其他推理服务 ({existing.name})，目标身份或模型清单不一致，禁止覆盖或续绑。"
             conflict_next_step: ConnectNextStep | None = None
             if resumable:
                 conflict_next_step = (
@@ -880,7 +795,12 @@ async def connect_inference_service(
         )
 
         try:
-            await _enable_singleton_pool_for_active_plugin(db, topology, registry_id)
+            await _enable_singleton_pool_for_active_plugin(
+                db,
+                topology,
+                registry_id,
+                direct_boot_id=inspected["evidence"]["boot_id"],
+            )
             await db.commit()
             pool = await topology.pool_for_registry(registry_id)
             pool_id = pool.id if pool is not None else pool_id
@@ -900,23 +820,16 @@ async def connect_inference_service(
             )
             bind_error = _extract_bind_error_message(exc)
     else:
-        from app.api.v1.admin_plugin_installations import register_direct
-
-        direct_req = RegisterDirectPluginRequest(
-            name=derived_name,
-            url=normalized_url,
-            auth_token=token,
-            source_tier="third_party",
-            display_name=payload.display_name or derived_name[:64],
-            description=payload.description,
-            homepage=payload.homepage,
-            publisher=payload.publisher,
-            license=payload.license,
-            asset_manifest_sha256=payload.asset_manifest_sha256,
-            approved_managed_model_compatibility=payload.approved_managed_model_compatibility,
-            approved_managed_evaluation=payload.approved_managed_evaluation,
+        evidence = inspected["evidence"]
+        if direct_req.display_name is None:
+            evidence["manifest"]["display_name"] = derived_name[:64]
+        installed = await register_observed_direct(
+            direct_req.model_copy(update={"name": derived_name, "url": normalized_url}),
+            evidence,
+            request,
+            db,
+            admin,
         )
-        installed = await register_direct(direct_req, request, db=db, admin=admin)
         registry_id = installed.registry_id
         installation_id = installed.installation.installation_id
         pool = await topology.pool_for_registry(registry_id)

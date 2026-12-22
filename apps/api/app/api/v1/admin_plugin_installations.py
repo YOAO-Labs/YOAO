@@ -14,8 +14,6 @@ from yoao_inference_contract.topology import to_record
 from yoao_inference.host_guard import (
     InferenceAllowlistInvalid,
     InferenceHostDenied,
-    normalize_inference_address,
-    resolve_pinned_inference_ips,
 )
 from yoao_inference_contract.gpu import GPUInstallationControlRequest
 from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
@@ -72,7 +70,7 @@ from app.services.plugin_installation_observation import (
     PluginObservationRejected,
     is_host_denied_error,
     observe_direct_plugin_endpoint,
-    observe_direct_plugin_registration,
+    inspect_inference_address,
     observe_plugin_endpoint,
     probe_plugin_installation,
     validate_manifest_capabilities,
@@ -224,7 +222,21 @@ async def _enable_singleton_pool_for_active_plugin(
     db: AsyncSession,
     topology: InferenceTopologyData,
     registry_id: UUID,
+    *,
+    direct_boot_id: str | None = None,
 ) -> None:
+    if direct_boot_id is not None:
+        healthy = await backend_control_service(db).check_health(registry_id)
+        current = await topology.registry_facts(registry_id)
+        residency = (current.health_meta or {}).get("residency") if current else None
+        if not healthy or not residency or residency.get("boot_id") != direct_boot_id:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_endpoint_mismatch",
+                    "message": "服务未就绪或进程已变化，请重新检测后连接。",
+                },
+            )
     pool = await topology.pool_for_registry(registry_id)
     if pool is None:
         return
@@ -234,7 +246,7 @@ async def _enable_singleton_pool_for_active_plugin(
         await topology.resume_member(pool.id, registry_id)
     if pool.legacy_instance_id != registry_id or pool.enabled:
         return
-    if pool.capability_fingerprint is None:
+    if pool.capability_fingerprint is None and direct_boot_id is None:
         try:
             await backend_control_service(db).check_health(registry_id)
         except Exception:
@@ -263,26 +275,110 @@ async def _cleanup_singleton_pool_for_retired_plugin(
         await topology.delete_empty_pool(pool.id)
 
 
-async def _cleanup_committed_direct_prepared(
-    db: AsyncSession,
-    topology: InferenceTopologyData,
-    admin: IdentityActorFacts,
-    request: Request,
-    installation_id: UUID,
-    expected_revision: int,
+def require_ready_direct(
+    data: RegisterDirectPluginRequest, inspected: dict, effective_profile: str
 ) -> None:
-    await db.rollback()
+    status = inspected["status"]
+    if status == "auth_required":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "inference_auth_required",
+                "upstream_status_code": inspected["status_code"] or 401,
+                "message": inspected["message"]
+                or "该服务需要认证凭据，请提供 Bearer Token。",
+            },
+        )
+    if status == "auth_failed":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "inference_auth_failed",
+                "upstream_status_code": inspected["status_code"] or 401,
+                "message": inspected["message"] or "凭据认证失败，不会降级为匿名连接。",
+            },
+        )
+    if status == "gpu_collision":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_direct_gpu_local_collision",
+                "message": inspected["message"] or "外部 GPU 服务与本机受管 GPU 冲突。",
+            },
+        )
+    if status == "incompatible":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "inference_protocol_incompatible",
+                "message": inspected["message"] or "服务协议不兼容或缺少推理能力。",
+                "missing_capabilities": inspected["missing_capabilities"],
+            },
+        )
+    if status != "ready":
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "inference_endpoint_unreachable",
+                "message": inspected["message"] or "无法连接到目标推理服务。",
+            },
+        )
+
+    if effective_profile == "strict" and not data.auth_token:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "strict_mode_requires_auth",
+                "message": "严格模式要求提供访问令牌，不允许匿名连接外部推理服务。",
+            },
+        )
+
+    if data.source_tier == "official":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "unverified_official_source_tier",
+                "message": "地址直连不包含已验证的官方目录制品，不接受自报 official 来源。",
+            },
+        )
+
+
+async def register_observed_direct(
+    data: RegisterDirectPluginRequest,
+    evidence: dict,
+    request: Request,
+    db: AsyncSession,
+    admin: IdentityActorFacts,
+) -> PluginInstallationResponse:
+    installation_id = data.installation_id or uuid4()
+    topology = InferenceTopologyData(db)
     try:
-        cancelled = await topology.command_plugin_installation(
-            installation_id, expected_revision, "cancel_prepared"
-        )
-        await _cleanup_singleton_pool_for_retired_plugin(
-            topology, cancelled.registry_id
-        )
-        await _audit(db, admin, request, "cancelled_prepared", cancelled)
-        await db.commit()
-    except Exception:
-        await db.rollback()
+        async with db.begin_nested():
+            reserved = await topology.prepare_direct_plugin_installation(
+                installation_id, data, evidence
+            )
+            result = await topology.command_plugin_installation(
+                installation_id,
+                reserved.installation.revision,
+                "activate",
+                {
+                    k: evidence[k]
+                    for k in (
+                        "endpoint",
+                        "boot_id",
+                        "control_epoch",
+                        "terminal_drain_supported",
+                    )
+                },
+            )
+            await _enable_singleton_pool_for_active_plugin(
+                db, topology, result.registry_id, direct_boot_id=evidence["boot_id"]
+            )
+    except ValueError:
+        raise _conflict() from None
+    await _audit(db, admin, request, "direct_registered", result)
+    await db.commit()
+    return result
 
 
 @router.post("/direct", response_model=PluginInstallationResponse)
@@ -292,33 +388,14 @@ async def register_direct(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
-    if (
-        data.approved_managed_evaluation
-        and not data.approved_managed_model_compatibility
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_evaluation_requires_compatibility",
-                "message": "Approved managed evaluation requires at least one approved managed model compatibility entry.",
-            },
-        )
-    effective_profile = get_inference_security_profile()
-    trusted_networks = get_trusted_internal_networks()
-    if effective_profile == "strict" and not data.auth_token:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "strict_mode_requires_auth",
-                "message": "严格模式要求提供访问令牌，不允许匿名连接外部推理服务。",
-            },
-        )
+    profile = get_inference_security_profile()
     try:
-        normalized_url = normalize_inference_address(data.url)
-        resolve_pinned_inference_ips(
-            normalized_url,
-            security_profile=effective_profile,
-            trusted_internal_networks=trusted_networks,
+        inspected = await inspect_inference_address(
+            raw_address=data.url,
+            auth_token=data.auth_token,
+            security_profile=profile,
+            trusted_internal_networks=get_trusted_internal_networks(),
+            registration=data,
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
         raise HTTPException(
@@ -328,98 +405,10 @@ async def register_direct(
                 "message": str(exc),
             },
         ) from None
-    data = data.model_copy(update={"url": normalized_url})
-    try:
-        BackendRequestOnlyEndpoint(
-            url=data.url,
-            auth_method="token" if data.auth_token else "none",
-            auth_token=data.auth_token,
-        )
-    except (ValueError, ValidationError):
-        raise HTTPException(
-            status_code=422,
-            detail={"error_code": "plugin_installation_invalid_endpoint"},
-        ) from None
-    installation_id = data.installation_id or uuid4()
-    topology = InferenceTopologyData(db)
-    try:
-        async with db.begin_nested():
-            try:
-                reserved = await topology.prepare_direct_plugin_installation(
-                    installation_id, data
-                )
-            except ValueError:
-                raise _conflict() from None
-            evidence = await observe_direct_plugin_registration(db, reserved, data)
-    except PluginLocalGPUCollision as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "plugin_direct_gpu_local_collision",
-                "message": str(exc),
-            },
-        ) from None
-    except PluginObservationRejected as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "plugin_endpoint_mismatch",
-                "message": str(exc),
-            },
-        ) from None
-    except HTTPException:
-        raise
-    except (InferenceHostDenied, RuntimeError) as exc:
-        if is_host_denied_error(exc):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "plugin_installation_host_denied",
-                    "message": str(exc),
-                },
-            ) from None
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error_code": "plugin_endpoint_unavailable",
-                "message": str(exc),
-            },
-        ) from None
-    await _audit(db, admin, request, "prepared", reserved)
-    await db.commit()
-    routing_id = _operation_id(
-        installation_id, "direct", evidence["boot_id"], "bind-routing"
+    require_ready_direct(data, inspected, profile)
+    return await register_observed_direct(
+        data, inspected["evidence"], request, db, admin
     )
-    try:
-        await _reconcile_routing(reserved.registry_id, routing_id)
-    except HTTPException:
-        await _cleanup_committed_direct_prepared(
-            db,
-            topology,
-            admin,
-            request,
-            installation_id,
-            reserved.installation.revision,
-        )
-        raise
-    try:
-        result = await topology.command_plugin_installation(
-            installation_id, reserved.installation.revision, "activate", evidence
-        )
-    except ValueError:
-        await _cleanup_committed_direct_prepared(
-            db,
-            topology,
-            admin,
-            request,
-            installation_id,
-            reserved.installation.revision,
-        )
-        raise _conflict() from None
-    await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
-    await _audit(db, admin, request, "direct_registered", result)
-    await db.commit()
-    return result
 
 
 @router.post("/installations", response_model=PluginInstallationResponse)
@@ -689,7 +678,7 @@ async def activate_direct_inference_installation(
     expected_revision: int,
     existing: PluginInstallationResponse | None = None,
 ) -> PluginInstallationResponse:
-    """Re-probe, reconcile routing, and activate a disabled direct inference plugin."""
+    """Re-probe and activate a disabled direct inference plugin."""
     topology = InferenceTopologyData(db)
     target = (
         existing if existing is not None else await _installation(db, installation_id)
@@ -735,42 +724,15 @@ async def activate_direct_inference_installation(
                 "message": str(exc),
             },
         ) from None
-    await db.commit()
-    routing_id = _operation_id(
-        installation_id, "direct", observed["boot_id"], "bind-routing"
-    )
-    try:
-        await topology.authorize_plugin_routing_replacement(
-            installation_id,
-            expected_revision,
-            routing_id,
-            endpoint=observed["endpoint"],
-            container_id="direct",
-            boot_id=observed["boot_id"],
-        )
-    except ValueError as error:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "plugin_routing_replacement_rejected",
-                "reason": str(error),
-            },
-        ) from None
-    await db.commit()
-    await _reconcile_routing(target.registry_id, routing_id)
-    evidence = {
-        "endpoint": observed["endpoint"],
-        "boot_id": observed["boot_id"],
-        "control_epoch": None,
-        "terminal_drain_supported": observed["terminal_drain_supported"],
-    }
     try:
         result = await topology.command_plugin_installation(
-            installation_id, expected_revision, "activate", evidence
+            installation_id, expected_revision, "activate", observed
         )
     except ValueError:
         raise _conflict() from None
-    await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
+    await _enable_singleton_pool_for_active_plugin(
+        db, topology, result.registry_id, direct_boot_id=observed["boot_id"]
+    )
     await _audit(
         db,
         actor,
@@ -1673,8 +1635,6 @@ async def update_direct_credentials(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
-    from app.services.plugin_installation_observation import inspect_inference_address
-
     installation = await _installation(db, installation_id)
     if installation.installation.execution_mode != "direct":
         raise HTTPException(
@@ -1692,12 +1652,7 @@ async def update_direct_credentials(
         )
     effective_profile = get_inference_security_profile()
     trusted_networks = get_trusted_internal_networks()
-    cleaned_token = (
-        data.auth_token.strip()
-        if isinstance(data.auth_token, str) and data.auth_token.strip()
-        else None
-    )
-    if effective_profile == "strict" and cleaned_token is None:
+    if effective_profile == "strict" and data.auth_token is None:
         raise HTTPException(
             status_code=422,
             detail={
@@ -1708,7 +1663,8 @@ async def update_direct_credentials(
     try:
         probe = await inspect_inference_address(
             raw_address=registry.url,
-            auth_token=cleaned_token,
+            auth_token=data.auth_token,
+            expected_installation=installation,
             security_profile=effective_profile,
             trusted_internal_networks=trusted_networks,
         )
@@ -1730,7 +1686,7 @@ async def update_direct_credentials(
         result = await topology.update_direct_plugin_credentials(
             installation_id,
             expected_revision=data.expected_revision,
-            auth_token=cleaned_token,
+            auth_token=data.auth_token,
         )
     except ValueError:
         raise _conflict() from None
@@ -1740,7 +1696,7 @@ async def update_direct_credentials(
         request,
         "credentials_updated",
         result,
-        {"auth_method": "token" if cleaned_token else "none"},
+        {"auth_method": "token" if data.auth_token else "none"},
     )
     await db.commit()
     return result

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import time
 from types import SimpleNamespace
 import uuid
@@ -3568,6 +3569,8 @@ def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and
     assert ran_dep["result"]["launch_generation"] == 1
     assert ran_dep["result"]["rebuilt_venv"] is True
     assert len(uv_subprocess_calls) == 2
+    create = uv_subprocess_calls[0]
+    assert Path(create[create.index("--python") + 1]) == Path(sys.executable).resolve()
     inst_id = ran_dep["result"]["installation_id"]
 
     restart_job = store.reserve(

@@ -37,6 +37,7 @@ from yoao_inference_contract.master_key import (  # noqa: E402
 )
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfigError,
+    bootstrap_runner_imports,
     load_optional_runtime_config,
 )
 
@@ -118,11 +119,15 @@ def build_parser() -> argparse.ArgumentParser:
         if command == "restore":
             snapshot.add_argument("--runner-user")
         snapshot.add_argument(
-            "--database-dump", type=Path, help="Plain pg_dump using COPY, not --inserts"
+            "--database-dump",
+            type=Path,
+            required=True,
+            help="Plain pg_dump using COPY, not --inserts",
         )
         snapshot.add_argument(
             "--artifacts-archive",
             type=Path,
+            required=True,
             help="Artifact archive paired with the dump",
         )
 
@@ -729,6 +734,8 @@ def main(argv: list[str] | None = None) -> int:
                     verify_plugin_deployer_preflight,
                 )
 
+                if runtime_cfg is None:
+                    bootstrap_runner_imports(Path(__file__))
                 env_map = build_service_env(
                     "plugin-deployer",
                     parse_env_file(env_file),

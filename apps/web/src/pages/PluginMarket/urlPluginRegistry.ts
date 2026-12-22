@@ -866,7 +866,7 @@ ${
                 required: true,
                 status: "valid",
                 sizeBytes: 820,
-                detail: "平台内置通知驱动，凭据经 Fernet 加密托管，无需部署独立容器",
+                detail: "平台内置通知驱动，自动加密保存凭据，无需部署独立容器",
               }
             : execution === "stdio"
               ? {
@@ -1046,7 +1046,7 @@ ${
       : isBuiltinNotif
         ? [
             "由平台内置驱动直接向对应厂商官方公网 HTTPS 接口发送脱敏通知消息，无需独立容器",
-            "组织应用凭据与个人接收凭据均经 NOTIFICATION_CHANNEL_ENCRYPTION_KEY 加密存储",
+            "平台自动加密保存组织应用凭据和个人接收凭据",
           ]
         : execution === "stdio"
           ? [
@@ -1060,8 +1060,8 @@ ${
                 "不授予平台数据库直接连接或长期用户鉴权 Token",
               ]
             : [
-                "需向管理员白名单放行的独立服务端点发起受限窄协议 HTTP 调用",
-                "共享 Bearer Token 由所属领域独立 Fernet 密钥加密托管",
+                "平台按出站策略检查服务地址后发起请求",
+                "仅在服务或安全策略要求时提供访问凭据，平台会加密保存",
               ];
 
   return {

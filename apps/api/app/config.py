@@ -329,6 +329,7 @@ class Settings(BaseSettings):
     notification_channel_sweep_interval_seconds: int = Field(default=10, ge=2, le=300)
     yoao_master_key: str = Field(default="", repr=False)
     yoao_master_key_file: str = ""
+    yoao_inference_key_uid: int | None = Field(default=None, gt=0)
     yoao_data_dir: str = str(
         _PARENTS[3] / "data" if len(_PARENTS) > 3 else Path("/var/lib/yoao")
     )
@@ -767,6 +768,16 @@ class Settings(BaseSettings):
             return self.require_email_verification
         return self.environment == "production"
 
+    def __init__(self, **values):
+        if os.environ.get("YOAO_DISABLE_DOTENV", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            values["_env_file"] = None
+        super().__init__(**values)
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -776,17 +787,7 @@ class Settings(BaseSettings):
         dotenv_settings,
         file_secret_settings,
     ):
-        disable_dotenv = str(
-            env_settings.env_vars.get(
-                "yoao_disable_dotenv",
-                os.environ.get("YOAO_DISABLE_DOTENV", ""),
-            )
-            or ""
-        ).strip().lower() in {"1", "true", "yes", "on"}
-
         def configured(key):
-            if disable_dotenv:
-                return env_settings.env_vars.get(key)
             return env_settings.env_vars.get(key, dotenv_settings.env_vars.get(key))
 
         for key in _RETIRED_HOST_BINDINGS:
@@ -805,8 +806,6 @@ class Settings(BaseSettings):
             "f",
         }:
             raise RuntimeError("JOBS_DISPATCH_RELAY_ENABLED selects a retired service")
-        if disable_dotenv:
-            return init_settings, env_settings, file_secret_settings
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
     class Config:

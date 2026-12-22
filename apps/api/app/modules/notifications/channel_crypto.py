@@ -5,30 +5,30 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.fernet import Fernet, InvalidToken
 
 
 class NotificationChannelKeyNotConfigured(RuntimeError):
-    """YOAO_MASTER_KEY is absent or invalid."""
+    """The notification credential key is absent or invalid."""
 
 
 class NotificationChannelCryptoError(RuntimeError):
     """Notification channel credential ciphertext is malformed or cannot be decrypted."""
 
 
-def _fernet(key: str | bytes) -> MultiFernet:
+def _fernet(key: str | bytes) -> Fernet:
     if not key:
-        raise NotificationChannelKeyNotConfigured("YOAO_MASTER_KEY is required")
+        raise NotificationChannelKeyNotConfigured(
+            "Notification credential key is missing"
+        )
     try:
-        raw_text = key.decode("ascii") if isinstance(key, bytes) else key
-        parts = [item.strip() for item in raw_text.split(",") if item.strip()]
-        if not parts:
-            raise NotificationChannelKeyNotConfigured("YOAO_MASTER_KEY is required")
-        return MultiFernet([Fernet(part.encode("ascii")) for part in parts])
-    except NotificationChannelKeyNotConfigured:
-        raise
+        if len(key) != 44:
+            raise ValueError("Expected one encoded Fernet key")
+        return Fernet(key)
     except (ValueError, TypeError, UnicodeError) as exc:
-        raise NotificationChannelKeyNotConfigured("YOAO_MASTER_KEY is invalid") from exc
+        raise NotificationChannelKeyNotConfigured(
+            "Invalid notification credential key"
+        ) from exc
 
 
 def _encrypt_secret_map(
