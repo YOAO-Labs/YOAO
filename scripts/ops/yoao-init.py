@@ -5,7 +5,6 @@ import argparse
 from collections.abc import Mapping
 import hashlib
 import json
-import os
 from pathlib import Path
 import secrets
 import sys
@@ -26,16 +25,15 @@ from yoao_credentials import (  # noqa: E402
     grants_plan,
     initialize_credentials,
     parse_env_file,
+    resolve_offline_master_key,
     restore_credentials,
     rotate_credential,
 )
 from yoao_inference_contract.master_key import (  # noqa: E402
-    DERIVED_CREDENTIAL_FILE_ENV_VAR,
     MasterKeyError,
     MasterKeyMismatchError,
     compute_master_key_fingerprint,
     derive_fernet_key,
-    resolve_master_key_bytes,
 )
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfigError,
@@ -55,18 +53,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, default=None, dest="top_config")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    def add_paths(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--config", type=Path)
+        p.add_argument("--env-file", type=Path)
+        p.add_argument("--secrets-dir", type=Path)
+        p.add_argument("--mode", choices=("compose", "bare-metal"))
+        p.add_argument("--json", action="store_true", dest="as_json")
+
     def add_common(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--config", type=Path, default=None)
+        add_paths(p)
         p.add_argument("--program-dir", type=Path, default=None)
-        p.add_argument("--env-file", type=Path, default=None)
-        p.add_argument("--secrets-dir", type=Path, default=None)
-        p.add_argument("--mode", choices=("compose", "bare-metal"), default="compose")
         p.add_argument(
             "--capabilities",
             default="core,format,notifications,connectors",
             help=f"Comma-separated capabilities ({','.join(ALL_CAPABILITIES)} or all)",
         )
-        p.add_argument("--json", action="store_true", dest="as_json")
 
     init_p = sub.add_parser("init", help="Initialize missing credentials idempotently")
     add_common(init_p)
@@ -98,29 +99,32 @@ def build_parser() -> argparse.ArgumentParser:
     rotate_p = sub.add_parser(
         "rotate", help="Rotate a single-purpose credential safely"
     )
-    rotate_p.add_argument("--env-file", type=Path, default=Path(".env"))
-    rotate_p.add_argument("--secrets-dir", type=Path, default=Path("data/secrets"))
+    add_paths(rotate_p)
     rotate_p.add_argument("--key", required=True, dest="spec_id")
     rotate_p.add_argument(
         "--phase", choices=("stage", "activate", "finalize"), default="stage"
     )
-    rotate_p.add_argument("--json", action="store_true", dest="as_json")
 
-    backup_p = sub.add_parser(
-        "backup", help="Snapshot secrets directory and env file with checksums"
-    )
-    backup_p.add_argument("--env-file", type=Path, default=Path(".env"))
-    backup_p.add_argument("--secrets-dir", type=Path, default=Path("data/secrets"))
-    backup_p.add_argument("--backup-dir", type=Path, required=True)
-    backup_p.add_argument("--json", action="store_true", dest="as_json")
-
-    restore_p = sub.add_parser(
-        "restore", help="Verify checksums and atomically restore a secrets backup"
-    )
-    restore_p.add_argument("--env-file", type=Path, default=Path(".env"))
-    restore_p.add_argument("--secrets-dir", type=Path, default=Path("data/secrets"))
-    restore_p.add_argument("--backup-dir", type=Path, required=True)
-    restore_p.add_argument("--json", action="store_true", dest="as_json")
+    for command, description in (
+        (
+            "backup",
+            "Snapshot credentials and bind an offline database and artifact export",
+        ),
+        ("restore", "Verify the complete snapshot before restoring credentials"),
+    ):
+        snapshot = sub.add_parser(command, help=description)
+        add_paths(snapshot)
+        snapshot.add_argument("--backup-dir", type=Path, required=True)
+        if command == "restore":
+            snapshot.add_argument("--runner-user")
+        snapshot.add_argument(
+            "--database-dump", type=Path, help="Plain pg_dump using COPY, not --inserts"
+        )
+        snapshot.add_argument(
+            "--artifacts-archive",
+            type=Path,
+            help="Artifact archive paired with the dump",
+        )
 
     grants_p = sub.add_parser(
         "grants-plan", help="List restricted PostgreSQL accounts and grant SQL files"
@@ -132,6 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
         "w2-cutover",
         help="Offline W2 master key cutover for inference and notification credentials",
     )
+    add_paths(cutover_p)
     cutover_p.add_argument("--dsn", required=True)
     cutover_p.add_argument("--master-key", default=None)
     cutover_p.add_argument("--master-key-file", type=Path, default=None)
@@ -139,7 +144,6 @@ def build_parser() -> argparse.ArgumentParser:
     cutover_p.add_argument("--legacy-inference-key-file", type=Path, default=None)
     cutover_p.add_argument("--legacy-notification-key", default=None)
     cutover_p.add_argument("--legacy-notification-key-file", type=Path, default=None)
-    cutover_p.add_argument("--json", action="store_true", dest="as_json")
 
     return parser
 
@@ -256,10 +260,40 @@ def _parse_json_value(raw: object) -> object:
 
 
 def _parse_json_object(raw: object) -> dict[str, object]:
+    if raw is None:
+        return {}
     parsed = _parse_json_value(raw)
-    if isinstance(parsed, Mapping):
-        return dict(parsed)
-    return {}
+    if not isinstance(parsed, Mapping):
+        raise CredentialInitError("Invalid registry extra_params; refusing cutover")
+    return dict(parsed)
+
+
+def _installation_extra(raw: object, *, digest: str | None) -> dict[str, object]:
+    from yoao_inference_contract.plugin import PluginInstallation
+
+    extra = _parse_json_object(raw)
+    extra.pop("needs_reauth", None)
+    if "plugin" not in extra:
+        return extra
+    plugin = extra["plugin"]
+    if not isinstance(plugin, dict):
+        raise CredentialInitError("Invalid plugin installation; refusing cutover")
+    installation = dict(plugin)
+    installation.pop("needs_reauth", None)
+    installation.pop("auth_token_sha256", None)
+    if digest is None:
+        installation["status"] = "disabled"
+        extra.pop("plugin_auth_token_sha256", None)
+    else:
+        extra["plugin_auth_token_sha256"] = digest
+    try:
+        PluginInstallation.model_validate(installation)
+    except ValueError:
+        raise CredentialInitError(
+            "Invalid plugin installation; refusing cutover"
+        ) from None
+    extra["plugin"] = installation
+    return extra
 
 
 def run_w2_cutover_on_connection(
@@ -293,17 +327,11 @@ def run_w2_cutover_on_connection(
     new_fp = compute_master_key_fingerprint(master_key_bytes)
     is_pg = conn.dialect.name == "postgresql"
 
-    stored_raw = conn.execute(
+    stored = conn.execute(
         text("SELECT value_json FROM public.system_settings WHERE key = :key"),
         {"key": _FINGERPRINT_SETTING_KEY},
-    ).scalar_one_or_none()
-    stored_val = _parse_json_value(stored_raw)
-    existing_fp = (
-        str(stored_val).strip()
-        if isinstance(stored_val, str) and stored_val.strip()
-        else None
-    )
-    if existing_fp is not None and not secrets.compare_digest(existing_fp, new_fp):
+    ).one_or_none()
+    if stored is not None and _parse_json_value(stored[0]) != new_fp:
         raise MasterKeyMismatchError(
             "Configured YOAO_MASTER_KEY does not match stored master_key_fingerprint; refusing cutover."
         )
@@ -323,8 +351,23 @@ def run_w2_cutover_on_connection(
             "FROM public.ml_backend_registry ORDER BY id"
         )
     ).all()
+    extra_expr = "CAST(:extra_params AS jsonb)" if is_pg else ":extra_params"
     for row_id, auth_method, auth_token, raw_extra in inf_rows:
         if not auth_token or auth_method == "none":
+            extra = _parse_json_object(raw_extra)
+            plugin = extra.get("plugin")
+            if isinstance(plugin, dict) and (
+                plugin.get("needs_reauth") or extra.get("needs_reauth")
+            ):
+                repaired = _installation_extra(extra, digest=None)
+                conn.execute(
+                    text(
+                        f"UPDATE public.ml_backend_registry SET extra_params = {extra_expr}, "
+                        "state = 'disconnected', error_message = 'w2_cutover_needs_reauth', "
+                        "updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                    ),
+                    {"id": row_id, "extra_params": json.dumps(repaired)},
+                )
             inf_summary["skipped_no_secret"] += 1
             continue
         if isinstance(auth_token, str) and auth_token.startswith(_RETIRED_PREFIX):
@@ -350,18 +393,10 @@ def run_w2_cutover_on_connection(
             except ValueError:
                 plaintext = None
 
-        extra = _parse_json_object(raw_extra)
         if plaintext is not None:
             new_ct = _encrypt_inference_token(plaintext, new_inf_fernet)
             digest = hashlib.sha256(plaintext.encode("ascii")).hexdigest()
-            if isinstance(extra.get("plugin"), dict):
-                plugin_block = dict(extra["plugin"])
-                plugin_block.pop("auth_token_sha256", None)
-                plugin_block.pop("needs_reauth", None)
-                extra["plugin"] = plugin_block
-                extra["plugin_auth_token_sha256"] = digest
-            extra.pop("needs_reauth", None)
-            extra_expr = "CAST(:extra_params AS jsonb)" if is_pg else ":extra_params"
+            extra = _installation_extra(raw_extra, digest=digest)
             conn.execute(
                 text(
                     f"UPDATE public.ml_backend_registry "
@@ -392,13 +427,7 @@ def run_w2_cutover_on_connection(
             inf_summary["migrated"] += 1
             inf_summary["verified_readback"] += 1
         else:
-            extra["needs_reauth"] = True
-            if isinstance(extra.get("plugin"), dict):
-                plugin_block = dict(extra["plugin"])
-                plugin_block["status"] = "disabled"
-                plugin_block["needs_reauth"] = True
-                extra["plugin"] = plugin_block
-            extra_expr = "CAST(:extra_params AS jsonb)" if is_pg else ":extra_params"
+            extra = _installation_extra(raw_extra, digest=None)
             conn.execute(
                 text(
                     f"UPDATE public.ml_backend_registry "
@@ -564,8 +593,7 @@ def run_w2_cutover_on_connection(
             text(
                 "INSERT INTO public.system_settings (key, value_type, value_json, updated_at) "
                 "VALUES (:key, 'str', to_jsonb(CAST(:fp AS text)), CURRENT_TIMESTAMP) "
-                "ON CONFLICT (key) DO UPDATE "
-                "SET value_type = 'str', value_json = EXCLUDED.value_json, updated_at = CURRENT_TIMESTAMP"
+                "ON CONFLICT (key) DO NOTHING"
             ),
             {"key": _FINGERPRINT_SETTING_KEY, "fp": new_fp},
         )
@@ -574,8 +602,7 @@ def run_w2_cutover_on_connection(
             text(
                 "INSERT INTO public.system_settings (key, value_json, updated_at) "
                 "VALUES (:key, :fp_json, CURRENT_TIMESTAMP) "
-                "ON CONFLICT (key) DO UPDATE "
-                "SET value_json = excluded.value_json, updated_at = CURRENT_TIMESTAMP"
+                "ON CONFLICT (key) DO NOTHING"
             ),
             {"key": _FINGERPRINT_SETTING_KEY, "fp_json": json.dumps(new_fp)},
         )
@@ -603,32 +630,12 @@ def run_w2_cutover_on_connection(
 def _run_w2_cutover(
     *,
     dsn: str,
-    master_key: str | None = None,
-    master_key_file: Path | None = None,
+    master_key_bytes: bytes,
     legacy_inference_key: str | None = None,
     legacy_inference_key_file: Path | None = None,
     legacy_notification_key: str | None = None,
     legacy_notification_key_file: Path | None = None,
 ) -> dict[str, object]:
-    if master_key and master_key_file is not None:
-        raise CredentialInitError(
-            "Provide at most one of --master-key and --master-key-file"
-        )
-    master_env: dict[str, str] = {}
-    if master_key:
-        master_env["YOAO_MASTER_KEY"] = master_key
-    elif master_key_file is not None:
-        master_env["YOAO_MASTER_KEY_FILE"] = str(master_key_file)
-    else:
-        for env_name in ("YOAO_MASTER_KEY", "YOAO_MASTER_KEY_FILE", "YOAO_DATA_DIR"):
-            val = os.environ.get(env_name, "").strip()
-            if val:
-                master_env[env_name] = val
-
-    master_key_bytes = resolve_master_key_bytes(
-        environ=master_env,
-        auto_create=False,
-    )
     resolved_legacy_inf = _resolve_optional_legacy_key(
         inline_value=legacy_inference_key,
         file_path=legacy_inference_key_file,
@@ -691,9 +698,7 @@ def main(argv: list[str] | None = None) -> int:
         env_file = getattr(args, "env_file", None) or (
             runtime_cfg.env_file if runtime_cfg is not None else Path(".env")
         )
-        secrets_dir = getattr(args, "secrets_dir", None) or (
-            runtime_cfg.secrets_dir if runtime_cfg is not None else Path("data/secrets")
-        )
+        secrets_dir = getattr(args, "secrets_dir", None)
         if args.command == "init":
             result = initialize_credentials(
                 env_file=env_file,
@@ -719,16 +724,19 @@ def main(argv: list[str] | None = None) -> int:
             if args.enable_runner_service and not args.dry_run and result["ok"]:
                 import shutil
                 import subprocess
-                from yoao_host import verify_plugin_deployer_preflight
+                from yoao_host import (
+                    build_service_env,
+                    verify_plugin_deployer_preflight,
+                )
 
-                env_map = parse_env_file(env_file)
-                if (
-                    isinstance(host_runner, dict)
-                    and host_runner.get("derived_credential_file")
-                    and not env_map.get(DERIVED_CREDENTIAL_FILE_ENV_VAR, "").strip()
-                ):
-                    env_map[DERIVED_CREDENTIAL_FILE_ENV_VAR] = str(
-                        host_runner["derived_credential_file"]
+                env_map = build_service_env(
+                    "plugin-deployer",
+                    parse_env_file(env_file),
+                    runtime_config=runtime_cfg,
+                )
+                if isinstance(host_runner, dict):
+                    env_map["YOAO_DEPLOYER_CAP_FILE"] = str(
+                        host_runner["deployer_cap_file"]
                     )
                 allow_no_docker = bool(
                     args.allow_no_docker
@@ -847,20 +855,27 @@ def main(argv: list[str] | None = None) -> int:
                 secrets_dir=secrets_dir,
                 spec_id=args.spec_id,
                 phase=args.phase,
+                runtime_config=runtime_cfg,
+                mode=args.mode,
             )
             exit_code = 0
-        elif args.command == "backup":
-            result = backup_credentials(
+        elif args.command in {"backup", "restore"}:
+            operation = (
+                backup_credentials if args.command == "backup" else restore_credentials
+            )
+            result = operation(
                 env_file=env_file,
                 secrets_dir=secrets_dir,
                 backup_dir=args.backup_dir,
-            )
-            exit_code = 0
-        elif args.command == "restore":
-            result = restore_credentials(
-                env_file=env_file,
-                secrets_dir=secrets_dir,
-                backup_dir=args.backup_dir,
+                database_dump=args.database_dump,
+                artifacts_archive=args.artifacts_archive,
+                runtime_config=runtime_cfg,
+                mode=args.mode,
+                **(
+                    {"runner_user": args.runner_user}
+                    if args.command == "restore"
+                    else {}
+                ),
             )
             exit_code = 0
         elif args.command == "grants-plan":
@@ -869,8 +884,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "w2-cutover":
             result = _run_w2_cutover(
                 dsn=args.dsn,
-                master_key=args.master_key,
-                master_key_file=args.master_key_file,
+                master_key_bytes=resolve_offline_master_key(
+                    env_file=env_file,
+                    secrets_dir=secrets_dir,
+                    runtime_config=runtime_cfg,
+                    mode=args.mode,
+                    master_key=args.master_key,
+                    master_key_file=args.master_key_file,
+                ),
                 legacy_inference_key=args.legacy_inference_key,
                 legacy_inference_key_file=args.legacy_inference_key_file,
                 legacy_notification_key=args.legacy_notification_key,
@@ -880,7 +901,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             parser.error(f"Unknown command: {args.command}")
             return 2
-    except (CredentialInitError, RuntimeConfigError, MasterKeyError) as exc:
+    except (CredentialInitError, RuntimeConfigError, MasterKeyError, OSError) as exc:
         if getattr(args, "as_json", False):
             print(
                 json.dumps(
