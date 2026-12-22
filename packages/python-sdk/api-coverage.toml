@@ -32,6 +32,7 @@ watched_tags = ["*"]
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/probe" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/activate" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/disable" = { status = "covered" }
+"POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/desired-state" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/quiesce" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/cancel-prepared" = { status = "covered" }
@@ -868,6 +869,11 @@ watched_tags = ["*"]
 "POST /api/v1/admin/plugin-deployments/resolve-target" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/onboard" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/nodes/pair" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/plugin-deployments/nodes" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/nodes/{node_id}/revoke" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-takeover-preflight" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-host-reboot-takeover" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-bundles/manual-plan" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-bundles/exports" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/plugin-bundles/exports/{export_id}" = { status = "uncovered", reason = "not-implemented" }

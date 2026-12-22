@@ -131,6 +131,7 @@ _GPU_PATHS = frozenset(
         gpu_contract.GPU_ADMIN_ACTIVATE_PATH,
         gpu_contract.GPU_ADMIN_INSTALLATION_ACTIVATE_PATH,
         gpu_contract.GPU_ADMIN_INSTALLATION_QUIESCE_PATH,
+        gpu_contract.GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH,
         gpu_contract.GPU_ADMIN_ROLLOUT_PATH,
         gpu_contract.GPU_ADMIN_OBSERVE_PATH,
         gpu_contract.GPU_ADMIN_REPAIR_PATH,
@@ -724,6 +725,11 @@ class PipelineHttpServer:
                     gpu_contract.GPUInstallationControlRequest.model_validate_json(body)
                 )
                 reply = await self.gpu_manager.quiesce_installation(request)
+            elif path == gpu_contract.GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH:
+                request = gpu_contract.GPUInstallationOfflineTerminateRequest.model_validate_json(
+                    body
+                )
+                reply = await self.gpu_manager.offline_terminate_installation(request)
             elif path == gpu_contract.GPU_ADMIN_ROLLOUT_PATH:
                 request = gpu_contract.GPURolloutControlRequest.model_validate_json(
                     body

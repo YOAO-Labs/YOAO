@@ -35,6 +35,7 @@ from yoao._plugin_docker import (
     InspectedPluginImage,
     QualificationRunConfig,
     _validate_entrypoint,
+    read_host_boot_id,
 )
 from yoao._plugin_receipt import ReceiptStore, _check_private, atomic_write_private
 from yoao.container_runtime import ContainerRuntimePort
@@ -45,6 +46,7 @@ from yoao_inference_contract.plugin import (
     PluginInstallationResponse,
     PluginLaunchReceipt,
     PluginManifest,
+    PluginOfflineContainerTermination,
     PreparePluginInstallation,
     PluginLifecycleQualification,
     PluginResourceBinding,
@@ -825,11 +827,35 @@ class LocalPluginDeployment:
             saved_image_id=saved["image_id"] if saved else None,
         )
         image_id = report["deployment"]["image_id"]
+        driver_version = (
+            report.get("gpu", {}).get("driver_version")
+            if isinstance(report.get("gpu"), dict)
+            else None
+        )
         self._private_file(path, canonical)
         if not saved:
-            receipt["qualification"] = {"sha256": digest, "image_id": image_id}
+            qual_meta = {"sha256": digest, "image_id": image_id}
+            if isinstance(driver_version, str) and driver_version:
+                qual_meta["driver_version"] = driver_version
+            receipt["qualification"] = qual_meta
             self.store.save(receipt)
         return PluginLifecycleQualification(report=report, sha256=digest)
+
+    def _recorded_qualification_driver_version(self, receipt: dict) -> str | None:
+        saved = receipt.get("qualification")
+        if isinstance(saved, dict) and isinstance(saved.get("driver_version"), str):
+            return saved["driver_version"]
+        path = self.store.directory / "qualification.json"
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        gpu = raw.get("gpu") if isinstance(raw, dict) else None
+        if isinstance(gpu, dict) and isinstance(gpu.get("driver_version"), str):
+            return gpu["driver_version"]
+        return None
 
     def _qualify_locked(
         self,
@@ -838,17 +864,30 @@ class LocalPluginDeployment:
         options: QualificationOptions | None = None,
         *,
         output_path: Path | None = None,
+        allow_driver_requalify: bool = False,
     ) -> PluginLifecycleQualification:
         if receipt.get("restart_candidate") or receipt.get("restart_intent"):
             raise SDKError("Finish the pending restart before qualifying")
-        if result.installation.status != "prepared":
+        if allow_driver_requalify:
+            proof = receipt.get("quiescence")
+            if (
+                result.installation.status != "disabled"
+                or not isinstance(proof, dict)
+                or proof.get("launch") != receipt.get("launch")
+                or proof.get("revision") != result.installation.revision
+            ):
+                raise SDKError(
+                    "Driver-change requalification requires a disabled installation with committed offline termination proof"
+                )
+        elif result.installation.status != "prepared":
             raise SDKError(
                 "GPU lifecycle qualification requires a prepared installation"
             )
         manifest = result.installation.manifest
         if manifest.resource.device != "cuda":
             raise SDKError("CPU installations do not accept GPU qualification")
-        if output_path is None and receipt.get("qualification"):
+        saved_qual = receipt.get("qualification")
+        if output_path is None and saved_qual and not allow_driver_requalify:
             raise SDKError("Installation already has a recorded qualification report")
         if output_path is not None:
             _validate_output_path(output_path)
@@ -861,6 +900,15 @@ class LocalPluginDeployment:
         if inspected_manifest != manifest:
             raise SDKError(
                 "Local image manifest differs from the reserved installation"
+            )
+        if (
+            allow_driver_requalify
+            and isinstance(saved_qual, dict)
+            and saved_qual.get("image_id")
+            and image_id != saved_qual["image_id"]
+        ):
+            raise SDKError(
+                "Local image ID drifted; refusing automatic GPU requalification"
             )
         if qualification_command is None:
             raise SDKError(
@@ -1009,8 +1057,21 @@ class LocalPluginDeployment:
         if output_path is not None:
             _atomic_write_private(output_path, canonical)
         else:
-            self._private_file(self.store.directory / "qualification.json", canonical)
-            receipt["qualification"] = {"sha256": digest, "image_id": image_id}
+            qual_path = self.store.directory / "qualification.json"
+            if allow_driver_requalify:
+                atomic_write_private(qual_path, canonical, prefix=".qual-")
+                os.chmod(qual_path, 0o600)
+            else:
+                self._private_file(qual_path, canonical)
+            driver_version = (
+                report.get("gpu", {}).get("driver_version")
+                if isinstance(report.get("gpu"), dict)
+                else None
+            )
+            qual_meta = {"sha256": digest, "image_id": image_id}
+            if isinstance(driver_version, str) and driver_version:
+                qual_meta["driver_version"] = driver_version
+            receipt["qualification"] = qual_meta
             self.store.save(receipt)
         return PluginLifecycleQualification(report=report, sha256=digest)
 
@@ -1101,6 +1162,11 @@ class LocalPluginDeployment:
                     and inspected["image_id"] != receipt["qualification"]["image_id"]
                 ):
                     raise SDKError("Container image changed after qualification")
+                host_boot_id_str = (
+                    receipt.get("host_boot_id")
+                    if receipt.get("launch")
+                    else read_host_boot_id()
+                )
                 evidence = PluginLaunchReceipt(
                     installation_id=result.installation.installation_id,
                     registry_id=result.registry_id,
@@ -1108,9 +1174,12 @@ class LocalPluginDeployment:
                     image_id=inspected["image_id"],
                     container_id=inspected["id"],
                     resource=result.installation.resource,
+                    host_boot_id=(UUID(host_boot_id_str) if host_boot_id_str else None),
                 )
                 receipt["launch"] = evidence.model_dump(mode="json")
                 receipt["started_at"] = inspected["started_at"]
+                if host_boot_id_str:
+                    receipt["host_boot_id"] = host_boot_id_str
                 self.store.save(receipt)
                 self.docker.wait_ready(container, inspected["id"])
                 result = self.plugins.activate(
@@ -1318,6 +1387,11 @@ class LocalPluginDeployment:
                 and inspected["image_id"] != receipt["qualification"]["image_id"]
             ):
                 raise SDKError("Container image changed after qualification")
+            host_boot_id_str = (
+                candidate.get("host_boot_id")
+                if candidate.get("launch")
+                else read_host_boot_id()
+            )
             evidence = PluginLaunchReceipt(
                 installation_id=result.installation.installation_id,
                 registry_id=result.registry_id,
@@ -1325,6 +1399,7 @@ class LocalPluginDeployment:
                 image_id=inspected["image_id"],
                 container_id=inspected["id"],
                 resource=result.installation.resource,
+                host_boot_id=(UUID(host_boot_id_str) if host_boot_id_str else None),
             )
             launch = evidence.model_dump(mode="json")
             if candidate.get("launch"):
@@ -1338,6 +1413,8 @@ class LocalPluginDeployment:
             else:
                 candidate["launch"] = launch
                 candidate["started_at"] = inspected["started_at"]
+                if host_boot_id_str:
+                    candidate["host_boot_id"] = host_boot_id_str
                 receipt["requires_inspection"] = True
                 self.store.save(receipt)
             self.docker.wait_ready(container, inspected["id"])
@@ -1388,6 +1465,9 @@ class LocalPluginDeployment:
         container: ContainerConfig,
         evidence: PluginLaunchReceipt,
         qualification: PluginLifecycleQualification | None = None,
+        *,
+        recovery_mode: bool = False,
+        expected_intent_revision: int | None = None,
     ) -> PluginInstallationResponse:
         activated = self.plugins.activate(
             receipt["installation_id"],
@@ -1395,6 +1475,8 @@ class LocalPluginDeployment:
                 expected_revision=result.installation.revision,
                 receipt=evidence,
                 qualification=qualification,
+                recovery_mode=recovery_mode,
+                expected_intent_revision=expected_intent_revision,
             ),
         )
         self._verify(receipt, activated)
@@ -1408,15 +1490,24 @@ class LocalPluginDeployment:
             candidate["started_at"],
             self.docker.verify_running(container),
         )
-        receipt.setdefault("launch_history", []).append(
-            {
-                "launch": receipt["launch"],
-                "started_at": candidate["previous_started_at"],
-                "quiescence": candidate["proof"],
-            }
-        )
+        history_entry: dict[str, Any] = {
+            "launch": receipt["launch"],
+            "started_at": candidate["previous_started_at"],
+            "quiescence": candidate["proof"],
+        }
+        if candidate.get("previous_container_snapshot") is not None:
+            history_entry["container_inspect"] = candidate[
+                "previous_container_snapshot"
+            ]
+        receipt.setdefault("launch_history", []).append(history_entry)
         receipt["launch"] = candidate["launch"]
         receipt["started_at"] = candidate["started_at"]
+        if candidate.get("host_boot_id"):
+            receipt["host_boot_id"] = candidate["host_boot_id"]
+        elif isinstance(candidate.get("launch"), dict) and candidate["launch"].get(
+            "host_boot_id"
+        ):
+            receipt["host_boot_id"] = candidate["launch"]["host_boot_id"]
         receipt["container_candidate_token"] = candidate["token"]
         receipt.pop("quiescence", None)
         receipt.pop("restart_intent", None)
@@ -1424,6 +1515,238 @@ class LocalPluginDeployment:
         receipt["phase"] = "active"
         self.store.save(receipt)
         return activated
+
+    def recover_offline(
+        self,
+        *,
+        offline_termination: PluginOfflineContainerTermination,
+        expected_revision: int | None = None,
+        expected_intent_revision: int | None = None,
+        current_driver_version: str | None = None,
+        qualification_options: QualificationOptions | None = None,
+        require_desired_running: bool = True,
+    ) -> PluginInstallationResponse:
+        """Recover an exited container after verified offline host-reboot termination."""
+        with self.store.locked():
+            receipt = self._load()
+            result = self.plugins.get(receipt["installation_id"])
+            self._verify(receipt, result)
+            candidate = receipt.get("restart_candidate")
+            if candidate and result.installation.status == "active":
+                container = self._candidate_container(receipt, result, candidate)
+                self._verify_process(
+                    candidate.get("launch"),
+                    candidate.get("started_at"),
+                    self.docker.verify_running(container),
+                )
+                evidence = PluginLaunchReceipt.model_validate(candidate["launch"])
+                return self._finish_restart(
+                    receipt,
+                    result,
+                    container,
+                    evidence,
+                    recovery_mode=True,
+                    expected_intent_revision=expected_intent_revision,
+                )
+            if (
+                require_desired_running
+                and result.installation.desired_state != "running"
+            ):
+                if candidate and candidate.get("container_id"):
+                    try:
+                        cand_cfg = self._candidate_container(receipt, result, candidate)
+                        self.docker.stop_and_remove(cand_cfg, candidate["container_id"])
+                    except Exception:
+                        pass
+                if candidate is not None:
+                    receipt.pop("restart_candidate", None)
+                    receipt.pop("requires_inspection", None)
+                    self.store.save(receipt)
+                raise SDKError(
+                    "Installation desired_state is stopped; aborting offline recovery"
+                )
+            if (
+                expected_intent_revision is not None
+                and result.installation.intent_revision != expected_intent_revision
+            ):
+                raise SDKError(
+                    f"Stale intent_revision: expected={expected_intent_revision}, actual={result.installation.intent_revision}"
+                )
+            cur_launch = receipt.get("launch")
+            if (
+                not isinstance(cur_launch, dict)
+                or cur_launch.get("container_id") != offline_termination.container_id
+            ):
+                raise SDKError(
+                    "Offline termination container_id does not match local receipt"
+                )
+            old_container = self._container(receipt, result, provision=False)
+            if candidate is None:
+                inspected_old = self.docker.inspect_state(old_container)
+                if inspected_old is not None and inspected_old.state.running:
+                    raise SDKError(
+                        "Container is still running; refusing offline takeover"
+                    )
+            proof = receipt.get("quiescence")
+            has_matching_proof = (
+                isinstance(proof, dict)
+                and proof.get("launch") == cur_launch
+                and result.installation.status == "disabled"
+                and (
+                    (
+                        candidate is None
+                        and proof.get("revision") == result.installation.revision
+                    )
+                    or (
+                        candidate is not None
+                        and proof.get("revision", 0) <= result.installation.revision
+                    )
+                )
+            )
+            if not has_matching_proof:
+                if (
+                    expected_revision is not None
+                    and result.installation.revision != expected_revision
+                ):
+                    raise SDKError(
+                        f"Stale installation revision: expected={expected_revision}, actual={result.installation.revision}"
+                    )
+                quiesced = self.plugins.quiesce(
+                    receipt["installation_id"],
+                    result.installation.revision,
+                    offline_termination=offline_termination,
+                )
+                self._save_proof(receipt, quiesced)
+                receipt["quiescence"]["termination_kind"] = quiesced.termination_kind
+                self.store.save(receipt)
+                result = quiesced
+                proof = receipt["quiescence"]
+
+            qualification: PluginLifecycleQualification | None = None
+            if result.installation.manifest.resource.device == "cuda":
+                recorded_driver = self._recorded_qualification_driver_version(receipt)
+                needs_requalify = bool(
+                    current_driver_version
+                    and recorded_driver
+                    and current_driver_version.strip() != recorded_driver.strip()
+                )
+                if needs_requalify and candidate is None:
+                    qualification = self._qualify_locked(
+                        receipt,
+                        result,
+                        qualification_options,
+                        output_path=None,
+                        allow_driver_requalify=True,
+                    )
+                else:
+                    qualification = self._qualification_for_device(
+                        receipt, result, None
+                    )
+
+            if candidate is None:
+                exited_snapshot = self.docker.verify_exited_and_remove(
+                    old_container, proof["launch"]["container_id"]
+                )
+                self.docker.assert_host_port_free(old_container.host_port)
+                candidate = {
+                    "proof": proof,
+                    "previous_started_at": receipt.get("started_at"),
+                    "previous_container_snapshot": exited_snapshot,
+                    "token": secrets.token_hex(32),
+                }
+                receipt["restart_candidate"] = candidate
+                self.store.save(receipt)
+            if candidate.get("proof") != proof:
+                raise SDKError(
+                    "Candidate does not match the committed offline termination proof"
+                )
+            container = self._candidate_container(receipt, result, candidate)
+            if "container_id" not in candidate:
+                created = self.docker.create_candidate(container)
+                candidate["container_id"] = created["id"]
+                if created["id"] == proof["launch"]["container_id"]:
+                    raise SDKError("Candidate must be a new container")
+                self.store.save(receipt)
+            inspected = self.docker.start_candidate(
+                container,
+                candidate["container_id"],
+                may_start=not candidate.get("started_at"),
+            )
+            if (
+                qualification
+                and inspected["image_id"] != receipt["qualification"]["image_id"]
+            ):
+                raise SDKError("Container image changed after qualification")
+            host_boot_id_str = (
+                candidate.get("host_boot_id")
+                if candidate.get("launch")
+                else (
+                    str(offline_termination.current_host_boot_id) or read_host_boot_id()
+                )
+            )
+            evidence = PluginLaunchReceipt(
+                installation_id=result.installation.installation_id,
+                registry_id=result.registry_id,
+                artifact=result.installation.manifest.artifact,
+                image_id=inspected["image_id"],
+                container_id=inspected["id"],
+                resource=result.installation.resource,
+                host_boot_id=(UUID(host_boot_id_str) if host_boot_id_str else None),
+            )
+            launch = evidence.model_dump(mode="json")
+            if candidate.get("launch"):
+                self._verify_process(
+                    candidate["launch"], candidate.get("started_at"), inspected
+                )
+                if candidate["launch"] != launch:
+                    raise SDKError(
+                        "Candidate launch differs from the recorded identity"
+                    )
+            else:
+                candidate["launch"] = launch
+                candidate["started_at"] = inspected["started_at"]
+                if host_boot_id_str:
+                    candidate["host_boot_id"] = host_boot_id_str
+                receipt["requires_inspection"] = True
+                self.store.save(receipt)
+            self.docker.wait_ready(container, inspected["id"])
+            try:
+                return self._finish_restart(
+                    receipt,
+                    result,
+                    container,
+                    evidence,
+                    qualification,
+                    recovery_mode=True,
+                    expected_intent_revision=expected_intent_revision,
+                )
+            except Exception as exc:
+                msg = str(exc).lower()
+                is_desired_stopped = (
+                    "desired_state" in msg
+                    or "intent_revision" in msg
+                    or "plugin_installation_conflict" in msg
+                )
+                if not is_desired_stopped:
+                    try:
+                        refreshed = self.plugins.get(receipt["installation_id"])
+                        is_desired_stopped = (
+                            refreshed.installation.desired_state != "running"
+                        )
+                    except Exception:
+                        is_desired_stopped = False
+                if is_desired_stopped:
+                    try:
+                        self.docker.stop_and_remove(container, inspected["id"])
+                    except Exception:
+                        pass
+                    receipt.pop("restart_candidate", None)
+                    receipt.pop("requires_inspection", None)
+                    self.store.save(receipt)
+                    raise SDKError(
+                        "Installation desired_state changed to stopped during recovery; candidate cleaned up"
+                    ) from exc
+                raise
 
     def _save_proof(self, receipt: dict, proof) -> None:
         self._verify(receipt, proof)

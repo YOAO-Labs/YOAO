@@ -70,7 +70,7 @@ if action == 'release' then
 end
 if not transition then return response('missing') end
 if not matches(transition) then return response('owner_mismatch') end
-if action == 'conclude' then
+if action == 'conclude' or action == 'conclude_offline' then
   if ledger.ledger_incarnation ~= ARGV[15]
      or ledger.ledger_revision ~= tonumber(ARGV[16]) then
     return response('not_ready')
@@ -80,16 +80,30 @@ if action == 'conclude' then
   if not integrity_has_revision_headroom(redis.call('HGET', KEYS[1], 'ledger_revision')) then
     return response('not_ready')
   end
+  local is_offline = (action == 'conclude_offline')
   for id, lease in pairs(ledger.leases[backend]) do
     if lease.generation ~= transition.installation_source_generation
        or lease.hard_deadline_ms >= probe_started
-       or (allocation and allocation.reservation_lease_id == id) then
+       or (not is_offline and allocation and allocation.reservation_lease_id == id) then
       return response('active_leases')
     end
   end
   if leases == 0 then return response('owned', true) end
+  local cleared_reservation = false
   for id, _ in pairs(ledger.leases[backend]) do
+    if is_offline and allocation and allocation.reservation_lease_id == id then
+      allocation.reservation_lease_id = nil
+      allocation.reservation_owner_id = nil
+      if allocation.state == 'reserving' or allocation.state == 'loading' then
+        allocation.state = 'resident'
+        allocation.not_evict_before_ms = math.max(allocation.not_evict_before_ms or 0, 1)
+      end
+      cleared_reservation = true
+    end
     redis.call('HDEL', ledger.lease_keys[backend], id)
+  end
+  if cleared_reservation and allocation then
+    redis.call('HSET', KEYS[2], backend, cjson.encode(allocation))
   end
   ledger.lease_counts[backend] = 0
   redis.call('HSET', KEYS[1], 'lease_counts', cjson.encode(ledger.lease_counts),

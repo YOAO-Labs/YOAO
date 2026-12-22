@@ -72,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Configure host plugin deployer for uv_venv-only operation when Docker is unavailable",
     )
+    init_p.add_argument(
+        "--node-credential-file",
+        default=None,
+        help="Optional 0600 JSON file containing persistent per-node deployer identity {node_id, deployment, token}",
+    )
 
     check_p = sub.add_parser(
         "check", help="Read-only credential, permission, and consumer verification"
@@ -313,6 +318,10 @@ def main(argv: list[str] | None = None) -> int:
                 from yoao_host import verify_plugin_deployer_preflight
 
                 env_map = parse_env_file(env_file)
+                if args.node_credential_file:
+                    env_map["PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"] = str(
+                        args.node_credential_file
+                    )
                 allow_no_docker = bool(
                     args.allow_no_docker
                     or env_map.get("PLUGIN_DEPLOYER_ALLOW_NO_DOCKER", "")

@@ -12,6 +12,11 @@ import {
   adminInferencePluginsApi,
   type PluginAssetApprovalState,
 } from "@/api/adminInferencePlugins";
+import {
+  adminPluginDeploymentsApi,
+  type LegacyHostRebootPreflightOut,
+  type PluginDeployerStatusOut,
+} from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi, type TrainerTrialJobOut } from "@/api/adminTrainerPlugins";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
@@ -31,7 +36,9 @@ import { InferenceWeightsSection } from "./InferenceWeightsSection";
 import { formatAssetBytes, selectionKeyString } from "./inferenceWeights";
 import { canonicalJsonSha256, inspectTrainerQualificationReport } from "./pluginCanonicalHash";
 import {
+  formatRecoveryDependencyLabel,
   formatSourceTierBadgeLabel,
+  resolveInferenceRecoveryPresentation,
   type BackendExtensionPoint,
   type ExternalPluginSourceTier,
   type InstalledPluginEntry,
@@ -78,6 +85,14 @@ const RUNTIME_KIND_LABELS: Record<
   builtin: "进程内内置",
 };
 
+function formatClockShort(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function DetailField({ label, value }: { label: string; value: ReactNode }): ReactNode {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
@@ -91,6 +106,9 @@ export interface GovernanceInstanceDetailModalProps {
   entry: InstalledPluginEntry | null;
   open: boolean;
   onClose: () => void;
+  deployerStatus?: PluginDeployerStatusOut | null;
+  onViewContainerLogs?: (entry: InstalledPluginEntry) => void;
+  onRefreshDeployerStatus?: () => void;
   pendingInference?: { installationId: string; loading: boolean } | null;
   onSuperseded?: (newInstallationId: string) => void;
   onRefreshInference?: () => void;
@@ -118,6 +136,9 @@ export function GovernanceInstanceDetailModal({
   entry,
   open,
   onClose,
+  deployerStatus,
+  onViewContainerLogs,
+  onRefreshDeployerStatus,
   pendingInference,
   onSuperseded,
   onRefreshInference,
@@ -160,6 +181,13 @@ export function GovernanceInstanceDetailModal({
   const [approvingAssets, setApprovingAssets] = useState(false);
 
   const [enabling, setEnabling] = useState(false);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [legacyPreflight, setLegacyPreflight] = useState<LegacyHostRebootPreflightOut | null>(null);
+  const [legacyPreflightLoading, setLegacyPreflightLoading] = useState(false);
+  const [legacyReason, setLegacyReason] = useState("宿主机重启后存量离线容器一次性受审计接管");
+  const [legacyConfirmOpen, setLegacyConfirmOpen] = useState(false);
 
   const [writableInstallation, setWritableInstallation] = useState<string | null>(null);
   const isInferenceEntry = Boolean(open && entry?.extensionPoint === "inference");
@@ -179,6 +207,11 @@ export function GovernanceInstanceDetailModal({
     );
   }, [entry, readinessQuery.data]);
 
+  const recoveryPresentation = useMemo(() => {
+    if (!entry || entry.extensionPoint !== "inference") return null;
+    return resolveInferenceRecoveryPresentation(entry.raw, deployerStatus);
+  }, [entry, deployerStatus]);
+
   useEffect(() => {
     if (!entry || !open) return;
     setTrainerTrial(null);
@@ -188,6 +221,12 @@ export function GovernanceInstanceDetailModal({
     setFetchedTrainerReport(undefined);
     setChannelUpdateError(null);
     setChannelNewToken("");
+    setRecoveryBusy(false);
+    setRecoveryNotice(null);
+    setRecoveryError(null);
+    setLegacyPreflight(null);
+    setLegacyPreflightLoading(false);
+    setLegacyConfirmOpen(false);
     if (entry.extensionPoint === "notification_channel") {
       setChannelRate(String(entry.raw.rate_limit_per_minute));
       setChannelEndpoint(entry.raw.endpoint_url);
@@ -694,6 +733,351 @@ export function GovernanceInstanceDetailModal({
             />
           </div>
         )}
+
+        {entry.extensionPoint === "inference" &&
+          entry.runtimeKind === "container" &&
+          recoveryPresentation && (
+            <section
+              aria-label="三态治理与异常恢复"
+              className="flex flex-col gap-2.5 border-t border-border pt-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="m-0 text-sm font-semibold text-foreground">三态治理与异常恢复</h3>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onViewContainerLogs && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => onViewContainerLogs(entry)}
+                    >
+                      查看容器日志（只读）
+                    </Button>
+                  )}
+                  {recoveryPresentation.desiredState === "running" &&
+                    (recoveryPresentation.recoveryJob?.status === "queued" ||
+                      recoveryPresentation.recoveryJob?.status === "running" ||
+                      recoveryPresentation.observedContainer?.running === false) && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="default"
+                        disabled={recoveryBusy}
+                        onClick={() => {
+                          setRecoveryBusy(true);
+                          setRecoveryError(null);
+                          setRecoveryNotice(null);
+                          void adminInferencePluginsApi
+                            .setDesiredState(
+                              entry.primaryId,
+                              entry.revision,
+                              "stopped",
+                              recoveryPresentation.intentRevision,
+                            )
+                            .then(() => {
+                              setRecoveryNotice(
+                                "已将期望状态设为停止（stopped），并取消排队的自动恢复任务。",
+                              );
+                              onRefreshInference?.();
+                              onRefreshDeployerStatus?.();
+                            })
+                            .catch((err) => {
+                              setRecoveryError(
+                                err instanceof Error ? err.message : "取消自动恢复失败",
+                              );
+                            })
+                            .finally(() => setRecoveryBusy(false));
+                        }}
+                      >
+                        取消自动恢复
+                      </Button>
+                    )}
+                  {recoveryPresentation.recoveryJob?.requires_inspection && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="primary"
+                      disabled={recoveryBusy}
+                      onClick={() => {
+                        const jobId = recoveryPresentation.recoveryJob?.id;
+                        if (!jobId) return;
+                        setRecoveryBusy(true);
+                        setRecoveryError(null);
+                        setRecoveryNotice(null);
+                        void adminPluginDeploymentsApi
+                          .acknowledgeJob(jobId)
+                          .then(() => {
+                            setRecoveryNotice("已确认人工核查，解除该实例的恢复阻塞状态。");
+                            onRefreshDeployerStatus?.();
+                            onRefreshInference?.();
+                          })
+                          .catch((err) => {
+                            setRecoveryError(
+                              err instanceof Error ? err.message : "解除核查锁定失败",
+                            );
+                          })
+                          .finally(() => setRecoveryBusy(false));
+                      }}
+                    >
+                      确认已核查并解除阻塞
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <dl className="m-0 grid grid-cols-3 gap-x-4 gap-y-2 max-sm:grid-cols-1">
+                <DetailField
+                  label="期望状态"
+                  value={
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant={
+                          recoveryPresentation.desiredState === "running" ? "accent" : "outline"
+                        }
+                      >
+                        {recoveryPresentation.desiredLabel}
+                      </Badge>
+                      <span className="font-sans text-xs tabular-nums text-muted-foreground">
+                        意图版本 #{recoveryPresentation.intentRevision}
+                      </span>
+                    </span>
+                  }
+                />
+                <DetailField
+                  label="实际运行态"
+                  value={
+                    <Badge variant={recoveryPresentation.actualVariant}>
+                      {recoveryPresentation.actualLabel}
+                    </Badge>
+                  }
+                />
+                <DetailField
+                  label="恢复阶段"
+                  value={
+                    recoveryPresentation.recoveryLabel ? (
+                      <Badge variant={recoveryPresentation.recoveryVariant}>
+                        {recoveryPresentation.recoveryLabel}
+                      </Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">正常就绪</span>
+                    )
+                  }
+                />
+              </dl>
+
+              {(recoveryPresentation.recoveryDetail ||
+                recoveryPresentation.waitingFor.length > 0 ||
+                recoveryPresentation.nextAttemptAt) && (
+                <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                  {recoveryPresentation.recoveryDetail && (
+                    <p
+                      className={
+                        recoveryPresentation.recoveryVariant === "danger"
+                          ? "m-0 text-status-danger"
+                          : recoveryPresentation.recoveryVariant === "warning"
+                            ? "m-0 text-status-caution"
+                            : "m-0 text-muted-foreground"
+                      }
+                    >
+                      {recoveryPresentation.recoveryDetail}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-sans tabular-nums">
+                    {recoveryPresentation.attemptCount != null && (
+                      <span>
+                        已重试 {recoveryPresentation.attemptCount} /{" "}
+                        {recoveryPresentation.maxAttempts ?? 5} 次
+                      </span>
+                    )}
+                    {recoveryPresentation.nextAttemptAt && (
+                      <span title={recoveryPresentation.nextAttemptAt}>
+                        下次尝试：{formatClockShort(recoveryPresentation.nextAttemptAt)}
+                      </span>
+                    )}
+                    {recoveryPresentation.waitingFor.length > 0 && (
+                      <span>
+                        缺失依赖：
+                        {recoveryPresentation.waitingFor
+                          .map(formatRecoveryDependencyLabel)
+                          .join("、")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {recoveryNotice && (
+                <p role="status" className="m-0 text-xs text-status-positive">
+                  {recoveryNotice}
+                </p>
+              )}
+              {recoveryError && (
+                <p role="alert" className="m-0 text-xs text-status-danger">
+                  {recoveryError}
+                </p>
+              )}
+
+              {recoveryPresentation.needsLegacyTakeover && (
+                <div className="flex flex-col gap-2.5 border-t border-border pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution">
+                    <span>
+                      该存量实例缺少历史宿主机启动
+                      ID，无人值守自动恢复已默认阻塞。请先执行只读预检，核实为重启前残留后由超级管理员发起一次性接管。
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="default"
+                      disabled={legacyPreflightLoading}
+                      onClick={() => {
+                        setLegacyPreflightLoading(true);
+                        setRecoveryError(null);
+                        void adminPluginDeploymentsApi
+                          .getLegacyTakeoverPreflight(entry.primaryId)
+                          .then((res) => {
+                            setLegacyPreflight(res);
+                          })
+                          .catch((err) => {
+                            setRecoveryError(
+                              err instanceof Error ? err.message : "只读预检存量接管失败",
+                            );
+                          })
+                          .finally(() => setLegacyPreflightLoading(false));
+                      }}
+                    >
+                      {legacyPreflightLoading ? <Spinner className="size-3" /> : null}
+                      只读预检存量接管
+                    </Button>
+                  </div>
+
+                  {legacyPreflight && (
+                    <div className="flex flex-col gap-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-foreground">
+                          存量接管只读预检清单（
+                          {legacyPreflight.eligible ? "全部通过" : "存在阻塞项"}）
+                        </span>
+                        {legacyPreflight.container_id && (
+                          <span className="font-mono text-muted-foreground">
+                            {legacyPreflight.container_id.slice(0, 12)}
+                          </span>
+                        )}
+                      </div>
+                      <ul
+                        aria-label="存量接管预检清单"
+                        className="m-0 flex list-none flex-col divide-y divide-border border-y border-border p-0"
+                      >
+                        {legacyPreflight.checks.map((chk) => (
+                          <li
+                            key={chk.key}
+                            className="flex items-start justify-between gap-2 py-1.5"
+                          >
+                            <span className="font-medium text-foreground">{chk.label}</span>
+                            <span
+                              className={
+                                chk.passed
+                                  ? "text-right text-status-positive"
+                                  : "text-right text-status-danger"
+                              }
+                            >
+                              {chk.passed ? "通过" : "未通过"} · {chk.message}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+
+                      {legacyPreflight.eligible &&
+                        legacyPreflight.container_id &&
+                        legacyPreflight.owner_node_id &&
+                        legacyPreflight.current_host_boot_id &&
+                        legacyPreflight.deployment && (
+                          <div className="flex flex-col gap-2 pt-1">
+                            {!legacyConfirmOpen ? (
+                              <div className="flex justify-end">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="primary"
+                                  onClick={() => setLegacyConfirmOpen(true)}
+                                >
+                                  授权一次性接管并写入新启动 ID
+                                </Button>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col gap-2 border-t border-border pt-2">
+                                <label
+                                  htmlFor={`${idPrefix}-legacy-reason`}
+                                  className="text-xs font-medium text-foreground"
+                                >
+                                  审计原因（写入超级管理员审计日志）
+                                </label>
+                                <Input
+                                  id={`${idPrefix}-legacy-reason`}
+                                  value={legacyReason}
+                                  onChange={(e) => setLegacyReason(e.target.value)}
+                                  placeholder="例如：宿主机重启后存量离线容器一次性受审计接管"
+                                />
+                                <div className="flex flex-wrap items-center justify-end gap-2">
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="ghost"
+                                    onClick={() => setLegacyConfirmOpen(false)}
+                                  >
+                                    取消
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="primary"
+                                    disabled={recoveryBusy || !legacyReason.trim()}
+                                    onClick={() => {
+                                      setRecoveryBusy(true);
+                                      setRecoveryError(null);
+                                      setRecoveryNotice(null);
+                                      void adminPluginDeploymentsApi
+                                        .triggerLegacyHostRebootTakeover(entry.primaryId, {
+                                          expected_revision: legacyPreflight.expected_revision,
+                                          expected_intent_revision:
+                                            legacyPreflight.expected_intent_revision,
+                                          container_id: legacyPreflight.container_id!,
+                                          owner_node_id: legacyPreflight.owner_node_id!,
+                                          current_host_boot_id:
+                                            legacyPreflight.current_host_boot_id!,
+                                          deployment: legacyPreflight.deployment!,
+                                          reason: legacyReason.trim(),
+                                        })
+                                        .then((job) => {
+                                          setRecoveryNotice(
+                                            `已签发一次性存量接管任务 ${job.id.slice(0, 8)}，完成后将写入新 host_boot_id 基线。`,
+                                          );
+                                          setLegacyConfirmOpen(false);
+                                          onRefreshDeployerStatus?.();
+                                          onRefreshInference?.();
+                                        })
+                                        .catch((err) => {
+                                          setRecoveryError(
+                                            err instanceof Error
+                                              ? err.message
+                                              : "发起存量一次性接管失败",
+                                          );
+                                        })
+                                        .finally(() => setRecoveryBusy(false));
+                                    }}
+                                  >
+                                    确认超管一次性接管
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
 
         <section className="flex flex-col gap-2.5 border-t border-border pt-4">
           <h3 className="m-0 text-sm font-semibold text-foreground">权威身份与契约摘要</h3>

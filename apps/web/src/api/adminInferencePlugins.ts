@@ -37,6 +37,14 @@ export type {
   RegisterDirectPluginRequest,
 };
 
+export type PluginDesiredState = "running" | "stopped";
+
+export type PluginInstallationRecoveryFields = {
+  desired_state?: PluginDesiredState;
+  intent_revision?: number;
+  owner_node_id?: string | null;
+};
+
 export const INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY = [
   "admin",
   "ml-integrations",
@@ -62,10 +70,29 @@ export const adminInferencePluginsApi = {
       `/admin/ml-integrations/plugins/installations/${id}/activate`,
       { expected_revision: expectedRevision } satisfies PluginActivateRequest,
     ),
-  disable: (id: string, expectedRevision: number) =>
+  disable: (id: string, expectedRevision: number, desiredState?: PluginDesiredState) =>
     apiClient.silentPost<PluginInstallationResponse>(
       `/admin/ml-integrations/plugins/installations/${id}/disable`,
-      { expected_revision: expectedRevision } satisfies PluginInstallationCommand,
+      {
+        expected_revision: expectedRevision,
+        ...(desiredState ? { desired_state: desiredState } : {}),
+      },
+    ),
+  setDesiredState: (
+    id: string,
+    expectedRevision: number,
+    desiredState: PluginDesiredState,
+    expectedIntentRevision?: number,
+  ) =>
+    apiClient.silentPost<PluginInstallationResponse>(
+      `/admin/ml-integrations/plugins/installations/${id}/desired-state`,
+      {
+        expected_revision: expectedRevision,
+        desired_state: desiredState,
+        ...(expectedIntentRevision != null
+          ? { expected_intent_revision: expectedIntentRevision }
+          : {}),
+      },
     ),
   quiesce: (id: string, expectedRevision: number) =>
     apiClient.silentPost<PluginQuiesceResponse>(

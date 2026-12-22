@@ -420,3 +420,73 @@ async def test_uv_venv_activation_identity_compares_frozen_tuple_entrypoint_with
             backend_transport=_SentinelTransport(),
             readiness_demoter=None,
         )
+
+
+@pytest.mark.asyncio
+async def test_offline_terminate_wire_route_and_unloaded_false_contract():
+    from pydantic import ValidationError
+    from yoao_inference_contract.gpu import (
+        GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH,
+        GPUInstallationOfflineTerminateReply,
+        GPUInstallationOfflineTerminateRequest,
+    )
+
+    prev_boot = uuid4()
+    curr_boot = uuid4()
+    req = GPUInstallationOfflineTerminateRequest(
+        registry_id=uuid4(),
+        resource_id="gpu-1",
+        endpoint="http://127.0.0.1:18102",
+        boot_id="plugin-boot-old",
+        operation_id=uuid4(),
+        container_id="a" * 64,
+        pool_ids=["models"],
+        termination_kind="host_reboot",
+        owner_node_id=uuid4(),
+        previous_host_boot_id=prev_boot,
+        current_host_boot_id=curr_boot,
+        container_running=False,
+    )
+    reply = GPUInstallationOfflineTerminateReply(
+        registry_id=req.registry_id,
+        resource_id=req.resource_id,
+        endpoint=req.endpoint,
+        boot_id=req.boot_id,
+        control_epoch="1",
+        pool_ids=req.pool_ids,
+        generation="2",
+        operation_id=req.operation_id,
+        container_id=req.container_id,
+        termination_kind="host_reboot",
+        unloaded=False,
+        offline_terminated=True,
+    )
+    with pytest.raises(ValidationError):
+        GPUInstallationOfflineTerminateReply.model_validate(
+            {**reply.model_dump(mode="json"), "unloaded": True}
+        )
+    with pytest.raises(ValidationError):
+        GPUInstallationOfflineTerminateRequest(
+            **{
+                **req.model_dump(mode="python"),
+                "current_host_boot_id": prev_boot,
+            }
+        )
+
+    class _OfflineManager(_Manager):
+        async def offline_terminate_installation(self, request):
+            self.calls.append(("offline_terminate", request))
+            return self.reply
+
+    manager = _OfflineManager(reply)
+    server = PipelineHttpServer(
+        None, None, "control-token", gpu_manager=manager, gpu_control_token="gpu-token"
+    )
+    transport = _Transport(server)
+    client = GPUAuthorityHTTPClient("http://authority", transport)
+    got = await client.offline_terminate_installation(req)
+    assert got.unloaded is False
+    assert got.offline_terminated is True
+    assert got.termination_kind == "host_reboot"
+    assert transport.calls[-1][0] == GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH
+    assert len(manager.calls) == 1
