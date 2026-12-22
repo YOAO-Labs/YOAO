@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -551,6 +552,55 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
             report = fx.run_diag(db_snapshot=snap)
             self.assertIn("dependency_unavailable", report.blocking_categories)
 
+    def test_db_probe_never_imports_app_config_in_clean_subprocess_and_tolerates_preloaded_in_process(
+        self,
+    ):
+        repo_root = Path(__file__).resolve().parents[2]
+        probe_path = OPS_DIR / "primary_dev_db_probe.py"
+        clean_check = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import importlib.util, pathlib, sys; "
+                    f"spec = importlib.util.spec_from_file_location('probe', {str(probe_path)!r}); "
+                    "mod = importlib.util.module_from_spec(spec); "
+                    "spec.loader.exec_module(mod); "
+                    f"ident = mod._load_storage_identity(pathlib.Path({str(repo_root)!r})); "
+                    "assert 'app.config' not in sys.modules; "
+                    "assert ident.LEGACY_LOCATION_ID"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(clean_check.returncode, 0, clean_check.stderr)
+
+        with tempfile.TemporaryDirectory() as td:
+            missing_url_file = Path(td) / "missing.env"
+            cli_proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(probe_path),
+                    "--project-dir",
+                    str(repo_root),
+                    "--database-url-file",
+                    str(missing_url_file),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cli_proc.returncode, 2)
+            payload = json.loads(cli_proc.stdout)
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["error_code"], "database_url_missing")
+
+        with patch.dict(sys.modules, {"app.config": object()}):
+            ident = db_probe._load_storage_identity(repo_root)
+            self.assertEqual(str(ident.LEGACY_LOCATION_ID), guard.LEGACY_LOCATION_ID)
+
 
 class GateBProtectionRepairAndIdempotencyTests(unittest.TestCase):
     def test_normal_update_refuses_on_candidate_drift_and_preserves_healthy_services(
@@ -935,6 +985,60 @@ class GateDStockVerificationTests(unittest.TestCase):
         )
         return manifest, sample_legacy, orig_bytes, thumb_bytes
 
+    def _make_stock_http_fetch(
+        self,
+        sample,
+        orig_bytes: bytes,
+        thumb_bytes: bytes,
+        *,
+        expected_auth: str | None = None,
+        original_body: bytes | None = None,
+        proxy_response: tuple[int, dict, bytes] | None = None,
+        predict_response: tuple[int, dict, bytes] | None = None,
+    ):
+        def fake_fetch(url, headers=None, method="GET", body=None, timeout=15.0):
+            if url.endswith("/health"):
+                return 200, {}, b'{"status":"ok"}'
+            if url.endswith("/original-identity"):
+                if expected_auth is not None:
+                    self.assertEqual(headers["Authorization"], expected_auth)
+                return (
+                    200,
+                    {},
+                    json.dumps(
+                        {
+                            "content_id": sample.content_id,
+                            "sha256": sample.sha256,
+                            "size_bytes": sample.size_bytes,
+                        }
+                    ).encode(),
+                )
+            if "/original?" in url:
+                return (
+                    200,
+                    {},
+                    orig_bytes if original_body is None else original_body,
+                )
+            if url.endswith(f"/api/v1/tasks/{sample.task_id}"):
+                return (
+                    200,
+                    {},
+                    json.dumps(
+                        {
+                            "thumbnail_url": "/minio/media-cache/thumb.webp?X-Amz-Signature=abc"
+                        }
+                    ).encode(),
+                )
+            if url.startswith("http://127.0.0.1:3000/minio/"):
+                if proxy_response is not None:
+                    return proxy_response
+                return 200, {}, thumb_bytes
+            if url.endswith("/predict-test") and predict_response is not None:
+                return predict_response
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        return fake_fetch
+
     def test_stock_readback_passes_end_to_end_including_browser_proxy_and_workers(self):
         with tempfile.TemporaryDirectory() as td:
             fx = _FixtureEnv(Path(td))
@@ -945,42 +1049,15 @@ class GateDStockVerificationTests(unittest.TestCase):
                 manifest, _db_snapshot(), requested_project_dir=fx.project_dir
             )
 
-            def fake_fetch(url, headers=None, method="GET", body=None, timeout=15.0):
-                if url.endswith("/health"):
-                    return 200, {}, b'{"status":"ok"}'
-                if url.endswith("/original-identity"):
-                    assert headers["Authorization"] == "Bearer yoao_ro_test_key_12345"
-                    return (
-                        200,
-                        {},
-                        json.dumps(
-                            {
-                                "content_id": sample.content_id,
-                                "sha256": sample.sha256,
-                                "size_bytes": sample.size_bytes,
-                            }
-                        ).encode(),
-                    )
-                if "/original?" in url:
-                    return 200, {}, orig_bytes
-                if url.endswith(f"/api/v1/tasks/{sample.task_id}"):
-                    return (
-                        200,
-                        {},
-                        json.dumps(
-                            {
-                                "thumbnail_url": "/minio/media-cache/thumb.webp?X-Amz-Signature=abc"
-                            }
-                        ).encode(),
-                    )
-                if url.startswith("http://127.0.0.1:3000/minio/"):
-                    return 200, {}, thumb_bytes
-                raise AssertionError(f"Unexpected URL: {url}")
-
             results, findings = guard.verify_stock_data_readback(
                 manifest,
                 expected,
-                http_fetch=fake_fetch,
+                http_fetch=self._make_stock_http_fetch(
+                    sample,
+                    orig_bytes,
+                    thumb_bytes,
+                    expected_auth="Bearer yoao_ro_test_key_12345",
+                ),
                 worker_probe_runner=lambda _cid: (True, "ok"),
                 worker_containers=fx.containers,
                 active_generation={"published_at": "2026-12-22T03:00:00Z"},
@@ -990,12 +1067,14 @@ class GateDStockVerificationTests(unittest.TestCase):
             self.assertTrue(results["samples"][0]["browser_proxy_ok"])
             self.assertEqual(len(results["workers"]), 6)
 
-    def test_classifies_bad_digest_expired_key_proxy_signature_mismatch_and_ml_probe(
+    def test_classifies_bad_digest_expired_key_proxy_signature_mismatch_and_stale_workers(
         self,
     ):
         with tempfile.TemporaryDirectory() as td:
             fx = _FixtureEnv(Path(td))
-            manifest, sample, orig_bytes, _ = self._make_manifest_with_sample(fx)
+            manifest, sample, orig_bytes, thumb_bytes = self._make_manifest_with_sample(
+                fx
+            )
             expected, _ = guard.derive_expected_storage_config(
                 manifest, _db_snapshot(), requested_project_dir=fx.project_dir
             )
@@ -1009,37 +1088,20 @@ class GateDStockVerificationTests(unittest.TestCase):
             )
             self.assertEqual({f.category for f in findings_401}, {"unverified"})
 
-            def fake_bad_fetch(url, **kw):
-                if url.endswith("/health"):
-                    return 200, {}, b"{}"
-                if url.endswith("/original-identity"):
-                    return (
-                        200,
-                        {},
-                        json.dumps(
-                            {
-                                "content_id": sample.content_id,
-                                "sha256": sample.sha256,
-                                "size_bytes": sample.size_bytes,
-                            }
-                        ).encode(),
-                    )
-                if "/original?" in url:
-                    return 200, {}, b"corrupted-bytes"
-                if url.endswith(f"/api/v1/tasks/{sample.task_id}"):
-                    return (
-                        200,
-                        {},
-                        json.dumps(
-                            {"thumbnail_url": "/minio/media-cache/t.webp?sig=1"}
-                        ).encode(),
-                    )
-                if url.startswith("http://127.0.0.1:3000/minio/"):
-                    return 403, {}, b"<Error><Code>SignatureDoesNotMatch</Code></Error>"
-                raise AssertionError(url)
-
             _, findings_bad = guard.verify_stock_data_readback(
-                manifest, expected, http_fetch=fake_bad_fetch
+                manifest,
+                expected,
+                http_fetch=self._make_stock_http_fetch(
+                    sample,
+                    orig_bytes,
+                    thumb_bytes,
+                    original_body=b"corrupted-bytes",
+                    proxy_response=(
+                        403,
+                        {},
+                        b"<Error><Code>SignatureDoesNotMatch</Code></Error>",
+                    ),
+                ),
             )
             cats = {(f.category, f.field) for f in findings_bad}
             self.assertIn(
@@ -1066,27 +1128,7 @@ class GateDStockVerificationTests(unittest.TestCase):
             _, findings_stale = guard.verify_stock_data_readback(
                 manifest,
                 expected,
-                http_fetch=lambda url, **kw: (
-                    (200, {}, b"{}")
-                    if url.endswith("/health")
-                    else (
-                        200,
-                        {},
-                        json.dumps(
-                            {
-                                "content_id": sample.content_id,
-                                "sha256": sample.sha256,
-                                "size_bytes": sample.size_bytes,
-                            }
-                        ).encode(),
-                    )
-                    if url.endswith("/original-identity")
-                    else (200, {}, orig_bytes)
-                    if "/original?" in url
-                    else (200, {}, json.dumps({"thumbnail_url": "/minio/a/b"}).encode())
-                    if "/api/v1/tasks/" in url
-                    else (200, {}, b"webp-thumbnail-bytes")
-                ),
+                http_fetch=self._make_stock_http_fetch(sample, orig_bytes, thumb_bytes),
                 worker_containers=fx.containers,
                 active_generation={"published_at": "2026-12-22T05:00:00Z"},
             )
@@ -1123,39 +1165,21 @@ class GateDStockVerificationTests(unittest.TestCase):
                 manifest, _db_snapshot(), requested_project_dir=fx.project_dir
             )
 
-            def fake_fetch(url, **kw):
-                if url.endswith("/health"):
-                    return 200, {}, b"{}"
-                if url.endswith("/original-identity"):
-                    return (
-                        200,
-                        {},
-                        json.dumps(
-                            {
-                                "content_id": sample.content_id,
-                                "sha256": sample.sha256,
-                                "size_bytes": sample.size_bytes,
-                            }
-                        ).encode(),
-                    )
-                if "/original?" in url:
-                    return 200, {}, orig_bytes
-                if url.endswith(f"/api/v1/tasks/{sample.task_id}"):
-                    return 200, {}, json.dumps({"thumbnail_url": "/minio/a/b"}).encode()
-                if url.startswith("http://127.0.0.1:3000/minio/"):
-                    return 200, {}, thumb_bytes
-                if url.endswith("/predict-test"):
-                    return (
+            results, findings = guard.verify_stock_data_readback(
+                manifest,
+                expected,
+                http_fetch=self._make_stock_http_fetch(
+                    sample,
+                    orig_bytes,
+                    thumb_bytes,
+                    predict_response=(
                         503,
                         {},
                         json.dumps(
                             {"detail": {"code": "gpu_admission_denied"}}
                         ).encode(),
-                    )
-                raise AssertionError(url)
-
-            results, findings = guard.verify_stock_data_readback(
-                manifest, expected, http_fetch=fake_fetch
+                    ),
+                ),
             )
             self.assertTrue(results["samples"][0]["original_ok"])
             self.assertTrue(results["samples"][0]["browser_proxy_ok"])
@@ -1181,11 +1205,46 @@ class GateDStockVerificationTests(unittest.TestCase):
                     dev_restart.run(args)
                     mock_docker.assert_not_called()
 
-    def test_worker_readonly_probe_script_is_valid_python_syntax(self):
-        script = guard.build_worker_readonly_probe_script("http://172.17.0.1:9000")
-        compile(script, "<worker-probe>", "exec")
-        self.assertIn("http://172.17.0.1:9000", script)
-        self.assertIn("head_bucket", script)
+    def test_worker_readonly_probe_script_enforces_endpoint_and_runs_head_bucket(self):
+        script = guard.build_worker_readonly_probe_script(
+            "http://172.17.0.1:9000/", bucket="annotations"
+        )
+        harness = (
+            "import sys, types\n"
+            "actual_ep = sys.argv[1]\n"
+            "calls = []\n"
+            "class _Client:\n"
+            "    meta = types.SimpleNamespace(endpoint_url=actual_ep)\n"
+            "    def head_bucket(self, *, Bucket):\n"
+            "        calls.append(Bucket)\n"
+            "storage_mod = types.ModuleType('app.services.storage')\n"
+            "storage_mod.storage_service = types.SimpleNamespace(client=_Client())\n"
+            "sys.modules['app'] = types.ModuleType('app')\n"
+            "sys.modules['app.services'] = types.ModuleType('app.services')\n"
+            "sys.modules['app.services.storage'] = storage_mod\n"
+            f"exec({script!r}, {{}})\n"
+            "assert calls == ['annotations'], calls\n"
+        )
+        ok_proc = subprocess.run(
+            [sys.executable, "-c", harness, "http://172.17.0.1:9000/"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+        self.assertEqual(ok_proc.stdout.strip(), "ok")
+
+        mismatch_proc = subprocess.run(
+            [sys.executable, "-c", harness, "http://127.0.0.1:9000"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(mismatch_proc.returncode, 2)
+        self.assertIn(
+            "endpoint_mismatch:http://127.0.0.1:9000!=http://172.17.0.1:9000",
+            mismatch_proc.stdout,
+        )
 
 
 if __name__ == "__main__":
