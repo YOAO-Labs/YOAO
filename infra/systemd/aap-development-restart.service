@@ -3,6 +3,6 @@ Description=Restart isolated development application services
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/ai-annotation-platform-dev-restart
+ExecStart=%h/.local/bin/ai-annotation-platform-dev-restart --trigger timer
 TimeoutStartSec=25min
 UMask=0077

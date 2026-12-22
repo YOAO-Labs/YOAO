@@ -40,6 +40,10 @@
 
 ### Added
 
+- 主开发环境存储配置保护与故障恢复工具链（`scripts/ops/development-restart.py`、`scripts/ops/primary_dev_storage_guard.py`、`scripts/ops/primary_dev_db_probe.py` 与 `infra/systemd/` 模板）：
+  - 在 `apps/api/app/services/storage_identity.py` 提取不依赖 `app.config.settings` 的纯内置存储位置校验（由 `original_sources.py`、`managed_s3_target.py` 与只读数据库探针共用），并在 `docker-compose.yml` 的 `x-celery-env` 补齐 `MINIO_USE_SSL` 与 `ML_BACKEND_STORAGE_HOST` 透传（保持 `celery-worker-jobs-recovery` 隔离）。
+  - 扩展主检出维护入口支持全量只读存储漂移诊断（`--check` / `--json`，同时核对数据库权威身份、systemd drop-in、叶子进程 `/proc/<pid>/environ`、Compose 展开与运行容器实况）、普通更新漂移拦截、显式非密钥配置代次修复与安全回退（`--repair-storage-config` / `--rollback-storage-config`）、冷启动 `Linger`/`FreeBind=yes`/基础容器自启与两步通道就绪校验（`--install-host-guard` / `--ensure-channels`），以及基于受限 `0600` 只读 API Key 的存量原图、Web `/minio` 代理与 Worker 容器内读通性验收（`--verify-stock-data`）和无密钥维护回执。
+
 - 全模态数据集接入与存储管理体验升级（前向 Alembic 迁移 `bo0572`，详见 [ADR-0220](docs/adr/0220-multimodal-dataset-source-intake-and-execution-ownership.md)）：
   - **全模态 `DatasetSource` 后端闭环**：新增 `GET /api/v1/dataset-sources/capabilities` 权威能力表与只读 `GET /api/v1/storage-locations/{location_id}/scan-nodes` 扫描节点自动发现接口，`POST /api/v1/storage-connections` 同步返回服务端核验的 `location_id`；将图像、视频（5 GiB）、3D 点云（512 MiB，支持 PCD/PLY/BIN/LAS）与多模态（`lidar/` + `camera/` + `calib/` 增量 Scene 组帧与多视角相机授权读取）统一纳入受控目录、S3 兼容存储、合资格 SFTP 与站点 Agent（`extended_reads` 能力协商）的 `reference` 与 `managed_copy` 链路，并支持视频引用派生播放、Worker 分段续租围栏以及首次人工确认入库后的延迟 24 小时 `pure_additions` 定时同步交接。
   - **统一新建与追加向导及共享来源体验**：新建向导重构为「基本信息（定模态与坐标系）→ 接入方式（多文件/ZIP/挂载存储源）→ 传输或预检」，追加数据自动继承既有模态与坐标系；收敛数据集顶栏、空态与仪表盘入口为单一「新建数据集」，移除独立「接入服务器目录」弹窗、旧版手填连接器 Tab 与跨页 `sessionStorage` 草稿恢复区（保留后端 `POST /api/v1/datasets/{dataset_id}/import-from-connection` 与 SDK 契约）；共享来源表单自动隐藏并静默绑定单在线节点，按模态生成大小写无关格式胶囊，右侧内联懒加载目录树与原地二级弹窗新建 S3/SFTP/受控目录连接；首次扫描自动只读预检并提供纯新增「确认入库（N 项）」直通按钮。

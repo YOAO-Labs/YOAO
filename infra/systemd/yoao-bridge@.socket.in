@@ -1,0 +1,9 @@
+[Unit]
+Description=YOAO managed bridge socket (@BRIDGE_NAME@)
+
+[Socket]
+ListenStream=@LISTEN_ADDRESS@
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target

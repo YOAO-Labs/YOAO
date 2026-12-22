@@ -33,7 +33,10 @@ from app.services.labeling_core_read_relations import (
 from app.services.original_read_plan import PhysicalReadPlan, ReadRoute
 from app.services.original_read_transaction import _reads
 from app.services.reference_keys import is_reference, reference_key
-from app.services.storage_identity import LEGACY_LOCATION_ID
+from app.services.storage_identity import (
+    LEGACY_LOCATION_ID,
+    validate_legacy_location_identity,
+)
 
 _SHA = re.compile(r"[0-9a-f]{64}")
 
@@ -270,46 +273,32 @@ async def resolve_task_relation(
 
 
 def _platform_location(location):
-    config = {"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl}
-    if (
-        location is None
-        or location.id != LEGACY_LOCATION_ID
-        or location.enabled is not True
-        or location.kind != "s3"
-        or type(location.config_revision) is not int
-        or location.config_revision != 1
-        or location.config != config
-        or type(location.config.get("use_ssl")) is not bool
-    ):
+    if location is None:
         raise ContentError("location_unavailable")
-    endpoint = f"{'https' if config['use_ssl'] else 'http'}://{config['endpoint']}"
     try:
-        parsed = urlsplit(endpoint)
-        if (
-            not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.path
-            or parsed.query
-            or parsed.fragment
-            or parsed.port == 0
-            or "\\" in endpoint
-            or not endpoint.isascii()
-            or any(ord(char) <= 32 or ord(char) == 127 for char in endpoint)
-        ):
-            raise ValueError
+        identity = validate_legacy_location_identity(
+            location_id=location.id,
+            kind=location.kind,
+            enabled=location.enabled,
+            config_revision=location.config_revision,
+            config=location.config,
+            connection_id=location.connection_id,
+            expected_endpoint=settings.minio_endpoint,
+            expected_use_ssl=settings.minio_use_ssl,
+            require_no_connection=False,
+        )
     except ValueError:
         raise ContentError("location_unavailable") from None
     facts = LocationFacts(
-        location.id,
-        location.kind,
-        location.enabled,
-        location.config_revision,
-        config["endpoint"],
-        config["use_ssl"],
-        location.connection_id,
+        identity.location_id,
+        identity.kind,
+        identity.enabled,
+        identity.config_revision,
+        identity.endpoint,
+        identity.use_ssl,
+        identity.connection_id,
     )
-    return endpoint, facts
+    return identity.endpoint_url, facts
 
 
 async def saved_location(
