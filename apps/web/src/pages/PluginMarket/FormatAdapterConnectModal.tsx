@@ -45,16 +45,18 @@ export function FormatAdapterConnectModal({
   const formId = useId();
   const idPrefix = useId();
 
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(prefill?.displayName ?? "");
   const [endpointUrl, setEndpointUrl] = useState("");
   const [authToken, setAuthToken] = useState("");
-  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
+  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>(
+    prefill?.sourceTier ?? "third_party",
+  );
   const [activateImmediately, setActivateImmediately] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [description, setDescription] = useState("");
-  const [homepage, setHomepage] = useState("");
+  const [description, setDescription] = useState(prefill?.description ?? "");
+  const [homepage, setHomepage] = useState(prefill?.homepage ?? "");
   const [mode, setMode] = useState<"direct" | "managed">("direct");
-  const [manifestJson, setManifestJson] = useState("");
+  const [manifestJson, setManifestJson] = useState(prefill?.rawManifestJson ?? "");
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);

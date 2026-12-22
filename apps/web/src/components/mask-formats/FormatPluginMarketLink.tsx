@@ -1,4 +1,4 @@
-import { Link, useInRouterContext } from "react-router-dom";
+import { Link, useInRouterContext, useLocation } from "react-router-dom";
 
 import { usePermissions } from "@/hooks/usePermissions";
 
@@ -11,9 +11,12 @@ function RouterMarketLink({
   label: string;
   onBeforeNavigate?: () => void;
 }) {
+  const location = useLocation();
+  const returnTo = `${location.pathname}${location.search}`;
   return (
     <Link
       to={FORMAT_PLUGIN_MARKET_HREF}
+      state={returnTo.startsWith("/") && !returnTo.startsWith("//") ? { returnTo } : undefined}
       onClick={() => onBeforeNavigate?.()}
       className="text-xs font-medium text-foreground underline underline-offset-2 hover:text-primary"
     >

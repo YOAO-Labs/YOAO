@@ -131,6 +131,7 @@
 
 ### Changed
 
+- 按功能域重组插件市场目录并按需加载运行态与弹窗（拆分 `PluginCatalogView`、`PluginGovernanceTable`、`PluginMarketModalHost`）：目录按「AI 推理与训练」「数据与格式扩展」「通知与协作」「外观与工作台预设」分组并以徽章区分官方与第三方来源，普通成员与只读成员优先展示可直接启用的主题、预设与个人通知；冷启动浏览目录与插件 README 不再预取 `/api/v1/admin/ml-integrations/*`、`/api/v1/settings/plugins` 或挂载关闭态重型弹窗；推理插件「部署与启动」解除对 5 项全局拓扑查询的耦合，保留健康检查、就绪清单与远端推理数据通道并将流量/池/GPU/项目绑定精确跳转至模型市场对应锚点；由 `ActiveThemePluginHost` 唯一负责主题注入以避免站内切换闪烁或清空，并修复插件添加弹窗指向 `/models` 的错链。
 - 将平台内置数据格式（11 个家族）的启停治理迁入「系统设置 > 高级设置 > 数据导入与格式」（`/settings/system?tab=imports`），独立于批量系统参数表单即时生效且支持顶部搜索，保留训练依赖保护（Ultralytics YOLO 不可停用）；同时将内置格式的启用与停用统一收归超级管理员（`GET /api/v1/plugins/instances` 对项目管理员返回内置项 `can_start=false` 及阻断说明，`POST /api/v1/plugins/instances/format_adapter/{id}/start` 拦截项目管理员对内置家族、子目标及别名的启动请求返回 `403`）。插件市场目录、已启用、治理与实例列表不再混入内置格式，并在项目标注导入、预测导入、项目导出与数据管理器选任务导出弹窗中按角色提供跳转 `/plugins?cat=format_adapter` 的格式插件入口。
 - 外部格式适配器导入作业改为在单次 Worker 执行内按需复用一次 `POST /import/parse` 解析结果（仅首个待提交项触发，全跳过、已全部提交或执行前取消不发解析请求），同时保留逐项独立事务、取消检查、停用/同版本换装拦截与断点恢复语义。
 - 远端推理数据通道不再常驻挂载在插件市场页面底部，改为按需折叠嵌入推理治理详情、插件运行态与模型市场实例抽屉（单实例展开仅调用单实例状态接口，收起或关闭后停止轮询），并在模型市场注册页新增仅超级管理员可见的「远端数据通道」总览页签（`/model-market?tab=registry&registry_view=channels`）。

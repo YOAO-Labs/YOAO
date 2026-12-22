@@ -11,17 +11,18 @@ import { Switch } from "@/components/shadcn/ui/switch";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
-import { InfoHint } from "@/components/ui/InfoHint";
 
 import { FormatMediaBadges } from "./BuiltinFormatVariants";
 import type { PluginPowerSwitchState } from "./PluginDetailView";
 import { STATUS_BADGE_META } from "./PluginMarketModals";
-import type {
-  PluginCategory,
-  PluginDetailTab,
-  PublicBackendPluginStatusItem,
-  StaticCatalogPluginManifest,
-  UserNotificationChannelRecord,
+import {
+  formatSourceTierBadgeLabel,
+  type BackendExtensionPoint,
+  type PluginCategory,
+  type PluginDetailTab,
+  type PublicBackendPluginStatusItem,
+  type StaticCatalogPluginManifest,
+  type UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
 
 const PURPOSE_FALLBACK_ICONS: Record<PluginCategory, IconName> = {
@@ -103,6 +104,7 @@ export function CatalogPluginCard({
   userChannel,
   onOpenDetail,
   onOpenBind,
+  onConnectFormatAdapter,
 }: {
   item: StaticCatalogPluginManifest;
   categoryLabel: string;
@@ -115,17 +117,13 @@ export function CatalogPluginCard({
   userChannel: UserNotificationChannelRecord | null;
   onOpenDetail: (tab?: PluginDetailTab) => void;
   onOpenBind: (channelId: string) => void;
+  onConnectFormatAdapter?: (
+    item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
+  ) => void;
 }): ReactNode {
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
-  const isBuiltinFormat =
-    item.category === "format_adapter" && Boolean(item.backendBinding.builtinFormat);
-  const builtinCanDisable = isBuiltinFormat
-    ? (backendMatch?.can_disable ?? item.backendBinding.canDisable ?? true)
-    : true;
-  const builtinBlockerReason = isBuiltinFormat
-    ? (backendMatch?.disable_blocker_reason ?? item.backendBinding.disableBlockerReason ?? null)
-    : null;
+  const isFormatAdapter = item.category === "format_adapter";
   const channelMode = isNotif
     ? item.backendBinding.builtinPersonalChannel
       ? "个人免部署"
@@ -137,6 +135,11 @@ export function CatalogPluginCard({
       ? item.displayName.slice(0, -suffix.length)
       : item.displayName;
   const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
+  const formatMediaTypes = isFormatAdapter
+    ? ((backendMatch?.media_types?.length
+        ? backendMatch.media_types
+        : item.backendBinding.mediaTypes) ?? [])
+    : [];
 
   let statusBadge: ReactNode;
   if (item.category === "ui_theme") {
@@ -170,16 +173,23 @@ export function CatalogPluginCard({
             : "已绑定 · 未选事件"}
       </Badge>
     );
-  } else if (isBuiltinFormat) {
-    statusBadge = backendActive ? (
-      <Badge variant="success" dot>
-        {builtinCanDisable ? "内置已启用" : "内置必需"}
-      </Badge>
-    ) : (
-      <Badge variant="warning" dot>
-        内置已停用
-      </Badge>
-    );
+  } else if (isFormatAdapter) {
+    if (backendActive) {
+      statusBadge = (
+        <Badge variant="success" dot>
+          可用
+        </Badge>
+      );
+    } else if (backendMatch) {
+      const meta = STATUS_BADGE_META[backendMatch.status];
+      statusBadge = (
+        <Badge variant={meta.variant} dot={meta.dot}>
+          {meta.label}
+        </Badge>
+      );
+    } else {
+      statusBadge = <Badge variant="default">未连接</Badge>;
+    }
   } else if (backendMatch) {
     const meta = STATUS_BADGE_META[backendMatch.status];
     statusBadge = (
@@ -202,19 +212,33 @@ export function CatalogPluginCard({
   }
 
   let usageAction: ReactNode = null;
-  if (isBuiltinFormat) {
-    if (!builtinCanDisable && builtinBlockerReason) {
-      usageAction = (
-        <div className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-          <span>训练必需</span>
-          <InfoHint
-            kind="help"
-            label={`不可停用原因：${item.displayName}`}
-            title="受依赖保护，不可停用"
-            content={builtinBlockerReason}
-          />
-        </div>
-      );
+  if (isFormatAdapter) {
+    if (isSuperAdmin) {
+      if (backendMatch) {
+        usageAction = (
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            aria-label={`管理：${item.displayName}`}
+            onClick={() => onOpenDetail("setup")}
+          >
+            管理
+          </Button>
+        );
+      } else if (onConnectFormatAdapter) {
+        usageAction = (
+          <Button
+            type="button"
+            size="xs"
+            variant="primary"
+            aria-label={`连接已有服务：${item.displayName}`}
+            onClick={() => onConnectFormatAdapter(item)}
+          >
+            连接已有服务
+          </Button>
+        );
+      }
     }
   } else if (isNotif && backendActive && backendMatch) {
     usageAction = (
@@ -272,11 +296,15 @@ export function CatalogPluginCard({
         </button>
       </div>
       <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
-        <span className="min-w-0 truncate" title={item.publisher}>
-          {item.publisher}
-          {item.installedFromUrl && " · 自定义目录"}
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <Badge variant={item.sourceTier === "official" ? "accent" : "outline"}>
+            {formatSourceTierBadgeLabel(item.sourceTier)}
+          </Badge>
+          <span className="min-w-0 truncate" title={item.publisher}>
+            {item.publisher}
+          </span>
         </span>
-        <span className="min-w-0 truncate font-mono" title={item.version}>
+        <span className="min-w-0 shrink-0 truncate font-mono" title={item.version}>
           v{item.version}
         </span>
       </div>
@@ -297,8 +325,8 @@ export function CatalogPluginCard({
       </div>
       <p className="line-clamp-3 self-start text-xs wrap-anywhere text-body">{item.summary}</p>
       <div className="flex flex-wrap items-center justify-between gap-0.5 text-xs text-muted-foreground">
-        {isBuiltinFormat && item.backendBinding.mediaTypes?.length ? (
-          <FormatMediaBadges mediaTypes={item.backendBinding.mediaTypes} />
+        {isFormatAdapter && formatMediaTypes.length > 0 ? (
+          <FormatMediaBadges mediaTypes={formatMediaTypes} />
         ) : (
           categoryLabel
         )}

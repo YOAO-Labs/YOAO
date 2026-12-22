@@ -1,6 +1,6 @@
 # 插件市场职责解耦与格式适配器即插即用实施计划
 
-> Status: 实施中（`PR-01`、`PR-02`、`PR-04b` 已完成并提交；维护者已批准 `PR-01` 布局、`PR-02` 权限收回及首期 Phase 1 & 2 推进；当前进入 `PR-03`）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表执行隔离方案或实机验收已经全部完成。
+> Status: 实施中（`PR-01`、`PR-02`、`PR-03`、`PR-04b` 已完成并提交；维护者已批准 `PR-01` 布局、`PR-02` 权限收回及首期 Phase 1 & 2 推进；当前进入 `PR-04a`）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表执行隔离方案或实机验收已经全部完成。
 
 `/plugins` 只展示可选扩展。11 组内置格式默认可用，治理入口迁至 `/settings/system?tab=imports`。远端推理回程问题在实例详情处理，跨实例总览移至模型市场。官方外置与第三方 `format_adapter` 留在插件市场。**首期保留 HTTP 直连和容器安装，用户只需决定是安装插件，还是连接已有服务。** 运行方式由平台选择。
 
@@ -84,16 +84,16 @@ flowchart LR
 
 ## PR-03 按功能域重组市场，按需加载运行态
 
-- [ ] **依赖与范围。** 依赖 `PR-02`。修改 Web 的 `pages/PluginMarket/{PluginMarketPage,PluginDetailView,PluginInferenceRuntimeSection,UrlPluginInstallModal}.tsx`、`urlPluginRegistry.ts`、模型市场 URL 编解码及查询调用方。拆出 `PluginCatalogView.tsx`、`PluginGovernanceTable.tsx`、`PluginMarketModalHost.tsx`。
-- [ ] **目录。** 按「AI 推理与训练」「通知与协作」「数据与格式扩展」「外观与工作台预设」分组，官方和第三方用徽章区分。用 `!isManager` 判断 `employee` 和 `viewer`，优先展示能启用的主题、预设及个人通知；超管和项目管理员均保持管理视角。
-- [ ] **格式卡片。** 主信息为格式名、来源、支持的模态和导入导出能力、当前状态。按角色和实际能力显示一个主操作，已接入项用「管理」。将「连接已有服务」放在格式分组和筛选结果的可见位置。`PR-04a` 接入地址识别，`PR-06a` 才开放一键安装；此前不放置无效按钮。同步更新卡片、详情、空状态及成功提示，不再引导格式用户去「部署与启动」完成第二步。保留从项目选择器进入时的安全站内返回路径。
-- [ ] **查询边界。** 目录和 README 使用脱敏目录状态，不在顶层预取拓扑、全部后端、GPU、概览、运行快照。将 `inferenceAdminQ` 的 `/api/v1/admin/ml-integrations/plugins/installations` 也移至需要完整记录的治理、运行态或显式操作；保持目录开关可用。仅在需要安全设置的连接或部署弹窗打开后读取真实接口 `GET /api/v1/settings/plugins`。未打开的重型弹窗不挂载，超管组件先判断权限再按需加载。
-- [ ] **保留诊断。** `pTab=setup` 时按角色加载安装记录；有匹配实例后再查就绪状态。解除 [PluginDetailView.tsx](../../apps/web/src/pages/PluginMarket/PluginDetailView.tsx) 对整份 `inferenceRuntimeContext` 的挂载依赖，安装信息、就绪检查与 `PR-01` 通道入口不依赖五个拓扑查询成功。保留实例探活和回程修复。停流、恢复、卸载、流量编辑、GPU 仲裁、项目授权转入模型市场，目标页必须提供相应操作后才删除旧入口。复用 `focusPatchFor` 和注册页 URL 编解码定位 `instance_id`、`pool_id`、`gpu_id` 或 `registry_view=projects` 的绑定对象；无目标时才回退注册首页。修复 URL 与手工录入两条路径的 `/models` 错链。
-- [ ] **主题与加载。** 由 [ActiveThemePluginHost.tsx](../../apps/web/src/pages/PluginMarket/ActiveThemePluginHost.tsx) 唯一负责主题注入，删除市场重复 effect。移除确认无调用方的示例清单与旧 URL 检查实现。条件挂载和 `React.lazy` 不得破坏深链、历史返回或焦点恢复。
-- [ ] **结果。** 普通成员先看到可用项；浏览推理插件不加载运维数据。站内切换不清空已生效主题。强刷只要求用户偏好及所需目录返回后恢复正确主题，不承诺异步偏好返回前的首帧。
-- [ ] **Unit。** 运行 `PluginMarketPage.test.tsx`、`ActiveThemePluginHost.test.tsx`、`PluginGovernanceDetailModal.test.tsx`、`RegisteredBackendsTab.test.tsx`、`marketUrlState.test.ts` 和 `pnpm --filter web lint`。并列挂载全局主题宿主，覆盖四角色排序、冷缓存 README 请求、运行态失败隔离、按实例打开通道、两种来源的跳转及返回。
-- [ ] **Live。** 普通成员开启主题后在 `/overview`、`/plugins`、`/settings/profile` 间切换并强刷。超管从冷缓存打开 YOLO 的 README，切到运行态，展开通道，再从对应操作跳至具体实例、池、GPU 与项目绑定。打开连接和部署弹窗，核对首次加载、关闭与焦点。
-- [ ] **Perf。** 两侧运行 `pnpm --filter web build`，记录冷启动至目录可操作、再到 README 可读的全部实际加载 JS 字节（含同步依赖、动态 chunk，按 URL 去重）、耗时、挂载组件与网络请求。两段期间 `/api/v1/admin/ml-integrations/*` 和 `/api/v1/settings/plugins` 请求均须为 0，默认已挂载的重型关闭态弹窗为 0。首屏 JS 总量不得增加；可交互耗时中位数回退超过两侧较大样本极差时拒收。单文件行数和单个入口 chunk 大小仅作诊断，不作为合入条件。
+- [x] **依赖与范围。** 依赖 `PR-02`。修改 Web 的 `pages/PluginMarket/{PluginMarketPage,PluginDetailView,PluginInferenceRuntimeSection,UrlPluginInstallModal}.tsx`、`urlPluginRegistry.ts`、模型市场 URL 编解码及查询调用方。拆出 `PluginCatalogView.tsx`、`PluginGovernanceTable.tsx`、`PluginMarketModalHost.tsx`。
+- [x] **目录。** 按「AI 推理与训练」「通知与协作」「数据与格式扩展」「外观与工作台预设」分组，官方和第三方用徽章区分。用 `!isManager` 判断 `employee` 和 `viewer`，优先展示能启用的主题、预设及个人通知；超管和项目管理员均保持管理视角。
+- [x] **格式卡片。** 主信息为格式名、来源、支持的模态和导入导出能力、当前状态。按角色和实际能力显示一个主操作，已接入项用「管理」。将「连接已有服务」放在格式分组和筛选结果的可见位置。`PR-04a` 接入地址识别，`PR-06a` 才开放一键安装；此前不放置无效按钮。同步更新卡片、详情、空状态及成功提示，不再引导格式用户去「部署与启动」完成第二步。保留从项目选择器进入时的安全站内返回路径。
+- [x] **查询边界。** 目录和 README 使用脱敏目录状态，不在顶层预取拓扑、全部后端、GPU、概览、运行快照。将 `inferenceAdminQ` 的 `/api/v1/admin/ml-integrations/plugins/installations` 也移至需要完整记录的治理、运行态或显式操作；保持目录开关可用。仅在需要安全设置的连接或部署弹窗打开后读取真实接口 `GET /api/v1/settings/plugins`。未打开的重型弹窗不挂载，超管组件先判断权限再按需加载。
+- [x] **保留诊断。** `pTab=setup` 时按角色加载安装记录；有匹配实例后再查就绪状态。解除 [PluginDetailView.tsx](../../apps/web/src/pages/PluginMarket/PluginDetailView.tsx) 对整份 `inferenceRuntimeContext` 的挂载依赖，安装信息、就绪检查与 `PR-01` 通道入口不依赖五个拓扑查询成功。保留实例探活和回程修复。停流、恢复、卸载、流量编辑、GPU 仲裁、项目授权转入模型市场，目标页必须提供相应操作后才删除旧入口。复用 `focusPatchFor` 和注册页 URL 编解码定位 `instance_id`、`pool_id`、`gpu_id` 或 `registry_view=projects` 的绑定对象；无目标时才回退注册首页。修复 URL 与手工录入两条路径的 `/models` 错链。
+- [x] **主题与加载。** 由 [ActiveThemePluginHost.tsx](../../apps/web/src/pages/PluginMarket/ActiveThemePluginHost.tsx) 唯一负责主题注入，删除市场重复 effect。移除确认无调用方的示例清单与旧 URL 检查实现。条件挂载和 `React.lazy` 不得破坏深链、历史返回或焦点恢复。
+- [x] **结果。** 普通成员先看到可用项；浏览推理插件不加载运维数据。站内切换不清空已生效主题。强刷只要求用户偏好及所需目录返回后恢复正确主题，不承诺异步偏好返回前的首帧。
+- [x] **Unit。** 运行 `PluginMarketPage.test.tsx`、`ActiveThemePluginHost.test.tsx`、`PluginGovernanceDetailModal.test.tsx`、`RegisteredBackendsTab.test.tsx`、`marketUrlState.test.ts` 和 `pnpm --filter web lint`。并列挂载全局主题宿主，覆盖四角色排序、冷缓存 README 请求、运行态失败隔离、按实例打开通道、两种来源的跳转及返回。
+- [x] **Live。** 普通成员开启主题后在 `/overview`、`/plugins`、`/settings/profile` 间切换并强刷。超管从冷缓存打开 YOLO 的 README，切到运行态，展开通道，再从对应操作跳至具体实例、池、GPU 与项目绑定。打开连接和部署弹窗，核对首次加载、关闭与焦点。
+- [x] **Perf。** 两侧运行 `pnpm --filter web build`，记录冷启动至目录可操作、再到 README 可读的全部实际加载 JS 字节（含同步依赖、动态 chunk，按 URL 去重）、耗时、挂载组件与网络请求。两段期间 `/api/v1/admin/ml-integrations/*` 和 `/api/v1/settings/plugins` 请求均须为 0，默认已挂载的重型关闭态弹窗为 0。首屏 JS 总量不得增加；可交互耗时中位数回退超过两侧较大样本极差时拒收。单文件行数和单个入口 chunk 大小仅作诊断，不作为合入条件。
 
 ## PR-04a 局域网接入、可选认证与安装身份
 

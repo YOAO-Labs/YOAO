@@ -75,3 +75,23 @@
   - DataManager export modal (`admin`): `COCO` absent, `YOLO` present, clicked「接入自定义格式插件」-> modal closed (`modalOpen = false`) and navigated to `/plugins?cat=format_adapter`. Re-enabled `COCO` -> `RESTORED_FORMATS: 10, has_coco = True`.
   - Role direct-link checks: `pm`, `anno`, `viewer` visiting `/settings/system?tab=imports` all redirected to `/settings/profile`; `anno` and `viewer` on `/plugins` saw `0` built-in formats.
   - Design Gate screenshots inspected: `admin-plugins-catalog.png`, `admin-settings-imports.png`, `admin-settings-builtin-formats.png`, `admin-dm-export-modal.png` (flat divided rows, zero nested cards, semantic tokens).
+
+### PR-03 — 按功能域重组市场，按需加载运行态
+
+- **Pre-change Baseline (`4b922f249`, built `apps/web/dist`, 5 cold runs via `pr03_perf_probe.py`)**:
+  - Cold `/plugins` catalog: `3,696,870 B` decoded JS (54 files), median `1686.6 ms` (range `1675.1–1689.8 ms`, incl. 1200ms settle), `/api/v1/admin/ml-integrations/*`: `1/run` (`plugins/installations`), `/api/v1/settings/plugins`: `1/run`, closed heavy modals mounted in JSX: `12`.
+  - Cold YOLO README: `3,696,870 B` decoded JS (54 files), median `1341.0 ms` (range `1332.0–1345.7 ms`, incl. 1200ms settle), `/api/v1/admin/ml-integrations/*`: `5/run` (`runtime-snapshot`, `gpu-resources`, `topology`, `all`, `overview`).
+  - Diagnostic bundle size: `PluginMarketPage` chunk `504.28 kB` (`index.js` `741.55 kB`).
+- **Unit & Lint**:
+  - `pnpm --filter web test src/pages/PluginMarket/PluginMarketPage.test.tsx src/pages/PluginMarket/ActiveThemePluginHost.test.tsx src/pages/PluginMarket/PluginGovernanceDetailModal.test.tsx src/pages/PluginMarket/PluginInferenceRuntimeSection.test.tsx src/pages/ModelMarket/RegisteredBackendsTab.test.tsx src/pages/ModelMarket/marketUrlState.test.ts` → **110/110 passed** (7 test files).
+  - `pnpm --filter web typecheck` → **0 errors**.
+  - `pnpm --filter web lint:css-tokens` & `pnpm --filter web lint` → **0 errors**.
+  - `pnpm --filter web build` → **succeeded** (`PluginDetailView` `60K`, `PluginGovernanceTable` `15K`, `index` `704K`).
+- **Perf (Post-change, built `apps/web/dist`, 5 cold runs via `pr03_perf_probe.py`)**:
+  - Cold `/plugins` catalog: **`3,357,661 B`** decoded JS (50 files, **-339,209 B / -9.2%**), median `1697.3 ms` (range `1688.3–1842.2 ms`, within larger sample range `153.9 ms`; note +10.7 ms delta << 153.9 ms range), `/api/v1/admin/ml-integrations/*`: **`[0,0,0,0,0]`**, `/api/v1/settings/plugins`: **`[0,0,0,0,0]`**, closed dialogs mounted: **`[0,0,0,0,0]`**.
+  - Cold YOLO README: **`3,616,234 B`** decoded JS (56 files, **-80,636 B / -2.2%**), `/api/v1/admin/ml-integrations/*`: **`[0,0,0,0,0]`**, `/api/v1/settings/plugins`: **`[0,0,0,0,0]`**.
+- **Live (`agent-browser` on isolated `dev:worktree` `:3100`)**:
+  - Employee (`anno`): domain order `["外观与工作台预设","通知与协作","数据与格式扩展","AI 推理与训练"]`; toggling `GitHub` theme ON injects `#yoao-active-theme-plugin` (`1629` chars) and persists `ui.active_theme_plugin = "yoao.theme.github"`; SPA navigation `/plugins -> /overview` and hard reload on `/settings/profile` both retain `#yoao-active-theme-plugin`; toggling OFF removes style and persists across reload.
+  - Project Admin (`pm`): manager domain order `["AI 推理与训练","数据与格式扩展","通知与协作","外观与工作台预设"]`, no `连接已有服务` button.
+  - Super Admin (`admin`): manager domain order, `0` closed dialogs on load, `连接已有服务` opens `FormatAdapterConnectModal` (`接入格式适配器端点`) and `Escape` restores focus to `连接已有服务`; `Ultralytics YOLO` README → `部署与启动` (`pTab=setup`) renders `实例就绪检查与运行态入口` with Model Market deep links (`instance_id=11111111-1111-4111-8111-111111111101`, `registry_view=gpu`, `registry_view=projects`, `tab=registry`) and collapsible `远端推理数据通道`; `宿主机容器部署` opens `PluginDeployModal` and `Escape` restores focus.
+  - Design Gate screenshots inspected: `admin-plugins-domains.png`, `pm-plugins-domains.png`, `admin-connect-modal.png`, `admin-ultralytics-yolo-setup.png`, `admin-deploy-modal.png` (flat divided sections, single-layer cards, zero nested card chrome, semantic tokens).

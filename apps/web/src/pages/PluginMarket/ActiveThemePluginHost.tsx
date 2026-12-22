@@ -194,7 +194,7 @@ export function ActiveThemePluginHost(): null {
     );
     if (customMatch) {
       applyDeclarativeThemeStyle(customPrefToCatalogItem(customMatch).themePayload);
-      return () => applyDeclarativeThemeStyle(null);
+      return;
     }
 
     const matchedOfficial = mergedOfficialCatalog.find(
@@ -202,8 +202,9 @@ export function ActiveThemePluginHost(): null {
         item.category === "ui_theme" && item.catalogId === activeId,
     );
     applyDeclarativeThemeStyle(matchedOfficial?.themePayload ?? null);
-    return () => applyDeclarativeThemeStyle(null);
   }, [activeId, prefsQ.data, mergedOfficialCatalog]);
+
+  useEffect(() => () => applyDeclarativeThemeStyle(null), []);
 
   return null;
 }

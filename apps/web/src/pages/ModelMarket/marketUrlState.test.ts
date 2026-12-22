@@ -6,6 +6,7 @@ import {
   CATALOG_URL_DEFAULTS,
   PROJECT_ADMIN_REGISTRY_VIEWS,
   REGISTRY_URL_DEFAULTS,
+  buildModelMarketRegistryHref,
   catalogUrlCodec,
   parseCatalogUrlWithIssues,
   focusPatchFor,
@@ -330,5 +331,21 @@ describe("导航辅助", () => {
     expect(issueResetPatch(MARKET_URL_KEYS.poolHealth)).toEqual({ poolHealth: "all" });
     expect(issueResetPatch(MARKET_URL_KEYS.bindingView)).toEqual({ bindingView: "by-project" });
     expect(issueResetPatch("tab")).toBeNull();
+  });
+
+  it("buildModelMarketRegistryHref 复用 focusPatchFor 与注册页编解码生成定位链接", () => {
+    expect(buildModelMarketRegistryHref()).toBe("/model-market?tab=registry");
+    expect(buildModelMarketRegistryHref(focusPatchFor("instance", "bk-1"))).toBe(
+      "/model-market?tab=registry&registry_view=instances&instance_id=bk-1",
+    );
+    expect(buildModelMarketRegistryHref(focusPatchFor("pool", "pool-1"))).toBe(
+      "/model-market?tab=registry&pool_id=pool-1",
+    );
+    expect(buildModelMarketRegistryHref(focusPatchFor("gpu", "gpu-0"))).toBe(
+      "/model-market?tab=registry&registry_view=gpu&gpu_id=gpu-0",
+    );
+    expect(buildModelMarketRegistryHref({ registryView: "projects", bindingPool: "pool-1" })).toBe(
+      "/model-market?tab=registry&registry_view=projects&binding_pool=pool-1",
+    );
   });
 });

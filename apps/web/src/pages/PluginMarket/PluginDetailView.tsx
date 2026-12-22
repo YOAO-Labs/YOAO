@@ -2,11 +2,6 @@ import { Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import type {
-  GlobalBackendItem,
-  GPUArbiterResourceItem,
-  MLIntegrationsOverview,
-} from "@/api/adminMlIntegrations";
 import type { PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import type { ManageablePluginInstanceOut } from "@/api/plugins";
 import MarkdownView from "@/components/markdown/MarkdownView";
@@ -30,7 +25,6 @@ import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 
-import type { Diagnostic, RuntimeTopologyViewModel } from "../ModelMarket/runtimeTopology";
 import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
 import type { PluginContainerDeployTarget } from "./PluginDeployJobViews";
 import {
@@ -358,16 +352,6 @@ export interface PluginPowerSwitchState {
   onToggle: (nextChecked: boolean) => void;
 }
 
-export interface PluginInferenceRuntimeContext {
-  backends: readonly GlobalBackendItem[];
-  vm: RuntimeTopologyViewModel | null;
-  gpuResources: readonly GPUArbiterResourceItem[] | null;
-  overview: MLIntegrationsOverview | null;
-  diagnostics: readonly Diagnostic[];
-  loading: boolean;
-  onRefresh: () => void;
-}
-
 export interface PluginDetailViewProps {
   item: StaticCatalogPluginManifest;
   activeTab: PluginDetailTab;
@@ -413,7 +397,7 @@ export interface PluginDetailViewProps {
   onOpenRegister: (prefill: PlatformRegisterPrefill) => void;
   onOpenDeploy?: (target: PluginContainerDeployTarget) => void;
   onRemoveUrlPlugin?: (catalogId: string) => void;
-  inferenceRuntimeContext?: PluginInferenceRuntimeContext | null;
+  onRefreshInferenceRuntime?: () => void;
   onRefreshRemotePlugin?: () => void;
   refreshingRemotePlugin?: boolean;
 }
@@ -457,7 +441,7 @@ export function PluginDetailView({
   onOpenRegister,
   onOpenDeploy,
   onRemoveUrlPlugin,
-  inferenceRuntimeContext = null,
+  onRefreshInferenceRuntime,
   onRefreshRemotePlugin,
   refreshingRemotePlugin = false,
 }: PluginDetailViewProps): ReactNode {
@@ -625,12 +609,31 @@ export function PluginDetailView({
         </Link>
       );
     } else if (isSuperAdmin && !isBuiltinFormat && effectiveActiveTab !== "setup") {
-      usageAction = (
-        <Button type="button" size="sm" variant="primary" onClick={() => onTabChange("setup")}>
-          <Icon name="slidersHorizontal" size={13} />
-          {isNotif ? "前往平台接入" : "前往部署与启动"}
-        </Button>
-      );
+      if (item.category === "format_adapter") {
+        usageAction = backendMatch ? (
+          <Button type="button" size="sm" variant="default" onClick={() => onTabChange("setup")}>
+            <Icon name="slidersHorizontal" size={13} />
+            管理
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
+          >
+            <Icon name="link" size={13} />
+            连接已有服务
+          </Button>
+        );
+      } else {
+        usageAction = (
+          <Button type="button" size="sm" variant="primary" onClick={() => onTabChange("setup")}>
+            <Icon name="slidersHorizontal" size={13} />
+            {isNotif ? "前往平台接入" : "前往部署与启动"}
+          </Button>
+        );
+      }
     }
   }
 
@@ -1397,19 +1400,12 @@ export function PluginDetailView({
 
                 {item.category === "inference" &&
                   isSuperAdmin &&
-                  inferenceRuntimeContext &&
                   matchingAdminEntries.length > 0 && (
                     <PluginInferenceRuntimeSection
                       pluginName={item.displayName}
                       entries={matchingAdminEntries}
-                      backends={inferenceRuntimeContext.backends}
-                      vm={inferenceRuntimeContext.vm}
-                      gpuResources={inferenceRuntimeContext.gpuResources}
-                      overview={inferenceRuntimeContext.overview}
-                      diagnostics={inferenceRuntimeContext.diagnostics}
-                      loading={inferenceRuntimeContext.loading}
                       isSuperAdmin={isSuperAdmin}
-                      onRefresh={inferenceRuntimeContext.onRefresh}
+                      onRefresh={() => onRefreshInferenceRuntime?.()}
                     />
                   )}
 
@@ -1581,7 +1577,7 @@ export function PluginDetailView({
                           onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
                         >
                           <Icon name="link" size={13} />
-                          接入格式适配器端点
+                          连接已有服务
                         </Button>
                       )}
 

@@ -133,7 +133,7 @@ export function toCatalogManifestFromUrl(
               : undefined,
       projectActionHref:
         extPoint === "inference"
-          ? "/models"
+          ? "/model-market?tab=registry&registry_view=projects"
           : extPoint === "trainer"
             ? "/training"
             : extPoint === "format_adapter"
@@ -335,7 +335,7 @@ export function UrlPluginInstallModal({
                 : undefined,
         projectActionHref:
           manualCategory === "inference"
-            ? "/models"
+            ? "/model-market?tab=registry&registry_view=projects"
             : manualCategory === "trainer"
               ? "/training"
               : manualCategory === "format_adapter"

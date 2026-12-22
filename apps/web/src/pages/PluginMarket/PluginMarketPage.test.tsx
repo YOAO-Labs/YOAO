@@ -666,10 +666,12 @@ describe("PluginMarketPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /检测仓库清单/ }));
     fireEvent.click(await screen.findByRole("button", { name: /添加到插件目录/ }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /接入格式适配器端点/ }));
-    const nameInput = (await screen.findByLabelText("显示名称")) as HTMLInputElement;
+    expect(await screen.findByText("自定义目录插件")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /连接已有服务/ }));
+    const dialog = await screen.findByRole("dialog");
+    const nameInput = within(dialog).getByLabelText("显示名称") as HTMLInputElement;
     expect(nameInput.value).toBe("Acme LabelMe");
-    expect(screen.queryByText("扩展点类型")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("扩展点类型")).not.toBeInTheDocument();
   });
 
   it("shows deployed instances tab for project_admin and starts vetted plugins without governance actions", async () => {
@@ -1743,12 +1745,10 @@ describe("PluginMarketPage", () => {
     fireEvent.click(syncBtn);
 
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
-    const officialHeading = await screen.findByRole("heading", { name: "官方插件" });
-    const officialSection = officialHeading.closest("section") as HTMLElement;
     const pageHeader = screen
       .getByRole("heading", { name: "插件市场" })
       .closest("header") as HTMLElement;
-    expect(within(officialSection).getByText("YOAO-Plugins@abc1234")).toBeInTheDocument();
+    expect(await screen.findByText("YOAO-Plugins@abc1234")).toBeInTheDocument();
     expect(within(pageHeader).queryByText("YOAO-Plugins@abc1234")).not.toBeInTheDocument();
     expect(await screen.findByText("Solarized")).toBeInTheDocument();
     expect(screen.getByText("CVAT 快捷键")).toBeInTheDocument();
@@ -2050,27 +2050,29 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?plugin=libreyolo&pTab=setup");
 
-    expect(await screen.findByText("实例运行态、GPU 仲裁与项目绑定")).toBeInTheDocument();
-    expect(screen.getByText("http://10.0.0.17:8006")).toBeInTheDocument();
+    expect(await screen.findByText("实例就绪检查与运行态入口")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /卸载模型/ })).not.toBeInTheDocument();
 
-    const poolLink = screen.getByRole("link", { name: "检测主服务池" });
+    const poolLink = await screen.findByRole("link", { name: /服务池：检测主服务池/ });
     expect(poolLink).toHaveAttribute("href", "/model-market?tab=registry&pool_id=pool-yolo-1");
-
-    expect(screen.getByText("gpu-node-a")).toBeInTheDocument();
-    expect(screen.getByText(/6,000 \/ 18,000 MiB/)).toBeInTheDocument();
-    expect(screen.getByText("仅监控（不签发凭证）")).toBeInTheDocument();
-
-    const projectLink = screen.getByRole("link", { name: /城市道路质检/ });
-    expect(projectLink).toHaveAttribute("href", "/projects/proj-road-1/settings/ml-backends");
-
-    expect(screen.getByText(/GPU 资源「gpu-node-a」存在告警/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /卸载模型/ })).toBeDisabled();
+    expect(screen.getByRole("link", { name: /流量与卸载/ })).toHaveAttribute(
+      "href",
+      "/model-market?tab=registry&registry_view=instances&instance_id=reg-libreyolo-1",
+    );
+    expect(screen.getByRole("link", { name: /GPU 仲裁/ })).toHaveAttribute(
+      "href",
+      "/model-market?tab=registry&registry_view=gpu&gpu_id=gpu-node-a",
+    );
+    expect(screen.getByRole("link", { name: /项目绑定/ })).toHaveAttribute(
+      "href",
+      "/model-market?tab=registry&registry_view=projects&binding_pool=pool-yolo-1",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: /健康检查/ }));
     await waitFor(() => expect(healthSpy).toHaveBeenCalledWith("reg-libreyolo-1"));
   });
 
-  it("renders sidebar-driven 插件/实例 views without top-level tabs, keeps 插件目录/已启用 segmented control, category filter inside FilterPanel, and splits 官方插件 vs 第三方插件", async () => {
+  it("groups catalog by functional domain with source badges and visible format connect action", async () => {
     useAuthStore.setState({
       user: {
         id: "u-admin-layout",
@@ -2136,7 +2138,10 @@ describe("PluginMarketPage", () => {
     const user = userEvent.setup();
     const { unmount } = renderMarket("/plugins");
 
-    const officialHeading = await screen.findByRole("heading", { name: "官方插件" });
+    const aiHeading = await screen.findByRole("heading", { name: "AI 推理与训练" });
+    expect(screen.getByRole("heading", { name: "数据与格式扩展" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "通知与协作" })).toBeInTheDocument();
+    const appearanceHeading = screen.getByRole("heading", { name: "外观与工作台预设" });
     expect(screen.queryByRole("tablist", { name: "插件市场视图" })).not.toBeInTheDocument();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     const catalogHeader = screen
@@ -2150,12 +2155,12 @@ describe("PluginMarketPage", () => {
     expect(enabledRadio).toHaveTextContent("2");
     expect(screen.queryByRole("radio", { name: "外观主题" })).not.toBeInTheDocument();
 
-    const officialSection = officialHeading.closest("section") as HTMLElement;
-    const thirdPartySection = screen
-      .getByRole("heading", { name: "第三方插件" })
-      .closest("section") as HTMLElement;
-    expect(within(officialSection).getByText("GitHub")).toBeInTheDocument();
-    expect(within(thirdPartySection).getByText("Sunset 自定义主题")).toBeInTheDocument();
+    const appearanceSection = appearanceHeading.closest("section") as HTMLElement;
+    expect(within(appearanceSection).getByText("GitHub")).toBeInTheDocument();
+    expect(within(appearanceSection).getByText("Sunset 自定义主题")).toBeInTheDocument();
+    expect(within(appearanceSection).getAllByText("官方").length).toBeGreaterThan(0);
+    expect(within(appearanceSection).getAllByText("第三方").length).toBeGreaterThan(0);
+    expect(aiHeading.closest("section")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: /筛选/ }));
     const categoryCombo = await screen.findByRole("combobox", { name: "插件类型" });
@@ -2163,9 +2168,9 @@ describe("PluginMarketPage", () => {
     await user.click(await screen.findByRole("option", { name: "外观主题" }));
 
     expect(await screen.findByText("类型")).toBeInTheDocument();
-    expect(within(officialSection).getByText("GitHub")).toBeInTheDocument();
-    expect(within(officialSection).queryByText("Ultralytics YOLO")).not.toBeInTheDocument();
-    expect(within(thirdPartySection).getByText("Sunset 自定义主题")).toBeInTheDocument();
+    expect(within(appearanceSection).getByText("GitHub")).toBeInTheDocument();
+    expect(screen.queryByText("Ultralytics YOLO")).not.toBeInTheDocument();
+    expect(within(appearanceSection).getByText("Sunset 自定义主题")).toBeInTheDocument();
 
     await user.click(enabledRadio);
     expect(await screen.findByRole("radio", { name: /已启用/ })).toHaveAttribute(
@@ -2183,7 +2188,7 @@ describe("PluginMarketPage", () => {
       .getByRole("heading", { name: "插件市场" })
       .closest("header") as HTMLElement;
     expect(within(instancesHeader).getByText("实例")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "官方插件" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "AI 推理与训练" })).not.toBeInTheDocument();
   });
 
   it("resets #workspace-content scrollTop to 0 when opening plugin detail from scrolled list and restores on back", async () => {
@@ -2201,7 +2206,7 @@ describe("PluginMarketPage", () => {
       expect(workspaceMain.scrollTop).toBe(0);
 
       fireEvent.click(screen.getByText("返回插件目录"));
-      expect(await screen.findByText("官方插件")).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "AI 推理与训练" })).toBeInTheDocument();
       expect(workspaceMain.scrollTop).toBe(1267);
     } finally {
       workspaceMain.remove();
@@ -3974,5 +3979,154 @@ describe("PluginMarketPage", () => {
     expect(screen.queryByRole("region", { name: "远端推理数据通道" })).not.toBeInTheDocument();
     expect(listSpy).not.toHaveBeenCalled();
     expect(getSpy).not.toHaveBeenCalled();
+  });
+
+  it("orders domains by role (!isManager prioritizes personal domains; super_admin & project_admin keep manager order)", async () => {
+    vi.spyOn(pluginsApi, "listManageableInstances").mockResolvedValue([]);
+    for (const [role, expectedOrder] of [
+      ["super_admin", ["AI 推理与训练", "数据与格式扩展", "通知与协作", "外观与工作台预设"]],
+      ["project_admin", ["AI 推理与训练", "数据与格式扩展", "通知与协作", "外观与工作台预设"]],
+      ["employee", ["外观与工作台预设", "通知与协作", "数据与格式扩展", "AI 推理与训练"]],
+      ["viewer", ["外观与工作台预设", "通知与协作", "数据与格式扩展", "AI 推理与训练"]],
+    ] as const) {
+      useAuthStore.setState({
+        user: {
+          id: `u-${role}`,
+          username: role,
+          display_name: role,
+          email: `${role}@example.com`,
+          role,
+          is_active: true,
+          permissions: [],
+        } as never,
+      });
+
+      const { unmount } = renderMarket("/plugins");
+      await screen.findByRole("heading", { name: expectedOrder[0] });
+      const headings = screen
+        .getAllByRole("heading", { level: 2 })
+        .map((h) => h.textContent?.trim());
+      expect(headings).toEqual([...expectedOrder]);
+      unmount();
+    }
+  });
+
+  it("fires zero ml-integrations and settings/plugins queries during super_admin cold catalog and README browse", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-admin-cold",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+    const infListSpy = vi.spyOn(adminInferencePluginsApi, "list");
+    const topologySpy = vi.spyOn(adminMlIntegrationsApi, "topology");
+    const listAllSpy = vi.spyOn(adminMlIntegrationsApi, "listAll");
+    const gpuSpy = vi.spyOn(adminMlIntegrationsApi, "gpuResources");
+    const overviewSpy = vi.spyOn(adminMlIntegrationsApi, "overview");
+    const snapshotSpy = vi.spyOn(adminMlIntegrationsApi, "runtimeSnapshot");
+    const settingsSpy = vi.spyOn(pluginSettingsApi, "get");
+
+    renderMarket("/plugins");
+    expect(await screen.findByRole("heading", { name: "AI 推理与训练" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("dialog")).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "详情：Ultralytics YOLO README" }));
+    expect(await screen.findByRole("tab", { name: /README 文档/ })).toBeInTheDocument();
+
+    expect(infListSpy).not.toHaveBeenCalled();
+    expect(topologySpy).not.toHaveBeenCalled();
+    expect(listAllSpy).not.toHaveBeenCalled();
+    expect(gpuSpy).not.toHaveBeenCalled();
+    expect(overviewSpy).not.toHaveBeenCalled();
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(settingsSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps ActiveThemePluginHost as sole theme injector across route switches without clearing style", async () => {
+    useAuthStore.setState({
+      token: "tok",
+      user: {
+        id: "u-emp-theme",
+        username: "emp",
+        display_name: "标注员",
+        email: "emp@example.com",
+        role: "employee",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+    vi.spyOn(authApi, "getPreferences").mockResolvedValue({
+      ui: {
+        active_theme_plugin: null,
+        installed_frontend_plugins: [],
+        custom_url_plugins: [],
+      },
+    } as never);
+    vi.spyOn(authApi, "updatePreferences").mockResolvedValue({} as never);
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const router = createMemoryRouter(
+      [
+        { path: "/plugins", element: <PluginMarketPage /> },
+        { path: "/overview", element: <div>Overview Page</div> },
+      ],
+      { initialEntries: ["/plugins"] },
+    );
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ActiveThemePluginHost />
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const githubSwitch = await screen.findByRole("switch", { name: "开关：GitHub" });
+    fireEvent.click(githubSwitch);
+
+    await waitFor(() => {
+      expect(document.getElementById("yoao-active-theme-plugin")?.textContent).toContain("#ffffff");
+    });
+
+    await router.navigate("/overview");
+    expect(await screen.findByText("Overview Page")).toBeInTheDocument();
+    expect(document.getElementById("yoao-active-theme-plugin")?.textContent).toContain("#ffffff");
+  });
+
+  it("fixes /models dead links to /model-market?tab=registry&registry_view=projects for URL and manual inference entries", async () => {
+    const { toCatalogManifestFromUrl } = await import("./UrlPluginInstallModal");
+    const fromUrl = toCatalogManifestFromUrl({
+      ok: true,
+      source_url: "https://github.com/acme/inf-v2",
+      normalized_source: "github:acme/inf-v2@main",
+      needs_approval: true,
+      grants: [],
+      files: [],
+      manifest: {
+        manifest_schema: "yoao-extension-manifest/v1",
+        plugin_id: "acme.inf",
+        display_name: "Acme Inf",
+        version: "1.0.0",
+        extension_point: "inference",
+        protocol_version: "yoao-inference/v2",
+        capabilities: ["detection"],
+        publisher: "Acme",
+        license: "MIT",
+        description: "Acme inference plugin",
+      },
+      raw_manifest_json: "{}",
+    });
+    expect(fromUrl?.category).toBe("inference");
+    if (fromUrl?.category === "inference") {
+      expect(fromUrl.backendBinding.projectActionHref).toBe(
+        "/model-market?tab=registry&registry_view=projects",
+      );
+    }
   });
 });
