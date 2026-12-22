@@ -515,6 +515,190 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
   });
 });
 
+describe("PluginGovernanceDetailModal (container recovery)", () => {
+  beforeEach(() => {
+    vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({
+      gpu_arbiter_global_mode: "enforce",
+      gpu_arbiter_rollout_enabled: true,
+      items: [],
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({ items: [] });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("binds recovery cancellation and audited takeover to the observed installation", async () => {
+    const instId = "11111111-1111-4111-8111-111111111111";
+    const nodeId = "22222222-2222-4222-8222-222222222222";
+    const bootId = "33333333-3333-4333-8333-333333333333";
+    const containerId = "a".repeat(64);
+    const installation = buildInstallation(instId, 3);
+    installation.installation.desired_state = "running";
+    installation.installation.intent_revision = 2;
+    installation.installation.owner_node_id = nodeId;
+    installation.installation.manifest.resource.device = "cuda";
+    installation.installation.resource = {
+      logical_device: "cuda:0",
+      gpu_resource_id: "gpu-0",
+      physical_gpu_uuid: "GPU-11111111-1111-1111-1111-111111111111",
+    };
+    const [entry] = normalizeInstalledPlugins({
+      inference: [installation],
+      trainers: [],
+      channels: [],
+      formats: [],
+    });
+    const setDesiredSpy = vi
+      .spyOn(adminInferencePluginsApi, "setDesiredState")
+      .mockResolvedValue(installation);
+    const preflightSpy = vi
+      .spyOn(adminPluginDeploymentsApi, "getLegacyTakeoverPreflight")
+      .mockResolvedValue({
+        installation_id: instId,
+        expected_revision: 3,
+        expected_intent_revision: 2,
+        status: "active",
+        desired_state: "running",
+        execution_mode: "container",
+        owner_node_id: nodeId,
+        deployment: "gpu-host",
+        runner_id: "runner-1",
+        current_host_boot_id: bootId,
+        kernel_boot_time: "2026-12-22T06:00:00Z",
+        container_id: containerId,
+        container_running: false,
+        has_live_pids: false,
+        host_port: 18100,
+        host_port_free: true,
+        eligible: true,
+        checks: [
+          {
+            key: "missing_host_boot_id",
+            label: "缺少历史 host_boot_id",
+            passed: true,
+            message: "确认缺少历史 host_boot_id",
+          },
+          {
+            key: "cgroup_zero_live_pids",
+            label: "原容器 cgroup 零存活进程",
+            passed: true,
+            message: "0 PIDs",
+          },
+        ],
+        blocking_reasons: [],
+      });
+    const takeoverSpy = vi
+      .spyOn(adminPluginDeploymentsApi, "triggerLegacyHostRebootTakeover")
+      .mockResolvedValue(
+        buildJob({ action: "recover_inference_container", deployment: "gpu-host" }),
+      );
+
+    const legacyStatus: PluginDeployerStatusOut = {
+      available: true,
+      allowed_image_hosts: ["ghcr.io"],
+      allowed_ports: [18100],
+      available_gpus: [],
+      owned_installations: [instId],
+      requires_inspection: false,
+      nodes: [
+        {
+          deployment: "gpu-host",
+          node_id: nodeId,
+          runner_id: "runner-1",
+          host_boot_id: bootId,
+          transport: "local",
+          online: true,
+          available: true,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18100],
+          available_gpus: [],
+          owned_installations: [instId],
+          observed_containers: [
+            {
+              installation_id: instId,
+              container_id: containerId,
+              running: false,
+              status: "exited",
+              exit_code: 255,
+              recorded_host_boot_id: null,
+              current_host_boot_id: bootId,
+              has_live_pids: false,
+            },
+          ],
+          requires_inspection: false,
+          last_seen_at: "2026-12-22T06:05:00Z",
+        },
+      ],
+      jobs: [],
+    };
+
+    const onViewLogs = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <GovernanceInstanceDetailModal
+          entry={entry}
+          open
+          isSuperAdmin
+          deployerStatus={legacyStatus}
+          onViewContainerLogs={onViewLogs}
+          onClose={vi.fn()}
+          onApproveInferenceAssets={vi.fn()}
+          onUpdateChannel={vi.fn()}
+          onProbe={vi.fn()}
+          probing={false}
+          probeMessage={null}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("三态治理与异常恢复")).toBeTruthy();
+    expect(screen.getByText("期望运行")).toBeTruthy();
+    expect(screen.getByText("容器已退出 (255)")).toBeTruthy();
+    expect(screen.getByText("阻塞：缺少启动 ID")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看容器日志（只读）" }));
+    expect(onViewLogs).toHaveBeenCalledWith(entry);
+
+    fireEvent.click(screen.getByRole("button", { name: "只读预检存量接管" }));
+    await waitFor(() => {
+      expect(preflightSpy).toHaveBeenCalledWith(instId);
+      expect(screen.getByText(/存量接管只读预检清单（全部通过）/)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "授权一次性接管并写入新启动 ID" }));
+    expect(takeoverSpy).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/审计原因/), { target: { value: "   " } });
+    const confirm = screen.getByRole("button", { name: "确认超管一次性接管" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/审计原因/), { target: { value: "已核实宿主机重启" } });
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(takeoverSpy).toHaveBeenCalledWith(
+        instId,
+        expect.objectContaining({
+          expected_revision: 3,
+          expected_intent_revision: 2,
+          container_id: containerId,
+          owner_node_id: nodeId,
+          current_host_boot_id: bootId,
+          deployment: "gpu-host",
+          reason: "已核实宿主机重启",
+        }),
+      );
+    });
+
+    await screen.findByText(/已签发一次性存量接管任务/);
+    fireEvent.click(screen.getByRole("button", { name: "取消自动恢复" }));
+    await waitFor(() => {
+      expect(setDesiredSpy).toHaveBeenCalledWith(instId, 3, "stopped", 2);
+    });
+  });
+});
+
 describe("PluginGovernanceDetailModal (remote data channel guards)", () => {
   beforeEach(() => {
     vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({

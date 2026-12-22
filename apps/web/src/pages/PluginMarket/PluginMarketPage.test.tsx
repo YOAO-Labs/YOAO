@@ -6,7 +6,7 @@ import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginMarketPage } from "./PluginMarketPage";
 import { ActiveThemePluginHost } from "./ActiveThemePluginHost";
-import { buildInstallation, buildStatus } from "./inferenceUpdateFixtures";
+import { buildInstallation, buildJob, buildStatus } from "./inferenceUpdateFixtures";
 import { canonicalJsonSha256 } from "./pluginCanonicalHash";
 import { authApi } from "@/api/auth";
 import { pluginsApi } from "@/api/plugins";
@@ -4363,6 +4363,61 @@ describe("PluginMarketPage", () => {
     expect(screen.queryByRole("button", { name: /迁移旧目录/ })).toBeNull();
     expect(upsertSpy).not.toHaveBeenCalled();
     expect(window.localStorage.getItem("yoao:plugin-market:custom-catalog:v1")).toBe(legacyValue);
+  });
+
+  it("shows recovery backoff and lets an admin acknowledge the matching inspection", async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const installation = buildInstallation("gpu-1", 3, "disabled");
+    installation.installation.desired_state = "running";
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([installation]);
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({ items: [] });
+    const queued = buildJob({
+      action: "recover_inference_container",
+      request_summary: { installation_id: "gpu-1" },
+      attempt_count: 2,
+      max_attempts: 5,
+      next_attempt_at: "2026-12-22T10:05:00Z",
+    });
+    const blocked = buildJob({
+      ...queued,
+      status: "failed",
+      requires_inspection: true,
+      next_attempt_at: null,
+      blocker_code: "evidence_conflict",
+    });
+    const status = {
+      available: true,
+      allowed_image_hosts: [],
+      allowed_ports: [],
+      available_gpus: [],
+      owned_installations: ["gpu-1"],
+      requires_inspection: false,
+      jobs: [queued],
+    };
+    const getStatus = vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue(status);
+    const acknowledge = vi
+      .spyOn(adminPluginDeploymentsApi, "acknowledgeJob")
+      .mockResolvedValue({ ...blocked, requires_inspection: false });
+
+    renderMarket("/plugins?tab=governance");
+    expect(await screen.findByText("退避等待（2/5）")).toBeInTheDocument();
+    expect(screen.getByText("期望运行")).toBeInTheDocument();
+
+    getStatus.mockResolvedValue({
+      ...status,
+      jobs: [
+        buildJob({ ...blocked, id: "other", request_summary: { installation_id: "gpu-2" } }),
+        blocked,
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByText("阻塞：需人工核查")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "RapidOCR gpu-1" }));
+    const section = await screen.findByRole("region", { name: "三态治理与异常恢复" });
+    expect(within(section).getByText("离线终止或镜像证据冲突，需人工核查")).toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "确认已核查并解除阻塞" }));
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(blocked.id));
   });
 
   it("supports single-confirmation async removal with 正在移除 and 继续核对 for uncertain jobs", async () => {

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactN
 import { Link } from "react-router-dom";
 
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
-import type { PluginDeployJobOut } from "@/api/adminPluginDeployments";
+import type { PluginDeployerStatusOut, PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import type { ManageablePluginInstanceOut } from "@/api/plugins";
 import MarkdownView from "@/components/markdown/MarkdownView";
 import { Spinner } from "@/components/shadcn/ui/spinner";
@@ -359,7 +359,7 @@ export interface PluginDetailViewProps {
   recheckingRemovalId?: string | null;
   sourceProjectId?: string | null;
   startingInstanceKey?: string | null;
-  deployerAvailable?: boolean;
+  deployerStatus: PluginDeployerStatusOut | null;
   ownedContainerIds?: ReadonlySet<string>;
   recentDeployJobs?: readonly PluginDeployJobOut[];
   deletingDeployJobId?: string | null;
@@ -422,7 +422,7 @@ export function PluginDetailView({
   recheckingRemovalId = null,
   sourceProjectId = null,
   startingInstanceKey = null,
-  deployerAvailable = false,
+  deployerStatus,
   ownedContainerIds,
   recentDeployJobs = [],
   deletingDeployJobId = null,
@@ -744,7 +744,9 @@ export function PluginDetailView({
     const isInfContainer =
       entry.extensionPoint === "inference" && entry.runtimeKind === "container";
     const runnerOwns =
-      isInfContainer && deployerAvailable && Boolean(ownedContainerIds?.has(entry.primaryId));
+      isInfContainer &&
+      deployerStatus?.available &&
+      Boolean(ownedContainerIds?.has(entry.primaryId));
 
     if (isActive) {
       if (entry.extensionPoint === "format_adapter" && !entry.canDisable) {
@@ -1475,6 +1477,7 @@ export function PluginDetailView({
                       pluginName={item.displayName}
                       entries={matchingAdminEntries}
                       isSuperAdmin={isSuperAdmin}
+                      deployerStatus={deployerStatus}
                       removalJobsByInstallation={removalJobsByInstallation}
                       recheckingRemovalId={recheckingRemovalId}
                       onOpenDetail={onOpenEntryDetail}

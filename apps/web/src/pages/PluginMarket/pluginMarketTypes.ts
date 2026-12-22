@@ -6,9 +6,13 @@ import {
   resolveInferencePluginSummary,
   type ManagedModelCompatibility,
   type PluginDesiredState,
-  type PluginInstallationRecoveryFields,
   type PluginInstallationResponse,
 } from "@/api/adminInferencePlugins";
+import type {
+  PluginDeployerStatusOut,
+  PluginDeployJobOut,
+  RunnerObservedContainerOut,
+} from "@/api/adminPluginDeployments";
 import type { BuiltinFormatVariant } from "@/api/generated/types.gen";
 import type {
   CustomThemePluginPreference,
@@ -489,6 +493,166 @@ export function formatSourceTierFilterLabel(tier: ExternalPluginSourceTier): str
       return _exhaustive;
     }
   }
+}
+
+export interface InferenceRecoveryPresentation {
+  desiredState: PluginDesiredState;
+  desiredLabel: string;
+  intentRevision: number;
+  actualLabel: string;
+  actualVariant: "success" | "warning" | "danger" | "default" | "accent";
+  recoveryLabel: string | null;
+  recoveryDetail: string | null;
+  recoveryVariant: "success" | "warning" | "danger" | "default" | "accent";
+  recoveryJob: PluginDeployJobOut | null;
+  observedContainer: RunnerObservedContainerOut | null;
+  needsLegacyTakeover: boolean;
+}
+
+const DEPENDENCY_LABELS: Readonly<Record<string, string>> = {
+  docker: "Docker 守护进程",
+  nvidia_gpu: "NVIDIA 驱动与 GPU",
+  host_boot_id: "宿主机启动标识",
+  platform_api: "平台控制面 API",
+  token_expiry_high_water: "旧令牌有效期围栏",
+};
+
+const BLOCKER_LABELS: Readonly<Record<string, string>> = {
+  legacy_missing_host_boot_id: "缺少历史宿主机启动 ID，需超管一次性接管",
+  evidence_conflict: "离线终止或镜像证据冲突，需人工核查",
+  max_attempts_exceeded: "15 分钟内重试已达上限（5 次），已转人工核查",
+  owner_node_mismatch: "实例归属节点与当前部署节点不一致",
+  container_still_running: "旧容器仍在运行，拒绝离线接管",
+  same_boot_exit: "同一次开机内容器异常退出，暂不在自动恢复范围内",
+};
+
+export function formatRecoveryDependencyLabel(dep: string): string {
+  return DEPENDENCY_LABELS[dep] ?? dep;
+}
+
+export function formatRecoveryBlockerLabel(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return BLOCKER_LABELS[code] ?? code;
+}
+
+export function resolveInferenceRecoveryPresentation(
+  entry: InstalledPluginEntry,
+  deployerStatus?: PluginDeployerStatusOut | null,
+): InferenceRecoveryPresentation | null {
+  if (entry.extensionPoint !== "inference" || entry.runtimeKind !== "container") return null;
+  const inst = entry.raw.installation;
+  const installationId = inst.installation_id;
+  const desiredState: PluginDesiredState =
+    inst.desired_state ?? (inst.status === "active" ? "running" : "stopped");
+  const intentRevision = inst.intent_revision ?? 1;
+  const desiredLabel = desiredState === "running" ? "期望运行" : "期望停止";
+
+  let observedContainer: RunnerObservedContainerOut | null = null;
+  for (const node of deployerStatus?.nodes ?? []) {
+    if (!node.online || (inst.owner_node_id && node.node_id !== inst.owner_node_id)) continue;
+    const observed = node.observed_containers?.find(
+      (item) => item.installation_id === installationId,
+    );
+    if (observed) {
+      observedContainer = observed;
+      break;
+    }
+  }
+  const recoveryJob =
+    deployerStatus?.jobs.find(
+      (job) =>
+        job.action === "recover_inference_container" &&
+        job.request_summary?.installation_id === installationId,
+    ) ?? null;
+
+  let actualLabel =
+    inst.status === "active"
+      ? "运行中"
+      : inst.status === "disabled"
+        ? "已停用"
+        : inst.status === "prepared"
+          ? "已预留"
+          : "已退役";
+  let actualVariant: InferenceRecoveryPresentation["actualVariant"] =
+    inst.status === "active"
+      ? "success"
+      : inst.status === "disabled"
+        ? "warning"
+        : inst.status === "prepared"
+          ? "accent"
+          : "default";
+
+  if (observedContainer && !observedContainer.running && inst.status !== "retired") {
+    actualLabel =
+      observedContainer.exit_code != null
+        ? `容器已退出 (${observedContainer.exit_code})`
+        : "容器已离线";
+    actualVariant = desiredState === "running" ? "danger" : "warning";
+  }
+
+  const needsLegacyTakeover = Boolean(
+    desiredState === "running" &&
+    inst.status !== "retired" &&
+    ((observedContainer &&
+      !observedContainer.running &&
+      !observedContainer.recorded_host_boot_id) ||
+      recoveryJob?.blocker_code === "legacy_missing_host_boot_id"),
+  );
+
+  let recoveryLabel: string | null = null;
+  let recoveryDetail: string | null = null;
+  let recoveryVariant: InferenceRecoveryPresentation["recoveryVariant"] = "default";
+  const waitingFor = recoveryJob?.waiting_for ?? [];
+
+  if (needsLegacyTakeover) {
+    recoveryLabel = "阻塞：缺少启动 ID";
+    recoveryDetail = BLOCKER_LABELS.legacy_missing_host_boot_id;
+    recoveryVariant = "warning";
+  } else if (recoveryJob) {
+    if (recoveryJob.requires_inspection) {
+      recoveryLabel = "阻塞：需人工核查";
+      recoveryDetail =
+        formatRecoveryBlockerLabel(recoveryJob.blocker_code) ?? recoveryJob.error ?? null;
+      recoveryVariant = "danger";
+    } else if (recoveryJob.status === "queued" && waitingFor.length > 0) {
+      recoveryLabel = "等待依赖就绪";
+      recoveryDetail = `等待：${waitingFor.map(formatRecoveryDependencyLabel).join("、")}`;
+      recoveryVariant = "accent";
+    } else if (recoveryJob.status === "queued" && recoveryJob.next_attempt_at) {
+      const attempts = recoveryJob.attempt_count ?? 0;
+      const maxAttempts = recoveryJob.max_attempts ?? 5;
+      recoveryLabel = `退避等待（${attempts}/${maxAttempts}）`;
+      recoveryDetail = recoveryJob.error ?? "将于下次重试窗口自动继续恢复";
+      recoveryVariant = "warning";
+    } else if (recoveryJob.status === "queued" || recoveryJob.status === "running") {
+      recoveryLabel = "自动恢复中";
+      recoveryDetail =
+        recoveryJob.events[recoveryJob.events.length - 1]?.message ?? "正在执行离线终止与容器重建";
+      recoveryVariant = "accent";
+    } else if (recoveryJob.status === "succeeded") {
+      recoveryLabel = "最近已自动恢复";
+      recoveryDetail = null;
+      recoveryVariant = "success";
+    }
+  } else if (desiredState === "stopped" && inst.status !== "active" && inst.status !== "retired") {
+    recoveryLabel = "主动停止（不自动恢复）";
+    recoveryDetail = null;
+    recoveryVariant = "default";
+  }
+
+  return {
+    desiredState,
+    desiredLabel,
+    intentRevision,
+    actualLabel,
+    actualVariant,
+    recoveryLabel,
+    recoveryDetail,
+    recoveryVariant,
+    recoveryJob,
+    observedContainer,
+    needsLegacyTakeover,
+  };
 }
 
 export interface DetectedPluginFile {

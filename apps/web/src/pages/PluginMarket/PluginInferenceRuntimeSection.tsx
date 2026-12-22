@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi, type GlobalBackendItem } from "@/api/adminMlIntegrations";
+import type { PluginDeployerStatusOut } from "@/api/adminPluginDeployments";
 import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -23,12 +24,16 @@ import {
 import { InstanceReturnPathDiagnosticsSection } from "./InstanceReturnPathDiagnosticsSection";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { STATUS_BADGE_META } from "./PluginMarketModals";
-import type { InstalledPluginEntry } from "./pluginMarketTypes";
+import {
+  resolveInferenceRecoveryPresentation,
+  type InstalledPluginEntry,
+} from "./pluginMarketTypes";
 
 export interface PluginInferenceRuntimeSectionProps {
   pluginName: string;
   entries: readonly InstalledPluginEntry[];
   isSuperAdmin?: boolean;
+  deployerStatus?: PluginDeployerStatusOut | null;
   removalJobsByInstallation?: ReadonlyMap<string, PluginRemovalJobOut>;
   recheckingRemovalId?: string | null;
   onRefresh: () => void;
@@ -61,6 +66,7 @@ export function PluginInferenceRuntimeSection({
   pluginName,
   entries,
   isSuperAdmin,
+  deployerStatus,
   removalJobsByInstallation,
   recheckingRemovalId = null,
   onRefresh,
@@ -238,6 +244,10 @@ export function PluginInferenceRuntimeSection({
           const removalUncertain = removalJob?.status === "uncertain";
           const removalFailed = removalJob?.status === "failed";
           const isDirect = entry.runtimeKind === "direct";
+          const recovery =
+            removingNow || removalUncertain
+              ? null
+              : resolveInferenceRecoveryPresentation(entry, deployerStatus);
 
           const instanceHref = explicitRegistryId
             ? buildModelMarketRegistryHref(focusPatchFor("instance", explicitRegistryId))
@@ -303,6 +313,14 @@ export function PluginInferenceRuntimeSection({
                     <Badge variant={statusMeta.variant} dot={statusMeta.dot}>
                       {statusMeta.label}
                     </Badge>
+                  )}
+                  {recovery && (
+                    <Badge variant={recovery.desiredState === "running" ? "accent" : "outline"}>
+                      {recovery.desiredLabel}
+                    </Badge>
+                  )}
+                  {recovery?.recoveryLabel && (
+                    <Badge variant={recovery.recoveryVariant}>{recovery.recoveryLabel}</Badge>
                   )}
                   <span className="font-mono text-xs text-muted-foreground">
                     v{entry.version} · r{entry.revision}

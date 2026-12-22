@@ -103,6 +103,7 @@ export interface PluginMarketModalHostProps {
   onCloseGovernanceDetail: () => void;
   onSupersededInference: (installationId: string) => void;
   onRefreshInferenceDetail: () => void;
+  onViewContainerLogs: (entry: InstalledPluginEntry) => void;
   onApproveInferenceAssets: (
     installationId: string,
     selectedKeys: Array<{ model_id: string; variants: Record<string, string> }>,
@@ -232,6 +233,8 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
         <GovernanceInstanceDetailModal
           entry={pendingInference ? null : governanceDetailEntry}
           pendingInference={pendingInference}
+          deployerStatus={props.deployerStatus}
+          onViewContainerLogs={props.onViewContainerLogs}
           open
           isSuperAdmin={isSuperAdmin}
           onClose={props.onCloseGovernanceDetail}
