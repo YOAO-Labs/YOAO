@@ -63,10 +63,30 @@ export type AuthorizeDataChannelIn = {
   | { auth_method: "private_key"; ssh_private_key: string; ssh_passphrase?: string }
 );
 
+export const INFERENCE_DATA_CHANNELS_QUERY_KEY_PREFIX = [
+  "admin",
+  "inference-data-channels",
+] as const;
+
+export function inferenceDataChannelsListQueryKey(remoteOnly = true) {
+  return [...INFERENCE_DATA_CHANNELS_QUERY_KEY_PREFIX, "list", remoteOnly] as const;
+}
+
+export function inferenceDataChannelDetailQueryKey(registryId: string) {
+  return [...INFERENCE_DATA_CHANNELS_QUERY_KEY_PREFIX, "detail", registryId] as const;
+}
+
 export const adminInferenceDataChannelsApi = {
   listChannels(remoteOnly = true, signal?: AbortSignal): Promise<InferenceDataChannelListOut> {
     return apiClient.silentGet<InferenceDataChannelListOut>(
       `/admin/inference-data-channels?remote_only=${remoteOnly ? "true" : "false"}`,
+      { signal },
+    );
+  },
+
+  getChannel(registryId: string, signal?: AbortSignal): Promise<InferenceDataChannelStatusOut> {
+    return apiClient.silentGet<InferenceDataChannelStatusOut>(
+      `/admin/inference-data-channels/${encodeURIComponent(registryId)}`,
       { signal },
     );
   },

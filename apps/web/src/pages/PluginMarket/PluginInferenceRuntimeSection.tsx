@@ -13,6 +13,7 @@ import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Icon } from "@/components/ui/Icon";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { useToastStore } from "@/components/ui/Toast";
+import { usePermissions } from "@/hooks/usePermissions";
 import { isCpuFallback } from "@/utils/mlBackendCompute";
 import { gpuSchedulingModeDescription, gpuSchedulingModeLabel } from "@/utils/inferenceErrorCopy";
 
@@ -37,6 +38,7 @@ import {
   useRegistryUnload,
   useResumePoolMember,
 } from "../ModelMarket/useGlobalRegistry";
+import { InstanceInferenceDataChannelSection } from "./InferenceDataChannelPanel";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import type { InstalledPluginEntry } from "./pluginMarketTypes";
 
@@ -49,12 +51,14 @@ export interface PluginInferenceRuntimeSectionProps {
   overview: MLIntegrationsOverview | null;
   diagnostics: readonly Diagnostic[];
   loading: boolean;
+  isSuperAdmin?: boolean;
   onRefresh: () => void;
 }
 
 interface MatchedInstanceRuntime {
   entry: InstalledPluginEntry;
   registryId: string;
+  channelRegistryId: string | null;
   backend: GlobalBackendItem | null;
   pool: PoolViewModel | null;
   member: MemberViewModel | null;
@@ -102,8 +106,11 @@ export function PluginInferenceRuntimeSection({
   overview,
   diagnostics,
   loading,
+  isSuperAdmin,
   onRefresh,
 }: PluginInferenceRuntimeSectionProps): ReactNode {
+  const { role } = usePermissions();
+  const canManageDataChannels = isSuperAdmin ?? role === "super_admin";
   const pushToast = useToastStore((s) => s.push);
   const healthMutation = useRegistryHealth();
   const drainMutation = useDrainPoolMember();
@@ -170,12 +177,14 @@ export function PluginInferenceRuntimeSection({
           : undefined) ??
         null;
 
-      const registryId =
-        backend?.id ??
-        poolMatch?.member.registry_id ??
-        (entry.extensionPoint === "inference" && entry.raw.registry_id
-          ? entry.raw.registry_id
-          : entry.primaryId);
+      const explicitRegistryId =
+        backend?.id?.trim() ||
+        poolMatch?.member.registry_id?.trim() ||
+        (entry.extensionPoint === "inference" && entry.raw.registry_id?.trim()
+          ? entry.raw.registry_id.trim()
+          : null);
+      const registryId = explicitRegistryId ?? entry.primaryId;
+      const channelRegistryId = entry.rawStatus === "retired" ? null : explicitRegistryId;
       candidateIds.add(registryId);
 
       const gpuResourceId = backend?.gpu_resource_id ?? poolMatch?.member.gpu_resource_id ?? null;
@@ -210,6 +219,7 @@ export function PluginInferenceRuntimeSection({
       return {
         entry,
         registryId,
+        channelRegistryId,
         backend,
         pool: poolMatch?.pool ?? null,
         member: poolMatch?.member ?? null,
@@ -340,6 +350,7 @@ export function PluginInferenceRuntimeSection({
             const {
               entry,
               registryId,
+              channelRegistryId,
               backend,
               pool,
               member,
@@ -615,6 +626,14 @@ export function PluginInferenceRuntimeSection({
                     compact
                   />
                 </div>
+
+                {canManageDataChannels && channelRegistryId && (
+                  <InstanceInferenceDataChannelSection
+                    key={channelRegistryId}
+                    registryId={channelRegistryId}
+                    className="border-border/60"
+                  />
+                )}
 
                 {instanceDiagnostics.length > 0 && (
                   <ul className="m-0 flex list-none flex-col gap-1.5 border-t border-border pt-2 pl-0">

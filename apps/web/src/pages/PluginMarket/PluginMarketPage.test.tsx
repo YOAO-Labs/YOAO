@@ -3956,4 +3956,23 @@ describe("PluginMarketPage", () => {
     if (operation === "recover") expect(request?.reconcile_job_id).toBe(pendingRestartJobId);
     else expect(request).not.toHaveProperty("reconcile_job_id");
   });
+
+  it("does not mount or poll remote inference data channels on /plugins catalog or enabled views", async () => {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const listSpy = vi.spyOn(adminInferenceDataChannelsApi, "listChannels");
+    const getSpy = vi.spyOn(adminInferenceDataChannelsApi, "getChannel");
+
+    renderMarket("/plugins");
+    expect(await screen.findByRole("heading", { name: "插件市场" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).not.toBeInTheDocument();
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(getSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    renderMarket("/plugins?view=enabled");
+    expect(await screen.findByRole("heading", { name: "插件市场" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).not.toBeInTheDocument();
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(getSpy).not.toHaveBeenCalled();
+  });
 });

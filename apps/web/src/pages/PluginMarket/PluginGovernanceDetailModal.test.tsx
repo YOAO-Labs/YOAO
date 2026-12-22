@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { adminInferenceDataChannelsApi } from "@/api/adminInferenceDataChannels";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
@@ -467,5 +468,99 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
       expect(screen.getByRole("button", { name: /立即启用/ })).toBeTruthy();
     });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("PluginGovernanceDetailModal (remote data channel guards)", () => {
+  beforeEach(() => {
+    vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({
+      gpu_arbiter_global_mode: "enforce",
+      gpu_arbiter_rollout_enabled: true,
+      items: [],
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({ items: [] });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("mounts single-instance data channel only for super_admin on non-retired registered inference entries", async () => {
+    const getChannelSpy = vi.spyOn(adminInferenceDataChannelsApi, "getChannel").mockResolvedValue({
+      registry_id: "registry-A",
+      name: "remote-a",
+      endpoint_url: "http://10.0.0.10:8001",
+      is_remote: true,
+      has_ssh_target: false,
+      installation_id: "A",
+      connection_state: "return_unreachable",
+      channel_epoch: 1,
+      active_input_grants: 0,
+      reachability: {
+        platform_to_model_ok: true,
+        platform_to_model_detail: "HTTP 200",
+        model_to_input_ok: false,
+        model_to_input_mode: "blocked",
+        model_to_input_detail: "未配置",
+      },
+    });
+    const listChannelsSpy = vi.spyOn(adminInferenceDataChannelsApi, "listChannels");
+
+    const active = normalizeInstalledPlugins({
+      inference: [buildInstallation("A", 1, "active")],
+      trainers: [],
+      channels: [],
+      formats: [],
+    })[0];
+    const retired = normalizeInstalledPlugins({
+      inference: [buildInstallation("R", 1, "retired")],
+      trainers: [],
+      channels: [],
+      formats: [],
+    })[0];
+    const unregisteredRaw = buildInstallation("U", 1, "active");
+    unregisteredRaw.registry_id = "";
+    const unregistered = normalizeInstalledPlugins({
+      inference: [unregisteredRaw],
+      trainers: [],
+      channels: [],
+      formats: [],
+    })[0];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const renderModal = (entry: InstalledPluginEntry, isSuperAdmin: boolean) => (
+      <QueryClientProvider client={qc}>
+        <GovernanceInstanceDetailModal
+          entry={entry}
+          open
+          isSuperAdmin={isSuperAdmin}
+          onClose={vi.fn()}
+          onApproveInferenceAssets={vi.fn()}
+          onUpdateChannel={vi.fn()}
+          onProbe={vi.fn()}
+          probing={false}
+          probeMessage={null}
+        />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(renderModal(active, false));
+    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).toBeNull();
+
+    rerender(renderModal(retired, true));
+    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).toBeNull();
+
+    rerender(renderModal(unregistered, true));
+    expect(screen.queryByRole("region", { name: "远端推理数据通道" })).toBeNull();
+
+    rerender(renderModal(active, true));
+    expect(screen.getByRole("region", { name: "远端推理数据通道" })).toBeInTheDocument();
+    expect(getChannelSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看通道状态" }));
+    await waitFor(() => {
+      expect(getChannelSpy).toHaveBeenCalledWith("registry-A", expect.any(AbortSignal));
+    });
+    expect(listChannelsSpy).not.toHaveBeenCalled();
   });
 });

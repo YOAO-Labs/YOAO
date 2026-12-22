@@ -55,6 +55,15 @@ import {
   useRegistryUnload,
   useResumePoolMember,
 } from "../useGlobalRegistry";
+import { InstanceInferenceDataChannelSection } from "../../PluginMarket/InferenceDataChannelPanel";
+
+function isRetiredPluginBackend(backend: GlobalBackendItem): boolean {
+  const extra = backend.extra_params;
+  if (!extra || typeof extra !== "object") return false;
+  const plugin = "plugin" in extra ? extra.plugin : null;
+  if (!plugin || typeof plugin !== "object") return false;
+  return "status" in plugin && plugin.status === "retired";
+}
 
 export interface InstanceDetailState {
   backend: GlobalBackendItem;
@@ -487,6 +496,13 @@ function DetailBody({
             </span>
           </DetailRow>
         </DetailSection>
+
+        {isSuperAdmin && Boolean(backend.id?.trim()) && !isRetiredPluginBackend(backend) && (
+          <InstanceInferenceDataChannelSection
+            key={backend.id.trim()}
+            registryId={backend.id.trim()}
+          />
+        )}
 
         {gpuConfig && (
           <DetailSection title="GPU 仲裁">

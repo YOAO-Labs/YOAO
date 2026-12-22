@@ -3,7 +3,14 @@ import type { UrlStateCodec, UrlStateIssue } from "@/hooks/useUrlFilterState";
 export type MarketTab = "models" | "protocol" | "runtime" | "registry";
 export const MARKET_TAB_VALUES = ["models", "protocol", "runtime", "registry"] as const;
 
-export type RegistryView = "pools" | "instances" | "plugins" | "gpu" | "projects" | "issues";
+export type RegistryView =
+  | "pools"
+  | "instances"
+  | "plugins"
+  | "gpu"
+  | "projects"
+  | "issues"
+  | "channels";
 export const REGISTRY_VIEW_VALUES = [
   "pools",
   "instances",
@@ -11,6 +18,7 @@ export const REGISTRY_VIEW_VALUES = [
   "gpu",
   "projects",
   "issues",
+  "channels",
 ] as const;
 
 export const PROJECT_ADMIN_REGISTRY_VIEWS: readonly RegistryView[] = ["pools", "instances"];
@@ -468,6 +476,7 @@ export const REGISTRY_VIEW_URL_KEYS: Record<RegistryView, readonly string[]> = {
     MARKET_URL_KEYS.issueGpu,
     MARKET_URL_KEYS.issueCode,
   ],
+  channels: [],
 };
 
 export function urlIssuesForView(issues: UrlStateIssue[], view: RegistryView): UrlStateIssue[] {

@@ -8,7 +8,10 @@ import {
   adminInferenceDataChannelsApi,
   type InferenceDataChannelStatusOut,
 } from "@/api/adminInferenceDataChannels";
-import { InferenceDataChannelPanel } from "./InferenceDataChannelPanel";
+import {
+  InferenceDataChannelPanel,
+  InstanceInferenceDataChannelSection,
+} from "./InferenceDataChannelPanel";
 
 vi.mock("@/api/adminInferenceDataChannels", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/adminInferenceDataChannels")>();
@@ -17,6 +20,7 @@ vi.mock("@/api/adminInferenceDataChannels", async (importOriginal) => {
     adminInferenceDataChannelsApi: {
       ...actual.adminInferenceDataChannelsApi,
       listChannels: vi.fn(),
+      getChannel: vi.fn(),
       probeChannel: vi.fn(),
       configureStorageHost: vi.fn(),
       authorizeChannel: vi.fn(),
@@ -303,5 +307,177 @@ describe("InferenceDataChannelPanel", () => {
     fireEvent.click(method);
     fireEvent.click(await screen.findByText("密码"));
     expect(screen.getByLabelText("通道 SSH 密码")).toHaveValue("");
+  });
+});
+
+describe("InstanceInferenceDataChannelSection", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stays collapsed without querying, fetches only single-instance endpoint on expand, and stops polling on collapse or unmount", async () => {
+    vi.useFakeTimers();
+    const connecting: InferenceDataChannelStatusOut = {
+      ...registeredChannel,
+      connection_state: "channel_connecting",
+      channel_state: "connecting",
+    };
+    vi.mocked(adminInferenceDataChannelsApi.getChannel).mockResolvedValue(connecting);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <InstanceInferenceDataChannelSection registryId={connecting.registry_id} />
+      </QueryClientProvider>,
+    );
+
+    expect(adminInferenceDataChannelsApi.getChannel).not.toHaveBeenCalled();
+    expect(adminInferenceDataChannelsApi.listChannels).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看通道状态" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(adminInferenceDataChannelsApi.getChannel).toHaveBeenCalledTimes(1);
+    expect(adminInferenceDataChannelsApi.getChannel).toHaveBeenCalledWith(
+      connecting.registry_id,
+      expect.any(AbortSignal),
+    );
+    expect(adminInferenceDataChannelsApi.listChannels).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    const callsWhileExpanded = vi.mocked(adminInferenceDataChannelsApi.getChannel).mock.calls
+      .length;
+    expect(callsWhileExpanded).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "收起通道状态" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(adminInferenceDataChannelsApi.getChannel).toHaveBeenCalledTimes(callsWhileExpanded);
+
+    fireEvent.click(screen.getByRole("button", { name: "查看通道状态" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    const callsBeforeUnmount = vi.mocked(adminInferenceDataChannelsApi.getChannel).mock.calls
+      .length;
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(adminInferenceDataChannelsApi.getChannel).toHaveBeenCalledTimes(callsBeforeUnmount);
+  });
+
+  it("ignores late response from previous instance when switching instances rapidly", async () => {
+    let resolveA!: (value: InferenceDataChannelStatusOut) => void;
+    const promiseA = new Promise<InferenceDataChannelStatusOut>((resolve) => {
+      resolveA = resolve;
+    });
+    vi.mocked(adminInferenceDataChannelsApi.getChannel).mockImplementation((id) => {
+      if (id === connectedChannel.registry_id) return promiseA;
+      return Promise.resolve(blockedAddressOnly);
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <InstanceInferenceDataChannelSection
+          registryId={connectedChannel.registry_id}
+          defaultExpanded
+        />
+      </QueryClientProvider>,
+    );
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <InstanceInferenceDataChannelSection
+          registryId={blockedAddressOnly.registry_id}
+          defaultExpanded
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("address-only-yolo")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveA(connectedChannel);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("address-only-yolo")).toBeInTheDocument();
+    expect(screen.queryByText("remote-sam3")).not.toBeInTheDocument();
+  });
+
+  it("syncs mutations across both single-instance detail cache and overview list cache", async () => {
+    const updatedB: InferenceDataChannelStatusOut = {
+      ...blockedAddressOnly,
+      connection_state: "bidirectional",
+      target_storage_host: "10.0.4.9:9000",
+      reachability: {
+        ...blockedAddressOnly.reachability,
+        model_to_input_ok: true,
+        model_to_input_mode: "direct_url",
+        model_to_input_detail: "10.0.4.9:9000",
+        target_storage_host: "10.0.4.9:9000",
+        actionable_guidance: null,
+      },
+    };
+    vi.mocked(adminInferenceDataChannelsApi.listChannels).mockResolvedValue({
+      items: [connectedChannel, blockedAddressOnly],
+    });
+    vi.mocked(adminInferenceDataChannelsApi.getChannel).mockResolvedValue(blockedAddressOnly);
+    vi.mocked(adminInferenceDataChannelsApi.configureStorageHost).mockResolvedValue(updatedB);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <div>
+          <div data-testid="overview">
+            <InferenceDataChannelPanel />
+          </div>
+          <div data-testid="single">
+            <InstanceInferenceDataChannelSection
+              registryId={blockedAddressOnly.registry_id}
+              defaultExpanded
+            />
+          </div>
+        </div>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText("address-only-yolo")).toHaveLength(2);
+    });
+    const singleRegion = screen.getByTestId("single");
+    fireEvent.click(
+      Array.from(singleRegion.querySelectorAll("button")).find((btn) =>
+        btn.textContent?.includes("配置回程"),
+      )!,
+    );
+    const input = singleRegion.querySelector<HTMLInputElement>("input")!;
+    fireEvent.change(input, { target: { value: "10.0.4.9:9000" } });
+    fireEvent.click(
+      Array.from(singleRegion.querySelectorAll("button")).find((btn) =>
+        btn.textContent?.includes("保存可达地址"),
+      )!,
+    );
+
+    await waitFor(() => {
+      expect(adminInferenceDataChannelsApi.configureStorageHost).toHaveBeenCalledWith(
+        blockedAddressOnly.registry_id,
+        "10.0.4.9:9000",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getAllByText("直连存储")).toHaveLength(2);
+    });
+    expect(screen.getByText("受限通道已连接")).toBeInTheDocument();
   });
 });

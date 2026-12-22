@@ -1408,6 +1408,7 @@ export function PluginDetailView({
                       overview={inferenceRuntimeContext.overview}
                       diagnostics={inferenceRuntimeContext.diagnostics}
                       loading={inferenceRuntimeContext.loading}
+                      isSuperAdmin={isSuperAdmin}
                       onRefresh={inferenceRuntimeContext.onRefresh}
                     />
                   )}

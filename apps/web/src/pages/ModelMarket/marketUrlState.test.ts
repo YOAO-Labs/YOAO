@@ -97,6 +97,21 @@ describe("registryUrlCodec.parse", () => {
     expect(parseRegistryUrlWithIssues(encoded).state.registryView).toBe("plugins");
     expect(PROJECT_ADMIN_REGISTRY_VIEWS).toEqual(["pools", "instances"]);
     expect(PROJECT_ADMIN_REGISTRY_VIEWS).not.toContain("plugins");
+    expect(PROJECT_ADMIN_REGISTRY_VIEWS).not.toContain("channels");
+  });
+
+  it("channels 子视图解析与编码往返幂等，且仅对超管开放", () => {
+    const { state, issues } = parseRegistryUrlWithIssues("?registry_view=channels");
+    expect(state.registryView).toBe("channels");
+    expect(issues).toEqual([]);
+
+    const encoded = registryUrlCodec.encode(new URLSearchParams("tab=registry"), {
+      ...REGISTRY_URL_DEFAULTS,
+      registryView: "channels",
+    });
+    expect(encoded.get(MARKET_URL_KEYS.registryView)).toBe("channels");
+    expect(encoded.get("tab")).toBe("registry");
+    expect(parseRegistryUrlWithIssues(encoded).state.registryView).toBe("channels");
   });
 
   it("未知子视图 / 非法枚举 → 默认值 + 可见 issue", () => {

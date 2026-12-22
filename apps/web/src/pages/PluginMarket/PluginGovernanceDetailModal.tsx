@@ -22,9 +22,11 @@ import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
+import { usePermissions } from "@/hooks/usePermissions";
 
 import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
 import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
+import { InstanceInferenceDataChannelSection } from "./InferenceDataChannelPanel";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
 import { InferenceWeightsSection } from "./InferenceWeightsSection";
@@ -90,6 +92,7 @@ function DetailField({ label, value }: { label: string; value: ReactNode }): Rea
 export interface GovernanceInstanceDetailModalProps {
   entry: InstalledPluginEntry | null;
   open: boolean;
+  isSuperAdmin?: boolean;
   onClose: () => void;
   pendingInference?: { installationId: string; loading: boolean } | null;
   onSuperseded?: (newInstallationId: string) => void;
@@ -117,6 +120,7 @@ export interface GovernanceInstanceDetailModalProps {
 export function GovernanceInstanceDetailModal({
   entry,
   open,
+  isSuperAdmin,
   onClose,
   pendingInference,
   onSuperseded,
@@ -130,6 +134,8 @@ export function GovernanceInstanceDetailModal({
   probeMessage,
 }: GovernanceInstanceDetailModalProps): ReactNode {
   const idPrefix = useId();
+  const { role } = usePermissions();
+  const canManageDataChannels = isSuperAdmin ?? role === "super_admin";
 
   const [trainerTrial, setTrainerTrial] = useState<TrainerTrialJobOut | null>(null);
   const [qualifyError, setQualifyError] = useState<string | null>(null);
@@ -694,6 +700,17 @@ export function GovernanceInstanceDetailModal({
             />
           </div>
         )}
+
+        {open &&
+          canManageDataChannels &&
+          entry.extensionPoint === "inference" &&
+          !isRetired &&
+          Boolean(entry.raw.registry_id?.trim()) && (
+            <InstanceInferenceDataChannelSection
+              key={entry.raw.registry_id.trim()}
+              registryId={entry.raw.registry_id.trim()}
+            />
+          )}
 
         <section className="flex flex-col gap-2.5 border-t border-border pt-4">
           <h3 className="m-0 text-sm font-semibold text-foreground">权威身份与契约摘要</h3>

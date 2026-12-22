@@ -1,8 +1,9 @@
 import { CopyableError } from "@/components/ui/CopyableError";
+import { Network } from "lucide-react";
 import { useEffect, useMemo, type ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -17,6 +18,7 @@ import {
   TooltipTrigger,
 } from "@/components/shadcn/ui/tooltip";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
+import { INFERENCE_DATA_CHANNELS_QUERY_KEY_PREFIX } from "@/api/adminInferenceDataChannels";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { useAuthStore } from "@/stores/authStore";
@@ -46,14 +48,16 @@ import {
   gpuSchedulingModeDescription,
   gpuSchedulingModeShortLabel,
 } from "@/utils/inferenceErrorCopy";
+import { InferenceDataChannelPanel } from "../PluginMarket/InferenceDataChannelPanel";
 
-type ActiveRegistryTab = "pools" | "projects" | "gpu" | "issues";
+type ActiveRegistryTab = "pools" | "projects" | "gpu" | "channels" | "issues";
 
 export function RegisteredBackendsTab(): ReactNode {
   const { role } = usePermissions();
   const isSuperAdmin = role === "super_admin";
   const canReadProjectCounts = isSuperAdmin || role === "project_admin";
   const sessionId = useAuthStore((state) => state.sessionId);
+  const queryClient = useQueryClient();
 
   const {
     state: url,
@@ -125,6 +129,12 @@ export function RegisteredBackendsTab(): ReactNode {
       snapshotQ.refetch();
       gpuQ.refetch();
       overviewQ.refetch();
+      if (url.registryView === "channels") {
+        void queryClient.refetchQueries({
+          queryKey: [...INFERENCE_DATA_CHANNELS_QUERY_KEY_PREFIX, "list"],
+          type: "active",
+        });
+      }
     }
     allQ.refetch();
   };
@@ -230,7 +240,11 @@ export function RegisteredBackendsTab(): ReactNode {
   const showIssuesTab = isSuperAdmin && (issueCount > 0 || url.registryView === "issues");
 
   const activeTab: ActiveRegistryTab =
-    url.registryView === "projects" || url.registryView === "gpu" || url.registryView === "issues"
+    isSuperAdmin &&
+    (url.registryView === "projects" ||
+      url.registryView === "gpu" ||
+      url.registryView === "channels" ||
+      url.registryView === "issues")
       ? url.registryView
       : "pools";
 
@@ -373,6 +387,10 @@ export function RegisteredBackendsTab(): ReactNode {
                 GPU 资源
                 <TabCount value={gpuCountPending ? "…" : gpuCountError ? "?" : gpuCount} />
               </TabsTrigger>
+              <TabsTrigger value="channels">
+                <Network size={12} />
+                远端数据通道
+              </TabsTrigger>
               {showIssuesTab && (
                 <TabsTrigger value="issues">
                   <Icon name="alert-triangle" size={12} />
@@ -404,6 +422,9 @@ export function RegisteredBackendsTab(): ReactNode {
                 urlIssues={urlIssues}
                 summary={gpuQ.data ?? null}
               />
+            </TabsContent>
+            <TabsContent value="channels">
+              {isSuperAdmin && activeTab === "channels" && <InferenceDataChannelPanel />}
             </TabsContent>
             {showIssuesTab && (
               <TabsContent value="issues">

@@ -92,7 +92,6 @@ import {
   InferenceContainerDeployModal,
   type SshManageTargetPrefill,
 } from "./InferenceContainerDeployModal";
-import { InferenceDataChannelPanel } from "./InferenceDataChannelPanel";
 import { NotificationChannelConnectModal } from "./NotificationChannelConnectModal";
 import { NotificationChannelDeployModal } from "./NotificationChannelDeployModal";
 import {
@@ -2965,7 +2964,6 @@ export function PluginMarketPage({
           )}
         </div>
       )}
-      {isSuperAdmin && <InferenceDataChannelPanel />}
     </div>
   );
 
@@ -3594,6 +3592,7 @@ export function PluginMarketPage({
         entry={pendingInference ? null : governanceDetailEntry}
         pendingInference={pendingInference}
         open={!!(governanceDetailEntry || pendingInference)}
+        isSuperAdmin={isSuperAdmin}
         onClose={() => patchUrl({ detail: "" })}
         onSuperseded={followInferenceSuccessor}
         onRefreshInference={refreshInferenceDetail}
