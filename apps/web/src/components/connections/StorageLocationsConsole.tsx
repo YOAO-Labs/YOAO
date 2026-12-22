@@ -137,6 +137,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
     queryKey: ["storage-location", owner, locationId],
     queryFn: ({ signal }) => datasetSourcesApi.location(locationId, signal),
     enabled: allowed && tab === "locations" && !!locationId,
+    gcTime: 0,
     retry: false,
   });
   const probes = useQuery({
@@ -180,14 +181,14 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
     });
   const bindingData = storageAccessDenied(bindings.error) ? undefined : bindings.data;
   const probeData = storageAccessDenied(probes.error) ? undefined : probes.data;
-  const patch = (values: Record<string, string | null>) => {
+  const patch = (values: Record<string, string | null>, options?: { replace: boolean }) => {
     setParams((current) => {
       const next = new URLSearchParams(current);
       Object.entries(values).forEach(([key, value]) =>
         value === null ? next.delete(key) : next.set(key, value),
       );
       return next;
-    });
+    }, options);
   };
   const selected = (storageAccessDenied(detail.error) ? undefined : detail.data) as
     | Location
@@ -710,6 +711,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                         <StorageConnectionsPanel
                           connectionId={selected.connection_id}
                           hideHeaderAction
+                          onDeleted={() => patch({ location: null }, { replace: true })}
                           allowManage={
                             selected.allowed_actions?.includes("manage_connection") ?? false
                           }

@@ -13,6 +13,7 @@ import {
 import { ScanNodeSelector, validateManualScanNode } from "./ScanNodeSelector";
 import { StorageLocationDirectoryBrowser } from "./StorageLocationDirectoryBrowser";
 import { InlineCreateStorageLocationModal } from "@/components/connections/InlineCreateStorageLocationModal";
+import { StorageConnectionForm } from "@/components/connections/StorageConnectionsPanel";
 import { datasetSourcesApi } from "@/api/datasetSources";
 import { storageConnectionsApi } from "@/api/storageConnections";
 import { useAuthStore } from "@/stores/authStore";
@@ -248,6 +249,75 @@ describe("Slice 3: InlineCreateStorageLocationModal", () => {
     });
   });
 
+  function renderSftpForm() {
+    const onLocationReady = vi.fn();
+    render(
+      wrap(
+        <InlineCreateStorageLocationModal
+          open
+          onClose={vi.fn()}
+          onLocationReady={onLocationReady}
+        />,
+      ),
+    );
+    fireEvent.change(screen.getByPlaceholderText("external-data"), {
+      target: { value: "unqualified-sftp" },
+    });
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "sftp" } });
+    fireEvent.change(screen.getByPlaceholderText("sftp.example.local"), {
+      target: { value: "sftp.example.local" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("annotator"), {
+      target: { value: "u" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("password"), { target: { value: "secret-pass" } });
+    return onLocationReady;
+  }
+
+  it("keeps custom SFTP paths editable outside the mount wizard", () => {
+    const onSubmit = vi.fn();
+    render(
+      <StorageConnectionForm
+        isSuper
+        initialValues={{
+          name: "external-data",
+          kind: "sftp",
+          scope: "owner",
+          config: { host: "sftp.example.local", username: "u" },
+        }}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Base path"), { target: { value: "/incoming" } });
+    fireEvent.change(screen.getByPlaceholderText("password"), { target: { value: "secret-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "新建连接器" }));
+    expect(onSubmit.mock.calls[0][0].config.base_path).toBe("/incoming");
+  });
+
+  it("reuses a UUID on SFTP retry without randomUUID", async ({ onTestFinished }) => {
+    const request = vi.fn<typeof fetch>().mockRejectedValue(new Error("连接中断"));
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    vi.stubGlobal("fetch", request);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+
+    renderSftpForm();
+    const submit = screen.getByRole("button", { name: "创建并选中" });
+    fireEvent.click(submit);
+    await screen.findByText("连接中断");
+    fireEvent.click(submit);
+    await screen.findByText("连接中断");
+
+    const keys = request.mock.calls.map(([, init]) =>
+      new Headers(init?.headers).get("Idempotency-Key"),
+    );
+    expect(keys[0]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(keys).toEqual([keys[0], keys[0]]);
+  });
+
   it("hides filesystem directory registration tab for project_admin and preserves unqualified SFTP without selecting it", async () => {
     const createSpy = vi.spyOn(storageConnectionsApi, "create").mockResolvedValue({
       id: "conn-1",
@@ -274,40 +344,15 @@ describe("Slice 3: InlineCreateStorageLocationModal", () => {
       reference_denial_code: "sftp_root_not_qualified",
     });
 
-    const onLocationReady = vi.fn();
-    const onClose = vi.fn();
-    render(
-      wrap(
-        <InlineCreateStorageLocationModal
-          open
-          onClose={onClose}
-          onLocationReady={onLocationReady}
-        />,
-      ),
-    );
-
+    const onLocationReady = renderSftpForm();
     expect(screen.queryByRole("tab", { name: "受控服务器目录" })).toBeNull();
-
-    fireEvent.change(screen.getByPlaceholderText("external-data"), {
-      target: { value: "unqualified-sftp" },
-    });
-    const selects = screen.getAllByRole("combobox");
-    fireEvent.change(selects[0], { target: { value: "sftp" } });
-    fireEvent.change(screen.getByPlaceholderText("sftp.example.local"), {
-      target: { value: "sftp.example.local" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("annotator"), {
-      target: { value: "u" },
-    });
-    const passwordInput = document.querySelector('input[type="password"]');
-    expect(passwordInput).not.toBeNull();
-    fireEvent.change(passwordInput!, { target: { value: "secret-pass" } });
-
+    expect(screen.queryByLabelText("Base path")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "创建并选中" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("STORAGE_SFTP_ROOTS");
     expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(createSpy.mock.calls[0][0].config.base_path).toBe("/");
     expect(onLocationReady).not.toHaveBeenCalled();
   });
 });

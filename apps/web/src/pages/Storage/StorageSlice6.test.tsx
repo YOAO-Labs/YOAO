@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactElement } from "react";
 import { StorageLocationsConsole } from "@/components/connections/StorageLocationsConsole";
+import { storageConnectionsApi } from "@/api/storageConnections";
+import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
+import { useToastStore } from "@/components/ui/Toast";
 import { DatasetsPage } from "@/pages/Datasets/DatasetsPage";
 import { useAuthStore } from "@/stores/authStore";
 
@@ -36,6 +39,21 @@ vi.mock("@/api/datasets", () => ({
   },
 }));
 
+vi.mock("@/components/connections/StorageLocationSourceSummary", () => ({
+  StorageLocationSourceSummary: () => null,
+}));
+
+function StorageRoute() {
+  const { search } = useLocation();
+  return (
+    <>
+      <StorageLocationsConsole />
+      <DecisionDialogHost />
+      <output aria-label="当前查询参数">{search}</output>
+    </>
+  );
+}
+
 vi.mock("@/components/storage/SiteAgentsPanel", () => ({
   SiteAgentsPanel: () => <div data-testid="site-agents-panel">SiteAgentsPanel</div>,
 }));
@@ -50,7 +68,7 @@ function renderWithProviders(ui: ReactElement, initialEntry: string) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[initialEntry]}>
+      <MemoryRouter initialEntries={[initialEntry]} future={{ v7_startTransition: true }}>
         <Routes>
           <Route path="/storage" element={ui} />
           <Route path="/datasets" element={ui} />
@@ -104,6 +122,68 @@ describe("Slice 6: Storage role layering & DatasetsPage location filter chip", (
       expect(mocks.locationPage).not.toHaveBeenCalled();
     },
   );
+
+  it("keeps details after a failed delete and closes them without refetching after retry", async ({
+    onTestFinished,
+  }) => {
+    const locationId = "11111111-1111-4111-8111-111111111111";
+    const connection = {
+      id: "22222222-2222-4222-8222-222222222222",
+      location_id: locationId,
+      name: "SFTP source",
+      kind: "sftp",
+      scope: "owner",
+      config: { host: "sftp.example.test" },
+      secret_set: true,
+      revision: 1,
+      created_by: "user-pa",
+      project_id: null,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    } as const;
+    mocks.locationPage.mockResolvedValue({ items: [], total: 0, has_more: false });
+    mocks.probes.mockResolvedValue([]);
+    mocks.location.mockResolvedValueOnce({
+      id: locationId,
+      name: connection.name,
+      kind: connection.kind,
+      connection_id: connection.id,
+      config_revision: 1,
+      enabled: true,
+      allowed_actions: ["manage_connection"],
+      declared_capabilities: { reference: false },
+    });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    vi.spyOn(storageConnectionsApi, "list")
+      .mockResolvedValueOnce([connection])
+      .mockResolvedValue([]);
+    const remove = vi
+      .spyOn(storageConnectionsApi, "delete")
+      .mockRejectedValueOnce(new Error("连接器正忙"))
+      .mockResolvedValueOnce(undefined);
+    const toast = vi.spyOn(useToastStore.getState(), "push").mockImplementation(() => {});
+    const query = "?tab=locations&returnTo=%2Fdatasets";
+    renderWithProviders(<StorageRoute />, `/storage${query}&location=${locationId}`);
+
+    const confirmDelete = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+      const dialog = await screen.findByRole("alertdialog", { name: "删除连接器" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    };
+    await confirmDelete();
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ sub: "连接器正忙" })),
+    );
+    expect(screen.getByLabelText("当前查询参数")).toHaveTextContent(`location=${locationId}`);
+
+    await confirmDelete();
+    await waitFor(() => expect(screen.queryByText("存储位置详情")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("当前查询参数").textContent).toBe(query);
+    expect(remove).toHaveBeenLastCalledWith(connection.id);
+    expect(mocks.location).toHaveBeenCalledTimes(1);
+  });
 
   it("allows project_admin to access video-failures tab directly", async () => {
     renderWithProviders(

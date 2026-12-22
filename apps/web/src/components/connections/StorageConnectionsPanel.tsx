@@ -94,7 +94,7 @@ export function StorageConnectionForm({
   connection,
   initialValues,
   isSuper,
-  compact = false,
+  forDatasetMount = false,
   submitLabel,
   submitting = false,
   saveError,
@@ -104,7 +104,7 @@ export function StorageConnectionForm({
   connection?: StorageConnection | null;
   initialValues?: StorageConnectionFormInitialValues | null;
   isSuper: boolean;
-  compact?: boolean;
+  forDatasetMount?: boolean;
   submitLabel?: string;
   submitting?: boolean;
   saveError?: string | null;
@@ -190,7 +190,8 @@ export function StorageConnectionForm({
       if (basePrefix.trim()) config.base_prefix = basePrefix.trim();
     } else {
       if (port.trim()) config.port = Number(port);
-      if (basePath.trim()) config.base_path = basePath.trim();
+      const path = forDatasetMount ? "/" : basePath.trim();
+      if (path) config.base_path = path;
     }
 
     let secret: Record<string, unknown> | undefined;
@@ -221,7 +222,7 @@ export function StorageConnectionForm({
 
   return (
     <form
-      className={cx(styles.form, compact && styles.formCompact)}
+      className={cx(styles.form, forDatasetMount && styles.formCompact)}
       onSubmit={handleSubmit}
       aria-describedby={isEditing ? validationHintId : undefined}
     >
@@ -368,15 +369,17 @@ export function StorageConnectionForm({
                 placeholder="annotator"
               />
             </label>
-            <label className={styles.fieldWide}>
-              <span>Base path</span>
-              <input
-                value={basePath}
-                onChange={(event) => setBasePath(event.target.value)}
-                className={styles.input}
-                placeholder="/incoming"
-              />
-            </label>
+            {!forDatasetMount && (
+              <label className={styles.fieldWide}>
+                <span>Base path</span>
+                <input
+                  value={basePath}
+                  onChange={(event) => setBasePath(event.target.value)}
+                  className={styles.input}
+                  placeholder="/incoming"
+                />
+              </label>
+            )}
             <label className={styles.field}>
               <span>Auth</span>
               <NativeSelect
@@ -407,7 +410,7 @@ export function StorageConnectionForm({
                     value={privateKey}
                     onChange={(event) => setPrivateKey(event.target.value)}
                     className={styles.textarea}
-                    rows={compact ? 3 : 4}
+                    rows={forDatasetMount ? 3 : 4}
                     placeholder={isEditing ? "不修改" : "-----BEGIN RSA PRIVATE KEY-----"}
                   />
                 </label>
@@ -460,6 +463,7 @@ interface StorageConnectionsPanelProps {
   hideList?: boolean;
   allowManage?: boolean;
   onCreated?: (connection: StorageConnection) => void;
+  onDeleted?: () => void;
 }
 
 export function StorageConnectionsPanel(props: StorageConnectionsPanelProps = {}) {
@@ -481,6 +485,7 @@ function StorageConnectionsPanelOwner({
   hideList = false,
   allowManage = true,
   onCreated,
+  onDeleted,
 }: StorageConnectionsPanelProps) {
   const capture = useSessionGuard();
   const { role } = usePermissions();
@@ -586,7 +591,9 @@ function StorageConnectionsPanelOwner({
     if (!current()) return;
     deleteMutation.mutate(conn.id, {
       onSuccess: () => {
-        if (current()) pushToast({ msg: "连接器已删除", kind: "success" });
+        if (!current()) return;
+        onDeleted?.();
+        pushToast({ msg: "连接器已删除", kind: "success" });
       },
       onError: (error) =>
         current() &&
