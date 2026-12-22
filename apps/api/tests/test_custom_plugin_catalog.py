@@ -473,12 +473,14 @@ async def test_custom_catalog_restricted_login_role_blocks_direct_table_allows_f
 
     admin_engine = create_async_engine(test_db_url, echo=False)
     async with admin_engine.begin() as conn:
+        database = await conn.scalar(text("SELECT quote_ident(current_database())"))
         await conn.execute(
             text(
                 f"CREATE ROLE {role_name} LOGIN PASSWORD '{role_pwd}' "
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE"
             )
         )
+        await conn.execute(text(f"GRANT CONNECT ON DATABASE {database} TO {role_name}"))
         await conn.execute(
             text(f"GRANT USAGE ON SCHEMA yoao_settings_v1 TO {role_name}")
         )
@@ -560,5 +562,8 @@ async def test_custom_catalog_restricted_login_role_blocks_direct_table_allows_f
                 await conn.execute(
                     text(f"REVOKE ALL ON FUNCTION {sig} FROM {role_name}")
                 )
+            await conn.execute(
+                text(f"REVOKE CONNECT ON DATABASE {database} FROM {role_name}")
+            )
             await conn.execute(text(f"DROP ROLE IF EXISTS {role_name}"))
         await admin_engine.dispose()

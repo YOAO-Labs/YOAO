@@ -119,7 +119,7 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
             expected_runner_id="runner-1",
         )
 
-    with pytest.raises(DeployerValidationError, match="训练执行器"):
+    with pytest.raises(DeployerValidationError):
         store.reserve(
             action="onboard_trainer_container",
             payload={

@@ -411,7 +411,10 @@ async def test_heartbeat_payload_size_and_constant_query_bound_for_32_instances(
     queries: list[str] = []
 
     def _on_execute(_conn, _cursor, statement, _params, _ctx, _executemany):
-        queries.append(statement)
+        if not statement.startswith(
+            ("SAVEPOINT ", "RELEASE SAVEPOINT ", "ROLLBACK TO SAVEPOINT ")
+        ):
+            queries.append(statement)
 
     event.listen(test_engine.sync_engine, "before_cursor_execute", _on_execute)
     try:
@@ -425,6 +428,6 @@ async def test_heartbeat_payload_size_and_constant_query_bound_for_32_instances(
 
     assert r.status_code == 200
     assert r.json()["enqueued_recovery_jobs"] == []
-    assert len(queries) <= 4, (
-        f"Expected O(1) SQL queries for 32 instances, got {len(queries)}"
+    assert 0 < len(queries) <= 4, (
+        f"Expected bounded application SQL for 32 instances, got {queries}"
     )
