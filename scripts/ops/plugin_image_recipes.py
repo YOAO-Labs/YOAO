@@ -90,11 +90,7 @@ def _link_or_copy(src: Path, dst: Path) -> None:
 
 
 def main() -> int:
-    data_dir_raw = (
-        os.environ.get("YOAO_PLUGIN_DATA_DIR")
-        or os.environ.get("AAP_PLUGIN_DATA_DIR")
-        or "/var/lib/yoao-plugin"
-    )
+    data_dir_raw = os.environ.get("YOAO_PLUGIN_DATA_DIR") or "/var/lib/yoao-plugin"
     data_dir = Path(data_dir_raw)
     data_dir.mkdir(parents=True, exist_ok=True)
     models_dir = data_dir / "models"
@@ -107,9 +103,7 @@ def main() -> int:
 
     assets_bytes = CANONICAL_ASSETS_JSON.read_bytes()
     expected_sha = hashlib.sha256(assets_bytes).hexdigest()
-    env_sha = os.environ.get("YOAO_PLUGIN_ASSET_MANIFEST_SHA256") or os.environ.get(
-        "AAP_PLUGIN_ASSET_MANIFEST_SHA256"
-    )
+    env_sha = os.environ.get("YOAO_PLUGIN_ASSET_MANIFEST_SHA256")
     if env_sha and env_sha != expected_sha:
         raise RuntimeError(
             f"Asset manifest SHA256 mismatch: env={env_sha} image={expected_sha}"
@@ -337,7 +331,6 @@ async def _run(ctx: dict[str, Any]) -> dict[str, Any]:
                 "YOAO_PLUGIN_ASSET_MANIFEST_SHA256": ctx["asset_manifest_sha256"],
                 "YOAO_PLUGIN_TOKEN_FILE": str(plugin_token_file),
                 "YOAO_PLUGIN_GPU_KEYRING_FILE": str(keyring_file),
-                "ROUTE_CONTROL_TOKEN_FILE": str(route_file),
                 "RAPIDOCR_BUILD_TIMEOUT": "300",
                 "RAPIDOCR_IDLE_UNLOAD_SECONDS": "0",
                 "RAPIDOCR_DEVICE": "gpu",

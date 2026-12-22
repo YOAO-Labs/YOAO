@@ -435,7 +435,7 @@ export function TrainerContainerOnboardModal({
                 />
                 <span id={pkgHintId} className="text-xs text-muted-foreground">
                   须位于训练执行器宿主机的白名单目录内；执行器将校验{" "}
-                  <span className="font-mono">yoao-plugin.json</span>{" "}
+                  <span className="font-mono">manifest.json</span>{" "}
                   入口并在受限进程组中完成单次试训与完整进程树回收。
                 </span>
               </div>

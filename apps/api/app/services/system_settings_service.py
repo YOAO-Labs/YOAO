@@ -391,41 +391,9 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         "connector_host_allowlist",
         effect="连接器目标主机白名单；由连接器专用接口管理。",
     ),
-    "inference_plugin_private_host_allowlist": SettingSpec(
-        "inference_plugin_private_host_allowlist",
-        "json",
-        "inference_plugin_private_host_allowlist",
-        effect="直连推理插件私网地址出网白名单；留空拒绝私网地址。",
-    ),
-    "inference_plugin_loopback_host_allowlist": SettingSpec(
-        "inference_plugin_loopback_host_allowlist",
-        "json",
-        "inference_plugin_loopback_host_allowlist",
-        effect="直连推理插件本机回环白名单；仅本机裸机调试或本地验收显式放行。",
-    ),
-    "personal_notification_egress_host_allowlist": SettingSpec(
-        "personal_notification_egress_host_allowlist",
-        "json",
-        "personal_notification_egress_host_allowlist",
-        effect="个人自定义 HTTPS Webhook / 自建 Bark 允许访问的公网域名白名单；留空拒绝自定义域名。",
-    ),
-    "plugin_catalog_source_host_allowlist": SettingSpec(
-        "plugin_catalog_source_host_allowlist",
-        "json",
-        "plugin_catalog_source_host_allowlist",
-        effect="插件市场 URL 清单预检允许的内网仓库或清单主机；留空仅允许公网 HTTPS。",
-    ),
 }
 
-PLUGIN_ALLOWLIST_KEYS: tuple[str, ...] = (
-    "inference_plugin_private_host_allowlist",
-    "inference_plugin_loopback_host_allowlist",
-    "personal_notification_egress_host_allowlist",
-    "plugin_catalog_source_host_allowlist",
-)
-_DEDICATED_JSON_KEYS: frozenset[str] = frozenset(
-    ("connector_host_allowlist", *PLUGIN_ALLOWLIST_KEYS)
-)
+_DEDICATED_JSON_KEYS: frozenset[str] = frozenset(("connector_host_allowlist",))
 
 EDITABLE_KEYS: dict[str, str] = {
     key: spec.value_type for key, spec in SETTING_SPECS.items()
@@ -467,7 +435,6 @@ _KNOBS = {
     "training_heartbeat_timeout_seconds",
     "audit_retention_months",
     "task_events_async",
-    *PLUGIN_ALLOWLIST_KEYS,
 }
 _IMPORT_LIMITS = ("dataset_import_max_files", "dataset_import_max_total_bytes")
 
@@ -683,20 +650,6 @@ class SystemSettingsService:
         await _flush(db)
         raw = await db.scalar(_CONNECTOR_OVERRIDE)
         return _effective("connector_host_allowlist", raw), raw is not None
-
-    @staticmethod
-    async def plugin_allowlist_state(
-        db: AsyncSession, key: str
-    ) -> tuple[list[str], bool]:
-        if key not in PLUGIN_ALLOWLIST_KEYS:
-            raise ValueError(f"非法插件白名单键: {key}")
-        await _flush(db)
-        raw = await db.scalar(_RUNTIME_KNOB, {"key": key})
-        effective = _effective(key, raw)
-        entries = (
-            [str(item) for item in effective] if isinstance(effective, list) else []
-        )
-        return entries, raw is not None
 
     @staticmethod
     async def get(db: AsyncSession, key: str) -> Any:

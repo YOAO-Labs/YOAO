@@ -437,7 +437,6 @@ export type StaticCatalogPluginManifest =
         disableBlockerReason?: string | null;
         mediaTypes?: readonly string[];
         cliInstallCommand?: string;
-        allowlistSettingHint?: string;
         projectActionLabel?: string;
         projectActionHref?: string;
       };

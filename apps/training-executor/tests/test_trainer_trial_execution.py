@@ -355,7 +355,7 @@ if cmd == "train":
 """,
         encoding="utf-8",
     )
-    (pkg_dir / "yoao-plugin.json").write_text(
+    (pkg_dir / "manifest.json").write_text(
         json.dumps(
             {
                 "manifest_schema": "yoao-extension-manifest/v1",

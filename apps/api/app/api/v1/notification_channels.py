@@ -371,7 +371,7 @@ async def probe_admin_notification_channel(
             capabilities=list(meta.get("capabilities") or []),
             error=None
             if key_ok
-            else "后端尚未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法加密存储个人通道凭据",
+            else "后端尚未配置 YOAO_MASTER_KEY，无法加密存储个人通道凭据",
         )
 
     if not key:
@@ -389,7 +389,7 @@ async def probe_admin_notification_channel(
             channel_id=validated,
             display_name=str(meta.get("display_name") or validated),
             capabilities=list(meta.get("capabilities") or []),
-            error="后端尚未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法加解密组织凭据",
+            error="后端尚未配置 YOAO_MASTER_KEY，无法加解密组织凭据",
         )
 
     secret_row = await store.open_channel_config(validated)
@@ -581,7 +581,7 @@ async def enable_admin_notification_channel(
         if not channel_encryption_key():
             raise HTTPException(
                 status_code=503,
-                detail="后端尚未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法开启内置通知通道",
+                detail="后端尚未配置 YOAO_MASTER_KEY，无法开启内置通知通道",
             )
     return await _run_status_transition(
         channel_id=channel_id,

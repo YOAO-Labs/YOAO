@@ -50,31 +50,39 @@ def _write_valid_uv_package(pkg_dir: Path, *, device: str = "cpu") -> Path:
     (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
     (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
     manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
+        "protocol_version": "yoao-inference/v2",
         "plugin_id": "yoao.infer.uvdemo",
         "version": "1.0.0",
+        "display_name": "UV Demo",
         "publisher": "YOAO",
         "license": "Apache-2.0",
-        "execution_mode": "uv_venv",
         "entrypoint": ["python", "server.py", "--port", "18105"],
         "capabilities": ["inference", "ocr"],
-        "models": [
-            {
-                "id": "demo-ocr",
-                "task": "ocr",
-                "is_interactive": False,
-                "supported_prompts": ["auto"],
-                "supported_inputs": ["image"],
-                "supported_geometric_outputs": ["bbox"],
-            }
-        ],
-        "pools": {"ocr": {"cap": 1}},
         "resource": {
-            "device": device,
             "memory_mb": 1024,
-            "gpu_memory_mb": 2048 if device == "cuda" else 0,
+        },
+        "extension": {
+            "execution_mode": "uv_venv",
+            "models": [
+                {
+                    "id": "demo-ocr",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["auto"],
+                    "supported_inputs": ["image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"ocr": {"cap": 1}},
+            "compute": {
+                "device": device,
+                "gpu_memory_mb": 2048 if device == "cuda" else 0,
+            },
         },
     }
-    (pkg_dir / "yoao-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (pkg_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return pkg_dir
 
 
@@ -94,9 +102,9 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
         validate_uv_package_source(no_lock, source_tier="official")
 
     shell_pkg = _write_valid_uv_package(tmp_path / "shell-pkg")
-    raw = json.loads((shell_pkg / "yoao-plugin.json").read_text(encoding="utf-8"))
+    raw = json.loads((shell_pkg / "manifest.json").read_text(encoding="utf-8"))
     raw["entrypoint"] = ["bash", "-c", "id"]
-    (shell_pkg / "yoao-plugin.json").write_text(json.dumps(raw), encoding="utf-8")
+    (shell_pkg / "manifest.json").write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(UvPluginError, match="shell"):
         validate_uv_package_source(shell_pkg, source_tier="official")
 
@@ -683,7 +691,7 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
 
     def _make_version_pkg(version: str) -> Path:
         pkg = _write_valid_uv_package(tmp_path / f"rapidocr-{version}")
-        raw = json.loads((pkg / "yoao-plugin.json").read_text(encoding="utf-8"))
+        raw = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
         raw["version"] = version
         raw["requires_python"] = ">=3.11,<3.14"
         raw["target_artifacts"] = [
@@ -709,7 +717,7 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
                 "source_url": "https://weights.example/det.onnx",
             }
         ]
-        (pkg / "yoao-plugin.json").write_text(json.dumps(raw), encoding="utf-8")
+        (pkg / "manifest.json").write_text(json.dumps(raw), encoding="utf-8")
         return pkg
 
     pkg_v1 = _make_version_pkg("1.0.0")

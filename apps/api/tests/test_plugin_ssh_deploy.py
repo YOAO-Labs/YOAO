@@ -165,6 +165,48 @@ class _FakeSshClient:
         self.closed = True
 
 
+def _sample_oci_manifest_dict(
+    *,
+    device: str = "cpu",
+    entrypoint: list[str] | None = None,
+) -> dict[str, object]:
+    return {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
+        "plugin_id": "yoao.ocr.rapidocr",
+        "version": "1.2.0",
+        "display_name": "RapidOCR Remote",
+        "description": "Remote managed OCR",
+        "publisher": "YOAO Official",
+        "license": "Apache-2.0",
+        "protocol_version": "yoao-inference/v2",
+        "entrypoint": entrypoint or ["python3", "-m", "rapidocr_plugin"],
+        "capabilities": ["inference", "ocr"],
+        "resource": {"memory_mb": 1024},
+        "extension": {
+            "execution_mode": "container",
+            "compute": {
+                "device": device,
+                "gpu_memory_mb": 2048 if device == "cuda" else 0,
+            },
+            "models": [
+                {
+                    "id": "rapidocr-ppv4",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["full_image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"ocr": {"cap": 2}},
+            "asset_manifest_sha256": "1" * 64,
+            "allowed_asset_sources": [],
+            "managed_model_compatibility": [],
+        },
+    }
+
+
 def _sample_manifest_dict(
     *,
     execution_mode: str = "container",
@@ -667,11 +709,7 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
     img_id = f"sha256:{'2' * 64}"
     cid_gen1 = "a" * 64
     cid_gen2 = "b" * 64
-    manifest_json = json.dumps(
-        _sample_manifest_dict(
-            execution_mode="container", artifact=image_ref, embed_artifact=False
-        )
-    )
+    manifest_json = json.dumps(_sample_oci_manifest_dict())
 
     remote_state: dict[str, object] = {
         "container_id": None,
@@ -1420,7 +1458,9 @@ def test_remote_uv_launch_and_restart_preserve_identity_and_only_expose_plan_has
             assert env["YOAO_PLUGIN_VERSION"] == "1.2.0"
             assert env["YOAO_PLUGIN_DEVICE"] == "cuda:0"
             assert env["CUDA_VISIBLE_DEVICES"] == spec["gpu_uuid"]
-            assert Path(env["YOAO_PLUGIN_AUTH_TOKEN_FILE"]).read_text() == "test-token"
+            assert Path(env["YOAO_PLUGIN_TOKEN_FILE"]).read_text() == "test-token"
+            assert "YOAO_PLUGIN_AUTH_TOKEN_FILE" not in env
+            assert "ROUTE_CONTROL_TOKEN_FILE" not in env
             observed = json.loads(env["YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY"])
             assert observed == compatibility
             assert env.get("YOAO_PLUGIN_ASSET_MANIFEST_SHA256") == (
@@ -2011,11 +2051,7 @@ def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retr
     image_ref = f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'e' * 64}"
     img_id = f"sha256:{'8' * 64}"
     orphan_cid = "7" * 64
-    manifest_json = json.dumps(
-        _sample_manifest_dict(
-            execution_mode="container", artifact=image_ref, embed_artifact=False
-        )
-    )
+    manifest_json = json.dumps(_sample_oci_manifest_dict())
 
     remote_box: dict[str, object] = {
         "containers_started": 0,

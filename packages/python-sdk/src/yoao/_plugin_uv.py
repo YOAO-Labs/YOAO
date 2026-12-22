@@ -461,23 +461,23 @@ def validate_uv_package_source(
     if allowed_roots is not None:
         validate_package_within_allowed_roots(abs_dir, allowed_roots)
 
-    manifest_path: Path | None = None
-    for candidate_name in ("yoao-plugin.json", "plugin-manifest.json"):
-        candidate = abs_dir / candidate_name
-        if candidate.exists() or candidate.is_symlink():
-            mst = candidate.lstat()
-            if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):
-                raise UvPluginError(f"插件清单文件必须为普通文件：{candidate}")
-            manifest_path = candidate
-            break
-    if manifest_path is None:
-        raise UvPluginError("插件包缺少清单文件（需要 yoao-plugin.json）")
+    candidate = abs_dir / "manifest.json"
+    if not (candidate.exists() or candidate.is_symlink()):
+        raise UvPluginError("插件包缺少清单文件（需要 manifest.json）")
+    mst = candidate.lstat()
+    if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):
+        raise UvPluginError(f"插件清单文件必须为普通文件：{candidate}")
+    manifest_path = candidate
     try:
         raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise UvPluginError(f"无法解析插件清单 JSON：{exc}") from exc
     if not isinstance(raw_manifest, dict):
         raise UvPluginError("插件清单必须为 JSON 对象")
+    if raw_manifest.get("manifest_schema") != "yoao-extension-manifest/v1":
+        raise UvPluginError(
+            "插件清单必须声明 manifest_schema='yoao-extension-manifest/v1'"
+        )
 
     extension = (
         raw_manifest.get("extension")
@@ -884,11 +884,6 @@ def spawn_uv_plugin_process(
     data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    token_file = data_dir / "token"
-    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(auth_token)
-
     env: dict[str, str] = {
         "PATH": f"{venv_dir / 'bin'}:/usr/local/bin:/usr/bin:/bin",
         "HOME": str(data_dir),
@@ -896,9 +891,6 @@ def spawn_uv_plugin_process(
         "PYTHONNOUSERSITE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "YOAO_PLUGIN_DATA_DIR": str(data_dir),
-        "YOAO_PLUGIN_AUTH_TOKEN_FILE": str(token_file),
-        "YOAO_PLUGIN_TOKEN_FILE": str(token_file),
-        "ROUTE_CONTROL_TOKEN_FILE": str(token_file),
         "YOAO_PLUGIN_DEVICE": resource.logical_device,
         "YOAO_PLUGIN_REGISTRY_ID": str(registry_id),
         "ROUTE_REGISTRY_ID": str(registry_id),
@@ -907,6 +899,12 @@ def spawn_uv_plugin_process(
         "YOAO_PLUGIN_HOST": "127.0.0.1",
         "YOAO_PLUGIN_PORT": str(host_port),
     }
+    if auth_token:
+        token_file = data_dir / "token"
+        fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(auth_token)
+        env["YOAO_PLUGIN_TOKEN_FILE"] = str(token_file)
     if manifest is not None and getattr(manifest, "weight_plan", None) is not None:
         env["YOAO_PLUGIN_EXECUTION_MODE"] = "uv_venv"
         env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = str(manifest.asset_manifest_sha256)

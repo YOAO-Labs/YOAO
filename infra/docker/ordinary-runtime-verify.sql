@@ -311,6 +311,10 @@ BEGIN
         'yoao_settings_v1.get_custom_plugin_catalog_entry(text)',
         'yoao_settings_v1.upsert_custom_plugin_catalog_entry(jsonb)',
         'yoao_settings_v1.delete_custom_plugin_catalog_entry(text,integer)',
+        'yoao_settings_v1.get_master_key_fingerprint()',
+        'yoao_settings_v1.set_master_key_fingerprint_if_absent(text)',
+        'yoao_inference_topology_v1.has_encrypted_plugin_credentials()',
+        'yoao_notifications_v1.has_encrypted_notification_credentials()',
         'public.prepare_image_export_scope(uuid,uuid,uuid,uuid,uuid[])',
         'public.image_export_scope_matches(uuid,uuid)'
     ] LOOP

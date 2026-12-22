@@ -196,13 +196,11 @@ function buildRemoteThemePayload(
 const DEFAULT_BACKEND_BINDING_META: Record<
   CustomCatalogExtensionPoint,
   {
-    allowlistSettingHint?: string;
     projectActionLabel?: string;
     projectActionHref?: string;
   }
 > = {
   inference: {
-    allowlistSettingHint: "INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST",
     projectActionLabel: "前往服务池与项目绑定",
     projectActionHref: "/model-market?tab=registry",
   },
@@ -304,8 +302,6 @@ export function remoteItemToCatalogManifest(
       cliInstallCommand:
         staticBackend?.backendBinding.cliInstallCommand ??
         (remote.artifact ? `yoao plugins install ${remote.artifact}` : undefined),
-      allowlistSettingHint:
-        staticBackend?.backendBinding.allowlistSettingHint ?? categoryDefaults.allowlistSettingHint,
       projectActionLabel:
         staticBackend?.backendBinding.projectActionLabel ?? categoryDefaults.projectActionLabel,
       projectActionHref:
@@ -438,7 +434,6 @@ export function customCatalogEntryToManifest(
       supportsWebDirectRegistration: entry.extension_point !== "trainer",
       mediaTypes: projectedMediaTypes,
       cliInstallCommand: entry.artifact ? `yoao plugins install ${entry.artifact}` : undefined,
-      allowlistSettingHint: categoryDefaults.allowlistSettingHint,
       projectActionLabel: categoryDefaults.projectActionLabel,
       projectActionHref: categoryDefaults.projectActionHref,
     },

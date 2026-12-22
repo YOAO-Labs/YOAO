@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from app.services import training_storage_io as storage_io
 
-from yoao_protocol_v2.backend_auth import managed_provider
-
 from yoao_task_contract import normalize_task, normalize_task_fields
 from training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT, config_task
 
@@ -679,17 +677,12 @@ async def enabled_backend(db, project_id, registry_id):
     assoc = await topology.project_assoc_for_registry(project_id, registry_id)
     if not (assoc and assoc.enabled):
         raise HTTPException(status_code=404, detail="推理实例未在当前项目启用")
-    if (
-        backend.auth_method != "token"
-        and managed_provider(backend.auth_method) != "yolo"
-    ) or not backend.credential_configured:
+    if backend.auth_method != "token" or not backend.credential_configured:
         raise HTTPException(
             status_code=422,
             detail=(
-                "推理实例需使用系统托管或手动 Token 认证。"
-                "请在「模型市场 → 注册管理 → 实例 → 编辑」选择系统托管并保存；"
-                "远程或自行配置的 YOLO 需填写与服务端 YOLO_MANAGED_MODELS_TOKEN "
-                "一致且至少 32 个字符的 Token。"
+                "推理实例需启用 Token 认证才能接收训练模型回流。"
+                "请确保服务端已配置 YOAO_PLUGIN_TOKEN_FILE 并在平台保存有效凭据。"
             ),
         )
     return backend

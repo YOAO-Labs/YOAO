@@ -6,6 +6,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from app.config import settings
+from app.core.master_key import notification_credential_fernet_key
 from app.modules.notifications.channel_delivery_postgres import (
     NotificationChannelDeliveryPostgresData,
     NotificationChannelDeliverySessionData,
@@ -18,13 +19,7 @@ from app.modules.notifications.delivery_config import optional_notification_secr
 
 
 def channel_encryption_key() -> str:
-    return (
-        optional_notification_secret(
-            settings.notification_channel_encryption_key,
-            settings.notification_channel_encryption_key_file,
-        )
-        or ""
-    )
+    return notification_credential_fernet_key()
 
 
 async def run_notification_channel_deliveries(*, session_factory) -> dict[str, int]:

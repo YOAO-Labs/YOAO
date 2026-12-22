@@ -16,7 +16,6 @@ import uuid
 from botocore.exceptions import BotoCoreError, ClientError
 from training_contract.observability import LOG_BYTES, REDACTION_REVISION, RedactedLines
 
-from app.config import settings
 from app.schemas.training_run import TrainingArtifactSpec
 from app.services.training_dataset_bridge import TrainingDatasetError, content_digest
 from app.services.training_storage_adoption import (
@@ -81,7 +80,7 @@ def _expected(reader, state):
 
 
 def _redact(data):
-    redactor = RedactedLines((settings.training_executor_token,))
+    redactor = RedactedLines(())
     output = bytearray()
     for offset in range(0, len(data), 64 * 1024):
         for line in redactor.feed(data[offset : offset + 64 * 1024]):

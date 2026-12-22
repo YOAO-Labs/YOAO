@@ -674,12 +674,10 @@ English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
   const cliBlockEn = item.backendBinding.cliInstallCommand
     ? `\n## Host Installation and Registration\n\n\`\`\`bash\n${item.backendBinding.cliInstallCommand}\n\`\`\`\n`
     : "";
-  const allowlistZh = item.backendBinding.allowlistSettingHint
-    ? `- **私网与出网白名单**：直连内网地址需由超级管理员预先在 \`${item.backendBinding.allowlistSettingHint}\` 中显式放行。`
-    : "- **网络隔离**：运行于断网沙箱或受控容器环境，禁止任意未授权公网出站。";
-  const allowlistEn = item.backendBinding.allowlistSettingHint
-    ? `- **Private host allowlist**: Direct internal endpoints must be explicitly permitted by a super admin in \`${item.backendBinding.allowlistSettingHint}\`.`
-    : "- **Network isolation**: Runs in a network-isolated sandbox or controlled container without unauthorized outbound internet access.";
+  const networkPolicyZh =
+    "- **网络隔离**：运行于受控网络或容器环境，默认禁止未授权公网出站与云元数据访问。";
+  const networkPolicyEn =
+    "- **Network isolation**: Runs in a controlled network or container environment without unauthorized outbound internet or metadata access.";
 
   return {
     zhCn: `# ${item.displayName} 安装与部署
@@ -689,7 +687,7 @@ ${cliBlockZh}
 ## 准入与网络边界
 
 - **扩展点类型**：\`${item.backendBinding.extensionPoint}\`
-${allowlistZh}
+${networkPolicyZh}
 
 ## 角色协作流程
 
@@ -704,7 +702,7 @@ ${cliBlockEn}
 ## Access and Network Boundaries
 
 - **Extension point**: \`${item.backendBinding.extensionPoint}\`
-${allowlistEn}
+${networkPolicyEn}
 
 ## Role Workflow
 

@@ -629,11 +629,7 @@ async def mark_terminal(db, run, attempt, status, error=None, *, failure=None):
         from training_contract.budget import receipt
 
         accounting = receipt(attempt.native_budget, "not_started", seconds=0.0)
-    error = (
-        redact_text(error, (settings.training_executor_token,))[:1000]
-        if error
-        else error
-    )
+    error = redact_text(error, ())[:1000] if error else error
     at = now()
     await data.finish_queued_attempt(
         db, run.id, attempt.id, status, at, error, accounting, failure
@@ -749,14 +745,10 @@ def claim_token(
     resource_id: str | None = None,
     fence_epoch: int | None = None,
 ):
-    from app.config import resolve_optional_secret
+    from app.core.master_key import training_lease_hmac_key
     from app.services.training_lease_tokens import issue_versioned_lease_token
 
-    lease_key = resolve_optional_secret(
-        settings.training_lease_signing_key,
-        settings.training_lease_signing_key_file,
-        "TRAINING_LEASE_SIGNING_KEY",
-    )
+    lease_key = f"hkdf1:{training_lease_hmac_key()}"
     resolved_resource = str(
         resource_id
         if resource_id is not None
@@ -767,25 +759,14 @@ def claim_token(
         if fence_epoch is not None
         else int(getattr(attempt, "lease_fence_epoch", 0) or 0)
     )
-    if lease_key:
-        return issue_versioned_lease_token(
-            domain="training",
-            resource_id=resolved_resource,
-            subject_id=str(attempt.id),
-            claim_id=str(claim_id),
-            fence_token=resolved_fence,
-            keyring_raw=lease_key,
-        )
-    fallback_secret = (
-        settings.training_executor_token.encode()
-        if settings.training_executor_token
-        else f"yoao-training-lease:{settings.secret_key}".encode()
+    return issue_versioned_lease_token(
+        domain="training",
+        resource_id=resolved_resource,
+        subject_id=str(attempt.id),
+        claim_id=str(claim_id),
+        fence_token=resolved_fence,
+        keyring_raw=lease_key,
     )
-    return hmac.new(
-        fallback_secret,
-        f"{attempt.id}:{claim_id}".encode(),
-        hashlib.sha256,
-    ).hexdigest()
 
 
 def candidate_claim_tokens(
@@ -795,14 +776,10 @@ def candidate_claim_tokens(
     resource_id: str | None = None,
     fence_epoch: int | None = None,
 ) -> list[str]:
-    from app.config import resolve_optional_secret
+    from app.core.master_key import training_lease_hmac_key
     from app.services.training_lease_tokens import candidate_versioned_lease_tokens
 
-    lease_key = resolve_optional_secret(
-        settings.training_lease_signing_key,
-        settings.training_lease_signing_key_file,
-        "TRAINING_LEASE_SIGNING_KEY",
-    )
+    lease_key = f"hkdf1:{training_lease_hmac_key()}"
     resolved_resource = str(
         resource_id
         if resource_id is not None
@@ -813,35 +790,14 @@ def candidate_claim_tokens(
         if fence_epoch is not None
         else int(getattr(attempt, "lease_fence_epoch", 0) or 0)
     )
-    candidates: list[str] = []
-    if lease_key:
-        candidates.extend(
-            candidate_versioned_lease_tokens(
-                domain="training",
-                resource_id=resolved_resource,
-                subject_id=str(attempt.id),
-                claim_id=str(claim_id),
-                fence_token=resolved_fence,
-                keyring_raw=lease_key,
-            )
-        )
-    if settings.training_executor_token:
-        legacy = hmac.new(
-            settings.training_executor_token.encode(),
-            f"{attempt.id}:{claim_id}".encode(),
-            hashlib.sha256,
-        ).hexdigest()
-        if legacy not in candidates:
-            candidates.append(legacy)
-    elif not lease_key:
-        fallback = hmac.new(
-            f"yoao-training-lease:{settings.secret_key}".encode(),
-            f"{attempt.id}:{claim_id}".encode(),
-            hashlib.sha256,
-        ).hexdigest()
-        if fallback not in candidates:
-            candidates.append(fallback)
-    return candidates
+    return candidate_versioned_lease_tokens(
+        domain="training",
+        resource_id=resolved_resource,
+        subject_id=str(attempt.id),
+        claim_id=str(claim_id),
+        fence_token=resolved_fence,
+        keyring_raw=lease_key,
+    )
 
 
 async def _lease_ttl_seconds(db) -> int:
@@ -993,7 +949,7 @@ async def assignment(
             f"训练材料签发或通道分发失败：{exc}",
             source="platform",
             exception_type=type(exc).__name__,
-            secrets=(settings.training_executor_token, proof.lease_token),
+            secrets=(proof.lease_token,),
         )
         await finish(
             db,
@@ -1308,7 +1264,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             except (HTTPException, ValueError, KeyError, TypeError) as exc:
                 reason = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
                 error = "初始化来源校验失败：" + reason[:400]
-                diagnostic = redact_text(error, (settings.training_executor_token,))
+                diagnostic = redact_text(error, ())
                 await mark_terminal(
                     db,
                     run,
@@ -1799,13 +1755,13 @@ async def finish(db, attempt_id, body, *, training_authority: TrainingAuthorityP
                 **body.failure.model_dump(mode="json"),
                 "diagnostic": redact_text(
                     body.failure.diagnostic,
-                    (settings.training_executor_token, body.lease_token),
+                    (body.lease_token,),
                 )[:1000],
             }
         error = (
             redact_text(
                 body.error_message,
-                (settings.training_executor_token, body.lease_token),
+                (body.lease_token,),
             )[:1000]
             if body.error_message
             else None
@@ -2176,11 +2132,9 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
 
 
 def trial_lease_token(resource_id: str, boot_id: uuid.UUID, claim_id: uuid.UUID) -> str:
-    secret = (
-        settings.training_executor_token.encode("utf-8")
-        if settings.training_executor_token
-        else f"yoao-training-trial:{settings.secret_key}".encode("utf-8")
-    )
+    from app.core.master_key import training_lease_hmac_key
+
+    secret = training_lease_hmac_key().encode("utf-8")
     return hmac.new(
         secret,
         f"trial:{resource_id}:{boot_id}:{claim_id}".encode("utf-8"),
@@ -2251,10 +2205,7 @@ async def heartbeat_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
 
     token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
     cleaned_logs = [
-        redact_text(str(item), (settings.training_executor_token, body.lease_token))[
-            :1000
-        ]
-        for item in (body.logs or [])
+        redact_text(str(item), (body.lease_token,))[:1000] for item in (body.logs or [])
     ]
     try:
         hb_payload: dict[str, Any] = {
@@ -2293,10 +2244,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
         raise HTTPException(status_code=404, detail="试训任务不存在")
     token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
     cleaned_logs = [
-        redact_text(str(item), (settings.training_executor_token, body.lease_token))[
-            :1000
-        ]
-        for item in (body.logs or [])
+        redact_text(str(item), (body.lease_token,))[:1000] for item in (body.logs or [])
     ]
 
     final_status = body.status
@@ -2311,7 +2259,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
     err_msg = (
         redact_text(
             body.error_message,
-            (settings.training_executor_token, body.lease_token),
+            (body.lease_token,),
         )[:1000]
         if body.error_message
         else None
@@ -2361,7 +2309,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
             final_record = qualified
             should_auto_enable = (
                 bool(existing.get("auto_enable"))
-                and existing.get("security_profile") == "lan"
+                and existing.get("security_profile") == "default"
             )
             if should_auto_enable:
                 current_enabled = await store.get_enabled_by_framework(

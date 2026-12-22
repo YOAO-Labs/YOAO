@@ -6,7 +6,6 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
-from app.config import settings
 from app.db.enums import UserRole
 from app.modules.identity.contract import Principal
 from app.db.base import async_session
@@ -216,8 +215,13 @@ PLUGIN_DEPLOYER_ROLE = "plugin_deployer"
 
 
 def _is_valid_plugin_deployer_token(token: str) -> bool:
-    configured = (settings.plugin_deployer_runner_token or "").strip()
-    if not configured or not token:
+    if not token:
+        return False
+    from app.core.master_key import MasterKeyError, internal_capability_token
+
+    try:
+        configured = internal_capability_token("deployer_runner")
+    except MasterKeyError:
         return False
     return hmac.compare_digest(token, configured)
 

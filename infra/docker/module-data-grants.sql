@@ -5013,6 +5013,9 @@ ALTER FUNCTION yoao_settings_v1.upsert_custom_plugin_catalog_entry(jsonb)
     OWNER TO :"settings_owner";
 ALTER FUNCTION yoao_settings_v1.delete_custom_plugin_catalog_entry(text,integer)
     OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.get_master_key_fingerprint() OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.set_master_key_fingerprint_if_absent(text)
+    OWNER TO :"settings_owner";
 REVOKE CREATE ON SCHEMA yoao_settings_v1 FROM :"settings_owner";
 
 GRANT USAGE ON SCHEMA yoao_identity_v1 TO :"settings_owner", :"diagnostics_owner";
@@ -6838,6 +6841,7 @@ ALTER FUNCTION yoao_notifications_v1.has_terminal_channel_delivery(uuid,text,uui
 ALTER FUNCTION yoao_notifications_v1.channel_delivery_policy() OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.claim_channel_deliveries(jsonb) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.finish_channel_delivery(jsonb) OWNER TO :"notifications_owner";
+ALTER FUNCTION yoao_notifications_v1.has_encrypted_notification_credentials() OWNER TO :"notifications_owner";
 REVOKE CREATE ON SCHEMA yoao_notifications_v1 FROM :"notifications_owner";
 
 GRANT USAGE, CREATE ON SCHEMA yoao_labeling_v1 TO :"labeling_owner";
@@ -6912,6 +6916,8 @@ REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
 
 GRANT USAGE, CREATE ON SCHEMA yoao_inference_topology_v1 TO :"inference_owner";
 ALTER FUNCTION yoao_inference_topology_v1.migrate_plugin_project_pool_bindings(uuid,uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.has_encrypted_plugin_credentials()
     OWNER TO :"inference_owner";
 REVOKE CREATE ON SCHEMA yoao_inference_topology_v1 FROM :"inference_owner";
 

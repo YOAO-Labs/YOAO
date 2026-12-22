@@ -27742,15 +27742,6 @@
             ],
             "title": "Device"
           },
-          "effective_security_profile": {
-            "default": "strict",
-            "enum": [
-              "strict",
-              "lan"
-            ],
-            "title": "Effective Security Profile",
-            "type": "string"
-          },
           "existing_backend_id": {
             "anyOf": [
               {
@@ -27868,25 +27859,19 @@
             ],
             "title": "Plugin Id"
           },
-          "registration_mode": {
-            "anyOf": [
-              {
-                "enum": [
-                  "external_backend",
-                  "direct_plugin"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Registration Mode"
-          },
           "requires_auth": {
             "default": false,
             "title": "Requires Auth",
             "type": "boolean"
+          },
+          "security_profile": {
+            "default": "default",
+            "enum": [
+              "default",
+              "strict"
+            ],
+            "title": "Security Profile",
+            "type": "string"
           },
           "status": {
             "enum": [
@@ -28242,14 +28227,6 @@
             ],
             "title": "Project Id"
           },
-          "registration_mode": {
-            "enum": [
-              "external_backend",
-              "direct_plugin"
-            ],
-            "title": "Registration Mode",
-            "type": "string"
-          },
           "registry_id": {
             "format": "uuid",
             "title": "Registry Id",
@@ -28278,7 +28255,6 @@
         },
         "required": [
           "registry_id",
-          "registration_mode",
           "name",
           "normalized_url",
           "state"
@@ -31334,6 +31310,10 @@
         "properties": {
           "auth_method": {
             "default": "none",
+            "enum": [
+              "none",
+              "token"
+            ],
             "title": "Auth Method",
             "type": "string"
           },
@@ -31632,6 +31612,10 @@
         "properties": {
           "auth_method": {
             "default": "none",
+            "enum": [
+              "none",
+              "token"
+            ],
             "title": "Auth Method",
             "type": "string"
           },
@@ -31712,6 +31696,10 @@
           "auth_method": {
             "anyOf": [
               {
+                "enum": [
+                  "none",
+                  "token"
+                ],
                 "type": "string"
               },
               {
@@ -31915,6 +31903,10 @@
           "auth_method": {
             "anyOf": [
               {
+                "enum": [
+                  "none",
+                  "token"
+                ],
                 "type": "string"
               },
               {
@@ -32390,157 +32382,6 @@
           "can_start"
         ],
         "title": "ManageablePluginInstanceOut",
-        "type": "object"
-      },
-      "ManagedAuthInitialize": {
-        "additionalProperties": false,
-        "properties": {
-          "providers": {
-            "anyOf": [
-              {
-                "items": {
-                  "enum": [
-                    "gsam2",
-                    "sam3",
-                    "yolo",
-                    "onnxtools",
-                    "rapidocr"
-                  ],
-                  "type": "string"
-                },
-                "maxItems": 5,
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Providers"
-          }
-        },
-        "title": "ManagedAuthInitialize",
-        "type": "object"
-      },
-      "ManagedAuthItem": {
-        "properties": {
-          "credential_state": {
-            "enum": [
-              "missing",
-              "ready",
-              "invalid"
-            ],
-            "title": "Credential State",
-            "type": "string"
-          },
-          "message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Message"
-          },
-          "outcome": {
-            "anyOf": [
-              {
-                "enum": [
-                  "synced",
-                  "initialized",
-                  "unavailable",
-                  "manual_preserved",
-                  "error"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Outcome"
-          },
-          "provider": {
-            "enum": [
-              "gsam2",
-              "sam3",
-              "yolo",
-              "onnxtools",
-              "rapidocr"
-            ],
-            "title": "Provider",
-            "type": "string"
-          },
-          "registries": {
-            "items": {
-              "$ref": "#/components/schemas/ManagedAuthRegistry"
-            },
-            "title": "Registries",
-            "type": "array"
-          },
-          "service_name": {
-            "title": "Service Name",
-            "type": "string"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider",
-          "service_name",
-          "url",
-          "credential_state"
-        ],
-        "title": "ManagedAuthItem",
-        "type": "object"
-      },
-      "ManagedAuthRegistry": {
-        "properties": {
-          "auth_method": {
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "auth_method",
-          "state"
-        ],
-        "title": "ManagedAuthRegistry",
-        "type": "object"
-      },
-      "ManagedAuthStatus": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ManagedAuthItem"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "ManagedAuthStatus",
         "type": "object"
       },
       "ManagedLifecycleCapabilities": {
@@ -40444,11 +40285,6 @@
             "title": "Free Ports",
             "type": "array"
           },
-          "loopback_allowlist_configured": {
-            "default": false,
-            "title": "Loopback Allowlist Configured",
-            "type": "boolean"
-          },
           "occupied_ports": {
             "items": {
               "type": "integer"
@@ -43667,138 +43503,6 @@
         "title": "PluginActivateRequest",
         "type": "object"
       },
-      "PluginAllowlistItemOut": {
-        "properties": {
-          "deployment_default": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Deployment Default",
-            "type": "array"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "entries": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Entries",
-            "type": "array"
-          },
-          "env_var": {
-            "title": "Env Var",
-            "type": "string"
-          },
-          "group": {
-            "enum": [
-              "inference",
-              "notification_channel",
-              "catalog"
-            ],
-            "title": "Group",
-            "type": "string"
-          },
-          "key": {
-            "enum": [
-              "inference_plugin_private_host_allowlist",
-              "inference_plugin_loopback_host_allowlist",
-              "personal_notification_egress_host_allowlist",
-              "plugin_catalog_source_host_allowlist"
-            ],
-            "title": "Key",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "source": {
-            "enum": [
-              "deployment",
-              "database"
-            ],
-            "title": "Source",
-            "type": "string"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "updated_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated By"
-          }
-        },
-        "required": [
-          "key",
-          "group",
-          "label",
-          "env_var",
-          "description",
-          "entries",
-          "deployment_default",
-          "source"
-        ],
-        "title": "PluginAllowlistItemOut",
-        "type": "object"
-      },
-      "PluginAllowlistsUpdateIn": {
-        "additionalProperties": false,
-        "properties": {
-          "allowlists": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "minProperties": 1,
-            "propertyNames": {
-              "enum": [
-                "inference_plugin_private_host_allowlist",
-                "inference_plugin_loopback_host_allowlist",
-                "personal_notification_egress_host_allowlist",
-                "plugin_catalog_source_host_allowlist"
-              ]
-            },
-            "title": "Allowlists",
-            "type": "object"
-          },
-          "expected_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Version"
-          }
-        },
-        "required": [
-          "allowlists"
-        ],
-        "title": "PluginAllowlistsUpdateIn",
-        "type": "object"
-      },
       "PluginAsset": {
         "additionalProperties": false,
         "properties": {
@@ -46262,24 +45966,6 @@
       },
       "PluginRuntimeReadinessOut": {
         "properties": {
-          "effective_inference_security_profile": {
-            "default": "strict",
-            "enum": [
-              "strict",
-              "lan"
-            ],
-            "title": "Effective Inference Security Profile",
-            "type": "string"
-          },
-          "inference_plugin_encryption_key_configured": {
-            "default": false,
-            "title": "Inference Plugin Encryption Key Configured",
-            "type": "boolean"
-          },
-          "notification_channel_encryption_key_configured": {
-            "title": "Notification Channel Encryption Key Configured",
-            "type": "boolean"
-          },
           "notification_channel_sweep_interval_seconds": {
             "title": "Notification Channel Sweep Interval Seconds",
             "type": "integer"
@@ -46288,24 +45974,13 @@
             "title": "Notification Channel Verify Rate Limit Per Minute",
             "type": "integer"
           },
-          "plugin_lan_policy_enabled": {
-            "default": false,
-            "title": "Plugin Lan Policy Enabled",
-            "type": "boolean"
-          },
           "plugin_security_profile": {
-            "default": "strict",
+            "default": "default",
             "enum": [
-              "strict",
-              "lan"
+              "default",
+              "strict"
             ],
             "title": "Plugin Security Profile",
-            "type": "string"
-          },
-          "plugin_security_profile_source": {
-            "const": "deployment",
-            "default": "deployment",
-            "title": "Plugin Security Profile Source",
             "type": "string"
           },
           "training_enabled": {
@@ -46315,16 +45990,93 @@
           "training_heartbeat_timeout_seconds": {
             "title": "Training Heartbeat Timeout Seconds",
             "type": "integer"
+          },
+          "trusted_internal_networks": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Trusted Internal Networks",
+            "type": "array"
           }
         },
         "required": [
-          "notification_channel_encryption_key_configured",
           "training_enabled",
           "training_heartbeat_timeout_seconds",
           "notification_channel_verify_rate_limit_per_minute",
           "notification_channel_sweep_interval_seconds"
         ],
         "title": "PluginRuntimeReadinessOut",
+        "type": "object"
+      },
+      "PluginSchedulingUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "eviction_priority": {
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "title": "Eviction Priority",
+            "type": "integer"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "gpu_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Resource Id"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 32.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          },
+          "vram_budget_mb": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vram Budget Mb"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "name",
+          "gpu_resource_id",
+          "vram_budget_mb",
+          "eviction_priority",
+          "max_concurrency"
+        ],
+        "title": "PluginSchedulingUpdate",
         "type": "object"
       },
       "PluginSelectionKey": {
@@ -46353,13 +46105,6 @@
       },
       "PluginSettingsOut": {
         "properties": {
-          "allowlists": {
-            "items": {
-              "$ref": "#/components/schemas/PluginAllowlistItemOut"
-            },
-            "title": "Allowlists",
-            "type": "array"
-          },
           "readiness": {
             "$ref": "#/components/schemas/PluginRuntimeReadinessOut"
           },
@@ -46370,7 +46115,6 @@
         },
         "required": [
           "version",
-          "allowlists",
           "readiness"
         ],
         "title": "PluginSettingsOut",
@@ -56213,7 +55957,7 @@
       },
       "RegisterDirectPluginRequest": {
         "additionalProperties": false,
-        "description": "Super-admin registration request for a D1 unarbitrated direct inference plugin.",
+        "description": "Super-admin registration request for a direct inference plugin.",
         "properties": {
           "approved_managed_evaluation": {
             "default": false,
@@ -56240,9 +55984,17 @@
             "title": "Asset Manifest Sha256"
           },
           "auth_token": {
-            "minLength": 32,
-            "title": "Auth Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token"
           },
           "description": {
             "anyOf": [
@@ -56335,8 +56087,7 @@
         },
         "required": [
           "name",
-          "url",
-          "auth_token"
+          "url"
         ],
         "title": "RegisterDirectPluginRequest",
         "type": "object"
@@ -60119,15 +59870,7 @@
         "type": "object"
       },
       "RuntimeHints": {
-        "description": "前端 modal 启动时一次性查; 提供注册 form 的 placeholder hint.",
         "properties": {
-          "managed_backend_urls": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Managed Backend Urls",
-            "type": "object"
-          },
           "ml_backend_default_url": {
             "anyOf": [
               {
@@ -74014,7 +73757,7 @@
           },
           "security_profile": {
             "enum": [
-              "lan",
+              "default",
               "strict"
             ],
             "title": "Security Profile",
@@ -89349,7 +89092,6 @@
     },
     "/api/v1/admin/ml-integrations/connect": {
       "post": {
-        "description": "统一地址直连接入：有完整插件凭据走直连插件，无控制凭据走外部推理后端并自动就绪。",
         "operationId": "connect_inference_service_api_v1_admin_ml_integrations_connect_post",
         "requestBody": {
           "content": {
@@ -89396,7 +89138,6 @@
     },
     "/api/v1/admin/ml-integrations/connect/inspect": {
       "post": {
-        "description": "只填地址自动补全协议并探测 /health 与 /setup，识别名称、模型、设备与认证需求。",
         "operationId": "inspect_inference_service_api_v1_admin_ml_integrations_connect_inspect_post",
         "requestBody": {
           "content": {
@@ -89537,79 +89278,6 @@
           }
         ],
         "summary": "Get Inference Readiness",
-        "tags": [
-          "admin-ml-integrations"
-        ]
-      }
-    },
-    "/api/v1/admin/ml-integrations/managed-auth": {
-      "get": {
-        "description": "Inspect private local defaults without revealing or sending credentials.",
-        "operationId": "managed_auth_status_api_v1_admin_ml_integrations_managed_auth_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManagedAuthStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Managed Auth Status",
-        "tags": [
-          "admin-ml-integrations"
-        ]
-      }
-    },
-    "/api/v1/admin/ml-integrations/managed-auth/initialize": {
-      "post": {
-        "operationId": "initialize_managed_backends_api_v1_admin_ml_integrations_managed_auth_initialize_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagedAuthInitialize"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManagedAuthStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Initialize Managed Backends",
         "tags": [
           "admin-ml-integrations"
         ]
@@ -90320,6 +89988,64 @@
           }
         ],
         "summary": "Retire",
+        "tags": [
+          "admin-plugin-installations"
+        ]
+      }
+    },
+    "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling": {
+      "put": {
+        "operationId": "configure_plugin_scheduling_api_v1_admin_ml_integrations_plugins_installations__installation_id__scheduling_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginSchedulingUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstallationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Configure Plugin Scheduling",
         "tags": [
           "admin-plugin-installations"
         ]
@@ -128656,121 +128382,6 @@
           }
         ],
         "summary": "Get Plugin Settings",
-        "tags": [
-          "settings"
-        ]
-      }
-    },
-    "/api/v1/settings/plugins/allowlists": {
-      "put": {
-        "operationId": "update_plugin_allowlists_api_v1_settings_plugins_allowlists_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginAllowlistsUpdateIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PluginSettingsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Update Plugin Allowlists",
-        "tags": [
-          "settings"
-        ]
-      }
-    },
-    "/api/v1/settings/plugins/allowlists/{key}": {
-      "delete": {
-        "operationId": "reset_plugin_allowlist_api_v1_settings_plugins_allowlists__key__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "enum": [
-                "inference_plugin_private_host_allowlist",
-                "inference_plugin_loopback_host_allowlist",
-                "personal_notification_egress_host_allowlist",
-                "plugin_catalog_source_host_allowlist"
-              ],
-              "title": "Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "expected_version",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Expected Version"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PluginSettingsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Reset Plugin Allowlist",
         "tags": [
           "settings"
         ]

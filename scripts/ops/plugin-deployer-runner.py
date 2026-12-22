@@ -10918,6 +10918,22 @@ def _load_json_file(path: str | None) -> Any:
     return json.loads(target.read_text(encoding="utf-8"))
 
 
+def _default_derived_credential_file(runtime_cfg: Any = None) -> Path:
+    if runtime_cfg is not None:
+        return Path(runtime_cfg.deployer_credential_file)
+    data_dir = os.environ.get("YOAO_DATA_DIR", "").strip()
+    if data_dir:
+        return Path(data_dir) / "derived-capabilities" / "deployer-runner.cap"
+    return (
+        Path.home()
+        / ".local"
+        / "share"
+        / "yoao"
+        / "derived-capabilities"
+        / "deployer-runner.cap"
+    )
+
+
 def _read_private_token(token_file: str) -> str:
     target = Path(token_file).absolute()
     st = target.lstat()
@@ -10954,8 +10970,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--token-file",
-        default=os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"),
-        help="0600 file containing scoped plugin deployer token",
+        default=os.environ.get("YOAO_DERIVED_CREDENTIAL_FILE"),
+        help="0600 file containing scoped derived plugin deployer capability token",
     )
     parser.add_argument(
         "--transport",
@@ -11077,19 +11093,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         raw_build_roots = str(default_pkg_dir)
 
+    resolved_token_file = (
+        args.token_file
+        or os.environ.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip()
+        or str(_default_derived_credential_file(runtime_cfg))
+    )
     preflight_env: dict[str, str] = {
         "PLUGIN_DEPLOYER_STATE_ROOT": str(args.state_root),
         "PLUGIN_DEPLOYER_DOCKER_NETWORK": str(args.docker_network),
         "PLUGIN_DEPLOYER_ALLOWED_PORTS": str(args.allowed_ports),
+        "YOAO_DERIVED_CREDENTIAL_FILE": str(resolved_token_file),
     }
     if raw_build_roots.strip():
         preflight_env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = raw_build_roots.strip()
-    if args.token_file:
-        preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(args.token_file)
-    if os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip():
-        preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN"] = os.environ[
-            "PLUGIN_DEPLOYER_RUNNER_TOKEN"
-        ]
     env_allow_no_docker = os.environ.get(
         "PLUGIN_DEPLOYER_ALLOW_NO_DOCKER", ""
     ).strip().lower() in {"1", "true", "yes"} or (
@@ -11132,19 +11148,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     keyring_path = args.gpu_verify_keyring_file or os.environ.get(
         "GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"
     )
-    if not keyring_path and args.token_file:
-        sibling = Path(args.token_file).parent / "gpu_lifecycle_verify_public_keys.json"
-        if sibling.is_file():
-            keyring_path = str(sibling)
+    if not keyring_path:
+        for candidate in (
+            Path(resolved_token_file).parent / "gpu_lifecycle_verify_public_keys.json",
+            Path(resolved_token_file).parent.parent
+            / "secrets"
+            / "gpu_lifecycle_verify_public_keys.json",
+            *(
+                (runtime_cfg.secrets_dir / "gpu_lifecycle_verify_public_keys.json",)
+                if runtime_cfg is not None
+                else ()
+            ),
+        ):
+            if candidate.is_file():
+                keyring_path = str(candidate)
+                break
     keyring = _load_json_file(keyring_path) or {}
-    if args.token_file:
-        token = _read_private_token(args.token_file)
-    else:
-        token = os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
-        if not token:
-            raise ValueError(
-                "Must configure --token-file, PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE, or PLUGIN_DEPLOYER_RUNNER_TOKEN"
-            )
+    token = _read_private_token(resolved_token_file)
     client = _build_api_client(args.api_url, token)
 
     use_http = args.transport == "http" or (

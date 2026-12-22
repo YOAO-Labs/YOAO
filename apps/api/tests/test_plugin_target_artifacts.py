@@ -1030,29 +1030,35 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
                 }
             )
         manifest = {
+            "manifest_schema": "yoao-extension-manifest/v1",
+            "extension_point": "inference",
             "plugin_id": "rapidocr",
             "version": version,
             "publisher": "YOAO Official",
             "license": "Apache-2.0",
-            "execution_mode": "uv_venv",
+            "protocol_version": "yoao-inference/v2",
             "entrypoint": ["python", "server.py"],
             "requires_python": ">=3.10",
             "capabilities": ["inference", "ocr"],
-            "models": [
-                {
-                    "id": "ocr-det",
-                    "task": "ocr",
-                    "is_interactive": False,
-                    "supported_prompts": ["auto"],
-                    "supported_inputs": ["image"],
-                    "supported_geometric_outputs": ["bbox"],
-                }
-            ],
-            "pools": {"ocr": {"cap": 1}},
-            "resource": {"device": "cpu", "memory_mb": 512, "gpu_memory_mb": 0},
+            "resource": {"memory_mb": 512},
+            "extension": {
+                "execution_mode": "uv_venv",
+                "compute": {"device": "cpu", "gpu_memory_mb": 0},
+                "models": [
+                    {
+                        "id": "ocr-det",
+                        "task": "ocr",
+                        "is_interactive": False,
+                        "supported_prompts": ["auto"],
+                        "supported_inputs": ["image"],
+                        "supported_geometric_outputs": ["bbox"],
+                    }
+                ],
+                "pools": {"ocr": {"cap": 1}},
+            },
             "weights": weights,
         }
-        (p / "yoao-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (p / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return p
 
     p_v1 = _create_rapidocr_pkg("rapidocr-v1", "1.0.0", include_legacy=True)
@@ -1285,26 +1291,32 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
         )
         (p / "requirements.lock").write_text(f"rapidocr=={version}\n", encoding="utf-8")
         manifest = {
+            "manifest_schema": "yoao-extension-manifest/v1",
+            "extension_point": "inference",
             "plugin_id": "rapidocr",
             "version": version,
             "publisher": "YOAO Official",
             "license": "Apache-2.0",
-            "execution_mode": "uv_venv",
+            "protocol_version": "yoao-inference/v2",
             "entrypoint": ["python", "server.py"],
             "requires_python": ">=3.10",
             "capabilities": ["inference", "ocr"],
-            "models": [
-                {
-                    "id": "ocr-det",
-                    "task": "ocr",
-                    "is_interactive": False,
-                    "supported_prompts": ["auto"],
-                    "supported_inputs": ["image"],
-                    "supported_geometric_outputs": ["bbox"],
-                }
-            ],
-            "pools": {"ocr": {"cap": 1}},
-            "resource": {"device": "cpu", "memory_mb": 256, "gpu_memory_mb": 0},
+            "resource": {"memory_mb": 256},
+            "extension": {
+                "execution_mode": "uv_venv",
+                "compute": {"device": "cpu", "gpu_memory_mb": 0},
+                "models": [
+                    {
+                        "id": "ocr-det",
+                        "task": "ocr",
+                        "is_interactive": False,
+                        "supported_prompts": ["auto"],
+                        "supported_inputs": ["image"],
+                        "supported_geometric_outputs": ["bbox"],
+                    }
+                ],
+                "pools": {"ocr": {"cap": 1}},
+            },
             "target_artifacts": [
                 {
                     "os": "linux",
@@ -1329,7 +1341,7 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
                 }
             ],
         }
-        (p / "yoao-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (p / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return p
 
     v1_dir = _make_uv_pkg("rapidocr-v1", "1.0.0", supported_arch="amd64")

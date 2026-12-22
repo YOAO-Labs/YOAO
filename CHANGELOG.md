@@ -40,6 +40,11 @@
 
 ### Changed
 
+- 推理插件协议、单根密钥与网络策略一次切换（前向 Alembic 迁移 `bo0577`，同步更新 `Plugin-SDK`、`YOAO-Plugins` 与 `YOAO-Docs`）：
+  - 统一推理接入身份与协议：删除 `managed:<provider>`、`/api/v1/admin/ml-integrations/managed-auth`、`ML_MANAGED_BACKEND_URLS`/`ML_MANAGED_AUTH_DIR`、`registration_mode`（`external_backend` 与 `direct_plugin` 分支）以及旧令牌别名（`YOAO_PLUGIN_AUTH_TOKEN_FILE`、`ROUTE_CONTROL_TOKEN*`、`BACKEND_AUTH_DIR`、`YOLO_MANAGED_MODELS_TOKEN`、`AAP_*`）。插件运行时仅读取 `YOAO_PLUGIN_TOKEN_FILE`（回环未设置时支持免令牌本地开发，非回环或无效文件严格拒启；`/health` 公开，`/setup`、`/predict`、`/control/*`、`/v1/yoao-routing/*` 共用同一令牌），并新增停流后在线修改调度参数接口 `PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling`。
+  - 统一扩展清单：全部官方推理插件（`yolo`、`rapidocr`、`sam3`、`grounded-sam2`、`onnxtools`、`libreyolo`）与 SDK/OCI/uv 校验收口为单一分层 `manifest.json`（`yoao-extension-manifest/v1`），移除 `yoao-plugin.json`、平铺清单兼容与 `catalog-artifacts.json` 重复身份字段。
+  - 单根密钥与零手工密钥部署：普通部署无需配置任何插件密钥或白名单；`api` 启动时在数据目录原子生成 `0600` 权限的 `master.key` 并持久化数据库指纹（错钥/缺钥严格拒启），经 `HKDF-SHA256` 分域派生推理凭据、通知凭据、训练/预览租约、节点私钥封装及跨进程最小权限能力文件（`YOAO_DERIVED_CREDENTIAL_FILE`）。删除 `INFERENCE_PLUGIN_ENCRYPTION_KEY*`、`NOTIFICATION_CHANNEL_ENCRYPTION_KEY*`、`TRAINING_*` 签名键、`PLUGIN_*_CAPABILITY_DIR`、`PLUGIN_DEPLOYER_RUNNER_TOKEN*` 与在线明文回退，并提供离线升级工具 `scripts/ops/yoao-init.py w2-cutover`。
+  - 彻底移除 4 组剩余插件出站白名单矩阵、`PUT/DELETE /api/v1/settings/plugins/allowlists`、`PLUGIN_LAN_POLICY_ENABLED` 与旧 `lan` 枚举：`PLUGIN_SECURITY_PROFILE` 仅保留 `default`（默认允许授权管理员接入回环与 RFC1918 内网，硬拦截元数据/链接本地/危险 IPv6/混合 DNS/3xx 重定向，公网仅限 HTTPS）与 `strict`（仅允许 `TRUSTED_INTERNAL_NETWORKS` 且强制 Bearer 认证）；高级设置仅保留存储连接器出网白名单。
 - 通知渠道退出插件容器部署体系，改为平台内置出站集成（前向 Alembic 迁移 `bo0576`，同步更新 [ADR-0217](docs/adr/0217-notification-channel-managed-deploy-and-personal-channels.md)）：
   - 飞书私信（`feishu_dm`）、钉钉企业通知（`dingtalk_dm`）、企业微信应用通知（`wecom_dm`）收口为平台内置组织出站驱动（`mode = 'builtin_org'`），超级管理员仅填写供应商必需字段（飞书 `App ID`/`App Secret`、钉钉 `AppKey`/`AppSecret`/`RobotCode`、企微 `CorpID`/`AgentId`/`Secret`）并启用即可生效，无需部署通知容器、监听端口或维护入站令牌；成员在同页绑定 `open_id`/`user_id`/`userid` 并管理事件订阅。
   - 8 种个人内置出站通道（飞书/钉钉/企微机器人、WxPusher、Server酱、Bark、Slack、自定义 Webhook）保持可用；普通成员自填的自定义 Webhook 与自建 Bark 地址在保存、验证与实际投递统一执行公网 HTTPS 与拨号 IP 固定校验，不再依赖人工域名白名单。

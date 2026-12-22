@@ -15,6 +15,7 @@ from typing import Any
 
 _ACTIONS_WITH_EVIDENCE = frozenset(
     {
+        "configure_scheduling",
         "record_launch",
         "approve_qualification",
         "record_activation_phase",

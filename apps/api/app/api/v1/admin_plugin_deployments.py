@@ -718,7 +718,6 @@ class NodeReadinessCheckOut(BaseModel):
     active_db_ports: list[int] = Field(default_factory=list)
     occupied_ports: list[int] = Field(default_factory=list)
     free_ports: list[int] = Field(default_factory=list)
-    loopback_allowlist_configured: bool = False
 
 
 class NodeOnboardOut(BaseModel):
@@ -1005,23 +1004,17 @@ async def _validated_ssh_ips(host: str, db: AsyncSession) -> list[str]:
         resolve_pinned_inference_ips,
     )
     from app.services.plugin_egress_settings import (
-        get_effective_inference_security_profile,
-        get_inference_plugin_allowlists,
+        get_inference_security_profile,
+        get_trusted_internal_networks,
     )
 
-    enforce = get_effective_inference_security_profile() == "strict" and isinstance(
-        db, AsyncSession
-    )
-    private, loopback = (
-        await get_inference_plugin_allowlists(db) if enforce else ([], [])
-    )
+    _ = db
     try:
         _, ips = await asyncio.to_thread(
             resolve_pinned_inference_ips,
             host,
-            private_host_allowlist=private,
-            loopback_host_allowlist=loopback,
-            enforce_private_and_loopback=enforce,
+            security_profile=get_inference_security_profile(),
+            trusted_internal_networks=get_trusted_internal_networks(),
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
         raise HTTPException(
@@ -2331,7 +2324,7 @@ async def _build_installation_update_evaluations(
         sync_official_plugin_catalog,
     )
     from app.services.plugin_egress_settings import (
-        get_effective_inference_security_profile,
+        get_inference_security_profile,
     )
     from app.services.plugin_update_service import (
         PluginUpdateStateStore,
@@ -2343,7 +2336,7 @@ async def _build_installation_update_evaluations(
 
     store = get_plugin_deploy_store()
     state_store = PluginUpdateStateStore(store.directory)
-    security_profile = get_effective_inference_security_profile()
+    security_profile = get_inference_security_profile()
     check_started_at = utc_now_iso() if refresh_upstream else None
     catalog_error: str | None = None
     if refresh_upstream:
@@ -2718,7 +2711,7 @@ async def enqueue_plugin_installation_update_job(
 ) -> PluginDeployJobOut:
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.plugin_egress_settings import (
-        get_effective_inference_security_profile,
+        get_inference_security_profile,
     )
     from app.services.plugin_update_service import (
         PluginUpdateStateStore,
@@ -2796,7 +2789,7 @@ async def enqueue_plugin_installation_update_job(
                 + "；".join(ev.reconfirmation_reasons),
             },
         )
-    security_profile = get_effective_inference_security_profile()
+    security_profile = get_inference_security_profile()
     if security_profile == "strict" and not apply_in.confirm_strict_approval:
         raise HTTPException(
             status_code=422,
@@ -2952,7 +2945,7 @@ async def enqueue_plugin_installation_update_job(
         "defer_when_busy": bool(apply_in.defer_when_busy),
         "trigger": trigger,
         "is_ssh_managed": ev.is_ssh_managed,
-        "auto_approve_official_assets": security_profile == "lan" and bool(proof),
+        "auto_approve_official_assets": security_profile == "default" and bool(proof),
         "catalog_verified_official": bool(proof),
         "catalog_expected_identity": cand_expected_identity,
     }
@@ -3154,7 +3147,7 @@ async def probe_remote_ssh_fingerprint(
     try:
         resolve_pinned_inference_ips(
             data.host,
-            enforce_private_and_loopback=False,
+            security_profile="default",
         )
     except InferenceHostDenied as exc:
         raise HTTPException(
@@ -3324,7 +3317,7 @@ async def submit_plugin_deploy_job(
         "deploy_inference_ssh",
     }:
         from app.services.plugin_egress_settings import (
-            get_effective_inference_security_profile,
+            get_inference_security_profile,
         )
 
         node = attach_node_target_platform(
@@ -3362,7 +3355,7 @@ async def submit_plugin_deploy_job(
             )
             raise HTTPException(status_code=422, detail=detail) from None
         payload["auto_approve_official_assets"] = (
-            get_effective_inference_security_profile() == "lan"
+            get_inference_security_profile() != "strict"
             and payload["catalog_verified_official"]
         )
 

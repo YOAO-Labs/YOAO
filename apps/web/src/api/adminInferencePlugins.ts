@@ -205,7 +205,7 @@ export function formatInferencePluginError(error: unknown): string {
       );
     case "plugin_installation_host_denied":
       return appendDetail(
-        "目标地址被推理插件出网安全白名单拒绝。私网或本机回环地址需先配置 INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST 或 INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST",
+        "目标地址被安全出网策略拒绝；若部署在严格安全模式下，请检查可信内网网段（TRUSTED_INTERNAL_NETWORKS）配置",
         parsed.message,
       );
     case "plugin_installation_in_use": {

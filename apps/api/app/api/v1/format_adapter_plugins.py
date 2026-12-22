@@ -51,7 +51,10 @@ from app.services.mask_formats.stdio_runner import (
     IsolationBackendKind,
     probe_isolation_environment,
 )
-from app.services.plugin_egress_settings import get_plugin_catalog_allowlisted_hosts
+from app.services.plugin_egress_settings import (
+    get_inference_security_profile,
+    get_trusted_internal_networks,
+)
 
 router = APIRouter()
 
@@ -383,12 +386,14 @@ async def stage_format_adapter_bundle_from_url(
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> StagedFormatAdapterBundleOut:
-    allowlisted = await get_plugin_catalog_allowlisted_hosts(db)
+    _ = db
     try:
         return await stage_url_format_adapter_bundle(
             url=body.url,
             uploaded_by_id=str(admin.id),
-            allowlisted_hosts=allowlisted,
+            allow_internal=True,
+            security_profile=get_inference_security_profile(),
+            trusted_internal_networks=get_trusted_internal_networks(),
         )
     except FormatAdapterBundleError as exc:
         raise HTTPException(

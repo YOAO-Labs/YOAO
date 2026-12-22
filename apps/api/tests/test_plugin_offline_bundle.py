@@ -32,7 +32,9 @@ if str(SCRIPTS_OPS) not in sys.path:
 from app.api.v1 import admin_plugin_bundles  # noqa: E402
 from app.api.v1.admin_plugin_bundles import router as bundles_router  # noqa: E402
 from app.config import settings  # noqa: E402
+from app.core.master_key import internal_capability_token  # noqa: E402
 from app.db.enums import UserRole  # noqa: E402
+from yoao_inference_contract.master_key import generate_master_key  # noqa: E402
 from app.deps import get_current_user, get_db  # noqa: E402
 from app.services import plugin_offline_bundle  # noqa: E402
 from app.services.identity_contracts import IdentityActorFacts  # noqa: E402
@@ -242,6 +244,7 @@ def _create_official_uv_plugin_fixture(
 
     manifest_doc = {
         "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
         "plugin_id": plugin_id,
         "version": "1.2.0",
         "display_name": "RapidOCR Offline Fixture",
@@ -250,27 +253,31 @@ def _create_official_uv_plugin_fixture(
         "license": "Apache-2.0",
         "homepage": "https://yoao-labs.github.io/YOAO-Docs/",
         "protocol_version": "yoao-inference/v2",
-        "execution_mode": "uv_venv",
         "capabilities": ["inference", "ocr"],
         "entrypoint": ["python", "serve_custom_entry.py"],
         "resource": {
-            "device": device,
             "memory_mb": 512,
-            "gpu_memory_mb": 2048 if device == "cuda" else 0,
         },
-        "models": [
-            {
-                "id": "rapidocr-det",
-                "task": "ocr",
-                "is_interactive": False,
-                "supported_prompts": ["auto"],
-                "supported_inputs": ["image"],
-                "supported_geometric_outputs": ["bbox"],
-            }
-        ],
-        "pools": {"ocr": {"cap": 1}},
+        "extension": {
+            "execution_mode": "uv_venv",
+            "compute": {
+                "device": device,
+                "gpu_memory_mb": 2048 if device == "cuda" else 0,
+            },
+            "models": [
+                {
+                    "id": "rapidocr-det",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["auto"],
+                    "supported_inputs": ["image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"ocr": {"cap": 1}},
+        },
     }
-    (pkg_dir / "yoao-plugin.json").write_text(
+    (pkg_dir / "manifest.json").write_text(
         json.dumps(manifest_doc, indent=2),
         encoding="utf-8",
     )
@@ -628,10 +635,10 @@ async def test_runner_http_container_export_cancellation_and_temp_cleanup(
     ops_dir = tmp_path / "ops"
     runner_tmp = tmp_path / "runner-tmp"
     runner_tmp.mkdir()
-    runner_token = "runner-scoped-token-p3b-test-123456"
 
     monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(ops_dir))
-    monkeypatch.setattr(settings, "plugin_deployer_runner_token", runner_token)
+    monkeypatch.setenv("YOAO_MASTER_KEY", generate_master_key())
+    runner_token = internal_capability_token("deployer_runner")
 
     app = FastAPI()
     app.include_router(bundles_router, prefix="/api/v1")
@@ -1092,9 +1099,9 @@ async def test_uv_lock_wheel_download_and_split_api_runner_directory_lookup(
         pytest.skip("uv CLI not installed in test environment")
 
     ops_dir = tmp_path / "ops-split"
-    runner_token = "runner-split-token-p3b-999999"
     monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(ops_dir))
-    monkeypatch.setattr(settings, "plugin_deployer_runner_token", runner_token)
+    monkeypatch.setenv("YOAO_MASTER_KEY", generate_master_key())
+    runner_token = internal_capability_token("deployer_runner")
 
     catalog_dir = tmp_path / "catalog-cache"
     catalog_dir.mkdir()
@@ -1516,11 +1523,14 @@ def test_r6_official_uv_package_url_resumable_download_no_fallback_and_container
 
     src_pkg = tmp_path / "pkg-src" / "libreyolo-uv"
     src_pkg.mkdir(parents=True)
-    (src_pkg / "yoao-plugin.json").write_text(
+    (src_pkg / "manifest.json").write_text(
         json.dumps(
             {
+                "manifest_schema": "yoao-extension-manifest/v1",
+                "extension_point": "inference",
                 "plugin_id": "libreyolo",
                 "version": "1.2.0",
+                "protocol_version": "yoao-inference/v2",
                 "entrypoint": ["python", "-m", "app"],
             }
         ),
@@ -1609,7 +1619,7 @@ def test_r6_official_uv_package_url_resumable_download_no_fallback_and_container
             reporter=reporter,
         )
         assert range_headers_seen == ["bytes=16-"]
-        assert pkg_dir.is_dir() and (pkg_dir / "yoao-plugin.json").is_file()
+        assert pkg_dir.is_dir() and (pkg_dir / "manifest.json").is_file()
         assert arc_path is not None and arc_path.is_file()
         assert roots
 

@@ -2195,13 +2195,13 @@ class Supervisor:
                                 raise InputMismatchError(
                                     f"本地训练器 {plugin_id!r} 未配置可信包目录"
                                 )
-                            manifest_file = package_dir / "yoao-plugin.json"
+                            manifest_file = package_dir / "manifest.json"
                             if (
                                 not manifest_file.is_file()
                                 or manifest_file.is_symlink()
                             ):
                                 raise InputMismatchError(
-                                    f"本地训练器包缺少合法的 yoao-plugin.json：{manifest_file}"
+                                    f"本地训练器包缺少合法的 manifest.json：{manifest_file}"
                                 )
                             manifest = json.loads(
                                 manifest_file.read_text(encoding="utf-8")
@@ -2210,12 +2210,14 @@ class Supervisor:
                             raise InputMismatchError("训练器清单必须为 JSON 对象")
                         manifest = dict(manifest)
                         manifest.pop("artifact", None)
-                        if (
+                        if manifest.get(
+                            "manifest_schema"
+                        ) != "yoao-extension-manifest/v1" or (
                             manifest.get("plugin_id")
                             and manifest["plugin_id"] != plugin_id
                         ):
                             raise InputMismatchError(
-                                "yoao-plugin.json 的 plugin_id 与节点白名单标识不匹配"
+                                "manifest.json 的 schema 或 plugin_id 与节点白名单标识不匹配"
                             )
                         entrypoint = list(
                             resolve_local_plugin_entrypoint(

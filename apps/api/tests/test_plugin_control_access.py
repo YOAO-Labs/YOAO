@@ -6,13 +6,23 @@ from unittest.mock import Mock
 from fastapi import HTTPException
 import httpx
 import pytest
-from yoao_protocol_v2.managed_credential import CredentialFileError
+from yoao_inference_contract.master_key import (
+    DERIVED_CREDENTIAL_FILE_ENV_VAR,
+    MASTER_KEY_ENV_VAR,
+    MASTER_KEY_FILE_ENV_VAR,
+    MasterKeyConfigError,
+    derive_capability_token,
+    generate_master_key,
+    resolve_master_key_bytes,
+)
 
-from app.config import Settings
+from app.config import Settings, settings
 from app.services.plugin_control_access import (
     control_request,
+    derived_capability_file,
     initialize_control_capabilities,
     require_channel_capability,
+    require_deployer_runner_capability,
     require_schedule_capability,
 )
 from app.workers import plugin_updates
@@ -27,69 +37,105 @@ def test_stripped_queue_path_uses_private_default_not_worker_source(monkeypatch)
 
 @pytest.fixture
 def grants(tmp_path, monkeypatch) -> dict[str, Path]:
-    directories = {name: tmp_path / name for name in ("schedule", "channel")}
-    for name, directory in directories.items():
-        monkeypatch.setenv(f"PLUGIN_{name.upper()}_CAPABILITY_DIR", str(directory))
+    master_key = generate_master_key()
+    monkeypatch.setattr(settings, "yoao_data_dir", str(tmp_path / "data"))
+    monkeypatch.setattr(settings, "yoao_master_key", "")
+    monkeypatch.setattr(settings, "yoao_master_key_file", "")
+    monkeypatch.setenv(MASTER_KEY_ENV_VAR, master_key)
+    monkeypatch.delenv(MASTER_KEY_FILE_ENV_VAR, raising=False)
+    monkeypatch.delenv(DERIVED_CREDENTIAL_FILE_ENV_VAR, raising=False)
     initialize_control_capabilities()
-    return {name: path / "token" for name, path in directories.items()}
+    return {
+        name: derived_capability_file(name)
+        for name in ("schedule", "channel", "deployer_runner")
+    }
 
 
 def test_api_preserves_private_grants_and_rejects_cross_scope_use(grants):
     schedule = grants["schedule"].read_text().strip()
     channel = grants["channel"].read_text().strip()
+    deployer_runner = grants["deployer_runner"].read_text().strip()
+    raw_master = resolve_master_key_bytes()
+    assert schedule == derive_capability_token(raw_master, "schedule")
+    assert channel == derive_capability_token(raw_master, "channel")
+    assert deployer_runner == derive_capability_token(raw_master, "deployer_runner")
+    assert len({schedule, channel, deployer_runner}) == 3
     initialize_control_capabilities()
+    assert grants["schedule"].read_text().strip() == schedule
+    assert grants["channel"].read_text().strip() == channel
+    assert grants["deployer_runner"].read_text().strip() == deployer_runner
     for path in grants.values():
-        assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    for require, valid, other in (
-        (require_schedule_capability, schedule, channel),
-        (require_channel_capability, channel, schedule),
+    for require, valid, others in (
+        (require_schedule_capability, schedule, (channel, deployer_runner)),
+        (require_channel_capability, channel, (schedule, deployer_runner)),
+        (require_deployer_runner_capability, deployer_runner, (schedule, channel)),
     ):
         require(f"Bearer {valid}")
-        for invalid in (None, f"Bearer {other}", "Bearer \xff", "Bearer runner-token"):
+        for invalid in (
+            None,
+            *(f"Bearer {other}" for other in others),
+            "Bearer \xff",
+            "Bearer runner-token",
+        ):
             with pytest.raises(HTTPException) as denied:
                 require(invalid)
             assert denied.value.status_code == 403
 
 
-def test_api_refuses_shared_or_public_capabilities(grants, monkeypatch):
+def test_api_refuses_shared_or_public_capabilities(grants, tmp_path, monkeypatch):
     schedule = grants["schedule"]
-    with monkeypatch.context() as scoped:
-        scoped.setenv("PLUGIN_CHANNEL_CAPABILITY_DIR", str(schedule.parent / "child"))
-        with pytest.raises(RuntimeError):
-            initialize_control_capabilities()
-    schedule.write_bytes(grants["channel"].read_bytes())
-    with pytest.raises(RuntimeError):
-        initialize_control_capabilities()
-    schedule.chmod(0o644)
-    with pytest.raises(CredentialFileError):
-        initialize_control_capabilities()
-    with pytest.raises(HTTPException) as denied:
+    channel = grants["channel"]
+    schedule.write_bytes(channel.read_bytes())
+    with pytest.raises(HTTPException) as cross_denied:
         require_schedule_capability(f"Bearer {schedule.read_text().strip()}")
-    assert denied.value.status_code == 503
+    assert cross_denied.value.status_code == 403
+    initialize_control_capabilities()
+    require_schedule_capability(f"Bearer {schedule.read_text().strip()}")
+    assert stat.S_IMODE(schedule.stat().st_mode) == 0o600
+
+    with monkeypatch.context() as scoped:
+        scoped.setenv(MASTER_KEY_FILE_ENV_VAR, str(tmp_path / "extra.key"))
+        with pytest.raises(MasterKeyConfigError):
+            initialize_control_capabilities()
+        with pytest.raises(HTTPException) as unavailable:
+            require_schedule_capability(f"Bearer {schedule.read_text().strip()}")
+        assert unavailable.value.status_code == 503
+
+    with monkeypatch.context() as scoped:
+        scoped.setenv(MASTER_KEY_ENV_VAR, "short")
+        with pytest.raises(MasterKeyConfigError):
+            initialize_control_capabilities()
+        with pytest.raises(HTTPException) as unavailable:
+            require_channel_capability(f"Bearer {channel.read_text().strip()}")
+        assert unavailable.value.status_code == 503
 
 
 def test_absent_capability_is_not_created_by_workers(tmp_path, monkeypatch):
-    for scope in ("SCHEDULE", "CHANNEL"):
-        monkeypatch.delenv(f"PLUGIN_{scope}_CAPABILITY_DIR", raising=False)
+    monkeypatch.setattr(settings, "yoao_data_dir", str(tmp_path / "data"))
+    monkeypatch.setattr(settings, "yoao_master_key", "")
+    monkeypatch.setattr(settings, "yoao_master_key_file", "")
+    monkeypatch.delenv(MASTER_KEY_ENV_VAR, raising=False)
+    monkeypatch.setenv(MASTER_KEY_FILE_ENV_VAR, str(tmp_path / "missing-master.key"))
+    monkeypatch.delenv(DERIVED_CREDENTIAL_FILE_ENV_VAR, raising=False)
     monkeypatch.delenv("PLUGIN_CONTROL_API_URL", raising=False)
-    initialize_control_capabilities()
     with pytest.raises(HTTPException) as disabled:
         require_schedule_capability(None)
     assert disabled.value.status_code == 503
     assert plugin_updates.check_and_apply_idle_plugin_updates()["skipped"]
     monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "http://api:8000")
-    monkeypatch.setenv("PLUGIN_SCHEDULE_CAPABILITY_DIR", str(tmp_path / "missing"))
-    monkeypatch.setenv("PLUGIN_DEPLOYER_RUNNER_TOKEN", "a" * 64)
+    missing_cap = tmp_path / "missing" / "schedule.cap"
+    monkeypatch.setenv(DERIVED_CREDENTIAL_FILE_ENV_VAR, str(missing_cap))
     with pytest.raises(RuntimeError):
         control_request(
             "schedule", "/api/v1/admin/plugin-deployments/updates/scheduled"
         )
-    assert not (tmp_path / "missing").exists()
+    assert not missing_cap.exists()
+    assert not missing_cap.parent.exists()
 
 
 def test_channel_posts_only_to_control_api_with_its_grant(grants, monkeypatch):
-    monkeypatch.delenv("PLUGIN_SCHEDULE_CAPABILITY_DIR")
+    monkeypatch.setenv(DERIVED_CREDENTIAL_FILE_ENV_VAR, str(grants["channel"]))
     monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "http://api:8000")
     token = grants["channel"].read_text().strip()
 
@@ -111,7 +157,7 @@ def test_channel_posts_only_to_control_api_with_its_grant(grants, monkeypatch):
 def test_scheduled_task_sends_only_a_locked_bodyless_request(grants, monkeypatch):
     monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "http://api:8000")
     monkeypatch.setenv("HTTP_PROXY", "invalid-proxy://not-allowed")
-    monkeypatch.delenv("PLUGIN_CHANNEL_CAPABILITY_DIR")
+    monkeypatch.setenv(DERIVED_CREDENTIAL_FILE_ENV_VAR, str(grants["schedule"]))
     redis = Mock()
     redis.set.side_effect = [False, True, True]
     monkeypatch.setattr(plugin_updates.redis_sync, "from_url", lambda *a, **kw: redis)

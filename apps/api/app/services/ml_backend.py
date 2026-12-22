@@ -4,7 +4,6 @@ import uuid
 
 from yoao_inference_contract.plugin import has_reserved_plugin_metadata
 from yoao_inference_contract.topology import RegistryPublicFacts
-from yoao_protocol_v2.backend_auth import managed_provider
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -155,26 +154,6 @@ class MLBackendService:
             extra_params=kwargs.get("extra_params"),
             config=settings,
         )
-        env_managed_default = False
-        if "auth_method" not in kwargs:
-            from app.services.managed_inference_auth import provider_for_url
-
-            provider = provider_for_url(url)
-            if provider:
-                kwargs["auth_method"] = f"managed:{provider}"
-                env_managed_default = source == "env"
-        if managed_provider(kwargs.get("auth_method")) is not None:
-            if env_managed_default:
-                from yoao_protocol_v2.managed_credential import ensure_credential
-                from app.services.managed_inference_auth import credential_directory
-
-                kwargs["auth_token"] = ensure_credential(credential_directory(provider))
-            else:
-                from app.services.managed_inference_auth import initialize_managed_auth
-
-                kwargs["auth_token"] = await initialize_managed_auth(
-                    url, kwargs.get("auth_token"), kwargs["auth_method"]
-                )
         return await self._topology_call(
             self._topology().create_registry(name, url, source=source, **kwargs)
         )
@@ -302,11 +281,7 @@ class MLBackendService:
             raise GPUBackendManagedMutationBlocked(
                 "Plugin installation changes require the installation owner"
             )
-        if (
-            preserve_manual_auth
-            and snapshot["auth_method"] != "none"
-            and managed_provider(snapshot["auth_method"]) is None
-        ):
+        if preserve_manual_auth and snapshot["auth_method"] != "none":
             raise HTTPException(
                 409,
                 detail={
@@ -323,27 +298,6 @@ class MLBackendService:
             if conflict is not None and conflict.id != row.id:
                 raise MLBackendURLConflict(conflict.name)
             kwargs["url"] = normalized_url
-        next_method = kwargs.get("auth_method", snapshot["auth_method"])
-        if managed_provider(next_method) is not None and (
-            "auth_method" in kwargs or "url" in kwargs or "auth_token" in kwargs
-        ):
-            from app.services.managed_inference_auth import initialize_managed_auth
-
-            kwargs["auth_token"] = await initialize_managed_auth(
-                kwargs.get("url", snapshot["url"]),
-                kwargs.get("auth_token"),
-                next_method,
-            )
-        elif (
-            managed_provider(snapshot["auth_method"]) is not None
-            and managed_provider(next_method) is None
-        ):
-            if next_method == "token" and not kwargs.get("auth_token"):
-                raise HTTPException(
-                    422, "改用手动 Token 时必须填写服务端令牌；系统托管凭据不能沿用。"
-                )
-            if next_method != "token":
-                kwargs["auth_token"] = None
         validate_gpu_claim(
             kwargs.get("gpu_resource_id", row.gpu_resource_id),
             kwargs.get("vram_budget_mb", row.vram_budget_mb),

@@ -21,7 +21,6 @@ from training_contract.observability import (
     redact_text,
 )
 
-from app.config import settings
 from app.services import training_observation_data as data
 from app.services import training_run_data as run_data
 from app.services.training_run_storage import artifact_key, attempt_storage_owner
@@ -66,7 +65,7 @@ async def ingest(db, attempt_id, body, *, training_authority: TrainingAuthorityP
             **receipt["cursors"],
         }
     state.setdefault("stream_id", stream_id)
-    secrets = (settings.training_executor_token, body.lease_token)
+    secrets = (body.lease_token,)
     for name in STREAMS:
         cursor = state.get(name + "_cursor", 0)
         skip = body.skipped.get(name)
@@ -216,7 +215,7 @@ def read_redacted_log(run, attempt, name, artifact, *, transport=None):
     response = storage_io.get_object(transport, owner.bucket, expected)
     digest = hashlib.sha256()
     total = 0
-    redactor = RedactedLines((settings.training_executor_token,))
+    redactor = RedactedLines(())
     output = bytearray()
     try:
         metadata = response.get("Metadata", {})

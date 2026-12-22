@@ -81,7 +81,7 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
 
     all_secrets = {key: f"val-{key}" for key in PRIVILEGED_ENV_KEYS}
     all_secrets["PLUGIN_SECURITY_PROFILE"] = "strict"
-    all_secrets["PLUGIN_LAN_POLICY_ENABLED"] = "false"
+    all_secrets["TRUSTED_INTERNAL_NETWORKS"] = "10.0.0.0/8"
 
     api_env = build_manifest_service_env("api", all_secrets, runtime_config=cfg)
     assert api_env["PLUGIN_DEPLOYER_API_URL"] == "http://127.0.0.1:18400"
@@ -91,24 +91,21 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
     assert api_env["TMPDIR"] == str(tmp)
     assert api_env["DUCKDB_PATH"] == str(data / "duckdb" / "analytics.duckdb")
     assert api_env["PLUGIN_SECURITY_PROFILE"] == "strict"
-    assert api_env["PLUGIN_LAN_POLICY_ENABLED"] == "false"
+    assert api_env["TRUSTED_INTERNAL_NETWORKS"] == "10.0.0.0/8"
+    assert api_env["YOAO_MASTER_KEY"] == "val-YOAO_MASTER_KEY"
+    assert api_env["YOAO_MASTER_KEY_FILE"] == "val-YOAO_MASTER_KEY_FILE"
     assert "MIGRATION_DATABASE_URL" not in api_env
     assert "JOBS_DISPATCH_DATABASE_URL" not in api_env
     assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == str(
         data / "plugin-deploy-operations"
     )
     assert "PLUGIN_CONTROL_API_URL" not in api_env
-    schedule = "PLUGIN_SCHEDULE_CAPABILITY_DIR"
-    channel = "PLUGIN_CHANNEL_CAPABILITY_DIR"
-    assert api_env[schedule] != api_env[channel]
     for name in ["celery-beat", *(g.service_name for g in RUNTIME_WORKER_GROUPS)]:
         scoped = build_manifest_service_env(name, all_secrets, runtime_config=cfg)
+        assert "YOAO_MASTER_KEY" not in scoped, name
+        assert "YOAO_MASTER_KEY_FILE" not in scoped, name
         expected = {}
-        if name == "celery-worker":
-            expected[schedule] = api_env[schedule]
-        if name in {"celery-worker-gpu", "celery-worker-cpu"}:
-            expected[channel] = api_env[channel]
-        if expected:
+        if name in {"celery-worker", "celery-worker-gpu", "celery-worker-cpu"}:
             expected["PLUGIN_CONTROL_API_URL"] = "http://127.0.0.1:18400"
         assert {
             key: scoped[key]
@@ -120,12 +117,12 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
         "plugin-deployer", all_secrets, runtime_config=cfg
     )
     assert set(runner_env) & set(PRIVILEGED_ENV_KEYS) == {
-        "PLUGIN_DEPLOYER_RUNNER_TOKEN",
-        "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
         "PLUGIN_DEPLOY_OPERATIONS_DIR",
         "PLUGIN_DEPLOYER_STATE_ROOT",
         "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
     }
+    assert "YOAO_MASTER_KEY" not in runner_env
+    assert "YOAO_MASTER_KEY_FILE" not in runner_env
     assert "SECRET_KEY" not in runner_env
     assert "DATABASE_URL" not in runner_env
     assert "REDIS_URL" not in runner_env
@@ -137,39 +134,40 @@ def _assert_control_isolation(services: dict, *, private_volume: bool) -> None:
     api = services["api"]
     api_env = api["environment"]
     assert not api_env.get("PLUGIN_CONTROL_API_URL")
+    assert not api_env.get("YOAO_DERIVED_CREDENTIAL_FILE")
+    assert api_env.get("YOAO_DATA_DIR") == "/var/lib/yoao"
     state = "plugin_control_state"
+    caps = "plugin_derived_capabilities"
     if private_volume:
         assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == "/var/lib/yoao-plugin-control"
     else:
         assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == "/existing-api-state"
-    protected = {
-        state,
-        "plugin_schedule_capability",
-        "plugin_channel_capability",
-    }
-    runner_mount = next(
-        v
-        for v in api["volumes"]
-        if v["target"] == "/run/secrets/plugin_deployer_runner_token"
+    protected = {state, caps}
+    master_key_mount = next(
+        v for v in api["volumes"] if v["target"] == "/run/secrets/yoao_master_key"
     )
-    assert runner_mount["read_only"]
-    project_dir = Path(runner_mount["source"]).parent
+    assert master_key_mount["read_only"]
+    project_dir = Path(master_key_mount["source"]).parent
+    worker_cap_files = {
+        "celery-worker": "/run/yoao-derived-capabilities/schedule.cap",
+        "celery-worker-gpu": "/run/yoao-derived-capabilities/channel.cap",
+        "celery-worker-cpu": "/run/yoao-derived-capabilities/channel.cap",
+    }
     for name, service in services.items():
         env = service.get("environment", {})
         volumes = service.get("volumes", [])
         expected = {}
-        if name == "api" and private_volume:
-            expected[state] = ("/var/lib/yoao-plugin-control", False)
-        for scope, clients in (
-            ("schedule", {"celery-worker"}),
-            ("channel", {"celery-worker-gpu", "celery-worker-cpu"}),
-        ):
-            key = f"PLUGIN_{scope.upper()}_CAPABILITY_DIR"
-            if name == "api" or name in clients:
-                assert env[key] == api_env[key]
-                expected[f"plugin_{scope}_capability"] = (env[key], name != "api")
-            else:
-                assert not env.get(key), name
+        if name == "api":
+            if private_volume:
+                expected[state] = ("/var/lib/yoao-plugin-control", False)
+            expected[caps] = ("/var/lib/yoao/derived-capabilities", False)
+        elif name in worker_cap_files:
+            assert env.get("YOAO_DERIVED_CREDENTIAL_FILE") == worker_cap_files[name], (
+                name
+            )
+            expected[caps] = ("/run/yoao-derived-capabilities", True)
+        else:
+            assert not env.get("YOAO_DERIVED_CREDENTIAL_FILE"), name
         assert {
             v["source"]: (v["target"], v.get("read_only", False))
             for v in volumes
@@ -180,7 +178,7 @@ def _assert_control_isolation(services: dict, *, private_volume: bool) -> None:
         assert not service.get("privileged")
         assert not service.get("volumes_from")
         for volume in volumes:
-            assert volume.get("source") != runner_mount["source"], name
+            assert volume.get("source") != master_key_mount["source"], name
             if volume.get("type") == "bind":
                 source = Path(volume["source"])
                 assert source not in {
@@ -193,19 +191,19 @@ def _assert_control_isolation(services: dict, *, private_volume: bool) -> None:
                     assert volume["read_only"], name
             assert volume["target"] not in {
                 "/var/lib/yoao-plugin-control",
-                "/run/secrets/plugin_deployer_runner_token",
+                "/run/secrets/yoao_master_key",
             }, name
             assert "docker.sock" not in str(volume), name
         for key in (
-            "PLUGIN_DEPLOYER_RUNNER_TOKEN",
-            "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
+            "YOAO_MASTER_KEY",
+            "YOAO_MASTER_KEY_FILE",
             "PLUGIN_DEPLOY_OPERATIONS_DIR",
             "PLUGIN_DEPLOYER_STATE_ROOT",
             "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
             "PLUGIN_CATALOG_GITHUB_TOKEN",
         ):
             assert not env.get(key), (name, key)
-        if expected:
+        if name in worker_cap_files:
             assert env["PLUGIN_CONTROL_API_URL"] == "http://api:8000"
             command = service["command"]
             queues = command[command.index("-Q") + 1].split(",")
@@ -244,13 +242,13 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
                 "MINIO_TRAINING_BUCKET=training",
                 "MINIO_INPUTS_BUCKET=accepted-inputs",
                 f"INSIGHTS_REFRESH_DATABASE_URL_FILE={insights_file}",
-                f"PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE={tmp_path / 'runner-token'}",
+                "YOAO_MASTER_KEY=test-master-key-value",
+                f"YOAO_MASTER_KEY_FILE={tmp_path / 'master.key'}",
+                "YOAO_DERIVED_CREDENTIAL_FILE=/unscoped-cap",
                 "PLUGIN_DEPLOY_OPERATIONS_DIR=/existing-api-state",
                 "PLUGIN_DEPLOYER_STATE_ROOT=/private-state",
                 "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS=/private-builds",
                 "PLUGIN_CATALOG_GITHUB_TOKEN=private-catalog-token",
-                "PLUGIN_SCHEDULE_CAPABILITY_DIR=/unscoped-schedule",
-                "PLUGIN_CHANNEL_CAPABILITY_DIR=/unscoped-channel",
                 "PLUGIN_CONTROL_API_URL=http://unscoped",
             ]
         )

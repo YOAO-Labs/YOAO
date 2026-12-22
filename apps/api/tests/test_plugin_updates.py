@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import text
 
 from app.api.v1 import admin_plugin_deployments as deployments_api
+from app.core.master_key import internal_capability_token
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db
 from app.main import app
@@ -29,6 +30,7 @@ from app.services.plugin_update_service import (
     PluginUpdateStateStore,
     evaluate_installation_update_status,
 )
+from yoao_inference_contract.master_key import generate_master_key
 from yoao_inference_contract.plugin_assets import (
     PluginAssetApprovalState,
     PluginAssetApprovalUpdate,
@@ -150,6 +152,35 @@ def _container_manifest_dict(
             }
         ],
     }
+
+
+def _to_oci_manifest_label(manifest: dict) -> str:
+    res = manifest["resource"]
+    return json.dumps(
+        {
+            "manifest_schema": "yoao-extension-manifest/v1",
+            "extension_point": "inference",
+            "plugin_id": manifest["plugin_id"],
+            "version": manifest["version"],
+            "display_name": manifest.get("display_name"),
+            "publisher": manifest["publisher"],
+            "license": manifest["license"],
+            "protocol_version": "yoao-inference/v2",
+            "entrypoint": manifest["entrypoint"],
+            "capabilities": manifest["capabilities"],
+            "resource": {"memory_mb": res["memory_mb"]},
+            "extension": {
+                "execution_mode": manifest["execution_mode"],
+                "compute": {
+                    "device": res["device"],
+                    "gpu_memory_mb": res.get("gpu_memory_mb", 0),
+                },
+                "pools": manifest["pools"],
+                "models": manifest["models"],
+                "asset_manifest_sha256": manifest["asset_manifest_sha256"],
+            },
+        }
+    )
 
 
 def _sample_installation(
@@ -514,7 +545,7 @@ def test_dead_coordinator_deleted_and_policy_semantics() -> None:
             upstream_artifact=artifact_b,
             installed_permissions=kwargs.get("installed_permissions", ("inference",)),
             upstream_permissions=kwargs.get("upstream_permissions", ("inference",)),
-            security_profile=kwargs.get("security_profile", "lan"),
+            security_profile=kwargs.get("security_profile", "default"),
             is_ssh_managed=kwargs.get("is_ssh_managed", False),
             has_remote_ssh_auth=kwargs.get("has_remote_ssh_auth", False),
             recommended_strategy=kwargs.get("recommended_strategy", "blue_green"),
@@ -614,9 +645,7 @@ def _setup_local_container_runner(
                 image_id=f"sha256:{ch * 64}",
                 repo_digests=(image,),
                 labels={
-                    "io.yoao.plugin.manifest": json.dumps(
-                        {k: v for k, v in manifests[image].items() if k != "artifact"}
-                    )
+                    "io.yoao.plugin.manifest": _to_oci_manifest_label(manifests[image])
                 },
             )
 
@@ -1308,39 +1337,45 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         pdir.mkdir(parents=True, exist_ok=True)
         (pdir / "uv.lock").write_text(lock_body, encoding="utf-8")
         (pdir / "server.py").write_text(f"VERSION = {ver!r}\n", encoding="utf-8")
-        (pdir / "yoao-plugin.json").write_text(
+        (pdir / "manifest.json").write_text(
             json.dumps(
                 {
+                    "manifest_schema": "yoao-extension-manifest/v1",
+                    "extension_point": "inference",
                     "plugin_id": "rapidocr",
                     "version": ver,
-                    **(
-                        {
-                            "weight_plan": plan.model_dump(mode="json"),
-                            "asset_manifest_sha256": plan.descriptor(
-                                "rapidocr", ver
-                            ).asset_manifest_sha256,
-                        }
-                        if plan
-                        else {}
-                    ),
                     "display_name": "RapidOCR UV",
                     "publisher": "YOAO Labs",
                     "license": "Apache-2.0",
-                    "execution_mode": "uv_venv",
+                    "protocol_version": "yoao-inference/v2",
                     "entrypoint": ["python", "server.py", "--port", "18100"],
                     "capabilities": ["inference"],
-                    "pools": {"default": {"cap": 1}},
-                    "resource": {"device": "cpu", "memory_mb": 512, "gpu_memory_mb": 0},
-                    "models": [
-                        {
-                            "id": "rapidocr-v4",
-                            "task": "ocr",
-                            "is_interactive": False,
-                            "supported_prompts": ["none"],
-                            "supported_inputs": ["full_image"],
-                            "supported_geometric_outputs": ["bbox"],
-                        }
-                    ],
+                    "resource": {"memory_mb": 512},
+                    "extension": {
+                        "execution_mode": "uv_venv",
+                        "compute": {"device": "cpu", "gpu_memory_mb": 0},
+                        "pools": {"default": {"cap": 1}},
+                        "models": [
+                            {
+                                "id": "rapidocr-v4",
+                                "task": "ocr",
+                                "is_interactive": False,
+                                "supported_prompts": ["none"],
+                                "supported_inputs": ["full_image"],
+                                "supported_geometric_outputs": ["bbox"],
+                            }
+                        ],
+                        **(
+                            {
+                                "weight_plan": plan.model_dump(mode="json"),
+                                "asset_manifest_sha256": plan.descriptor(
+                                    "rapidocr", ver
+                                ).asset_manifest_sha256,
+                            }
+                            if plan
+                            else {}
+                        ),
+                    },
                 }
             ),
             encoding="utf-8",
@@ -2199,7 +2234,7 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
             import asyncio as _aio
 
             with patch(
-                "app.services.plugin_egress_settings.get_effective_inference_security_profile",
+                "app.services.plugin_egress_settings.get_inference_security_profile",
                 return_value="strict",
             ):
                 strict_unconfirmed = client.post(
@@ -2222,8 +2257,8 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                 assert strict_dispatched == []
 
             with patch(
-                "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-                return_value="lan",
+                "app.services.plugin_egress_settings.get_inference_security_profile",
+                return_value="default",
             ):
                 gpu_unconfirmed = client.post(
                     f"/api/v1/admin/plugin-deployments/updates/{gpu_id}/apply",
@@ -2779,9 +2814,7 @@ def test_r1_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
                 image_id=f"sha256:{ch * 64}",
                 repo_digests=(image,),
                 labels={
-                    "io.yoao.plugin.manifest": json.dumps(
-                        {k: v for k, v in manifests[image].items() if k != "artifact"}
-                    )
+                    "io.yoao.plugin.manifest": _to_oci_manifest_label(manifests[image])
                 },
             )
 
@@ -3424,12 +3457,8 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
                     image_id=f"sha256:{ch * 64}",
                     repo_digests=(image,),
                     labels={
-                        "io.yoao.plugin.manifest": json.dumps(
-                            {
-                                k: v
-                                for k, v in manifests[image].items()
-                                if k != "artifact"
-                            }
+                        "io.yoao.plugin.manifest": _to_oci_manifest_label(
+                            manifests[image]
                         )
                     },
                 )
@@ -4076,8 +4105,8 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
 
         from app.config import settings
 
-        token = secrets.token_hex(32)
-        monkeypatch.setattr(settings, "plugin_deployer_runner_token", token)
+        monkeypatch.setenv("YOAO_MASTER_KEY", generate_master_key())
+        token = internal_capability_token("deployer_runner")
         server = FastAPI()
         server.include_router(deployments_api.router, prefix="/api/v1")
 
@@ -4520,8 +4549,8 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
     monkeypatch.setattr(deployments_api, "get_plugin_deploy_store", lambda: store)
     with (
         patch(
-            "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-            return_value="lan",
+            "app.services.plugin_egress_settings.get_inference_security_profile",
+            return_value="default",
         ),
         patch(
             "app.services.inference_topology_data.InferenceTopologyData",
@@ -4586,8 +4615,8 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
 
     with (
         patch(
-            "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-            return_value="lan",
+            "app.services.plugin_egress_settings.get_inference_security_profile",
+            return_value="default",
         ),
         patch(
             "app.services.inference_topology_data.InferenceTopologyData",
@@ -4627,8 +4656,8 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
     )
     with (
         patch(
-            "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-            return_value="lan",
+            "app.services.plugin_egress_settings.get_inference_security_profile",
+            return_value="default",
         ),
         patch(
             "app.services.inference_topology_data.InferenceTopologyData",
@@ -5121,8 +5150,8 @@ async def test_r7_device_and_asset_manifest_reconfirm_deferred_busy_and_supersed
     monkeypatch.setattr(deployments_api, "get_plugin_deploy_store", lambda: store)
     with (
         patch(
-            "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-            return_value="lan",
+            "app.services.plugin_egress_settings.get_inference_security_profile",
+            return_value="default",
         ),
         patch(
             "app.services.inference_topology_data.InferenceTopologyData",
@@ -5210,8 +5239,8 @@ def f08_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         lambda db: topology,
     )
     monkeypatch.setattr(
-        "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-        lambda: "lan",
+        "app.services.plugin_egress_settings.get_inference_security_profile",
+        lambda: "default",
     )
     monkeypatch.setattr(
         "app.services.plugin_catalog_sync.get_cached_official_plugin_catalog",

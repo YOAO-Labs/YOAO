@@ -93,15 +93,9 @@ def _default_client_factory(
     options = SimpleNamespace(
         ml_health_timeout=timeout_seconds,
         ml_predict_timeout=timeout_seconds,
-        inference_plugin_private_host_allowlist=getattr(
-            base_options, "inference_plugin_private_host_allowlist", None
-        ),
-        inference_plugin_loopback_host_allowlist=getattr(
-            base_options, "inference_plugin_loopback_host_allowlist", None
-        ),
         plugin_security_profile=getattr(base_options, "plugin_security_profile", None),
-        plugin_lan_policy_enabled=getattr(
-            base_options, "plugin_lan_policy_enabled", None
+        trusted_internal_networks=getattr(
+            base_options, "trusted_internal_networks", None
         ),
     )
     return BackendTransport(

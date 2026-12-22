@@ -2,13 +2,21 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
+import hashlib
 import json
+import os
 from pathlib import Path
+import secrets
 import sys
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+
+_SDK_SRC = Path(__file__).resolve().parents[2] / "packages" / "python-sdk" / "src"
+if _SDK_SRC.is_dir() and str(_SDK_SRC) not in sys.path:
+    sys.path.insert(0, str(_SDK_SRC))
 
 from yoao_credentials import (  # noqa: E402
     ALL_CAPABILITIES,
@@ -20,6 +28,14 @@ from yoao_credentials import (  # noqa: E402
     parse_env_file,
     restore_credentials,
     rotate_credential,
+)
+from yoao_inference_contract.master_key import (  # noqa: E402
+    DERIVED_CREDENTIAL_FILE_ENV_VAR,
+    MasterKeyError,
+    MasterKeyMismatchError,
+    compute_master_key_fingerprint,
+    derive_fernet_key,
+    resolve_master_key_bytes,
 )
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfigError,
@@ -54,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     init_p = sub.add_parser("init", help="Initialize missing credentials idempotently")
     add_common(init_p)
-    init_p.add_argument("--profile", choices=("strict", "lan"), default="lan")
+    init_p.add_argument("--profile", choices=("default", "strict"), default="default")
     init_p.add_argument("--existing-data", action="store_true")
     init_p.add_argument("--dry-run", action="store_true")
     init_p.add_argument(
@@ -112,165 +128,558 @@ def build_parser() -> argparse.ArgumentParser:
     grants_p.add_argument("--capabilities", default="all")
     grants_p.add_argument("--json", action="store_true", dest="as_json")
 
-    mig_p = sub.add_parser(
-        "migrate-inference-credentials",
-        help="Resumable revision-CAS backfill or rotation of inference plugin credentials",
+    cutover_p = sub.add_parser(
+        "w2-cutover",
+        help="Offline W2 master key cutover for inference and notification credentials",
     )
-    mig_p.add_argument("--dsn", required=True)
-    mig_p.add_argument("--key-file", required=True)
-    mig_p.add_argument("--after-id", default=None)
-    mig_p.add_argument("--batch-size", type=int, default=100)
-    mig_p.add_argument("--rotate", action="store_true")
-    mig_p.add_argument("--json", action="store_true", dest="as_json")
+    cutover_p.add_argument("--dsn", required=True)
+    cutover_p.add_argument("--master-key", default=None)
+    cutover_p.add_argument("--master-key-file", type=Path, default=None)
+    cutover_p.add_argument("--legacy-inference-key", default=None)
+    cutover_p.add_argument("--legacy-inference-key-file", type=Path, default=None)
+    cutover_p.add_argument("--legacy-notification-key", default=None)
+    cutover_p.add_argument("--legacy-notification-key-file", type=Path, default=None)
+    cutover_p.add_argument("--json", action="store_true", dest="as_json")
 
     return parser
 
 
-def _run_inference_credential_migration(
+_ENC_V1_PREFIX = "enc:v1:"
+_RETIRED_PREFIX = "retired-sha256:"
+_FINGERPRINT_SETTING_KEY = "master_key_fingerprint"
+
+
+def _build_fernet(raw_key: str, *, label: str):
+    from cryptography.fernet import Fernet, MultiFernet
+
+    parts = [item.strip() for item in raw_key.split(",") if item.strip()]
+    if not parts:
+        raise CredentialInitError(f"{label} must not be empty")
+    try:
+        return MultiFernet([Fernet(part.encode("ascii")) for part in parts])
+    except Exception as exc:
+        raise CredentialInitError(f"{label} is not a valid Fernet key") from exc
+
+
+def _resolve_optional_legacy_key(
+    *,
+    inline_value: str | None,
+    file_path: Path | None,
+    label: str,
+) -> str | None:
+    inline = (inline_value or "").strip()
+    if inline and file_path is not None:
+        raise CredentialInitError(
+            f"Provide at most one of --{label} and --{label}-file"
+        )
+    if file_path is not None:
+        try:
+            content = file_path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise CredentialInitError(
+                f"Cannot read --{label}-file: {file_path}"
+            ) from exc
+        if not content:
+            raise CredentialInitError(f"--{label}-file is empty: {file_path}")
+        return content
+    return inline or None
+
+
+def _validate_plugin_token_plaintext(token: str) -> str:
+    if (
+        type(token) is not str
+        or not token
+        or len(token) > 4096
+        or token != token.strip()
+        or any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in token)
+    ):
+        raise ValueError("invalid inference plugin auth_token plaintext")
+    if token.startswith(_ENC_V1_PREFIX) or token.startswith(_RETIRED_PREFIX):
+        raise ValueError("unexpected prefix in inference plugin auth_token plaintext")
+    return token
+
+
+def _decrypt_inference_token(ciphertext: str, fernet) -> str:
+    from cryptography.fernet import InvalidToken
+
+    if not ciphertext.startswith(_ENC_V1_PREFIX):
+        raise ValueError("missing enc:v1 prefix")
+    body = ciphertext[len(_ENC_V1_PREFIX) :]
+    if not body:
+        raise ValueError("empty ciphertext")
+    try:
+        plaintext = fernet.decrypt(body.encode("ascii")).decode("ascii")
+    except (InvalidToken, UnicodeError, ValueError) as exc:
+        raise ValueError("decryption failed") from exc
+    return _validate_plugin_token_plaintext(plaintext)
+
+
+def _encrypt_inference_token(plaintext: str, fernet) -> str:
+    validated = _validate_plugin_token_plaintext(plaintext)
+    token = fernet.encrypt(validated.encode("ascii")).decode("ascii")
+    return f"{_ENC_V1_PREFIX}{token}"
+
+
+def _decrypt_secret_map(ciphertext: str, fernet) -> dict[str, str]:
+    from cryptography.fernet import InvalidToken
+
+    try:
+        raw = fernet.decrypt(ciphertext.encode("ascii"))
+        parsed = json.loads(raw.decode("utf-8"))
+    except (InvalidToken, UnicodeError, ValueError) as exc:
+        raise ValueError("decryption failed") from exc
+    if not isinstance(parsed, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()
+    ):
+        raise ValueError("malformed secret map")
+    return parsed
+
+
+def _encrypt_secret_map(secrets_map: Mapping[str, str], fernet) -> str:
+    payload = json.dumps(
+        {str(k): str(v) for k, v in secrets_map.items()},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    if len(payload) > 4096:
+        raise ValueError("secret payload exceeds size limit")
+    return fernet.encrypt(payload).decode("ascii")
+
+
+def _parse_json_value(raw: object) -> object:
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw
+    return raw
+
+
+def _parse_json_object(raw: object) -> dict[str, object]:
+    parsed = _parse_json_value(raw)
+    if isinstance(parsed, Mapping):
+        return dict(parsed)
+    return {}
+
+
+def run_w2_cutover_on_connection(
+    conn,
+    *,
+    master_key_bytes: bytes,
+    legacy_inference_key: str | None = None,
+    legacy_notification_key: str | None = None,
+) -> dict[str, object]:
+    from sqlalchemy import text
+
+    new_inf_fernet = _build_fernet(
+        derive_fernet_key(master_key_bytes, "inference_credentials"),
+        label="derived inference key",
+    )
+    new_notif_fernet = _build_fernet(
+        derive_fernet_key(master_key_bytes, "notification_credentials"),
+        label="derived notification key",
+    )
+    legacy_inf_fernet = (
+        _build_fernet(legacy_inference_key, label="legacy-inference-key")
+        if legacy_inference_key
+        else None
+    )
+    legacy_notif_fernet = (
+        _build_fernet(legacy_notification_key, label="legacy-notification-key")
+        if legacy_notification_key
+        else None
+    )
+
+    new_fp = compute_master_key_fingerprint(master_key_bytes)
+    is_pg = conn.dialect.name == "postgresql"
+
+    stored_raw = conn.execute(
+        text("SELECT value_json FROM public.system_settings WHERE key = :key"),
+        {"key": _FINGERPRINT_SETTING_KEY},
+    ).scalar_one_or_none()
+    stored_val = _parse_json_value(stored_raw)
+    existing_fp = (
+        str(stored_val).strip()
+        if isinstance(stored_val, str) and stored_val.strip()
+        else None
+    )
+    if existing_fp is not None and not secrets.compare_digest(existing_fp, new_fp):
+        raise MasterKeyMismatchError(
+            "Configured YOAO_MASTER_KEY does not match stored master_key_fingerprint; refusing cutover."
+        )
+
+    inf_summary: dict[str, object] = {
+        "migrated": 0,
+        "verified_readback": 0,
+        "already_migrated": 0,
+        "skipped_no_secret": 0,
+        "skipped_retired": 0,
+        "marked_needs_reauth": 0,
+        "marked_needs_reauth_ids": [],
+    }
+    inf_rows = conn.execute(
+        text(
+            "SELECT id, auth_method, auth_token, extra_params "
+            "FROM public.ml_backend_registry ORDER BY id"
+        )
+    ).all()
+    for row_id, auth_method, auth_token, raw_extra in inf_rows:
+        if not auth_token or auth_method == "none":
+            inf_summary["skipped_no_secret"] += 1
+            continue
+        if isinstance(auth_token, str) and auth_token.startswith(_RETIRED_PREFIX):
+            inf_summary["skipped_retired"] += 1
+            continue
+
+        plaintext: str | None = None
+        if isinstance(auth_token, str) and auth_token.startswith(_ENC_V1_PREFIX):
+            try:
+                _decrypt_inference_token(auth_token, new_inf_fernet)
+                inf_summary["already_migrated"] += 1
+                continue
+            except ValueError:
+                pass
+            if legacy_inf_fernet is not None:
+                try:
+                    plaintext = _decrypt_inference_token(auth_token, legacy_inf_fernet)
+                except ValueError:
+                    plaintext = None
+        elif isinstance(auth_token, str):
+            try:
+                plaintext = _validate_plugin_token_plaintext(auth_token)
+            except ValueError:
+                plaintext = None
+
+        extra = _parse_json_object(raw_extra)
+        if plaintext is not None:
+            new_ct = _encrypt_inference_token(plaintext, new_inf_fernet)
+            digest = hashlib.sha256(plaintext.encode("ascii")).hexdigest()
+            if isinstance(extra.get("plugin"), dict):
+                plugin_block = dict(extra["plugin"])
+                plugin_block.pop("auth_token_sha256", None)
+                plugin_block.pop("needs_reauth", None)
+                extra["plugin"] = plugin_block
+                extra["plugin_auth_token_sha256"] = digest
+            extra.pop("needs_reauth", None)
+            extra_expr = "CAST(:extra_params AS jsonb)" if is_pg else ":extra_params"
+            conn.execute(
+                text(
+                    f"UPDATE public.ml_backend_registry "
+                    f"SET auth_token = :new_ct, extra_params = {extra_expr}, updated_at = CURRENT_TIMESTAMP "
+                    f"WHERE id = :id"
+                ),
+                {
+                    "id": row_id,
+                    "new_ct": new_ct,
+                    "extra_params": json.dumps(extra),
+                },
+            )
+            readback = conn.execute(
+                text(
+                    "SELECT auth_token FROM public.ml_backend_registry WHERE id = :id"
+                ),
+                {"id": row_id},
+            ).scalar_one_or_none()
+            if not isinstance(readback, str):
+                raise RuntimeError(
+                    f"Read-back verification failed for ml_backend_registry row {row_id}"
+                )
+            readback_plain = _decrypt_inference_token(readback, new_inf_fernet)
+            if not secrets.compare_digest(readback_plain, plaintext):
+                raise RuntimeError(
+                    f"Read-back mismatch for ml_backend_registry row {row_id}"
+                )
+            inf_summary["migrated"] += 1
+            inf_summary["verified_readback"] += 1
+        else:
+            extra["needs_reauth"] = True
+            if isinstance(extra.get("plugin"), dict):
+                plugin_block = dict(extra["plugin"])
+                plugin_block["status"] = "disabled"
+                plugin_block["needs_reauth"] = True
+                extra["plugin"] = plugin_block
+            extra_expr = "CAST(:extra_params AS jsonb)" if is_pg else ":extra_params"
+            conn.execute(
+                text(
+                    f"UPDATE public.ml_backend_registry "
+                    f"SET state = 'disconnected', "
+                    f"    error_message = 'w2_cutover_needs_reauth', "
+                    f"    auth_token = NULL, "
+                    f"    extra_params = {extra_expr}, "
+                    f"    updated_at = CURRENT_TIMESTAMP "
+                    f"WHERE id = :id"
+                ),
+                {"id": row_id, "extra_params": json.dumps(extra)},
+            )
+            inf_summary["marked_needs_reauth"] += 1
+            inf_summary["marked_needs_reauth_ids"].append(str(row_id))
+
+    chan_summary: dict[str, object] = {
+        "migrated": 0,
+        "verified_readback": 0,
+        "already_migrated": 0,
+        "skipped_no_secret": 0,
+        "marked_needs_reauth": 0,
+        "marked_needs_reauth_ids": [],
+    }
+    chan_rows = conn.execute(
+        text(
+            "SELECT id, channel_id, config_ciphertext "
+            "FROM yoao_notifications_v1.notification_channels ORDER BY id"
+        )
+    ).all()
+    for row_id, channel_id, config_ct in chan_rows:
+        if not config_ct:
+            chan_summary["skipped_no_secret"] += 1
+            continue
+        if isinstance(config_ct, str):
+            try:
+                _decrypt_secret_map(config_ct, new_notif_fernet)
+                chan_summary["already_migrated"] += 1
+                continue
+            except ValueError:
+                pass
+        decrypted_cfg: dict[str, str] | None = None
+        if legacy_notif_fernet is not None and isinstance(config_ct, str):
+            try:
+                decrypted_cfg = _decrypt_secret_map(config_ct, legacy_notif_fernet)
+            except ValueError:
+                decrypted_cfg = None
+        if decrypted_cfg is not None:
+            new_ct = _encrypt_secret_map(decrypted_cfg, new_notif_fernet)
+            conn.execute(
+                text(
+                    "UPDATE yoao_notifications_v1.notification_channels "
+                    "SET config_ciphertext = :new_ct, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id"
+                ),
+                {"id": row_id, "new_ct": new_ct},
+            )
+            readback = conn.execute(
+                text(
+                    "SELECT config_ciphertext FROM yoao_notifications_v1.notification_channels "
+                    "WHERE id = :id"
+                ),
+                {"id": row_id},
+            ).scalar_one_or_none()
+            if (
+                not isinstance(readback, str)
+                or _decrypt_secret_map(readback, new_notif_fernet) != decrypted_cfg
+            ):
+                raise RuntimeError(
+                    f"Read-back verification failed for notification_channels row {channel_id}"
+                )
+            chan_summary["migrated"] += 1
+            chan_summary["verified_readback"] += 1
+        else:
+            conn.execute(
+                text(
+                    "UPDATE yoao_notifications_v1.notification_channels "
+                    "SET status = 'disabled', "
+                    "    needs_reauth = true, "
+                    "    config_ciphertext = NULL, "
+                    "    disabled_at = COALESCE(disabled_at, CURRENT_TIMESTAMP), "
+                    "    updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id"
+                ),
+                {"id": row_id},
+            )
+            chan_summary["marked_needs_reauth"] += 1
+            chan_summary["marked_needs_reauth_ids"].append(str(channel_id))
+
+    binding_summary: dict[str, object] = {
+        "migrated": 0,
+        "verified_readback": 0,
+        "already_migrated": 0,
+        "skipped_no_secret": 0,
+        "marked_needs_reauth": 0,
+        "marked_needs_reauth_ids": [],
+    }
+    binding_rows = conn.execute(
+        text(
+            "SELECT id, secret_ciphertext "
+            "FROM yoao_notifications_v1.user_notification_channel_bindings ORDER BY id"
+        )
+    ).all()
+    for row_id, secret_ct in binding_rows:
+        if not secret_ct:
+            binding_summary["skipped_no_secret"] += 1
+            continue
+        if isinstance(secret_ct, str):
+            try:
+                _decrypt_secret_map(secret_ct, new_notif_fernet)
+                binding_summary["already_migrated"] += 1
+                continue
+            except ValueError:
+                pass
+        decrypted_sec: dict[str, str] | None = None
+        if legacy_notif_fernet is not None and isinstance(secret_ct, str):
+            try:
+                decrypted_sec = _decrypt_secret_map(secret_ct, legacy_notif_fernet)
+            except ValueError:
+                decrypted_sec = None
+        if decrypted_sec is not None:
+            new_ct = _encrypt_secret_map(decrypted_sec, new_notif_fernet)
+            conn.execute(
+                text(
+                    "UPDATE yoao_notifications_v1.user_notification_channel_bindings "
+                    "SET secret_ciphertext = :new_ct, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id"
+                ),
+                {"id": row_id, "new_ct": new_ct},
+            )
+            readback = conn.execute(
+                text(
+                    "SELECT secret_ciphertext FROM yoao_notifications_v1.user_notification_channel_bindings "
+                    "WHERE id = :id"
+                ),
+                {"id": row_id},
+            ).scalar_one_or_none()
+            if (
+                not isinstance(readback, str)
+                or _decrypt_secret_map(readback, new_notif_fernet) != decrypted_sec
+            ):
+                raise RuntimeError(
+                    f"Read-back verification failed for user_notification_channel_bindings row {row_id}"
+                )
+            binding_summary["migrated"] += 1
+            binding_summary["verified_readback"] += 1
+        else:
+            conn.execute(
+                text(
+                    "UPDATE yoao_notifications_v1.user_notification_channel_bindings "
+                    "SET secret_ciphertext = NULL, "
+                    "    secret_hint = NULL, "
+                    "    verified_at = NULL, "
+                    "    updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id"
+                ),
+                {"id": row_id},
+            )
+            binding_summary["marked_needs_reauth"] += 1
+            binding_summary["marked_needs_reauth_ids"].append(str(row_id))
+
+    if is_pg:
+        conn.execute(
+            text(
+                "INSERT INTO public.system_settings (key, value_type, value_json, updated_at) "
+                "VALUES (:key, 'str', to_jsonb(CAST(:fp AS text)), CURRENT_TIMESTAMP) "
+                "ON CONFLICT (key) DO UPDATE "
+                "SET value_type = 'str', value_json = EXCLUDED.value_json, updated_at = CURRENT_TIMESTAMP"
+            ),
+            {"key": _FINGERPRINT_SETTING_KEY, "fp": new_fp},
+        )
+    else:
+        conn.execute(
+            text(
+                "INSERT INTO public.system_settings (key, value_json, updated_at) "
+                "VALUES (:key, :fp_json, CURRENT_TIMESTAMP) "
+                "ON CONFLICT (key) DO UPDATE "
+                "SET value_json = excluded.value_json, updated_at = CURRENT_TIMESTAMP"
+            ),
+            {"key": _FINGERPRINT_SETTING_KEY, "fp_json": json.dumps(new_fp)},
+        )
+
+    persisted_raw = conn.execute(
+        text("SELECT value_json FROM public.system_settings WHERE key = :key"),
+        {"key": _FINGERPRINT_SETTING_KEY},
+    ).scalar_one_or_none()
+    persisted_val = _parse_json_value(persisted_raw)
+    if not isinstance(persisted_val, str) or not secrets.compare_digest(
+        persisted_val, new_fp
+    ):
+        raise RuntimeError("Failed to verify persisted master_key_fingerprint")
+
+    return {
+        "ok": True,
+        "master_key_fingerprint": new_fp,
+        "fingerprint_persisted": True,
+        "ml_backend_registry": inf_summary,
+        "notification_channels": chan_summary,
+        "user_notification_channel_bindings": binding_summary,
+    }
+
+
+def _run_w2_cutover(
     *,
     dsn: str,
-    key_file: str,
-    after_id: str | None,
-    batch_size: int,
-    rotate: bool,
+    master_key: str | None = None,
+    master_key_file: Path | None = None,
+    legacy_inference_key: str | None = None,
+    legacy_inference_key_file: Path | None = None,
+    legacy_notification_key: str | None = None,
+    legacy_notification_key_file: Path | None = None,
 ) -> dict[str, object]:
-    import asyncio
-    from uuid import UUID
-    from sqlalchemy import text
-    from sqlalchemy.ext.asyncio import create_async_engine
-    from yoao_inference.plugin_credential_migration import (
-        PluginCredentialRow,
-        count_unmigrated_plugin_rows,
-        migrate_plugin_credentials_batch,
+    if master_key and master_key_file is not None:
+        raise CredentialInitError(
+            "Provide at most one of --master-key and --master-key-file"
+        )
+    master_env: dict[str, str] = {}
+    if master_key:
+        master_env["YOAO_MASTER_KEY"] = master_key
+    elif master_key_file is not None:
+        master_env["YOAO_MASTER_KEY_FILE"] = str(master_key_file)
+    else:
+        for env_name in ("YOAO_MASTER_KEY", "YOAO_MASTER_KEY_FILE", "YOAO_DATA_DIR"):
+            val = os.environ.get(env_name, "").strip()
+            if val:
+                master_env[env_name] = val
+
+    master_key_bytes = resolve_master_key_bytes(
+        environ=master_env,
+        auto_create=False,
+    )
+    resolved_legacy_inf = _resolve_optional_legacy_key(
+        inline_value=legacy_inference_key,
+        file_path=legacy_inference_key_file,
+        label="legacy-inference-key",
+    )
+    resolved_legacy_notif = _resolve_optional_legacy_key(
+        inline_value=legacy_notification_key,
+        file_path=legacy_notification_key_file,
+        label="legacy-notification-key",
     )
 
-    key = Path(key_file).read_text(encoding="utf-8").strip()
-    primary_key = key.split(",", 1)[0].strip()
-    async_dsn = (
-        dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
-        if dsn.startswith("postgresql://")
-        else dsn
-    )
+    if dsn.startswith("postgresql+asyncpg://") or dsn.startswith("postgresql://"):
+        import asyncio
+        from sqlalchemy.ext.asyncio import create_async_engine
 
-    async def _run() -> dict[str, object]:
-        engine = create_async_engine(async_dsn)
-        try:
-            async with engine.begin() as async_conn:
+        async_dsn = (
+            dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
+            if dsn.startswith("postgresql://")
+            else dsn
+        )
 
-                def _execute_in_tx(conn) -> dict[str, object]:
-                    cursor_clause = (
-                        "AND id > CAST(:after_id AS uuid)" if after_id else ""
-                    )
-                    params: dict[str, object] = {"limit": max(1, min(batch_size, 1000))}
-                    if after_id:
-                        params["after_id"] = str(UUID(after_id))
-                    raw_rows = conn.execute(
-                        text(
-                            "SELECT id, auth_method, auth_token, extra_params, auth_revision "
-                            f"FROM public.ml_backend_registry WHERE extra_params ? 'plugin' {cursor_clause} "
-                            "ORDER BY id LIMIT :limit"
-                        ),
-                        params,
-                    ).all()
-                    rows = [
-                        PluginCredentialRow(
-                            registry_id=r[0],
-                            auth_method=r[1],
-                            auth_token=r[2],
-                            extra_params=r[3],
-                            auth_revision=int(r[4] or 0),
+        async def _run() -> dict[str, object]:
+            engine = create_async_engine(async_dsn)
+            try:
+                async with engine.begin() as async_conn:
+                    return await async_conn.run_sync(
+                        lambda sync_conn: run_w2_cutover_on_connection(
+                            sync_conn,
+                            master_key_bytes=master_key_bytes,
+                            legacy_inference_key=resolved_legacy_inf,
+                            legacy_notification_key=resolved_legacy_notif,
                         )
-                        for r in raw_rows
-                    ]
-
-                    def _update_cas(
-                        reg_id: UUID,
-                        expected_rev: int,
-                        old_token: str,
-                        new_ct: str,
-                        digest: str,
-                    ) -> bool:
-                        res = conn.execute(
-                            text(
-                                "UPDATE public.ml_backend_registry "
-                                "SET auth_token = :new_ct, "
-                                "    extra_params = jsonb_set("
-                                "        jsonb_set(extra_params, '{plugin_auth_token_sha256}', to_jsonb(CAST(:digest AS text)), true), "
-                                "        '{plugin}', (extra_params->'plugin') - 'auth_token_sha256', true"
-                                "    ), "
-                                "    updated_at = clock_timestamp() "
-                                "WHERE id = :id AND auth_revision = :rev AND auth_token = :old_tok"
-                            ),
-                            {
-                                "id": reg_id,
-                                "rev": expected_rev,
-                                "old_tok": old_token,
-                                "new_ct": new_ct,
-                                "digest": digest,
-                            },
-                        )
-                        return res.rowcount == 1
-
-                    def _readback(reg_id: UUID) -> str | None:
-                        return conn.execute(
-                            text(
-                                "SELECT auth_token FROM public.ml_backend_registry WHERE id = :id"
-                            ),
-                            {"id": reg_id},
-                        ).scalar_one_or_none()
-
-                    outcome = migrate_plugin_credentials_batch(
-                        rows,
-                        key=key,
-                        update_cas=_update_cas,
-                        readback_token=_readback,
-                        rotate=rotate,
                     )
-                    all_plugin_rows = [
-                        PluginCredentialRow(
-                            registry_id=r[0],
-                            auth_method=r[1],
-                            auth_token=r[2],
-                            extra_params=r[3],
-                            auth_revision=int(r[4] or 0),
-                        )
-                        for r in conn.execute(
-                            text(
-                                "SELECT id, auth_method, auth_token, extra_params, auth_revision "
-                                "FROM public.ml_backend_registry WHERE extra_params ? 'plugin' "
-                                "ORDER BY id"
-                            )
-                        ).all()
-                    ]
-                    remaining_unmigrated = count_unmigrated_plugin_rows(
-                        all_plugin_rows, primary_key=primary_key
-                    )
-                    safe_to_retire = (
-                        outcome.safe_to_retire_old_key and remaining_unmigrated == 0
-                    )
-                    return {
-                        "ok": outcome.failed == 0 and outcome.cas_conflicts == 0,
-                        "migrated": outcome.migrated,
-                        "verified_readback": outcome.verified_readback,
-                        "skipped_already_encrypted": outcome.skipped_already_encrypted,
-                        "skipped_retired": outcome.skipped_retired,
-                        "cas_conflicts": outcome.cas_conflicts,
-                        "failed": outcome.failed,
-                        "remaining_unmigrated": remaining_unmigrated,
-                        "last_registry_id": (
-                            str(outcome.last_registry_id)
-                            if outcome.last_registry_id
-                            else None
-                        ),
-                        "safe_to_retire_old_key": safe_to_retire,
-                        "errors": list(outcome.errors),
-                    }
+            finally:
+                await engine.dispose()
 
-                return await async_conn.run_sync(_execute_in_tx)
-        finally:
-            await engine.dispose()
+        return asyncio.run(_run())
 
-    return asyncio.run(_run())
+    from sqlalchemy import create_engine
+
+    engine = create_engine(dsn)
+    try:
+        with engine.begin() as conn:
+            return run_w2_cutover_on_connection(
+                conn,
+                master_key_bytes=master_key_bytes,
+                legacy_inference_key=resolved_legacy_inf,
+                legacy_notification_key=resolved_legacy_notif,
+            )
+    finally:
+        engine.dispose()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -313,6 +722,14 @@ def main(argv: list[str] | None = None) -> int:
                 from yoao_host import verify_plugin_deployer_preflight
 
                 env_map = parse_env_file(env_file)
+                if (
+                    isinstance(host_runner, dict)
+                    and host_runner.get("derived_credential_file")
+                    and not env_map.get(DERIVED_CREDENTIAL_FILE_ENV_VAR, "").strip()
+                ):
+                    env_map[DERIVED_CREDENTIAL_FILE_ENV_VAR] = str(
+                        host_runner["derived_credential_file"]
+                    )
                 allow_no_docker = bool(
                     args.allow_no_docker
                     or env_map.get("PLUGIN_DEPLOYER_ALLOW_NO_DOCKER", "")
@@ -449,19 +866,21 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "grants-plan":
             result = grants_plan(capabilities=_parse_capabilities(args.capabilities))
             exit_code = 0
-        elif args.command == "migrate-inference-credentials":
-            result = _run_inference_credential_migration(
+        elif args.command == "w2-cutover":
+            result = _run_w2_cutover(
                 dsn=args.dsn,
-                key_file=args.key_file,
-                after_id=args.after_id,
-                batch_size=args.batch_size,
-                rotate=args.rotate,
+                master_key=args.master_key,
+                master_key_file=args.master_key_file,
+                legacy_inference_key=args.legacy_inference_key,
+                legacy_inference_key_file=args.legacy_inference_key_file,
+                legacy_notification_key=args.legacy_notification_key,
+                legacy_notification_key_file=args.legacy_notification_key_file,
             )
             exit_code = 0 if result["ok"] else 1
         else:
             parser.error(f"Unknown command: {args.command}")
             return 2
-    except (CredentialInitError, RuntimeConfigError) as exc:
+    except (CredentialInitError, RuntimeConfigError, MasterKeyError) as exc:
         if getattr(args, "as_json", False):
             print(
                 json.dumps(

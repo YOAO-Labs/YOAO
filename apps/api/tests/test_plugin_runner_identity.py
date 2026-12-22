@@ -43,11 +43,13 @@ PLUGIN = "yoao.infer.rapidocr"
 
 def _manifest(mode: str) -> dict:
     return {
+        "manifest_schema": "yoao-extension-manifest/v1",
         "plugin_id": PLUGIN,
         "version": "1.0.0",
         "display_name": "RapidOCR",
         "publisher": "YOAO Labs",
         "license": "Apache-2.0",
+        "protocol_version": "yoao-inference/v2",
         "execution_mode": mode,
         "entrypoint": ENTRY,
         "capabilities": ["inference"],
@@ -69,6 +71,50 @@ def _manifest(mode: str) -> dict:
             else {"requires_python": ">=3.11"}
         ),
     }
+
+
+def _layered_manifest(mode: str, **changes) -> dict:
+    ext: dict = {
+        "execution_mode": mode,
+        "compute": {"device": "cpu", "gpu_memory_mb": 0},
+        "pools": {"default": {"cap": 1}},
+        "models": [
+            {
+                "id": "rapidocr-v4",
+                "task": "ocr",
+                "is_interactive": False,
+                "supported_prompts": ["none"],
+                "supported_inputs": ["full_image"],
+                "supported_geometric_outputs": ["bbox"],
+            }
+        ],
+    }
+    if mode == "container":
+        ext["asset_manifest_sha256"] = "0" * 64
+    doc: dict = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
+        "plugin_id": PLUGIN,
+        "version": "1.0.0",
+        "display_name": "RapidOCR",
+        "publisher": "YOAO Labs",
+        "license": "Apache-2.0",
+        "protocol_version": "yoao-inference/v2",
+        "entrypoint": ENTRY,
+        "capabilities": ["inference"],
+        "resource": {"memory_mb": 512},
+        "extension": ext,
+    }
+    if mode == "uv_venv":
+        doc["requires_python"] = ">=3.11"
+    for key, value in changes.items():
+        if key == "execution_mode":
+            doc["extension"]["execution_mode"] = value
+            if value == "container":
+                doc["extension"]["asset_manifest_sha256"] = "0" * 64
+        else:
+            doc[key] = value
+    return doc
 
 
 def _proof(mode: str, arch: str) -> dict:
@@ -117,7 +163,9 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         "Os": "linux",
         "RepoDigests": [IMAGE],
         "Config": {
-            "Labels": {"io.yoao.plugin.manifest": json.dumps(_manifest("container"))}
+            "Labels": {
+                "io.yoao.plugin.manifest": json.dumps(_layered_manifest("container"))
+            }
         },
     }
     monkeypatch.setattr(runtime, "_run", lambda *args: json.dumps(image))
@@ -274,8 +322,8 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         archive = tmp_path / "candidate.zip"
         with zipfile.ZipFile(archive, "w") as zf:
             zf.writestr(
-                "plugin/yoao-plugin.json",
-                json.dumps({**_manifest("uv_venv"), **changes}),
+                "plugin/manifest.json",
+                json.dumps(_layered_manifest("uv_venv", **changes)),
             )
             zf.writestr("plugin/requirements.lock", LOCK)
             zf.writestr("plugin/server.py", "import model\n")
@@ -386,8 +434,8 @@ def test_controlled_path_cannot_change_plugin_or_inherit_catalog_proof(deploymen
     path = deployment.cache / "manual"
     path.mkdir()
     (path / "requirements.lock").write_bytes(LOCK)
-    (path / "yoao-plugin.json").write_text(
-        json.dumps({**_manifest("uv_venv"), "plugin_id": "different"})
+    (path / "manifest.json").write_text(
+        json.dumps(_layered_manifest("uv_venv", plugin_id="different"))
     )
     deployment.payload.update(
         candidate_package_path=str(path),

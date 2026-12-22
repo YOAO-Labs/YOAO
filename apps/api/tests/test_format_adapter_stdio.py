@@ -468,7 +468,14 @@ async def test_api_official_labelme_one_click_and_third_party_upload_drift_and_t
         json={"allowlists": {"format_adapter_host_allowlist": ["10.0.0.1"]}},
         headers=headers,
     )
-    assert bad_allowlist.status_code == 422
+    assert bad_allowlist.status_code in {404, 405}
+    plugin_settings = await httpx_client.get(
+        "/api/v1/settings/plugins", headers=headers
+    )
+    assert plugin_settings.status_code == 200, plugin_settings.text
+    settings_body = plugin_settings.json()
+    assert "allowlists" not in settings_body
+    assert "format_adapter_host_allowlist" not in json.dumps(settings_body)
 
     src_labelme = official_format_adapter_source_dir("yoao.format.labelme-json")
     assert (src_labelme / "manifest.json").is_file()

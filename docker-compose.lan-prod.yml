@@ -104,10 +104,9 @@ x-private-env: &private-env
   ASSETS_IMAGES_NATIVE_STORAGE_TOKEN_FILE: ""
   CONNECTOR_ENCRYPTION_KEY: ""
   CONNECTOR_ENCRYPTION_KEY_FILE: ""
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ""
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ""
-  INFERENCE_PLUGIN_ENCRYPTION_KEY: ""
-  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ""
+  YOAO_MASTER_KEY: ""
+  YOAO_MASTER_KEY_FILE: ""
+  YOAO_DERIVED_CREDENTIAL_FILE: ""
   ASSETS_SOURCE_URL: ""
   ASSETS_SOURCE_DATABASE_URL: ""
   ASSETS_SOURCE_DATABASE_URL_FILE: ""
@@ -152,15 +151,11 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_DATABASE_URL_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_CONTROL_TOKEN_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
-  PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
-  PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
   PLUGIN_DEPLOY_OPERATIONS_DIR: ""
   PLUGIN_DEPLOYER_STATE_ROOT: ""
   PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS: ""
   PLUGIN_CATALOG_GITHUB_TOKEN: ""
   PLUGIN_CONTROL_API_URL: ""
-  PLUGIN_SCHEDULE_CAPABILITY_DIR: ""
-  PLUGIN_CHANNEL_CAPABILITY_DIR: ""
 
 x-broker-env: &broker-env
   REDIS_URL: ${REDIS_URL:-redis://redis-production:6379/0}
@@ -273,30 +268,6 @@ x-jobs-publication-secret: &jobs-publication-secret
   bind:
     create_host_path: false
 
-x-notification-channel-key-env: &notification-channel-key-env
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY:-}
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:+/run/secrets/notification_channel_encryption_key}
-
-x-notification-channel-key-secret: &notification-channel-key-secret
-  type: bind
-  source: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:-/dev/null}
-  target: /run/secrets/notification_channel_encryption_key
-  read_only: true
-  bind:
-    create_host_path: false
-
-x-inference-plugin-key-env: &inference-plugin-key-env
-  INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
-  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
-
-x-inference-plugin-key-secret: &inference-plugin-key-secret
-  type: bind
-  source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
-  target: /run/secrets/inference_plugin_encryption_key
-  read_only: true
-  bind:
-    create_host_path: false
-
 x-export-execution-secret: &export-execution-secret
   type: bind
   source: ${EXPORT_EXECUTION_DATABASE_URL_FILE:-/dev/null}
@@ -352,8 +323,6 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *notification-channel-key-env,
-          *inference-plugin-key-env,
           *runtime-env,
         ]
       ASSETS_SOURCE_CONNECTIONS_TOKEN_FILE: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:+/run/secrets/assets_source_connections_token}
@@ -363,12 +332,13 @@ services:
       IDENTITY_EMBEDDED_SIGNING_SECRET_FILE: ${IDENTITY_EMBEDDED_SIGNING_SECRET_FILE:+/run/secrets/identity_embedded_signing_secret}
       IDENTITY_RECOVERY_MAIL_KEY: ${IDENTITY_RECOVERY_MAIL_KEY:-}
       IDENTITY_RECOVERY_MAIL_KEY_FILE: ${IDENTITY_RECOVERY_MAIL_KEY_FILE:+/run/secrets/identity_recovery_mail_key}
-      PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
-      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
+      YOAO_MASTER_KEY: ${YOAO_MASTER_KEY:-}
+      YOAO_MASTER_KEY_FILE: ${YOAO_MASTER_KEY_FILE:+/run/secrets/yoao_master_key}
+      YOAO_DATA_DIR: /var/lib/yoao
+      PLUGIN_SECURITY_PROFILE: ${PLUGIN_SECURITY_PROFILE:-default}
+      TRUSTED_INTERNAL_NETWORKS: ${TRUSTED_INTERNAL_NETWORKS:-}
       PLUGIN_CATALOG_GITHUB_TOKEN: ${PLUGIN_CATALOG_GITHUB_TOKEN:-}
       PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
-      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -376,8 +346,6 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
-      - *notification-channel-key-secret
-      - *inference-plugin-key-secret
       - type: bind
         source: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:-/dev/null}
         target: /run/secrets/assets_source_connections_token
@@ -403,15 +371,14 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
-        target: /run/secrets/plugin_deployer_runner_token
+        source: ${YOAO_MASTER_KEY_FILE:-/dev/null}
+        target: /run/secrets/yoao_master_key
         read_only: true
         bind:
           create_host_path: false
       - duckdb:/var/lib/duckdb:ro
       - plugin_control_state:/var/lib/yoao-plugin-control
-      - plugin_schedule_capability:/run/yoao-plugin-schedule
-      - plugin_channel_capability:/run/yoao-plugin-channel
+      - plugin_derived_capabilities:/var/lib/yoao/derived-capabilities
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -505,8 +472,6 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *notification-channel-key-env,
-          *inference-plugin-key-env,
           *runtime-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
@@ -514,7 +479,7 @@ services:
       NOTIFICATION_PUBLISH_REDIS_URL: ${NOTIFICATION_PUBLISH_REDIS_URL:-}
       NOTIFICATION_PUBLISH_REDIS_URL_FILE: ${NOTIFICATION_PUBLISH_REDIS_URL_FILE:+/run/secrets/notification_publish_redis_url}
       PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
+      YOAO_DERIVED_CREDENTIAL_FILE: /run/yoao-derived-capabilities/schedule.cap
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -524,8 +489,6 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
-      - *notification-channel-key-secret
-      - *inference-plugin-key-secret
       - type: bind
         source: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:-/dev/null}
         target: /run/secrets/notification_publish_database_url
@@ -539,7 +502,7 @@ services:
         bind:
           create_host_path: false
       - duckdb:/var/lib/duckdb
-      - plugin_schedule_capability:/run/yoao-plugin-schedule:ro
+      - plugin_derived_capabilities:/run/yoao-derived-capabilities:ro
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -574,7 +537,6 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *inference-plugin-key-env,
           *runtime-env,
         ]
       ASSETS_MASK_CONTENT_URL: ${ASSETS_MASK_CONTENT_URL:-}
@@ -583,7 +545,7 @@ services:
       ASSETS_MASK_CLEANUP_TOKEN: ""
       ASSETS_MASK_CLEANUP_TOKEN_FILE: ""
       PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
+      YOAO_DERIVED_CREDENTIAL_FILE: /run/yoao-derived-capabilities/channel.cap
     volumes:
       - *jobs-publication-secret
       - *assets-celery-video-secret
@@ -591,8 +553,7 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
-      - *inference-plugin-key-secret
-      - plugin_channel_capability:/run/yoao-plugin-channel:ro
+      - plugin_derived_capabilities:/run/yoao-derived-capabilities:ro
 
   celery-worker-cpu:
     <<: *worker
@@ -605,11 +566,10 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *inference-plugin-key-env,
           *runtime-env,
         ]
       PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
+      YOAO_DERIVED_CREDENTIAL_FILE: /run/yoao-derived-capabilities/channel.cap
     volumes:
       - *jobs-publication-secret
       - *assets-celery-video-secret
@@ -617,8 +577,7 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
-      - *inference-plugin-key-secret
-      - plugin_channel_capability:/run/yoao-plugin-channel:ro
+      - plugin_derived_capabilities:/run/yoao-derived-capabilities:ro
 
   celery-worker-export:
     <<: *worker
@@ -660,9 +619,7 @@ services:
     <<: *worker
     command: celery -A app.workers.celery_app worker -l info -Q gpu.control --concurrency=1 --prefetch-multiplier=1
     environment:
-      <<: [*inference-plugin-key-env, *runtime-env]
-    volumes:
-      - *inference-plugin-key-secret
+      <<: *runtime-env
 
   celery-worker-jobs-recovery:
     <<: *process
@@ -716,8 +673,7 @@ volumes:
   duckdb:
   beat_data:
   plugin_control_state:
-  plugin_schedule_capability:
-  plugin_channel_capability:
+  plugin_derived_capabilities:
   caddy_data:
   caddy_config:
 

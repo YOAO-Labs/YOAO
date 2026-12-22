@@ -85,6 +85,8 @@ class ComposeMailTests(unittest.TestCase):
             "infra/compose/docker-compose.notifications-publisher.yml",
             "infra/compose/docker-compose.assets-cleanup.yml",
             "infra/compose/docker-compose.audit.yml",
+            "infra/compose/docker-compose.inference.yml",
+            "infra/compose/docker-compose.plugin-deployer.yml",
         ):
             destination = self.root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -906,49 +908,129 @@ class ComposeMailTests(unittest.TestCase):
                         )
                 self.assertNotIn("fixture-only", json.dumps(services))
 
-    def test_domain_encryption_keys_are_scoped_to_their_consumers(self):
-        notif_file = self.root / "notification_channel_encryption_key"
-        notif_file.write_text("notif-secret-fixture\n", encoding="utf-8")
-        inf_file = self.root / "inference_plugin_encryption_key"
-        inf_file.write_text("inf-secret-fixture\n", encoding="utf-8")
+    def test_master_key_is_scoped_only_to_api_and_derived_capabilities_are_scoped(
+        self,
+    ):
+        master_file = self.root / "master.key"
+        master_file.write_text("master-secret-fixture\n", encoding="utf-8")
         values = {
             **PRODUCTION,
-            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE": str(notif_file),
-            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE": str(inf_file),
+            "YOAO_MASTER_KEY_FILE": str(master_file),
         }
-        expected = {
-            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE": (
-                "/run/secrets/notification_channel_encryption_key",
-                notif_file,
-                {"api", "celery-worker"},
-            ),
-            "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE": (
-                "/run/secrets/inference_plugin_encryption_key",
-                inf_file,
-                {
-                    "api",
-                    "celery-worker",
-                    "celery-worker-gpu",
-                    "celery-worker-cpu",
-                    "celery-worker-gpu-control",
-                },
-            ),
+        expected_derived = {
+            "celery-worker": "/run/yoao-derived-capabilities/schedule.cap",
+            "celery-worker-gpu": "/run/yoao-derived-capabilities/channel.cap",
+            "celery-worker-cpu": "/run/yoao-derived-capabilities/channel.cap",
         }
         for lan in (False, True):
             with self.subTest(lan=lan):
                 services = self.config(production=values, lan=lan)
                 for name, service in services.items():
                     env = service.get("environment", {})
-                    for key, (target, src, owners) in expected.items():
-                        if name in owners:
-                            self.assertEqual(env.get(key), target, (name, key))
-                            self.assert_read_only_bind(service, target, src)
-                        else:
-                            self.assertFalse(env.get(key), (name, key))
-                            self.assertNotIn(
-                                target,
-                                [v.get("target") for v in service.get("volumes", [])],
+                    targets = [v.get("target") for v in service.get("volumes", [])]
+                    if name == "api":
+                        self.assertEqual(
+                            env.get("YOAO_MASTER_KEY_FILE"),
+                            "/run/secrets/yoao_master_key",
+                        )
+                        self.assert_read_only_bind(
+                            service, "/run/secrets/yoao_master_key", master_file
+                        )
+                        self.assertFalse(env.get("YOAO_DERIVED_CREDENTIAL_FILE"))
+                    else:
+                        self.assertFalse(env.get("YOAO_MASTER_KEY"), name)
+                        self.assertFalse(env.get("YOAO_MASTER_KEY_FILE"), name)
+                        self.assertNotIn("/run/secrets/yoao_master_key", targets, name)
+                        if name in expected_derived:
+                            self.assertEqual(
+                                env.get("YOAO_DERIVED_CREDENTIAL_FILE"),
+                                expected_derived[name],
+                                name,
                             )
+                        else:
+                            self.assertFalse(
+                                env.get("YOAO_DERIVED_CREDENTIAL_FILE"), name
+                            )
+
+    def test_inference_and_plugin_deployer_overlays_wire_w2_credentials_only(self):
+        derived_file = self.root / "inference_derived_key"
+        derived_file.write_text("derived-key-fixture\n", encoding="utf-8")
+        inf_vars = {
+            "YOAO_DERIVED_CREDENTIAL_FILE": str(derived_file),
+            "PLUGIN_SECURITY_PROFILE": "strict",
+            "TRUSTED_INTERNAL_NETWORKS": "10.0.0.0/8",
+            **{
+                key: "/dev/null"
+                for key in (
+                    "INFERENCE_RUNTIME_PIPELINES_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_CONTROL_TOKEN_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_PROBE_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_PROBE_CONTROL_TOKEN_FILE",
+                    "INFERENCE_RUNTIME_HEALTH_OBSERVATION_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_HEALTH_OBSERVATION_TOKEN_FILE",
+                    "INFERENCE_RUNTIME_HEALTH_DATA_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_REGISTRY_INGRESS_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_REGISTRY_INGRESS_TOKEN_FILE",
+                    "INFERENCE_RUNTIME_ROUTING_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_ROUTING_TOKEN_FILE",
+                    "INFERENCE_RUNTIME_MODEL_EXECUTION_TOKEN_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_CONTROL_TOKEN_FILE",
+                    "INFERENCE_RUNTIME_GPU_TOKEN_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_STATS_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_GPU_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_GPU_REDIS_URL_FILE",
+                    "INFERENCE_RUNTIME_GPU_SIGNING_KEYS_FILE",
+                    "INFERENCE_RUNTIME_GPU_COLLECTOR_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_ENDPOINT_SETUP_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_ENDPOINT_HEALTH_OBSERVATION_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_ENDPOINT_CATALOG_FALLBACK_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_ENDPOINT_STATS_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_ENDPOINT_BACKEND_READ_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_ENDPOINT_LIFECYCLE_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_BACKEND_ENDPOINT_EXECUTION_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_GPU_ENDPOINT_HEALTH_OBSERVATION_DATABASE_URL_FILE",
+                    "INFERENCE_RUNTIME_GPU_ENDPOINT_GPU_CONTROL_DATABASE_URL_FILE",
+                )
+            },
+        }
+        inf_services = self.config(
+            compose_file="infra/compose/docker-compose.inference.yml",
+            variables=inf_vars,
+        )
+        inf = inf_services["inference"]
+        self.assertEqual(
+            inf["environment"]["YOAO_DERIVED_CREDENTIAL_FILE"],
+            "/run/secrets/yoao_derived_credential",
+        )
+        self.assertEqual(inf["environment"]["PLUGIN_SECURITY_PROFILE"], "strict")
+        self.assertEqual(inf["environment"]["TRUSTED_INTERNAL_NETWORKS"], "10.0.0.0/8")
+        self.assertNotIn("YOAO_MASTER_KEY", inf["environment"])
+        self.assertNotIn("YOAO_MASTER_KEY_FILE", inf["environment"])
+        self.assert_read_only_bind(
+            inf, "/run/secrets/yoao_derived_credential", derived_file
+        )
+
+        master_file = self.root / "master.key"
+        master_file.write_text("master-key-fixture\n", encoding="utf-8")
+        deployer_services = self.config(
+            production={**PRODUCTION, "YOAO_MASTER_KEY_FILE": str(master_file)},
+            overlays=("infra/compose/docker-compose.plugin-deployer.yml",),
+        )
+        self.assertEqual(
+            deployer_services["api"]["environment"]["YOAO_MASTER_KEY_FILE"],
+            "/run/secrets/yoao_master_key",
+        )
+        self.assert_read_only_bind(
+            deployer_services["api"], "/run/secrets/yoao_master_key", master_file
+        )
+        for name, svc in deployer_services.items():
+            if name != "api":
+                self.assertFalse(
+                    svc.get("environment", {}).get("YOAO_MASTER_KEY"), name
+                )
+                self.assertFalse(
+                    svc.get("environment", {}).get("YOAO_MASTER_KEY_FILE"), name
+                )
 
 
 if __name__ == "__main__":

@@ -58,21 +58,11 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
         "celery-worker-cpu",
     ),
     "NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL": ("celery-worker",),
-    "NOTIFICATION_CHANNEL_ENCRYPTION_KEY": ("api", "celery-worker"),
     "NOTIFICATION_PUBLICATION_TOKEN": ("api", "celery-worker", "celery-worker-export"),
     "NOTIFICATION_PUBLISH_API_TOKEN": ("api", "celery-worker", "celery-worker-export"),
-    "INFERENCE_PLUGIN_ENCRYPTION_KEY": (
-        "api",
-        "celery-worker",
-        "celery-worker-gpu",
-        "celery-worker-cpu",
-        "celery-worker-gpu-control",
-        "inference",
-    ),
+    "YOAO_MASTER_KEY": ("api",),
     "IDENTITY_RECOVERY_MAIL_KEY": ("api",),
     "IDENTITY_RUNTIME_RECOVERY_MAIL_KEY": ("api",),
-    "TRAINING_LEASE_SIGNING_KEY": ("api", "celery-worker"),
-    "TRAINING_PREVIEW_LEASE_SIGNING_KEY": ("api", "celery-worker"),
     "MEDIA_PROBE_TOKEN": ("api", "celery-worker", "media-probe"),
     "GPU_LIFECYCLE_SIGNING_KEYS_FILE": (
         "api",
@@ -82,13 +72,10 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
         "inference",
     ),
     "GPU_ARBITER_COLLECTOR_DATABASE_URL": ("celery-worker-gpu-control", "inference"),
-    "PLUGIN_DEPLOYER_RUNNER_TOKEN": ("api", "plugin-deployer"),
     "PLUGIN_CATALOG_GITHUB_TOKEN": ("api",),
     "PLUGIN_DEPLOY_OPERATIONS_DIR": ("api", "plugin-deployer"),
     "PLUGIN_DEPLOYER_STATE_ROOT": ("api", "plugin-deployer"),
     "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS": ("api", "plugin-deployer"),
-    "PLUGIN_SCHEDULE_CAPABILITY_DIR": ("api", "celery-worker"),
-    "PLUGIN_CHANNEL_CAPABILITY_DIR": ("api", "celery-worker-gpu", "celery-worker-cpu"),
     "PLUGIN_CONTROL_API_URL": (
         "celery-worker",
         "celery-worker-gpu",
@@ -323,21 +310,13 @@ def build_manifest_service_env(
         env.setdefault(
             "DUCKDB_PATH", str(runtime_config.data_dir / "duckdb" / "analytics.duckdb")
         )
-        env.setdefault(
-            "ML_MANAGED_AUTH_DIR", str(runtime_config.data_dir / "ml-managed-auth")
-        )
+        env.setdefault("YOAO_DATA_DIR", str(runtime_config.data_dir))
         env.setdefault(
             "ML_BACKEND_OPERATIONS_DIR",
             str(runtime_config.data_dir / "ml-backend-operations"),
         )
         env["PLUGIN_DEPLOY_OPERATIONS_DIR"] = str(
             runtime_config.data_dir / "plugin-deploy-operations"
-        )
-        env["PLUGIN_SCHEDULE_CAPABILITY_DIR"] = str(
-            runtime_config.data_dir / "plugin-schedule-capability"
-        )
-        env["PLUGIN_CHANNEL_CAPABILITY_DIR"] = str(
-            runtime_config.data_dir / "plugin-channel-capability"
         )
         env["PLUGIN_CONTROL_API_URL"] = runtime_config.api_url
         env["PLUGIN_DEPLOYER_STATE_ROOT"] = str(runtime_config.runner_state_root)

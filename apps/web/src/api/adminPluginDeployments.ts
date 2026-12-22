@@ -528,7 +528,6 @@ export interface NodeReadinessCheckOut {
   active_db_ports: number[];
   occupied_ports: number[];
   free_ports: number[];
-  loopback_allowlist_configured: boolean;
 }
 
 export interface PluginDeployJobDeleteOut {

@@ -1,4 +1,4 @@
-"""Private API capabilities for the scheduler and batch inference workers."""
+"""Scoped internal API capabilities derived from YOAO_MASTER_KEY via HKDF-SHA256."""
 
 from __future__ import annotations
 
@@ -9,54 +9,66 @@ from typing import Any, Literal
 
 from fastapi import Header, HTTPException
 import httpx
-from yoao_protocol_v2.managed_credential import (
-    CredentialFileError,
-    ensure_credential,
-    read_credential,
+from yoao_inference_contract.master_key import (
+    DERIVED_CREDENTIAL_FILE_ENV_VAR,
+    MasterKeyError,
+    read_derived_credential_file,
+    write_derived_credential_file,
 )
 
-Scope = Literal["schedule", "channel"]
-_CAPABILITY_DIRS: dict[Scope, str] = {
-    "schedule": "PLUGIN_SCHEDULE_CAPABILITY_DIR",
-    "channel": "PLUGIN_CHANNEL_CAPABILITY_DIR",
+from app.config import settings
+from app.core.master_key import internal_capability_token
+
+Scope = Literal["schedule", "channel", "deployer_runner"]
+
+_DERIVED_SCOPE_FILENAMES: dict[Scope, str] = {
+    "schedule": "schedule.cap",
+    "channel": "channel.cap",
+    "deployer_runner": "deployer-runner.cap",
 }
 
 
-def _directory(scope: Scope) -> Path | None:
-    key = _CAPABILITY_DIRS[scope]
-    value = os.environ.get(key, "").strip()
-    if not value:
-        return None
-    path = Path(value)
-    if not path.is_absolute() or not path.name:
-        raise RuntimeError(f"{key} must be an absolute, dedicated directory")
-    return path
+def derived_capability_file(scope: Scope) -> Path:
+    return (
+        Path(settings.yoao_data_dir)
+        / "derived-capabilities"
+        / _DERIVED_SCOPE_FILENAMES[scope]
+    )
 
 
 def initialize_control_capabilities() -> None:
-    """Only the API publishes credentials. A worker mount must never include its peer."""
-    directories = [path for scope in _CAPABILITY_DIRS if (path := _directory(scope))]
-    if len(directories) == 2:
-        first, second = directories
-        if first.is_relative_to(second) or second.is_relative_to(first):
-            raise RuntimeError("Plugin control capability directories must be separate")
-    if len({ensure_credential(path) for path in directories}) != len(directories):
-        raise RuntimeError("Plugin control capabilities must use distinct tokens")
+    """Materialize per-scope derived capability files (0600) from the root master key."""
+    for scope in ("schedule", "channel", "deployer_runner"):
+        token = internal_capability_token(scope)
+        write_derived_credential_file(derived_capability_file(scope), token)
 
 
-def _token(scope: Scope) -> str:
-    directory = _directory(scope)
-    if directory is None:
-        raise RuntimeError(f"Plugin {scope} capability not configured")
+def _expected_token(scope: Scope) -> str:
     try:
-        return read_credential(directory)
-    except (OSError, CredentialFileError) as exc:
+        return internal_capability_token(scope)
+    except MasterKeyError as exc:
         raise RuntimeError(f"Plugin {scope} capability unavailable") from exc
+
+
+def _caller_token(scope: Scope) -> str:
+    explicit_file = os.environ.get(DERIVED_CREDENTIAL_FILE_ENV_VAR, "").strip()
+    if explicit_file:
+        try:
+            return read_derived_credential_file(explicit_file)
+        except MasterKeyError as exc:
+            raise RuntimeError(f"Plugin {scope} capability unavailable") from exc
+    local_file = derived_capability_file(scope)
+    if local_file.exists():
+        try:
+            return read_derived_credential_file(local_file)
+        except MasterKeyError as exc:
+            raise RuntimeError(f"Plugin {scope} capability unavailable") from exc
+    return _expected_token(scope)
 
 
 def _require(scope: Scope, authorization: str | None) -> None:
     try:
-        expected = f"Bearer {_token(scope)}"
+        expected = f"Bearer {_expected_token(scope)}"
     except RuntimeError as exc:
         raise HTTPException(503, "Plugin control capability unavailable") from exc
     if (
@@ -75,8 +87,16 @@ def require_channel_capability(authorization: str | None = Header(None)) -> None
     _require("channel", authorization)
 
 
+def require_deployer_runner_capability(
+    authorization: str | None = Header(None),
+) -> None:
+    _require("deployer_runner", authorization)
+
+
 def control_request(
-    scope: Scope, path: str, payload: dict[str, Any] | None = None
+    scope: Literal["schedule", "channel"],
+    path: str,
+    payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     base = httpx.URL(os.environ.get("PLUGIN_CONTROL_API_URL", "").strip())
     if (
@@ -90,7 +110,7 @@ def control_request(
         raise RuntimeError("Invalid plugin control API address")
     response = httpx.post(
         base.copy_with(path=path),
-        headers={"Authorization": f"Bearer {_token(scope)}"},
+        headers={"Authorization": f"Bearer {_caller_token(scope)}"},
         json=payload,
         timeout=httpx.Timeout(5, read=225 if scope == "schedule" else 30),
         trust_env=False,

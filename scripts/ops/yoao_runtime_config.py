@@ -180,6 +180,14 @@ class RuntimeConfig:
         return self.data_dir / "secrets"
 
     @property
+    def derived_capabilities_dir(self) -> Path:
+        return self.data_dir / "derived-capabilities"
+
+    @property
+    def deployer_credential_file(self) -> Path:
+        return self.derived_capabilities_dir / "deployer-runner.cap"
+
+    @property
     def runner_state_root(self) -> Path:
         return self.data_dir / "plugin-deployer" / "state"
 
@@ -578,13 +586,12 @@ def apply_runner_runtime(config: RuntimeConfig) -> RuntimeConfig:
     os.environ["TMPDIR"] = str(config.tmp_dir)
     os.environ["TEMP"] = str(config.tmp_dir)
     os.environ["TMP"] = str(config.tmp_dir)
-    token_path = config.secrets_dir / "plugin_deployer_runner_token"
+    cap_path = config.deployer_credential_file
     if (
-        token_path.is_file()
-        and not os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
-        and not os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", "").strip()
+        cap_path.is_file()
+        and not os.environ.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip()
     ):
-        os.environ["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(token_path)
+        os.environ["YOAO_DERIVED_CREDENTIAL_FILE"] = str(cap_path)
     verify_pub = config.secrets_dir / "gpu_lifecycle_verify_public_keys.json"
     if verify_pub.is_file():
         os.environ.setdefault("GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE", str(verify_pub))

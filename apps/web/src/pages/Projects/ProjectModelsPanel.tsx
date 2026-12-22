@@ -254,7 +254,7 @@ type ModelsPanelProps = {
 function inferenceServiceIssues({ backend, enabled }: ProjectMLBackendItem) {
   return [
     ...(!enabled ? ["项目未启用"] : []),
-    ...(!["token", "managed:yolo"].includes(backend.auth_method) ? ["未配置推理认证"] : []),
+    ...(backend.auth_method !== "token" ? ["未配置推理认证"] : []),
     ...(backend.state !== "connected" ? ["服务当前不可用"] : []),
   ];
 }
@@ -570,9 +570,8 @@ function ModelsContent({
     comparisonIdentity(activeModel) !== null &&
     comparisonIdentity(activeModel) === comparisonIdentity(comparison);
   const enabledBackends =
-    backends.data?.items.filter(
-      (item) => item.enabled && ["token", "managed:yolo"].includes(item.backend.auth_method),
-    ) ?? [];
+    backends.data?.items.filter((item) => item.enabled && item.backend.auth_method === "token") ??
+    [];
   const readyBackends = enabledBackends.filter((item) => item.backend.state === "connected");
   const selectedRegistryId =
     registryId || (readyBackends.length === 1 ? readyBackends[0].backend.id : "");
@@ -593,7 +592,7 @@ function ModelsContent({
         : !backends.data.items.some((item) => item.enabled)
           ? "本项目尚未启用推理服务，暂时无法加载此模型。"
           : !enabledBackends.length
-            ? "已启用的推理服务尚未配置系统托管或 Token 认证，无法加载训练权重。"
+            ? "已启用的推理服务尚未配置 Bearer Token 认证，无法加载训练权重。"
             : !readyBackends.length
               ? "已启用且配置认证的推理服务当前均不可用，请恢复服务后重试。"
               : selectedRegistryId && !canDeploy
@@ -1404,11 +1403,8 @@ function ModelsContent({
                 <ol className="mt-2 list-decimal space-y-2 pl-5">
                   <li>
                     超级管理员：进入「模型市场 → 注册管理 → 实例」，在现有 YOLO
-                    服务的操作菜单点击「编辑」。若实例使用部署指定的 YOLO
-                    可信地址，选择「系统托管」并保存，
-                    平台会初始化并验证凭据。旧服务需先升级镜像并挂载凭据目录；自行配置了
-                    YOLO_MANAGED_MODELS_TOKEN 的服务使用手动 Token（至少 32 个字符）。
-                    已有实例无需重复注册。
+                    服务的操作菜单点击「编辑」，选择「token（手动 Bearer
+                    Token）」并填写与推理服务一致的访问令牌后保存。已有实例无需重复注册。
                   </li>
                   <li>
                     项目负责人：进入「项目设置 → 模型服务」，点击「管理模型服务」，

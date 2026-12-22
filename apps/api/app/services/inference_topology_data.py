@@ -428,29 +428,15 @@ class InferenceTopologyData:
             raise
 
     def _prepare_plugin_auth_token(self, plaintext: str) -> tuple[str, str]:
-        from app.config import resolve_optional_secret, settings
+        from app.core.master_key import inference_credential_fernet_key
         from yoao_inference.plugin_credential_crypto import (
             encrypt_plugin_token,
             plugin_token_sha256,
-            resolve_runtime_inference_plugin_key,
         )
 
         digest = plugin_token_sha256(plaintext)
-        key = (
-            resolve_optional_secret(
-                settings.inference_plugin_encryption_key,
-                settings.inference_plugin_encryption_key_file,
-                "INFERENCE_PLUGIN_ENCRYPTION_KEY",
-            )
-            or resolve_runtime_inference_plugin_key()
-        )
-        if key:
-            return encrypt_plugin_token(plaintext, key), digest
-        if settings.environment == "production":
-            raise ValueError(
-                "INFERENCE_PLUGIN_ENCRYPTION_KEY is required to store inference plugin credentials in production"
-            )
-        return plaintext, digest
+        key = inference_credential_fernet_key()
+        return encrypt_plugin_token(plaintext, key), digest
 
     async def prepare_plugin_installation(
         self, payload: PreparePluginInstallation
@@ -528,18 +514,27 @@ class InferenceTopologyData:
             physical_gpu_uuid=None,
             logical_device="cpu",
         )
-        stored_token, token_sha256 = self._prepare_plugin_auth_token(payload.auth_token)
-        intent = {
+        if payload.auth_token is not None:
+            stored_token, token_sha256 = self._prepare_plugin_auth_token(
+                payload.auth_token
+            )
+            auth_method = "token"
+        else:
+            stored_token, token_sha256 = None, None
+            auth_method = "none"
+        intent: dict[str, Any] = {
             "installation_id": str(installation_id),
             "name": payload.name,
             "url": normalized_url,
+            "auth_method": auth_method,
             "auth_token": stored_token,
-            "auth_token_sha256": token_sha256,
             "manifest": provisional_manifest.model_dump(mode="json"),
             "resource": resource.model_dump(mode="json"),
             "execution_mode": "direct",
             "source_tier": payload.source_tier,
         }
+        if token_sha256 is not None:
+            intent["auth_token_sha256"] = token_sha256
         row = await self._plugin_scalar(_PREPARE_PLUGIN, {"intent": _json(intent)})
         response = PluginInstallationResponse.model_validate(_object(row))
         await BackendTopologyCoordinator(self).ensure_singleton_pool(

@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 
 class NotificationChannelKeyNotConfigured(RuntimeError):
-    """NOTIFICATION_CHANNEL_ENCRYPTION_KEY is absent or invalid."""
+    """YOAO_MASTER_KEY is absent or invalid."""
 
 
 class NotificationChannelCryptoError(RuntimeError):
@@ -18,23 +18,17 @@ class NotificationChannelCryptoError(RuntimeError):
 
 def _fernet(key: str | bytes) -> MultiFernet:
     if not key:
-        raise NotificationChannelKeyNotConfigured(
-            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY is required"
-        )
+        raise NotificationChannelKeyNotConfigured("YOAO_MASTER_KEY is required")
     try:
         raw_text = key.decode("ascii") if isinstance(key, bytes) else key
         parts = [item.strip() for item in raw_text.split(",") if item.strip()]
         if not parts:
-            raise NotificationChannelKeyNotConfigured(
-                "NOTIFICATION_CHANNEL_ENCRYPTION_KEY is required"
-            )
+            raise NotificationChannelKeyNotConfigured("YOAO_MASTER_KEY is required")
         return MultiFernet([Fernet(part.encode("ascii")) for part in parts])
     except NotificationChannelKeyNotConfigured:
         raise
     except (ValueError, TypeError, UnicodeError) as exc:
-        raise NotificationChannelKeyNotConfigured(
-            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY is invalid"
-        ) from exc
+        raise NotificationChannelKeyNotConfigured("YOAO_MASTER_KEY is invalid") from exc
 
 
 def _encrypt_secret_map(

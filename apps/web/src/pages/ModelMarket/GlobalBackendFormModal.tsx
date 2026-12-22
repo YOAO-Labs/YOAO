@@ -37,13 +37,6 @@ const INPUT_CLASS =
   "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none [font-family:inherit]";
 const MONO_INPUT_CLASS = "font-mono text-xs";
 const HELP_CLASS = "mt-1 text-xs leading-normal text-muted-foreground";
-const MANAGED_LABELS: Record<string, string> = {
-  gsam2: "Grounded SAM 2",
-  sam3: "SAM 3",
-  yolo: "YOLO",
-  onnxtools: "ONNXTools",
-  rapidocr: "RapidOCR",
-};
 
 function resourceOptionLabel(resource: GPUArbiterResourceItem) {
   return `${resource.gpu_resource_id} · ${resource.claimed_budget_mb}/${resource.allocatable_mb} MiB · ${resource.desired_mode}→${resource.effective_mode}`;
@@ -72,9 +65,6 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
     staleTime: Infinity,
     enabled: open,
   });
-  const managedUrls = hintsQ.data?.managed_backend_urls ?? {};
-  const managedProvider = authMethod.startsWith("managed:") ? authMethod.slice(8) : null;
-  const managedUrl = managedProvider ? managedUrls[managedProvider] : undefined;
   const urlPlaceholder = hintsQ.data?.ml_backend_default_url ?? "http://172.17.0.1:8001";
   const resourcesQ = useQuery({
     queryKey: ["admin", "ml-integrations", "gpu-resources"],
@@ -94,7 +84,6 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
   const [probeResult, setProbeResult] = useState<ProbeResponse | null>(null);
 
   const onProbe = async () => {
-    if (managedProvider) return;
     const trimmedUrl = url.trim();
     if (!trimmedUrl) {
       setProbeResult({ ok: false, latency_ms: 0, error: "请先填 URL" });
@@ -109,7 +98,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
     try {
       const res = await adminMlIntegrationsApi.probe({
         url: trimmedUrl,
-        auth_method: authMethod as "none" | "token",
+        auth_method: authMethod,
         auth_token: authMethod === "token" && authToken.trim() ? authToken.trim() : null,
       });
       setProbeResult(res);
@@ -127,7 +116,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
     setProbeResult(null);
     setName(backend.name);
     setUrl(backend.url);
-    setAuthMethod((backend.auth_method as MLBackendAuthMethod) ?? "none");
+    setAuthMethod(backend.auth_method === "token" ? "token" : "none");
     setAuthToken("");
     setMaxConcurrency("");
     setExtraText("");
@@ -307,12 +296,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             <span className="font-mono">127.0.0.1</span>。
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onProbe}
-              disabled={probing || !!managedProvider}
-            >
+            <Button size="sm" variant="ghost" onClick={onProbe} disabled={probing}>
               {probing ? (
                 <Icon name="loader2" size={11} className="spin" />
               ) : (
@@ -468,56 +452,11 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             className={clsx(INPUT_CLASS, "cursor-pointer")}
           >
             <option value="none">none（无认证）</option>
-            {Object.entries(MANAGED_LABELS).map(([provider, label]) => (
-              <option
-                key={provider}
-                value={`managed:${provider}`}
-                disabled={!managedUrls[provider] || hintsQ.isError}
-              >
-                系统托管（{label}）
-              </option>
-            ))}
             <option value="token">token（手动 Bearer Token）</option>
           </select>
           <p id="global-backend-auth-method-help" className={HELP_CLASS}>
-            {hintsQ.isPending
-              ? "正在读取部署的可信地址…"
-              : hintsQ.isError
-                ? "无法读取部署的可信地址；暂不能选择新的系统托管方式。"
-                : "只有部署配置了可信地址的服务可选系统托管；其他实例按服务端配置选择手动 Token 或无认证。"}
+            按服务端配置选择无认证或手动 Bearer Token。
           </p>
-          {managedProvider && (
-            <div className="mt-2 rounded-md bg-muted p-2.5 text-xs text-muted-foreground">
-              <p>
-                {backend?.auth_method === authMethod ? "已保存此认证方式。" : ""}
-                保存时，平台会生成或复用此服务的私有凭据，并向部署指定的地址验证。无需复制 Token。
-              </p>
-              <p className="mt-1">
-                部署指定的服务地址：
-                <span className={managedUrl ? "font-mono" : undefined}>
-                  {managedUrl ||
-                    (hintsQ.isPending ? "读取中" : hintsQ.isError ? "读取失败" : "未配置")}
-                </span>
-                。普通健康检查不代表认证已就绪。
-              </p>
-              <p className="mt-1">
-                旧服务需先升级共享目录挂载；已手动配置服务端 Token 的实例请继续使用手动认证。
-              </p>
-              {managedUrl && url !== managedUrl && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="mt-1"
-                  onClick={() => {
-                    setUrl(managedUrl!);
-                    setProbeResult(null);
-                  }}
-                >
-                  使用部署指定的服务地址
-                </Button>
-              )}
-            </div>
-          )}
           {authMethod === "token" && (
             <div className="mt-2">
               <label htmlFor="global-backend-auth-token" className={LABEL_CLASS}>
@@ -537,8 +476,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
                 className={INPUT_CLASS}
               />
               <div id="global-backend-auth-help" className={HELP_CLASS}>
-                填写与服务端相同的 Token。YOLO 模型回流要求至少 32 个字符，并与
-                YOLO_MANAGED_MODELS_TOKEN 一致。
+                填写与服务端一致的 Bearer Token。
                 {backend?.auth_method === "token" &&
                   "留空仅保留已保存的令牌；若原本未配置，仍需填写。"}
               </div>

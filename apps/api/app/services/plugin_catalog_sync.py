@@ -1452,11 +1452,11 @@ async def _sync_single_plugin(
             release_file = (
                 "catalog-artifacts.json"
                 if "catalog-artifacts.json" in rel_files
-                else "yoao-plugin.json"
+                else "manifest.json"
             )
             for aux_name in (
                 "catalog-artifacts.json",
-                "yoao-plugin.json",
+                "manifest.json",
                 "pretrained-assets.json",
                 f"{slug}_plugin/pretrained-assets.json",
             ):

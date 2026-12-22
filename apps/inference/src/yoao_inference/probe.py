@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import os
 from typing import Any
 from uuid import UUID
 
@@ -9,9 +8,8 @@ from yoao_inference_contract.capabilities import CapabilityLimits
 from .capabilities import extract_capabilities
 from .host_guard import (
     build_pinned_http_transport,
-    effective_inference_security_profile,
-    env_host_allowlists,
-    is_external_connect_extra_params,
+    env_trusted_internal_networks,
+    resolve_inference_security_profile,
 )
 from .plugin_credential_crypto import resolve_endpoint_auth_token
 
@@ -38,28 +36,24 @@ async def fetch_backend_setup(locator: BackendSetupLocator, *, timeout: float) -
             raise ValueError("backend authentication token is missing")
         headers["Authorization"] = f"Bearer {token.strip()}"
     headers["Cache-Control"] = "no-cache"
-    private_allowlist, loopback_allowlist = env_host_allowlists()
-    lan_enabled = os.environ.get("PLUGIN_LAN_POLICY_ENABLED", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-    profile = effective_inference_security_profile(
-        os.environ.get("PLUGIN_SECURITY_PROFILE", "strict"),
-        lan_policy_enabled=lan_enabled,
+    profile = resolve_inference_security_profile()
+    trusted = env_trusted_internal_networks()
+    plugin_block = (
+        locator.extra_params.get("plugin")
+        if isinstance(locator.extra_params, dict)
+        else None
     )
-    enforce_allowlists = is_external_connect_extra_params(locator.extra_params) and (
-        profile == "strict"
-    )
+    is_managed = isinstance(plugin_block, dict) and plugin_block.get(
+        "execution_mode"
+    ) in {"container", "uv_venv"}
     async with httpx.AsyncClient(
         timeout=timeout,
         trust_env=False,
         follow_redirects=False,
         transport=build_pinned_http_transport(
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=enforce_allowlists,
+            security_profile=profile,
+            trusted_internal_networks=trusted,
+            is_managed_local=is_managed,
         ),
     ) as client:
         response = await client.get(f"{locator.url.rstrip('/')}/setup", headers=headers)

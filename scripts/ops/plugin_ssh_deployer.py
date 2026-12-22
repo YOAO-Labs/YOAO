@@ -962,9 +962,7 @@ def _build_remote_container_env(
     if image_id:
         env["YOAO_PLUGIN_IMAGE_ID"] = image_id
     if has_auth_token:
-        env["YOAO_PLUGIN_AUTH_TOKEN_FILE"] = f"{data_target}/token"
         env["YOAO_PLUGIN_TOKEN_FILE"] = f"{data_target}/token"
-        env["ROUTE_CONTROL_TOKEN_FILE"] = f"{data_target}/token"
     if registry_id:
         env["YOAO_PLUGIN_REGISTRY_ID"] = registry_id
         env["ROUTE_REGISTRY_ID"] = registry_id
@@ -1663,15 +1661,13 @@ def inspect_remote_uv_package(
         "if not lock_name:\n"
         "    sys.exit('missing_lockfile')\n"
         "manifest_raw = None\n"
-        "for mc in ('yoao-plugin.json', 'plugin-manifest.json'):\n"
-        "    mp = os.path.join(pkg, mc)\n"
-        "    if os.path.lexists(mp):\n"
-        "        mst = os.lstat(mp)\n"
-        "        if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):\n"
-        "            sys.exit(f'bad_manifest:{mc}')\n"
-        "        with open(mp, 'r', encoding='utf-8') as fh:\n"
-        "            manifest_raw = fh.read()\n"
-        "        break\n"
+        "mp = os.path.join(pkg, 'manifest.json')\n"
+        "if os.path.lexists(mp):\n"
+        "    mst = os.lstat(mp)\n"
+        "    if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):\n"
+        "        sys.exit('bad_manifest:manifest.json')\n"
+        "    with open(mp, 'r', encoding='utf-8') as fh:\n"
+        "        manifest_raw = fh.read()\n"
         "if manifest_raw is None:\n"
         "    sys.exit('missing_manifest')\n"
         "doc = json.loads(manifest_raw)\n"
@@ -1707,7 +1703,7 @@ def inspect_remote_uv_package(
                 "远端插件包缺少依赖锁文件（uv.lock 或 requirements.lock）"
             )
         if "missing_manifest" in detail:
-            raise SshDeployError("远端插件包缺少清单文件（yoao-plugin.json）")
+            raise SshDeployError("远端插件包缺少清单文件（manifest.json）")
         if "symlink" in detail or "not_regular_dir" in detail or "escaped" in detail:
             raise SshDeployError(f"远端插件包目录或入口存在符号链接/越界风险：{detail}")
         raise SshDeployError(f"远端核验 uv 插件包失败：{detail or rc}")
@@ -2109,9 +2105,7 @@ def deploy_remote_uv(
         "if spec['asset_manifest_sha256']:\n"
         "    env['YOAO_PLUGIN_ASSET_MANIFEST_SHA256'] = spec['asset_manifest_sha256']\n"
         "if spec.get('has_auth_token'):\n"
-        "    env['YOAO_PLUGIN_AUTH_TOKEN_FILE'] = tok\n"
         "    env['YOAO_PLUGIN_TOKEN_FILE'] = tok\n"
-        "    env['ROUTE_CONTROL_TOKEN_FILE'] = tok\n"
         "if spec.get('registry_id'):\n"
         "    env['YOAO_PLUGIN_REGISTRY_ID'] = spec['registry_id']\n"
         "    env['ROUTE_REGISTRY_ID'] = spec['registry_id']\n"

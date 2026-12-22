@@ -118,14 +118,21 @@ async def test_address_only_lan_inspect_discovers_unauthenticated_external_backe
         def do_GET(self) -> None:
             hits.append((self.path.split("?", 1)[0], self.headers.get("Authorization")))
             if self.path.startswith("/health"):
-                body = json.dumps(_compatible_health()).encode("utf-8")
+                body = json.dumps(_compatible_health(include_d1_residency=True)).encode(
+                    "utf-8"
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
+                challenge = self.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
+                if challenge:
+                    self.send_header(GPU_HEALTH_CHALLENGE_HEADER, challenge)
                 self.end_headers()
                 self.wfile.write(body)
                 return
             if self.path == "/setup":
-                body = json.dumps(_compatible_setup()).encode("utf-8")
+                body = json.dumps(_compatible_setup(include_d1_identity=True)).encode(
+                    "utf-8"
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -142,20 +149,22 @@ async def test_address_only_lan_inspect_discovers_unauthenticated_external_backe
         with pytest.raises(InferenceHostDenied):
             await inspect_inference_address(
                 raw_address=f"127.0.0.1:{port}",
-                effective_security_profile="strict",
+                security_profile="strict",
             )
         assert hits == []
 
         result = await inspect_inference_address(
             raw_address=f"127.0.0.1:{port}",
-            effective_security_profile="lan",
+            security_profile="default",
         )
         assert result["status"] == "ready"
         assert result["normalized_url"] == f"http://127.0.0.1:{port}"
-        assert result["registration_mode"] == "external_backend"
+        assert "registration_mode" not in result
+        assert result["security_profile"] == "default"
         assert result["requires_auth"] is False
         assert result["strict_auth_required"] is False
-        assert result["suggested_name"] == "YOLO11s"
+        assert result["plugin_id"] == "demo.direct"
+        assert result["suggested_name"] == "demo.direct"
         assert result["version"] == "1.2.3"
         assert result["device"] == "cpu"
         assert len(result["models"]) == 1
@@ -210,7 +219,7 @@ async def test_auth_required_and_auth_failed_never_fall_back_to_anonymous() -> N
     try:
         unauth = await inspect_inference_address(
             raw_address=f"127.0.0.1:{port}",
-            effective_security_profile="lan",
+            security_profile="default",
         )
         assert unauth["status"] == "auth_required"
         assert unauth["status_code"] == 401
@@ -220,7 +229,7 @@ async def test_auth_required_and_auth_failed_never_fall_back_to_anonymous() -> N
         wrong = await inspect_inference_address(
             raw_address=f"127.0.0.1:{port}",
             auth_token="wrong-token-value",
-            effective_security_profile="lan",
+            security_profile="default",
         )
         assert wrong["status"] == "auth_failed"
         assert wrong["status_code"] == 401
@@ -229,10 +238,11 @@ async def test_auth_required_and_auth_failed_never_fall_back_to_anonymous() -> N
         ok = await inspect_inference_address(
             raw_address=f"127.0.0.1:{port}",
             auth_token=expected_token,
-            effective_security_profile="lan",
+            security_profile="default",
         )
         assert ok["status"] == "ready"
-        assert ok["registration_mode"] == "direct_plugin"
+        assert "registration_mode" not in ok
+        assert ok["requires_auth"] is True
         assert ok["plugin_id"] == "demo.direct"
         assert ok["version"] == "1.2.3"
     finally:
@@ -256,10 +266,14 @@ async def test_incompatible_endpoint_reports_missing_capabilities_and_gpu_collis
                         _compatible_health(
                             device="cuda",
                             gpu_uuid="GPU-11111111-2222-3333-4444-555555555555",
+                            include_d1_residency=True,
                         )
                     ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
+                challenge = self.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
+                if challenge and mode["kind"] != "empty":
+                    self.send_header(GPU_HEALTH_CHALLENGE_HEADER, challenge)
                 self.end_headers()
                 self.wfile.write(body)
                 return
@@ -267,7 +281,9 @@ async def test_incompatible_endpoint_reports_missing_capabilities_and_gpu_collis
                 if mode["kind"] == "empty":
                     body = json.dumps({}).encode("utf-8")
                 else:
-                    body = json.dumps(_compatible_setup(device="cuda")).encode("utf-8")
+                    body = json.dumps(
+                        _compatible_setup(include_d1_identity=True, device="cuda")
+                    ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -283,7 +299,7 @@ async def test_incompatible_endpoint_reports_missing_capabilities_and_gpu_collis
     try:
         incompatible = await inspect_inference_address(
             raw_address=f"127.0.0.1:{port}",
-            effective_security_profile="lan",
+            security_profile="default",
         )
         assert incompatible["status"] == "incompatible"
         assert len(incompatible["missing_capabilities"]) >= 1
@@ -307,7 +323,7 @@ async def test_incompatible_endpoint_reports_missing_capabilities_and_gpu_collis
         )
         collision = await inspect_inference_address(
             raw_address=f"127.0.0.1:{port}",
-            effective_security_profile="lan",
+            security_profile="default",
             gpu_config=gpu_cfg,
         )
         assert collision["status"] == "gpu_collision"
@@ -328,7 +344,7 @@ async def test_metadata_hard_blocked_in_lan_mode_and_url_rebind_rejected() -> No
         with pytest.raises(InferenceHostDenied):
             await inspect_inference_address(
                 raw_address=blocked,
-                effective_security_profile="lan",
+                security_profile="default",
             )
         with pytest.raises(ValueError):
             MLBackendRegistryUpdate(url=blocked)
@@ -379,12 +395,14 @@ async def test_non_super_admin_cannot_access_probe_or_connect_routes() -> None:
 async def test_connect_rejects_strict_anonymous_and_duplicate_url(monkeypatch) -> None:
     monkeypatch.setattr(
         admin_ml_integrations,
-        "get_effective_inference_security_profile",
+        "get_inference_security_profile",
         lambda: "strict",
     )
-
-    async def _allowlists(_db):
-        return (["192.168.1.100"], [])
+    monkeypatch.setattr(
+        admin_ml_integrations,
+        "get_trusted_internal_networks",
+        lambda: ("192.168.1.100",),
+    )
 
     async def _timeout(_db, _key):
         return 5.0
@@ -396,12 +414,11 @@ async def test_connect_rejects_strict_anonymous_and_duplicate_url(monkeypatch) -
             "latency_ms": 12,
             "status_code": 200,
             "message": None,
-            "registration_mode": "external_backend",
             "requires_auth": False,
             "strict_auth_required": True,
-            "effective_security_profile": "strict",
+            "security_profile": "strict",
             "suggested_name": "yolo",
-            "plugin_id": None,
+            "plugin_id": "demo.direct",
             "version": "1.0.0",
             "device": "cpu",
             "logical_device": "cpu",
@@ -414,9 +431,6 @@ async def test_connect_rejects_strict_anonymous_and_duplicate_url(monkeypatch) -
             "missing_capabilities": [],
         }
 
-    monkeypatch.setattr(
-        admin_ml_integrations, "get_inference_plugin_allowlists", _allowlists
-    )
     monkeypatch.setattr(
         admin_ml_integrations.SystemSettingsService, "get", staticmethod(_timeout)
     )
@@ -438,7 +452,7 @@ async def test_connect_rejects_strict_anonymous_and_duplicate_url(monkeypatch) -
     assert strict_exc.value.detail["error_code"] == "strict_mode_requires_auth"
 
     monkeypatch.setattr(
-        admin_ml_integrations, "get_effective_inference_security_profile", lambda: "lan"
+        admin_ml_integrations, "get_inference_security_profile", lambda: "default"
     )
 
     class _DupSvc:
@@ -471,7 +485,6 @@ async def test_direct_plugin_token_digest_fails_closed_and_self_reported_officia
     inst_id = uuid4()
     good_token = "direct-plugin-live-token-0123456789abcdef"
     inspected_direct = {
-        "registration_mode": "direct_plugin",
         "plugin_id": "demo.direct",
         "version": "1.2.3",
     }
@@ -542,12 +555,14 @@ async def test_direct_plugin_token_digest_fails_closed_and_self_reported_officia
 
     monkeypatch.setattr(
         admin_ml_integrations,
-        "get_effective_inference_security_profile",
-        lambda: "lan",
+        "get_inference_security_profile",
+        lambda: "default",
     )
-
-    async def _allowlists(_db):
-        return ([], [])
+    monkeypatch.setattr(
+        admin_ml_integrations,
+        "get_trusted_internal_networks",
+        lambda: (),
+    )
 
     async def _timeout(_db, _key):
         return 5.0
@@ -559,10 +574,9 @@ async def test_direct_plugin_token_digest_fails_closed_and_self_reported_officia
             "latency_ms": 8,
             "status_code": 200,
             "message": None,
-            "registration_mode": "direct_plugin",
             "requires_auth": True,
             "strict_auth_required": False,
-            "effective_security_profile": "lan",
+            "security_profile": "default",
             "suggested_name": "demo-direct",
             "plugin_id": "demo.direct",
             "version": "1.2.3",
@@ -577,9 +591,6 @@ async def test_direct_plugin_token_digest_fails_closed_and_self_reported_officia
             "missing_capabilities": [],
         }
 
-    monkeypatch.setattr(
-        admin_ml_integrations, "get_inference_plugin_allowlists", _allowlists
-    )
     monkeypatch.setattr(
         admin_ml_integrations.SystemSettingsService, "get", staticmethod(_timeout)
     )
@@ -619,18 +630,21 @@ async def test_connect_upstream_401_and_403_return_422_service_auth_error_never_
                 self.end_headers()
                 return
             if self.path.startswith("/health"):
-                if "yoao_gpu_health_challenge=" in self.path:
-                    self.send_response(422)
-                    self.end_headers()
-                    return
-                body = json.dumps(_compatible_health()).encode("utf-8")
+                body = json.dumps(_compatible_health(include_d1_residency=True)).encode(
+                    "utf-8"
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
+                challenge = self.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
+                if challenge:
+                    self.send_header(GPU_HEALTH_CHALLENGE_HEADER, challenge)
                 self.end_headers()
                 self.wfile.write(body)
                 return
             if self.path == "/setup":
-                body = json.dumps(_compatible_setup()).encode("utf-8")
+                body = json.dumps(_compatible_setup(include_d1_identity=True)).encode(
+                    "utf-8"
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -644,19 +658,18 @@ async def test_connect_upstream_401_and_403_return_422_service_auth_error_never_
 
     monkeypatch.setattr(
         admin_ml_integrations,
-        "get_effective_inference_security_profile",
-        lambda: "lan",
+        "get_inference_security_profile",
+        lambda: "default",
     )
-
-    async def _allowlists(_db):
-        return ([], [])
+    monkeypatch.setattr(
+        admin_ml_integrations,
+        "get_trusted_internal_networks",
+        lambda: (),
+    )
 
     async def _timeout(_db, _key):
         return 5.0
 
-    monkeypatch.setattr(
-        admin_ml_integrations, "get_inference_plugin_allowlists", _allowlists
-    )
     monkeypatch.setattr(
         admin_ml_integrations.SystemSettingsService, "get", staticmethod(_timeout)
     )
@@ -699,11 +712,10 @@ async def test_connect_upstream_401_and_403_return_422_service_auth_error_never_
         inspected = await inspect_inference_address(
             raw_address=f"127.0.0.1:{port}",
             auth_token=expected_token,
-            effective_security_profile="lan",
+            security_profile="default",
         )
         assert inspected["status"] == "ready"
         assert observed_auth_headers == [
-            f"Bearer {expected_token}",
             f"Bearer {expected_token}",
             f"Bearer {expected_token}",
         ]
@@ -733,12 +745,11 @@ async def test_redirect_bypass_ipv6_mapped_and_container_loopback_vs_host_diagno
 
     server, port = _start_mock_server(_RedirectHandler)
     try:
-        redirected = await inspect_inference_address(
-            raw_address=f"127.0.0.1:{port}",
-            effective_security_profile="lan",
-        )
-        assert redirected["status"] == "unreachable"
-        assert redirected["status_code"] == 302
+        with pytest.raises(InferenceHostDenied):
+            await inspect_inference_address(
+                raw_address=f"127.0.0.1:{port}",
+                security_profile="default",
+            )
         assert len(redirect_hits) == 1
     finally:
         server.shutdown()
@@ -752,7 +763,7 @@ async def test_redirect_bypass_ipv6_mapped_and_container_loopback_vs_host_diagno
         with pytest.raises(InferenceHostDenied):
             await inspect_inference_address(
                 raw_address=dangerous,
-                effective_security_profile="lan",
+                security_profile="default",
             )
         with pytest.raises(ValueError):
             MLBackendRegistryUpdate(url=dangerous)
@@ -765,7 +776,7 @@ async def test_redirect_bypass_ipv6_mapped_and_container_loopback_vs_host_diagno
     monkeypatch.setattr(host_guard, "is_running_in_container", lambda: True)
     in_container = await inspect_inference_address(
         raw_address=f"127.0.0.1:{closed_port}",
-        effective_security_profile="lan",
+        security_profile="default",
         timeout_seconds=1.0,
     )
     assert in_container["status"] == "unreachable"
@@ -775,7 +786,7 @@ async def test_redirect_bypass_ipv6_mapped_and_container_loopback_vs_host_diagno
     monkeypatch.setattr(host_guard, "is_running_in_container", lambda: False)
     on_host = await inspect_inference_address(
         raw_address=f"127.0.0.1:{closed_port}",
-        effective_security_profile="lan",
+        security_profile="default",
         timeout_seconds=1.0,
     )
     assert on_host["status"] == "unreachable"
@@ -806,8 +817,15 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
     project = await create_project(db_session, owner_id=admin_user.id)
     other_project = await create_project(db_session, owner_id=pm_user.id)
 
-    monkeypatch.setattr(settings, "plugin_security_profile", "lan")
-    monkeypatch.setattr(settings, "plugin_lan_policy_enabled", True)
+    from app.api.v1 import admin_plugin_installations
+    from app.services import (
+        inference_health_observation,
+        plugin_installation_observation,
+    )
+    from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
+    from yoao_protocol_v2.lifecycle import GPU_HEALTH_CHALLENGE_QUERY_PARAM
+
+    monkeypatch.setattr(settings, "plugin_security_profile", "default")
     monkeypatch.setattr(settings, "inference_health_observation_url", None)
 
     expected_token = "external-bearer-secret-0123456789abcdef"
@@ -819,14 +837,21 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
                 self.end_headers()
                 return
             if self.path.startswith("/health"):
-                body = json.dumps(_compatible_health()).encode("utf-8")
+                body = json.dumps(_compatible_health(include_d1_residency=True)).encode(
+                    "utf-8"
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
+                challenge = self.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
+                if challenge:
+                    self.send_header(GPU_HEALTH_CHALLENGE_HEADER, challenge)
                 self.end_headers()
                 self.wfile.write(body)
                 return
             if self.path == "/setup":
-                body = json.dumps(_compatible_setup()).encode("utf-8")
+                body = json.dumps(_compatible_setup(include_d1_identity=True)).encode(
+                    "utf-8"
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -837,6 +862,62 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
 
         def log_message(self, format: str, *args) -> None:
             return None
+
+    class _LiveLocalHealthObservationClient:
+        def __init__(self, _db, backend) -> None:
+            self._url = getattr(backend, "url", None) or normalized_url
+            self._setup_payload: dict | None = None
+
+        async def health_meta(self, *, gpu_health_challenge: str | None = None):
+            headers = {"Authorization": f"Bearer {expected_token}"}
+            params = {}
+            if gpu_health_challenge:
+                headers[GPU_HEALTH_CHALLENGE_HEADER] = gpu_health_challenge
+                params[GPU_HEALTH_CHALLENGE_QUERY_PARAM] = gpu_health_challenge
+            async with httpx.AsyncClient(trust_env=False) as client:
+                h_resp = await client.get(
+                    f"{self._url}/health", params=params, headers=headers
+                )
+                if h_resp.status_code != 200:
+                    return False, None
+                health = h_resp.json()
+                echoed = h_resp.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
+                if gpu_health_challenge and echoed == gpu_health_challenge:
+                    health = {**health, GPU_HEALTH_CHALLENGE_ECHO_MARKER: echoed}
+                s_resp = await client.get(
+                    f"{self._url}/setup",
+                    headers={"Authorization": f"Bearer {expected_token}"},
+                )
+                self._setup_payload = (
+                    s_resp.json() if s_resp.status_code == 200 else None
+                )
+                return True, health
+
+        async def setup(self):
+            if self._setup_payload is None:
+                raise RuntimeError("setup unavailable")
+            return self._setup_payload
+
+    async def _mock_reconcile(registry_id, routing_id):
+        return SimpleNamespace(
+            registry_id=registry_id,
+            control_id=routing_id,
+            phase="completed",
+        )
+
+    monkeypatch.setattr(
+        inference_health_observation,
+        "HealthObservationClient",
+        _LiveLocalHealthObservationClient,
+    )
+    monkeypatch.setattr(
+        plugin_installation_observation,
+        "HealthObservationClient",
+        _LiveLocalHealthObservationClient,
+    )
+    monkeypatch.setattr(
+        admin_plugin_installations, "_reconcile_routing", _mock_reconcile
+    )
 
     server, port = _start_mock_server(_LiveExternalHandler)
     normalized_url = f"http://127.0.0.1:{port}"
@@ -1049,12 +1130,16 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
             headers=auth_headers,
             json={},
         )
-        assert disconnect_resp.status_code == 200, disconnect_resp.text
-        disc_body = disconnect_resp.json()
-        assert disc_body["traffic_state"] == "draining"
-        assert disc_body["pool_enabled"] is False
+        assert disconnect_resp.status_code == 409, disconnect_resp.text
+        assert (
+            disconnect_resp.json()["detail"]["error_code"]
+            == "plugin_installation_owner_required"
+        )
 
-        monkeypatch.setattr(settings, "plugin_security_profile", "lan")
+        pool_row.enabled = False
+        await db_session.flush()
+
+        monkeypatch.setattr(settings, "plugin_security_profile", "default")
         disabled_pool_conflict = await httpx_client.post(
             "/api/v1/admin/ml-integrations/connect",
             headers=auth_headers,
@@ -1563,7 +1648,6 @@ async def test_r9_direct_connect_probe_failure_never_resumable_and_asset_manifes
     inspected_base = {
         "status": "ready",
         "normalized_url": "http://10.0.0.50:8080",
-        "registration_mode": "direct_plugin",
         "plugin_id": "rapidocr",
         "version": "1.0.0",
         "device": "cpu",
@@ -1584,8 +1668,13 @@ async def test_r9_direct_connect_probe_failure_never_resumable_and_asset_manifes
     )
     monkeypatch.setattr(
         integrations_api,
-        "get_inference_plugin_allowlists",
-        AsyncMock(return_value=([], [])),
+        "get_inference_security_profile",
+        lambda: "default",
+    )
+    monkeypatch.setattr(
+        integrations_api,
+        "get_trusted_internal_networks",
+        lambda: (),
     )
     monkeypatch.setattr(
         integrations_api.SystemSettingsService,

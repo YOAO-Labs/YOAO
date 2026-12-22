@@ -60,15 +60,17 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(first["ok"], first["errors"])
         self.assertEqual(first["manual_internal_keys_required"], 0)
         self.assertEqual(first["unexpected_rotations"], 0)
-        self.assertNotIn("format_adapter_key", first["created"])
-        self.assertIn("notification_channel_key", first["created"])
+        self.assertIn("yoao_master_key", first["created"])
+        self.assertNotIn("notification_channel_key", first["created"])
+        self.assertNotIn("inference_plugin_key", first["created"])
+        self.assertNotIn("plugin_deployer_runner_token", first["created"])
         self.assertIn("connector_encryption_key", first["created"])
         self.assertIn("gpu_lifecycle_signing_keys", first["created"])
 
         self.assertEqual(stat.S_IMODE(self.secrets_dir.stat().st_mode), 0o700)
         env_map = parse_env_file(self.env_file)
         self.assertEqual(env_map["PLUGIN_SECURITY_PROFILE"], "strict")
-        self.assertEqual(env_map["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", env_map)
         self.assertEqual(
             env_map["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"],
             env_map["CONNECTOR_ENCRYPTION_KEY_FILE"],
@@ -84,7 +86,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
 
         secret_values: dict[str, str] = {}
         for var in (
-            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
+            "YOAO_MASTER_KEY_FILE",
             "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE",
             "NOTIFICATION_PUBLICATION_TOKEN_FILE",
             "ASSETS_SOURCE_CLIENT_READ_TOKEN_FILE",
@@ -96,6 +98,12 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertNotEqual(content, env_map["SECRET_KEY"])
             secret_values[var] = content
 
+        deployer_cap = (
+            self.secrets_dir.parent / "derived-capabilities" / "deployer-runner.cap"
+        )
+        self.assertTrue(deployer_cap.is_file())
+        self.assertEqual(stat.S_IMODE(deployer_cap.stat().st_mode), 0o600)
+
         pub_path = self.secrets_dir / "gpu_lifecycle_verify_public_keys.json"
         self.assertTrue(pub_path.is_file())
         pub_keys = json.loads(pub_path.read_text(encoding="utf-8"))
@@ -105,7 +113,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
             mode="compose",
-            security_profile="lan",
+            security_profile="default",
             capabilities=(
                 "core",
                 "format",
@@ -125,7 +133,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 Path(env_after[var]).read_text(encoding="utf-8").strip(), expected
             )
 
-    def test_fresh_init_defaults_to_lan_and_legacy_lan_upgrade_preserves_strict(
+    def test_fresh_init_defaults_to_default_profile_and_only_strict_sets_env(
         self,
     ) -> None:
         fresh = initialize_credentials(
@@ -136,29 +144,30 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         )
         self.assertTrue(fresh["ok"], fresh["errors"])
         fresh_env = parse_env_file(self.env_file)
-        self.assertEqual(fresh_env["PLUGIN_SECURITY_PROFILE"], "lan")
-        self.assertEqual(fresh_env["PLUGIN_LAN_POLICY_ENABLED"], "true")
+        self.assertNotIn("PLUGIN_SECURITY_PROFILE", fresh_env)
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", fresh_env)
+        self.assertIn("YOAO_MASTER_KEY_FILE", fresh_env)
 
-        legacy_env_file = self.root / "legacy.env"
-        legacy_secrets = self.root / "legacy_secrets"
-        legacy_env_file.write_text("PLUGIN_SECURITY_PROFILE=lan\n", encoding="utf-8")
-        upgraded = initialize_credentials(
-            env_file=legacy_env_file,
-            secrets_dir=legacy_secrets,
+        strict_env_file = self.root / "strict.env"
+        strict_secrets = self.root / "strict_secrets"
+        strict_res = initialize_credentials(
+            env_file=strict_env_file,
+            secrets_dir=strict_secrets,
             mode="compose",
+            security_profile="strict",
             capabilities=("core",),
         )
-        self.assertTrue(upgraded["ok"], upgraded["errors"])
-        upgraded_env = parse_env_file(legacy_env_file)
-        self.assertEqual(upgraded_env["PLUGIN_SECURITY_PROFILE"], "lan")
-        self.assertEqual(upgraded_env["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertTrue(strict_res["ok"], strict_res["errors"])
+        strict_env = parse_env_file(strict_env_file)
+        self.assertEqual(strict_env["PLUGIN_SECURITY_PROFILE"], "strict")
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", strict_env)
 
     def test_mutual_exclusion_and_existing_value_precedence(self) -> None:
-        from cryptography.fernet import Fernet
+        from yoao_inference_contract.master_key import generate_master_key
 
-        existing_key = Fernet.generate_key().decode("ascii")
+        existing_key = generate_master_key()
         self.env_file.write_text(
-            f"NOTIFICATION_CHANNEL_ENCRYPTION_KEY={existing_key}\n",
+            f"YOAO_MASTER_KEY={existing_key}\n",
             encoding="utf-8",
         )
         res = initialize_credentials(
@@ -167,17 +176,16 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             capabilities=("core", "notifications"),
         )
         self.assertTrue(res["ok"], res["errors"])
-        self.assertIn("notification_channel_key", res["preserved"])
+        self.assertIn("yoao_master_key", res["preserved"])
         env_map = parse_env_file(self.env_file)
-        self.assertEqual(env_map["NOTIFICATION_CHANNEL_ENCRYPTION_KEY"], existing_key)
-        self.assertFalse(env_map.get("NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE"))
+        self.assertEqual(env_map["YOAO_MASTER_KEY"], existing_key)
+        self.assertFalse(env_map.get("YOAO_MASTER_KEY_FILE"))
 
         conflict_file = self.secrets_dir / "conflict_key"
         conflict_file.write_text(existing_key + "\n", encoding="utf-8")
         conflict_file.chmod(0o600)
         self.env_file.write_text(
-            f"NOTIFICATION_CHANNEL_ENCRYPTION_KEY={existing_key}\n"
-            f"NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE={conflict_file}\n",
+            f"YOAO_MASTER_KEY={existing_key}\nYOAO_MASTER_KEY_FILE={conflict_file}\n",
             encoding="utf-8",
         )
         check = check_credentials(
@@ -224,9 +232,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(any("chmod 700" in err for err in check_dir["errors"]))
 
         os.chmod(self.secrets_dir, 0o700)
-        key_file = Path(
-            parse_env_file(self.env_file)["NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE"]
-        )
+        key_file = Path(parse_env_file(self.env_file)["YOAO_MASTER_KEY_FILE"])
         os.chmod(key_file, 0o644)
         check_file = check_credentials(
             env_file=self.env_file,
@@ -237,11 +243,6 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(any("chmod 600" in err for err in check_file["errors"]))
 
     def test_backup_restore_and_two_phase_rotation_with_real_consumers(self) -> None:
-        from app.modules.notifications.channel_crypto import (
-            decrypt_channel_config,
-            encrypt_channel_config,
-            reencrypt_channel_config,
-        )
         from yoao_inference.gpu.signing import GPUAdmissionTokenSigner
         from yoao_storage_gateway.connectors.crypto import (
             decrypt_secret,
@@ -256,18 +257,12 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             capabilities=("core", "notifications", "connectors", "gpu"),
         )
         env_map = parse_env_file(self.env_file)
-        notif_path = Path(env_map["NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE"])
+        master_path = Path(env_map["YOAO_MASTER_KEY_FILE"])
         conn_path = Path(env_map["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"])
         gpu_path = Path(env_map["GPU_LIFECYCLE_SIGNING_KEYS_FILE"])
 
-        old_notif_key = notif_path.read_text(encoding="utf-8").strip()
+        old_master_key = master_path.read_text(encoding="utf-8").strip()
         old_conn_key = conn_path.read_text(encoding="utf-8").strip()
-
-        org_cfg = {
-            "app_id": "cli_test1234",
-            "app_secret": "notif-app-secret-1234567890",
-        }
-        notif_ct = encrypt_channel_config(org_cfg, old_notif_key)
         conn_ct = encrypt_secret({"access_key": "ak", "secret_key": "sk"}, old_conn_key)
 
         backup_dir = self.root / "backup-1"
@@ -275,31 +270,6 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
             backup_dir=backup_dir,
-        )
-
-        rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="notification_channel_key",
-            phase="stage",
-        )
-        staged_notif_key = notif_path.read_text(encoding="utf-8").strip()
-        self.assertEqual(
-            decrypt_channel_config(notif_ct, staged_notif_key),
-            org_cfg,
-        )
-        notif_ct_new = reencrypt_channel_config(notif_ct, staged_notif_key)
-        rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="notification_channel_key",
-            phase="finalize",
-        )
-        self.assertEqual(
-            decrypt_channel_config(
-                notif_ct_new, notif_path.read_text(encoding="utf-8").strip()
-            ),
-            org_cfg,
         )
 
         rotate_credential(
@@ -371,7 +341,9 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             secrets_dir=self.secrets_dir,
             backup_dir=backup_dir,
         )
-        self.assertEqual(notif_path.read_text(encoding="utf-8").strip(), old_notif_key)
+        self.assertEqual(
+            master_path.read_text(encoding="utf-8").strip(), old_master_key
+        )
 
     def test_grants_plan_and_cli_entrypoint(self) -> None:
         plan = grants_plan(capabilities=("core", "jobs", "gpu"))
@@ -426,69 +398,370 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         check_payload = json.loads(check_proc.stdout)
         self.assertTrue(check_payload["ok"])
 
-    def test_training_lease_signing_keys_support_two_phase_versioned_rotation(
+    def test_w2_cutover_reencrypts_verifies_reenters_idempotently_and_refuses_wrong_key(
         self,
     ) -> None:
-        from app.services.training_lease_tokens import (
-            issue_versioned_lease_token,
-            verify_versioned_lease_token,
+        import importlib.util
+        from cryptography.fernet import Fernet
+        from sqlalchemy import create_engine, text
+        from app.modules.notifications.channel_crypto import (
+            decrypt_channel_config,
+            decrypt_personal_secrets,
+            encrypt_channel_config,
+            encrypt_personal_secrets,
+        )
+        from yoao_inference.plugin_credential_crypto import (
+            decrypt_plugin_token,
+            encrypt_plugin_token,
+        )
+        from yoao_inference_contract.master_key import (
+            MasterKeyMismatchError,
+            compute_master_key_fingerprint,
+            derive_fernet_key,
+            generate_master_key,
+            resolve_master_key_bytes,
         )
 
-        init_res = initialize_credentials(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            capabilities=("core", "training"),
+        spec = importlib.util.spec_from_file_location(
+            "yoao_init_cli", OPS_DIR / "yoao-init.py"
         )
-        self.assertTrue(init_res["ok"])
-        env_map = parse_env_file(self.env_file)
-        lease_path = Path(env_map["TRAINING_LEASE_SIGNING_KEY_FILE"])
-        v1_keyring = lease_path.read_text(encoding="utf-8").strip()
-        self.assertTrue(v1_keyring.startswith("v1:"))
+        assert spec and spec.loader
+        yoao_init_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(yoao_init_mod)
 
-        in_flight_token = issue_versioned_lease_token(
-            domain="training",
-            resource_id="node-1/GPU-0",
-            subject_id="att-1",
-            claim_id="claim-1",
-            fence_token=1,
-            keyring_raw=v1_keyring,
+        legacy_inf_key = Fernet.generate_key().decode("ascii")
+        legacy_notif_key = Fernet.generate_key().decode("ascii")
+        unknown_key = Fernet.generate_key().decode("ascii")
+        master_key_a = generate_master_key()
+        master_key_b = generate_master_key()
+        master_bytes_a = resolve_master_key_bytes(
+            environ={"YOAO_MASTER_KEY": master_key_a}, auto_create=False
         )
-
-        staged = rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="training_lease_signing_key",
-            phase="stage",
-        )
-        self.assertEqual(staged["phase"], "stage")
-        self.assertEqual(staged["active_version"], "v2")
-        self.assertEqual(staged["retained_versions"], ["v2", "v1"])
-        staged_keyring = lease_path.read_text(encoding="utf-8").strip()
-        self.assertEqual(
-            verify_versioned_lease_token(
-                in_flight_token,
-                domain="training",
-                resource_id="node-1/GPU-0",
-                subject_id="att-1",
-                claim_id="claim-1",
-                fence_token=1,
-                keyring_raw=staged_keyring,
-            ),
-            "v1",
+        master_bytes_b = resolve_master_key_bytes(
+            environ={"YOAO_MASTER_KEY": master_key_b}, auto_create=False
         )
 
-        finalized = rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="training_lease_signing_key",
-            phase="finalize",
+        secret_plain = "legacy-plain-bearer-token-999"
+        secret_enc = "legacy-enc-bearer-token-888"
+        org_secret = {"app_id": "cli_w2", "app_secret": "org-top-secret-xyz"}
+        user_secret = {"webhook_secret": "user-hook-secret-abc"}
+
+        engine = create_engine("sqlite:///:memory:")
+        with engine.begin() as conn:
+            conn.execute(text("ATTACH DATABASE ':memory:' AS public"))
+            conn.execute(text("ATTACH DATABASE ':memory:' AS yoao_notifications_v1"))
+            conn.execute(
+                text(
+                    "CREATE TABLE public.system_settings ("
+                    "key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE public.ml_backend_registry ("
+                    "id TEXT PRIMARY KEY, auth_method TEXT, auth_token TEXT, "
+                    "state TEXT, error_message TEXT, extra_params TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE yoao_notifications_v1.notification_channels ("
+                    "id TEXT PRIMARY KEY, channel_id TEXT, status TEXT, "
+                    "config_ciphertext TEXT, needs_reauth BOOLEAN, disabled_at TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE yoao_notifications_v1.user_notification_channel_bindings ("
+                    "id TEXT PRIMARY KEY, secret_ciphertext TEXT, secret_hint TEXT, "
+                    "verified_at TEXT, updated_at TEXT)"
+                )
+            )
+
+            conn.execute(
+                text(
+                    "INSERT INTO public.ml_backend_registry "
+                    "(id, auth_method, auth_token, state, error_message, extra_params) VALUES "
+                    "('reg-plain', 'bearer', :plain_tok, 'connected', NULL, :plugin_extra), "
+                    "('reg-enc', 'bearer', :enc_tok, 'connected', NULL, :plugin_extra), "
+                    "('reg-bad', 'bearer', :bad_tok, 'connected', NULL, :plugin_extra), "
+                    "('reg-none', 'none', NULL, 'connected', NULL, '{}'), "
+                    "('reg-retired', 'bearer', 'retired-sha256:deadbeef', 'disconnected', NULL, '{}')"
+                ),
+                {
+                    "plain_tok": secret_plain,
+                    "enc_tok": encrypt_plugin_token(secret_enc, legacy_inf_key),
+                    "bad_tok": encrypt_plugin_token(
+                        "unrecoverable-secret", unknown_key
+                    ),
+                    "plugin_extra": json.dumps({"plugin": {"status": "active"}}),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO yoao_notifications_v1.notification_channels "
+                    "(id, channel_id, status, config_ciphertext, needs_reauth) VALUES "
+                    "('ch-ok', 'feishu_dm', 'active', :ok_ct, 0), "
+                    "('ch-bad', 'dingtalk_dm', 'active', :bad_ct, 0)"
+                ),
+                {
+                    "ok_ct": encrypt_channel_config(org_secret, legacy_notif_key),
+                    "bad_ct": encrypt_channel_config(
+                        {"app_secret": "lost"}, unknown_key
+                    ),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO yoao_notifications_v1.user_notification_channel_bindings "
+                    "(id, secret_ciphertext, secret_hint, verified_at) VALUES "
+                    "('b-ok', :ok_ct, 'hint-1', '2026-01-01T00:00:00Z'), "
+                    "('b-bad', :bad_ct, 'hint-2', '2026-01-01T00:00:00Z')"
+                ),
+                {
+                    "ok_ct": encrypt_personal_secrets(user_secret, legacy_notif_key),
+                    "bad_ct": encrypt_personal_secrets(
+                        {"webhook_secret": "lost"}, unknown_key
+                    ),
+                },
+            )
+
+            first = yoao_init_mod.run_w2_cutover_on_connection(
+                conn,
+                master_key_bytes=master_bytes_a,
+                legacy_inference_key=legacy_inf_key,
+                legacy_notification_key=legacy_notif_key,
+            )
+            serialized = json.dumps(first)
+            for secret_val in (
+                secret_plain,
+                secret_enc,
+                "org-top-secret-xyz",
+                "user-hook-secret-abc",
+            ):
+                self.assertNotIn(secret_val, serialized)
+
+            self.assertTrue(first["ok"])
+            self.assertEqual(
+                first["master_key_fingerprint"],
+                compute_master_key_fingerprint(master_bytes_a),
+            )
+            self.assertEqual(first["ml_backend_registry"]["migrated"], 2)
+            self.assertEqual(first["ml_backend_registry"]["verified_readback"], 2)
+            self.assertEqual(first["ml_backend_registry"]["marked_needs_reauth"], 1)
+            self.assertEqual(
+                first["ml_backend_registry"]["marked_needs_reauth_ids"], ["reg-bad"]
+            )
+            self.assertEqual(first["notification_channels"]["migrated"], 1)
+            self.assertEqual(first["notification_channels"]["marked_needs_reauth"], 1)
+            self.assertEqual(
+                first["notification_channels"]["marked_needs_reauth_ids"],
+                ["dingtalk_dm"],
+            )
+            self.assertEqual(first["user_notification_channel_bindings"]["migrated"], 1)
+            self.assertEqual(
+                first["user_notification_channel_bindings"]["marked_needs_reauth"], 1
+            )
+
+            new_inf_key = derive_fernet_key(master_bytes_a, "inference_credentials")
+            new_notif_key = derive_fernet_key(
+                master_bytes_a, "notification_credentials"
+            )
+            row_plain = conn.execute(
+                text(
+                    "SELECT auth_token FROM public.ml_backend_registry WHERE id = 'reg-plain'"
+                )
+            ).scalar_one()
+            row_enc = conn.execute(
+                text(
+                    "SELECT auth_token FROM public.ml_backend_registry WHERE id = 'reg-enc'"
+                )
+            ).scalar_one()
+            row_bad = conn.execute(
+                text(
+                    "SELECT state, auth_token, extra_params FROM public.ml_backend_registry WHERE id = 'reg-bad'"
+                )
+            ).one()
+            self.assertEqual(decrypt_plugin_token(row_plain, new_inf_key), secret_plain)
+            self.assertEqual(decrypt_plugin_token(row_enc, new_inf_key), secret_enc)
+            self.assertEqual(row_bad[0], "disconnected")
+            self.assertIsNone(row_bad[1])
+            bad_extra = json.loads(row_bad[2])
+            self.assertTrue(bad_extra["needs_reauth"])
+            self.assertEqual(bad_extra["plugin"]["status"], "disabled")
+
+            ch_ok = conn.execute(
+                text(
+                    "SELECT config_ciphertext FROM yoao_notifications_v1.notification_channels WHERE id = 'ch-ok'"
+                )
+            ).scalar_one()
+            ch_bad = conn.execute(
+                text(
+                    "SELECT status, needs_reauth, config_ciphertext "
+                    "FROM yoao_notifications_v1.notification_channels WHERE id = 'ch-bad'"
+                )
+            ).one()
+            self.assertEqual(decrypt_channel_config(ch_ok, new_notif_key), org_secret)
+            self.assertEqual(ch_bad[0], "disabled")
+            self.assertTrue(bool(ch_bad[1]))
+            self.assertIsNone(ch_bad[2])
+
+            b_ok = conn.execute(
+                text(
+                    "SELECT secret_ciphertext FROM yoao_notifications_v1.user_notification_channel_bindings WHERE id = 'b-ok'"
+                )
+            ).scalar_one()
+            b_bad = conn.execute(
+                text(
+                    "SELECT secret_ciphertext, secret_hint, verified_at "
+                    "FROM yoao_notifications_v1.user_notification_channel_bindings WHERE id = 'b-bad'"
+                )
+            ).one()
+            self.assertEqual(decrypt_personal_secrets(b_ok, new_notif_key), user_secret)
+            self.assertEqual(b_bad, (None, None, None))
+
+            second = yoao_init_mod.run_w2_cutover_on_connection(
+                conn,
+                master_key_bytes=master_bytes_a,
+            )
+            self.assertTrue(second["ok"])
+            self.assertEqual(second["ml_backend_registry"]["migrated"], 0)
+            self.assertEqual(second["ml_backend_registry"]["already_migrated"], 2)
+            self.assertEqual(second["ml_backend_registry"]["marked_needs_reauth"], 0)
+            self.assertEqual(second["notification_channels"]["migrated"], 0)
+            self.assertEqual(second["notification_channels"]["already_migrated"], 1)
+            self.assertEqual(
+                second["user_notification_channel_bindings"]["migrated"], 0
+            )
+            self.assertEqual(
+                second["user_notification_channel_bindings"]["already_migrated"], 1
+            )
+
+            with self.assertRaises(MasterKeyMismatchError):
+                yoao_init_mod.run_w2_cutover_on_connection(
+                    conn,
+                    master_key_bytes=master_bytes_b,
+                )
+
+            fp_after_refusal = json.loads(
+                conn.execute(
+                    text(
+                        "SELECT value_json FROM public.system_settings WHERE key = 'master_key_fingerprint'"
+                    )
+                ).scalar_one()
+            )
+            self.assertEqual(
+                fp_after_refusal, compute_master_key_fingerprint(master_bytes_a)
+            )
+            self.assertEqual(
+                decrypt_plugin_token(
+                    conn.execute(
+                        text(
+                            "SELECT auth_token FROM public.ml_backend_registry WHERE id = 'reg-enc'"
+                        )
+                    ).scalar_one(),
+                    new_inf_key,
+                ),
+                secret_enc,
+            )
+
+        engine.dispose()
+
+    def test_w2_cutover_rolls_back_on_error_and_ignores_runtime_legacy_env(
+        self,
+    ) -> None:
+        import importlib.util
+        from cryptography.fernet import Fernet
+        from sqlalchemy import create_engine, text
+        from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
+        from yoao_inference_contract.master_key import (
+            generate_master_key,
+            resolve_master_key_bytes,
         )
-        self.assertEqual(finalized["phase"], "finalize")
-        self.assertEqual(finalized["active_version"], "v2")
-        self.assertEqual(finalized["retired_versions"], ["v1"])
-        final_keyring = lease_path.read_text(encoding="utf-8").strip()
-        self.assertTrue(final_keyring.startswith("v2:"))
-        self.assertNotIn("v1:", final_keyring)
+
+        spec = importlib.util.spec_from_file_location(
+            "yoao_init_cli_tx", OPS_DIR / "yoao-init.py"
+        )
+        assert spec and spec.loader
+        yoao_init_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(yoao_init_mod)
+
+        legacy_inf_key = Fernet.generate_key().decode("ascii")
+        master_key = generate_master_key()
+        master_bytes = resolve_master_key_bytes(
+            environ={"YOAO_MASTER_KEY": master_key}, auto_create=False
+        )
+        original_ct = encrypt_plugin_token("rollback-secret-token", legacy_inf_key)
+
+        db_path = self.root / "rollback.sqlite"
+        engine = create_engine(f"sqlite:///{db_path}")
+        with engine.begin() as conn:
+            conn.execute(text("ATTACH DATABASE ':memory:' AS public"))
+            conn.execute(text("ATTACH DATABASE ':memory:' AS yoao_notifications_v1"))
+            conn.execute(
+                text(
+                    "CREATE TABLE public.system_settings ("
+                    "key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE public.ml_backend_registry ("
+                    "id TEXT PRIMARY KEY, auth_method TEXT, auth_token TEXT, "
+                    "state TEXT, error_message TEXT, extra_params TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO public.ml_backend_registry "
+                    "(id, auth_method, auth_token, state, error_message, extra_params) VALUES "
+                    "('reg-1', 'bearer', :ct, 'connected', NULL, '{}')"
+                ),
+                {"ct": original_ct},
+            )
+            with self.assertRaises(Exception):
+                with conn.begin_nested():
+                    yoao_init_mod.run_w2_cutover_on_connection(
+                        conn,
+                        master_key_bytes=master_bytes,
+                        legacy_inference_key=legacy_inf_key,
+                    )
+            remaining_ct = conn.execute(
+                text(
+                    "SELECT auth_token FROM public.ml_backend_registry WHERE id = 'reg-1'"
+                )
+            ).scalar_one()
+            self.assertEqual(remaining_ct, original_ct)
+            fp_row = conn.execute(
+                text(
+                    "SELECT value_json FROM public.system_settings WHERE key = 'master_key_fingerprint'"
+                )
+            ).scalar_one_or_none()
+            self.assertIsNone(fp_row)
+        engine.dispose()
+
+        prev_inf = os.environ.get("INFERENCE_PLUGIN_ENCRYPTION_KEY")
+        prev_notif = os.environ.get("NOTIFICATION_CHANNEL_ENCRYPTION_KEY")
+        os.environ["INFERENCE_PLUGIN_ENCRYPTION_KEY"] = legacy_inf_key
+        os.environ["NOTIFICATION_CHANNEL_ENCRYPTION_KEY"] = legacy_inf_key
+        try:
+            resolved_inf = yoao_init_mod._resolve_optional_legacy_key(
+                inline_value=None, file_path=None, label="legacy-inference-key"
+            )
+            resolved_notif = yoao_init_mod._resolve_optional_legacy_key(
+                inline_value=None, file_path=None, label="legacy-notification-key"
+            )
+            self.assertIsNone(resolved_inf)
+            self.assertIsNone(resolved_notif)
+        finally:
+            if prev_inf is None:
+                os.environ.pop("INFERENCE_PLUGIN_ENCRYPTION_KEY", None)
+            else:
+                os.environ["INFERENCE_PLUGIN_ENCRYPTION_KEY"] = prev_inf
+            if prev_notif is None:
+                os.environ.pop("NOTIFICATION_CHANNEL_ENCRYPTION_KEY", None)
+            else:
+                os.environ["NOTIFICATION_CHANNEL_ENCRYPTION_KEY"] = prev_notif
 
     def test_relative_secrets_dir_writes_absolute_paths_readable_from_other_cwd(
         self,
@@ -505,7 +778,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 "--mode",
                 "bare-metal",
                 "--capabilities",
-                "core,training",
+                "core,connectors",
                 "--json",
             ],
             cwd=str(self.root),
@@ -525,10 +798,14 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertTrue(val.is_absolute(), f"{key} was relative: {val}")
             self.assertTrue(val.is_file(), f"{key} missing at {val}")
 
-    def test_plugin_deployer_runner_token_created_and_isolated_to_api_and_deployer(
+    def test_master_key_isolated_to_api_and_derived_deployer_capability_materialized(
         self,
     ) -> None:
         from yoao_host import build_host_service_plan, build_service_env
+        from yoao_inference_contract.master_key import (
+            derive_capability_token,
+            resolve_master_key_bytes,
+        )
         from yoao_runtime_config import configure_runtime
 
         res = initialize_credentials(
@@ -538,18 +815,27 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             capabilities=("core",),
         )
         self.assertTrue(res["ok"], res["errors"])
-        self.assertIn("plugin_deployer_runner_token", res["created"])
+        self.assertIn("yoao_master_key", res["created"])
         env_map = parse_env_file(self.env_file)
-        token_file = Path(env_map["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
-        self.assertTrue(token_file.is_file())
-        self.assertEqual(stat.S_IMODE(token_file.stat().st_mode), 0o600)
+        master_file = Path(env_map["YOAO_MASTER_KEY_FILE"])
+        self.assertTrue(master_file.is_file())
+        self.assertEqual(stat.S_IMODE(master_file.stat().st_mode), 0o600)
+
+        cap_file = Path(res["host_runner"]["derived_credential_file"])
+        self.assertTrue(cap_file.is_file())
+        self.assertEqual(stat.S_IMODE(cap_file.stat().st_mode), 0o600)
+        master_bytes = resolve_master_key_bytes(environ=env_map, auto_create=False)
+        self.assertEqual(
+            cap_file.read_text(encoding="utf-8").strip(),
+            derive_capability_token(master_bytes, "deployer_runner"),
+        )
 
         api_env = build_service_env("api", env_map)
         deployer_env = build_service_env("plugin-deployer", env_map)
         worker_env = build_service_env("celery-worker", env_map)
-        self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", api_env)
-        self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", deployer_env)
-        self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", worker_env)
+        self.assertIn("YOAO_MASTER_KEY_FILE", api_env)
+        self.assertNotIn("YOAO_MASTER_KEY_FILE", deployer_env)
+        self.assertNotIn("YOAO_MASTER_KEY_FILE", worker_env)
 
         cfg = configure_runtime(
             path=self.root / "etc" / "runtime.json",
@@ -720,7 +1006,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(init_doc["ok"], init_doc)
         env_before = parse_env_file(cfg.env_file)
         self.assertEqual(env_before["PLUGIN_SECURITY_PROFILE"], "strict")
-        self.assertEqual(env_before["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", env_before)
         self.assertEqual(
             env_before["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:18311"
         )
@@ -731,11 +1017,10 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             Path(env_before["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"]),
             cfg.runner_package_root,
         )
-        token_before = (
-            Path(env_before["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
-            .read_text(encoding="utf-8")
-            .strip()
+        master_before = (
+            Path(env_before["YOAO_MASTER_KEY_FILE"]).read_text(encoding="utf-8").strip()
         )
+        cap_before = cfg.deployer_credential_file.read_text(encoding="utf-8").strip()
         unit_text = Path(init_doc["host_runner"]["user_unit_path"]).read_text(
             encoding="utf-8"
         )
@@ -745,7 +1030,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         updated_cfg = with_ports(cfg, {"api": 18322})
         reinit = initialize_credentials(
             mode="bare-metal",
-            security_profile="lan",
+            security_profile="default",
             capabilities=("core", "format", "inference"),
             allow_no_docker=True,
             runtime_config=updated_cfg,
@@ -754,14 +1039,16 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertEqual(reinit["created"], [])
         env_after = parse_env_file(cfg.env_file)
         self.assertEqual(env_after["PLUGIN_SECURITY_PROFILE"], "strict")
-        self.assertEqual(env_after["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", env_after)
         self.assertEqual(env_after["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:18322")
-        token_after = (
-            Path(env_after["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
-            .read_text(encoding="utf-8")
-            .strip()
+        master_after = (
+            Path(env_after["YOAO_MASTER_KEY_FILE"]).read_text(encoding="utf-8").strip()
         )
-        self.assertEqual(token_before, token_after)
+        cap_after = updated_cfg.deployer_credential_file.read_text(
+            encoding="utf-8"
+        ).strip()
+        self.assertEqual(master_before, master_after)
+        self.assertEqual(cap_before, cap_after)
 
     def test_r8_compose_init_without_program_dir_renders_units_and_reports_blockers(
         self,
@@ -911,12 +1198,8 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 )
                 if svc_name != "api":
                     env_block = svc.get("environment") or {}
-                    self.assertEqual(
-                        env_block.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", ""), ""
-                    )
-                    self.assertEqual(
-                        env_block.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", ""), ""
-                    )
+                    self.assertEqual(env_block.get("YOAO_MASTER_KEY", ""), "")
+                    self.assertEqual(env_block.get("YOAO_MASTER_KEY_FILE", ""), "")
 
 
 if __name__ == "__main__":

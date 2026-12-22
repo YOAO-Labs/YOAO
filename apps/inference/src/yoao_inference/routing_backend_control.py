@@ -248,7 +248,7 @@ class BackendRoutingControl:
         transport = (
             self._transport_factory()
             if self._transport_factory is not None
-            else build_pinned_http_transport(enforce_private_and_loopback=False)
+            else build_pinned_http_transport(is_managed_local=True)
         )
         try:
             async with asyncio.timeout(self.timeout_seconds):
@@ -310,7 +310,7 @@ class BackendRoutingControl:
         transport = (
             self._transport_factory()
             if self._transport_factory is not None
-            else build_pinned_http_transport(enforce_private_and_loopback=False)
+            else build_pinned_http_transport(is_managed_local=True)
         )
         try:
             async with httpx.AsyncClient(

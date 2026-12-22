@@ -87,14 +87,14 @@ export const ADVANCED_TABS: readonly AdvancedTabMeta[] = [
   },
   {
     key: "allowlists",
-    label: "出网白名单",
-    description: "管理存储连接器及四类插件扩展点的私网主机、明文 HTTP 白名单与密钥就绪状态。",
+    label: "连接器出网白名单",
+    description: "管理存储连接器的私网主机与明文 HTTP 放行规则。",
     editable: false,
   },
   {
     key: "ml_ops",
     label: "模型运维",
-    description: "管理本机 Compose 托管推理服务的认证凭据初始化与容器维护作业。",
+    description: "维护本机 Compose 托管的推理服务容器与维护作业。",
     editable: false,
   },
   {
@@ -458,7 +458,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     envVar: "ML_HEALTH_TIMEOUT",
     group: "ai",
     label: "ML 服务健康检查超时",
-    description: "模型服务手动探活、配置校验及托管认证检测的 HTTP 请求超时时长。",
+    description: "模型服务手动探活与配置校验的 HTTP 请求超时时长。",
     fallbackDefault: "10",
     input: "integer",
     fallbackUnit: "秒",

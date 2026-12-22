@@ -24,7 +24,10 @@ from app.services.plugin_catalog_sync import (
     BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS,
     get_cached_official_plugin_catalog,
 )
-from app.services.plugin_egress_settings import get_plugin_catalog_allowlisted_hosts
+from app.services.plugin_egress_settings import (
+    get_inference_security_profile,
+    get_trusted_internal_networks,
+)
 from app.services.plugin_url_inspector import (
     DetectedPluginFileOut,
     InspectedManifestSummaryOut,
@@ -448,9 +451,11 @@ async def build_custom_catalog_upsert_payload(
                 "empty_source_url",
                 "URL 来源必须提供有效的插件仓库或清单链接。",
             )
-        allowlisted = await get_plugin_catalog_allowlisted_hosts(db)
         inspected: PluginUrlInspectResponse = await active_inspector(
-            raw_url, allowlisted_hosts=allowlisted
+            raw_url,
+            allow_internal=True,
+            security_profile=get_inference_security_profile(),
+            trusted_internal_networks=get_trusted_internal_networks(),
         )
         if not inspected.ok or inspected.manifest is None:
             raise CustomPluginCatalogError(

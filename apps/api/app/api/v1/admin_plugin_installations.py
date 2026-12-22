@@ -5,10 +5,12 @@ from __future__ import annotations
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError
+from yoao_inference.gpu.policy import GPUClaimConfigurationError, validate_gpu_claim
+from yoao_inference_contract.topology import to_record
 from yoao_inference.host_guard import (
     InferenceAllowlistInvalid,
     InferenceHostDenied,
@@ -37,6 +39,7 @@ from yoao_inference_contract.plugin_assets import (
     PluginAssetApprovalUpdate,
     PluginWeightRequest,
 )
+from app.config import settings
 from app.db.enums import UserRole
 from app.deps import (
     PLUGIN_DEPLOYER_ROLE,
@@ -61,8 +64,8 @@ from app.services.inference_topology_data import InferenceTopologyData
 from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
 from app.services.ml_routing.contracts import MLBackendQuiescenceError
 from app.services.plugin_egress_settings import (
-    get_effective_inference_security_profile,
-    get_inference_plugin_allowlists,
+    get_inference_security_profile,
+    get_trusted_internal_networks,
 )
 from app.services.plugin_installation_observation import (
     PluginLocalGPUCollision,
@@ -300,15 +303,22 @@ async def register_direct(
                 "message": "Approved managed evaluation requires at least one approved managed model compatibility entry.",
             },
         )
-    effective_profile = get_effective_inference_security_profile()
-    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
+    effective_profile = get_inference_security_profile()
+    trusted_networks = get_trusted_internal_networks()
+    if effective_profile == "strict" and not data.auth_token:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "strict_mode_requires_auth",
+                "message": "严格模式要求提供访问令牌，不允许匿名连接外部推理服务。",
+            },
+        )
     try:
         normalized_url = normalize_inference_address(data.url)
         resolve_pinned_inference_ips(
             normalized_url,
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=(effective_profile == "strict"),
+            security_profile=effective_profile,
+            trusted_internal_networks=trusted_networks,
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
         raise HTTPException(
@@ -321,7 +331,9 @@ async def register_direct(
     data = data.model_copy(update={"url": normalized_url})
     try:
         BackendRequestOnlyEndpoint(
-            url=data.url, auth_method="token", auth_token=data.auth_token
+            url=data.url,
+            auth_method="token" if data.auth_token else "none",
+            auth_token=data.auth_token,
         )
     except (ValueError, ValidationError):
         raise HTTPException(
@@ -461,6 +473,74 @@ async def get_installation(
     admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     return await _installation(db, installation_id)
+
+
+class PluginSchedulingUpdate(PluginInstallationCommand):
+    name: str = Field(min_length=1, max_length=255, pattern=r"\S")
+    gpu_resource_id: str | None
+    vram_budget_mb: int | None = Field(strict=True, ge=1, le=2147483647)
+    eviction_priority: int = Field(strict=True, ge=-2147483648, le=2147483647)
+    max_concurrency: int | None = Field(strict=True, ge=1, le=32)
+
+
+_SCHEDULING_CONFLICTS = {
+    "plugin_not_active": "只有已启用的实例可以修改配置。请先启用实例。",
+    "plugin_pause_required": "请先暂停接流，等待在途任务结束后再保存。",
+    "plugin_work_pending": "实例仍有任务或控制操作未结束。请等待结束后再保存。",
+    "plugin_gpu_not_idle": "尚未确认显存已释放。请卸载模型，稍后执行健康检查再保存。",
+    "invalid_plugin_configuration": "物理 GPU 由部署决定。请刷新配置；如需换卡，请部署新实例。",
+}
+
+
+@router.put(
+    "/installations/{installation_id}/scheduling",
+    response_model=PluginInstallationResponse,
+)
+async def configure_plugin_scheduling(
+    installation_id: UUID,
+    data: PluginSchedulingUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    current = await _installation(db, installation_id)
+    if data.gpu_resource_id != current.installation.resource.gpu_resource_id:
+        raise HTTPException(
+            409,
+            detail={
+                "error_code": "invalid_plugin_configuration",
+                "message": _SCHEDULING_CONFLICTS["invalid_plugin_configuration"],
+            },
+        )
+    try:
+        validate_gpu_claim(data.gpu_resource_id, data.vram_budget_mb, config=settings)
+    except GPUClaimConfigurationError as exc:
+        raise HTTPException(
+            422,
+            detail={
+                "error_code": "gpu_config_invalid",
+                "message": str(exc),
+                "diagnostics": [to_record(item) for item in exc.diagnostics],
+            },
+        ) from exc
+    policy = data.model_dump(exclude={"expected_revision"})
+    try:
+        result = await InferenceTopologyData(db).command_plugin_installation(
+            installation_id, data.expected_revision, "configure_scheduling", policy
+        )
+    except ValueError as exc:
+        code = str(exc)
+        if code == "stale plugin installation revision":
+            raise _conflict() from None
+        if code not in _SCHEDULING_CONFLICTS:
+            raise
+        raise HTTPException(
+            409, detail={"error_code": code, "message": _SCHEDULING_CONFLICTS[code]}
+        ) from None
+    if result.installation.revision != data.expected_revision:
+        await _audit(db, admin, request, "scheduling_updated", result, policy)
+    await db.commit()
+    return result
 
 
 @router.post(

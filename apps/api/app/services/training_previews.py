@@ -6,7 +6,6 @@ from app.services import training_storage_io as storage_io
 from app.services import storage_access
 
 import hashlib
-import hmac
 import logging
 import tempfile
 from collections import Counter
@@ -389,14 +388,10 @@ def token_for(
     resource_id_override: str | None = None,
     fence_epoch: int | None = None,
 ):
-    from app.config import resolve_optional_secret
+    from app.core.master_key import training_preview_lease_hmac_key
     from app.services.training_lease_tokens import issue_versioned_lease_token
 
-    lease_key = resolve_optional_secret(
-        settings.training_preview_lease_signing_key,
-        settings.training_preview_lease_signing_key_file,
-        "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
-    )
+    lease_key = f"hkdf1:{training_preview_lease_hmac_key()}"
     resolved_resource = str(
         resource_id_override
         if resource_id_override is not None
@@ -407,25 +402,14 @@ def token_for(
         if fence_epoch is not None
         else int(getattr(preview, "lease_fence_epoch", 0) or 0)
     )
-    if lease_key:
-        return issue_versioned_lease_token(
-            domain="preview",
-            resource_id=resolved_resource,
-            subject_id=str(preview.id),
-            claim_id=str(claim_id),
-            fence_token=resolved_fence,
-            keyring_raw=lease_key,
-        )
-    fallback_secret = (
-        settings.training_executor_token.encode()
-        if settings.training_executor_token
-        else f"yoao-preview-lease:{settings.secret_key}".encode()
+    return issue_versioned_lease_token(
+        domain="preview",
+        resource_id=resolved_resource,
+        subject_id=str(preview.id),
+        claim_id=str(claim_id),
+        fence_token=resolved_fence,
+        keyring_raw=lease_key,
     )
-    return hmac.new(
-        fallback_secret,
-        f"preview:{preview.id}:{claim_id}".encode(),
-        hashlib.sha256,
-    ).hexdigest()
 
 
 def candidate_preview_tokens(
@@ -435,14 +419,10 @@ def candidate_preview_tokens(
     resource_id_override: str | None = None,
     fence_epoch: int | None = None,
 ) -> list[str]:
-    from app.config import resolve_optional_secret
+    from app.core.master_key import training_preview_lease_hmac_key
     from app.services.training_lease_tokens import candidate_versioned_lease_tokens
 
-    lease_key = resolve_optional_secret(
-        settings.training_preview_lease_signing_key,
-        settings.training_preview_lease_signing_key_file,
-        "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
-    )
+    lease_key = f"hkdf1:{training_preview_lease_hmac_key()}"
     resolved_resource = str(
         resource_id_override
         if resource_id_override is not None
@@ -453,35 +433,14 @@ def candidate_preview_tokens(
         if fence_epoch is not None
         else int(getattr(preview, "lease_fence_epoch", 0) or 0)
     )
-    candidates: list[str] = []
-    if lease_key:
-        candidates.extend(
-            candidate_versioned_lease_tokens(
-                domain="preview",
-                resource_id=resolved_resource,
-                subject_id=str(preview.id),
-                claim_id=str(claim_id),
-                fence_token=resolved_fence,
-                keyring_raw=lease_key,
-            )
-        )
-    if settings.training_executor_token:
-        legacy = hmac.new(
-            settings.training_executor_token.encode(),
-            f"preview:{preview.id}:{claim_id}".encode(),
-            hashlib.sha256,
-        ).hexdigest()
-        if legacy not in candidates:
-            candidates.append(legacy)
-    elif not lease_key:
-        fallback = hmac.new(
-            f"yoao-preview-lease:{settings.secret_key}".encode(),
-            f"preview:{preview.id}:{claim_id}".encode(),
-            hashlib.sha256,
-        ).hexdigest()
-        if fallback not in candidates:
-            candidates.append(fallback)
-    return candidates
+    return candidate_versioned_lease_tokens(
+        domain="preview",
+        resource_id=resolved_resource,
+        subject_id=str(preview.id),
+        claim_id=str(claim_id),
+        fence_token=resolved_fence,
+        keyring_raw=lease_key,
+    )
 
 
 async def terminal(db, preview, status, error=None):
@@ -593,7 +552,7 @@ async def assignment(
                 return
             error = redact_text(
                 f"预览材料签发或通道分发失败：{exc}",
-                (settings.training_executor_token, proof.lease_token),
+                (proof.lease_token,),
             )[:1000]
             await finish(
                 db,
@@ -1181,9 +1140,7 @@ async def finish(db, preview_id, body, *, training_authority: TrainingAuthorityP
             verified_artifacts = artifacts
     error = None if status == "succeeded" else (stop or body.error_message)
     if error:
-        error = redact_text(
-            error, (settings.training_executor_token, body.lease_token)
-        )[:1000]
+        error = redact_text(error, (body.lease_token,))[:1000]
     at = now()
     await data.finish_executor(
         db, preview.id, body, status, at, error, receipt, verified_artifacts
@@ -1253,7 +1210,7 @@ async def recover(db, preview_id, body):
     )
     error = redact_text(
         body.error_message or "执行器重启后确认旧 CPU 预览进程退出",
-        (settings.training_executor_token, body.lease_token),
+        (body.lease_token,),
     )[:1000]
     at = now()
     await data.recover_preview(db, preview.id, body, status, at, error)

@@ -68,7 +68,7 @@ class TrainerTrialJobOut(BaseModel):
     artifact: str | None = None
     package_path: str | None = None
     source_tier: TrainerSourceTier
-    security_profile: Literal["lan", "strict"]
+    security_profile: Literal["default", "strict"]
     auto_enable: bool
     target_resource_id: str | None = None
     status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
@@ -117,12 +117,12 @@ async def _is_local_plugin_allowlisted_on_executors(
     return False
 
 
-def _effective_security_profile() -> Literal["lan", "strict"]:
+def _effective_security_profile() -> Literal["default", "strict"]:
     from app.services.plugin_egress_settings import (
-        get_effective_inference_security_profile,
+        get_inference_security_profile,
     )
 
-    return "strict" if get_effective_inference_security_profile() == "strict" else "lan"
+    return get_inference_security_profile()
 
 
 @router.get(

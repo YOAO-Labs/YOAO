@@ -680,7 +680,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
         "yoao plugins prepare-assets --state-dir ./state/libreyolo",
         "yoao plugins install --state-dir ./state/libreyolo --qualify",
       ].join("\n"),
-      allowlistSettingHint: "INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST",
       projectActionLabel: "前往服务池与项目绑定",
       projectActionHref: "/model-market?tab=registry&registry_view=projects",
     },

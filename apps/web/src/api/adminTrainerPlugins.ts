@@ -58,7 +58,7 @@ export interface TrainerTrialJobOut {
   artifact: string | null;
   package_path: string | null;
   source_tier: "official" | "third_party";
-  security_profile: "lan" | "strict";
+  security_profile: "default" | "strict";
   auto_enable: boolean;
   target_resource_id: string | null;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled";

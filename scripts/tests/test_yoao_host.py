@@ -78,8 +78,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
         dirty_env = {
             "DATABASE_URL": "postgresql+asyncpg://app:pw@127.0.0.1/db",
             "MIGRATION_DATABASE_URL": "postgresql+asyncpg://owner:pw@127.0.0.1/db",
-            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY": "notif-secret",
-            "INFERENCE_PLUGIN_ENCRYPTION_KEY": "inf-secret",
+            "YOAO_MASTER_KEY": "master-secret",
             "EXPORT_EXECUTION_DATABASE_URL": "postgresql://export:pw@127.0.0.1/db",
             "JOBS_DISPATCH_DATABASE_URL": "postgresql://dispatch:pw@127.0.0.1/db",
             "E2E_SEED_ENABLED": "true",
@@ -89,16 +88,15 @@ class YoaoHostSupervisorTests(unittest.TestCase):
         self.assertNotIn("EXPORT_EXECUTION_DATABASE_URL", api_env)
         self.assertNotIn("JOBS_DISPATCH_DATABASE_URL", api_env)
         self.assertNotIn("E2E_SEED_ENABLED", api_env)
+        self.assertIn("YOAO_MASTER_KEY", api_env)
         self.assertEqual(api_env["ALEMBIC_AUTO_UPGRADE"], "false")
 
         beat_env = build_service_env("celery-beat", dirty_env)
-        self.assertNotIn("NOTIFICATION_CHANNEL_ENCRYPTION_KEY", beat_env)
-        self.assertNotIn("INFERENCE_PLUGIN_ENCRYPTION_KEY", beat_env)
+        self.assertNotIn("YOAO_MASTER_KEY", beat_env)
 
         gpu_env = build_service_env("celery-worker-gpu", dirty_env)
-        self.assertNotIn("NOTIFICATION_CHANNEL_ENCRYPTION_KEY", gpu_env)
+        self.assertNotIn("YOAO_MASTER_KEY", gpu_env)
         self.assertNotIn("EXPORT_EXECUTION_DATABASE_URL", gpu_env)
-        self.assertIn("INFERENCE_PLUGIN_ENCRYPTION_KEY", gpu_env)
 
     def test_live_up_duplicate_block_port_conflict_redacted_logs_and_clean_down(
         self,
@@ -309,7 +307,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "REDIS_URL=redis://127.0.0.1:6399/0\n"
                 "MIGRATION_DATABASE_URL=postgresql+asyncpg://mig:pw@127.0.0.1:5432/app\n"
                 "INSIGHTS_REFRESH_DATABASE_URL=postgresql+asyncpg://ins:pw@127.0.0.1:5432/app\n"
-                "INFERENCE_PLUGIN_ENCRYPTION_KEY=ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=\n",
+                "YOAO_MASTER_KEY=ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=\n",
                 encoding="utf-8",
             )
             cfg = configure_runtime(
@@ -395,7 +393,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                     "DATABASE_URL": "postgresql+asyncpg://app:pw@127.0.0.1:5432/app",
                     "MIGRATION_DATABASE_URL": "postgresql+asyncpg://mig:pw@127.0.0.1:5432/app",
                     "INSIGHTS_REFRESH_DATABASE_URL": "postgresql+asyncpg://ins:pw@127.0.0.1:5432/app",
-                    "INFERENCE_PLUGIN_ENCRYPTION_KEY": "ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
+                    "YOAO_MASTER_KEY": "ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
                 },
             )
             self.assertEqual(beat_env.get("YOAO_DISABLE_DOTENV"), "1")
@@ -405,7 +403,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "print(json.dumps({"
                 "'migration_database_url': s.migration_database_url, "
                 "'insights_refresh_database_url': s.insights_refresh_database_url, "
-                "'inference_plugin_encryption_key': s.inference_plugin_encryption_key"
+                "'yoao_master_key': s.yoao_master_key"
                 "}))"
             )
             dotenv_probe = _sub.run(
@@ -419,7 +417,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             loaded = _json.loads(dotenv_probe.stdout.strip().splitlines()[-1])
             self.assertFalse(loaded["migration_database_url"])
             self.assertFalse(loaded["insights_refresh_database_url"])
-            self.assertFalse(loaded["inference_plugin_encryption_key"])
+            self.assertFalse(loaded["yoao_master_key"])
 
             unscoped_env = {
                 k: v for k, v in beat_env.items() if k != "YOAO_DISABLE_DOTENV"
@@ -434,7 +432,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             )
             control = _json.loads(control_probe.stdout.strip().splitlines()[-1])
             self.assertTrue(control["migration_database_url"])
-            self.assertTrue(control["inference_plugin_encryption_key"])
+            self.assertTrue(control["yoao_master_key"])
 
             mig_res = _sub.run(
                 [
@@ -501,27 +499,32 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                         svc_cfg.get("env_file"),
                         f"{compose_rel}:{svc_name} must remain bare without env_file",
                     )
-                    self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN", env_cfg)
-                    self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", env_cfg)
+                    self.assertNotIn("YOAO_MASTER_KEY", env_cfg)
+                    self.assertNotIn("YOAO_MASTER_KEY_FILE", env_cfg)
                     continue
                 self.assertEqual(
-                    env_cfg.get("PLUGIN_DEPLOYER_RUNNER_TOKEN"),
+                    env_cfg.get("YOAO_MASTER_KEY"),
                     "",
-                    f"{compose_rel}:{svc_name} missing PLUGIN_DEPLOYER_RUNNER_TOKEN strip",
+                    f"{compose_rel}:{svc_name} missing YOAO_MASTER_KEY strip",
                 )
                 self.assertEqual(
-                    env_cfg.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"),
+                    env_cfg.get("YOAO_MASTER_KEY_FILE"),
                     "",
-                    f"{compose_rel}:{svc_name} missing PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE strip",
+                    f"{compose_rel}:{svc_name} missing YOAO_MASTER_KEY_FILE strip",
                 )
 
         with _tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tok_file = root / "plugin_deployer_runner_token"
+            tok_file = root / "deployer-runner.cap"
             tok_file.write_text(
-                "scoped-runner-token-0123456789abcdef\n", encoding="utf-8"
+                "yoao_cap_deployer_runner_0123456789abcdef\n", encoding="utf-8"
             )
             os.chmod(tok_file, 0o600)
+            master_file = root / "master.key"
+            master_file.write_text(
+                "ZmFrZS1tYXN0ZXIta2V5LTAxMjM0NTY3ODlhYmNkZWY=\n", encoding="utf-8"
+            )
+            os.chmod(master_file, 0o600)
             state_root = root / "deployer-state"
             state_root.mkdir(mode=0o700)
 
@@ -529,18 +532,18 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "PATH": os.environ.get("PATH", ""),
                 "SECRET_KEY": "host_test_secret_key_0123456789abcdef0123456789",
                 "DATABASE_URL": "postgresql+asyncpg://app:pw@127.0.0.1:5432/app",
-                "PLUGIN_DEPLOYER_RUNNER_TOKEN": "inline-runner-secret-0123456789",
-                "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE": str(tok_file),
+                "YOAO_MASTER_KEY": "ZmFrZS1tYXN0ZXIta2V5LTAxMjM0NTY3ODlhYmNkZWY=",
+                "YOAO_MASTER_KEY_FILE": str(master_file),
                 "PLUGIN_DEPLOYER_STATE_ROOT": str(state_root),
                 "PLUGIN_DEPLOYER_DOCKER_NETWORK": "yoao-plugins",
                 "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18190-18191",
             }
-            for svc in ("api", "plugin-deployer"):
-                scoped = build_service_env(svc, base_env)
-                self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN", scoped)
-                self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", scoped)
+            api_scoped = build_service_env("api", base_env)
+            self.assertIn("YOAO_MASTER_KEY", api_scoped)
+            self.assertIn("YOAO_MASTER_KEY_FILE", api_scoped)
 
-            non_deployer_services = [
+            non_api_services = [
+                "plugin-deployer",
                 "celery-beat",
                 "migrate",
                 "storage-gateway",
@@ -549,23 +552,23 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "mask-store",
                 *(g.service_name for g in RUNTIME_WORKER_GROUPS),
             ]
-            for svc in non_deployer_services:
+            for svc in non_api_services:
                 scoped = build_service_env(svc, base_env)
-                self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN", scoped, svc)
-                self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", scoped, svc)
+                self.assertNotIn("YOAO_MASTER_KEY", scoped, svc)
+                self.assertNotIn("YOAO_MASTER_KEY_FILE", scoped, svc)
 
             env_file = root / ".env"
             env_file.write_text(
                 "SECRET_KEY=host_test_secret_key_0123456789abcdef0123456789\n"
                 "DATABASE_URL=postgresql+asyncpg://app:pw@127.0.0.1:5432/app\n"
-                f"PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE={tok_file}\n",
+                f"YOAO_MASTER_KEY_FILE={master_file}\n",
                 encoding="utf-8",
             )
             api_python = ROOT / "apps" / "api" / ".venv" / "bin" / "python"
             probe_code = (
                 "import json, sys; from app.config import Settings; "
                 "s = Settings(_env_file=sys.argv[1]); "
-                "print(json.dumps({'token': s.plugin_deployer_runner_token}))"
+                "print(json.dumps({'master_key_file': s.yoao_master_key_file}))"
             )
             worker_env = build_service_env(
                 "celery-worker-gpu",
@@ -573,7 +576,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                     "PATH": os.environ.get("PATH", ""),
                     "SECRET_KEY": "host_test_secret_key_0123456789abcdef0123456789",
                     "DATABASE_URL": "postgresql+asyncpg://app:pw@127.0.0.1:5432/app",
-                    "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE": str(tok_file),
+                    "YOAO_MASTER_KEY_FILE": str(master_file),
                 },
             )
             w_probe = _sub.run(
@@ -585,11 +588,11 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 check=True,
             )
             self.assertFalse(
-                _json.loads(w_probe.stdout.strip().splitlines()[-1])["token"]
+                _json.loads(w_probe.stdout.strip().splitlines()[-1])["master_key_file"]
             )
 
             valid_env = {
-                "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE": str(tok_file),
+                "YOAO_DERIVED_CREDENTIAL_FILE": str(tok_file),
                 "PLUGIN_DEPLOYER_STATE_ROOT": str(state_root),
                 "PLUGIN_DEPLOYER_DOCKER_NETWORK": "yoao-plugins",
                 "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18190-18191",
@@ -656,32 +659,28 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             self.assertTrue(network_created["done"])
             self.assertEqual(docker_ok["docker_invocations"], 4)
 
-            mutual_excl_proc = _sub.run(
+            missing_cap_proc = _sub.run(
                 [
                     sys.executable,
                     str(ROOT / "scripts" / "ops" / "plugin-deployer-runner.py"),
                     "--preflight-only",
                     "--allow-no-docker",
                     "--token-file",
-                    str(tok_file),
+                    str(root / "nonexistent.cap"),
                     "--state-root",
                     str(state_root),
                     "--allowed-ports",
                     "18190-18191",
                 ],
-                env={
-                    "PATH": os.environ.get("PATH", ""),
-                    "PLUGIN_DEPLOYER_RUNNER_TOKEN": "inline-conflict-token-0123456789",
-                    "PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE": str(tok_file),
-                },
+                env={"PATH": os.environ.get("PATH", "")},
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual(mutual_excl_proc.returncode, 1)
-            mutual_doc = _json.loads(mutual_excl_proc.stdout)
-            self.assertFalse(mutual_doc["ok"])
-            self.assertIn("deployer_token", mutual_doc["failed_components"])
+            self.assertEqual(missing_cap_proc.returncode, 1)
+            missing_doc = _json.loads(missing_cap_proc.stdout)
+            self.assertFalse(missing_doc["ok"])
+            self.assertIn("deployer_token", missing_doc["failed_components"])
 
     def test_p2b_docker_free_init_controlled_package_roots_and_preflight(self) -> None:
         import tempfile as _tempfile
@@ -826,7 +825,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "    pf = verify_plugin_deployer_preflight(env_map=os.environ, require_docker=False, runtime_config=runtime_cfg)\n"
                 "    print(json.dumps(pf))\n"
                 "    raise SystemExit(0 if pf['ok'] else 1)\n"
-                "tok = Path(os.environ['PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE']).read_text().strip()\n"
+                "tok = Path(os.environ['YOAO_DERIVED_CREDENTIAL_FILE']).read_text().strip()\n"
                 "pair_file = Path(os.environ['PLUGIN_DEPLOYER_STATE_ROOT']) / 'paired.json'\n"
                 "while True:\n"
                 "    try:\n"
@@ -992,8 +991,9 @@ class YoaoHostSupervisorTests(unittest.TestCase):
 
             api_stub_code = (
                 "import http.server, json, os, pathlib, sys\n"
+                "from yoao_inference_contract.master_key import derive_capability_token, resolve_master_key_bytes\n"
                 "port = int(sys.argv[1])\n"
-                "tok = pathlib.Path(os.environ['PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE']).read_text().strip()\n"
+                "tok = derive_capability_token(resolve_master_key_bytes(auto_create=False), 'deployer_runner')\n"
                 "marker = pathlib.Path(os.environ['DUCKDB_PATH']).parent / 'persisted.txt'\n"
                 "marker.parent.mkdir(parents=True, exist_ok=True)\n"
                 "if not marker.exists(): marker.write_text('dataset-1')\n"
@@ -1097,11 +1097,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 self.assertEqual(pair_b.get("api_port"), port_b)
                 self.assertEqual(pair_b.get("api_url"), f"http://127.0.0.1:{port_b}")
 
-                tok = (
-                    Path(env_a["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
-                    .read_text(encoding="utf-8")
-                    .strip()
-                )
+                tok = cfg_b.deployer_credential_file.read_text(encoding="utf-8").strip()
                 req = _urlreq.Request(
                     f"http://127.0.0.1:{port_b}/pair",
                     headers={"Authorization": f"Bearer {tok}"},
@@ -1346,7 +1342,6 @@ class YoaoHostSupervisorTests(unittest.TestCase):
 
         full_env = {k: f"secret-{k}" for k in PRIVILEGED_ENV_KEYS}
         full_env["PLUGIN_SECURITY_PROFILE"] = "strict"
-        full_env["PLUGIN_LAN_POLICY_ENABLED"] = "false"
 
         all_services = [
             "api",
@@ -1365,7 +1360,6 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             present_priv = set(scoped) & set(PRIVILEGED_ENV_KEYS)
             self.assertEqual(present_priv, set(service_privileged_env_keys(svc)), svc)
             self.assertEqual(scoped["PLUGIN_SECURITY_PROFILE"], "strict")
-            self.assertEqual(scoped["PLUGIN_LAN_POLICY_ENABLED"], "false")
 
         extracted, rest = extract_config_arg(["--config", "/tmp/rt.json", "--once"])
         self.assertEqual(extracted, "/tmp/rt.json")

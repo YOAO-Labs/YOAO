@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 879,
+  "operation_count": 876,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -2942,76 +2942,6 @@
       }
     },
     {
-      "name": "DELETE /api/v1/settings/plugins/allowlists/{key}",
-      "method": "DELETE",
-      "path": "/api/v1/settings/plugins/allowlists/{key}",
-      "operation_id": "reset_plugin_allowlist_api_v1_settings_plugins_allowlists__key__delete",
-      "summary": "Reset Plugin Allowlist",
-      "description": null,
-      "tags": [
-        "settings"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "key",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Key",
-            "type": "string",
-            "enum": [
-              "inference_plugin_private_host_allowlist",
-              "inference_plugin_loopback_host_allowlist",
-              "personal_notification_egress_host_allowlist",
-              "plugin_catalog_source_host_allowlist"
-            ]
-          }
-        },
-        {
-          "name": "expected_version",
-          "in": "query",
-          "required": false,
-          "schema": {
-            "title": "Expected Version",
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginSettingsOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented"
-    },
-    {
       "name": "DELETE /api/v1/storage-connections/allowlist",
       "method": "DELETE",
       "path": "/api/v1/storage-connections/allowlist",
@@ -4082,34 +4012,6 @@
           }
         }
       }
-    },
-    {
-      "name": "GET /api/v1/admin/ml-integrations/managed-auth",
-      "method": "GET",
-      "path": "/api/v1/admin/ml-integrations/managed-auth",
-      "operation_id": "managed_auth_status_api_v1_admin_ml_integrations_managed_auth_get",
-      "summary": "Managed Auth Status",
-      "description": "Inspect private local defaults without revealing or sending credentials.",
-      "tags": [
-        "admin-ml-integrations"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagedAuthStatus"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/ml-integrations/observe",
@@ -35485,7 +35387,7 @@
       "path": "/api/v1/admin/ml-integrations/connect",
       "operation_id": "connect_inference_service_api_v1_admin_ml_integrations_connect_post",
       "summary": "Connect Inference Service",
-      "description": "统一地址直连接入：有完整插件凭据走直连插件，无控制凭据走外部推理后端并自动就绪。",
+      "description": null,
       "tags": [
         "admin-ml-integrations"
       ],
@@ -35534,7 +35436,7 @@
       "path": "/api/v1/admin/ml-integrations/connect/inspect",
       "operation_id": "inspect_inference_service_api_v1_admin_ml_integrations_connect_inspect_post",
       "summary": "Inspect Inference Service",
-      "description": "只填地址自动补全协议并探测 /health 与 /setup，识别名称、模型、设备与认证需求。",
+      "description": null,
       "tags": [
         "admin-ml-integrations"
       ],
@@ -35623,54 +35525,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/GPUArbiterLedgerResetRequest"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/ml-integrations/managed-auth/initialize",
-      "method": "POST",
-      "path": "/api/v1/admin/ml-integrations/managed-auth/initialize",
-      "operation_id": "initialize_managed_backends_api_v1_admin_ml_integrations_managed_auth_initialize_post",
-      "summary": "Initialize Managed Backends",
-      "description": null,
-      "tags": [
-        "admin-ml-integrations"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagedAuthStatus"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ManagedAuthInitialize"
             }
           }
         }
@@ -58754,6 +58608,65 @@
       }
     },
     {
+      "name": "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling",
+      "method": "PUT",
+      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling",
+      "operation_id": "configure_plugin_scheduling_api_v1_admin_ml_integrations_plugins_installations__installation_id__scheduling_put",
+      "summary": "Configure Plugin Scheduling",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallationResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginSchedulingUpdate"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "PUT /api/v1/admin/ml-integrations/registry/{registry_id}",
       "method": "PUT",
       "path": "/api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -59781,54 +59694,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ProjectMLBackendEnablement"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "PUT /api/v1/settings/plugins/allowlists",
-      "method": "PUT",
-      "path": "/api/v1/settings/plugins/allowlists",
-      "operation_id": "update_plugin_allowlists_api_v1_settings_plugins_allowlists_put",
-      "summary": "Update Plugin Allowlists",
-      "description": null,
-      "tags": [
-        "settings"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginSettingsOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/PluginAllowlistsUpdateIn"
             }
           }
         }

@@ -237,12 +237,18 @@ def build_service_env(
     launch_id: str | None = None,
 ) -> dict[str, str]:
     manifest = load_runtime_manifest(runtime_config)
-    return manifest.build_manifest_service_env(
+    env = manifest.build_manifest_service_env(
         service_name,
         base_env,
         runtime_config=runtime_config,
         launch_id=launch_id,
     )
+    if runtime_config is not None and service_name == "plugin-deployer":
+        env.setdefault(
+            "YOAO_DERIVED_CREDENTIAL_FILE",
+            str(runtime_config.deployer_credential_file),
+        )
+    return env
 
 
 def _parse_allowed_ports(raw: str) -> list[int]:
@@ -318,40 +324,44 @@ def verify_plugin_deployer_preflight(
             else "Plugin deployer runner must run as a non-root host user (euid=0 rejected)",
         )
 
-    direct_token = env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
-    token_file = env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", "").strip()
-    if direct_token and token_file:
-        record(
-            "deployer_token",
-            False,
-            "Mutual exclusion violation: both PLUGIN_DEPLOYER_RUNNER_TOKEN and PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE are set",
-        )
-    elif token_file:
-        perm_err = check_secret_file_permissions(Path(token_file))
-        if perm_err:
-            record("deployer_token", False, perm_err)
-        else:
-            val = Path(token_file).read_text(encoding="utf-8").strip()
-            record(
-                "deployer_token",
-                len(val) >= 16,
-                f"file={token_file}"
-                if len(val) >= 16
-                else f"token file too short or empty: {token_file}",
+    derived_file = env_map.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip()
+    if not derived_file and runtime_config is not None:
+        derived_file = str(runtime_config.deployer_credential_file)
+    if not derived_file:
+        data_dir_env = env_map.get("YOAO_DATA_DIR", "").strip()
+        if data_dir_env:
+            derived_file = str(
+                Path(data_dir_env) / "derived-capabilities" / "deployer-runner.cap"
             )
-    elif direct_token:
-        record(
-            "deployer_token",
-            len(direct_token) >= 16,
-            "inline token configured"
-            if len(direct_token) >= 16
-            else "PLUGIN_DEPLOYER_RUNNER_TOKEN is too short",
+    if not derived_file:
+        raw_sr = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
+        if raw_sr:
+            candidate = (
+                Path(raw_sr).parent / "derived-capabilities" / "deployer-runner.cap"
+            )
+            if candidate.exists():
+                derived_file = str(candidate)
+    if not derived_file:
+        derived_file = str(
+            Path.home()
+            / ".local"
+            / "share"
+            / "yoao"
+            / "derived-capabilities"
+            / "deployer-runner.cap"
         )
+
+    perm_err = check_secret_file_permissions(Path(derived_file))
+    if perm_err:
+        record("deployer_token", False, perm_err)
     else:
+        val = Path(derived_file).read_text(encoding="utf-8").strip()
         record(
             "deployer_token",
-            False,
-            "Neither PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE nor PLUGIN_DEPLOYER_RUNNER_TOKEN is configured",
+            len(val) >= 16,
+            f"file={derived_file}"
+            if len(val) >= 16
+            else f"derived credential file too short or empty: {derived_file}",
         )
 
     raw_state_root = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
@@ -890,14 +900,22 @@ def check_host_environment(
         )
 
     docker_invocations = 0
-    has_deployer_token = bool(
-        env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
-        or env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", "").strip()
+    default_cap_path = (
+        cfg.deployer_credential_file
+        if cfg is not None
+        else (resolved_secrets.parent / "derived-capabilities" / "deployer-runner.cap")
+    )
+    has_deployer_cap = bool(
+        env_map.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip()
+        or default_cap_path.is_file()
     )
     deployer_enabled = cfg is not None and "plugin-deployer" in cfg.services
-    if verify_docker or has_deployer_token or deployer_enabled:
+    if verify_docker or has_deployer_cap or deployer_enabled:
+        preflight_env = dict(env_map)
+        if not preflight_env.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip():
+            preflight_env["YOAO_DERIVED_CREDENTIAL_FILE"] = str(default_cap_path)
         deployer_preflight = verify_plugin_deployer_preflight(
-            env_map=env_map,
+            env_map=preflight_env,
             require_non_root=True,
             require_docker=verify_docker,
             ensure_network=False,

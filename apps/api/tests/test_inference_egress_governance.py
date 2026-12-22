@@ -11,51 +11,31 @@ from app.config import Settings
 from yoao_inference.host_guard import (
     InferenceHostDenied,
     build_pinned_http_transport,
-    effective_inference_security_profile,
     normalize_inference_address,
+    resolve_inference_security_profile,
     resolve_pinned_inference_ips,
     validate_inference_plugin_url,
 )
 
 
-def test_security_profile_defaults_to_strict_and_preserves_legacy_lan_upgrade() -> None:
+def test_security_profile_defaults_to_default_and_supports_strict_only() -> None:
     default_settings = Settings(_env_file=None)
-    assert default_settings.plugin_security_profile == "strict"
-    assert default_settings.plugin_lan_policy_enabled is False
+    assert default_settings.plugin_security_profile == "default"
     assert (
-        effective_inference_security_profile(
-            default_settings.plugin_security_profile,
-            lan_policy_enabled=default_settings.plugin_lan_policy_enabled,
-        )
+        resolve_inference_security_profile(default_settings.plugin_security_profile)
+        == "default"
+    )
+
+    strict_settings = Settings(_env_file=None, plugin_security_profile="strict")
+    assert strict_settings.plugin_security_profile == "strict"
+    assert (
+        resolve_inference_security_profile(strict_settings.plugin_security_profile)
         == "strict"
     )
 
-    legacy_lan = Settings(_env_file=None, plugin_security_profile="lan")
-    assert legacy_lan.plugin_security_profile == "lan"
-    assert legacy_lan.plugin_lan_policy_enabled is False
-    assert (
-        effective_inference_security_profile(
-            legacy_lan.plugin_security_profile,
-            lan_policy_enabled=legacy_lan.plugin_lan_policy_enabled,
-        )
-        == "strict"
-    )
-
-    opted_in_lan = Settings(
-        _env_file=None,
-        plugin_security_profile="lan",
-        plugin_lan_policy_enabled=True,
-    )
-    assert (
-        effective_inference_security_profile(
-            opted_in_lan.plugin_security_profile,
-            lan_policy_enabled=opted_in_lan.plugin_lan_policy_enabled,
-        )
-        == "lan"
-    )
-
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, plugin_security_profile="permissive")
+    for invalid_profile in ("lan", "permissive"):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, plugin_security_profile=invalid_profile)
 
 
 def test_normalize_inference_address_adds_http_scheme_and_blocks_metadata_literals() -> (
@@ -88,37 +68,41 @@ def test_normalize_inference_address_adds_http_scheme_and_blocks_metadata_litera
         "http://240.0.0.1:8080",
     ],
 )
-def test_hard_blocked_addresses_cannot_be_overridden_by_allowlist(
+def test_hard_blocked_addresses_cannot_be_overridden_by_trusted_networks(
     blocked_url: str,
 ) -> None:
     with pytest.raises(InferenceHostDenied):
         resolve_pinned_inference_ips(
             blocked_url,
-            private_host_allowlist=("0.0.0.0/0", "::/0"),
-            loopback_host_allowlist=("127.0.0.1", "::1", "localhost"),
+            security_profile="strict",
+            trusted_internal_networks=("0.0.0.0/0", "::/0"),
         )
 
 
-def test_private_loopback_and_mixed_dns_enforcement() -> None:
+def test_default_vs_strict_profile_and_mixed_dns_enforcement() -> None:
     for addr in (
         "http://127.0.0.1:9000",
         "http://[::1]:9000",
         "http://172.17.0.2:9000",
         "http://192.168.1.50:9000",
     ):
+        host, ips = resolve_pinned_inference_ips(addr, security_profile="default")
+        assert host and ips
         with pytest.raises(InferenceHostDenied):
-            resolve_pinned_inference_ips(addr)
+            resolve_pinned_inference_ips(addr, security_profile="strict")
 
     host, ips = resolve_pinned_inference_ips(
         "http://127.0.0.1:9000",
-        loopback_host_allowlist=("127.0.0.1",),
+        security_profile="strict",
+        trusted_internal_networks=("127.0.0.1/32",),
     )
     assert host == "127.0.0.1"
     assert ips == ["127.0.0.1"]
 
     host2, ips2 = resolve_pinned_inference_ips(
         "https://192.168.1.50:9000",
-        private_host_allowlist=("192.168.1.50",),
+        security_profile="strict",
+        trusted_internal_networks=("192.168.1.50/32",),
     )
     assert host2 == "192.168.1.50"
     assert ips2 == ["192.168.1.50"]
@@ -126,7 +110,8 @@ def test_private_loopback_and_mixed_dns_enforcement() -> None:
     with pytest.raises(InferenceHostDenied):
         resolve_pinned_inference_ips(
             "https://mixed.example.com:8443",
-            private_host_allowlist=("192.168.1.0/24",),
+            security_profile="strict",
+            trusted_internal_networks=("192.168.1.0/24",),
             resolver=lambda _host: ["192.168.1.10", "169.254.169.254"],
         )
 
@@ -159,8 +144,8 @@ async def test_live_pinned_transport_does_not_follow_302_redirect_to_metadata() 
     thread.start()
     try:
         transport = build_pinned_http_transport(
-            loopback_host_allowlist=("127.0.0.1",),
-            enforce_private_and_loopback=True,
+            security_profile="strict",
+            trusted_internal_networks=("127.0.0.1/32",),
         )
         async with httpx.AsyncClient(
             transport=transport,
@@ -168,8 +153,8 @@ async def test_live_pinned_transport_does_not_follow_302_redirect_to_metadata() 
             trust_env=False,
             timeout=5.0,
         ) as client:
-            resp = await client.get(f"http://127.0.0.1:{port}/health")
-            assert resp.status_code == 302
+            with pytest.raises(InferenceHostDenied, match="redirect"):
+                await client.get(f"http://127.0.0.1:{port}/health")
             assert hits == ["/health"]
     finally:
         server.shutdown()

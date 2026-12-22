@@ -3589,12 +3589,13 @@ if allocation then
   if allocation.state == 'unknown' then
     return cjson.encode({status='not_ready', reason='allocation_unknown', committed_mb=committed, lease_count=lease_count})
   end
-  if tonumber(allocation.budget_mb) ~= tonumber(ARGV[3])
+  local replace_policy = cold_owner_matches and lease_count == 0
+    and (allocation.state == 'unloaded' or allocation.state == 'cpu_fallback')
+  if not replace_policy and (tonumber(allocation.budget_mb) ~= tonumber(ARGV[3])
      or tonumber(allocation.eviction_priority) ~= tonumber(ARGV[5])
-     or tonumber(allocation.max_concurrency) ~= tonumber(ARGV[7]) then
+     or tonumber(allocation.max_concurrency) ~= tonumber(ARGV[7])) then
     return cjson.encode({status='config_mismatch', reason='allocation_config_mismatch', committed_mb=committed, lease_count=lease_count})
   end
-  concurrency_limit = tonumber(allocation.max_concurrency)
   if allocation.state == 'draining' or allocation.state == 'unloading' then
     return cjson.encode({status='transition_in_progress', reason='allocation_' .. allocation.state, committed_mb=committed, lease_count=lease_count})
   end

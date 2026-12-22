@@ -53,7 +53,7 @@ function makeTrialJob(overrides: Partial<TrainerTrialJobOut> = {}): TrainerTrial
     artifact: `ghcr.io/yoao-labs/trainer-libreyolo@sha256:${"a".repeat(64)}`,
     package_path: null,
     source_tier: "third_party",
-    security_profile: "lan",
+    security_profile: "default",
     auto_enable: true,
     target_resource_id: null,
     status: "queued",

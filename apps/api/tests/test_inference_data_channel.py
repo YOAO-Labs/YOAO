@@ -863,6 +863,12 @@ async def test_admin_inference_data_channels_router_lifecycle(
 
 @pytest.fixture
 async def pending_batch_channel(tmp_path, monkeypatch, db_session, super_admin):
+    from yoao_inference_contract.master_key import (
+        DERIVED_CREDENTIAL_FILE_ENV_VAR,
+        MASTER_KEY_ENV_VAR,
+        MASTER_KEY_FILE_ENV_VAR,
+        generate_master_key,
+    )
     from yoao_inference_contract.routing import (
         RoutingScopeStatusResult,
         RoutingScopeView,
@@ -876,13 +882,17 @@ async def pending_batch_channel(tmp_path, monkeypatch, db_session, super_admin):
     monkeypatch.setattr(
         settings, "plugin_deploy_operations_dir", str(tmp_path / "private")
     )
+    monkeypatch.setattr(settings, "yoao_data_dir", str(tmp_path / "data"))
+    monkeypatch.setattr(settings, "yoao_master_key", "")
+    monkeypatch.setattr(settings, "yoao_master_key_file", "")
+    monkeypatch.setenv(MASTER_KEY_ENV_VAR, generate_master_key())
+    monkeypatch.delenv(MASTER_KEY_FILE_ENV_VAR, raising=False)
+    monkeypatch.delenv(DERIVED_CREDENTIAL_FILE_ENV_VAR, raising=False)
     monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "")
-    monkeypatch.setenv("PLUGIN_CHANNEL_CAPABILITY_DIR", str(tmp_path / "channel"))
-    monkeypatch.setenv("PLUGIN_SCHEDULE_CAPABILITY_DIR", str(tmp_path / "schedule"))
     plugin_control_access.initialize_control_capabilities()
 
     def headers(role):
-        token = (tmp_path / role / "token").read_text().strip()
+        token = plugin_control_access.derived_capability_file(role).read_text().strip()
         return {"Authorization": f"Bearer {token}"}
 
     actor, _ = super_admin
@@ -1291,8 +1301,12 @@ async def test_batch_worker_and_single_share_live_generation_and_revocation(
 
 
 def test_batch_route_failure_does_not_use_local_store(tmp_path, monkeypatch):
+    from yoao_inference_contract.master_key import DERIVED_CREDENTIAL_FILE_ENV_VAR
+
     monkeypatch.setenv("PLUGIN_CONTROL_API_URL", "http://api:8000")
-    monkeypatch.setenv("PLUGIN_CHANNEL_CAPABILITY_DIR", str(tmp_path / "missing"))
+    monkeypatch.setenv(
+        DERIVED_CREDENTIAL_FILE_ENV_VAR, str(tmp_path / "missing" / "channel.cap")
+    )
     store = InferenceDataChannelStore(tmp_path / "channels")
     registry_id = uuid.uuid4()
     channel = store.authorize_channel(

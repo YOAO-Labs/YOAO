@@ -199,7 +199,7 @@ def evaluate_installation_update_status(
     upstream_device: str | None = None,
     installed_asset_manifest_sha256: str | None = None,
     upstream_asset_manifest_sha256: str | None = None,
-    security_profile: str = "lan",
+    security_profile: str = "default",
     has_remote_ssh_auth: bool = False,
     is_ssh_managed: bool = False,
     offline: bool = False,

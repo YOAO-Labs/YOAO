@@ -51,7 +51,8 @@ from app.services.plugin_catalog_sync import (
     sync_official_plugin_catalog,
 )
 from app.services.plugin_egress_settings import (
-    get_plugin_catalog_allowlisted_hosts,
+    get_inference_security_profile,
+    get_trusted_internal_networks,
 )
 from app.services.plugin_url_inspector import (
     PluginUrlInspectResponse,
@@ -557,12 +558,9 @@ async def list_manageable_plugin_instances(
         log.warning("Failed to list manageable inference plugins", exc_info=True)
 
     try:
-        from app.services.plugin_egress_settings import (
-            get_effective_inference_security_profile,
-        )
         from app.services.trainer_plugins import verify_record_qualification_evidence
 
-        strict_profile = get_effective_inference_security_profile() == "strict"
+        strict_profile = get_inference_security_profile() == "strict"
         trainers = await TrainerPluginsPostgresData(db).list_plugins(
             include_retired=False
         )
@@ -1113,8 +1111,13 @@ async def inspect_third_party_plugin_url(
 ) -> PluginUrlInspectResponse:
     """Offline-safe preflight inspection of a third-party plugin repository or manifest URL."""
     _ = request
-    allowlisted = await get_plugin_catalog_allowlisted_hosts(db)
-    return await inspect_plugin_url(payload.source_url, allowlisted_hosts=allowlisted)
+    _ = db
+    return await inspect_plugin_url(
+        payload.source_url,
+        allow_internal=_user.role == UserRole.SUPER_ADMIN,
+        security_profile=get_inference_security_profile(),
+        trusted_internal_networks=get_trusted_internal_networks(),
+    )
 
 
 @router.get(

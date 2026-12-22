@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { adminFormatAdaptersApi, type FormatAdapterPluginRecord } from "@/api/adminFormatAdapters";
 import { ApiError } from "@/api/client";
+import { pluginSettingsApi } from "@/api/pluginSettings";
 import { settingsApi, type SystemSettingsResponse } from "@/api/settings";
 import { useAuthStore } from "@/stores/authStore";
 import { SystemSettingsSection } from "./SystemSettingsSection";
@@ -193,6 +194,17 @@ describe("SystemSettingsSection", () => {
     });
     vi.spyOn(settingsApi, "getSystem").mockResolvedValue(MOCK_RESPONSE);
     vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue(MOCK_BUILTIN_FORMATS);
+    vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
+      version: "v1-default",
+      readiness: {
+        plugin_security_profile: "default",
+        trusted_internal_networks: [],
+        training_enabled: true,
+        training_heartbeat_timeout_seconds: 60,
+        notification_channel_verify_rate_limit_per_minute: 5,
+        notification_channel_sweep_interval_seconds: 10,
+      },
+    });
   });
 
   afterEach(() => {

@@ -180,9 +180,9 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
     vi.spyOn(notificationsApi, "updatePreference").mockResolvedValue({ ok: true });
     vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
       version: "v1",
-      allowlists: [],
       readiness: {
-        notification_channel_encryption_key_configured: true,
+        plugin_security_profile: "default",
+        trusted_internal_networks: [],
         training_enabled: true,
         training_heartbeat_timeout_seconds: 60,
         notification_channel_verify_rate_limit_per_minute: 5,

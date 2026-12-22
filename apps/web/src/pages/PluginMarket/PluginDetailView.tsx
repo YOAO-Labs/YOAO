@@ -1497,14 +1497,6 @@ export function PluginDetailView({
                             />
                           )}
                         </div>
-                        {!isBuiltinFormat && item.category !== "format_adapter" && !isNotif && (
-                          <Link
-                            to="/settings/system#plugin-egress-allowlists"
-                            className="text-xs text-foreground underline underline-offset-2"
-                          >
-                            配置系统出网白名单
-                          </Link>
-                        )}
                       </div>
                     )}
 

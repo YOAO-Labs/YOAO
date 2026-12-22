@@ -8,7 +8,6 @@ from collections import defaultdict
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 
-from yoao_protocol_v2.backend_auth import managed_provider
 from yoao_protocol_v2.model_metadata import ModelMetadataResponse, classes_digest
 from yoao_inference_contract.topology import to_record
 from yoao_inference_contract.plugin_assets import (
@@ -502,10 +501,7 @@ async def list_catalog(
                 if (
                     policy is None
                     or not policy.auth_token_length_valid
-                    or (
-                        policy.auth_method != "token"
-                        and managed_provider(policy.auth_method) != "yolo"
-                    )
+                    or policy.auth_method != "token"
                 ):
                     code, reason = (
                         "authentication_required",

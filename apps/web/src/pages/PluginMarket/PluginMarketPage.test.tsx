@@ -143,22 +143,9 @@ describe("PluginMarketPage", () => {
     vi.spyOn(notificationsApi, "updatePreference").mockResolvedValue({ ok: true });
     vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
       version: "v1",
-      allowlists: [
-        {
-          key: "personal_notification_egress_host_allowlist",
-          group: "notification_channel",
-          label: "个人自定义 Webhook 公网域名白名单",
-          env_var: "PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST",
-          description: "",
-          entries: [],
-          deployment_default: [],
-          source: "deployment",
-          updated_at: null,
-          updated_by: null,
-        },
-      ],
       readiness: {
-        notification_channel_encryption_key_configured: true,
+        plugin_security_profile: "default",
+        trusted_internal_networks: [],
         training_enabled: true,
         training_heartbeat_timeout_seconds: 60,
         notification_channel_verify_rate_limit_per_minute: 5,
@@ -388,7 +375,6 @@ describe("PluginMarketPage", () => {
       registry_id: "reg-1",
       pool_id: "pool-1",
       installation_id: null,
-      registration_mode: "external_backend",
       name: "remote-libreyolo",
       normalized_url: "http://192.168.1.100:8080",
       state: "connected",
@@ -1054,7 +1040,7 @@ describe("PluginMarketPage", () => {
       artifact: trainerDigest,
       package_path: null,
       source_tier: "third_party",
-      security_profile: "lan",
+      security_profile: "default",
       auto_enable: true,
       target_resource_id: null,
       status: "succeeded",
@@ -1472,49 +1458,22 @@ describe("PluginMarketPage", () => {
     const checkSpy = vi.spyOn(adminPluginDeploymentsApi, "checkNode").mockResolvedValue({
       deployment: "gpu-node-17",
       online: true,
-      overall_status: "action_required",
-      can_auto_onboard: true,
+      overall_status: "ready",
+      can_auto_onboard: false,
       endpoint_host: "172.26.1.17",
       checks: [
         {
-          key: "endpoint_allowlist",
-          label: "平台私网出站白名单",
-          status: "action_required",
-          message: "172.26.1.17 尚未加入白名单",
-          remediation: "点击一键放行",
+          key: "node_connectivity",
+          label: "节点连通性",
+          status: "ok",
+          message: "172.26.1.17 已就绪",
+          remediation: null,
         },
       ],
       suggested_gpu_arbiter_resources_json: null,
       active_db_ports: [18105],
       occupied_ports: [18100, 18105],
       free_ports: [18106],
-      loopback_allowlist_configured: true,
-    });
-
-    const onboardSpy = vi.spyOn(adminPluginDeploymentsApi, "onboardNode").mockResolvedValue({
-      deployment: "gpu-node-17",
-      actions_taken: ["已将 172.26.1.17 加入平台白名单"],
-      readiness: {
-        deployment: "gpu-node-17",
-        online: true,
-        overall_status: "ready",
-        can_auto_onboard: false,
-        endpoint_host: "172.26.1.17",
-        checks: [
-          {
-            key: "endpoint_allowlist",
-            label: "平台私网出站白名单",
-            status: "ok",
-            message: "172.26.1.17 已就绪",
-            remediation: null,
-          },
-        ],
-        suggested_gpu_arbiter_resources_json: null,
-        active_db_ports: [18105],
-        occupied_ports: [18100, 18105],
-        free_ports: [18106],
-        loopback_allowlist_configured: true,
-      },
     });
 
     const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
@@ -1589,11 +1548,9 @@ describe("PluginMarketPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /节点自检/ }));
     await waitFor(() => expect(checkSpy).toHaveBeenCalledWith("gpu-node-17"));
-    expect(await screen.findByText(/172\.26\.1\.17 尚未加入白名单/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /一键放行并接入/ }));
-    await waitFor(() => expect(onboardSpy).toHaveBeenCalledWith("gpu-node-17"));
-    expect(await screen.findByText("全部就绪")).toBeInTheDocument();
+    expect(await screen.findByText(/172\.26\.1\.17 已就绪/)).toBeInTheDocument();
+    expect(screen.getByText("全部就绪")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /一键放行并接入/ })).toBeNull();
 
     fireEvent.change(screen.getByLabelText(/容器镜像/), {
       target: { value: "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1" },

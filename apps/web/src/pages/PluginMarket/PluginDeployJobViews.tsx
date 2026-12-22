@@ -9,7 +9,6 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
-  Wrench,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -311,8 +310,8 @@ function RemoteNodeBootstrapPanel({ defaultOpen = false }: { defaultOpen?: boole
           </div>
 
           <p className="m-0 text-xs text-muted-foreground">
-            节点上报心跳后，点击上方「节点自检」可自动核验私网白名单、GPU Arbiter 显存账本与 Docker
-            仓库信任，并支持一键放行私网白名单。
+            节点上报心跳后，点击上方「节点自检」可自动核验节点连通性、GPU Arbiter 显存账本与 Docker
+            仓库信任。
           </p>
         </div>
       )}
@@ -355,7 +354,6 @@ export function DeployerStatusBanner({
   const pushToast = useToastStore((s) => s.push);
   const [acknowledging, setAcknowledging] = useState(false);
   const [checkingNode, setCheckingNode] = useState(false);
-  const [onboardingNode, setOnboardingNode] = useState(false);
   const [readinessReport, setReadinessReport] = useState<NodeReadinessCheckOut | null>(null);
 
   const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
@@ -410,30 +408,6 @@ export function DeployerStatusBanner({
       });
     } finally {
       setCheckingNode(false);
-    }
-  };
-
-  const handleOnboardNode = async () => {
-    if (!activeNode) return;
-    setOnboardingNode(true);
-    try {
-      const res = await adminPluginDeploymentsApi.onboardNode(activeNode.deployment);
-      setReadinessReport(res.readiness);
-      pushToast({
-        msg:
-          res.actions_taken.length > 0
-            ? res.actions_taken.join("；")
-            : `节点 ${activeNode.deployment} 平台白名单已就绪`,
-        kind: "success",
-      });
-      onRefreshStatus();
-    } catch (err) {
-      pushToast({
-        msg: err instanceof Error ? err.message : "一键放行接入失败",
-        kind: "error",
-      });
-    } finally {
-      setOnboardingNode(false);
     }
   };
 
@@ -534,18 +508,6 @@ export function DeployerStatusBanner({
               </Badge>
             </div>
             <div className="flex items-center gap-1.5">
-              {readinessReport.can_auto_onboard && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="primary"
-                  disabled={onboardingNode}
-                  onClick={() => void handleOnboardNode()}
-                >
-                  <Wrench size={12} />
-                  {onboardingNode ? "放行中…" : "一键放行并接入"}
-                </Button>
-              )}
               <Button
                 type="button"
                 size="xs"

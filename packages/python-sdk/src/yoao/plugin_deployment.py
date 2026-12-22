@@ -588,7 +588,6 @@ class LocalPluginDeployment:
                 )
         env = {
             "YOAO_PLUGIN_TOKEN_FILE": f"{data_target}/token",
-            "ROUTE_CONTROL_TOKEN_FILE": f"{data_target}/token",
             "YOAO_PLUGIN_DEVICE": self._binding(config).logical_device,
             "YOAO_PLUGIN_REGISTRY_ID": str(result.registry_id),
             **(

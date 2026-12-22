@@ -18,6 +18,18 @@ from typing import Literal, Mapping
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+_SDK_SRC = Path(__file__).resolve().parents[2] / "packages" / "python-sdk" / "src"
+if _SDK_SRC.is_dir() and str(_SDK_SRC) not in sys.path:
+    sys.path.insert(0, str(_SDK_SRC))
+
+from yoao_inference_contract.master_key import (  # noqa: E402
+    DERIVED_CREDENTIAL_FILE_ENV_VAR,
+    MasterKeyError,
+    derive_capability_token,
+    generate_master_key,
+    resolve_master_key_bytes,
+    write_derived_credential_file,
+)
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfig,
     _find_in_tree,
@@ -30,9 +42,9 @@ _UNIX_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
 _DOCKER_NETWORK_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 
 Mode = Literal["compose", "bare-metal"]
-SecurityProfile = Literal["strict", "lan"]
+SecurityProfile = Literal["default", "strict"]
 SecretKind = Literal[
-    "fernet", "token", "versioned_hmac", "ed25519_keyring", "jwt_secret"
+    "master_key", "fernet", "token", "versioned_hmac", "ed25519_keyring", "jwt_secret"
 ]
 
 _DEFAULT_INSECURE_SECRET_KEYS = frozenset(
@@ -112,46 +124,16 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         description="API media signing and embedded JWT secret; never shared with domain or worker services.",
     ),
     CredentialSpec(
-        spec_id="plugin_deployer_runner_token",
+        spec_id="yoao_master_key",
         capability="core",
-        kind="token",
-        primary_var="PLUGIN_DEPLOYER_RUNNER_TOKEN",
-        file_var="PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
+        kind="master_key",
+        primary_var="YOAO_MASTER_KEY",
+        file_var="YOAO_MASTER_KEY_FILE",
         paired_file_vars=(),
-        filename="plugin_deployer_runner_token",
-        consumers=("api", "plugin-deployer"),
-        description="Scoped bearer token for the authorized local plugin deployer runner; never shared with general workers or granted general super_admin access.",
-    ),
-    CredentialSpec(
-        spec_id="inference_plugin_key",
-        capability="inference",
-        kind="fernet",
-        primary_var="INFERENCE_PLUGIN_ENCRYPTION_KEY",
-        file_var="INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
-        paired_file_vars=(),
-        filename="inference_plugin_encryption_key",
-        consumers=(
-            "api",
-            "inference",
-            "celery-worker",
-            "celery-worker-gpu",
-            "celery-worker-cpu",
-            "celery-worker-gpu-control",
-        ),
+        filename="master.key",
+        consumers=("api",),
         encryption_at_rest=True,
-        description="Fernet keyring for inference plugin Bearer tokens at rest.",
-    ),
-    CredentialSpec(
-        spec_id="notification_channel_key",
-        capability="notifications",
-        kind="fernet",
-        primary_var="NOTIFICATION_CHANNEL_ENCRYPTION_KEY",
-        file_var="NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
-        paired_file_vars=(),
-        filename="notification_channel_encryption_key",
-        consumers=("api", "celery-worker"),
-        encryption_at_rest=True,
-        description="Fernet keyring for external notification channel and personal channel secrets.",
+        description="Authoritative root master key for HKDF-SHA256 derivation; mounted only to api.",
     ),
     CredentialSpec(
         spec_id="notification_publication_token",
@@ -384,39 +366,6 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         active_kid_var="GPU_LIFECYCLE_ACTIVE_SIGNING_KID",
         public_keys_filename="gpu_lifecycle_verify_public_keys.json",
         description="Ed25519 private signing keyring for GPU lifecycle tokens; plugins receive only public keys.",
-    ),
-    CredentialSpec(
-        spec_id="training_executor_token",
-        capability="training",
-        kind="token",
-        primary_var="TRAINING_EXECUTOR_TOKEN",
-        file_var="TRAINING_EXECUTOR_TOKEN_FILE",
-        paired_file_vars=(),
-        filename="training_executor_token",
-        consumers=("api", "celery-worker", "training-executor"),
-        description="Paired credential between platform training control plane and node executor.",
-    ),
-    CredentialSpec(
-        spec_id="training_lease_signing_key",
-        capability="training",
-        kind="versioned_hmac",
-        primary_var="TRAINING_LEASE_SIGNING_KEY",
-        file_var="TRAINING_LEASE_SIGNING_KEY_FILE",
-        paired_file_vars=(),
-        filename="training_lease_signing_key",
-        consumers=("api", "celery-worker"),
-        description="Server-only versioned HMAC keyring for training lease claim tokens (never given to nodes).",
-    ),
-    CredentialSpec(
-        spec_id="training_preview_lease_signing_key",
-        capability="training",
-        kind="versioned_hmac",
-        primary_var="TRAINING_PREVIEW_LEASE_SIGNING_KEY",
-        file_var="TRAINING_PREVIEW_LEASE_SIGNING_KEY_FILE",
-        paired_file_vars=(),
-        filename="training_preview_lease_signing_key",
-        consumers=("api", "celery-worker"),
-        description="Server-only versioned HMAC keyring for CPU augmentation preview lease tokens (never given to nodes).",
     ),
 )
 
@@ -1131,7 +1080,14 @@ def check_credentials(
                     warnings.append(
                         f"{spec.file_var} uses a relative path ({raw_file_path}); use an absolute path so services starting from subdirectories can locate it."
                     )
-            if spec.kind == "fernet" and not is_valid_fernet_keyring(value):
+            if spec.kind == "master_key":
+                try:
+                    resolve_master_key_bytes(
+                        environ={"YOAO_MASTER_KEY": value}, auto_create=False
+                    )
+                except MasterKeyError as exc:
+                    errors.append(f"{spec.spec_id} invalid master key: {exc}")
+            elif spec.kind == "fernet" and not is_valid_fernet_keyring(value):
                 errors.append(
                     f"{spec.spec_id} does not contain a valid Fernet key or comma-separated keyring."
                 )
@@ -1164,7 +1120,7 @@ def check_credentials(
                 errors.append(
                     f"JWT isolation violation: {spec.spec_id} reuses SECRET_KEY. Generate an independent credential."
                 )
-            if spec.kind in {"fernet", "token", "versioned_hmac"}:
+            if spec.kind in {"master_key", "fernet", "token", "versioned_hmac"}:
                 resolved_values[spec.spec_id] = value
 
             for paired_var in spec.paired_file_vars:
@@ -1285,6 +1241,30 @@ def check_credentials(
         if cfg is not None
         else (secrets_dir.parent / "plugin-deployer-state").resolve()
     )
+    resolved_data_dir = (
+        cfg.data_dir
+        if cfg is not None
+        else (
+            Path(env_map["YOAO_DATA_DIR"]).expanduser().resolve()
+            if env_map.get("YOAO_DATA_DIR", "").strip()
+            else secrets_dir.parent
+        )
+    )
+    explicit_derived = env_map.get(DERIVED_CREDENTIAL_FILE_ENV_VAR, "").strip()
+    derived_deployer_path = (
+        Path(explicit_derived).expanduser().resolve()
+        if explicit_derived
+        else (resolved_data_dir / "derived-capabilities" / "deployer-runner.cap")
+    )
+    deployer_cap_ok = False
+    if derived_deployer_path.exists():
+        deployer_perm_err = check_secret_file_permissions(derived_deployer_path)
+        if deployer_perm_err:
+            errors.append(deployer_perm_err)
+        else:
+            deployer_cap_ok = bool(
+                derived_deployer_path.read_text(encoding="utf-8").strip()
+            )
     host_runner_summary = {
         "deployment_name": env_map.get(
             "PLUGIN_DEPLOYER_DEPLOYMENT_NAME", "local"
@@ -1304,11 +1284,8 @@ def check_credentials(
         ).strip(),
         "state_root": raw_state_root or str(default_state_root),
         "allowed_build_roots": parsed_build_roots,
-        "token_configured": any(
-            item["spec_id"] == "plugin_deployer_runner_token"
-            and item["status"] == "configured"
-            for item in generated_items
-        ),
+        "derived_credential_file": str(derived_deployer_path),
+        "token_configured": deployer_cap_ok,
     }
 
     return {
@@ -1332,7 +1309,7 @@ def initialize_credentials(
     env_file: Path | None = None,
     secrets_dir: Path | None = None,
     mode: Mode = "compose",
-    security_profile: SecurityProfile = "lan",
+    security_profile: SecurityProfile = "default",
     capabilities: tuple[str, ...] = ("core", "format", "notifications", "connectors"),
     existing_data: bool = False,
     dry_run: bool = False,
@@ -1366,19 +1343,8 @@ def initialize_credentials(
     preserved: list[str] = []
     paired_assignments: dict[str, str] = {}
 
-    if "PLUGIN_SECURITY_PROFILE" not in env_map:
-        effective_init_profile: SecurityProfile = (
-            "strict" if existing_data else security_profile
-        )
-        updates["PLUGIN_SECURITY_PROFILE"] = effective_init_profile
-        if "PLUGIN_LAN_POLICY_ENABLED" not in env_map:
-            updates["PLUGIN_LAN_POLICY_ENABLED"] = (
-                "true"
-                if (effective_init_profile == "lan" and not existing_data)
-                else "false"
-            )
-    elif "PLUGIN_LAN_POLICY_ENABLED" not in env_map:
-        updates["PLUGIN_LAN_POLICY_ENABLED"] = "false"
+    if "PLUGIN_SECURITY_PROFILE" not in env_map and security_profile == "strict":
+        updates["PLUGIN_SECURITY_PROFILE"] = "strict"
 
     for spec in specs:
         value, source, spec_errors = _read_spec_state(spec, env_map)
@@ -1433,6 +1399,16 @@ def initialize_credentials(
         if spec.kind == "jwt_secret":
             new_secret = generate_token(48)
             updates[spec.primary_var] = new_secret
+            created.append(spec.spec_id)
+        elif spec.kind == "master_key":
+            new_master = generate_master_key()
+            if not dry_run:
+                _atomic_write_bytes(
+                    target_path, (new_master + "\n").encode("ascii"), mode=0o600
+                )
+            if spec.file_var:
+                updates[spec.file_var] = str(target_path)
+                updates[spec.primary_var] = ""
             created.append(spec.spec_id)
         elif spec.kind == "fernet":
             new_key = generate_fernet_key()
@@ -1578,6 +1554,36 @@ def initialize_credentials(
 
     if updates and not dry_run:
         write_env_file_atomic(env_file, updates)
+
+    if "core" in caps and not dry_run:
+        effective_env = {**env_map, **updates}
+        resolved_data_dir = (
+            cfg.data_dir
+            if cfg is not None
+            else (
+                Path(effective_env["YOAO_DATA_DIR"]).expanduser().resolve()
+                if effective_env.get("YOAO_DATA_DIR", "").strip()
+                else secrets_dir.parent
+            )
+        )
+        master_bytes = resolve_master_key_bytes(
+            environ=effective_env,
+            data_dir=resolved_data_dir,
+            auto_create=False,
+        )
+        cap_dir = resolved_data_dir / "derived-capabilities"
+        cap_issues = ensure_private_dir(cap_dir, create=True)
+        if cap_issues:
+            raise CredentialInitError("\n".join(cap_issues))
+        for scope, filename in (
+            ("schedule", "schedule.cap"),
+            ("channel", "channel.cap"),
+            ("deployer_runner", "deployer-runner.cap"),
+        ):
+            write_derived_credential_file(
+                cap_dir / filename,
+                derive_capability_token(master_bytes, scope),
+            )
 
     report = check_credentials(
         env_file=env_file,

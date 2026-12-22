@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -488,7 +488,6 @@ export function ConnectInferenceServiceModal({
       registry_id: inspected.existing_backend_id,
       pool_id: inspected.existing_pool_id ?? null,
       installation_id: null,
-      registration_mode: inspected.registration_mode ?? "external_backend",
       name:
         inspected.existing_backend_name ??
         (customName.trim() || inspected.suggested_name || inspected.normalized_url),
@@ -661,7 +660,6 @@ export function ConnectInferenceServiceModal({
       registry_id: conflict.existingRegistryId,
       pool_id: conflict.existingPoolId,
       installation_id: null,
-      registration_mode: inspectResult?.registration_mode ?? "external_backend",
       name: conflict.existingBackendName ?? (customName.trim() || normalizedUrl),
       normalized_url: normalizedUrl,
       state: "connected",
@@ -839,18 +837,14 @@ export function ConnectInferenceServiceModal({
       footer={
         connected ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {connected.registration_mode === "external_backend" ? (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => void handleDisconnect()}
-                disabled={disconnecting || bindingProject}
-              >
-                {disconnecting ? "正在解除连接…" : "解除连接"}
-              </Button>
-            ) : (
-              <span />
-            )}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => void handleDisconnect()}
+              disabled={disconnecting || bindingProject}
+            >
+              {disconnecting ? "正在解除连接…" : "解除连接"}
+            </Button>
             <div className="flex items-center gap-2">
               {connected.project_enabled && connected.project_id ? (
                 <Button
@@ -907,9 +901,6 @@ export function ConnectInferenceServiceModal({
                 已连接
               </Badge>
             )}
-            <Badge variant="outline">
-              {connected.registration_mode === "direct_plugin" ? "直连推理插件" : "外部推理服务"}
-            </Badge>
             {connected.reused_existing && <Badge variant="outline">复用既有实例</Badge>}
             {connected.device && <Badge variant="outline">{connected.device}</Badge>}
             {connected.version && (
@@ -1074,14 +1065,7 @@ export function ConnectInferenceServiceModal({
               支持直接输入 <span className="font-mono">192.168.1.100:8080</span> 或完整{" "}
               <span className="font-mono">http(s)://</span> 地址，自动读取{" "}
               <span className="font-mono">/health</span> 与{" "}
-              <span className="font-mono">/setup</span> 识别模型与设备。严格模式下可在{" "}
-              <Link
-                to="/settings/system#plugin-egress-allowlists"
-                className="text-foreground underline underline-offset-2"
-              >
-                插件安全设置
-              </Link>{" "}
-              查看放行策略。
+              <span className="font-mono">/setup</span> 识别模型与设备。
             </p>
             {errors.address && (
               <p id={`${addressId}-err`} className={REGISTER_FIELD_ERROR_CLASS}>
@@ -1202,14 +1186,6 @@ export function ConnectInferenceServiceModal({
                         <span className="font-mono text-foreground">{inspectResult.device}</span>
                       </span>
                     )}
-                    <span>
-                      模式：
-                      <span className="text-foreground">
-                        {inspectResult.registration_mode === "direct_plugin"
-                          ? "直连推理插件"
-                          : "外部推理服务"}
-                      </span>
-                    </span>
                   </div>
                   {inspectResult.models.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1263,7 +1239,7 @@ export function ConnectInferenceServiceModal({
               onClick={() => setAdvancedOpen((prev) => !prev)}
               className="flex w-full items-center justify-between text-left text-xs font-medium text-muted-foreground hover:text-foreground"
             >
-              <span>高级选项（自定义名称、访问令牌、并发与直连插件说明）</span>
+              <span>高级选项（自定义名称、访问令牌、并发与插件说明）</span>
               <Icon name={advancedOpen ? "chevDown" : "chevRight"} size={14} />
             </button>
 
@@ -1347,7 +1323,7 @@ export function ConnectInferenceServiceModal({
 
                 <div>
                   <label htmlFor={descId} className={REGISTER_LABEL_CLASS}>
-                    简介（直连插件选填）
+                    简介（选填）
                   </label>
                   <textarea
                     id={descId}

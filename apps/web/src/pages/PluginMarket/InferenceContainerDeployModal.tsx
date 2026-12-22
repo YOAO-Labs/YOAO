@@ -1831,7 +1831,7 @@ export function InferenceContainerDeployModal({
                       required
                     />
                     <span id={uvPackageHintId} className="text-xs text-muted-foreground">
-                      目录须包含 yoao-plugin.json 和 uv.lock 或 requirements.lock。
+                      目录须包含 manifest.json 和 uv.lock 或 requirements.lock。
                       {configuredBuildRoots?.length
                         ? `受控包根目录：${configuredBuildRoots.join("、")}`
                         : null}

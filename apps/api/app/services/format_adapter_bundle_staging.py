@@ -582,7 +582,9 @@ async def stage_url_format_adapter_bundle(
     *,
     url: str,
     uploaded_by_id: str,
-    allowlisted_hosts: frozenset[str] = frozenset(),
+    allow_internal: bool = False,
+    security_profile: str = "default",
+    trusted_internal_networks: tuple[str, ...] = (),
     base_dir: Path | None = None,
 ) -> StagedFormatAdapterBundleOut:
     cleaned_url = url.strip()
@@ -602,8 +604,18 @@ async def stage_url_format_adapter_bundle(
         download_url, filename, subdir_prefix = cleaned_url, leaf, None
 
     try:
-        resolve_source_layout(cleaned_url, allowlisted_hosts=allowlisted_hosts)
-        resolve_source_layout(download_url, allowlisted_hosts=allowlisted_hosts)
+        resolve_source_layout(
+            cleaned_url,
+            allow_internal=allow_internal,
+            security_profile=security_profile,
+            trusted_internal_networks=trusted_internal_networks,
+        )
+        resolve_source_layout(
+            download_url,
+            allow_internal=allow_internal,
+            security_profile=security_profile,
+            trusted_internal_networks=trusted_internal_networks,
+        )
     except ValueError as exc:
         raise FormatAdapterBundleError(
             f"bundle_{exc}",

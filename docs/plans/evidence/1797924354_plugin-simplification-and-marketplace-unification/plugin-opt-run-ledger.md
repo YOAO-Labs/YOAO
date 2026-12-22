@@ -126,3 +126,67 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
 | User-entered YOAO config fields (URL/token/port)   | ≥ 2 (`endpoint_url` + `auth_token`)       | **0** (vendor fields only)                                                                                                                                                                                                                                                        | PASS (`= 0`) |
 | Duplicate deliveries per `(operation_id, ch, uid)` | 0                                         | **0**                                                                                                                                                                                                                                                                             | PASS (`= 0`) |
 | Note on unverified live item                       | —                                         | Live external HTTP delivery to real production Feishu/DingTalk/WeCom/public webhook endpoints was not executed without vendor authorization (recorded as unverified per plan rule; verified end-to-end against real DB/API/encryption/worker with mocked HTTPS vendor transport). | Recorded     |
+
+---
+
+## Wave W2 — 推理协议、凭据和网络策略一次切换（含方案 A 吸收 `ui/yolo-setup-review` 后端调度）
+
+- **Target DB / Migration**: `bo0576 -> bo0577` (`0577_w2_protocol_master_key_policy_and_scheduling.py` + frozen SQL `0577_w2_protocol_master_key_policy_and_scheduling.sql`, plus `infra/docker/{m2b-runtime-grants,module-data-grants,ordinary-runtime-verify}.sql`).
+- **Sibling Repo Commits**:
+  - `third-party/Plugin-SDK` (`feat/w2-protocol-manifest-auth`): `ac6abe5`
+  - `third-party/YOAO-Plugins` (`feat/w2-protocol-manifest-auth`): `b059496` (82 files, +1208/-1318, 13 plugins verified via `validate-catalog.py --check`)
+  - `third-party/YOAO-Docs` (`feat/w2-protocol-manifest-auth`): `750e99f` (36 files, 861 routes, 694 env vars, all docs checks + VitePress build passed)
+
+### Baseline vs Candidate (W2 Comparison Gate)
+
+| Dimension                                                                                        | Baseline (`bo0576`)                                                                                                                                         | W2 Candidate (`bo0577`)                                                                                                                                         | Verdict  |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Manual plugin keys required for standard deploy                                                  | 6+ keys (`INFERENCE_PLUGIN_ENCRYPTION_KEY`, `NOTIFICATION_CHANNEL_ENCRYPTION_KEY`, `TRAINING_*`, `PLUGIN_DEPLOYER_RUNNER_TOKEN`, `PLUGIN_*_CAPABILITY_DIR`) | **0** (atomic `0600` `<data_dir>/master.key` auto-created + HKDF-SHA256 derived capabilities)                                                                   | PASS (0) |
+| Manual plugin allowlists / `PLUGIN_LAN_POLICY_ENABLED`                                           | 4 remaining plugin allowlists + `PLUGIN_LAN_POLICY_ENABLED` + `lan` profile                                                                                 | **0** (all 9 baseline plugin allowlists retired; `default`/`strict` + `TRUSTED_INTERNAL_NETWORKS` only; system settings keeps only storage connector allowlist) | PASS (0) |
+| Manual init / managed-auth endpoints                                                             | `GET/POST /admin/ml-integrations/managed-auth*`, `ML_MANAGED_BACKEND_URLS`, `managed:*` auth                                                                | **0** (`/managed-auth` returns `404`; single unified `direct_plugin` connect path)                                                                              | PASS (0) |
+| Legacy token env aliases accepted                                                                | `YOAO_PLUGIN_AUTH_TOKEN_FILE`, `ROUTE_CONTROL_TOKEN*`, `BACKEND_AUTH_DIR`, `YOLO_MANAGED_MODELS_TOKEN`, `AAP_*`                                             | **0** (`YOAO_PLUGIN_TOKEN_FILE` only; legacy aliases fail closed)                                                                                               | PASS (0) |
+| Anonymous retry after wrong token                                                                | Possible in legacy fallback paths                                                                                                                           | **0** (`auth_failed` stays in modal; `/setup` middleware rejects before route handler, 0 anonymous retries)                                                     | PASS (0) |
+| Duplicate registry on same service / credential loss                                             | Dual `external_backend`/`direct_plugin` split                                                                                                               | **0** (single protocol identity; `w2-cutover` re-encrypts + read-back verifies or marks `needs_reauth=true` without losing rows)                                | PASS (0) |
+| Local Plugin-SDK probe + first predict latency (`127.0.0.1:18121` tokenless / `18122` tokenized) | Multi-step allowlist + key setup + dual-mode probe                                                                                                          | Tokenless: probe `18.9 ms`, first predict `7.9 ms`; Tokenized: probe `13.5 ms`, first predict `7.6 ms`                                                          | PASS     |
+
+### Unit & Contract Gate
+
+- `third-party/Plugin-SDK`: JS `node --test` **6/6 passed**; Python pytest **362/362 passed** (excluding optional `cv2` mask test).
+- `third-party/YOAO-Plugins`: `validate-catalog.py --check` **13/13 plugins passed**; `test_catalog_artifacts.py`, `test_fetch_contracts.py`, `test_build_libreyolo_candidate.py`, `libreyolo/test_release_manifest.py`, `sam3/test_runtime_config.py`, `rapidocr/test_validate_managed_lifecycle.py` (16), `onnxtools` (13), `trainer/{ultralytics,libreyolo}` (9) all passed.
+- Main repo OpenAPI & SDK: `pnpm openapi:export`, `pnpm openapi:check`, `pnpm codegen` PASS; `packages/python-sdk` `test_openapi_contract.py` + `test_plugin_uv.py` **27/27 passed**.
+- Main repo API / Inference / Training-Executor / Ops pytest:
+  - `test_w2_protocol_master_key_policy.py` (6), `test_plugin_scheduling.py` (2), `test_inference_plugin_credential_encryption.py`, `test_inference_egress_governance.py`, `../inference/tests/test_backend_transport.py`, `../inference/tests/test_routing.py` (34), `apps/training-executor/tests/test_trainer_trial_execution.py` (8) — **100% passed**.
+  - API Batch A (`test_plugin_control_access.py`, `test_inference_address_connect.py`, `test_inference_data_channel.py`, `test_format_adapter_stdio.py`, `test_trainer_trial_qualification.py`) — **54/54 passed**.
+  - API Batch B (`test_runtime_topology_manifest.py`, `test_plugin_offline_bundle.py`, `test_plugin_target_artifacts.py`, `test_plugin_runner_identity.py`, `test_plugin_deployments.py`, `test_plugin_updates.py`, `test_plugin_ssh_deploy.py`) — **163/163 passed**.
+  - Notification & Ops suites (`test_notification*.py`, `scripts/tests/test_yoao_init.py`, `test_yoao_host.py`, `test_compose_mail.py`) — **100% passed**.
+- Main repo Web: `pnpm --filter web typecheck` PASS, `pnpm --filter web lint:css-tokens` PASS, `pnpm --filter web lint` PASS, affected Vitest **143/143 passed**.
+
+### Live Verification & Defects Caught/Fixed Before Closure
+
+1. **Real `bo0576 -> bo0577` Upgrade + Offline `w2-cutover` Drill (`yoao_wt_0afce056643c7cb2_dev`)**:
+   - Upgraded cleanly `bo0576 -> bo0577 (head)`.
+   - Exercised `scripts/ops/yoao-init.py w2-cutover --dsn ... --master-key-file ... --legacy-inference-key ... --legacy-notification-key ... --json`: migrated valid inference & notification rows with read-back decrypt verification, marked unconvertible rows `needs_reauth=true` / `disconnected`, verified idempotent re-entry (`migrated: 0, already_migrated: 1`), and verified wrong `YOAO_MASTER_KEY` fails closed (`rc=1`, `MasterKeyMismatchError`).
+   - **Live defects caught & fixed**:
+     - `master_key.py` concurrent atomic creation race (switched to temp file + `fsync` + `os.link`).
+     - `public.system_settings.value_type` NOT NULL violation in `app/core/master_key.py` and `scripts/ops/yoao-init.py`.
+     - `apps/api/app/main.py` wrong import (`app.db.session` -> `app.db.base`).
+     - Hardened runtime role `aap_app` permission denied on `public.system_settings` -> added 4 module-scoped `SECURITY DEFINER` RPCs in `bo0577` and registered them in `infra/docker/{m2b-runtime-grants,module-data-grants,ordinary-runtime-verify}.sql`.
+     - `yoao_learning_v1.trainer_trial_jobs` stale `CHECK (security_profile IN ('lan', 'strict'))` & 3 stale `"lan"` comparisons in `training_runs.py` / `plugin_update_service.py` / `admin_plugin_deployments.py`.
+     - `InferenceExtensionV1` missing `weight_plan` for layered `uv_venv` manifests; `probe_remote_ssh_fingerprint` stale `enforce_private_and_loopback` kwarg; `e2e_fixture_backend.py` stale `ROUTE_CONTROL_TOKEN`.
+     - `personal_drivers/transport.py` `_PinnedTransport` unwrapped `httpcore` stream causing `AsyncByteStream` assertion on live HTTPS probe -> wrapped in `_PinnedResponseStream`.
+2. **Isolated Live Stack (`dev:worktree`, `:3100`/`:8100` + 3 Celery Workers, ZERO manual plugin keys/allowlists)**:
+   - Verified auto-created `data/master.key` (`0o600`), `data/derived-capabilities/{schedule,channel,deployer-runner}.cap` (`0o600`), and DB `master_key_fingerprint` (`33b668aec42ceab3...`).
+   - Verified `/admin/ml-integrations/managed-auth` -> `404`, `PUT /settings/plugins/allowlists` -> `404`, `GET /settings/plugins` -> `default` with zero allowlists.
+   - Verified live cross-scope isolation: `schedule.cap` rejected (`401`) on `POST /admin/plugin-deployments/runners/claim`, while `deployer-runner.cap` authenticated cleanly.
+   - Verified two real `Plugin-SDK` services (`127.0.0.1:18121` tokenless loopback, `127.0.0.1:18122` `YOAO_PLUGIN_TOKEN_FILE` with public `/health` 200 and protected `/setup` & `/predict` 403): inspect, auth_required, auth_failed (0 anonymous retries), valid token ready, predict, strict mode denials & `TRUSTED_INTERNAL_NETWORKS` gating.
+   - Verified HKDF notification encryption + live probe + distinct training/preview HMAC derivation.
+   - Note: `dev:worktree --mode dev` runs API/Web/Celery without standalone `yoao_inference` sidecar; full Postgres `connect` / `disable` / `reconnect` / `configure_scheduling` transitions were verified against real Postgres `bo0577` in `test_inference_address_connect.py` and `test_plugin_scheduling.py`.
+3. **Live Browser Verification (`agent-browser --session w2-verify`, `super_admin`, 0 console errors) & Temporary Review Screenshots (Design Gate PASS)**:
+   - `scratch/w2-01-settings-allowlists.png`: `/settings/system` allowlists tab shows only `1 组连接器出网白名单` (`存储连接器主机白名单`), flat layout, zero plugin allowlists.
+   - `scratch/w2-02-settings-ml-ops.png`: `/settings/system` model ops tab shows clean flat Compose rows, zero managed-auth controls.
+   - `scratch/w2-03-settings-runtime.png`: `/settings/system` runtime baseline tab shows clean flat read-only table, zero `PLUGIN_LAN_POLICY_ENABLED` banner.
+   - `scratch/w2-04-connect-tokenless-ready.png`: `ConnectInferenceServiceModal` probing `127.0.0.1:18121` -> `检测通过 8 ms` without asking for Bearer Token, no `registration_mode` badge.
+   - `scratch/w2-05-connect-auth-required.png`: Probing `127.0.0.1:18122` -> `需要认证 6 ms` cleanly expands Bearer Token field when `/health` is 200 and `/setup` requires auth.
+   - `scratch/w2-06-connect-auth-failed.png`: Wrong token -> `服务认证失败 6 ms` stays in modal with clear non-fallback message (`不会降级为匿名连接`).
+   - `scratch/w2-07-connect-auth-ready.png`: In-place token correction -> `检测通过 9 ms`, `连接并启用` enabled immediately.
+   - All 7 screenshots inspected via `read_file`: flat sections, semantic `--sc-*`/Tailwind tokens, zero nested cards, zero console errors. Temporary live processes (`dev:worktree`, mock plugins, browser session) retired cleanly.

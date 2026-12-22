@@ -751,16 +751,14 @@ def resolve_uv_package_metadata(
         raise OfflineBundleError(str(exc)) from exc
 
     manifest_doc: dict[str, Any] = {}
-    for candidate_name in ("yoao-plugin.json", "plugin-manifest.json"):
-        candidate = validated.package_dir / candidate_name
-        if candidate.is_file() and not candidate.is_symlink():
-            try:
-                loaded = json.loads(candidate.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    manifest_doc = loaded
-            except (OSError, ValueError):
-                pass
-            break
+    candidate = validated.package_dir / "manifest.json"
+    if candidate.is_file() and not candidate.is_symlink():
+        try:
+            loaded = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                manifest_doc = loaded
+        except (OSError, ValueError):
+            pass
 
     details = _extract_manifest_details_from_doc(manifest_doc)
     assert validated.manifest.entrypoint is not None
@@ -1062,7 +1060,7 @@ def build_manual_install_plan(
         lock_rel = f"package/{normalized_lock_name or 'uv.lock'}"
         planned_files.append(
             {
-                "path": "package/yoao-plugin.json",
+                "path": "package/manifest.json",
                 "role": "uv_plugin_manifest",
                 "size_bytes": None,
                 "sha256": None,
@@ -1418,9 +1416,7 @@ async def resolve_plugin_delivery_target(
             for root in allowed_build_roots:
                 for rel_cand in uv_candidates:
                     cand = Path(root) / rel_cand
-                    if (cand / "yoao-plugin.json").is_file() or (
-                        cand / "plugin-manifest.json"
-                    ).is_file():
+                    if (cand / "manifest.json").is_file():
                         matched_pkg_path = cand
                         resolved_uv_dir_label = rel_cand
                         break
@@ -1974,10 +1970,7 @@ def write_offline_bundle_tar_gz_to_path(
                 mode=0o644,
             )
         else:
-            has_manifest_file = any(
-                p in staged_specs
-                for p in ("package/yoao-plugin.json", "package/plugin-manifest.json")
-            )
+            has_manifest_file = "package/manifest.json" in staged_specs
             has_lock_file = any(
                 p in staged_specs
                 for p in ("package/uv.lock", "package/requirements.lock")
@@ -2380,10 +2373,7 @@ def verify_offline_bundle_tar_gz_path(
             if required_container not in listed_paths:
                 raise OfflineBundleError(f"容器离线包缺件：{required_container}")
     else:
-        has_pkg_manifest = any(
-            p in listed_paths
-            for p in ("package/yoao-plugin.json", "package/plugin-manifest.json")
-        )
+        has_pkg_manifest = "package/manifest.json" in listed_paths
         has_lock = any(
             p in listed_paths for p in ("package/uv.lock", "package/requirements.lock")
         )

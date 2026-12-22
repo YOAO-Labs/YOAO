@@ -37,6 +37,7 @@ watched_tags = ["*"]
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/cancel-prepared" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets" = { status = "covered" }
 "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets" = { status = "covered" }
+"PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/trained-models/{version_id}/deployments/{deployment_id}/stop-references" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/trained-models/{version_id}/deployments/{deployment_id}/retire" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/tasks/{task_id}/predictions/{prediction_id}/mask-content/{shape_index}" = { status = "uncovered", reason = "not-implemented" }
@@ -662,13 +663,11 @@ watched_tags = ["*"]
 
 "GET /api/v1/projects/{project_id}/guide-assets/content" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/guide-assets/upload" = { status = "covered" }
-"GET /api/v1/admin/ml-integrations/managed-auth" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/items/{item_id}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/items/{item_id}/preview" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/scene-options" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/workbench" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/training-versions" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/ml-integrations/managed-auth/initialize" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/datasets/{dataset_id}/lifecycle" = { status = "covered" }
 "POST /api/v1/datasets/{dataset_id}/lifecycle-preview" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/training-datasets/{version_id}/storage-pin" = { status = "uncovered", reason = "not-implemented" }
@@ -850,8 +849,6 @@ watched_tags = ["*"]
 "POST /api/v1/annotations/{annotation_id}/comment-attachments/upload" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/bug_reports/screenshot/upload" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/settings/plugins" = { status = "uncovered", reason = "not-implemented" }
-"PUT /api/v1/settings/plugins/allowlists" = { status = "uncovered", reason = "not-implemented" }
-"DELETE /api/v1/settings/plugins/allowlists/{key}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/plugins/catalog" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/plugins/custom-catalog" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/plugins/catalog/sync" = { status = "uncovered", reason = "not-implemented" }

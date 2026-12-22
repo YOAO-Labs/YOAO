@@ -715,10 +715,10 @@ async def count_inflight_runs_for_trainer(
 
 def _is_strict_security_profile() -> bool:
     from app.services.plugin_egress_settings import (
-        get_effective_inference_security_profile,
+        get_inference_security_profile,
     )
 
-    return get_effective_inference_security_profile() == "strict"
+    return get_inference_security_profile() == "strict"
 
 
 async def ensure_trainer_can_enable(

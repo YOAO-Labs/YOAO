@@ -85,6 +85,17 @@ class PersonalPublicHttpsTransport:
             retries=0,
         )
 
+        class _PinnedResponseStream(httpx.AsyncByteStream):
+            def __init__(self, inner: Any) -> None:
+                self._inner = inner
+
+            async def __aiter__(self):
+                async for part in self._inner:
+                    yield part
+
+            async def aclose(self) -> None:
+                await self._inner.aclose()
+
         class _PinnedTransport(httpx.AsyncBaseTransport):
             async def handle_async_request(
                 self, request: httpx.Request
@@ -105,7 +116,7 @@ class PersonalPublicHttpsTransport:
                 return httpx.Response(
                     status_code=hc_resp.status,
                     headers=hc_resp.headers,
-                    stream=hc_resp.stream,
+                    stream=_PinnedResponseStream(hc_resp.stream),
                     extensions=hc_resp.extensions,
                 )
 

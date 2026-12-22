@@ -596,7 +596,36 @@ def _is_hard_blocked_url_host(hostname: str) -> bool:
     )
 
 
-def _host_in_allowlist(hostname: str, allowlisted_hosts: frozenset[str]) -> bool:
+def _is_rfc1918_or_loopback_host(hostname: str) -> bool:
+    candidate = hostname.strip().lower().rstrip(".")
+    stripped_v6 = (
+        candidate[1:-1]
+        if candidate.startswith("[") and candidate.endswith("]")
+        else candidate
+    )
+    if candidate == "localhost" or candidate.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(stripped_v6)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.is_loopback:
+            return True
+        return False
+    return addr.is_loopback or any(
+        addr in net
+        for net in (
+            ipaddress.IPv4Network("10.0.0.0/8"),
+            ipaddress.IPv4Network("172.16.0.0/12"),
+            ipaddress.IPv4Network("192.168.0.0/16"),
+        )
+    )
+
+
+def _host_in_allowlist(
+    hostname: str, allowlisted_hosts: frozenset[str] | tuple[str, ...]
+) -> bool:
     if not allowlisted_hosts or _is_hard_blocked_url_host(hostname):
         return False
     candidate = hostname.strip().lower().rstrip(".")
@@ -643,7 +672,11 @@ def _host_in_allowlist(hostname: str, allowlisted_hosts: frozenset[str]) -> bool
 
 
 def resolve_source_layout(
-    raw_url: str, *, allowlisted_hosts: frozenset[str] = frozenset()
+    raw_url: str,
+    *,
+    allow_internal: bool = False,
+    security_profile: str = "default",
+    trusted_internal_networks: tuple[str, ...] | frozenset[str] = (),
 ) -> ResolvedSourceLayout:
     """Resolve GitHub shorthand, repo URL, tree subpath URL, or raw manifest.json URL."""
     cleaned = raw_url.strip()
@@ -684,10 +717,18 @@ def resolve_source_layout(
         raise ValueError("url_sensitive_query_refused")
 
     host_lower = parsed.hostname.lower().rstrip(".")
-    is_allowlisted = _host_in_allowlist(host_lower, allowlisted_hosts)
-    if parsed.scheme != "https" and not is_allowlisted:
+    if _is_hard_blocked_url_host(host_lower):
+        raise ValueError("host_denied")
+    is_trusted_internal = allow_internal and (
+        (security_profile == "default" and _is_rfc1918_or_loopback_host(host_lower))
+        or (
+            security_profile == "strict"
+            and _host_in_allowlist(host_lower, trusted_internal_networks)
+        )
+    )
+    if parsed.scheme != "https" and not is_trusted_internal:
         raise ValueError("insecure_http_refused")
-    if not is_allowlisted and is_forbidden_public_host(host_lower):
+    if not is_trusted_internal and is_forbidden_public_host(host_lower):
         raise ValueError("host_denied")
 
     path_parts = [p for p in parsed.path.split("/") if p]
@@ -780,12 +821,19 @@ _contrast_ratio_hex = contrast_ratio_hex
 async def inspect_plugin_url(
     raw_url: str,
     *,
-    allowlisted_hosts: frozenset[str] = frozenset(),
+    allow_internal: bool = False,
+    security_profile: str = "default",
+    trusted_internal_networks: tuple[str, ...] | frozenset[str] = (),
     fetcher: UrlFetcher = default_http_fetcher,
 ) -> PluginUrlInspectResponse:
     """Inspect a third-party plugin URL offline-safely without executing any remote code."""
     try:
-        layout = resolve_source_layout(raw_url, allowlisted_hosts=allowlisted_hosts)
+        layout = resolve_source_layout(
+            raw_url,
+            allow_internal=allow_internal,
+            security_profile=security_profile,
+            trusted_internal_networks=trusted_internal_networks,
+        )
     except ValueError as exc:
         code = str(exc)
         if code == "empty_source_url":

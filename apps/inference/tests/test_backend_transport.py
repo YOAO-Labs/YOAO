@@ -20,8 +20,29 @@ from yoao_inference.backend_transport import (
     bounded_stream_response,
     raise_for_backend_status,
 )
+from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
+from yoao_inference_contract.master_key import (
+    MASTER_KEY_ENV_VAR,
+    derive_fernet_key,
+    generate_master_key,
+    resolve_master_key_bytes,
+)
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
+_TEST_MASTER_KEY = generate_master_key()
+_TEST_FERNET_KEY = derive_fernet_key(
+    resolve_master_key_bytes(environ={MASTER_KEY_ENV_VAR: _TEST_MASTER_KEY}),
+    "inference_credentials",
+)
+
+
+@pytest.fixture(autouse=True)
+def _set_test_master_key(monkeypatch):
+    monkeypatch.setenv(MASTER_KEY_ENV_VAR, _TEST_MASTER_KEY)
+
+
+def _enc(plaintext: str) -> str:
+    return encrypt_plugin_token(plaintext, _TEST_FERNET_KEY)
 
 
 @dataclass
@@ -51,7 +72,7 @@ def _backend(**overrides):
     values = {
         "url": "http://backend.test/",
         "auth_method": "token",
-        "auth_token": "secret-token",
+        "auth_token": _enc("secret-token"),
         "id": "backend-1",
         "gpu_resource_id": None,
         "vram_budget_mb": None,
@@ -184,6 +205,18 @@ async def test_predict_uses_mock_http_dispatch_headers_result_and_live_timeouts(
     assert timeouts == [7.0, 13.5]
     assert requests[1].headers["authorization"] == "Bearer secret-token"
     assert backend_transport.get_semaphore("backend-1", 2) is transport._semaphore
+
+
+@pytest.mark.asyncio
+async def test_drained_backend_uses_updated_concurrency_in_the_same_worker():
+    for limit in (2, 1, 3):
+        semaphore = backend_transport.get_semaphore("reconfigured", limit)
+        for _ in range(limit):
+            assert not semaphore.locked()
+            await semaphore.acquire()
+        assert backend_transport.get_semaphore("reconfigured", limit).locked()
+        for _ in range(limit):
+            semaphore.release()
 
 
 @pytest.mark.asyncio
@@ -398,8 +431,8 @@ async def test_upstream_auth_errors_map_to_502_service_auth_error_and_missing_to
     transport, trace, _ = _transport(
         _backend(
             auth_method="token",
-            auth_token="wrong-plugin-token",
-            extra_params={"connection_mode": "external_backend", "max_concurrency": 2},
+            auth_token=_enc("wrong-plugin-token"),
+            extra_params={"max_concurrency": 2},
         )
     )
 
@@ -444,65 +477,71 @@ async def test_upstream_auth_errors_map_to_502_service_auth_error_and_missing_to
     assert requests == []
 
 
-def test_host_guard_and_runtime_pinning_enforce_strict_lan_upgrade_and_ipv6_mapped_blocks():
+def test_host_guard_and_runtime_pinning_enforce_default_strict_and_ipv6_mapped_blocks():
     from yoao_inference.host_guard import (
+        InferenceAllowlistInvalid,
         InferenceHostDenied,
-        effective_inference_security_profile,
+        resolve_inference_security_profile,
         resolve_pinned_inference_ips,
     )
 
-    assert (
-        effective_inference_security_profile("lan", lan_policy_enabled=False)
-        == "strict"
-    )
-    assert effective_inference_security_profile("lan", lan_policy_enabled=True) == "lan"
-    assert (
-        effective_inference_security_profile("strict", lan_policy_enabled=True)
-        == "strict"
-    )
+    assert resolve_inference_security_profile("default") == "default"
+    assert resolve_inference_security_profile("strict") == "strict"
+    with pytest.raises(InferenceAllowlistInvalid):
+        resolve_inference_security_profile("lan")
 
-    for extra in (
-        {"connection_mode": "external_backend"},
-        {"plugin": {"execution_mode": "direct", "status": "active"}},
-    ):
-        strict_opts = SimpleNamespace(
-            ml_health_timeout=2.0,
-            ml_predict_timeout=7.0,
-            plugin_security_profile="lan",
-            plugin_lan_policy_enabled=False,
-            inference_plugin_private_host_allowlist=(),
-            inference_plugin_loopback_host_allowlist=(),
+    assert resolve_pinned_inference_ips(
+        "http://127.0.0.1:9100", security_profile="default"
+    ) == ("127.0.0.1", ["127.0.0.1"])
+    assert resolve_pinned_inference_ips(
+        "http://192.168.1.50:8080", security_profile="default"
+    ) == ("192.168.1.50", ["192.168.1.50"])
+
+    with pytest.raises(InferenceHostDenied):
+        resolve_pinned_inference_ips(
+            "http://192.168.1.50:8080", security_profile="strict"
         )
-        tp, _, _ = _transport(
-            _backend(url="http://127.0.0.1:9100", extra_params=extra),
-            options=strict_opts,
+    assert resolve_pinned_inference_ips(
+        "http://192.168.1.50:8080",
+        security_profile="strict",
+        trusted_internal_networks=("192.168.1.0/24",),
+    ) == ("192.168.1.50", ["192.168.1.50"])
+
+    with pytest.raises(InferenceHostDenied):
+        resolve_pinned_inference_ips(
+            "http://public.example.com:8080",
+            security_profile="default",
+            resolver=lambda _h: ["93.184.216.34"],
         )
-        pinned = tp._pinned_transport()
-        assert pinned is not None
+    assert resolve_pinned_inference_ips(
+        "https://public.example.com:8443",
+        security_profile="default",
+        resolver=lambda _h: ["93.184.216.34"],
+    ) == ("public.example.com", ["93.184.216.34"])
+
+    with pytest.raises(InferenceHostDenied):
+        resolve_pinned_inference_ips(
+            "https://mixed.example.com",
+            security_profile="default",
+            resolver=lambda _h: ["93.184.216.34", "10.0.0.5"],
+        )
 
     for dangerous_url in (
         "http://169.254.169.254:80",
         "http://100.100.100.200:80",
+        "http://100.64.0.1:8080",
         "http://[fe80::1]:8080",
         "http://[::ffff:169.254.169.254]:8080",
         "http://[::ffff:0:169.254.169.254]:8080",
         "http://[64:ff9b::a9fe:a9fe]:8080",
         "http://[64:ff9b:1::a9fe:a9fe]:8080",
         "http://[2002:a9fe:a9fe::1]:8080",
-    ):
-        with pytest.raises(InferenceHostDenied):
-            resolve_pinned_inference_ips(
-                dangerous_url,
-                enforce_private_and_loopback=False,
-            )
-
-    for bypass_url in (
         "http://[::ffff:127.0.0.1]:8080",
         "http://[64:ff9b::7f00:1]:8080",
         "http://[2002:c0a8:0101::1]:8080",
     ):
         with pytest.raises(InferenceHostDenied):
             resolve_pinned_inference_ips(
-                bypass_url,
-                enforce_private_and_loopback=True,
+                dangerous_url,
+                security_profile="default",
             )

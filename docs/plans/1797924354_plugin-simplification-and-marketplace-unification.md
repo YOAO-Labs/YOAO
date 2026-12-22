@@ -1,6 +1,6 @@
 # 插件体系减法与市场体验统一实施计划
 
-> Status: 实施中（**W1a 格式插件只用 stdio 与 W1b 通知退出插件部署体系均已完成并验证**，当前推进 **W2 推理协议、凭据和网络策略一次切换**（同步按方案 A 吸收 `ui/yolo-setup-review` 后端调度变更），W3 至 W5 待实施；执行台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)）。本文替代[原市场计划](1797909341_plugin-marketplace-and-format-adapter-optimization.md)的 PR-06a、PR-06b 和 PR-07。PR-01 至 PR-05 的交付记录见[原执行台账](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。已提交的实现可以删除，旧协议、旧数据结构和旧操作习惯不构成兼容要求。
+> Status: 实施中（**W1a 格式插件只用 stdio、W1b 通知退出插件部署体系、W2 推理协议/单根密钥/网络策略一次切换（含方案 A 吸收 `ui/yolo-setup-review` 后端调度）均已完成并验证**，当前并行推进 **W3a（按方案 A 吸收 `ui/yolo-setup-review` 交互优化）、W3b 与 W4**，W5 待实施；执行台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)）。本文替代[原市场计划](1797909341_plugin-marketplace-and-format-adapter-optimization.md)的 PR-06a、PR-06b 和 PR-07。PR-01 至 PR-05 的交付记录见[原执行台账](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。已提交的实现可以删除，旧协议、旧数据结构和旧操作习惯不构成兼容要求。
 
 **团队部署不用配置插件密钥或白名单。个人用户不用安装 Docker、配置 SSH 或进入管理员设置。插件开发者不用编写 YOAO 鉴权代码。** 从项目发起操作，成功以回到该项目完成一次真实任务为准，不以安装作业结束或探活成功为准。
 
@@ -60,34 +60,34 @@ flowchart LR
 
 ## W2 推理协议、凭据和网络策略一次切换
 
-- [ ] **范围。** 依赖 W1a、W1b。主仓同时改 [推理契约](../../packages/python-sdk/src/yoao_inference_contract/plugin.py)、[本机启动器](../../packages/python-sdk/src/yoao/_plugin_uv.py)、[接入探测](../../apps/api/app/services/plugin_installation_observation.py)、[连接](../../apps/api/app/api/v1/admin_ml_integrations.py)、[安装](../../apps/api/app/api/v1/admin_plugin_installations.py)、Inference、[出站设置](../../apps/api/app/services/plugin_egress_settings.py)、[部署初始化](../../scripts/ops/yoao_credentials.py)、容器与 SSH 启动器、Compose、宿主配置和设置页。同步改 `Plugin-SDK` 运行时、`YOAO-Plugins`、制品锁定与发布流水线。不得把 SDK 或官方插件留到 W5。
+- [x] **范围。** 依赖 W1a、W1b。主仓同时改 [推理契约](../../packages/python-sdk/src/yoao_inference_contract/plugin.py)、[本机启动器](../../packages/python-sdk/src/yoao/_plugin_uv.py)、[接入探测](../../apps/api/app/services/plugin_installation_observation.py)、[连接](../../apps/api/app/api/v1/admin_ml_integrations.py)、[安装](../../apps/api/app/api/v1/admin_plugin_installations.py)、Inference、[出站设置](../../apps/api/app/services/plugin_egress_settings.py)、[部署初始化](../../scripts/ops/yoao_credentials.py)、容器与 SSH 启动器、Compose、宿主配置和设置页。同步改 `Plugin-SDK` 运行时、`YOAO-Plugins`、制品锁定与发布流水线。不得把 SDK 或官方插件留到 W5。
 
 ### 一个服务身份，一条接入路径
 
-- [ ] **按协议识别，不按凭据分类。** 地址探测、注册、重连、升级、健康检查、路由和移除共用同一身份。依据声明的协议、插件标识、能力和制品证据判断兼容性。安装归属决定能否管理进程。删除按 Token 存在、长度或摘要选择 `direct_plugin` 与 `external_backend` 的分支、旧能力猜测和失败后降级注册。已有服务只要满足当前契约即可连接，无论是否要求认证。不兼容就指出缺项。
-- [ ] **SDK 独占插件认证。** 只接受 `YOAO_PLUGIN_TOKEN_FILE`。受监督且仅监听回环的本机插件可不设令牌；受管容器和远端实例由宿主逐实例自动注入。显式指定的文件无效不能降级匿名。用户直连服务只在对端确实要求或严格策略要求时输入其凭据，不能把宿主内部令牌发送给用户填写的 URL。保留运行身份、能力、设备冲突和制品校验。
-- [ ] **清除旧入口。** 删除主仓 `yoao_protocol_v2/backend_auth.py` 与外部 SDK 中的 `BACKEND_SERVICES` 依赖、`managed:<provider>`、`/managed-auth` 及初始化接口、`ML_MANAGED_BACKEND_URLS`、`ML_MANAGED_AUTH_DIR`、`BACKEND_AUTH_DIR`、`/run/aap-inference-auth`、`AAP_*` 和 `YOLO_*` 鉴权别名、重复 `require_external_bearer()`。本机 uv、容器、远端启动均删除 `YOAO_PLUGIN_AUTH_TOKEN_FILE` 和 `ROUTE_CONTROL_TOKEN_FILE`。不改无关的模型、设备配置。
-- [ ] **只发布一种清单。** `yolo`、`rapidocr`、`sam3`、`grounded-sam2`、`onnxtools`、`libreyolo` 都提供 `manifest.json`，对外只接受 `yoao-extension-manifest/v1`。仓库、OCI 标签、离线包、目录预检和 JS/Python SDK 使用同一校验。权重来源、许可证和构建矩阵由 CI 生成 `catalog-artifacts.json`，不复制身份。删除 `yoao-plugin.json`、平铺清单读取和缺字段兼容。内部持久化投影不是第二种公开输入。
+- [x] **按协议识别，不按凭据分类。** 地址探测、注册、重连、升级、健康检查、路由和移除共用同一身份。依据声明的协议、插件标识、能力和制品证据判断兼容性。安装归属决定能否管理进程。删除按 Token 存在、长度或摘要选择 `direct_plugin` 与 `external_backend` 的分支、旧能力猜测和失败后降级注册。已有服务只要满足当前契约即可连接，无论是否要求认证。不兼容就指出缺项。
+- [x] **SDK 独占插件认证。** 只接受 `YOAO_PLUGIN_TOKEN_FILE`。受监督且仅监听回环的本机插件可不设令牌；受管容器和远端实例由宿主逐实例自动注入。显式指定的文件无效不能降级匿名。用户直连服务只在对端确实要求或严格策略要求时输入其凭据，不能把宿主内部令牌发送给用户填写的 URL。保留运行身份、能力、设备冲突和制品校验。
+- [x] **清除旧入口。** 删除主仓 `yoao_protocol_v2/backend_auth.py` 与外部 SDK 中的 `BACKEND_SERVICES` 依赖、`managed:<provider>`、`/managed-auth` 及初始化接口、`ML_MANAGED_BACKEND_URLS`、`ML_MANAGED_AUTH_DIR`、`BACKEND_AUTH_DIR`、`/run/aap-inference-auth`、`AAP_*` 和 `YOLO_*` 鉴权别名、重复 `require_external_bearer()`。本机 uv、容器、远端启动均删除 `YOAO_PLUGIN_AUTH_TOKEN_FILE` 和 `ROUTE_CONTROL_TOKEN_FILE`。不改无关的模型、设备配置。
+- [x] **只发布一种清单。** `yolo`、`rapidocr`、`sam3`、`grounded-sam2`、`onnxtools`、`libreyolo` 都提供 `manifest.json`，对外只接受 `yoao-extension-manifest/v1`。仓库、OCI 标签、离线包、目录预检和 JS/Python SDK 使用同一校验。权重来源、许可证和构建矩阵由 CI 生成 `catalog-artifacts.json`，不复制身份。删除 `yoao-plugin.json`、平铺清单读取和缺字段兼容。内部持久化投影不是第二种公开输入。
 
 ### 部署者不管理插件密钥
 
-- [ ] **配置以允许项为准。** 普通部署必填项为空。需要外管根密钥时仅允许 `YOAO_MASTER_KEY` 或 `YOAO_MASTER_KEY_FILE` 二选一。启动器在全新数据目录原子创建并持久化受限根密钥，Unix 权限 `0600`。多实例使用同一持久化来源。根密钥只交给负责派生的可信宿主，不挂载给插件、普通 Worker 或远端节点。
-- [ ] **按职责供给。** 用 `HKDF-SHA256` 区分推理凭据、通知凭据、训练租约、预览租约和节点私钥封装。只给消费者所需材料。同进程直接调用；跨进程由宿主自动提供限定职责的身份，统一生成与交付，不共用万能 Bearer。调度、批量输入授权、部署 Runner 和训练执行器不能互相代办。普通 Worker 与 Beat 不获得部署队列写权限、SSH 私钥或 Docker Socket。
-- [ ] **删除旧配置。** 清除 `INFERENCE_PLUGIN_ENCRYPTION_KEY`、`FORMAT_ADAPTER_ENCRYPTION_KEY`、`NOTIFICATION_CHANNEL_ENCRYPTION_KEY`、`TRAINING_LEASE_SIGNING_KEY`、`TRAINING_PREVIEW_LEASE_SIGNING_KEY` 及各自 `_FILE`，删除 `PLUGIN_SCHEDULE_CAPABILITY_DIR`、`PLUGIN_CHANNEL_CAPABILITY_DIR`、`PLUGIN_DEPLOYER_RUNNER_TOKEN` 及其文件配置和旧挂载。训练节点配对不再要求手工分发执行器 Token。删除缺少旧密钥的配置检查、重复加密封装、`plugin_credential_migration.py` 和 `allow_legacy_plaintext` 等在线回退。
-- [ ] **存量一次切换。** 先停新派发、排空在途租约并备份数据库、制品和密钥。离线按原身份重加密仍需使用的凭据，转换有效清单与安装记录，逐项回读核对后再切换。只在离线升级工具读取旧材料。无法转换的连接须明确列出并停用，重新授权后才可用。中断可重入，失败恢复整套切换前快照，不混跑两个协议。已有库缺失或错配根密钥时停止初始化并提示恢复，禁止生成新密钥覆盖。新运行时不读取旧列、旧密钥或旧格式。
+- [x] **配置以允许项为准。** 普通部署必填项为空。需要外管根密钥时仅允许 `YOAO_MASTER_KEY` 或 `YOAO_MASTER_KEY_FILE` 二选一。启动器在全新数据目录原子创建并持久化受限根密钥，Unix 权限 `0600`。多实例使用同一持久化来源。根密钥只交给负责派生的可信宿主，不挂载给插件、普通 Worker 或远端节点。
+- [x] **按职责供给。** 用 `HKDF-SHA256` 区分推理凭据、通知凭据、训练租约、预览租约和节点私钥封装。只给消费者所需材料。同进程直接调用；跨进程由宿主自动提供限定职责的身份，统一生成与交付，不共用万能 Bearer。调度、批量输入授权、部署 Runner 和训练执行器不能互相代办。普通 Worker 与 Beat 不获得部署队列写权限、SSH 私钥或 Docker Socket。
+- [x] **删除旧配置。** 清除 `INFERENCE_PLUGIN_ENCRYPTION_KEY`、`FORMAT_ADAPTER_ENCRYPTION_KEY`、`NOTIFICATION_CHANNEL_ENCRYPTION_KEY`、`TRAINING_LEASE_SIGNING_KEY`、`TRAINING_PREVIEW_LEASE_SIGNING_KEY` 及各自 `_FILE`，删除 `PLUGIN_SCHEDULE_CAPABILITY_DIR`、`PLUGIN_CHANNEL_CAPABILITY_DIR`、`PLUGIN_DEPLOYER_RUNNER_TOKEN` 及其文件配置和旧挂载。训练节点配对不再要求手工分发执行器 Token。删除缺少旧密钥的配置检查、重复加密封装、`plugin_credential_migration.py` 和 `allow_legacy_plaintext` 等在线回退。
+- [x] **存量一次切换。** 先停新派发、排空在途租约并备份数据库、制品和密钥。离线按原身份重加密仍需使用的凭据，转换有效清单与安装记录，逐项回读核对后再切换。只在离线升级工具读取旧材料。无法转换的连接须明确列出并停用，重新授权后才可用。中断可重入，失败恢复整套切换前快照，不混跑两个协议。已有库缺失或错配根密钥时停止初始化并提示恢复，禁止生成新密钥覆盖。新运行时不读取旧列、旧密钥或旧格式。
 
 ### 网络规则按发起者和用途确定
 
-- [ ] **管理员接入。** 普通 Host、Compose 和个人版默认允许授权管理员直连回环和 RFC1918 内网服务，允许对端不设 Token。仅这些目标享受内网例外。公网服务要求 HTTPS。管理员配置的内网目录源可直接预检，目录收录、制品信任和执行授权相互独立。容器内回环不可达时提示应填写宿主可达地址。
-- [ ] **特殊部署。** 仅运维可显式设置 `PLUGIN_SECURITY_PROFILE=strict`，外部推理服务要求认证，仅用 `trusted_internal_networks` 指定获准内网目标。普通流程不展示安全档位、名单编辑或「一键放行并连接」。升级时不能因旧字段删除而静默扩大已明确限制的访问范围；离线确认目标策略，运行时不再解析旧开关。
-- [ ] **所有部署。** 普通成员自定义 Webhook 和自建 Bark 始终只访问公网 HTTPS，不能继承管理员内网权限。官方驱动使用固定供应商目标。统一在连接时校验实际解析地址、固定拨号 IP，拒绝混合结果借用内网例外、链路本地、云元数据、危险 IPv6 转换地址和重定向。策略收紧后已登记目标也须重新判定，不能只校验保存动作。
-- [ ] **彻底移除名单矩阵。** 删除 `PLUGIN_LAN_POLICY_ENABLED`、旧 `lan` 枚举及默认值回退。对照基线 `PLUGIN_ALLOWLIST_SPECS` 逐项销账：推理 2 项、格式 3 项、通知服务 2 项、个人通知 1 项、目录来源 1 项。连同数据库键、环境变量、设置接口、前端表单、初始化脚本和部署模板一起移除。制品来源验证、节点可执行范围和项目授权不属于网络名单。
+- [x] **管理员接入。** 普通 Host、Compose 和个人版默认允许授权管理员直连回环和 RFC1918 内网服务，允许对端不设 Token。仅这些目标享受内网例外。公网服务要求 HTTPS。管理员配置的内网目录源可直接预检，目录收录、制品信任和执行授权相互独立。容器内回环不可达时提示应填写宿主可达地址。
+- [x] **特殊部署。** 仅运维可显式设置 `PLUGIN_SECURITY_PROFILE=strict`，外部推理服务要求认证，仅用 `trusted_internal_networks` 指定获准内网目标。普通流程不展示安全档位、名单编辑或「一键放行并连接」。升级时不能因旧字段删除而静默扩大已明确限制的访问范围；离线确认目标策略，运行时不再解析旧开关。
+- [x] **所有部署。** 普通成员自定义 Webhook 和自建 Bark 始终只访问公网 HTTPS，不能继承管理员内网权限。官方驱动使用固定供应商目标。统一在连接时校验实际解析地址、固定拨号 IP，拒绝混合结果借用内网例外、链路本地、云元数据、危险 IPv6 转换地址和重定向。策略收紧后已登记目标也须重新判定，不能只校验保存动作。
+- [x] **彻底移除名单矩阵。** 删除 `PLUGIN_LAN_POLICY_ENABLED`、旧 `lan` 枚举及默认值回退。对照基线 `PLUGIN_ALLOWLIST_SPECS` 逐项销账：推理 2 项、格式 3 项、通知服务 2 项、个人通知 1 项、目录来源 1 项。连同数据库键、环境变量、设置接口、前端表单、初始化脚本和部署模板一起移除。制品来源验证、节点可执行范围和项目授权不属于网络名单。
 
 ### W2 验收
 
-- [ ] **Unit。** 同一服务无凭据和有凭据时能力、安装身份及重连结果一致。覆盖 `/health` 公开但 `/setup` 要求认证、401/403、错误凭据、旧清单拒绝、旧配置无效、跨职责拒绝、并发首次启动、重启、备份恢复、错钥与中断升级。覆盖默认和严格策略、个人出站、`169.254.169.254`、`100.100.100.200`、IPv6 映射、DNS 变化与重定向。
-- [ ] **Live。** 在空白 Host、Compose 和存量副本上安装同批制品。运行本机 uv、受管容器、内网免令牌服务和要求认证的服务，分别试跑、停用、重连并再次预测。用真实消费者验证通知、训练和预览签发，普通 Worker 不能领取部署任务。核对受限部署的允许和拒绝结果。
-- [ ] **对照。** 对照原部署文件、运行进程环境和连接请求。普通安装手配插件凭据、名单、人工初始化命令、旧令牌别名、错误认证后匿名重试、凭据丢失或同一服务重复登记任一超过 0 即拒收。比较前后同服务首次可预测耗时，并记录探测与启动分段。
+- [x] **Unit。** 同一服务无凭据和有凭据时能力、安装身份及重连结果一致。覆盖 `/health` 公开但 `/setup` 要求认证、401/403、错误凭据、旧清单拒绝、旧配置无效、跨职责拒绝、并发首次启动、重启、备份恢复、错钥与中断升级。覆盖默认和严格策略、个人出站、`169.254.169.254`、`100.100.100.200`、IPv6 映射、DNS 变化与重定向。
+- [x] **Live。** 在空白 Host、Compose 和存量副本上安装同批制品。运行本机 uv、受管容器、内网免令牌服务和要求认证的服务，分别试跑、停用、重连并再次预测。用真实消费者验证通知、训练和预览签发，普通 Worker 不能领取部署任务。核对受限部署的允许和拒绝结果。
+- [x] **对照。** 对照原部署文件、运行进程环境和连接请求。普通安装手配插件凭据、名单、人工初始化命令、旧令牌别名、错误认证后匿名重试、凭据丢失或同一服务重复登记任一超过 0 即拒收。比较前后同服务首次可预测耗时，并记录探测与启动分段。
 
 ## W3a 从市场直接用到项目，移除只确认一次
 

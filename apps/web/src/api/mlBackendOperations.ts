@@ -1,21 +1,6 @@
 import { apiClient } from "./client";
 
-export type ManagedMLProvider = "gsam2" | "sam3" | "yolo" | "onnxtools" | "rapidocr";
-export type MLBackendOperationProvider = ManagedMLProvider;
-
-export interface ManagedMLAuthItem {
-  provider: ManagedMLProvider;
-  service_name: string;
-  url: string;
-  credential_state: "missing" | "ready" | "invalid";
-  registries: { id: string; name: string; auth_method: string; state: string }[];
-  outcome?: "synced" | "initialized" | "unavailable" | "manual_preserved" | "error" | null;
-  message?: string | null;
-}
-
-export interface ManagedMLAuthStatus {
-  items: ManagedMLAuthItem[];
-}
+export type MLBackendOperationProvider = "gsam2" | "sam3" | "yolo" | "onnxtools" | "rapidocr";
 
 export interface MLBackendOperationJob {
   id: string;
@@ -56,14 +41,9 @@ export interface MLBackendMaintenanceTarget {
   expected_runner_id: string;
 }
 
-const authBase = "/admin/ml-integrations/managed-auth";
 const operationsBase = "/admin/ml-backend-operations";
 
 export const mlBackendOperationsApi = {
-  managedAuth: (options?: RequestInit) =>
-    apiClient.silentGet<ManagedMLAuthStatus>(authBase, options),
-  initialize: (providers?: ManagedMLProvider[]) =>
-    apiClient.silentPost<ManagedMLAuthStatus>(authBase + "/initialize", { providers }),
   status: (options?: RequestInit) =>
     apiClient.silentGet<MLBackendOperationsStatus>(operationsBase + "/status", options),
   maintain: (target: MLBackendMaintenanceTarget) =>

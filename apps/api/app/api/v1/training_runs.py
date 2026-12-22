@@ -1,7 +1,6 @@
 """Project training and the separately authenticated executor protocol."""
 
 import asyncio
-import secrets
 import uuid
 from copy import deepcopy
 from typing import Any, Literal
@@ -88,100 +87,62 @@ router = APIRouter(
 
 async def executor_auth(x_training_executor_token: str = Header(default="")):
     from app.services.training_node_registry import (
-        ScopedExecutorIdentity,
         TrainingNodeRegistry,
         is_scoped_executor_token,
     )
 
-    if not settings.training_enabled:
-        raise HTTPException(status_code=403, detail="执行器认证失败")
-    if is_scoped_executor_token(x_training_executor_token):
-        scoped = TrainingNodeRegistry().verify_scoped_token(
-            x_training_executor_token, expected_purpose="training"
-        )
-        if scoped is None:
-            raise HTTPException(
-                status_code=403, detail="训练槽位受限凭据无效、已撤权或用途不符"
-            )
-        return scoped
-    expected = settings.training_executor_token
-    if len(expected) < 32 or not secrets.compare_digest(
-        expected, x_training_executor_token
+    if not settings.training_enabled or not is_scoped_executor_token(
+        x_training_executor_token
     ):
         raise HTTPException(status_code=403, detail="执行器认证失败")
-    return ScopedExecutorIdentity(
-        node_id=None,
-        slot_id=None,
-        purpose="training",
-        resource_id=None,
-        scoped=False,
+    scoped = TrainingNodeRegistry().verify_scoped_token(
+        x_training_executor_token, expected_purpose="training"
     )
+    if scoped is None:
+        raise HTTPException(
+            status_code=403, detail="训练槽位受限凭据无效、已撤权或用途不符"
+        )
+    return scoped
 
 
 async def preview_executor_auth(x_training_executor_token: str = Header(default="")):
     from app.services.training_node_registry import (
-        ScopedExecutorIdentity,
         TrainingNodeRegistry,
         is_scoped_executor_token,
     )
 
-    if not settings.training_enabled:
-        raise HTTPException(status_code=403, detail="预览执行器认证失败")
-    if is_scoped_executor_token(x_training_executor_token):
-        scoped = TrainingNodeRegistry().verify_scoped_token(
-            x_training_executor_token, expected_purpose="preview"
-        )
-        if scoped is None:
-            raise HTTPException(
-                status_code=403, detail="预览槽位受限凭据无效、已撤权或用途不符"
-            )
-        return scoped
-    expected = settings.training_executor_token
-    if len(expected) < 32 or not secrets.compare_digest(
-        expected, x_training_executor_token
+    if not settings.training_enabled or not is_scoped_executor_token(
+        x_training_executor_token
     ):
         raise HTTPException(status_code=403, detail="预览执行器认证失败")
-    return ScopedExecutorIdentity(
-        node_id=None,
-        slot_id=None,
-        purpose="preview",
-        resource_id=None,
-        scoped=False,
+    scoped = TrainingNodeRegistry().verify_scoped_token(
+        x_training_executor_token, expected_purpose="preview"
     )
+    if scoped is None:
+        raise HTTPException(
+            status_code=403, detail="预览槽位受限凭据无效、已撤权或用途不符"
+        )
+    return scoped
 
 
 async def channel_executor_auth(x_training_executor_token: str = Header(default="")):
     from app.services.training_node_registry import (
-        ScopedExecutorIdentity,
         TrainingNodeRegistry,
         is_scoped_executor_token,
     )
 
-    if not settings.training_enabled:
-        raise HTTPException(status_code=403, detail="执行器通道认证失败")
-    if is_scoped_executor_token(x_training_executor_token):
-        registry = TrainingNodeRegistry()
-        for purpose in ("training", "preview"):
-            scoped = registry.verify_scoped_token(
-                x_training_executor_token, expected_purpose=purpose
-            )
-            if scoped is not None:
-                return scoped
-        raise HTTPException(
-            status_code=403, detail="训练或预览槽位受限凭据无效或已撤权"
-        )
-    expected = settings.training_executor_token
-    if len(expected) < 32 or not secrets.compare_digest(
-        expected, x_training_executor_token
+    if not settings.training_enabled or not is_scoped_executor_token(
+        x_training_executor_token
     ):
         raise HTTPException(status_code=403, detail="执行器通道认证失败")
-    return ScopedExecutorIdentity(
-        node_id=None,
-        slot_id=None,
-        purpose="training",
-        resource_id=None,
-        scoped=False,
-    )
+    registry = TrainingNodeRegistry()
+    for purpose in ("training", "preview"):
+        scoped = registry.verify_scoped_token(
+            x_training_executor_token, expected_purpose=purpose
+        )
+        if scoped is not None:
+            return scoped
+    raise HTTPException(status_code=403, detail="训练或预览槽位受限凭据无效或已撤权")
 
 
 async def _assert_attempt_slot_ownership(

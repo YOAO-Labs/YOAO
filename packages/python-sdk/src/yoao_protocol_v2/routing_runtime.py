@@ -40,8 +40,7 @@ from yoao_protocol_v2.scope_retirement import (
     decode_backend_scope_retirement_command,
 )
 
-_TOKEN_ENV = "ROUTE_CONTROL_TOKEN"
-_TOKEN_FILE_ENV = "ROUTE_CONTROL_TOKEN_FILE"
+_TOKEN_FILE_ENV = "YOAO_PLUGIN_TOKEN_FILE"
 _LEGACY_BYPASS_ENVS = (
     "ROUTE_ALLOW_LEGACY_EXECUTION",
     "YOAO_ROUTE_ALLOW_LEGACY_EXECUTION",
@@ -49,6 +48,9 @@ _LEGACY_BYPASS_ENVS = (
 )
 _REGISTRY_ENV = "ROUTE_REGISTRY_ID"
 _RENAMED_ENV = (
+    "ROUTE_CONTROL_TOKEN",
+    "ROUTE_CONTROL_TOKEN_FILE",
+    "YOAO_PLUGIN_AUTH_TOKEN_FILE",
     "AAP_ROUTE_CONTROL_TOKEN",
     "AAP_ROUTE_CONTROL_TOKEN_FILE",
     "AAP_ROUTE_REGISTRY_ID",
@@ -1001,30 +1003,19 @@ async def _finish_after_child(
 
 
 def _load_control_token(environ: Mapping[str, str]) -> bytes | None:
-    direct = environ.get(_TOKEN_ENV)
     file_path = environ.get(_TOKEN_FILE_ENV)
-    has_direct = direct not in (None, "")
-    has_file = file_path not in (None, "")
-    if has_direct and has_file:
-        raise RouteConfigurationError(
-            "route control token sources are mutually exclusive"
-        )
-    if has_direct:
-        return _parse_control_token(direct)
-    if not has_file:
+    if file_path in (None, ""):
         return None
     try:
         raw = Path(file_path).read_bytes()
     except OSError:
-        raise RouteConfigurationError(
-            "route control token file is unavailable"
-        ) from None
+        raise RouteConfigurationError("plugin token file is unavailable") from None
     if raw.endswith(b"\n"):
         raw = raw[:-1]
         if raw.endswith(b"\r"):
             raw = raw[:-1]
     if len(raw) > _MAX_SECRET_BYTES:
-        raise RouteConfigurationError("invalid route control token file")
+        raise RouteConfigurationError("invalid plugin token file")
     return _parse_control_token(raw)
 
 
@@ -1050,6 +1041,7 @@ def install_backend_routing_controller(
     app: FastAPI,
     *,
     registry_id: str | UUID | None = None,
+    control_token: bytes | str | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> BackendRoutingController:
     """Install route admission once, before FastAPI starts serving requests."""
@@ -1062,9 +1054,14 @@ def install_backend_routing_controller(
         registry_id if registry_id is not None else source.get(_REGISTRY_ENV)
     )
     _reject_legacy_bypass(source)
+    resolved_token = (
+        _parse_control_token(control_token)
+        if control_token is not None
+        else _load_control_token(source)
+    )
     controller = BackendRoutingController(
         registry_id=configured_registry_id,
-        control_token=_load_control_token(source),
+        control_token=resolved_token,
     )
     if app.middleware_stack is not None:
         raise RouteConfigurationError(
