@@ -29,10 +29,11 @@ def _load_storage_identity(project_dir: Path):
     )
     if spec is None or spec.loader is None:
         raise RuntimeError("storage_identity_load_failed")
+    had_app_config = "app.config" in sys.modules
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    if "app.config" in sys.modules:
+    if not had_app_config and "app.config" in sys.modules:
         raise RuntimeError("app_config_imported_unexpectedly")
     return module
 
@@ -363,7 +364,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if "app.config" in sys.modules:
+            raise RuntimeError("app_config_imported_unexpectedly")
         identity_module = _load_storage_identity(args.project_dir.resolve())
+        if "app.config" in sys.modules:
+            raise RuntimeError("app_config_imported_unexpectedly")
         dsn = resolve_database_dsn(
             env_files=args.env_files,
             database_url_file=args.database_url_file,
