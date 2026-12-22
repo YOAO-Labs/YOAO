@@ -4057,6 +4057,60 @@ def _scheduling_and_routing() -> None:
     _patch(
         _COMMAND,
         (launch, _CONFIGURE + launch),
+        (
+            """    terminal_drain_supported boolean;
+    stopped_entries jsonb;
+""",
+            "",
+        ),
+        (
+            """               OR jsonb_typeof(evidence->'terminal_drain_supported') IS DISTINCT FROM 'boolean'
+               OR jsonb_typeof(evidence->'pool_ids') IS DISTINCT FROM 'array'""",
+            """               OR evidence->'terminal_drain_supported' IS DISTINCT FROM 'false'::jsonb
+               OR jsonb_typeof(evidence->'pool_ids') IS DISTINCT FROM 'array'""",
+        ),
+        (
+            """            terminal_drain_supported := (evidence->>'terminal_drain_supported')::boolean;
+            IF active IS NOT NULL AND active <> 'null'::jsonb THEN
+                IF coalesce((active->>'terminal_drain_supported')::boolean, false)
+                   AND NOT terminal_drain_supported THEN
+                    RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='direct plugin requires terminal drain proof';
+                END IF;
+                IF NOT terminal_drain_supported
+                   AND evidence->>'boot_id' IS DISTINCT FROM active->>'boot_id' THEN
+                    RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid or stale plugin quiescence proof';
+                END IF;
+            END IF;""",
+            """            IF active IS NOT NULL AND active <> 'null'::jsonb
+               AND evidence->>'boot_id' IS DISTINCT FROM active->>'boot_id' THEN
+                RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid or stale plugin quiescence proof';
+            END IF;""",
+        ),
+        (
+            """            stopped_entries := CASE
+                WHEN terminal_drain_supported THEN
+                    CASE
+                        WHEN active IS NOT NULL AND active <> 'null'::jsonb
+                             AND coalesce(active->>'boot_id','') <> ''
+                             AND active->>'boot_id' IS DISTINCT FROM evidence->>'boot_id'
+                        THEN jsonb_build_array(
+                            jsonb_build_object('container_id',NULL,'boot_id',active->'boot_id'),
+                            jsonb_build_object('container_id',NULL,'boot_id',evidence->'boot_id')
+                        )
+                        ELSE jsonb_build_array(
+                            jsonb_build_object('container_id',NULL,'boot_id',evidence->'boot_id')
+                        )
+                    END
+                ELSE '[]'::jsonb
+            END;
+            lifecycle := lifecycle || jsonb_build_object(
+                'proof',evidence || jsonb_build_object('revision',p_revision+1),
+                'stopped',coalesce(lifecycle->'stopped','[]'::jsonb) || stopped_entries
+            );""",
+            """            lifecycle := lifecycle || jsonb_build_object(
+                'proof',evidence || jsonb_build_object('revision',p_revision+1)
+            );""",
+        ),
         (cancelled, _CANCEL + cancelled),
     )
     lookup = "WHERE registry.url = p_url"

@@ -605,11 +605,13 @@ def _oci_manifest_label(
 ) -> str:
     return json.dumps(
         {
+            "manifest_schema": "yoao-extension-manifest/v1",
+            "extension_point": "inference",
             "plugin_id": plugin_id,
             "version": "1.0",
             "publisher": "example",
             "license": "Apache-2.0",
-            "sdk_compatibility": ">=1",
+            "protocol_version": "yoao-inference/v2",
             "entrypoint": [
                 "custom-detector",
                 "serve",
@@ -619,24 +621,28 @@ def _oci_manifest_label(
                 "8000",
             ],
             "capabilities": ["inference", "detection"],
-            "models": [
-                {
-                    "id": "detect",
-                    "task": "detect",
-                    "is_interactive": False,
-                    "supported_prompts": ["none"],
-                    "supported_inputs": ["full_image"],
-                    "supported_geometric_outputs": ["bbox"],
-                }
-            ],
-            "pools": {"models": {"cap": 1}},
-            "resource": {
-                "device": device,
-                "memory_mb": 4096,
-                "gpu_memory_mb": 2048 if device == "cuda" else 0,
+            "resource": {"memory_mb": 4096},
+            "extension": {
+                "execution_mode": "container",
+                "sdk_compatibility": ">=1",
+                "models": [
+                    {
+                        "id": "detect",
+                        "task": "detect",
+                        "is_interactive": False,
+                        "supported_prompts": ["none"],
+                        "supported_inputs": ["full_image"],
+                        "supported_geometric_outputs": ["bbox"],
+                    }
+                ],
+                "pools": {"models": {"cap": 1}},
+                "compute": {
+                    "device": device,
+                    "gpu_memory_mb": 2048 if device == "cuda" else 0,
+                },
+                "asset_manifest_sha256": "a" * 64,
+                "allowed_asset_sources": ["https://assets.example"],
             },
-            "asset_manifest_sha256": "a" * 64,
-            "allowed_asset_sources": ["https://assets.example"],
         }
     )
 

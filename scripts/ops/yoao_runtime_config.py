@@ -32,7 +32,15 @@ DEFAULT_RUNNER_ALLOWED_PORTS = "18100-18120"
 
 _TEMPLATE_TOKEN_RE = re.compile(r"@[A-Z_]+@")
 _SKIP_SEARCH_DIRS = frozenset(
-    {".git", ".venv", "__pycache__", "node_modules", ".mypy_cache", ".pytest_cache"}
+    {
+        ".git",
+        ".venv",
+        "__pycache__",
+        "build",
+        "node_modules",
+        ".mypy_cache",
+        ".pytest_cache",
+    }
 )
 
 

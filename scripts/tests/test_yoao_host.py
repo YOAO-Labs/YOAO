@@ -42,6 +42,18 @@ from yoao_runtime_config import (  # noqa: E402
 
 
 class YoaoHostSupervisorTests(unittest.TestCase):
+    def test_worker_uses_source_sdk_instead_of_a_stale_wheel_build(self) -> None:
+        from yoao_runtime_config import discover_python_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root / "packages" / "python-sdk"
+            for directory in ("build/lib", "src"):
+                sdk = package / directory / "yoao"
+                sdk.mkdir(parents=True)
+                (sdk / "_plugin_uv.py").touch()
+            self.assertEqual(discover_python_paths(root), (package / "src",))
+
     def test_service_plan_shares_g08_manifest_and_strips_cross_domain_privileges(
         self,
     ) -> None:
