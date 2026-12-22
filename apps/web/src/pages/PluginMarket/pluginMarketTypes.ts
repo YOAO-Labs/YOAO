@@ -5,6 +5,8 @@ import {
   INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
   resolveInferencePluginSummary,
   type ManagedModelCompatibility,
+  type PluginDesiredState,
+  type PluginInstallationRecoveryFields,
   type PluginInstallationResponse,
 } from "@/api/adminInferencePlugins";
 import type { BuiltinFormatVariant } from "@/api/generated/types.gen";

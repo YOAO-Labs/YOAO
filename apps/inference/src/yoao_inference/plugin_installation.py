@@ -21,6 +21,7 @@ _ACTIONS_WITH_EVIDENCE = frozenset(
         "record_activation_phase",
         "activate",
         "quiesce",
+        "set_desired_state",
     }
 )
 _ACTIVATION_SAGA_PHASES = frozenset(
@@ -31,7 +32,8 @@ _ACTIVATION_SAGA_PHASES = frozenset(
         "gpu_activated",
     }
 )
-_ACTIONS_WITHOUT_EVIDENCE = frozenset({"disable", "retire", "cancel_prepared"})
+_ACTIONS_WITHOUT_EVIDENCE = frozenset({"retire", "cancel_prepared"})
+_ACTIONS_OPTIONAL_EVIDENCE = frozenset({"disable"})
 
 
 def validate_installation_command(
@@ -74,6 +76,28 @@ def validate_installation_command(
                 )
             ):
                 raise ValueError("invalid plugin activation phase update")
+        elif action == "set_desired_state":
+            if (
+                not set(evidence) <= {"desired_state", "expected_intent_revision"}
+                or evidence.get("desired_state") not in {"running", "stopped"}
+                or (
+                    "expected_intent_revision" in evidence
+                    and evidence["expected_intent_revision"] is not None
+                    and (
+                        type(evidence["expected_intent_revision"]) is not int
+                        or evidence["expected_intent_revision"] < 1
+                    )
+                )
+            ):
+                raise ValueError("invalid plugin desired state update")
+    elif action in _ACTIONS_OPTIONAL_EVIDENCE:
+        if evidence is not None:
+            if (
+                not isinstance(evidence, Mapping)
+                or not set(evidence) <= {"desired_state"}
+                or evidence.get("desired_state") not in {"running", "stopped"}
+            ):
+                raise ValueError("invalid plugin disable evidence")
     elif action in _ACTIONS_WITHOUT_EVIDENCE:
         if evidence is not None:
             raise ValueError("unexpected plugin installation evidence")

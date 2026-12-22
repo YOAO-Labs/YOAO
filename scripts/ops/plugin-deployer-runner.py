@@ -171,6 +171,40 @@ class DeployerRunnerError(RuntimeError):
         self.transport_error = transport_error
 
 
+class _RecoveryDeferError(RuntimeError):
+    """Signals a recoverable wait (dependency or backoff) without blocking other installations."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        consume_attempt: bool,
+        delay_seconds: int | None = None,
+        waiting_for: Sequence[str] = (),
+        recovery_stage: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.consume_attempt = consume_attempt
+        self.delay_seconds = delay_seconds
+        self.waiting_for = [str(x) for x in waiting_for if str(x).strip()]
+        self.recovery_stage = recovery_stage
+
+
+class _RecoveryBlockedError(RuntimeError):
+    """Signals a non-retryable recovery blocker requiring installation-scoped inspection."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        blocker_code: str,
+        result: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.blocker_code = blocker_code
+        self.result = dict(result) if isinstance(result, Mapping) else None
+
+
 _DIGEST_ONLY_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _CATALOG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _IMAGE_REPO_RE = re.compile(
@@ -626,6 +660,12 @@ class JobTransport(Protocol):
         error: str | None = None,
         uncertain: bool = False,
         log_lines: Sequence[Mapping[str, Any]] = (),
+        requeue: bool = False,
+        consume_attempt: bool = False,
+        delay_seconds: int | None = None,
+        waiting_for: Sequence[str] | None = None,
+        blocker_code: str | None = None,
+        recovery_stage: str | None = None,
     ) -> dict[str, Any]: ...
 
     def list_pending_inspection_jobs(
@@ -1029,6 +1069,12 @@ class LocalFileJobTransport:
         error: str | None = None,
         uncertain: bool = False,
         log_lines: Sequence[Mapping[str, Any]] = (),
+        requeue: bool = False,
+        consume_attempt: bool = False,
+        delay_seconds: int | None = None,
+        waiting_for: Sequence[str] | None = None,
+        blocker_code: str | None = None,
+        recovery_stage: str | None = None,
     ) -> dict[str, Any]:
         updated = self.store.append_progress(
             job_id=job["id"],
@@ -1042,6 +1088,12 @@ class LocalFileJobTransport:
             error=error,
             uncertain=uncertain,
             log_lines=log_lines,
+            requeue=requeue,
+            consume_attempt=consume_attempt,
+            delay_seconds=delay_seconds,
+            waiting_for=waiting_for,
+            blocker_code=blocker_code,
+            recovery_stage=recovery_stage,
         )
         job.clear()
         job.update(updated)
@@ -1188,6 +1240,11 @@ class HttpApiJobTransport:
         body = {
             "deployment": payload["deployment"],
             "runner_id": payload["runner_id"],
+            "runner_session_id": payload.get("runner_session_id")
+            or payload["runner_id"],
+            "host_boot_id": payload.get("host_boot_id"),
+            "kernel_boot_time": payload.get("kernel_boot_time"),
+            "observed_containers": list(payload.get("observed_containers") or []),
             "endpoint_host": payload.get("endpoint_host"),
             "hostname": payload.get("hostname"),
             "host_os": payload.get("host_os"),
@@ -1215,6 +1272,8 @@ class HttpApiJobTransport:
             "recover": bool(recover),
             "acknowledge_jobs": [str(x) for x in acknowledge_jobs],
         }
+        if payload.get("node_id"):
+            body["node_id"] = str(payload["node_id"])
         self.post_runner_api("/api/v1/admin/plugin-deployments/runners/heartbeat", body)
         return dict(payload)
 
@@ -1242,6 +1301,12 @@ class HttpApiJobTransport:
         error: str | None = None,
         uncertain: bool = False,
         log_lines: Sequence[Mapping[str, Any]] = (),
+        requeue: bool = False,
+        consume_attempt: bool = False,
+        delay_seconds: int | None = None,
+        waiting_for: Sequence[str] | None = None,
+        blocker_code: str | None = None,
+        recovery_stage: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "deployment": deployment,
@@ -1249,6 +1314,8 @@ class HttpApiJobTransport:
             "kind": kind,
             "uncertain": bool(uncertain),
             "log_lines": list(log_lines),
+            "requeue": bool(requeue),
+            "consume_attempt": bool(consume_attempt),
         }
         if phase is not None:
             body["phase"] = phase
@@ -1260,6 +1327,14 @@ class HttpApiJobTransport:
             body["result"] = result
         if error is not None:
             body["error"] = error
+        if delay_seconds is not None:
+            body["delay_seconds"] = int(delay_seconds)
+        if waiting_for is not None:
+            body["waiting_for"] = list(waiting_for)
+        if blocker_code is not None:
+            body["blocker_code"] = blocker_code
+        if recovery_stage is not None:
+            body["recovery_stage"] = recovery_stage
         updated = self.post_runner_api(
             f"/api/v1/admin/plugin-deployments/runners/jobs/{job['id']}/progress",
             body,
@@ -1430,6 +1505,12 @@ class _JobProgressReporter:
         uncertain: bool = False,
         result: dict[str, Any] | None = None,
         error: str | None = None,
+        requeue: bool = False,
+        consume_attempt: bool = False,
+        delay_seconds: int | None = None,
+        waiting_for: Sequence[str] | None = None,
+        blocker_code: str | None = None,
+        recovery_stage: str | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             batch = list(self._buffer)
@@ -1447,6 +1528,12 @@ class _JobProgressReporter:
             error=error,
             uncertain=uncertain,
             log_lines=batch,
+            requeue=requeue,
+            consume_attempt=consume_attempt,
+            delay_seconds=delay_seconds,
+            waiting_for=waiting_for,
+            blocker_code=blocker_code,
+            recovery_stage=recovery_stage,
         )
 
 
@@ -1889,6 +1976,10 @@ class PluginDeployerRunner:
         deployment_factory: Callable[[Path], Any] | None = None,
         image_puller: Callable[..., None] | None = None,
         runner_id: str | None = None,
+        node_id: str | None = None,
+        host_boot_id_provider: Callable[[], str | None] | None = None,
+        kernel_boot_time_provider: Callable[[], str | None] | None = None,
+        container_observer: Callable[[], list[dict[str, Any]]] | None = None,
         allowed_build_roots: Sequence[str] = (),
         allowed_git_hosts: Sequence[str] = (),
         build_push_registries: Sequence[str] = (),
@@ -1909,6 +2000,8 @@ class PluginDeployerRunner:
         retirement_checker: Callable[[str], None] | None = None,
         docker_prober: Callable[[], bool] | None = None,
         uv_prober: Callable[[], bool] | None = None,
+        gpu_prober: Callable[[], Sequence[Mapping[str, Any]]] | None = None,
+        driver_version_prober: Callable[[], str | None] | None = None,
         ssh_credential_consumer: Callable[..., dict[str, Any]] | None = None,
         ssh_client_factory: Callable[..., Any] | None = None,
         remote_endpoint_prober: Callable[
@@ -1951,6 +2044,7 @@ class PluginDeployerRunner:
         self.docker_network = docker_network
         self.allowed_ports = tuple(ports)
         self.available_gpus = [dict(slot) for slot in available_gpus]
+        self._gpu_prober = gpu_prober
         self.gpu_verify_keyring = dict(gpu_verify_keyring or {})
         self.endpoint_host = endpoint_host.strip() or "127.0.0.1"
         self.hostname = (hostname or socket.gethostname()).strip() or None
@@ -1959,7 +2053,12 @@ class PluginDeployerRunner:
         self.runtime = runtime
         self._deployment_factory = deployment_factory
         self._image_puller = image_puller or _default_image_puller
-        self.runner_id = runner_id or str(uuid.uuid4())
+        self.runner_session_id = runner_id or str(uuid.uuid4())
+        self.runner_id = self.runner_session_id
+        self.node_id = str(uuid.UUID(str(node_id))) if node_id else None
+        self._host_boot_id_provider = host_boot_id_provider
+        self._kernel_boot_time_provider = kernel_boot_time_provider
+        self._container_observer = container_observer
         self._bundle_export_available = True
 
         normalized_build_roots: set[str] = set()
@@ -2022,6 +2121,7 @@ class PluginDeployerRunner:
         self._retirement_checker = retirement_checker
         self._docker_prober = docker_prober
         self._uv_prober = uv_prober
+        self._driver_version_prober = driver_version_prober
         self._ssh_credential_consumer = ssh_credential_consumer
         self._ssh_client_factory = ssh_client_factory
         self._remote_endpoint_prober = remote_endpoint_prober
@@ -2304,6 +2404,163 @@ class PluginDeployerRunner:
             targets.append(entry)
         return targets
 
+    def _current_host_boot_id(self) -> str | None:
+        if self._host_boot_id_provider is not None:
+            raw = self._host_boot_id_provider()
+            if not raw:
+                return None
+            try:
+                return str(uuid.UUID(str(raw)))
+            except ValueError:
+                return None
+        from yoao._plugin_docker import read_host_boot_id
+
+        return read_host_boot_id()
+
+    def _current_kernel_boot_time(self) -> str | None:
+        if self._kernel_boot_time_provider is not None:
+            return self._kernel_boot_time_provider()
+        try:
+            for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines():
+                if line.startswith("btime "):
+                    ts = int(line.split()[1])
+                    return datetime.fromtimestamp(ts, tz=UTC).isoformat()
+        except (OSError, ValueError, IndexError):
+            pass
+        return None
+
+    def _check_container_has_live_pids(self, container_id: str, running: bool) -> bool:
+        if running:
+            return True
+        try:
+            proc = subprocess.run(
+                [
+                    "docker",
+                    "--context",
+                    "default",
+                    "inspect",
+                    "--format",
+                    "{{.State.Running}} {{.State.Pid}}",
+                    container_id,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return True
+            parts = proc.stdout.strip().split()
+            if len(parts) < 2 or parts[0].lower() == "true" or int(parts[1]) > 0:
+                return True
+        except (OSError, ValueError):
+            return True
+        for pattern in (
+            f"/sys/fs/cgroup/**/docker-{container_id}.scope/cgroup.procs",
+            f"/sys/fs/cgroup/**/docker/{container_id}/cgroup.procs",
+            f"/sys/fs/cgroup/pids/docker/{container_id}/cgroup.procs",
+        ):
+            for procs_file in Path("/").glob(pattern.lstrip("/")):
+                try:
+                    content = procs_file.read_text(encoding="utf-8").strip()
+                    if content:
+                        return True
+                except OSError:
+                    return True
+        return False
+
+    def _observe_owned_containers(
+        self, current_host_boot_id: str | None
+    ) -> list[dict[str, Any]]:
+        if self._container_observer is not None:
+            return list(self._container_observer())[:64]
+        if self.runtime is None:
+            return []
+        observations: list[dict[str, Any]] = []
+        for inst_id, inst_dir in sorted(self.discover_owned_installations().items())[
+            :64
+        ]:
+            receipt_path = inst_dir / "receipt.json"
+            if not receipt_path.is_file():
+                continue
+            try:
+                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(receipt, dict):
+                continue
+            launch = receipt.get("launch")
+            if not isinstance(launch, dict) or not isinstance(
+                launch.get("container_id"), str
+            ):
+                continue
+            recorded_boot = receipt.get("host_boot_id") or launch.get("host_boot_id")
+            recorded_boot_str: str | None = None
+            if isinstance(recorded_boot, str) and recorded_boot.strip():
+                try:
+                    recorded_boot_str = str(uuid.UUID(recorded_boot.strip()))
+                except ValueError:
+                    recorded_boot_str = None
+            container_id = launch["container_id"]
+            try:
+                info = self.runtime.inspect_container(container_id=container_id)
+            except Exception:
+                info = None
+            if info is None:
+                observations.append(
+                    {
+                        "installation_id": inst_id,
+                        "container_id": container_id,
+                        "image_id": launch.get("image_id"),
+                        "running": False,
+                        "status": "missing",
+                        "exit_code": None,
+                        "started_at": receipt.get("started_at"),
+                        "finished_at": None,
+                        "recorded_host_boot_id": recorded_boot_str,
+                        "current_host_boot_id": current_host_boot_id,
+                        "host_boot_changed": bool(
+                            recorded_boot_str
+                            and current_host_boot_id
+                            and recorded_boot_str != current_host_boot_id
+                        ),
+                    }
+                )
+                continue
+            st = info.state
+            status_name = (
+                "running"
+                if st.running
+                else ("dead" if st.dead else ("paused" if st.paused else "exited"))
+            )
+            observations.append(
+                {
+                    "installation_id": inst_id,
+                    "container_id": info.container_id,
+                    "image_id": info.image_id,
+                    "running": bool(st.running),
+                    "status": status_name,
+                    "exit_code": st.exit_code,
+                    "started_at": st.started_at,
+                    "finished_at": st.finished_at,
+                    "recorded_host_boot_id": recorded_boot_str,
+                    "current_host_boot_id": current_host_boot_id,
+                    "host_boot_changed": bool(
+                        recorded_boot_str
+                        and current_host_boot_id
+                        and recorded_boot_str != current_host_boot_id
+                    ),
+                    "has_live_pids": (
+                        self._check_container_has_live_pids(
+                            info.container_id, bool(st.running)
+                        )
+                        if self._use_real_host_probes
+                        else bool(st.running)
+                    ),
+                }
+            )
+        return observations
+
     def _heartbeat_payload(self) -> dict[str, Any]:
         owned = sorted(self.discover_owned_installations().keys())
         ssh_targets = self.discover_owned_ssh_targets()
@@ -2318,10 +2575,22 @@ class PluginDeployerRunner:
             if (docker_ok or self._catalog_prober is not None)
             else []
         )
+        self._refresh_available_gpus()
+        host_boot_id = self._current_host_boot_id()
+        observed_containers = (
+            self._observe_owned_containers(host_boot_id)
+            if (docker_ok or self._container_observer is not None)
+            else []
+        )
         return {
             "timestamp": time.time(),
             "deployment": self.deployment,
+            "node_id": self.node_id,
             "runner_id": self.runner_id,
+            "runner_session_id": self.runner_session_id,
+            "host_boot_id": host_boot_id,
+            "kernel_boot_time": self._current_kernel_boot_time(),
+            "observed_containers": observed_containers,
             "endpoint_host": self.endpoint_host,
             "hostname": self.hostname,
             "host_os": self.host_os,
@@ -5312,6 +5581,348 @@ class PluginDeployerRunner:
             "installation_id": str(inst.installation_id),
             "status": inst.status,
             "revision": inst.revision,
+        }
+
+    def _refresh_available_gpus(self) -> list[dict[str, Any]]:
+        if self._gpu_prober is None:
+            return self.available_gpus
+        try:
+            refreshed = self._gpu_prober()
+        except Exception:
+            return self.available_gpus
+        if isinstance(refreshed, Sequence) and not isinstance(
+            refreshed, (str, bytes, bytearray)
+        ):
+            self.available_gpus = [
+                dict(slot) for slot in refreshed if isinstance(slot, Mapping)
+            ]
+        return self.available_gpus
+
+    def _current_driver_version(self) -> str | None:
+        if self._driver_version_prober is not None:
+            return self._driver_version_prober()
+        try:
+            nvidia_mod = Path("/sys/module/nvidia/version")
+            if nvidia_mod.is_file():
+                val = nvidia_mod.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+        except OSError:
+            pass
+        try:
+            proc = subprocess.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=driver_version",
+                    "--format=csv,noheader",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode == 0:
+                first = next(
+                    (line.strip() for line in proc.stdout.splitlines() if line.strip()),
+                    None,
+                )
+                if first:
+                    return first
+        except OSError:
+            pass
+        return None
+
+    def _recover_inference_container(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        from yoao_inference_contract.plugin import PluginOfflineContainerTermination
+
+        payload = job["payload"]
+        inst_id = str(payload["installation_id"])
+        termination_kind = str(payload.get("termination_kind") or "host_reboot")
+        if termination_kind not in {"host_reboot", "legacy_host_reboot_takeover"}:
+            raise _RecoveryBlockedError(
+                f"不支持的离线终止类型：{termination_kind}",
+                blocker_code="invalid_termination_kind",
+            )
+        normalized, state_dir, receipt = self._require_owned_state(inst_id)
+        if (
+            receipt.get("delivery_mode") == "ssh"
+            or receipt.get("execution_mode") == "uv_venv"
+        ):
+            raise _RecoveryBlockedError(
+                "自动恢复仅支持本机容器模式推理插件实例。",
+                blocker_code="unsupported_execution_mode",
+            )
+
+        docker_ok, _, _ = self._detect_execution_capabilities()
+        if not docker_ok:
+            raise _RecoveryDeferError(
+                "等待宿主机 Docker 守护进程就绪。",
+                consume_attempt=False,
+                delay_seconds=5,
+                waiting_for=["docker"],
+                recovery_stage="waiting_dependencies",
+            )
+
+        config_obj = (
+            receipt.get("config") if isinstance(receipt.get("config"), Mapping) else {}
+        )
+        launch_obj = (
+            receipt.get("launch") if isinstance(receipt.get("launch"), Mapping) else {}
+        )
+        launch_res = (
+            launch_obj.get("resource")
+            if isinstance(launch_obj.get("resource"), Mapping)
+            else {}
+        )
+        required_gpu_uuid = (
+            config_obj.get("physical_gpu_uuid")
+            or launch_res.get("physical_gpu_uuid")
+            or None
+        )
+        if required_gpu_uuid:
+            self._refresh_available_gpus()
+            visible_uuids = {
+                slot.get("physical_gpu_uuid")
+                for slot in self.available_gpus
+                if isinstance(slot, Mapping) and slot.get("physical_gpu_uuid")
+            }
+            if required_gpu_uuid not in visible_uuids:
+                raise _RecoveryDeferError(
+                    f"等待物理 GPU {required_gpu_uuid} 与 NVIDIA 驱动就绪。",
+                    consume_attempt=False,
+                    delay_seconds=5,
+                    waiting_for=["nvidia_gpu"],
+                    recovery_stage="waiting_dependencies",
+                )
+
+        live_host_boot_id = (self._current_host_boot_id() or "").strip()
+        if not live_host_boot_id:
+            raise _RecoveryDeferError(
+                "无法读取当前宿主机 /proc/sys/kernel/random/boot_id，稍后重试。",
+                consume_attempt=False,
+                delay_seconds=5,
+                waiting_for=["host_boot_id"],
+                recovery_stage="waiting_dependencies",
+            )
+        payload_boot_id = str(payload.get("current_host_boot_id") or "").strip()
+        if (
+            termination_kind == "legacy_host_reboot_takeover"
+            and payload_boot_id
+            and payload_boot_id != live_host_boot_id
+        ):
+            raise _RecoveryBlockedError(
+                "宿主机在存量接管审批后再次发生重启，已拒绝沿用旧审批，请重新执行预检并审批。",
+                blocker_code="host_boot_id_changed",
+            )
+        current_host_boot_id = live_host_boot_id
+
+        launch = (
+            receipt.get("launch")
+            if isinstance(receipt.get("launch"), Mapping)
+            else None
+        )
+        if not isinstance(launch, Mapping) or not isinstance(
+            launch.get("container_id"), str
+        ):
+            raise _RecoveryBlockedError(
+                "本地收据缺少原容器 launch 标识，已转入人工核查。",
+                blocker_code="evidence_conflict",
+            )
+
+        recorded_boot_id = (
+            str(payload.get("previous_host_boot_id") or "").strip()
+            or str(receipt.get("host_boot_id") or "").strip()
+            or str(launch.get("host_boot_id") or "").strip()
+            or None
+        )
+        if termination_kind == "host_reboot":
+            if not recorded_boot_id:
+                raise _RecoveryBlockedError(
+                    "存量实例缺少历史 host_boot_id，禁止无人值守自动恢复；请使用超管一次性接管预检。",
+                    blocker_code="legacy_missing_host_boot_id",
+                )
+            if recorded_boot_id == current_host_boot_id:
+                raise _RecoveryBlockedError(
+                    "宿主机 boot_id 未变化，属于同一次开机内的异常退出，拒绝执行跨重启恢复。",
+                    blocker_code="same_boot_exit",
+                )
+
+        expected_intent_rev = (
+            int(payload["expected_intent_revision"])
+            if payload.get("expected_intent_revision") is not None
+            else None
+        )
+        expected_rev = (
+            int(payload["expected_revision"])
+            if payload.get("expected_revision") is not None
+            else None
+        )
+
+        if (
+            receipt.get("phase") == "active"
+            and not receipt.get("restart_candidate")
+            and receipt.get("host_boot_id") == current_host_boot_id
+            and self.runtime is not None
+        ):
+            try:
+                insp = self.runtime.inspect_container(
+                    container_id=launch["container_id"]
+                )
+                if insp is not None and insp.state.running:
+                    return {
+                        "installation_id": normalized,
+                        "status": "active",
+                        "outcome": "recovered",
+                        "already_active": True,
+                        "host_boot_id": current_host_boot_id,
+                    }
+            except Exception:
+                pass
+
+        offline_kwargs: dict[str, Any] = {
+            "termination_kind": termination_kind,
+            "container_id": str(launch["container_id"]),
+            "current_host_boot_id": uuid.UUID(current_host_boot_id),
+        }
+        if recorded_boot_id:
+            offline_kwargs["previous_host_boot_id"] = uuid.UUID(recorded_boot_id)
+        if termination_kind == "legacy_host_reboot_takeover":
+            expected_cid = str(payload.get("container_id") or "").strip()
+            if expected_cid and expected_cid != str(launch["container_id"]):
+                raise _RecoveryBlockedError(
+                    "存量接管容器 ID 与本地收据不一致，已拒绝执行。",
+                    blocker_code="legacy_takeover_container_mismatch",
+                )
+            kbt_str = self._current_kernel_boot_time() or str(
+                (payload.get("legacy_evidence") or {}).get("kernel_boot_time") or ""
+            )
+            if self.runtime is not None and not receipt.get("restart_candidate"):
+                insp_legacy = self.runtime.inspect_container(
+                    container_id=str(launch["container_id"])
+                )
+                if insp_legacy is not None:
+                    if insp_legacy.state.running:
+                        raise _RecoveryBlockedError(
+                            "原容器仍在运行，拒绝执行存量一次性接管。",
+                            blocker_code="container_still_running",
+                        )
+                    if self._check_container_has_live_pids(
+                        str(launch["container_id"]), bool(insp_legacy.state.running)
+                    ):
+                        raise _RecoveryBlockedError(
+                            "原容器 cgroup 存在存活进程，拒绝执行存量一次性接管。",
+                            blocker_code="legacy_takeover_live_pids",
+                        )
+                    if not kbt_str or not insp_legacy.state.started_at:
+                        raise _RecoveryBlockedError(
+                            "缺少内核启动时刻或原容器启动时间，无法证明为跨重启残留，拒绝接管。",
+                            blocker_code="legacy_takeover_timestamp_missing",
+                        )
+                    try:
+                        kbt_dt = datetime.fromisoformat(kbt_str.replace("Z", "+00:00"))
+                        st_dt = datetime.fromisoformat(
+                            insp_legacy.state.started_at.replace("Z", "+00:00")
+                        )
+                        if st_dt >= kbt_dt:
+                            raise _RecoveryBlockedError(
+                                "原容器启动时间晚于本次内核启动时刻，非跨宿主机重启残留，拒绝接管。",
+                                blocker_code="legacy_takeover_not_pre_boot",
+                            )
+                        fin_raw = (insp_legacy.state.finished_at or "").strip()
+                        if fin_raw and not fin_raw.startswith("0001-01-01"):
+                            fin_dt = datetime.fromisoformat(
+                                fin_raw.replace("Z", "+00:00")
+                            )
+                            if fin_dt >= kbt_dt:
+                                raise _RecoveryBlockedError(
+                                    "原容器退出时间晚于本次内核启动时刻，非跨宿主机重启残留，拒绝接管。",
+                                    blocker_code="legacy_takeover_not_pre_boot",
+                                )
+                    except _RecoveryBlockedError:
+                        raise
+                    except ValueError:
+                        raise _RecoveryBlockedError(
+                            "无法解析原容器或内核启动时间戳，拒绝执行存量接管。",
+                            blocker_code="legacy_takeover_invalid_timestamp",
+                        ) from None
+            offline_kwargs["takeover_job_id"] = uuid.UUID(
+                str(payload.get("takeover_job_id") or job["id"])
+            )
+
+        offline_term = PluginOfflineContainerTermination.model_validate(offline_kwargs)
+        deployment = self._make_deployment(state_dir)
+        reporter.event(
+            "recovering",
+            "正在校验离线终止证明、重建候选容器并按原快照恢复服务池状态",
+            recovery_stage="offline_terminating",
+        )
+        driver_version = self._current_driver_version()
+        try:
+            res = deployment.recover_offline(
+                offline_termination=offline_term,
+                expected_revision=expected_rev,
+                expected_intent_revision=expected_intent_rev,
+                current_driver_version=driver_version,
+                require_desired_running=True,
+            )
+        except Exception as exc:
+            err_msg = str(exc)
+            low = err_msg.lower()
+            if "candidate cleanup failed" in low or "requires inspection" in low:
+                raise _RecoveryBlockedError(
+                    f"恢复取消后候选容器清理未确认，已保留现场并转入人工核查：{err_msg}",
+                    blocker_code="candidate_cleanup_failed",
+                ) from None
+            if "desired_state" in low and "stopped" in low:
+                return {
+                    "installation_id": normalized,
+                    "status": "disabled",
+                    "outcome": "cancelled_desired_stopped",
+                }
+            if (
+                "token_horizon_not_passed" in low
+                or "token_expiry_high_water" in low
+                or "gpu_offline_token_horizon_pending" in low
+                or "wait_seconds" in low
+            ):
+                raise _RecoveryDeferError(
+                    f"等待旧令牌有效期高水位围栏越过后继续离线终止：{err_msg}",
+                    consume_attempt=False,
+                    delay_seconds=5,
+                    waiting_for=["token_expiry_high_water"],
+                    recovery_stage="waiting_dependencies",
+                ) from None
+            if (
+                "still running" in low
+                or "image changed" in low
+                or "does not match local receipt" in low
+                or "host_boot_id" in low
+                or "owner_node_id" in low
+            ):
+                raise _RecoveryBlockedError(
+                    f"恢复前核验证据冲突，已停止自动重试：{err_msg}",
+                    blocker_code="evidence_conflict",
+                ) from None
+            raise _RecoveryDeferError(
+                f"自动恢复步骤暂时失败，将按指数退避重试：{err_msg}",
+                consume_attempt=True,
+                recovery_stage="backing_off",
+            ) from None
+
+        inst = res.installation
+        reporter.log(
+            f"异常恢复完成：installation_id={inst.installation_id} rev={inst.revision} boot={current_host_boot_id}",
+            stream="stdout",
+            phase="recovering",
+        )
+        return {
+            "installation_id": str(inst.installation_id),
+            "status": inst.status,
+            "revision": inst.revision,
+            "outcome": "recovered",
+            "host_boot_id": current_host_boot_id,
         }
 
     def _stop_inference_container(
@@ -10985,6 +11596,8 @@ class PluginDeployerRunner:
                 result = self._update_inference_plugin(job, reporter)
             elif action == "start_inference_container":
                 result = self._start_inference_container(job, reporter)
+            elif action == "recover_inference_container":
+                result = self._recover_inference_container(job, reporter)
             elif action == "stop_inference_container":
                 result = self._stop_inference_container(job, reporter)
             elif action == "retire_inference_container":
@@ -11014,6 +11627,36 @@ class PluginDeployerRunner:
             )
             if action == "update_inference_plugin" and job["status"] == "succeeded":
                 self._clear_update_job_ledger(job["id"])
+            self.write_heartbeat()
+            return job
+        except _RecoveryDeferError as exc:
+            reporter.event(
+                "recovering",
+                str(exc),
+                status="queued",
+                kind="info" if not exc.consume_attempt else "error",
+                error=str(exc) if exc.consume_attempt else None,
+                uncertain=False,
+                requeue=True,
+                consume_attempt=exc.consume_attempt,
+                delay_seconds=exc.delay_seconds,
+                waiting_for=exc.waiting_for,
+                recovery_stage=exc.recovery_stage,
+            )
+            self.write_heartbeat()
+            return job
+        except _RecoveryBlockedError as exc:
+            reporter.event(
+                "recovering",
+                str(exc),
+                status="failed",
+                kind="error",
+                result=exc.result,
+                error=str(exc),
+                uncertain=True,
+                blocker_code=exc.blocker_code,
+                recovery_stage="requires_inspection",
+            )
             self.write_heartbeat()
             return job
         except Exception as exc:
@@ -11139,6 +11782,49 @@ def _read_private_token(token_file: Path) -> str:
     return token
 
 
+def _load_node_credential(path: str | Path) -> dict[str, str]:
+    cred_path = Path(path).expanduser().absolute()
+    st = cred_path.lstat()
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise ValueError(
+            f"Node credential file must be a regular non-symlink file: {cred_path}"
+        )
+    if st.st_uid != os.geteuid() or (st.st_mode & 0o077):
+        raise ValueError(
+            f"Node credential file must have 0600 permissions owned by current user: {cred_path}"
+        )
+    raw = json.loads(cred_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid node credential file format")
+    node_id = str(uuid.UUID(str(raw.get("node_id") or "")))
+    deployment = str(raw.get("deployment") or "").strip()
+    token = str(raw.get("token") or "").strip()
+    if not _DEPLOYMENT_RE.fullmatch(deployment) or len(token) < 32:
+        raise ValueError("Node credential file missing valid deployment or token")
+    return {"node_id": node_id, "deployment": deployment, "token": token}
+
+
+def _save_node_credential(
+    path: str | Path, *, node_id: str, deployment: str, token: str
+) -> Path:
+    cred_path = Path(path).expanduser().absolute()
+    _safe_private_dir(cred_path.parent)
+    payload = json.dumps(
+        {
+            "node_id": str(uuid.UUID(str(node_id))),
+            "deployment": deployment.strip(),
+            "token": token.strip(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    from yoao._plugin_receipt import atomic_write_private
+
+    atomic_write_private(cred_path, payload + "\n", prefix=".node-cred-")
+    os.chmod(cred_path, 0o600)
+    return cred_path
+
+
 def _build_api_client(api_url: str, token: str) -> Any:
     from yoao import Client
 
@@ -11165,6 +11851,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         default=deployer_cap_path(os.environ, runtime_cfg),
         help="0600 file containing scoped derived plugin deployer capability token",
+    )
+    parser.add_argument(
+        "--node-credential-file",
+        default=os.environ.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"),
+        help="0600 JSON file containing persistent per-node identity {node_id, deployment, token}",
     )
     parser.add_argument(
         "--transport",
@@ -11329,11 +12020,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     allowed_ports = parse_ports_spec(args.allowed_ports)
 
     if args.gpu_slots_file:
-        gpu_slots = _load_json_file(args.gpu_slots_file) or []
-    elif args.gpu_node_name:
-        gpu_slots = detect_nvidia_gpus(args.gpu_node_name)
+
+        def gpu_prober() -> Sequence[Mapping[str, Any]]:
+            return _load_json_file(args.gpu_slots_file) or []
     else:
-        gpu_slots = detect_nvidia_gpus(args.deployment_name)
+        gpu_node_label = args.gpu_node_name or args.deployment_name
+
+        def gpu_prober() -> Sequence[Mapping[str, Any]]:
+            return detect_nvidia_gpus(gpu_node_label)
+
+    gpu_slots = list(gpu_prober())
 
     keyring_path = args.gpu_verify_keyring_file or os.environ.get(
         "GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"
@@ -11393,10 +12089,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         docker_network=args.docker_network,
         allowed_ports=allowed_ports,
         available_gpus=gpu_slots,
+        gpu_prober=gpu_prober,
         gpu_verify_keyring=keyring,
         endpoint_host=args.endpoint_host,
         api_client=client,
         api_token=token,
+        node_id=node_id,
         allowed_build_roots=allowed_build_roots,
         allowed_git_hosts=allowed_git_hosts,
         build_push_registries=build_push_registries,

@@ -24,7 +24,12 @@ from app.services.storage_errors import (
     MediaCacheStorageError,
     TrainingDatasetError,
 )
-from app.services.storage_identity import LEGACY_LOCATION_ID, parse_endpoint, plain
+from app.services.storage_identity import (
+    LEGACY_LOCATION_ID,
+    parse_endpoint,
+    plain,
+    validate_legacy_location_identity,
+)
 from app.services.storage_registry_data import get_connection
 
 EXPORT_NAMESPACE = "_yoao_managed/export/"
@@ -252,27 +257,20 @@ async def target_origin_for(
     ):
         raise error(purpose, "binding_unproven")
     if location.id == LEGACY_LOCATION_ID:
-        if (
-            location.config_revision != 1
-            or (
-                purpose
-                in {
-                    "bug-reports",
-                    "audit-archive",
-                    "export",
-                    "import",
-                    "datasets",
-                    "media-cache",
-                    "annotations",
-                    "training",
-                }
-                and type(location.config.get("use_ssl")) is not bool
+        try:
+            validate_legacy_location_identity(
+                location_id=location.id,
+                kind=location.kind,
+                enabled=True if not require_enabled else location.enabled,
+                config_revision=location.config_revision,
+                config=location.config,
+                connection_id=getattr(location, "connection_id", None),
+                expected_endpoint=settings.minio_endpoint,
+                expected_use_ssl=settings.minio_use_ssl,
+                require_no_connection=True,
             )
-            or location.config
-            != {"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl}
-            or getattr(location, "connection_id", None) is not None
-        ):
-            raise error(purpose, "binding_unproven")
+        except ValueError:
+            raise error(purpose, "binding_unproven") from None
         return Target(
             location.id,
             location.config_revision,

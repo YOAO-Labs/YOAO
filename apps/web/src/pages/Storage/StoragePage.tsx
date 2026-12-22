@@ -144,7 +144,7 @@ function VideoAssetFailuresPanel() {
       )}
       {isPending ? (
         <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-          加载中...
+          加载中…
         </div>
       ) : queryError && !data ? null : items.length === 0 ? (
         !queryError && (

@@ -7,7 +7,9 @@ import type {
 } from "@/api/generated/types.gen";
 import { ApiError } from "@/api/client";
 import { type StorageMaintenanceOperation, storageMaintenanceApi } from "@/api/storageMaintenance";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -69,30 +71,44 @@ function validStatus(data: StorageMaintenanceStatus, locationId: string) {
   );
 }
 
-export function StorageLocationMaintenance({ location }: { location: StorageLocationOut }) {
+export function canViewStorageLocationMaintenance(
+  location: StorageLocationOut,
+  role: string | null,
+) {
+  return (
+    role === "super_admin" && (location.kind === "filesystem" || Boolean(location.connection_id))
+  );
+}
+
+export function StorageLocationMaintenance({
+  location,
+  active = true,
+}: {
+  location: StorageLocationOut;
+  active?: boolean;
+}) {
   const session = useSessionRevision();
   const { role } = usePermissions();
-  if (role !== "super_admin" || (location.kind !== "filesystem" && !location.connection_id))
-    return null;
+  if (!canViewStorageLocationMaintenance(location, role)) return null;
   return (
     <MaintenanceOwner
       key={`${session}/${location.id}/${location.config_revision}`}
       location={location}
+      active={active}
     />
   );
 }
 
-function MaintenanceOwner({ location }: { location: StorageLocationOut }) {
+function MaintenanceOwner({ location, active }: { location: StorageLocationOut; active: boolean }) {
   const client = useQueryClient();
   const session = useAuthStore((state) => state.sessionId);
   const revision = useSessionRevision();
-  const [open, setOpen] = useState(false);
   const [actionDenied, setActionDenied] = useState(false);
   const key = ["storage-maintenance", session, revision, location.id, location.config_revision];
   const query = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => storageMaintenanceApi.status(location.id, signal),
-    enabled: open,
+    enabled: active,
     staleTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -109,98 +125,102 @@ function MaintenanceOwner({ location }: { location: StorageLocationOut }) {
     ]);
   };
   return (
-    <details
-      className="mt-4 rounded-lg border border-border text-sm"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer px-4 py-3 font-medium">位置访问维护</summary>
-      {open && (
-        <div className="min-w-0 space-y-3 px-4 pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              关闭新访问后，等待已登记的实际 I/O 收尾，再确认停止。
-            </p>
-            <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-              刷新维护状态
-            </Button>
-          </div>
-          {query.isPending && (
-            <p role="status" className="text-xs text-muted-foreground">
-              正在读取维护状态…
-            </p>
-          )}
-          {(query.error || actionDenied || (query.data && !valid)) && (
-            <p role="alert" className="text-xs leading-relaxed text-status-danger">
-              {data ? "刷新失败，以下为上次状态；操作已暂停。" : "无法读取维护状态。"}
-              {query.error
-                ? maintenanceError(query.error)
-                : actionDenied
-                  ? "访问权限已变化，请重新打开详情。"
-                  : "位置或状态不匹配，请重新打开详情。"}
-            </p>
-          )}
-          {data && (
-            <>
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="font-medium">{labels[data.state]}</span>
-                <span className="text-xs text-muted-foreground">
-                  维护修订 {data.revision} · 未收尾访问 {data.open_operations}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                统计于 {new Date(data.measured_at).toLocaleString("zh-CN")}
-              </p>
-              {!data.protocol_enabled && (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  部署尚未启用维护控制。运维须先核实所有 API 和 Worker
-                  已切换访问协议，空账本不能代替部署核验。
-                </p>
-              )}
-              {data.state !== "active" && (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  新访问已被拒绝。已有独立冻结内容继续按原权限读取；维护不会自动取消远端推理或撤回已经下载的字节。
-                </p>
-              )}
-              {data.open_operations > 0 && (
-                <div className="space-y-2 text-xs leading-relaxed">
-                  <p className="text-status-caution">
-                    未收尾记录可能仍在执行或状态未确认。超时、作业终态和心跳失联都不能证明线程已结束。
-                  </p>
-                  <ul className="divide-y divide-border">
-                    {data.operations.map((operation) => (
-                      <li key={operation.id} className="py-2">
-                        <p className="break-words">
-                          {operationLabels[operation.purpose] ?? "受控存储访问"} ·{" "}
-                          {operation.node_id}
-                        </p>
-                        <p className="mt-1 text-muted-foreground">
-                          修订 {operation.revision} · 开始于{" "}
-                          {new Date(operation.started_at).toLocaleString("zh-CN")}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                  {data.has_more && (
-                    <p className="text-muted-foreground">
-                      仅显示前 50 条，未收尾总数仍按全部记录计算。
-                    </p>
-                  )}
-                </div>
-              )}
-              <MaintenanceActions
-                key={`${data.state}/${data.revision}`}
-                location={location}
-                status={data}
-                disabled={!!query.error || query.isFetching || !data.protocol_enabled}
-                onApplied={applied}
-                onDenied={() => setActionDenied(true)}
-              />
-            </>
-          )}
-          <p className="text-xs leading-relaxed text-muted-foreground">{scope}</p>
+    <section aria-label="位置访问维护" className="min-w-0 space-y-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <h3 className="text-sm font-semibold">位置访问维护</h3>
+          <InfoHint
+            kind="caution"
+            label="查看位置访问维护边界"
+            title="受控访问范围"
+            items={["关闭新访问后，需等待已登记的实际 I/O 收尾，再确认停止。", scope]}
+          />
         </div>
+        <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          刷新维护状态
+        </Button>
+      </div>
+      {query.isPending && (
+        <p role="status" className="text-xs text-muted-foreground">
+          正在读取维护状态…
+        </p>
       )}
-    </details>
+      {(query.error || actionDenied || (query.data && !valid)) && (
+        <p role="alert" className="text-xs leading-relaxed text-status-danger">
+          {data ? "刷新失败，以下为上次状态；操作已暂停。" : "无法读取维护状态。"}
+          {query.error
+            ? maintenanceError(query.error)
+            : actionDenied
+              ? "访问权限已变化，请重新打开详情。"
+              : "位置或状态不匹配，请重新打开详情。"}
+        </p>
+      )}
+      {data && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant={
+                data.state === "active"
+                  ? "success"
+                  : data.state === "draining"
+                    ? "warning"
+                    : "outline"
+              }
+            >
+              {labels[data.state]}
+            </Badge>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              维护修订 {data.revision} · 未收尾访问 {data.open_operations} · 统计于{" "}
+              {new Date(data.measured_at).toLocaleString("zh-CN")}
+            </span>
+          </div>
+          {!data.protocol_enabled && (
+            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground text-pretty">
+              部署尚未启用维护控制。运维须先核实所有 API 和 Worker
+              已切换访问协议，空账本不能代替部署核验。
+            </p>
+          )}
+          {data.state !== "active" && (
+            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground text-pretty">
+              新访问已被拒绝。已有独立冻结内容继续按原权限读取；维护不会自动取消远端推理或撤回已经下载的字节。
+            </p>
+          )}
+          {data.open_operations > 0 && (
+            <div className="space-y-2 text-xs leading-relaxed">
+              <p className="text-status-caution">
+                未收尾记录可能仍在执行或状态未确认。超时、作业终态和心跳失联都不能证明线程已结束。
+              </p>
+              <ul className="divide-y divide-border">
+                {data.operations.map((operation) => (
+                  <li key={operation.id} className="py-2">
+                    <p className="break-words">
+                      {operationLabels[operation.purpose] ?? "受控存储访问"} · {operation.node_id}
+                    </p>
+                    <p className="mt-1 text-muted-foreground tabular-nums">
+                      修订 {operation.revision} · 开始于{" "}
+                      {new Date(operation.started_at).toLocaleString("zh-CN")}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              {data.has_more && (
+                <p className="text-muted-foreground">
+                  仅显示前 50 条，未收尾总数仍按全部记录计算。
+                </p>
+              )}
+            </div>
+          )}
+          <MaintenanceActions
+            key={`${data.state}/${data.revision}`}
+            location={location}
+            status={data}
+            disabled={!!query.error || query.isFetching || !data.protocol_enabled}
+            onApplied={applied}
+            onDenied={() => setActionDenied(true)}
+          />
+        </>
+      )}
+    </section>
   );
 }
 

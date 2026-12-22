@@ -1,0 +1,6 @@
+[Unit]
+Description=Forward @LISTEN_ADDRESS@ to @BACKEND_ADDRESS@
+
+[Service]
+ExecStart=/lib/systemd/systemd-socket-proxyd @BACKEND_ADDRESS@
+NoNewPrivileges=yes

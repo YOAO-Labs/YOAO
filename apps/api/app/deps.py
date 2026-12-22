@@ -1,7 +1,8 @@
+import hashlib
 import hmac
 import inspect
 import uuid
-from typing import AsyncGenerator, Callable
+from typing import AsyncGenerator, Callable, Literal, NamedTuple
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -214,6 +215,21 @@ PLUGIN_DEPLOYER_ACTOR_ID = uuid.UUID("00000000-0000-0000-0000-00000000d910")
 PLUGIN_DEPLOYER_ROLE = "plugin_deployer"
 
 
+class PluginDeployerAuthContext(NamedTuple):
+    auth_kind: Literal[
+        "node_token", "legacy_shared_token", "super_admin", "unauthenticated"
+    ]
+    node_id: uuid.UUID | None = None
+    deployment: str | None = None
+
+
+def get_plugin_deployer_auth_context(request: Request) -> PluginDeployerAuthContext:
+    ctx = getattr(request.state, "plugin_deployer_auth", None)
+    if isinstance(ctx, PluginDeployerAuthContext):
+        return ctx
+    return PluginDeployerAuthContext(auth_kind="unauthenticated")
+
+
 def _is_valid_plugin_deployer_token(token: str) -> bool:
     if not token:
         return False
@@ -233,7 +249,43 @@ async def require_plugin_deployer_auth(
     identity: IdentityGateway = Depends(get_identity_gateway),
 ) -> IdentityActorFacts:
     token = credentials.credentials if credentials is not None else ""
+    if token and token.count(".") != 2:
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        token_sha = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        try:
+            node = await InferenceTopologyData(db).authenticate_plugin_deploy_node(
+                token_sha
+            )
+        except Exception:
+            rollback = getattr(db, "rollback", None)
+            if callable(rollback):
+                try:
+                    await rollback()
+                except Exception:
+                    pass
+            node = None
+        if node is not None and node.get("status") == "active":
+            node_uuid = uuid.UUID(str(node["node_id"]))
+            deployment_name = str(node["deployment"])
+            request.state.plugin_deployer_auth = PluginDeployerAuthContext(
+                auth_kind="node_token",
+                node_id=node_uuid,
+                deployment=deployment_name,
+            )
+            return IdentityActorFacts(
+                id=node_uuid,
+                name=f"plugin-deployer:{deployment_name}",
+                email=f"plugin-deployer+{deployment_name}@local",
+                role=PLUGIN_DEPLOYER_ROLE,
+                is_active=True,
+            )
     if _is_valid_plugin_deployer_token(token):
+        request.state.plugin_deployer_auth = PluginDeployerAuthContext(
+            auth_kind="legacy_shared_token",
+            node_id=None,
+            deployment=None,
+        )
         return IdentityActorFacts(
             id=PLUGIN_DEPLOYER_ACTOR_ID,
             name="plugin-deployer",
@@ -271,6 +323,11 @@ async def require_plugin_deployer_auth(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"需要角色权限: {UserRole.SUPER_ADMIN}",
         )
+    request.state.plugin_deployer_auth = PluginDeployerAuthContext(
+        auth_kind="super_admin",
+        node_id=None,
+        deployment=None,
+    )
     return actor
 
 

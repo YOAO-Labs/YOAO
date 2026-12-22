@@ -9,9 +9,12 @@ from yoao.errors import APIStatusError
 from yoao_inference_contract.plugin import (
     DirectPluginProbeResponse,
     PluginActivateRequest,
+    PluginDesiredStateRequest,
+    PluginDisableRequest,
     PluginInstallationResponse,
     PreparePluginInstallation,
     PluginInstallationCommand,
+    PluginOfflineContainerTermination,
     PluginProcessExit,
     PluginQuiesceRequest,
     PluginQuiesceResponse,
@@ -118,13 +121,45 @@ class PluginInstallations:
         return PluginInstallationResponse.model_validate(response.json())
 
     def disable(
-        self, installation_id: str | UUID, expected_revision: int
+        self,
+        installation_id: str | UUID,
+        expected_revision: int,
+        *,
+        desired_state: str | None = None,
     ) -> PluginInstallationResponse:
-        request = PluginInstallationCommand(expected_revision=expected_revision)
+        request = PluginDisableRequest(
+            expected_revision=expected_revision,
+            desired_state=desired_state,
+        )
+        payload = (
+            request.model_dump(mode="json", exclude_none=True)
+            if desired_state is not None
+            else {"expected_revision": expected_revision}
+        )
         response = self._http.request(
             "POST",
             f"/admin/ml-integrations/plugins/installations/{installation_id}/disable",
-            json=request.model_dump(mode="json"),
+            json=payload,
+        )
+        return PluginInstallationResponse.model_validate(response.json())
+
+    def set_desired_state(
+        self,
+        installation_id: str | UUID,
+        expected_revision: int,
+        desired_state: str,
+        *,
+        expected_intent_revision: int | None = None,
+    ) -> PluginInstallationResponse:
+        request = PluginDesiredStateRequest(
+            expected_revision=expected_revision,
+            desired_state=desired_state,
+            expected_intent_revision=expected_intent_revision,
+        )
+        response = self._http.request(
+            "POST",
+            f"/admin/ml-integrations/plugins/installations/{installation_id}/desired-state",
+            json=request.model_dump(mode="json", exclude_none=True),
         )
         return PluginInstallationResponse.model_validate(response.json())
 
@@ -156,16 +191,22 @@ class PluginInstallations:
         expected_revision: int,
         *,
         process_exit: PluginProcessExit | None = None,
+        offline_termination: PluginOfflineContainerTermination | None = None,
     ) -> PluginQuiesceResponse:
         request = PluginQuiesceRequest(
-            expected_revision=expected_revision, process_exit=process_exit
+            expected_revision=expected_revision,
+            process_exit=process_exit,
+            offline_termination=offline_termination,
+        )
+        payload = (
+            request.model_dump(mode="json", exclude_none=True)
+            if (process_exit is not None or offline_termination is not None)
+            else {"expected_revision": expected_revision}
         )
         response = self._http.request(
             "POST",
             f"/admin/ml-integrations/plugins/installations/{installation_id}/quiesce",
-            json=request.model_dump(mode="json", exclude_unset=True)
-            if process_exit
-            else {"expected_revision": expected_revision},
+            json=payload,
             timeout=300,
         )
         return PluginQuiesceResponse.model_validate(response.json())

@@ -21,6 +21,8 @@
 - 管理员客户端在明确选定的本地主机操作容器，API 不挂载 Docker socket、不执行任意宿主机 hook。Token 与 GPU 签名校验材料单独供给，不进入公开 manifest 或通用日志。
 - 停用和卸载依赖持久状态、业务依赖与运行时排空证据。路由关闭或观察模式不是绕过安装状态的许可；取消业务任务也不能证明设备工作已经停止。
 - 受控进程重启复用安装与模型目录，但必须先终止旧 boot，再以新容器与 boot 重新完成路由、GPU 初始化和激活；证明与候选启动身份在私有收据中保留。意外退出没有可信旧进程终止证明时不自动恢复，Docker 管理操作须由该安装器独占。
+- **跨宿主机重启离线终止证明与无人值守恢复**：本机容器模式安装通过持久化 `desired_state`（`running` / `stopped`）与单调递增 `intent_revision` 区分管理员主动停止与意外断电，且独立部署节点凭据（`owner_node_id`）与宿主机内核启动标识（`/proc/sys/kernel/random/boot_id`）共同构成离线终止事实依据。仅当归属节点在新的 `host_boot_id` 上确认旧容器非运行，且单调时间越过旧 GPU 准入令牌的 `token_expiry_high_water` 与租约硬期限后，GPU 仲裁器才允许以 `termination_kind = "host_reboot"` 提交离线终止证明（禁止伪造 `unloaded = True`），并定向结清该后端旧代次 Redis 残留租约与旧 `boot_id` 下已消亡的 SAM3 `tracker` / `uncertain` 作用域；新代次激活按恢复前快照精确还原服务池 `pool.enabled` 与成员 `member.traffic_state`，仅在宿主机 NVIDIA 驱动版本变化时对同 `image_id` 重跑 `qualify`。
+- **存量缺少 `host_boot_id` 实例的一次性受审计接管**：升级前已部署且缺少历史 `host_boot_id` 的离线容器默认阻塞无人值守恢复，须先执行零写入只读预检（核验容器非运行、`StartedAt`/`FinishedAt` 早于当前内核启动时刻、原容器 cgroup 零存活进程、目标端口空闲且容器 ID 未被外部替换），再由 `super_admin` 签发强绑定的一次性 `legacy_host_reboot_takeover` 作业并在新代次补齐正式 `host_boot_id` 基线。同一次开机内的容器崩溃或 OOM 仍拒绝走离线证明自动接管。
 - 路由管理围栏与 GPU 终止证明独立。GPU owner 可从已授权的持久安装终止意图取得精确端点，只准发送带签名的终止排空请求，不取得普通路由准入。Native 仅为经过安装 owner 核验的单调停用、证明及退役更新提供事务绑定标记；路由配置修订如实递增，未确认的控制与尝试记录不被删除或伪装为完成。
 - 新 boot 的路由 incarnation 通过受终止证明约束的替换能力取得，不放宽普通 reconcile 的 incarnation 比对。绑定冻结安装修订、精确端点、容器、boot 和确定性控制 ID；重试沿用原挑战与 epoch，已完成绑定仅在当前 ready 状态仍吻合时重放。相同启动收据与资格的重放不改写配置修订，以免未确认的控制无法恢复。
 

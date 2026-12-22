@@ -86,7 +86,7 @@ export function Modal({
             </DialogTitle>
             <DialogClose
               aria-label="关闭"
-              className="inline-flex shrink-0 appearance-none items-center rounded border-0 bg-transparent p-1 text-muted-foreground transition-colors hover:text-foreground"
+              className="inline-flex size-7 shrink-0 appearance-none items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <Icon name="x" size={16} />
             </DialogClose>

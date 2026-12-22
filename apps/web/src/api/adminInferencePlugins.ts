@@ -135,10 +135,29 @@ export const adminInferencePluginsApi = {
       `/admin/ml-integrations/plugins/installations/${id}/activate`,
       { expected_revision: expectedRevision } satisfies PluginActivateRequest,
     ),
-  disable: (id: string, expectedRevision: number) =>
+  disable: (id: string, expectedRevision: number, desiredState?: PluginDesiredState) =>
     apiClient.silentPost<PluginInstallationResponse>(
       `/admin/ml-integrations/plugins/installations/${id}/disable`,
-      { expected_revision: expectedRevision } satisfies PluginInstallationCommand,
+      {
+        expected_revision: expectedRevision,
+        ...(desiredState ? { desired_state: desiredState } : {}),
+      },
+    ),
+  setDesiredState: (
+    id: string,
+    expectedRevision: number,
+    desiredState: PluginDesiredState,
+    expectedIntentRevision?: number,
+  ) =>
+    apiClient.silentPost<PluginInstallationResponse>(
+      `/admin/ml-integrations/plugins/installations/${id}/desired-state`,
+      {
+        expected_revision: expectedRevision,
+        desired_state: desiredState,
+        ...(expectedIntentRevision != null
+          ? { expected_intent_revision: expectedIntentRevision }
+          : {}),
+      },
     ),
   quiesce: (id: string, expectedRevision: number) =>
     apiClient.silentPost<PluginQuiesceResponse>(

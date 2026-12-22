@@ -1,0 +1,7 @@
+[Unit]
+Description=Vite development Web with HMR on port 3000
+
+[Service]
+ExecStartPre=
+ExecStart=
+ExecStart=@NODE_BIN_DIR@/pnpm run dev --host 0.0.0.0 --port 3000 --strictPort

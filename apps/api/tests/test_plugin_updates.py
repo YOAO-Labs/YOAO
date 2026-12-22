@@ -5366,7 +5366,7 @@ async def test_f08_busy_after_terminal_job_survives_replay_pruning_and_idle_retr
         },
     )
     completed = await deployments_api.report_plugin_deploy_job_progress(
-        uuid.UUID(job["id"]), progress
+        uuid.UUID(job["id"]), progress, SimpleNamespace(state=SimpleNamespace())
     )
 
     async def status():
@@ -5403,7 +5403,7 @@ async def test_f08_busy_after_terminal_job_survives_replay_pruning_and_idle_retr
     assert [j["id"] for j in store.jobs()] == [job["id"]]
 
     await deployments_api.report_plugin_deploy_job_progress(
-        uuid.UUID(job["id"]), progress
+        uuid.UUID(job["id"]), progress, SimpleNamespace(state=SimpleNamespace())
     )
     store.prune_jobs(statuses=[prior_status])
     assert store.jobs() == []
@@ -5430,6 +5430,7 @@ async def test_f08_busy_after_terminal_job_survives_replay_pruning_and_idle_retr
             phase="complete",
             message="candidate failed",
         ),
+        SimpleNamespace(state=SimpleNamespace()),
     )
     store.prune_jobs(statuses=["failed"])
     final = await status()

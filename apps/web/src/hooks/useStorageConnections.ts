@@ -126,7 +126,7 @@ export function useDeleteStorageConnection() {
         queryKey: ["storage-connections", context.session, context.revision],
       });
       qc.invalidateQueries({ queryKey: ["storage-source-locations"] });
-      qc.invalidateQueries({ queryKey: ["storage-location"] });
+      qc.invalidateQueries({ queryKey: ["storage-locations"] });
     },
   });
 }

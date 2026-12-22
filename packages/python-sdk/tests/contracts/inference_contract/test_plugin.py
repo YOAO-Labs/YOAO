@@ -15,8 +15,12 @@ from yoao_inference_contract.plugin import (
     PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
     InferenceExtensionManifestV1,
     PluginActivateRequest,
+    PluginContainerObservation,
+    PluginDesiredStateRequest,
+    PluginDisableRequest,
     PluginImageManifest,
     PluginInstallation,
+    PluginLaunchReceipt,
     PluginLifecycleQualification,
     PluginManifest,
     parse_inference_manifest,
@@ -669,3 +673,70 @@ def test_legacy_serialization_roundtrip_and_prepare_container_gate():
         embedded_v1.to_plugin_manifest(
             artifact="registry.example/yolo@sha256:" + "f" * 64
         )
+
+
+def test_installation_desired_state_and_launch_receipt_host_boot_id_compat():
+    legacy_active = PluginInstallation.model_validate(installation("active"))
+    assert legacy_active.desired_state == "running"
+    assert legacy_active.intent_revision == 1
+    assert legacy_active.owner_node_id is None
+
+    legacy_disabled = PluginInstallation.model_validate(installation("disabled"))
+    assert legacy_disabled.desired_state == "stopped"
+    assert legacy_disabled.intent_revision == 1
+
+    explicit_running_disabled = PluginInstallation.model_validate(
+        {
+            **installation("disabled"),
+            "desired_state": "running",
+            "intent_revision": 3,
+            "owner_node_id": str(uuid4()),
+        }
+    )
+    assert explicit_running_disabled.status == "disabled"
+    assert explicit_running_disabled.desired_state == "running"
+    assert explicit_running_disabled.intent_revision == 3
+    assert explicit_running_disabled.owner_node_id is not None
+
+    legacy_receipt = PluginLaunchReceipt.model_validate(
+        {
+            "installation_id": str(uuid4()),
+            "registry_id": str(uuid4()),
+            "artifact": manifest()["artifact"],
+            "image_id": "sha256:" + "c" * 64,
+            "container_id": "d" * 64,
+            "resource": installation()["resource"],
+        }
+    )
+    assert legacy_receipt.host_boot_id is None
+    assert "host_boot_id" not in legacy_receipt.model_dump(mode="json")
+
+    boot_id = uuid4()
+    new_receipt = PluginLaunchReceipt.model_validate(
+        {
+            **legacy_receipt.model_dump(mode="json"),
+            "host_boot_id": str(boot_id),
+        }
+    )
+    assert new_receipt.host_boot_id == boot_id
+    assert new_receipt.model_dump(mode="json")["host_boot_id"] == str(boot_id)
+
+    obs = PluginContainerObservation(
+        installation_id=uuid4(),
+        container_id="e" * 64,
+        image_id="sha256:" + "f" * 64,
+        running=False,
+        status="exited",
+        exit_code=255,
+        recorded_host_boot_id=boot_id,
+        current_host_boot_id=uuid4(),
+        host_boot_changed=True,
+    )
+    assert obs.host_boot_changed is True
+    assert PluginDisableRequest(expected_revision=2).desired_state is None
+    assert (
+        PluginDesiredStateRequest(
+            expected_revision=2, desired_state="stopped", expected_intent_revision=1
+        ).desired_state
+        == "stopped"
+    )

@@ -4,6 +4,12 @@
   border-top: 1px solid var(--sc-border);
 }
 
+.panelEmbedded {
+  margin-bottom: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 .panelHeader {
   display: flex;
   align-items: center;
@@ -160,51 +166,17 @@
 }
 
 .connectionName {
-  overflow: hidden;
   color: var(--sc-foreground);
   font-size: var(--sc-text-sm);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.badge,
-.secretOk,
-.secretMissing {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  padding: 3px 6px;
-  font-size: var(--sc-text-xs);
-  line-height: 1;
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
-}
-
-.badge {
-  color: var(--sc-muted-foreground);
-  background: var(--sc-muted);
-}
-
-.secretOk {
-  color: var(--sc-positive);
-  background: color-mix(in srgb, var(--sc-positive) 14%, transparent);
-  border-color: var(--sc-positive);
-}
-
-.secretMissing {
-  color: var(--sc-caution);
-  background: color-mix(in srgb, var(--sc-caution) 14%, transparent);
-  border-color: var(--sc-caution);
+  overflow-wrap: anywhere;
 }
 
 .connectionMeta {
   margin-top: 3px;
-  overflow: hidden;
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .testResult {

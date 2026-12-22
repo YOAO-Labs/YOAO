@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactElement } from "react";
 import { StorageLocationsConsole } from "@/components/connections/StorageLocationsConsole";
+import { apiClient } from "@/api/client";
+import { storageConnectionsApi } from "@/api/storageConnections";
+import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
+import { useToastStore } from "@/components/ui/Toast";
 import { DatasetsPage } from "@/pages/Datasets/DatasetsPage";
 import { useAuthStore } from "@/stores/authStore";
 
@@ -36,6 +40,21 @@ vi.mock("@/api/datasets", () => ({
   },
 }));
 
+vi.mock("@/components/connections/StorageLocationSourceSummary", () => ({
+  StorageLocationSourceSummary: () => null,
+}));
+
+function StorageRoute() {
+  const { search } = useLocation();
+  return (
+    <>
+      <StorageLocationsConsole />
+      <DecisionDialogHost />
+      <output aria-label="当前查询参数">{search}</output>
+    </>
+  );
+}
+
 vi.mock("@/components/storage/SiteAgentsPanel", () => ({
   SiteAgentsPanel: () => <div data-testid="site-agents-panel">SiteAgentsPanel</div>,
 }));
@@ -50,7 +69,7 @@ function renderWithProviders(ui: ReactElement, initialEntry: string) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[initialEntry]}>
+      <MemoryRouter initialEntries={[initialEntry]} future={{ v7_startTransition: true }}>
         <Routes>
           <Route path="/storage" element={ui} />
           <Route path="/datasets" element={ui} />
@@ -105,6 +124,68 @@ describe("Slice 6: Storage role layering & DatasetsPage location filter chip", (
     },
   );
 
+  it("keeps details after a failed delete and closes them without refetching after retry", async ({
+    onTestFinished,
+  }) => {
+    const locationId = "11111111-1111-4111-8111-111111111111";
+    const connection = {
+      id: "22222222-2222-4222-8222-222222222222",
+      location_id: locationId,
+      name: "SFTP source",
+      kind: "sftp",
+      scope: "owner",
+      config: { host: "sftp.example.test" },
+      secret_set: true,
+      revision: 1,
+      created_by: "user-pa",
+      project_id: null,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    } as const;
+    mocks.locationPage.mockResolvedValue({ items: [], total: 0, has_more: false });
+    mocks.probes.mockResolvedValue([]);
+    mocks.location.mockResolvedValueOnce({
+      id: locationId,
+      name: connection.name,
+      kind: connection.kind,
+      connection_id: connection.id,
+      config_revision: 1,
+      enabled: true,
+      allowed_actions: ["manage_connection"],
+      declared_capabilities: { reference: false },
+    });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    vi.spyOn(storageConnectionsApi, "list")
+      .mockResolvedValueOnce([connection])
+      .mockResolvedValue([]);
+    const remove = vi
+      .spyOn(storageConnectionsApi, "delete")
+      .mockRejectedValueOnce(new Error("连接器正忙"))
+      .mockResolvedValueOnce(undefined);
+    const toast = vi.spyOn(useToastStore.getState(), "push").mockImplementation(() => {});
+    const query = "?tab=locations&returnTo=%2Fdatasets";
+    renderWithProviders(<StorageRoute />, `/storage${query}&location=${locationId}`);
+
+    const confirmDelete = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+      const dialog = await screen.findByRole("alertdialog", { name: "删除连接器" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    };
+    await confirmDelete();
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ sub: "连接器正忙" })),
+    );
+    expect(screen.getByLabelText("当前查询参数")).toHaveTextContent(`location=${locationId}`);
+
+    await confirmDelete();
+    await waitFor(() => expect(screen.queryByText("存储位置详情")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("当前查询参数").textContent).toBe(query);
+    expect(remove).toHaveBeenLastCalledWith(connection.id);
+    expect(mocks.location).toHaveBeenCalledTimes(1);
+  });
+
   it("allows project_admin to access video-failures tab directly", async () => {
     renderWithProviders(
       <StorageLocationsConsole
@@ -148,5 +229,108 @@ describe("Slice 6: Storage role layering & DatasetsPage location filter chip", (
     await waitFor(() => {
       expect(screen.getByTitle("存储位置：指定位置")).toBeInTheDocument();
     });
+  });
+
+  it("organizes super_admin location detail modal into tabs and defers maintenance-impact fetch until tab selection", async ({
+    onTestFinished,
+  }) => {
+    const locationId = "4fcc68cb-ce7a-5da2-ab39-143a6de6d0f7";
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    useAuthStore.setState({
+      sessionId: "sess-sa",
+      user: {
+        id: "user-sa",
+        username: "admin",
+        email: "admin@example.com",
+        role: "super_admin",
+      } as never,
+    });
+    mocks.locationPage.mockResolvedValue({ items: [], total: 0, has_more: false });
+    mocks.probes.mockResolvedValue([]);
+    mocks.location.mockResolvedValueOnce({
+      id: locationId,
+      name: "legacy-platform-s3",
+      kind: "s3",
+      config_revision: 1,
+      enabled: true,
+      allowed_actions: ["read"],
+      declared_capabilities: {
+        list: true,
+        read: true,
+        write: false,
+        reference: false,
+      },
+    });
+    const getSpy = vi.spyOn(apiClient, "get").mockResolvedValue({
+      location_id: locationId,
+      config_revision: 1,
+      measured_at: "2026-12-22T04:00:00Z",
+      counts: {
+        target_records: 42,
+        target_related_datasets: 2,
+        target_related_projects: 1,
+        target_related_tasks: 10,
+        target_versions: 0,
+        target_runs: 0,
+        current_bindings: 9,
+        target_annotations: 5,
+        target_datasets: 10,
+        target_training: 0,
+        target_media_cache: 27,
+        target_audit_archive: 0,
+        target_import: 0,
+        target_export: 0,
+        target_avatars: 0,
+        target_bug_reports: 0,
+        unlocated_targets: 0,
+        sources: 0,
+        enabled_sources: 0,
+        unregistered_sources: 0,
+        datasets: 0,
+        projects: 0,
+        items: 0,
+        reference_items: 0,
+        tasks: 0,
+        annotations: 0,
+        active_scans: 0,
+        active_registrations: 0,
+        enabled_schedules: 0,
+        ready_previews: 0,
+        failed_previews: 0,
+        preview_bytes: 0,
+        cache_entries: 0,
+        cache_bytes: 0,
+        active_cache_read_leases: 0,
+        active_input_leases: 0,
+        cleanup_input_leases: 0,
+        ready_lineage_versions: 0,
+        unfinished_lineage_versions: 0,
+      },
+    });
+
+    renderWithProviders(<StorageRoute />, `/storage?location=${locationId}`);
+
+    const dialog = await screen.findByRole("dialog", { name: "存储位置详情" });
+    expect(await within(dialog).findByText("legacy-platform-s3")).toBeInTheDocument();
+    expect(within(dialog).getByText("列举")).toBeInTheDocument();
+    expect(within(dialog).getByText("读取")).toBeInTheDocument();
+    expect(within(dialog).getByText(/未支持：写入、原地引用/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("tab", { name: "概览与诊断" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(getSpy).not.toHaveBeenCalledWith(
+      `/storage-locations/${locationId}/maintenance-impact`,
+      expect.anything(),
+    );
+
+    fireEvent.click(within(dialog).getByRole("tab", { name: "维护与影响" }));
+    expect(await within(dialog).findByText("42 条")).toBeInTheDocument();
+    expect(getSpy).toHaveBeenCalledWith(
+      `/storage-locations/${locationId}/maintenance-impact`,
+      expect.anything(),
+    );
   });
 });

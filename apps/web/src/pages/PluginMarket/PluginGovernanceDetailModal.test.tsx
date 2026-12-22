@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { adminInferenceDataChannelsApi } from "@/api/adminInferenceDataChannels";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
-import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
+import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
+import {
+  adminPluginDeploymentsApi,
+  type PluginDeployerStatusOut,
+} from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { apiClient } from "@/api/client";
 import {

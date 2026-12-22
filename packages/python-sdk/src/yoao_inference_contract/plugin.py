@@ -836,6 +836,20 @@ class PluginInstallation(BaseModel):
     resource: PluginResourceBinding
     execution_mode: InferenceExecutionMode = "container"
     source_tier: PluginSourceTier = "third_party"
+    desired_state: Literal["running", "stopped"] = "stopped"
+    intent_revision: int = Field(default=1, ge=1, strict=True)
+    owner_node_id: UUID | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_legacy_desired_state(cls, value: Any) -> Any:
+        if isinstance(value, Mapping) and "desired_state" not in value:
+            data = dict(value)
+            data["desired_state"] = (
+                "running" if data.get("status") == "active" else "stopped"
+            )
+            return data
+        return value
 
     @model_validator(mode="after")
     def validate_binding(self):
@@ -919,6 +933,15 @@ class PluginInstallationCommand(BaseModel):
     expected_revision: int = Field(ge=1, strict=True)
 
 
+class PluginDisableRequest(PluginInstallationCommand):
+    desired_state: Literal["running", "stopped"] | None = None
+
+
+class PluginDesiredStateRequest(PluginInstallationCommand):
+    desired_state: Literal["running", "stopped"]
+    expected_intent_revision: int | None = Field(default=None, ge=1, strict=True)
+
+
 class PluginLaunchReceipt(BaseModel):
     """Trusted administrator's local container-runtime inspection evidence."""
 
@@ -930,6 +953,29 @@ class PluginLaunchReceipt(BaseModel):
     image_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     container_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     resource: PluginResourceBinding
+    host_boot_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class PluginContainerObservation(BaseModel):
+    """Read-only observation of a managed container's local runtime state."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    installation_id: UUID
+    container_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    image_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    running: StrictBool
+    status: StrictStr = Field(min_length=1, max_length=32)
+    exit_code: StrictInt | None = None
+    started_at: StrictStr | None = Field(default=None, max_length=64)
+    finished_at: StrictStr | None = Field(default=None, max_length=64)
+    recorded_host_boot_id: UUID | None = None
+    current_host_boot_id: UUID | None = None
+    host_boot_changed: StrictBool = False
+    driver_version: StrictStr | None = Field(default=None, max_length=64)
+    has_live_pids: StrictBool | None = None
 
 
 class PluginProcessLaunchReceipt(BaseModel):
@@ -1000,8 +1046,52 @@ class PluginProcessExit(BaseModel):
     launch: PluginProcessLaunchReceipt
 
 
+class PluginOfflineContainerTermination(BaseModel):
+    """Owning node's verified offline container termination evidence after host reboot."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    termination_kind: Literal["host_reboot", "legacy_host_reboot_takeover"]
+    container_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    previous_host_boot_id: UUID | None = None
+    current_host_boot_id: UUID
+    container_running: Literal[False] = False
+    container_started_at: StrictStr | None = Field(default=None, max_length=64)
+    container_finished_at: StrictStr | None = Field(default=None, max_length=64)
+    takeover_job_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _validate_kind(self) -> PluginOfflineContainerTermination:
+        if self.termination_kind == "host_reboot":
+            if self.previous_host_boot_id is None:
+                raise ValueError("host_reboot requires previous_host_boot_id")
+            if self.previous_host_boot_id == self.current_host_boot_id:
+                raise ValueError(
+                    "host_reboot requires current_host_boot_id != previous_host_boot_id"
+                )
+            if self.takeover_job_id is not None:
+                raise ValueError("host_reboot must not specify takeover_job_id")
+        else:
+            if self.previous_host_boot_id is not None:
+                raise ValueError(
+                    "legacy_host_reboot_takeover must not specify previous_host_boot_id"
+                )
+            if self.takeover_job_id is None:
+                raise ValueError("legacy_host_reboot_takeover requires takeover_job_id")
+        return self
+
+
 class PluginQuiesceRequest(PluginInstallationCommand):
     process_exit: PluginProcessExit | None = None
+    offline_termination: PluginOfflineContainerTermination | None = None
+
+    @model_validator(mode="after")
+    def _validate_proof_exclusivity(self) -> PluginQuiesceRequest:
+        if self.process_exit is not None and self.offline_termination is not None:
+            raise ValueError(
+                "Specify at most one of process_exit or offline_termination"
+            )
+        return self
 
 
 class PluginLifecycleQualification(BaseModel):
@@ -1108,6 +1198,8 @@ class PluginActivateRequest(PluginInstallationCommand):
     receipt: PluginLaunchReceipt | None = None
     process_receipt: PluginProcessLaunchReceipt | None = None
     qualification: PluginLifecycleQualification | None = None
+    recovery_mode: StrictBool = False
+    expected_intent_revision: int | None = Field(default=None, ge=1, strict=True)
 
     @model_validator(mode="after")
     def _validate_receipt_exclusivity(self) -> PluginActivateRequest:
@@ -1130,6 +1222,8 @@ class InferencePluginSummary(BaseModel):
     source_tier: PluginSourceTier
     execution_mode: InferenceExecutionMode
     status: Literal["prepared", "active", "disabled", "retired"]
+    desired_state: Literal["running", "stopped"] = "stopped"
+    intent_revision: int = Field(default=1, ge=1, strict=True)
     device: Literal["cpu", "cuda"]
     locally_arbitrated_gpu: bool
 
@@ -1154,6 +1248,8 @@ class PluginInstallationResponse(BaseModel):
             source_tier=inst.source_tier,
             execution_mode=inst.execution_mode,
             status=inst.status,
+            desired_state=inst.desired_state,
+            intent_revision=inst.intent_revision,
             device=inst.manifest.resource.device,
             locally_arbitrated_gpu=(
                 inst.resource.gpu_resource_id is not None
@@ -1169,6 +1265,9 @@ class PluginInstallationResponse(BaseModel):
 
 class PluginQuiesceResponse(PluginInstallationResponse):
     safe_to_stop: bool
+    termination_kind: Literal[
+        "live_drain", "host_reboot", "legacy_host_reboot_takeover"
+    ] = "live_drain"
     launch: PluginLaunchReceipt | None = None
     process_launch: PluginProcessLaunchReceipt | None = None
 

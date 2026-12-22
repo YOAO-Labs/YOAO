@@ -12,6 +12,11 @@ import {
   adminInferencePluginsApi,
   type PluginAssetApprovalState,
 } from "@/api/adminInferencePlugins";
+import {
+  adminPluginDeploymentsApi,
+  type LegacyHostRebootPreflightOut,
+  type PluginDeployerStatusOut,
+} from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi, type TrainerTrialJobOut } from "@/api/adminTrainerPlugins";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
@@ -39,6 +44,7 @@ import { canonicalJsonSha256, inspectTrainerQualificationReport } from "./plugin
 import {
   extractFormatAdapterSpecDetails,
   formatSourceTierBadgeLabel,
+  resolveInferenceRecoveryPresentation,
   type BackendExtensionPoint,
   type InstalledPluginEntry,
   type RawBackendPluginStatus,
@@ -90,6 +96,14 @@ const RUNTIME_KIND_LABELS: Record<
   stdio: "受限子进程 (stdio)",
 };
 
+function formatClockShort(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function DetailField({ label, value }: { label: string; value: ReactNode }): ReactNode {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
@@ -104,6 +118,9 @@ export interface GovernanceInstanceDetailModalProps {
   open: boolean;
   isSuperAdmin?: boolean;
   onClose: () => void;
+  deployerStatus?: PluginDeployerStatusOut | null;
+  onViewContainerLogs?: (entry: InstalledPluginEntry) => void;
+  onRefreshDeployerStatus?: () => void;
   pendingInference?: { installationId: string; loading: boolean } | null;
   onSuperseded?: (newInstallationId: string) => void;
   onRefreshInference?: () => void;
@@ -130,6 +147,9 @@ export function GovernanceInstanceDetailModal({
   open,
   isSuperAdmin,
   onClose,
+  deployerStatus,
+  onViewContainerLogs,
+  onRefreshDeployerStatus,
   pendingInference,
   onSuperseded,
   onRefreshInference,
@@ -172,6 +192,13 @@ export function GovernanceInstanceDetailModal({
   const [approvingAssets, setApprovingAssets] = useState(false);
 
   const [enabling, setEnabling] = useState(false);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [legacyPreflight, setLegacyPreflight] = useState<LegacyHostRebootPreflightOut | null>(null);
+  const [legacyPreflightLoading, setLegacyPreflightLoading] = useState(false);
+  const [legacyReason, setLegacyReason] = useState("宿主机重启后存量离线容器一次性受审计接管");
+  const [legacyConfirmOpen, setLegacyConfirmOpen] = useState(false);
 
   const [writableInstallation, setWritableInstallation] = useState<string | null>(null);
   const isInferenceEntry = Boolean(open && entry?.extensionPoint === "inference");
@@ -190,6 +217,11 @@ export function GovernanceInstanceDetailModal({
       readinessQuery.data?.items.find((item) => item.registry_id === entry.raw.registry_id) ?? null
     );
   }, [entry, readinessQuery.data]);
+
+  const recoveryPresentation = useMemo(() => {
+    if (!entry || entry.extensionPoint !== "inference") return null;
+    return resolveInferenceRecoveryPresentation(entry.raw, deployerStatus);
+  }, [entry, deployerStatus]);
 
   useEffect(() => {
     if (!entry || !open) return;

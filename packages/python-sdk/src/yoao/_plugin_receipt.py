@@ -39,12 +39,14 @@ class LaunchingReceiptState(_BaseReceiptState):
     launch_attempted: bool = True
     launch: dict[str, Any] | None = None
     started_at: str | None = None
+    host_boot_id: str | None = None
 
 
 class ActiveReceiptState(_BaseReceiptState):
     phase: Literal["active"] = "active"
     launch: dict[str, Any]
     started_at: str | None = None
+    host_boot_id: str | None = None
 
 
 class RestartingReceiptState(_BaseReceiptState):

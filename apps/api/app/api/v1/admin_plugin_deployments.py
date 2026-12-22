@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from datetime import UTC, datetime
+import hashlib
 import json
+import os
+import secrets
 from typing import Any, Literal
+from urllib.parse import urlparse
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -27,7 +32,12 @@ from yoao_inference_contract.plugin_assets import (
 
 from app.api.v1 import data_channel_jobs as channels
 from app.db.enums import UserRole
-from app.deps import get_db, require_plugin_deployer_auth, require_roles
+from app.deps import (
+    get_db,
+    get_plugin_deployer_auth_context,
+    require_plugin_deployer_auth,
+    require_roles,
+)
 from app.services import plugin_cutover
 from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
@@ -146,6 +156,13 @@ class PluginDeployJobOut(BaseModel):
     error: str | None = None
     result: dict[str, Any] | None = None
     requires_inspection: bool = False
+    operation_key: str | None = None
+    attempt_count: int | None = None
+    max_attempts: int | None = None
+    next_attempt_at: str | None = None
+    waiting_for: list[str] = Field(default_factory=list)
+    blocker_code: str | None = None
+    recovery_stage: str | None = None
 
 
 class PluginDeployJobDeleteOut(BaseModel):
@@ -173,7 +190,12 @@ class PluginDeployJobsPruneOut(BaseModel):
 
 class PluginDeployerNodeOut(BaseModel):
     deployment: str
+    node_id: str | None = None
     runner_id: str
+    runner_session_id: str | None = None
+    host_boot_id: str | None = None
+    kernel_boot_time: str | None = None
+    observed_containers: list[dict[str, Any]] = Field(default_factory=list)
     endpoint_host: str | None = None
     hostname: str | None = None
     host_os: str | None = None
@@ -729,11 +751,62 @@ class RunnerSshTargetIn(BaseModel):
     python_version: StrictStr | None = Field(default=None, max_length=64)
 
 
+class RunnerObservedContainerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    installation_id: uuid.UUID
+    container_id: StrictStr | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    image_id: StrictStr | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    running: StrictBool
+    status: StrictStr = Field(min_length=1, max_length=32)
+    exit_code: StrictInt | None = None
+    started_at: StrictStr | None = Field(default=None, max_length=64)
+    finished_at: StrictStr | None = Field(default=None, max_length=64)
+    recorded_host_boot_id: uuid.UUID | None = None
+    current_host_boot_id: uuid.UUID | None = None
+    host_boot_changed: StrictBool = False
+    driver_version: StrictStr | None = Field(default=None, max_length=64)
+    has_live_pids: StrictBool | None = None
+
+
+class PluginDeployNodePairIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deployment: StrictStr = Field(min_length=1, max_length=64)
+    hostname: StrictStr | None = Field(default=None, max_length=255)
+    endpoint_host: StrictStr | None = Field(default=None, max_length=255)
+
+
+class PluginDeployNodeRecordOut(BaseModel):
+    node_id: uuid.UUID
+    deployment: str
+    status: Literal["active", "revoked"]
+    hostname: str | None = None
+    endpoint_host: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    last_seen_at: str | None = None
+    revoked_at: str | None = None
+
+
+class PluginDeployNodePairOut(PluginDeployNodeRecordOut):
+    token: str
+
+
 class RunnerHeartbeatIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     deployment: StrictStr = Field(min_length=1, max_length=64)
+    node_id: uuid.UUID | None = None
     runner_id: StrictStr = Field(min_length=1, max_length=128)
+    runner_session_id: StrictStr | None = Field(
+        default=None, min_length=1, max_length=128
+    )
+    host_boot_id: uuid.UUID | None = None
+    kernel_boot_time: StrictStr | None = Field(default=None, max_length=64)
+    observed_containers: list[RunnerObservedContainerIn] = Field(
+        default_factory=list, max_length=64
+    )
     endpoint_host: StrictStr | None = Field(default=None, max_length=255)
     hostname: StrictStr | None = Field(default=None, max_length=255)
     host_os: StrictStr | None = Field(default=None, max_length=32)
@@ -769,8 +842,12 @@ class RunnerHeartbeatIn(BaseModel):
 class RunnerHeartbeatOut(BaseModel):
     ok: bool
     deployment: str
+    node_id: str | None = None
     runner_id: str
+    runner_session_id: str | None = None
     online_nodes: int
+    auto_recovery_enabled: bool = True
+    enqueued_recovery_jobs: list[str] = Field(default_factory=list)
 
 
 class RunnerClaimIn(BaseModel):
@@ -813,6 +890,12 @@ class RunnerProgressIn(BaseModel):
     error: StrictStr | None = Field(default=None, max_length=2000)
     uncertain: StrictBool = False
     log_lines: list[RunnerLogLineIn] = Field(default_factory=list, max_length=100)
+    requeue: StrictBool = False
+    consume_attempt: StrictBool = False
+    delay_seconds: StrictInt | None = Field(default=None, ge=1, le=300)
+    waiting_for: list[StrictStr] | None = Field(default=None, max_length=16)
+    blocker_code: StrictStr | None = Field(default=None, max_length=64)
+    recovery_stage: StrictStr | None = Field(default=None, max_length=64)
 
 
 class RunnerReconcileIn(BaseModel):
@@ -1224,17 +1307,633 @@ async def onboard_plugin_deployer_node(
     )
 
 
+def _assert_runner_node_binding(
+    request: Request,
+    deployment: str,
+    claimed_node_id: uuid.UUID | None = None,
+) -> uuid.UUID | None:
+    auth_ctx = get_plugin_deployer_auth_context(request)
+    if auth_ctx.auth_kind == "node_token":
+        if auth_ctx.deployment != deployment:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "plugin_deployer_node_deployment_mismatch",
+                    "message": "节点凭据与上报的 deployment 标识不匹配。",
+                },
+            )
+        if claimed_node_id is not None and claimed_node_id != auth_ctx.node_id:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "plugin_deployer_node_identity_mismatch",
+                    "message": "节点凭据与上报的 node_id 不匹配。",
+                },
+            )
+        return auth_ctx.node_id
+    if claimed_node_id is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "plugin_deployer_node_identity_unverified",
+                "message": "未持有节点独立凭据时不允许声明 node_id。",
+            },
+        )
+    return None
+
+
+@router.post("/nodes/pair", response_model=PluginDeployNodePairOut)
+async def pair_plugin_deployer_node(
+    data: PluginDeployNodePairIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginDeployNodePairOut:
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    token = secrets.token_urlsafe(48)
+    token_sha256 = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    try:
+        record = await InferenceTopologyData(db).register_plugin_deploy_node(
+            node_id=uuid.uuid4(),
+            deployment=data.deployment.strip(),
+            token_sha256=token_sha256,
+            hostname=data.hostname,
+            endpoint_host=data.endpoint_host,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_deployer_node_pair_invalid",
+                "message": str(exc),
+            },
+        ) from None
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="plugin_deploy_node.paired",
+        target_type="plugin_deploy_node",
+        target_id=str(record["node_id"]),
+        request=request,
+        status_code=200,
+        detail={
+            "deployment": record["deployment"],
+            "node_id": str(record["node_id"]),
+        },
+    )
+    await db.commit()
+    return PluginDeployNodePairOut(**dict(record), token=token)
+
+
+@router.get("/nodes", response_model=list[PluginDeployNodeRecordOut])
+async def list_plugin_deployer_nodes(
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> list[PluginDeployNodeRecordOut]:
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    rows = await InferenceTopologyData(db).list_plugin_deploy_nodes()
+    return [PluginDeployNodeRecordOut(**dict(item)) for item in rows]
+
+
+@router.post("/nodes/{node_id}/revoke", response_model=PluginDeployNodeRecordOut)
+async def revoke_plugin_deployer_node(
+    node_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginDeployNodeRecordOut:
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    record = await InferenceTopologyData(db).revoke_plugin_deploy_node(node_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error_code": "plugin_deployer_node_not_found",
+                "message": "未找到对应的部署节点身份记录。",
+            },
+        )
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="plugin_deploy_node.revoked",
+        target_type="plugin_deploy_node",
+        target_id=str(record["node_id"]),
+        request=request,
+        status_code=200,
+        detail={
+            "deployment": record["deployment"],
+            "node_id": str(record["node_id"]),
+        },
+    )
+    await db.commit()
+    return PluginDeployNodeRecordOut(**dict(record))
+
+
+def _is_auto_recovery_enabled() -> bool:
+    raw = (
+        os.environ.get("PLUGIN_DEPLOYER_AUTO_RECOVERY_ENABLED", "true").strip().lower()
+    )
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _is_legacy_takeover_enabled() -> bool:
+    raw = (
+        os.environ.get("PLUGIN_DEPLOYER_LEGACY_TAKEOVER_ENABLED", "true")
+        .strip()
+        .lower()
+    )
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    if cleaned.startswith("0001-01-01"):
+        return None
+    try:
+        dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+class LegacyTakeoverCheckItemOut(BaseModel):
+    key: str
+    label: str
+    passed: bool
+    message: str
+
+
+class LegacyHostRebootPreflightOut(BaseModel):
+    installation_id: str
+    expected_revision: int
+    expected_intent_revision: int
+    status: str
+    desired_state: str
+    execution_mode: str
+    owner_node_id: str | None = None
+    deployment: str | None = None
+    runner_id: str | None = None
+    current_host_boot_id: str | None = None
+    kernel_boot_time: str | None = None
+    container_id: str | None = None
+    image_id: str | None = None
+    container_running: bool | None = None
+    container_status: str | None = None
+    exit_code: int | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    recorded_host_boot_id: str | None = None
+    has_live_pids: bool | None = None
+    host_port: int | None = None
+    host_port_free: bool | None = None
+    eligible: bool
+    checks: list[LegacyTakeoverCheckItemOut] = Field(default_factory=list)
+    blocking_reasons: list[str] = Field(default_factory=list)
+
+
+class LegacyHostRebootTakeoverIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: StrictInt = Field(ge=1)
+    expected_intent_revision: StrictInt = Field(ge=1)
+    container_id: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    owner_node_id: uuid.UUID
+    current_host_boot_id: uuid.UUID
+    deployment: StrictStr = Field(min_length=1, max_length=64)
+    reason: StrictStr = Field(
+        default="super_admin audited legacy host reboot takeover",
+        min_length=1,
+        max_length=500,
+    )
+
+
+async def _evaluate_legacy_takeover_preflight(
+    installation_id: uuid.UUID,
+    db: AsyncSession,
+    store: PluginDeployJobStore,
+    *,
+    expected_deployment: str | None = None,
+) -> tuple[LegacyHostRebootPreflightOut, Any, dict[str, Any] | None]:
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    topology = InferenceTopologyData(db)
+    inst_resp = await topology.get_plugin_installation(installation_id)
+    if inst_resp is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error_code": "plugin_installation_not_found",
+                "message": "未找到目标推理插件安装记录。",
+            },
+        )
+    inst = inst_resp.installation
+    inst_str = str(inst.installation_id)
+    lifecycle = await topology.get_plugin_installation_evidence(installation_id) or {}
+    recorded_launch = (
+        dict(lifecycle.get("launch"))
+        if isinstance(lifecycle.get("launch"), Mapping)
+        else {}
+    )
+    recorded_container_id = recorded_launch.get("container_id")
+    recorded_boot_id = recorded_launch.get("host_boot_id")
+    reg = await topology.registry_facts(installation_id)
+    endpoint_url = reg.url if reg is not None else ""
+
+    online_nodes = store.online_nodes()
+    matched_node: dict[str, Any] | None = None
+    if expected_deployment:
+        matched_node = next(
+            (n for n in online_nodes if n["deployment"] == expected_deployment), None
+        )
+    if matched_node is None:
+        matched_node = next(
+            (
+                n
+                for n in online_nodes
+                if inst_str in (n.get("owned_installations") or [])
+            ),
+            None,
+        )
+
+    observed: dict[str, Any] | None = None
+    if matched_node is not None:
+        observed = next(
+            (
+                item
+                for item in (matched_node.get("observed_containers") or [])
+                if item.get("installation_id") == inst_str
+            ),
+            None,
+        )
+
+    host_port = urlparse(endpoint_url).port if endpoint_url else None
+    occupied_ports = (
+        set(matched_node.get("occupied_ports") or []) if matched_node else set()
+    )
+    host_port_free = (
+        (host_port not in occupied_ports)
+        if (matched_node is not None and host_port is not None)
+        else None
+    )
+
+    obs_boot_id = observed.get("recorded_host_boot_id") if observed else None
+    effective_recorded_boot = recorded_boot_id or obs_boot_id
+    current_host_boot_id = (
+        observed.get("current_host_boot_id") if observed else None
+    ) or (matched_node.get("host_boot_id") if matched_node else None)
+    kernel_boot_time_str = (
+        matched_node.get("kernel_boot_time") if matched_node else None
+    )
+    kernel_boot_dt = _parse_iso_utc(kernel_boot_time_str)
+    started_at_str = observed.get("started_at") if observed else None
+    finished_at_str = observed.get("finished_at") if observed else None
+    started_dt = _parse_iso_utc(started_at_str)
+    finished_dt = _parse_iso_utc(finished_at_str)
+    container_running = observed.get("running") if observed else None
+    has_live_pids = observed.get("has_live_pids") if observed else None
+    obs_container_id = observed.get("container_id") if observed else None
+    node_id_str = matched_node.get("node_id") if matched_node else None
+    effective_owner_node = (
+        str(inst.owner_node_id) if inst.owner_node_id else node_id_str
+    )
+
+    checks: list[LegacyTakeoverCheckItemOut] = []
+
+    def _add(key: str, label: str, passed: bool, message: str) -> None:
+        checks.append(
+            LegacyTakeoverCheckItemOut(
+                key=key, label=label, passed=passed, message=message
+            )
+        )
+
+    _add(
+        "takeover_enabled",
+        "存量接管开关",
+        _is_legacy_takeover_enabled(),
+        "后端允许执行受审计存量一次性接管。"
+        if _is_legacy_takeover_enabled()
+        else "后端已通过 PLUGIN_DEPLOYER_LEGACY_TAKEOVER_ENABLED 关闭存量一次性接管。",
+    )
+    _add(
+        "installation_eligible_state",
+        "实例类型与期望状态",
+        inst.execution_mode == "container"
+        and inst.status in {"active", "disabled"}
+        and inst.desired_state == "running",
+        "实例为本机容器模式且期望状态为 running。"
+        if (
+            inst.execution_mode == "container"
+            and inst.status in {"active", "disabled"}
+            and inst.desired_state == "running"
+        )
+        else f"仅支持容器模式且 desired_state=running 的未退役实例（当前 mode={inst.execution_mode}, status={inst.status}, desired_state={inst.desired_state}）。",
+    )
+    _add(
+        "missing_host_boot_id",
+        "缺少历史 host_boot_id（确属存量实例）",
+        effective_recorded_boot is None,
+        "确认该实例缺少历史 host_boot_id，适用一次性存量接管。"
+        if effective_recorded_boot is None
+        else f"该实例已具备历史 host_boot_id（{effective_recorded_boot}），请走标准无人值守自动恢复。",
+    )
+    _add(
+        "node_online_and_bound",
+        "归属部署节点在线且已配对",
+        matched_node is not None
+        and bool(node_id_str)
+        and bool(current_host_boot_id)
+        and (inst.owner_node_id is None or str(inst.owner_node_id) == str(node_id_str)),
+        f"归属节点 {matched_node['deployment']} 在线且身份匹配。"
+        if (
+            matched_node is not None
+            and bool(node_id_str)
+            and bool(current_host_boot_id)
+            and (
+                inst.owner_node_id is None
+                or str(inst.owner_node_id) == str(node_id_str)
+            )
+        )
+        else "归属节点未在线、未完成独立节点配对、缺少当前 host_boot_id 或归属节点不匹配。",
+    )
+    _add(
+        "container_identity_match",
+        "容器身份未被外部替换",
+        observed is not None
+        and bool(obs_container_id)
+        and (
+            recorded_container_id is None or obs_container_id == recorded_container_id
+        ),
+        f"原容器 {obs_container_id[:12]} 与记录身份一致。"
+        if (
+            observed is not None
+            and bool(obs_container_id)
+            and (
+                recorded_container_id is None
+                or obs_container_id == recorded_container_id
+            )
+        )
+        else "未观察到原容器或容器 ID 与平台记录不一致（疑似被外部替换）。",
+    )
+    _add(
+        "container_not_running",
+        "原容器处于非运行态",
+        container_running is False,
+        f"原容器已退出（status={observed.get('status') if observed else 'unknown'}, exit_code={observed.get('exit_code') if observed else None}）。"
+        if container_running is False
+        else "原容器仍在运行或状态未知，严禁离线接管。",
+    )
+    exited_before_boot = (
+        kernel_boot_dt is not None
+        and started_dt is not None
+        and started_dt < kernel_boot_dt
+        and (finished_dt is None or finished_dt < kernel_boot_dt)
+    )
+    _add(
+        "exited_before_kernel_boot",
+        "原容器启动/退出时间早于本次内核启动时刻",
+        exited_before_boot,
+        f"StartedAt ({started_at_str}) 早于当前内核启动时刻 ({kernel_boot_time_str})。"
+        if exited_before_boot
+        else f"无法证明容器早于本次宿主机开机前退出（StartedAt={started_at_str}, FinishedAt={finished_at_str}, KernelBoot={kernel_boot_time_str}）。",
+    )
+    _add(
+        "cgroup_zero_live_pids",
+        "原容器 cgroup 零存活进程",
+        has_live_pids is False,
+        "确认原容器 cgroup 无残留存活进程（0 PIDs）。"
+        if has_live_pids is False
+        else "原容器 cgroup 存在残留进程或未上报 cgroup 核验结果，拒绝接管。",
+    )
+    _add(
+        "host_port_free",
+        "目标宿主端口空闲",
+        host_port_free is True,
+        f"目标端口 {host_port} 当前空闲。"
+        if host_port_free is True
+        else f"目标端口 {host_port} 已被占用或不可核验。",
+    )
+
+    blocking_reasons = [c.message for c in checks if not c.passed]
+    preflight = LegacyHostRebootPreflightOut(
+        installation_id=inst_str,
+        expected_revision=inst.revision,
+        expected_intent_revision=inst.intent_revision,
+        status=inst.status,
+        desired_state=inst.desired_state,
+        execution_mode=inst.execution_mode,
+        owner_node_id=effective_owner_node,
+        deployment=matched_node["deployment"] if matched_node else None,
+        runner_id=matched_node["runner_id"] if matched_node else None,
+        current_host_boot_id=current_host_boot_id,
+        kernel_boot_time=kernel_boot_time_str,
+        container_id=obs_container_id or recorded_container_id,
+        image_id=(observed.get("image_id") if observed else None)
+        or recorded_launch.get("image_id"),
+        container_running=container_running,
+        container_status=observed.get("status") if observed else None,
+        exit_code=observed.get("exit_code") if observed else None,
+        started_at=started_at_str,
+        finished_at=finished_at_str,
+        recorded_host_boot_id=effective_recorded_boot,
+        has_live_pids=has_live_pids,
+        host_port=host_port,
+        host_port_free=host_port_free,
+        eligible=len(blocking_reasons) == 0,
+        checks=checks,
+        blocking_reasons=blocking_reasons,
+    )
+    return preflight, inst_resp, matched_node
+
+
+@router.get(
+    "/installations/{installation_id}/legacy-takeover-preflight",
+    response_model=LegacyHostRebootPreflightOut,
+)
+async def get_legacy_host_reboot_takeover_preflight(
+    installation_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> LegacyHostRebootPreflightOut:
+    """Read-only preflight check for legacy offline container installations lacking host_boot_id."""
+    store = get_plugin_deploy_store()
+    preflight, _, _ = await _evaluate_legacy_takeover_preflight(
+        installation_id, db, store
+    )
+    return preflight
+
+
+@router.post(
+    "/installations/{installation_id}/legacy-host-reboot-takeover",
+    response_model=PluginDeployJobOut,
+    status_code=202,
+)
+async def trigger_legacy_host_reboot_takeover(
+    installation_id: uuid.UUID,
+    data: LegacyHostRebootTakeoverIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginDeployJobOut:
+    """One-shot super_admin audited takeover for legacy offline GPU plugin containers."""
+    if not _is_legacy_takeover_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "legacy_takeover_disabled",
+                "message": "存量一次性接管开关已禁用。",
+            },
+        )
+    store = get_plugin_deploy_store()
+    preflight, inst_resp, matched_node = await _evaluate_legacy_takeover_preflight(
+        installation_id, db, store, expected_deployment=data.deployment
+    )
+    inst = inst_resp.installation
+    if (
+        inst.revision != data.expected_revision
+        or inst.intent_revision != data.expected_intent_revision
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_installation_conflict",
+                "message": "安装修订版本或意图版本已变更，请刷新预检结果后重试。",
+            },
+        )
+    if (
+        matched_node is None
+        or matched_node["deployment"] != data.deployment
+        or str(matched_node.get("node_id") or "") != str(data.owner_node_id)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "legacy_takeover_node_mismatch",
+                "message": "目标部署节点或节点身份与预检绑定不匹配。",
+            },
+        )
+    if str(preflight.current_host_boot_id or "") != str(data.current_host_boot_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "legacy_takeover_boot_id_mismatch",
+                "message": "当前宿主机 host_boot_id 已变化，请重新预检。",
+            },
+        )
+    if str(preflight.container_id or "") != data.container_id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "legacy_takeover_container_mismatch",
+                "message": "目标容器 ID 与当前宿主机实况不一致（疑似被外部替换），拒绝接管。",
+            },
+        )
+    if not preflight.eligible:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "legacy_takeover_preflight_failed",
+                "message": "存量一次性接管预检未通过："
+                + "；".join(preflight.blocking_reasons),
+                "blocking_reasons": preflight.blocking_reasons,
+            },
+        )
+
+    takeover_job_id = str(uuid.uuid4())
+    legacy_evidence = {
+        "container_id": data.container_id,
+        "started_at": preflight.started_at,
+        "finished_at": preflight.finished_at,
+        "kernel_boot_time": preflight.kernel_boot_time,
+        "has_live_pids": False,
+        "host_port_free": True,
+        "approved_by": str(admin.id),
+        "reason": data.reason,
+    }
+    try:
+        job, _ = store.enqueue_recovery_job(
+            deployment=matched_node["deployment"],
+            runner_id=matched_node["runner_id"],
+            installation_id=str(installation_id),
+            previous_host_boot_id=None,
+            current_host_boot_id=str(data.current_host_boot_id),
+            intent_revision=inst.intent_revision,
+            expected_revision=inst.revision,
+            termination_kind="legacy_host_reboot_takeover",
+            gpu_resource_id=inst.resource.gpu_resource_id,
+            host_port=preflight.host_port,
+            requested_by_id=str(admin.id),
+            requested_by_role=admin.role,
+            extra_payload={
+                "takeover_job_id": takeover_job_id,
+                "owner_node_id": str(data.owner_node_id),
+                "container_id": data.container_id,
+                "legacy_evidence": legacy_evidence,
+            },
+            raise_on_conflict=True,
+        )
+    except DeployerConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_deploy_conflict",
+                "message": "目标实例或 GPU/端口已有活跃或待核查任务，无法同时发起存量接管。",
+                "job_id": exc.job_id,
+            },
+        ) from None
+    except (DeployerTargetChanged, DeployerValidationError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    assert job is not None
+    await AuditService.log(
+        db,
+        actor=admin,
+        action=AuditAction.PLUGIN_DEPLOY_REQUESTED,
+        target_type="plugin_deploy_job",
+        target_id=job["id"],
+        request=request,
+        status_code=202,
+        detail={
+            "action": "legacy_host_reboot_takeover",
+            "installation_id": str(installation_id),
+            "takeover_job_id": takeover_job_id,
+            "deployment": matched_node["deployment"],
+            "owner_node_id": str(data.owner_node_id),
+            "current_host_boot_id": str(data.current_host_boot_id),
+            "container_id": data.container_id,
+            "reason": data.reason,
+        },
+    )
+    await db.commit()
+    return PluginDeployJobOut.model_validate(job)
+
+
 @router.post("/runners/heartbeat", response_model=RunnerHeartbeatOut)
 async def report_plugin_deployer_heartbeat(
     data: RunnerHeartbeatIn,
+    request: Request,
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerHeartbeatOut:
+    bound_node_id = _assert_runner_node_binding(request, data.deployment, data.node_id)
     store = get_plugin_deploy_store()
     try:
         recorded = store.record_node_heartbeat(
             {
                 "deployment": data.deployment,
+                "node_id": str(bound_node_id) if bound_node_id is not None else None,
                 "runner_id": data.runner_id,
+                "runner_session_id": data.runner_session_id or data.runner_id,
+                "host_boot_id": (
+                    str(data.host_boot_id) if data.host_boot_id is not None else None
+                ),
+                "kernel_boot_time": data.kernel_boot_time,
+                "observed_containers": [
+                    item.model_dump(mode="json") for item in data.observed_containers
+                ],
                 "endpoint_host": data.endpoint_host,
                 "hostname": data.hostname,
                 "transport": "http",
@@ -1301,19 +2000,88 @@ async def report_plugin_deployer_heartbeat(
                 "message": "插件部署节点队列异常，无法写入心跳。",
             },
         ) from None
+
+    auto_recovery_enabled = _is_auto_recovery_enabled()
+    enqueued_recovery_jobs: list[str] = []
+    offline_candidates = [
+        obs
+        for obs in data.observed_containers
+        if not obs.running
+        and obs.host_boot_changed
+        and obs.recorded_host_boot_id is not None
+        and obs.current_host_boot_id is not None
+    ]
+    if auto_recovery_enabled and offline_candidates and bound_node_id is not None:
+        from app.db.base import async_session
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        async with async_session() as db:
+            topology = InferenceTopologyData(db)
+            try:
+                all_insts = await topology.list_plugin_installations()
+            except Exception:
+                all_insts = []
+            inst_by_id = {item.installation.installation_id: item for item in all_insts}
+            for obs in offline_candidates:
+                inst_resp = inst_by_id.get(obs.installation_id)
+                if inst_resp is None:
+                    continue
+                inst = inst_resp.installation
+                if (
+                    inst.execution_mode != "container"
+                    or inst.desired_state != "running"
+                    or inst.status not in {"active", "disabled"}
+                ):
+                    continue
+                if inst.owner_node_id != bound_node_id:
+                    continue
+                reg = await topology.registry_facts(obs.installation_id)
+                parsed_port = (
+                    urlparse(reg.url).port if reg is not None and reg.url else None
+                )
+                try:
+                    job, created = store.enqueue_recovery_job(
+                        deployment=recorded["deployment"],
+                        runner_id=recorded["runner_id"],
+                        installation_id=str(obs.installation_id),
+                        previous_host_boot_id=str(obs.recorded_host_boot_id),
+                        current_host_boot_id=str(obs.current_host_boot_id),
+                        intent_revision=inst.intent_revision,
+                        expected_revision=inst.revision,
+                        termination_kind="host_reboot",
+                        gpu_resource_id=inst.resource.gpu_resource_id,
+                        host_port=parsed_port,
+                        raise_on_conflict=False,
+                    )
+                except (
+                    DeployerTargetChanged,
+                    DeployerValidationError,
+                    OSError,
+                    ValueError,
+                ):
+                    continue
+                if created and job is not None:
+                    enqueued_recovery_jobs.append(job["id"])
+
     return RunnerHeartbeatOut(
         ok=True,
         deployment=recorded["deployment"],
+        node_id=recorded.get("node_id"),
         runner_id=recorded["runner_id"],
+        runner_session_id=recorded.get("runner_session_id"),
         online_nodes=len(store.online_nodes()),
+        auto_recovery_enabled=auto_recovery_enabled,
+        enqueued_recovery_jobs=enqueued_recovery_jobs,
     )
 
 
 @router.post("/runners/claim", response_model=RunnerClaimOut)
 async def claim_plugin_deploy_job(
     data: RunnerClaimIn,
+    request: Request,
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerClaimOut:
+    _assert_runner_node_binding(request, data.deployment)
     store = get_plugin_deploy_store()
     try:
         job = store.claim_next_job(
@@ -1343,8 +2111,10 @@ async def claim_plugin_deploy_job(
 async def report_plugin_deploy_job_progress(
     job_id: uuid.UUID,
     data: RunnerProgressIn,
+    request: Request,
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> PluginDeployJobOut:
+    _assert_runner_node_binding(request, data.deployment)
     store = get_plugin_deploy_store()
     try:
         updated = store.append_progress(
@@ -1359,6 +2129,12 @@ async def report_plugin_deploy_job_progress(
             error=data.error,
             uncertain=data.uncertain,
             log_lines=[item.model_dump(mode="json") for item in data.log_lines],
+            requeue=data.requeue,
+            consume_attempt=data.consume_attempt,
+            delay_seconds=data.delay_seconds,
+            waiting_for=data.waiting_for,
+            blocker_code=data.blocker_code,
+            recovery_stage=data.recovery_stage,
         )
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="插件部署任务不存在") from None
@@ -1380,8 +2156,10 @@ async def report_plugin_deploy_job_progress(
 @router.get("/runners/pending-inspection", include_in_schema=False)
 async def list_runner_pending_inspection_jobs(
     deployment: str,
+    request: Request,
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> dict[str, Any]:
+    _assert_runner_node_binding(request, deployment)
     store = get_plugin_deploy_store()
     try:
         pending = store.pending_inspection_jobs(deployment=deployment)
@@ -1421,8 +2199,10 @@ async def list_runner_pending_inspection_jobs(
 async def reconcile_runner_interrupted_job(
     job_id: uuid.UUID,
     data: RunnerReconcileIn,
+    request: Request,
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> PluginDeployJobOut:
+    _assert_runner_node_binding(request, data.deployment)
     store = get_plugin_deploy_store()
     try:
         updated = store.reconcile_job(

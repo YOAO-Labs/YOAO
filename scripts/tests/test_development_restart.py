@@ -182,6 +182,18 @@ class DevelopmentRestartTests(unittest.TestCase):
             "docker", "--context", "default", "ps", timeout=30
         )
 
+    def test_registered_restart_override_is_accepted_when_allowed(self):
+        override = "/home/user/.local/state/ai-annotation-platform/development-runtime/storage-guard/workers-restart.override.yml"
+        self.containers[0]["Config"]["Labels"][
+            "com.docker.compose.project.config_files"
+        ] += f",{override}"
+        with self.assertRaises(RuntimeError):
+            m.validate(self.containers, self.root)
+        self.assertEqual(
+            m.validate(self.containers, self.root, allowed_config_files={override}),
+            list(m.WORKERS),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

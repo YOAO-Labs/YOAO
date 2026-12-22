@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Configure host plugin deployer for uv_venv-only operation when Docker is unavailable",
     )
+    init_p.add_argument(
+        "--node-credential-file",
+        default=None,
+        help="Optional 0600 JSON file containing persistent per-node deployer identity {node_id, deployment, token}",
+    )
 
     check_p = sub.add_parser(
         "check", help="Read-only credential, permission, and consumer verification"

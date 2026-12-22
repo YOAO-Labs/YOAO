@@ -28374,6 +28374,15 @@
             ],
             "title": "Description"
           },
+          "desired_state": {
+            "default": "stopped",
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "title": "Desired State",
+            "type": "string"
+          },
           "device": {
             "enum": [
               "cpu",
@@ -28418,6 +28427,12 @@
               }
             ],
             "title": "Homepage"
+          },
+          "intent_revision": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Intent Revision",
+            "type": "integer"
           },
           "locally_arbitrated_gpu": {
             "title": "Locally Arbitrated Gpu",
@@ -30667,6 +30682,320 @@
           "items"
         ],
         "title": "LearningTriggerPage",
+        "type": "object"
+      },
+      "LegacyHostRebootPreflightOut": {
+        "properties": {
+          "blocking_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocking Reasons",
+            "type": "array"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/LegacyTakeoverCheckItemOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "container_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container Id"
+          },
+          "container_running": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container Running"
+          },
+          "container_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container Status"
+          },
+          "current_host_boot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Host Boot Id"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
+          "desired_state": {
+            "title": "Desired State",
+            "type": "string"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "execution_mode": {
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "expected_intent_revision": {
+            "title": "Expected Intent Revision",
+            "type": "integer"
+          },
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "has_live_pids": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Live Pids"
+          },
+          "host_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Port"
+          },
+          "host_port_free": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Port Free"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "installation_id": {
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "kernel_boot_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kernel Boot Time"
+          },
+          "owner_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Node Id"
+          },
+          "recorded_host_boot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Host Boot Id"
+          },
+          "runner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "expected_revision",
+          "expected_intent_revision",
+          "status",
+          "desired_state",
+          "execution_mode",
+          "eligible"
+        ],
+        "title": "LegacyHostRebootPreflightOut",
+        "type": "object"
+      },
+      "LegacyHostRebootTakeoverIn": {
+        "additionalProperties": false,
+        "properties": {
+          "container_id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Container Id",
+            "type": "string"
+          },
+          "current_host_boot_id": {
+            "format": "uuid",
+            "title": "Current Host Boot Id",
+            "type": "string"
+          },
+          "deployment": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Deployment",
+            "type": "string"
+          },
+          "expected_intent_revision": {
+            "minimum": 1.0,
+            "title": "Expected Intent Revision",
+            "type": "integer"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "owner_node_id": {
+            "format": "uuid",
+            "title": "Owner Node Id",
+            "type": "string"
+          },
+          "reason": {
+            "default": "super_admin audited legacy host reboot takeover",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "expected_intent_revision",
+          "container_id",
+          "owner_node_id",
+          "current_host_boot_id",
+          "deployment"
+        ],
+        "title": "LegacyHostRebootTakeoverIn",
+        "type": "object"
+      },
+      "LegacyTakeoverCheckItemOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "passed",
+          "message"
+        ],
+        "title": "LegacyTakeoverCheckItemOut",
         "type": "object"
       },
       "LidarExportIssue": {
@@ -43506,6 +43835,18 @@
       "PluginActivateRequest": {
         "additionalProperties": false,
         "properties": {
+          "expected_intent_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Intent Revision"
+          },
           "expected_revision": {
             "minimum": 1.0,
             "title": "Expected Revision",
@@ -43540,6 +43881,11 @@
                 "type": "null"
               }
             ]
+          },
+          "recovery_mode": {
+            "default": false,
+            "title": "Recovery Mode",
+            "type": "boolean"
           }
         },
         "required": [
@@ -43997,6 +44343,7 @@
                   "activating",
                   "stopping",
                   "retiring",
+                  "recovering",
                   "complete"
                 ],
                 "type": "string"
@@ -44092,12 +44439,35 @@
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
+              "recover_inference_container",
               "logs_inference_container",
               "build_plugin_image",
               "run_format_adapter_stdio"
             ],
             "title": "Action",
             "type": "string"
+          },
+          "attempt_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Count"
+          },
+          "blocker_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker Code"
           },
           "created_at": {
             "title": "Created At",
@@ -44147,6 +44517,39 @@
             "title": "Logs",
             "type": "array"
           },
+          "max_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Attempts"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "operation_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Key"
+          },
           "phase": {
             "enum": [
               "queued",
@@ -44160,10 +44563,22 @@
               "activating",
               "stopping",
               "retiring",
+              "recovering",
               "complete"
             ],
             "title": "Phase",
             "type": "string"
+          },
+          "recovery_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Stage"
           },
           "request_summary": {
             "anyOf": [
@@ -44208,6 +44623,13 @@
           "updated_at": {
             "title": "Updated At",
             "type": "string"
+          },
+          "waiting_for": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Waiting For",
+            "type": "array"
           }
         },
         "required": [
@@ -44422,6 +44844,7 @@
               "activating",
               "stopping",
               "retiring",
+              "recovering",
               "complete"
             ],
             "title": "Phase",
@@ -44449,6 +44872,239 @@
           "line"
         ],
         "title": "PluginDeployLogLineOut",
+        "type": "object"
+      },
+      "PluginDeployNodePairIn": {
+        "additionalProperties": false,
+        "properties": {
+          "deployment": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Deployment",
+            "type": "string"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          }
+        },
+        "required": [
+          "deployment"
+        ],
+        "title": "PluginDeployNodePairIn",
+        "type": "object"
+      },
+      "PluginDeployNodePairOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "revoked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "node_id",
+          "deployment",
+          "status",
+          "token"
+        ],
+        "title": "PluginDeployNodePairOut",
+        "type": "object"
+      },
+      "PluginDeployNodeRecordOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "revoked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "node_id",
+          "deployment",
+          "status"
+        ],
+        "title": "PluginDeployNodeRecordOut",
         "type": "object"
       },
       "PluginDeployerNodeOut": {
@@ -44582,6 +45238,17 @@
             ],
             "title": "Host Arch"
           },
+          "host_boot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Boot Id"
+          },
           "host_os": {
             "anyOf": [
               {
@@ -44604,9 +45271,39 @@
             ],
             "title": "Hostname"
           },
+          "kernel_boot_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kernel Boot Time"
+          },
           "last_seen_at": {
             "title": "Last Seen At",
             "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "observed_containers": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Observed Containers",
+            "type": "array"
           },
           "occupied_ports": {
             "items": {
@@ -44656,6 +45353,17 @@
           "runner_id": {
             "title": "Runner Id",
             "type": "string"
+          },
+          "runner_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Session Id"
           },
           "ssh_targets": {
             "items": {
@@ -44845,9 +45553,84 @@
         "title": "PluginDeployerStatusOut",
         "type": "object"
       },
+      "PluginDesiredStateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "desired_state": {
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "title": "Desired State",
+            "type": "string"
+          },
+          "expected_intent_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Intent Revision"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "desired_state"
+        ],
+        "title": "PluginDesiredStateRequest",
+        "type": "object"
+      },
+      "PluginDisableRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "desired_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desired State"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "PluginDisableRequest",
+        "type": "object"
+      },
       "PluginInstallation": {
         "additionalProperties": false,
         "properties": {
+          "desired_state": {
+            "default": "stopped",
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "title": "Desired State",
+            "type": "string"
+          },
           "execution_mode": {
             "default": "container",
             "enum": [
@@ -44863,8 +45646,26 @@
             "title": "Installation Id",
             "type": "string"
           },
+          "intent_revision": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Intent Revision",
+            "type": "integer"
+          },
           "manifest": {
             "$ref": "#/components/schemas/PluginManifest"
+          },
+          "owner_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Node Id"
           },
           "resource": {
             "$ref": "#/components/schemas/PluginResourceBinding"
@@ -45351,6 +46152,18 @@
             "title": "Container Id",
             "type": "string"
           },
+          "host_boot_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Boot Id"
+          },
           "image_id": {
             "pattern": "^sha256:[0-9a-f]{64}$",
             "title": "Image Id",
@@ -45705,6 +46518,91 @@
         "title": "PluginModelCapability",
         "type": "object"
       },
+      "PluginOfflineContainerTermination": {
+        "additionalProperties": false,
+        "description": "Owning node's verified offline container termination evidence after host reboot.",
+        "properties": {
+          "container_finished_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container Finished At"
+          },
+          "container_id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Container Id",
+            "type": "string"
+          },
+          "container_running": {
+            "const": false,
+            "default": false,
+            "title": "Container Running",
+            "type": "boolean"
+          },
+          "container_started_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container Started At"
+          },
+          "current_host_boot_id": {
+            "format": "uuid",
+            "title": "Current Host Boot Id",
+            "type": "string"
+          },
+          "previous_host_boot_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Host Boot Id"
+          },
+          "takeover_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Takeover Job Id"
+          },
+          "termination_kind": {
+            "enum": [
+              "host_reboot",
+              "legacy_host_reboot_takeover"
+            ],
+            "title": "Termination Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "termination_kind",
+          "container_id",
+          "current_host_boot_id"
+        ],
+        "title": "PluginOfflineContainerTermination",
+        "type": "object"
+      },
       "PluginPoolTopology": {
         "additionalProperties": false,
         "description": "Approved maximum handles for one named pool.",
@@ -45861,6 +46759,16 @@
             "title": "Expected Revision",
             "type": "integer"
           },
+          "offline_termination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginOfflineContainerTermination"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "process_exit": {
             "anyOf": [
               {
@@ -45922,6 +46830,16 @@
                 "type": "null"
               }
             ]
+          },
+          "termination_kind": {
+            "default": "live_drain",
+            "enum": [
+              "live_drain",
+              "host_reboot",
+              "legacy_host_reboot_takeover"
+            ],
+            "title": "Termination Kind",
+            "type": "string"
           }
         },
         "required": [
@@ -59055,12 +59973,35 @@
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
+              "recover_inference_container",
               "logs_inference_container",
               "build_plugin_image",
               "run_format_adapter_stdio"
             ],
             "title": "Action",
             "type": "string"
+          },
+          "attempt_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Count"
+          },
+          "blocker_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker Code"
           },
           "created_at": {
             "title": "Created At",
@@ -59110,6 +60051,39 @@
             "title": "Logs",
             "type": "array"
           },
+          "max_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Attempts"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "operation_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Key"
+          },
           "payload": {
             "additionalProperties": true,
             "title": "Payload",
@@ -59128,10 +60102,22 @@
               "activating",
               "stopping",
               "retiring",
+              "recovering",
               "complete"
             ],
             "title": "Phase",
             "type": "string"
+          },
+          "recovery_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Stage"
           },
           "request_summary": {
             "anyOf": [
@@ -59180,6 +60166,13 @@
           "updated_at": {
             "title": "Updated At",
             "type": "string"
+          },
+          "waiting_for": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Waiting For",
+            "type": "array"
           }
         },
         "required": [
@@ -59430,6 +60423,18 @@
             ],
             "title": "Host Arch"
           },
+          "host_boot_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Boot Id"
+          },
           "host_os": {
             "anyOf": [
               {
@@ -59453,6 +60458,38 @@
               }
             ],
             "title": "Hostname"
+          },
+          "kernel_boot_time": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kernel Boot Time"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "observed_containers": {
+            "items": {
+              "$ref": "#/components/schemas/RunnerObservedContainerIn"
+            },
+            "maxItems": 64,
+            "title": "Observed Containers",
+            "type": "array"
           },
           "occupied_ports": {
             "items": {
@@ -59493,6 +60530,19 @@
             "title": "Runner Id",
             "type": "string"
           },
+          "runner_session_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Session Id"
+          },
           "ssh_targets": {
             "items": {
               "$ref": "#/components/schemas/RunnerSshTargetIn"
@@ -59524,9 +60574,32 @@
       },
       "RunnerHeartbeatOut": {
         "properties": {
+          "auto_recovery_enabled": {
+            "default": true,
+            "title": "Auto Recovery Enabled",
+            "type": "boolean"
+          },
           "deployment": {
             "title": "Deployment",
             "type": "string"
+          },
+          "enqueued_recovery_jobs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enqueued Recovery Jobs",
+            "type": "array"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
           },
           "ok": {
             "title": "Ok",
@@ -59539,6 +60612,17 @@
           "runner_id": {
             "title": "Runner Id",
             "type": "string"
+          },
+          "runner_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Session Id"
           }
         },
         "required": [
@@ -59586,6 +60670,7 @@
                   "activating",
                   "stopping",
                   "retiring",
+                  "recovering",
                   "complete"
                 ],
                 "type": "string"
@@ -59722,6 +60807,36 @@
       "RunnerProgressIn": {
         "additionalProperties": false,
         "properties": {
+          "blocker_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker Code"
+          },
+          "consume_attempt": {
+            "default": false,
+            "title": "Consume Attempt",
+            "type": "boolean"
+          },
+          "delay_seconds": {
+            "anyOf": [
+              {
+                "maximum": 300.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Seconds"
+          },
           "deployment": {
             "maxLength": 64,
             "minLength": 1,
@@ -59785,6 +60900,7 @@
                   "activating",
                   "stopping",
                   "retiring",
+                  "recovering",
                   "complete"
                 ],
                 "type": "string"
@@ -59794,6 +60910,23 @@
               }
             ],
             "title": "Phase"
+          },
+          "recovery_stage": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Stage"
+          },
+          "requeue": {
+            "default": false,
+            "title": "Requeue",
+            "type": "boolean"
           },
           "result": {
             "anyOf": [
@@ -59835,6 +60968,21 @@
             "default": false,
             "title": "Uncertain",
             "type": "boolean"
+          },
+          "waiting_for": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting For"
           }
         },
         "required": [
@@ -89552,7 +90700,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PluginInstallationCommand"
+                "$ref": "#/components/schemas/PluginDisableRequest"
               }
             }
           },
@@ -91666,6 +92814,114 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-host-reboot-takeover": {
+      "post": {
+        "description": "One-shot super_admin audited takeover for legacy offline GPU plugin containers.",
+        "operationId": "trigger_legacy_host_reboot_takeover_api_v1_admin_plugin_deployments_installations__installation_id__legacy_host_reboot_takeover_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegacyHostRebootTakeoverIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trigger Legacy Host Reboot Takeover",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-takeover-preflight": {
+      "get": {
+        "description": "Read-only preflight check for legacy offline container installations lacking host_boot_id.",
+        "operationId": "get_legacy_host_reboot_takeover_preflight_api_v1_admin_plugin_deployments_installations__installation_id__legacy_takeover_preflight_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyHostRebootPreflightOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Legacy Host Reboot Takeover Preflight",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
     "/api/v1/admin/plugin-deployments/jobs": {
       "post": {
         "operationId": "submit_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs_post",
@@ -91900,6 +93156,82 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/nodes": {
+      "get": {
+        "operationId": "list_plugin_deployer_nodes_api_v1_admin_plugin_deployments_nodes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginDeployNodeRecordOut"
+                  },
+                  "title": "Response List Plugin Deployer Nodes Api V1 Admin Plugin Deployments Nodes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Plugin Deployer Nodes",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/nodes/pair": {
+      "post": {
+        "operationId": "pair_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes_pair_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployNodePairIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployNodePairOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pair Plugin Deployer Node",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
     "/api/v1/admin/plugin-deployments/nodes/{deployment}/check": {
       "post": {
         "operationId": "check_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__deployment__check_post",
@@ -91989,6 +93321,54 @@
           }
         ],
         "summary": "Onboard Plugin Deployer Node",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/nodes/{node_id}/revoke": {
+      "post": {
+        "operationId": "revoke_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__node_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployNodeRecordOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Plugin Deployer Node",
         "tags": [
           "admin-plugin-deployments"
         ]

@@ -10,6 +10,7 @@ import { useToastStore } from "@/components/ui/Toast";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
+import { randomId } from "@/utils/id";
 import { FilesystemLocationsPanel } from "./FilesystemLocationsPanel";
 import { StorageConnectionForm, type StorageConnectionFormValues } from "./StorageConnectionsPanel";
 
@@ -26,16 +27,9 @@ interface PendingBackfill {
   canRetryLookup: boolean;
 }
 
-function generateIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `conn-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-}
-
 function formatDenialReason(code: string | null | undefined, kind: string): string {
   if (code === "sftp_root_not_qualified") {
-    return "该 SFTP 连接已保存，但尚未满足只读隔离根核验条件（需运维在 STORAGE_SFTP_ROOTS 中配置固定主机公钥且 base_path=/），因此不会自动选中用于持续挂载。";
+    return "SFTP 连接已保存，但暂不能挂载。请联系管理员核验账号的只读隔离目录，并在 STORAGE_SFTP_ROOTS 中登记账号和主机公钥。";
   }
   if (code === "location_disabled") {
     return "连接对应的存储位置处于停用状态，已保留连接，请在存储管理启用后再接入。";
@@ -137,9 +131,7 @@ export function InlineCreateStorageLocationModal({
     setSubmitting(true);
     setSaveError(null);
     setPendingBackfill(null);
-    if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current = generateIdempotencyKey();
-    }
+    idempotencyKeyRef.current ??= randomId();
     try {
       const created = await storageConnectionsApi.create(
         {
@@ -180,6 +172,18 @@ export function InlineCreateStorageLocationModal({
     onLocationReady(location);
     onClose();
   };
+
+  const connectionForm = !pendingBackfill && (
+    <StorageConnectionForm
+      isSuper={isSuper}
+      forDatasetMount
+      submitLabel="创建并选中"
+      submitting={submitting}
+      saveError={saveError}
+      onSubmit={handleSubmitConnection}
+      onCancel={resetAndClose}
+    />
+  );
 
   return (
     <Modal
@@ -233,19 +237,7 @@ export function InlineCreateStorageLocationModal({
               <TabsTrigger value="connection">S3 / SFTP 连接</TabsTrigger>
               <TabsTrigger value="filesystem">受控服务器目录</TabsTrigger>
             </TabsList>
-            <TabsContent value="connection">
-              {!pendingBackfill && (
-                <StorageConnectionForm
-                  isSuper={isSuper}
-                  compact
-                  submitLabel="创建并选中"
-                  submitting={submitting}
-                  saveError={saveError}
-                  onSubmit={handleSubmitConnection}
-                  onCancel={resetAndClose}
-                />
-              )}
-            </TabsContent>
+            <TabsContent value="connection">{connectionForm}</TabsContent>
             <TabsContent value="filesystem">
               <FilesystemLocationsPanel
                 showProbe={false}
@@ -254,17 +246,7 @@ export function InlineCreateStorageLocationModal({
             </TabsContent>
           </Tabs>
         ) : (
-          !pendingBackfill && (
-            <StorageConnectionForm
-              isSuper={false}
-              compact
-              submitLabel="创建并选中"
-              submitting={submitting}
-              saveError={saveError}
-              onSubmit={handleSubmitConnection}
-              onCancel={resetAndClose}
-            />
-          )
+          connectionForm
         )}
       </div>
     </Modal>

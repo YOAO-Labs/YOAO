@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,13 +17,18 @@ from yoao_inference.host_guard import (
     InferenceAllowlistInvalid,
     InferenceHostDenied,
 )
-from yoao_inference_contract.gpu import GPUInstallationControlRequest
+from yoao_inference_contract.gpu import (
+    GPUInstallationControlRequest,
+    GPUInstallationOfflineTerminateRequest,
+)
 from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
 from yoao_inference_contract.backend_control_client import BackendControlUnavailable
 from yoao_inference_contract.routing import RoutingEpochView, RoutingUnavailable
 from yoao_inference_contract.plugin import (
     DirectPluginProbeResponse,
     PluginActivateRequest,
+    PluginDesiredStateRequest,
+    PluginDisableRequest,
     PluginInstallationCommand,
     PluginInstallationResponse,
     PluginLaunchReceipt,
@@ -42,6 +49,7 @@ from app.db.enums import UserRole
 from app.deps import (
     PLUGIN_DEPLOYER_ROLE,
     get_db,
+    get_plugin_deployer_auth_context,
     require_plugin_deployer_auth,
     require_roles,
 )
@@ -259,6 +267,34 @@ async def _enable_singleton_pool_for_active_plugin(
         and not pool.enabled
     ):
         await topology.patch_pool(pool.id, {"enabled": True})
+
+
+async def _restore_pool_snapshot_after_recovery(
+    topology: InferenceTopologyData,
+    registry_id: UUID,
+    snapshot: Mapping[str, Any] | None,
+) -> None:
+    """Restore exact pre-recovery pool.enabled and member.traffic_state without unconditional enable."""
+    if not isinstance(snapshot, Mapping):
+        return
+    pool = await topology.pool_for_registry(registry_id)
+    if pool is None:
+        return
+    snap_pool_id = snapshot.get("pool_id")
+    if snap_pool_id is not None and str(pool.id) != str(snap_pool_id):
+        return
+    members = await topology.pool_members(pool.id)
+    member = next((m for m in members if m.registry_id == registry_id), None)
+    desired_member_state = snapshot.get("member_traffic_state")
+    if member is not None and desired_member_state in {"active", "draining"}:
+        if desired_member_state == "active" and member.traffic_state != "active":
+            await topology.resume_member(pool.id, registry_id)
+        elif desired_member_state == "draining" and member.traffic_state != "draining":
+            await topology.drain_member(pool.id, registry_id)
+    desired_pool_enabled = snapshot.get("pool_enabled")
+    if isinstance(desired_pool_enabled, bool) and pool.enabled != desired_pool_enabled:
+        if not desired_pool_enabled or pool.capability_fingerprint is not None:
+            await topology.patch_pool(pool.id, {"enabled": desired_pool_enabled})
 
 
 async def _cleanup_singleton_pool_for_retired_plugin(
@@ -819,6 +855,24 @@ async def activate(
         if isinstance(lifecycle.get("activation_context"), dict)
         else {}
     )
+    recovery_pool_snapshot = (
+        saga_ctx.get("recovery_pool_snapshot")
+        if isinstance(saga_ctx.get("recovery_pool_snapshot"), dict)
+        else (
+            lifecycle.get("proof", {}).get("offline_evidence", {}).get("pool_snapshot")
+            if isinstance(lifecycle.get("proof"), dict)
+            and isinstance(lifecycle["proof"].get("offline_evidence"), dict)
+            else None
+        )
+    )
+    if data.recovery_mode:
+        if existing.installation.desired_state != "running":
+            raise _conflict()
+        if (
+            data.expected_intent_revision is not None
+            and existing.installation.intent_revision != data.expected_intent_revision
+        ):
+            raise _conflict()
     receipt_dict = active_receipt.model_dump(mode="json")
     base_revision = saga_ctx.get("base_revision")
 
@@ -889,17 +943,20 @@ async def activate(
             },
         ) from None
     try:
+        endpoint_obs_ctx: dict[str, object] = {
+            launch_ctx_key: launch_ctx_val,
+            "boot_id": evidence["boot_id"],
+            "endpoint": evidence["endpoint"],
+        }
+        if recovery_pool_snapshot is not None:
+            endpoint_obs_ctx["recovery_pool_snapshot"] = recovery_pool_snapshot
         await topology.command_plugin_installation(
             installation_id,
             reserved.installation.revision,
             "record_activation_phase",
             {
                 "phase": "endpoint_observed",
-                "context": {
-                    launch_ctx_key: launch_ctx_val,
-                    "boot_id": evidence["boot_id"],
-                    "endpoint": evidence["endpoint"],
-                },
+                "context": endpoint_obs_ctx,
             },
         )
     except ValueError:
@@ -1030,6 +1087,14 @@ async def activate(
                 raise _conflict() from None
             await db.commit()
 
+    auth_ctx = get_plugin_deployer_auth_context(request)
+    if auth_ctx.auth_kind == "node_token" and auth_ctx.node_id is not None:
+        evidence["owner_node_id"] = str(auth_ctx.node_id)
+    if data.recovery_mode:
+        evidence["require_desired_running"] = True
+        if data.expected_intent_revision is not None:
+            evidence["expected_intent_revision"] = data.expected_intent_revision
+
     try:
         result = await topology.command_plugin_installation(
             installation_id, reserved.installation.revision, "activate", evidence
@@ -1060,8 +1125,27 @@ async def activate(
             )
     except ValueError:
         raise _conflict() from None
-    await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
-    await _audit(db, admin, request, "activated", result)
+    if data.recovery_mode:
+        await _restore_pool_snapshot_after_recovery(
+            topology, result.registry_id, recovery_pool_snapshot
+        )
+    else:
+        await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
+    await _audit(
+        db,
+        admin,
+        request,
+        "activated",
+        result,
+        extra_detail={
+            "recovery_mode": bool(data.recovery_mode),
+            **(
+                {"restored_pool_snapshot": recovery_pool_snapshot}
+                if data.recovery_mode and recovery_pool_snapshot is not None
+                else {}
+            ),
+        },
+    )
     await db.commit()
     return result
 
@@ -1072,20 +1156,87 @@ async def activate(
 )
 async def disable(
     installation_id: UUID,
-    data: PluginInstallationCommand,
+    data: PluginDisableRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     await _installation(db, installation_id)
+    disable_evidence = (
+        {"desired_state": data.desired_state}
+        if data.desired_state is not None
+        else None
+    )
     try:
         result = await InferenceTopologyData(db).command_plugin_installation(
-            installation_id, data.expected_revision, "disable"
+            installation_id, data.expected_revision, "disable", disable_evidence
         )
     except ValueError:
         raise _conflict() from None
-    await _audit(db, admin, request, "disabled", result)
+    await _audit(
+        db,
+        admin,
+        request,
+        "disabled",
+        result,
+        extra_detail={
+            "desired_state": result.installation.desired_state,
+            "intent_revision": result.installation.intent_revision,
+        },
+    )
     await db.commit()
+    return result
+
+
+@router.post(
+    "/installations/{installation_id}/desired-state",
+    response_model=PluginInstallationResponse,
+)
+async def set_desired_state(
+    installation_id: UUID,
+    data: PluginDesiredStateRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    existing = await _installation(db, installation_id)
+    payload: dict[str, object] = {"desired_state": data.desired_state}
+    if data.expected_intent_revision is not None:
+        payload["expected_intent_revision"] = data.expected_intent_revision
+    try:
+        result = await InferenceTopologyData(db).command_plugin_installation(
+            installation_id,
+            data.expected_revision,
+            "set_desired_state",
+            payload,
+        )
+    except ValueError:
+        raise _conflict() from None
+    await _audit(
+        db,
+        admin,
+        request,
+        "desired_state_updated",
+        result,
+        extra_detail={
+            "from_desired_state": existing.installation.desired_state,
+            "to_desired_state": result.installation.desired_state,
+            "intent_revision": result.installation.intent_revision,
+        },
+    )
+    await db.commit()
+    if result.installation.desired_state == "stopped":
+        try:
+            from app.services.plugin_deploy_operations import (
+                PluginDeployJobStore,
+                plugin_deploy_operations_directory,
+            )
+
+            store = PluginDeployJobStore(plugin_deploy_operations_directory())
+            if store.directory.exists():
+                store.cancel_queued_recovery_for_installation(str(installation_id))
+        except Exception:
+            pass
     return result
 
 
@@ -1149,17 +1300,306 @@ async def quiesce(
 ):
     topology = InferenceTopologyData(db)
     installation = await _installation(db, installation_id)
+    allowed_statuses = (
+        ("prepared", "disabled", "active")
+        if data.offline_termination is not None
+        else ("prepared", "disabled")
+    )
     if (
         installation.installation.revision != data.expected_revision
-        or installation.installation.status not in ("prepared", "disabled")
+        or installation.installation.status not in allowed_statuses
     ):
         raise _conflict()
     lifecycle = await topology.get_plugin_installation_evidence(installation_id)
     exit_proof = data.process_exit
+    offline_proof = data.offline_termination
     if exit_proof:
         if admin.role != PLUGIN_DEPLOYER_ROLE:
             raise HTTPException(403, detail="只有部署节点能确认受管进程退出")
         evidence = _verify_process_exit(exit_proof, installation, lifecycle)
+    if offline_proof:
+        auth_ctx = get_plugin_deployer_auth_context(request)
+        if auth_ctx.auth_kind != "node_token" or auth_ctx.node_id is None:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "plugin_offline_termination_node_auth_required",
+                    "message": "离线终止证明必须使用节点独立凭据提交，禁止使用共享令牌或未认证节点身份。",
+                },
+            )
+        item = installation.installation
+        if item.execution_mode != "container":
+            raise _conflict()
+        if not lifecycle or not isinstance(lifecycle.get("launch"), dict):
+            raise HTTPException(
+                status_code=409, detail={"error_code": "plugin_launch_unrecorded"}
+            )
+        launch = PluginLaunchReceipt.model_validate(lifecycle["launch"])
+        if launch.container_id != offline_proof.container_id:
+            raise _conflict()
+        if offline_proof.termination_kind == "host_reboot":
+            if (
+                item.owner_node_id is None
+                or item.owner_node_id != auth_ctx.node_id
+                or launch.host_boot_id is None
+                or launch.host_boot_id != offline_proof.previous_host_boot_id
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "error_code": "plugin_offline_termination_identity_mismatch",
+                        "message": "离线终止证据与安装所属节点或历史 host_boot_id 不匹配。",
+                    },
+                )
+        else:
+            import os
+
+            raw_legacy_flag = (
+                os.environ.get("PLUGIN_DEPLOYER_LEGACY_TAKEOVER_ENABLED", "true")
+                .strip()
+                .lower()
+            )
+            if raw_legacy_flag in {"0", "false", "no", "off"}:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "error_code": "legacy_takeover_disabled",
+                        "message": "后端已关闭存量一次性接管开关，拒绝执行。",
+                    },
+                )
+            if (
+                item.owner_node_id is not None
+                and item.owner_node_id != auth_ctx.node_id
+            ) or launch.host_boot_id is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error_code": "plugin_legacy_takeover_ineligible",
+                        "message": "当前安装不符合存量无 host_boot_id 接管条件。",
+                    },
+                )
+            from app.api.v1 import admin_plugin_deployments as deploy_api
+
+            takeover_store = deploy_api.get_plugin_deploy_store()
+            approved_job = None
+            try:
+                for candidate_job in takeover_store.jobs():
+                    c_payload = candidate_job.get("payload") or {}
+                    if (
+                        candidate_job.get("action") == "recover_inference_container"
+                        and candidate_job.get("status") in {"queued", "running"}
+                        and candidate_job.get("requested_by_role") == "super_admin"
+                        and c_payload.get("termination_kind")
+                        == "legacy_host_reboot_takeover"
+                        and str(c_payload.get("takeover_job_id") or "")
+                        == str(offline_proof.takeover_job_id)
+                        and str(c_payload.get("installation_id") or "")
+                        == str(installation_id)
+                        and str(c_payload.get("container_id") or "")
+                        == str(launch.container_id)
+                        and str(c_payload.get("current_host_boot_id") or "")
+                        == str(offline_proof.current_host_boot_id)
+                        and str(c_payload.get("owner_node_id") or "")
+                        == str(auth_ctx.node_id)
+                    ):
+                        approved_job = candidate_job
+                        break
+            except Exception:
+                approved_job = None
+            if approved_job is None:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "error_code": "legacy_takeover_unapproved",
+                        "message": "存量一次性接管缺少有效的超级管理员已签发作业绑定，拒绝执行离线终止。",
+                    },
+                )
+        prior = lifecycle.get("proof")
+        if isinstance(prior, dict) and prior.get("revision") == data.expected_revision:
+            if {
+                k: prior.get(k)
+                for k in launch.model_fields
+                if k in launch.model_dump(mode="json")
+            } == launch.model_dump(mode="json"):
+                await db.commit()
+                return PluginQuiesceResponse(
+                    **installation.model_dump(),
+                    safe_to_stop=True,
+                    termination_kind=prior.get("termination_kind")
+                    or offline_proof.termination_kind,
+                    launch=launch,
+                    process_launch=None,
+                )
+        registry = await topology.registry_facts(installation.registry_id)
+        if registry is None:
+            raise _conflict()
+        activation = lifecycle.get("activation")
+        old_boot_id = (
+            activation.get("boot_id")
+            if isinstance(activation, dict)
+            and isinstance(activation.get("boot_id"), str)
+            and activation.get("boot_id")
+            else f"offline:{launch.container_id[:16]}"
+        )
+        await db.commit()
+        operation_id = _operation_id(
+            installation_id, launch.container_id, old_boot_id, "quiesce"
+        )
+        pool = await topology.pool_for_registry(installation.registry_id)
+        pool_snapshot: dict[str, object] | None = None
+        existing_act_ctx = (
+            lifecycle.get("activation_context")
+            if isinstance(lifecycle.get("activation_context"), dict)
+            else {}
+        )
+        existing_snap = existing_act_ctx.get("recovery_pool_snapshot")
+        if isinstance(existing_snap, dict) and existing_snap.get("operation_id") == str(
+            operation_id
+        ):
+            pool_snapshot = dict(existing_snap)
+        elif pool is not None:
+            members_before = await topology.pool_members(pool.id)
+            member_before = next(
+                (
+                    m
+                    for m in members_before
+                    if m.registry_id == installation.registry_id
+                ),
+                None,
+            )
+            pool_snapshot = {
+                "operation_id": str(operation_id),
+                "pool_id": str(pool.id),
+                "pool_enabled": bool(pool.enabled),
+                "member_traffic_state": (
+                    str(member_before.traffic_state)
+                    if member_before is not None
+                    else "active"
+                ),
+            }
+        pool_ids = sorted(item.manifest.pools)
+        offline_summary = {
+            "owner_node_id": str(auth_ctx.node_id),
+            "previous_host_boot_id": (
+                str(offline_proof.previous_host_boot_id)
+                if offline_proof.previous_host_boot_id is not None
+                else None
+            ),
+            "current_host_boot_id": str(offline_proof.current_host_boot_id),
+            "container_finished_at": offline_proof.container_finished_at,
+            "takeover_job_id": (
+                str(offline_proof.takeover_job_id)
+                if offline_proof.takeover_job_id is not None
+                else None
+            ),
+            "pool_snapshot": pool_snapshot,
+        }
+        evidence = {
+            **launch.model_dump(mode="json"),
+            "endpoint": registry.url,
+            "boot_id": old_boot_id,
+            "operation_id": str(operation_id),
+            "pool_ids": pool_ids,
+            "termination_kind": offline_proof.termination_kind,
+            "offline_evidence": offline_summary,
+        }
+        if _is_local_gpu(installation):
+            offline_req = GPUInstallationOfflineTerminateRequest(
+                registry_id=installation.registry_id,
+                resource_id=item.resource.gpu_resource_id,
+                endpoint=registry.url,
+                boot_id=old_boot_id,
+                operation_id=operation_id,
+                container_id=launch.container_id,
+                pool_ids=pool_ids,
+                termination_kind=offline_proof.termination_kind,
+                owner_node_id=auth_ctx.node_id,
+                previous_host_boot_id=offline_proof.previous_host_boot_id,
+                current_host_boot_id=offline_proof.current_host_boot_id,
+                container_running=False,
+                container_finished_at=offline_proof.container_finished_at,
+                takeover_job_id=offline_proof.takeover_job_id,
+            )
+            try:
+                reply = await gpu_authority_client().offline_terminate_installation(
+                    offline_req
+                )
+            except GPUArbiterDispatchError as error:
+                raise _gpu_error(error) from None
+            if (
+                reply.registry_id != offline_req.registry_id
+                or reply.resource_id != offline_req.resource_id
+                or reply.endpoint != offline_req.endpoint
+                or reply.boot_id != offline_req.boot_id
+                or reply.operation_id != offline_req.operation_id
+                or reply.container_id != offline_req.container_id
+                or reply.termination_kind != offline_req.termination_kind
+                or reply.unloaded is not False
+                or reply.offline_terminated is not True
+                or list(reply.pool_ids) != offline_req.pool_ids
+            ):
+                raise HTTPException(
+                    status_code=503, detail={"error_code": "plugin_control_invalid"}
+                )
+        if pool is not None:
+            member = await topology.drain_member(pool.id, installation.registry_id)
+            if member is None:
+                raise _conflict()
+            await AuditService.log(
+                db,
+                actor=admin,
+                action="ml_service_pool.member_drained",
+                target_type="ml_service_pool",
+                target_id=str(pool.id),
+                request=request,
+                status_code=200,
+                detail={
+                    "registry_id": str(installation.registry_id),
+                    "termination_kind": offline_proof.termination_kind,
+                },
+            )
+            evidence.update(
+                control_epoch=reply.control_epoch,
+                generation=reply.generation,
+                operation_id=str(reply.operation_id),
+                pool_ids=list(reply.pool_ids),
+            )
+        else:
+            evidence.update(control_epoch=None, generation=None)
+        try:
+            reconcile_summary = await topology.reconcile_offline_host_reboot_scopes(
+                installation.registry_id,
+                old_boot_id=old_boot_id,
+                termination_kind=offline_proof.termination_kind,
+            )
+            finalized = await topology.command_plugin_installation(
+                installation_id,
+                data.expected_revision,
+                "quiesce",
+                evidence,
+            )
+        except ValueError:
+            raise _conflict() from None
+        await _audit(
+            db,
+            admin,
+            request,
+            "quiesced_offline",
+            finalized,
+            extra_detail={
+                "termination_kind": offline_proof.termination_kind,
+                **offline_summary,
+                "routing_reconcile": dict(reconcile_summary),
+            },
+        )
+        await db.commit()
+        return PluginQuiesceResponse(
+            **finalized.model_dump(),
+            safe_to_stop=True,
+            termination_kind=offline_proof.termination_kind,
+            launch=launch,
+            process_launch=None,
+        )
     if installation.installation.execution_mode == "direct":
         if not lifecycle:
             raise _conflict()
