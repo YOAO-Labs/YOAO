@@ -28,6 +28,83 @@ def _load_runner_module():
     return mod
 
 
+def test_cold_heartbeat_reports_only_local_container_reboot_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from uuid import uuid4
+
+    import httpx
+
+    mod = _load_runner_module()
+    from yoao.container_runtime import LocalDockerRuntime
+    from yoao.errors import SDKError
+
+    previous_boot = str(uuid4())
+    current_boot = str(uuid4())
+    node_id = str(uuid4())
+    local_id = str(uuid4())
+    for inst_id, cid, mode in (
+        (local_id, "a" * 64, "local"),
+        (str(uuid4()), "b" * 64, "ssh"),
+        (str(uuid4()), "c" * 64, "local"),
+    ):
+        state = tmp_path / inst_id
+        state.mkdir(mode=0o700)
+        (state / "receipt.json").write_text(
+            json.dumps(
+                {
+                    "installation_id": inst_id,
+                    "delivery_mode": mode,
+                    "host_boot_id": previous_boot,
+                    "launch": {"container_id": cid},
+                }
+            )
+        )
+
+    def inspect_container(self, *, container_id):
+        if container_id == "c" * 64:
+            raise SDKError("Docker inspection failed")
+        return None
+
+    monkeypatch.setattr(LocalDockerRuntime, "inspect_container", inspect_container)
+    requests: list[httpx.Request] = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    url = "http://127.0.0.1:8000"
+    with httpx.Client(base_url=url, transport=httpx.MockTransport(accept)) as client:
+        runner = mod.PluginDeployerRunner(
+            deployment="gpu-host",
+            node_id=node_id,
+            api_url=url,
+            state_root=tmp_path,
+            allowed_image_hosts=["ghcr.io"],
+            docker_network="yoao-plugins",
+            allowed_ports=[18100],
+            transport=mod.HttpApiJobTransport(url, "n" * 48, http_client=client),
+            docker_prober=lambda: True,
+            port_prober=lambda _: [],
+            catalog_prober=lambda _: [],
+            registry_info_prober=lambda: [],
+            host_boot_id_provider=lambda: current_boot,
+        )
+        runner.write_heartbeat(recover=True)
+
+    body = json.loads(requests[0].content)
+    assert body["node_id"] == node_id
+    assert body["runner_session_id"] == body["runner_id"]
+    assert body["recover"] is True
+    (observation,) = body["observed_containers"]
+    assert observation["installation_id"] == local_id
+    assert observation["status"] == "missing"
+    assert observation["recorded_host_boot_id"] == previous_boot
+    assert observation["current_host_boot_id"] == current_boot
+    assert observation["host_boot_changed"] is True
+
+
 def test_poll_once_skips_bundle_export_when_app_package_absent(tmp_path: Path) -> None:
     install_dir = tmp_path / "standalone"
     install_dir.mkdir()
