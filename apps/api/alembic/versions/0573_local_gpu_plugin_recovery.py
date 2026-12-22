@@ -413,7 +413,7 @@ _COMMAND_PATCHES: list[tuple[str, str]] = [
         "                i := i || jsonb_build_object('owner_node_id', to_jsonb(v_owner_node_id::text));\n"
         "            END IF;\n"
         "            v_next_phase := 'active';\n"
-        "            v_next_phase_ctx := COALESCE(v_phase_ctx, '{}'::jsonb) || jsonb_build_object(\n"
+        "            v_next_phase_ctx := (COALESCE(v_phase_ctx, '{}'::jsonb) - 'recovery_pool_snapshot') || jsonb_build_object(\n"
         "                'boot_id', v_clean_evidence->>'boot_id',\n"
         "                'control_epoch', v_clean_evidence->'control_epoch'\n"
         "            );\n"

@@ -183,3 +183,69 @@ async def test_recovery_activate_rejects_when_desired_state_stopped_concurrently
                 "require_desired_running": True,
             },
         )
+
+
+async def test_activation_clears_recovery_pool_snapshot_for_subsequent_recoveries(
+    db_session: AsyncSession,
+):
+    topology, prepared, pool_id = await _prepare_with_singleton_pool(
+        db_session, pool_enabled=True, member_draining=False
+    )
+    inst_id = prepared.registry_id
+    node_id = uuid4()
+    await topology.register_plugin_deploy_node(
+        node_id=node_id,
+        deployment=f"snap-node-{uuid4().hex[:6]}",
+        token_sha256=hashlib.sha256(b"snap-secret").hexdigest(),
+    )
+    launch = {
+        "installation_id": str(inst_id),
+        "registry_id": str(inst_id),
+        "artifact": prepared.installation.manifest.artifact,
+        "image_id": "sha256:" + "1" * 64,
+        "container_id": "5" * 64,
+        "resource": prepared.installation.resource.model_dump(mode="json"),
+        "host_boot_id": str(uuid4()),
+    }
+    rec = await topology.command_plugin_installation(
+        inst_id, prepared.installation.revision, "record_launch", launch
+    )
+    obs = await topology.command_plugin_installation(
+        inst_id,
+        rec.installation.revision,
+        "record_activation_phase",
+        {
+            "phase": "endpoint_observed",
+            "context": {
+                "container_id": launch["container_id"],
+                "boot_id": "boot-1",
+                "endpoint": f"http://127.0.0.1:18300/{inst_id.hex[:8]}",
+                "recovery_pool_snapshot": {
+                    "operation_id": str(uuid4()),
+                    "pool_id": str(pool_id),
+                    "pool_enabled": True,
+                    "member_traffic_state": "active",
+                },
+            },
+        },
+    )
+    evidence_mid = await topology.get_plugin_installation_evidence(inst_id)
+    assert isinstance(
+        evidence_mid["activation_context"].get("recovery_pool_snapshot"), dict
+    )
+    reg = await topology.registry_facts(inst_id)
+    assert reg is not None
+    await topology.command_plugin_installation(
+        inst_id,
+        obs.installation.revision,
+        "activate",
+        {
+            **launch,
+            "endpoint": reg.url,
+            "boot_id": "boot-1",
+            "control_epoch": None,
+            "owner_node_id": str(node_id),
+        },
+    )
+    evidence_after = await topology.get_plugin_installation_evidence(inst_id)
+    assert "recovery_pool_snapshot" not in evidence_after["activation_context"]

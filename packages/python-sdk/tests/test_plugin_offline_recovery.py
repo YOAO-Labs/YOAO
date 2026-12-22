@@ -269,6 +269,11 @@ class _FakeDocker:
             "started_at": "2026-12-22T03:00:00Z",
         }
 
+    def stop_and_remove(self, config: ContainerConfig, container_id: str) -> None:
+        if getattr(self, "fail_stop_and_remove", False):
+            raise SDKError("Docker daemon unreachable during cleanup")
+        self.removed_ids.append(container_id)
+
 
 def _seed_deployment(
     tmp_path: Path,
@@ -432,6 +437,15 @@ def test_offline_takeover_requalifies_on_driver_change_and_rejects_image_drift(
     dep, plugins_api, docker, proof, state_dir = _seed_deployment(
         tmp_path, monkeypatch, old_driver="560.35.03", new_driver="570.124.06"
     )
+    initial_receipt = json.loads(
+        (state_dir / "receipt.json").read_text(encoding="utf-8")
+    )
+    old_digest = initial_receipt["qualification"]["sha256"]
+    dep._container(initial_receipt, plugins_api.current, provision=True)
+    assert f"YOAO_PLUGIN_QUALIFICATION_SHA256={old_digest}" in (
+        state_dir / "container.env"
+    ).read_text(encoding="utf-8")
+
     activated = dep.recover_offline(
         offline_termination=proof, current_driver_version="570.124.06"
     )
@@ -439,6 +453,11 @@ def test_offline_takeover_requalifies_on_driver_change_and_rejects_image_drift(
     assert docker.qualify_runs == 1
     saved = json.loads((state_dir / "receipt.json").read_text(encoding="utf-8"))
     assert saved["qualification"]["driver_version"] == "570.124.06"
+    new_digest = saved["qualification"]["sha256"]
+    assert new_digest != old_digest
+    env_text = (state_dir / "container.env").read_text(encoding="utf-8")
+    assert f"YOAO_PLUGIN_QUALIFICATION_SHA256={new_digest}" in env_text
+    assert f"YOAO_PLUGIN_QUALIFICATION_SHA256={old_digest}" not in env_text
 
     dep_drift, _, docker_drift, proof_drift, _ = _seed_deployment(
         tmp_path / "drift",
@@ -452,6 +471,94 @@ def test_offline_takeover_requalifies_on_driver_change_and_rejects_image_drift(
             offline_termination=proof_drift, current_driver_version="570.124.06"
         )
     assert docker_drift.qualify_runs == 0
+
+
+def test_offline_takeover_reconciles_committed_quiescence_after_lost_response(
+    tmp_path, monkeypatch
+):
+    dep, plugins_api, docker, proof, state_dir = _seed_deployment(
+        tmp_path, monkeypatch, old_driver="560.35.03", new_driver="560.35.03"
+    )
+    orig_quiesce = plugins_api.quiesce
+    drop_once = {"dropped": False}
+
+    def _flaky_quiesce(
+        installation_id,
+        expected_revision,
+        *,
+        process_exit=None,
+        offline_termination=None,
+    ):
+        if not drop_once["dropped"]:
+            drop_once["dropped"] = True
+            orig_quiesce(
+                installation_id,
+                expected_revision,
+                process_exit=process_exit,
+                offline_termination=offline_termination,
+            )
+            raise SDKError("connection reset after quiesce commit")
+        plugins_api.quiesce_calls.append((expected_revision, offline_termination))
+        return PluginQuiesceResponse(
+            registry_id=plugins_api.current.registry_id,
+            installation=plugins_api.current.installation,
+            safe_to_stop=True,
+            termination_kind=offline_termination.termination_kind,
+            launch=plugins_api.launch,
+        )
+
+    plugins_api.quiesce = _flaky_quiesce
+    initial_rev = plugins_api.current.installation.revision
+
+    with pytest.raises(SDKError, match="connection reset"):
+        dep.recover_offline(
+            offline_termination=proof,
+            expected_revision=initial_rev,
+            current_driver_version="560.35.03",
+        )
+    assert plugins_api.current.installation.status == "disabled"
+    assert plugins_api.current.installation.revision == initial_rev + 1
+    saved_mid = json.loads((state_dir / "receipt.json").read_text(encoding="utf-8"))
+    assert "quiescence" not in saved_mid
+
+    activated = dep.recover_offline(
+        offline_termination=proof,
+        expected_revision=initial_rev,
+        current_driver_version="560.35.03",
+    )
+    assert activated.installation.status == "active"
+    assert len(plugins_api.quiesce_calls) == 2
+    assert plugins_api.quiesce_calls[1][0] == initial_rev + 1
+
+
+def test_offline_takeover_retains_candidate_journal_when_cancellation_cleanup_fails(
+    tmp_path, monkeypatch
+):
+    dep, plugins_api, docker, proof, state_dir = _seed_deployment(
+        tmp_path, monkeypatch, old_driver="560.35.03", new_driver="560.35.03"
+    )
+    docker.fail_stop_and_remove = True
+
+    def _activate_desired_stopped(installation_id, request):
+        plugins_api.current = PluginInstallationResponse(
+            registry_id=plugins_api.current.registry_id,
+            installation=plugins_api.current.installation.model_copy(
+                update={"desired_state": "stopped"}
+            ),
+        )
+        raise SDKError("plugin_installation_conflict: desired_state is not running")
+
+    plugins_api.activate = _activate_desired_stopped
+
+    with pytest.raises(SDKError, match="Candidate cleanup failed.*requires inspection"):
+        dep.recover_offline(
+            offline_termination=proof, current_driver_version="560.35.03"
+        )
+
+    saved = json.loads((state_dir / "receipt.json").read_text(encoding="utf-8"))
+    assert saved.get("requires_inspection") is True
+    assert isinstance(saved.get("restart_candidate"), dict)
+    assert saved["restart_candidate"]["container_id"] == docker.new_container_id
 
 
 def test_offline_takeover_aborts_when_desired_state_stopped(tmp_path, monkeypatch):

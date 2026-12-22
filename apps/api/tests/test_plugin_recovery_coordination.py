@@ -335,12 +335,35 @@ def test_crash_resume_requeues_recovery_and_concurrent_stop_cancels_backoff(tmp_
     assert reloaded["requires_inspection"] is False
     assert reloaded["recovery_stage"] == "resuming_after_crash"
 
+    runner_session_2 = "runner-pr4-restarted"
+    store.record_node_heartbeat(
+        {
+            "deployment": "gpu-host",
+            "runner_id": runner_session_2,
+            "endpoint_host": "127.0.0.1",
+            "allowed_image_hosts": ["ghcr.io"],
+            "docker_network": "yoao-plugins",
+            "allowed_ports": [18100, 18101],
+            "available_gpus": [{"gpu_resource_id": "gpu-0"}],
+            "owned_installations": [inst_a],
+            "docker_available": True,
+        },
+        recover=True,
+    )
+    rebound = store.read(f"{job['id']}.json")
+    assert rebound["runner_id"] == runner_session_2
+    claimed_after_restart = store.claim_next_job(
+        deployment="gpu-host", runner_id=runner_session_2, now=time.time()
+    )
+    assert claimed_after_restart is not None
+    assert claimed_after_restart["id"] == job["id"]
+    assert claimed_after_restart["runner_id"] == runner_session_2
+
     now = time.time()
-    store.claim_next_job(deployment="gpu-host", runner_id="runner-pr4", now=now)
     store.append_progress(
         job_id=job["id"],
         deployment="gpu-host",
-        runner_id="runner-pr4",
+        runner_id=runner_session_2,
         phase="recovering",
         message="backing off",
         requeue=True,
@@ -354,7 +377,7 @@ def test_crash_resume_requeues_recovery_and_concurrent_stop_cancels_backoff(tmp_
         requested_by_id=str(uuid4()),
         requested_by_role="super_admin",
         expected_deployment="gpu-host",
-        expected_runner_id="runner-pr4",
+        expected_runner_id=runner_session_2,
     )
     store.publish(stop_job["id"])
     cancelled_recovery = store.read(f"{job['id']}.json")
@@ -468,3 +491,301 @@ def test_runner_executes_recovery_and_handles_token_horizon_and_concurrent_stop(
     assert ran2["result"]["outcome"] == "recovered"
     assert ran2["result"]["host_boot_id"] == cur_boot
     assert calls["count"] == 2
+
+
+def test_runner_refreshes_gpus_accepts_paired_node_proof_and_token_horizon_response(
+    tmp_path,
+):
+    import json
+    from yoao.errors import APIStatusError
+
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "queue")
+    state_root = tmp_path / "state"
+    inst_id = str(uuid4())
+    node_id = str(uuid4())
+    prev_boot = str(uuid4())
+    cur_boot = str(uuid4())
+    gpu_uuid = "GPU-22222222-2222-2222-2222-222222222222"
+    inst_dir = state_root / inst_id
+    inst_dir.mkdir(parents=True)
+    receipt_path = inst_dir / "receipt.json"
+    receipt_path.write_text(
+        json.dumps(
+            {
+                "installation_id": inst_id,
+                "host_boot_id": prev_boot,
+                "execution_mode": "container",
+                "launch": {
+                    "installation_id": inst_id,
+                    "registry_id": inst_id,
+                    "artifact": "ghcr.io/yoao/yolo@sha256:" + "a" * 64,
+                    "image_id": "sha256:" + "1" * 64,
+                    "container_id": "3" * 64,
+                    "host_boot_id": prev_boot,
+                },
+                "resource": {
+                    "logical_device": "cuda:0",
+                    "gpu_resource_id": "gpu-0",
+                    "physical_gpu_uuid": gpu_uuid,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    receipt_path.chmod(0o600)
+    inst_dir.chmod(0o700)
+
+    gpu_state = {"ready": False}
+    recover_calls = {"count": 0, "proofs": []}
+
+    class _FakeDeployment:
+        def recover_offline(self, **kwargs):
+            recover_calls["count"] += 1
+            recover_calls["proofs"].append(kwargs["offline_termination"])
+            if recover_calls["count"] == 1:
+                raise APIStatusError(
+                    503,
+                    {
+                        "error_code": "gpu_capacity_unavailable",
+                        "message": "token_horizon_not_passed",
+                    },
+                )
+            return SimpleNamespace(
+                installation=SimpleNamespace(
+                    installation_id=inst_id,
+                    status="active",
+                    revision=3,
+                )
+            )
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="gpu-host",
+        node_id=node_id,
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100],
+        available_gpus=[],
+        gpu_prober=lambda: (
+            [{"gpu_resource_id": "gpu-0", "physical_gpu_uuid": gpu_uuid}]
+            if gpu_state["ready"]
+            else []
+        ),
+        api_url="http://127.0.0.1:8000",
+        api_client=MagicMock(),
+        deployment_factory=lambda _dir: _FakeDeployment(),
+        docker_prober=lambda: True,
+        uv_prober=lambda: False,
+        driver_version_prober=lambda: "550.54.15",
+        host_boot_id_provider=lambda: cur_boot,
+        container_observer=lambda: [],
+    )
+    runner.write_heartbeat()
+    job, created = store.enqueue_recovery_job(
+        deployment="gpu-host",
+        runner_id=runner.runner_id,
+        installation_id=inst_id,
+        previous_host_boot_id=prev_boot,
+        current_host_boot_id=cur_boot,
+        intent_revision=1,
+        expected_revision=2,
+        gpu_resource_id="gpu-0",
+        host_port=18100,
+    )
+    assert created and job is not None
+
+    wait_gpu = runner.poll_once()
+    assert wait_gpu is not None
+    assert wait_gpu["status"] == "queued"
+    assert wait_gpu["attempt_count"] == 0
+    assert wait_gpu["waiting_for"] == ["nvidia_gpu"]
+    assert recover_calls["count"] == 0
+
+    gpu_state["ready"] = True
+    raw = store.read(f"{job['id']}.json")
+    raw["next_attempt_at"] = None
+    store.write(f"{job['id']}.json", raw)
+
+    wait_horizon = runner.poll_once()
+    assert wait_horizon is not None
+    assert wait_horizon["status"] == "queued"
+    assert wait_horizon["attempt_count"] == 0
+    assert wait_horizon["waiting_for"] == ["token_expiry_high_water"]
+    assert recover_calls["count"] == 1
+    assert recover_calls["proofs"][0].termination_kind == "host_reboot"
+
+    raw = store.read(f"{job['id']}.json")
+    raw["next_attempt_at"] = None
+    store.write(f"{job['id']}.json", raw)
+
+    succeeded = runner.poll_once()
+    assert succeeded is not None
+    assert succeeded["status"] == "succeeded"
+    assert succeeded["result"]["outcome"] == "recovered"
+    assert recover_calls["count"] == 2
+
+
+def test_runner_legacy_takeover_builds_valid_wire_proof_with_legacy_evidence(tmp_path):
+    import json
+
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "queue")
+    state_root = tmp_path / "state"
+    inst_id = str(uuid4())
+    node_id = str(uuid4())
+    cur_boot = str(uuid4())
+    takeover_job_id = str(uuid4())
+    cid = "4" * 64
+    inst_dir = state_root / inst_id
+    inst_dir.mkdir(parents=True)
+    receipt_path = inst_dir / "receipt.json"
+    receipt_path.write_text(
+        json.dumps(
+            {
+                "installation_id": inst_id,
+                "execution_mode": "container",
+                "launch": {
+                    "installation_id": inst_id,
+                    "registry_id": inst_id,
+                    "artifact": "ghcr.io/yoao/yolo@sha256:" + "a" * 64,
+                    "image_id": "sha256:" + "1" * 64,
+                    "container_id": cid,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    receipt_path.chmod(0o600)
+    inst_dir.chmod(0o700)
+
+    captured_proofs = []
+
+    class _FakeDeployment:
+        def recover_offline(self, **kwargs):
+            captured_proofs.append(kwargs["offline_termination"])
+            return SimpleNamespace(
+                installation=SimpleNamespace(
+                    installation_id=inst_id,
+                    status="active",
+                    revision=3,
+                )
+            )
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="gpu-host",
+        node_id=node_id,
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100],
+        available_gpus=[],
+        api_url="http://127.0.0.1:8000",
+        api_client=MagicMock(),
+        deployment_factory=lambda _dir: _FakeDeployment(),
+        docker_prober=lambda: True,
+        uv_prober=lambda: False,
+        driver_version_prober=lambda: "550.54.15",
+        host_boot_id_provider=lambda: cur_boot,
+        kernel_boot_time_provider=lambda: "2026-12-22T02:00:00Z",
+        container_observer=lambda: [],
+    )
+    runner.write_heartbeat()
+    job, created = store.enqueue_recovery_job(
+        deployment="gpu-host",
+        runner_id=runner.runner_id,
+        installation_id=inst_id,
+        previous_host_boot_id=None,
+        current_host_boot_id=cur_boot,
+        intent_revision=1,
+        expected_revision=2,
+        termination_kind="legacy_host_reboot_takeover",
+        extra_payload={
+            "container_id": cid,
+            "takeover_job_id": takeover_job_id,
+            "legacy_evidence": {
+                "kernel_boot_time": "2026-12-22T02:00:00Z",
+                "container_started_at": "2026-12-21T10:00:00Z",
+            },
+        },
+    )
+    assert created and job is not None
+
+    done = runner.poll_once()
+    assert done is not None
+    assert done["status"] == "succeeded"
+    assert len(captured_proofs) == 1
+    assert captured_proofs[0].termination_kind == "legacy_host_reboot_takeover"
+    assert str(captured_proofs[0].takeover_job_id) == takeover_job_id
+
+
+def test_preflight_accepts_node_credential_file_without_legacy_token(tmp_path):
+    import json
+    import sys
+
+    ops_dir = Path(__file__).resolve().parents[3] / "scripts" / "ops"
+    if str(ops_dir) not in sys.path:
+        sys.path.insert(0, str(ops_dir))
+    import yoao_host
+
+    cred_path = tmp_path / "node_cred.json"
+    cred_path.write_text(
+        json.dumps(
+            {
+                "node_id": str(uuid4()),
+                "deployment": "gpu-host",
+                "token": "n" * 48,
+            }
+        ),
+        encoding="utf-8",
+    )
+    cred_path.chmod(0o600)
+
+    ok_res = yoao_host.verify_plugin_deployer_preflight(
+        env_map={
+            "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE": str(cred_path),
+            "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": "gpu-host",
+            "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18100",
+        },
+        require_non_root=False,
+        require_docker=False,
+        ensure_network=False,
+        port_checker=lambda _h, _p: True,
+        which_fn=lambda name: f"/usr/bin/{name}",
+    )
+    assert ok_res["ok"] is True
+    token_check = next(
+        c for c in ok_res["checks"] if c["component"] == "deployer_token"
+    )
+    assert token_check["ok"] is True
+
+    mismatch_res = yoao_host.verify_plugin_deployer_preflight(
+        env_map={
+            "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE": str(cred_path),
+            "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": "other-host",
+            "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18100",
+        },
+        require_non_root=False,
+        require_docker=False,
+        ensure_network=False,
+        port_checker=lambda _h, _p: True,
+        which_fn=lambda name: f"/usr/bin/{name}",
+    )
+    assert mismatch_res["ok"] is False
+
+    cred_path.chmod(0o644)
+    perm_res = yoao_host.verify_plugin_deployer_preflight(
+        env_map={
+            "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE": str(cred_path),
+            "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": "gpu-host",
+            "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18100",
+        },
+        require_non_root=False,
+        require_docker=False,
+        ensure_network=False,
+        port_checker=lambda _h, _p: True,
+        which_fn=lambda name: f"/usr/bin/{name}",
+    )
+    assert perm_res["ok"] is False

@@ -1438,6 +1438,7 @@ class PluginDeployJobStore:
                         running = job["status"] == "running"
                         payload = job["payload"]
                         if job["action"] == "recover_inference_container":
+                            job["runner_id"] = validated["runner_id"]
                             job["next_attempt_at"] = None
                             job["recovery_stage"] = "resuming_after_crash"
                             job["requires_inspection"] = False

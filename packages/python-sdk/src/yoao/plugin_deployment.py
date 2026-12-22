@@ -575,6 +575,7 @@ class LocalPluginDeployment:
         *,
         provision: bool = True,
         with_qualification: bool = True,
+        overwrite_env: bool = False,
     ) -> ContainerConfig:
         config = LocalPluginConfig.model_validate(receipt["config"])
         data = self.store.directory / "data"
@@ -651,10 +652,13 @@ class LocalPluginDeployment:
         env_file = self.store.directory / (
             "container.env" if qualification else "prepare.env"
         )
+        env_content = "".join(f"{key}={value}\n" for key, value in env.items())
         if provision:
-            self._private_file(
-                env_file, "".join(f"{key}={value}\n" for key, value in env.items())
-            )
+            if overwrite_env:
+                atomic_write_private(env_file, env_content, prefix=".env-")
+                os.chmod(env_file, 0o600)
+            else:
+                self._private_file(env_file, env_content)
         elif env_file.exists():
             _check_private(env_file, directory=False)
         token = receipt.get("container_candidate_token")
@@ -1073,6 +1077,8 @@ class LocalPluginDeployment:
                 qual_meta["driver_version"] = driver_version
             receipt["qualification"] = qual_meta
             self.store.save(receipt)
+            if allow_driver_requalify:
+                self._container(receipt, result, provision=True, overwrite_env=True)
         return PluginLifecycleQualification(report=report, sha256=digest)
 
     def qualify(
@@ -1553,11 +1559,15 @@ class LocalPluginDeployment:
                 and result.installation.desired_state != "running"
             ):
                 if candidate and candidate.get("container_id"):
+                    cand_cfg = self._candidate_container(receipt, result, candidate)
                     try:
-                        cand_cfg = self._candidate_container(receipt, result, candidate)
                         self.docker.stop_and_remove(cand_cfg, candidate["container_id"])
-                    except Exception:
-                        pass
+                    except Exception as cleanup_exc:
+                        receipt["requires_inspection"] = True
+                        self.store.save(receipt)
+                        raise SDKError(
+                            f"Candidate cleanup failed during recovery cancellation; requires inspection: {cleanup_exc}"
+                        ) from cleanup_exc
                 if candidate is not None:
                     receipt.pop("restart_candidate", None)
                     receipt.pop("requires_inspection", None)
@@ -1604,9 +1614,15 @@ class LocalPluginDeployment:
                 )
             )
             if not has_matching_proof:
+                reconciling_committed_quiesce = (
+                    expected_revision is not None
+                    and result.installation.status == "disabled"
+                    and result.installation.revision == expected_revision + 1
+                )
                 if (
                     expected_revision is not None
                     and result.installation.revision != expected_revision
+                    and not reconciling_committed_quiesce
                 ):
                     raise SDKError(
                         f"Stale installation revision: expected={expected_revision}, actual={result.installation.revision}"
@@ -1660,6 +1676,8 @@ class LocalPluginDeployment:
                 raise SDKError(
                     "Candidate does not match the committed offline termination proof"
                 )
+            if qualification is not None and "container_id" not in candidate:
+                self._container(receipt, result, provision=True, overwrite_env=True)
             container = self._candidate_container(receipt, result, candidate)
             if "container_id" not in candidate:
                 created = self.docker.create_candidate(container)
@@ -1738,8 +1756,12 @@ class LocalPluginDeployment:
                 if is_desired_stopped:
                     try:
                         self.docker.stop_and_remove(container, inspected["id"])
-                    except Exception:
-                        pass
+                    except Exception as cleanup_exc:
+                        receipt["requires_inspection"] = True
+                        self.store.save(receipt)
+                        raise SDKError(
+                            f"Candidate cleanup failed during recovery cancellation; requires inspection: {cleanup_exc}"
+                        ) from cleanup_exc
                     receipt.pop("restart_candidate", None)
                     receipt.pop("requires_inspection", None)
                     self.store.save(receipt)

@@ -1993,6 +1993,7 @@ class PluginDeployerRunner:
         retirement_checker: Callable[[str], None] | None = None,
         docker_prober: Callable[[], bool] | None = None,
         uv_prober: Callable[[], bool] | None = None,
+        gpu_prober: Callable[[], Sequence[Mapping[str, Any]]] | None = None,
         driver_version_prober: Callable[[], str | None] | None = None,
         ssh_credential_consumer: Callable[..., dict[str, Any]] | None = None,
         ssh_client_factory: Callable[..., Any] | None = None,
@@ -2036,6 +2037,7 @@ class PluginDeployerRunner:
         self.docker_network = docker_network
         self.allowed_ports = tuple(ports)
         self.available_gpus = [dict(slot) for slot in available_gpus]
+        self._gpu_prober = gpu_prober
         self.gpu_verify_keyring = dict(gpu_verify_keyring or {})
         self.endpoint_host = endpoint_host.strip() or "127.0.0.1"
         self.hostname = (hostname or socket.gethostname()).strip() or None
@@ -2551,6 +2553,7 @@ class PluginDeployerRunner:
             if (docker_ok or self._catalog_prober is not None)
             else []
         )
+        self._refresh_available_gpus()
         host_boot_id = self._current_host_boot_id()
         observed_containers = (
             self._observe_owned_containers(host_boot_id)
@@ -5567,6 +5570,21 @@ class PluginDeployerRunner:
             "revision": inst.revision,
         }
 
+    def _refresh_available_gpus(self) -> list[dict[str, Any]]:
+        if self._gpu_prober is None:
+            return self.available_gpus
+        try:
+            refreshed = self._gpu_prober()
+        except Exception:
+            return self.available_gpus
+        if isinstance(refreshed, Sequence) and not isinstance(
+            refreshed, (str, bytes, bytearray)
+        ):
+            self.available_gpus = [
+                dict(slot) for slot in refreshed if isinstance(slot, Mapping)
+            ]
+        return self.available_gpus
+
     def _current_driver_version(self) -> str | None:
         if self._driver_version_prober is not None:
             return self._driver_version_prober()
@@ -5645,6 +5663,7 @@ class PluginDeployerRunner:
             else None
         )
         if required_gpu_uuid:
+            self._refresh_available_gpus()
             visible_uuids = {
                 slot.get("physical_gpu_uuid")
                 for slot in self.available_gpus
@@ -5742,8 +5761,6 @@ class PluginDeployerRunner:
         }
         if recorded_boot_id:
             offline_kwargs["previous_host_boot_id"] = uuid.UUID(recorded_boot_id)
-        if self.node_id:
-            offline_kwargs["owner_node_id"] = uuid.UUID(self.node_id)
         if termination_kind == "legacy_host_reboot_takeover":
             expected_cid = str(payload.get("container_id") or "").strip()
             if expected_cid and expected_cid != str(launch["container_id"]):
@@ -5806,8 +5823,6 @@ class PluginDeployerRunner:
             offline_kwargs["takeover_job_id"] = uuid.UUID(
                 str(payload.get("takeover_job_id") or job["id"])
             )
-            if payload.get("legacy_evidence"):
-                offline_kwargs["evidence"] = dict(payload["legacy_evidence"])
 
         offline_term = PluginOfflineContainerTermination.model_validate(offline_kwargs)
         deployment = self._make_deployment(state_dir)
@@ -5828,6 +5843,11 @@ class PluginDeployerRunner:
         except Exception as exc:
             err_msg = str(exc)
             low = err_msg.lower()
+            if "candidate cleanup failed" in low or "requires inspection" in low:
+                raise _RecoveryBlockedError(
+                    f"恢复取消后候选容器清理未确认，已保留现场并转入人工核查：{err_msg}",
+                    blocker_code="candidate_cleanup_failed",
+                ) from None
             if "desired_state" in low and "stopped" in low:
                 return {
                     "installation_id": normalized,
@@ -5835,7 +5855,8 @@ class PluginDeployerRunner:
                     "outcome": "cancelled_desired_stopped",
                 }
             if (
-                "token_expiry_high_water" in low
+                "token_horizon_not_passed" in low
+                or "token_expiry_high_water" in low
                 or "gpu_offline_token_horizon_pending" in low
                 or "wait_seconds" in low
             ):
@@ -12030,12 +12051,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     if raw_build_roots.strip():
         preflight_env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = raw_build_roots.strip()
-    if args.token_file:
-        preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(args.token_file)
-    if os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip():
-        preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN"] = os.environ[
-            "PLUGIN_DEPLOYER_RUNNER_TOKEN"
-        ]
+    if args.node_credential_file:
+        preflight_env["PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"] = str(
+            args.node_credential_file
+        )
+        preflight_env["PLUGIN_DEPLOYER_DEPLOYMENT_NAME"] = args.deployment_name
+    else:
+        if args.token_file:
+            preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(args.token_file)
+        if os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip():
+            preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN"] = os.environ[
+                "PLUGIN_DEPLOYER_RUNNER_TOKEN"
+            ]
     env_allow_no_docker = os.environ.get(
         "PLUGIN_DEPLOYER_ALLOW_NO_DOCKER", ""
     ).strip().lower() in {"1", "true", "yes"} or (
@@ -12069,19 +12096,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     allowed_ports = parse_ports_spec(args.allowed_ports)
 
     if args.gpu_slots_file:
-        gpu_slots = _load_json_file(args.gpu_slots_file) or []
-    elif args.gpu_node_name:
-        gpu_slots = detect_nvidia_gpus(args.gpu_node_name)
+
+        def gpu_prober() -> Sequence[Mapping[str, Any]]:
+            return _load_json_file(args.gpu_slots_file) or []
     else:
-        gpu_slots = detect_nvidia_gpus(args.deployment_name)
+        gpu_node_label = args.gpu_node_name or args.deployment_name
+
+        def gpu_prober() -> Sequence[Mapping[str, Any]]:
+            return detect_nvidia_gpus(gpu_node_label)
+
+    gpu_slots = list(gpu_prober())
 
     keyring_path = args.gpu_verify_keyring_file or os.environ.get(
         "GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"
     )
-    if not keyring_path and args.token_file:
-        sibling = Path(args.token_file).parent / "gpu_lifecycle_verify_public_keys.json"
-        if sibling.is_file():
-            keyring_path = str(sibling)
+    if not keyring_path:
+        cred_anchor = args.node_credential_file or args.token_file
+        if cred_anchor:
+            sibling = Path(cred_anchor).parent / "gpu_lifecycle_verify_public_keys.json"
+            if sibling.is_file():
+                keyring_path = str(sibling)
     keyring = _load_json_file(keyring_path) or {}
     node_id: str | None = None
     if args.node_credential_file:
@@ -12138,6 +12172,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         docker_network=args.docker_network,
         allowed_ports=allowed_ports,
         available_gpus=gpu_slots,
+        gpu_prober=gpu_prober,
         gpu_verify_keyring=keyring,
         endpoint_host=args.endpoint_host,
         api_client=client,

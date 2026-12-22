@@ -1408,6 +1408,9 @@ async def quiesce(
             else f"offline:{launch.container_id[:16]}"
         )
         await db.commit()
+        operation_id = _operation_id(
+            installation_id, launch.container_id, old_boot_id, "quiesce"
+        )
         pool = await topology.pool_for_registry(installation.registry_id)
         pool_snapshot: dict[str, object] | None = None
         existing_act_ctx = (
@@ -1415,8 +1418,11 @@ async def quiesce(
             if isinstance(lifecycle.get("activation_context"), dict)
             else {}
         )
-        if isinstance(existing_act_ctx.get("recovery_pool_snapshot"), dict):
-            pool_snapshot = dict(existing_act_ctx["recovery_pool_snapshot"])
+        existing_snap = existing_act_ctx.get("recovery_pool_snapshot")
+        if isinstance(existing_snap, dict) and existing_snap.get("operation_id") == str(
+            operation_id
+        ):
+            pool_snapshot = dict(existing_snap)
         elif pool is not None:
             members_before = await topology.pool_members(pool.id)
             member_before = next(
@@ -1428,6 +1434,7 @@ async def quiesce(
                 None,
             )
             pool_snapshot = {
+                "operation_id": str(operation_id),
                 "pool_id": str(pool.id),
                 "pool_enabled": bool(pool.enabled),
                 "member_traffic_state": (
@@ -1436,9 +1443,6 @@ async def quiesce(
                     else "active"
                 ),
             }
-        operation_id = _operation_id(
-            installation_id, launch.container_id, old_boot_id, "quiesce"
-        )
         pool_ids = sorted(item.manifest.pools)
         offline_summary = {
             "owner_node_id": str(auth_ctx.node_id),
