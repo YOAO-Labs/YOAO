@@ -6,11 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shutil
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
-from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import urlopen
 
@@ -72,6 +68,8 @@ def fetch(manifest, sha256, output, packages=(), *, keep_manifest=False):
         distribution = canonical(name.split("-", 1)[0])
         if wanted and distribution not in wanted:
             continue
+        if distribution == "yoao-plugin-sdk" and sha256 != PLUGIN_MANIFEST_SHA256:
+            raise ValueError("Plugin-SDK must come from the pinned SDK wheel manifest")
         if distribution in selected:
             raise ValueError(f"multiple wheels for {distribution}")
         selected[distribution] = (name, item["sha256"])
@@ -102,14 +100,12 @@ def fetch(manifest, sha256, output, packages=(), *, keep_manifest=False):
     return [output / name for name, _ in verified if name.endswith(".whl")]
 
 
-PLUGIN_REPO = "YOAO-Labs/Plugin-SDK"
-PLUGIN_RELEASE = "python-sdk-085b046de95f"
 PLUGIN_MANIFEST_SHA256 = (
-    "97d0c647cd3f8f05c2f3130f671b7089c2abeee670c0aa53647527cdd3e5915a"
+    "04eb8fa4a1fca5f028175db00d896cfa2576896fee763b6dd82eb15bf33dbd8e"
 )
 
 
-def stage_plugin_sdk(output, cache_from=None):
+def stage_plugin_sdk(output, cache_from=None, *, release_manifest=None):
     output = output.absolute()
     if output.resolve() != output:
         raise ValueError(
@@ -129,37 +125,14 @@ def stage_plugin_sdk(output, cache_from=None):
                 return fetch(str(manifest), PLUGIN_MANIFEST_SHA256, output, **options)
             except FileNotFoundError:
                 continue
-    url = f"https://github.com/{PLUGIN_REPO}/releases/download/{PLUGIN_RELEASE}/manifest.json"
-    try:
-        return fetch(url, PLUGIN_MANIFEST_SHA256, output, **options)
-    except (TimeoutError, URLError):
-        if not shutil.which("gh"):
-            raise
-    with TemporaryDirectory() as temporary:
-        subprocess.run(
-            [
-                "gh",
-                "release",
-                "download",
-                PLUGIN_RELEASE,
-                "--repo",
-                PLUGIN_REPO,
-                "--dir",
-                temporary,
-                "--pattern",
-                "manifest.json",
-                "--pattern",
-                "yoao_plugin_sdk-*.whl",
-            ],
-            check=True,
-            stdout=sys.stderr,
+    if not release_manifest:
+        raise ValueError(
+            "Missing pinned Plugin-SDK wheel. Pass --plugin-manifest with the published "
+            "SDK pair manifest or --cache-from with the output of "
+            "Plugin-SDK/scripts/build-inference-wheels.py "
+            f"(manifest SHA256 {PLUGIN_MANIFEST_SHA256})."
         )
-        return fetch(
-            str(Path(temporary) / "manifest.json"),
-            PLUGIN_MANIFEST_SHA256,
-            output,
-            **options,
-        )
+    return fetch(release_manifest, PLUGIN_MANIFEST_SHA256, output, **options)
 
 
 if __name__ == "__main__":
@@ -180,11 +153,20 @@ if __name__ == "__main__":
         type=Path,
         help="reuse a primary checkout's verified Plugin-SDK artifacts",
     )
+    parser.add_argument(
+        "--plugin-manifest", help="URL or path of the pinned SDK pair manifest"
+    )
     args = parser.parse_args()
     if args.manifest is not None or args.sha256 is not None or args.package:
-        if not args.manifest or not args.sha256 or args.cache_from or not args.output:
+        if (
+            not args.manifest
+            or not args.sha256
+            or args.cache_from
+            or args.plugin_manifest
+            or not args.output
+        ):
             parser.error(
-                "a custom selection requires --manifest, --sha256 and --output without --cache-from"
+                "a custom selection requires only --manifest, --sha256, --output and optional --package"
             )
         wheels = fetch(args.manifest, args.sha256, args.output, args.package)
     else:
@@ -192,6 +174,8 @@ if __name__ == "__main__":
             args.output
             or Path(__file__).resolve().parents[2] / ".artifacts/python/plugin-sdk"
         )
-        wheels = stage_plugin_sdk(output, args.cache_from)
+        wheels = stage_plugin_sdk(
+            output, args.cache_from, release_manifest=args.plugin_manifest
+        )
     for wheel in wheels:
         print(wheel.resolve())
