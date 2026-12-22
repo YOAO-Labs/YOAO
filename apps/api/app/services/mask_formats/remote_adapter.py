@@ -28,6 +28,7 @@ from app.services.mask_formats.adapters import (
     _native_import_error_code,
 )
 from app.services.mask_formats.contracts import (
+    AdapterExecutionIdentity,
     ExportArchiveSink,
     ExportFileEntry,
     ExportMediaRef,
@@ -36,7 +37,9 @@ from app.services.mask_formats.contracts import (
     FormatExportHost,
     FormatHostPort,
     FormatProjectContext,
+    ImportExecutionParseKey,
     ParsedImportBatch,
+    PreparedImportExecution,
     ResolvedTaskInfo,
     StagedObject,
     canonical_digest,
@@ -100,12 +103,76 @@ class RemoteFormatAdapter:
         auth_token: str,
         client: FormatAdapterHttpClient,
         protocol_version: str = FORMAT_ADAPTER_PROTOCOL_V1,
+        installation_id: str | None = None,
+        installation_revision: int | None = None,
     ) -> None:
         self.descriptor = descriptor
         self._endpoint_url = endpoint_url
         self._auth_token = auth_token
         self._client = client
         self._protocol_version = protocol_version
+        self._installation_id = installation_id
+        self._installation_revision = installation_revision
+
+    def execution_identity(self) -> AdapterExecutionIdentity:
+        return AdapterExecutionIdentity(
+            format_id=self.descriptor.format_id,
+            protocol_version=self._protocol_version,
+            adapter_version=self.descriptor.adapter_version,
+            manifest_version=self.descriptor.manifest_version,
+            endpoint_url=self._endpoint_url,
+            installation_id=self._installation_id,
+            installation_revision=self._installation_revision,
+        )
+
+    def build_execution_parse_key(
+        self,
+        *,
+        batch_id: uuid.UUID,
+        staged_sha256: str,
+        media_type: str,
+        mapping_digest: str,
+        options_digest: str,
+    ) -> ImportExecutionParseKey:
+        return ImportExecutionParseKey(
+            batch_id=batch_id,
+            staged_sha256=staged_sha256,
+            format_id=self.descriptor.format_id,
+            protocol_version=self._protocol_version,
+            adapter_version=self.descriptor.adapter_version,
+            manifest_version=self.descriptor.manifest_version,
+            media_type=media_type,
+            mapping_digest=mapping_digest,
+            options_digest=options_digest,
+            endpoint_url=self._endpoint_url,
+            installation_id=self._installation_id,
+            installation_revision=self._installation_revision,
+        )
+
+    async def prepare_import_execution(
+        self,
+        *,
+        batch_id: uuid.UUID,
+        project: FormatProjectContext,
+        staged: StagedObject,
+        mapping: dict[str, Any],
+        options: dict[str, Any],
+    ) -> PreparedImportExecution:
+        media_type = project.data_type or "image"
+        key = self.build_execution_parse_key(
+            batch_id=batch_id,
+            staged_sha256=staged.sha256,
+            media_type=media_type,
+            mapping_digest=canonical_digest(mapping),
+            options_digest=canonical_digest(options),
+        )
+        parsed_items = await self._parse(
+            project=project,
+            staged=staged,
+            mapping=mapping,
+            options=options,
+        )
+        return PreparedImportExecution(key=key, items=tuple(parsed_items))
 
     async def _parse(
         self,
@@ -299,6 +366,8 @@ class RemoteFormatAdapter:
         operator_user_id: uuid.UUID,
         mapping: dict[str, Any],
         options: dict[str, Any],
+        prepared_execution: PreparedImportExecution | None = None,
+        batch_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         plan_item = plan.items[item_index]
         if plan_item.loss_class == "unsupported" or plan_item.task_id is None:
@@ -309,12 +378,28 @@ class RemoteFormatAdapter:
                 else "not_selected",
             }
         media_type = project.data_type or "image"
-        parsed_items = await self._parse(
-            project=project,
-            staged=staged,
-            mapping=mapping,
-            options=options,
-        )
+        if prepared_execution is not None:
+            expected_key = self.build_execution_parse_key(
+                batch_id=batch_id
+                if batch_id is not None
+                else prepared_execution.key.batch_id,
+                staged_sha256=staged.sha256,
+                media_type=media_type,
+                mapping_digest=canonical_digest(mapping),
+                options_digest=canonical_digest(options),
+            )
+            if prepared_execution.key != expected_key:
+                raise ValueError("format_adapter_execution_context_mismatch")
+            parsed_items: (
+                tuple[FormatAdapterParsedItem, ...] | list[FormatAdapterParsedItem]
+            ) = prepared_execution.items
+        else:
+            parsed_items = await self._parse(
+                project=project,
+                staged=staged,
+                mapping=mapping,
+                options=options,
+            )
         if plan_item.source_index is None or plan_item.source_index >= len(
             parsed_items
         ):

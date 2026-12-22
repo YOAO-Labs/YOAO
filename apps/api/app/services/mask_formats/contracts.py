@@ -165,6 +165,39 @@ class StagedObject:
 
 
 @dataclass(frozen=True)
+class AdapterExecutionIdentity:
+    format_id: str
+    protocol_version: str
+    adapter_version: str
+    manifest_version: str
+    endpoint_url: str | None = None
+    installation_id: str | None = None
+    installation_revision: int | None = None
+
+
+@dataclass(frozen=True)
+class ImportExecutionParseKey:
+    batch_id: uuid.UUID
+    staged_sha256: str
+    format_id: str
+    protocol_version: str
+    adapter_version: str
+    manifest_version: str
+    media_type: str
+    mapping_digest: str
+    options_digest: str
+    endpoint_url: str | None = None
+    installation_id: str | None = None
+    installation_revision: int | None = None
+
+
+@dataclass(frozen=True)
+class PreparedImportExecution:
+    key: ImportExecutionParseKey
+    items: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
 class FormatProjectContext:
     project_id: uuid.UUID
     data_type: str

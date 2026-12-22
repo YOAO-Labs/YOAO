@@ -31,3 +31,24 @@
   - `project_admin` (`pm`) deep-link `/model-market?tab=registry&registry_view=channels` -> redirected to `/model-market?tab=registry`, DOM channel panel `false`, **0** channel requests; opened `InstanceDetailSheet` on `remote-yolo-a` -> DOM channel panel `false`, **0** channel requests, 0 console errors.
   - Temporary UI screenshots inspected against Design Gate (flat borders, semantic tokens, no nested cards): `pr01-governance-modal-channel.png`, `pr01-modal-b-storage.png`, `pr01-channels-overview.png`, `pr01-pm-sheet.png`.
   - Environment note: `dev:worktree --mode dev` does not boot the optional `apps/inference` GPU authority service (`super_admin` `/admin/ml-integrations/all` returns 503) or a live SSH Runner node; `super_admin` `InstanceDetailSheet` single-instance expand and SSH authorization flows are additionally proven by unit tests (`RegisteredBackendsTab.test.tsx`, `InferenceDataChannelPanel.test.tsx`).
+- **PR-01 Commit**: `4bfdfe86b` (`feat(plugins): 将远端推理数据通道迁至实例详情与模型市场注册页 (PR-01)`).
+
+### 2026-12-22 — PR-04b Trunk Baseline + Implementation + Verification
+
+- **PR-04b Trunk Perf Baseline (`bdbdbe820` / `4bfdfe86b`, unmodified backend)** on 200 committable image tasks against isolated `yoao_wt_0afce056643c7cb2_test` with real counting Bearer HTTP adapter (`172.26.1.23`):
+  - `raw_file_bytes`: `62,711 B`
+  - `preflight_calls`: `1` (`83,844 B`)
+  - `worker_calls`: `200`, `worker_bytes`: `16,768,800 B` (~16.0 MiB), `worker_elapsed_ms`: `34,570.8 ms`
+  - `annotations_committed`: `200 / 200`, `batch_status`: `completed`
+  - `tracemalloc_peak_kib`: `15,748.1 KiB`
+- **PR-04b Post-change Perf (same 200-item benchmark & isolated test DB)**:
+  - `preflight_calls`: `1` (`83,844 B`)
+  - `worker_calls`: `1` (200x reduction), `worker_bytes`: `83,844 B` (200x reduction), `worker_elapsed_ms`: `23,099.5 ms`
+  - `annotations_committed`: `200 / 200`, `batch_status`: `completed`
+  - `tracemalloc_peak_kib`: `17,039.7 KiB` (released in `finally` at end of execution; no cross-batch cache)
+- **PR-04b Unit & AST Boundary Checks** (`pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/python -m pytest tests/test_mask_format_import_batch.py tests/test_mask_format_boundary.py tests/test_format_adapter_v2.py tests/test_builtin_format_governance.py -v'`):
+  - **53 passed in 30.48s** (`test_mask_format_import_batch.py` 11/11, `test_mask_format_boundary.py` 15/15, `test_format_adapter_v2.py` 15/15, `test_builtin_format_governance.py` 12/12).
+- **PR-04b Live Celery Verification** (`dev:worktree -- up --mode dev --with-worker`, real `worktree-0afce056643c7cb2-dev@local` Celery worker on `media` queue, real MinIO upload + presigned PUT + Bearer v2 HTTP adapter):
+  - Scenario 1 (200 committable tasks): `status=completed`, `preflight_parse_calls=1` (`84,643 B`), `celery_worker_parse_calls=1` (`84,643 B`), `annotations_committed=200`.
+  - Scenario 2 (60 tasks, mid-flight cancel + `POST .../resume`): cancelled after 8 committed (`attempt1_parse_calls=1`), resumed via Celery (`resume_parse_calls=1`), `final_status=completed`, `final_annotations=60`, `duplicate_task_annotations=0`.
+  - Note: No-token LAN path will be re-verified after integration with `PR-04a` as specified in the plan.

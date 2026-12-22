@@ -1,6 +1,6 @@
 # 插件市场职责解耦与格式适配器即插即用实施计划
 
-> Status: 实施中（首期主干前置切片 `PR-01`、`PR-04b` 进行中；`PR-02` 等待项目管理员权限收回确认）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表权限变更、执行隔离方案或实机验收已经获批。
+> Status: 实施中（`PR-01`、`PR-04b` 已完成并提交，待审阅；`PR-04a` 就绪；`PR-02` 等待项目管理员权限收回确认）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表权限变更、执行隔离方案或实机验收已经获批。
 
 `/plugins` 只展示可选扩展。11 组内置格式默认可用，治理入口迁至 `/settings/system?tab=imports`。远端推理回程问题在实例详情处理，跨实例总览移至模型市场。官方外置与第三方 `format_adapter` 留在插件市场。**首期保留 HTTP 直连和容器安装，用户只需决定是安装插件，还是连接已有服务。** 运行方式由平台选择。
 
@@ -115,13 +115,13 @@ flowchart LR
 
 ## PR-04b 在导入作业内复用单次解析结果
 
-- [ ] **依赖与范围。** 从主干独立启动，不依赖 LAN、前端拆分或新迁移。修改 [mask_format_import.py](../../apps/api/app/application/mask_format_import.py)、[contracts.py](../../apps/api/app/services/mask_formats/contracts.py)、[remote_adapter.py](../../apps/api/app/services/mask_formats/remote_adapter.py)、[dynamic_registry.py](../../apps/api/app/services/mask_formats/dynamic_registry.py) 及相应导入用例。
-- [ ] **生命周期。** `run_mask_format_import` 目前在循环中逐项重新解析适配器。由本次 Worker 执行持有解析结果或只读索引，首个需要提交的任务才发起 `POST /import/parse`。不要把结果挂在每次重新创建的适配器上，也不使用进程级缓存。索引绑定批次、暂存摘要、格式、协议与版本、媒体类型、映射和选项摘要；整合 `PR-04a` 后再绑定安装身份及修订号。预检与 Worker 不共享内存。
-- [ ] **逐项语义。** 保留每项独立事务、取消检查、状态与版本复核、`source_index`、`item_id`、`task_id` 校验、日志和断点恢复。只复用纯解析数据，不携带上一事务的会话或宿主对象。解析失败按批次处理，不对每项重发；停用或换装后不得继续提交。取消、失败及完成时释放索引。重试只处理未完成项，每次新的执行尝试最多解析一次。
-- [ ] **结果。** 一次成功预检与一次有待提交项的 Worker 执行各解析一次；全跳过、已全部提交或执行前取消时 Worker 不发解析请求。内置格式行为不变。
-- [ ] **Unit。** 新增 `test_mask_format_import_batch.py`，通过真实 `run_mask_format_import`、事务日志与可计数 HTTP 服务覆盖 100 项、不同映射和媒体类型、解析失败、逐项失败、取消、停用、同版本换装与恢复。核对实际标注及逐项结果。运行 `test_mask_format_boundary.py`、`test_format_adapter_v2.py`、`test_builtin_format_governance.py`，保持纯模块 AST 守卫。
-- [ ] **Live。** 使用现有带令牌适配器和真实 Celery 作业导入 200 个可提交任务，分别记录预检与执行请求。核对全部任务落库；另一次中断后恢复，已提交任务不重复写入。与 `PR-04a` 整合后补无令牌路径。
-- [ ] **Perf。** 按执行尝试关联服务访问日志与作业回执。旧路径对每个可提交项重发完整载荷，先实测请求数及字节。新路径 200 项成功时预检 1 次、Worker 1 次；Worker 大于 1 次或未完成预期写入均拒收。另记录峰值内存，确认结束后无跨批次驻留。
+- [x] **依赖与范围。** 从主干独立启动，不依赖 LAN、前端拆分或新迁移。修改 [mask_format_import.py](../../apps/api/app/application/mask_format_import.py)、[contracts.py](../../apps/api/app/services/mask_formats/contracts.py)、[remote_adapter.py](../../apps/api/app/services/mask_formats/remote_adapter.py)、[dynamic_registry.py](../../apps/api/app/services/mask_formats/dynamic_registry.py) 及相应导入用例。
+- [x] **生命周期。** `run_mask_format_import` 目前在循环中逐项重新解析适配器。由本次 Worker 执行持有解析结果或只读索引，首个需要提交的任务才发起 `POST /import/parse`。不要把结果挂在每次重新创建的适配器上，也不使用进程级缓存。索引绑定批次、暂存摘要、格式、协议与版本、媒体类型、映射和选项摘要；整合 `PR-04a` 后再绑定安装身份及修订号。预检与 Worker 不共享内存。
+- [x] **逐项语义。** 保留每项独立事务、取消检查、状态与版本复核、`source_index`、`item_id`、`task_id` 校验、日志和断点恢复。只复用纯解析数据，不携带上一事务的会话或宿主对象。解析失败按批次处理，不对每项重发；停用或换装后不得继续提交。取消、失败及完成时释放索引。重试只处理未完成项，每次新的执行尝试最多解析一次。
+- [x] **结果。** 一次成功预检与一次有待提交项的 Worker 执行各解析一次；全跳过、已全部提交或执行前取消时 Worker 不发解析请求。内置格式行为不变。
+- [x] **Unit。** 新增 `test_mask_format_import_batch.py`，通过真实 `run_mask_format_import`、事务日志与可计数 HTTP 服务覆盖 100 项、不同映射和媒体类型、解析失败、逐项失败、取消、停用、同版本换装与恢复。核对实际标注及逐项结果。运行 `test_mask_format_boundary.py`、`test_format_adapter_v2.py`、`test_builtin_format_governance.py`，保持纯模块 AST 守卫。
+- [x] **Live。** 使用现有带令牌适配器和真实 Celery 作业导入 200 个可提交任务，分别记录预检与执行请求。核对全部任务落库；另一次中断后恢复，已提交任务不重复写入。与 `PR-04a` 整合后补无令牌路径。
+- [x] **Perf。** 按执行尝试关联服务访问日志与作业回执。旧路径对每个可提交项重发完整载荷，先实测请求数及字节。新路径 200 项成功时预检 1 次、Worker 1 次；Worker 大于 1 次或未完成预期写入均拒收。另记录峰值内存，确认结束后无跨批次驻留。
 
 ## PR-05 平台自定义目录与旧记录迁移
 

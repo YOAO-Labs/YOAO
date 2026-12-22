@@ -465,4 +465,6 @@ async def resolve_format_adapter(
             allow_insecure_http_hosts=insecure_hosts,
         ),
         protocol_version=secret.protocol_version,
+        installation_id=str(plugin.id),
+        installation_revision=plugin.revision,
     )
