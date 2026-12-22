@@ -15,6 +15,7 @@ export type PluginDeployAction =
   | "start_inference_container"
   | "stop_inference_container"
   | "retire_inference_container"
+  | "recover_inference_container"
   | "logs_inference_container"
   | "onboard_trainer_container"
   | "build_plugin_image"
@@ -35,6 +36,7 @@ export type PluginDeployPhase =
   | "activating"
   | "stopping"
   | "retiring"
+  | "recovering"
   | "complete";
 
 export type PluginDeployLogStream = "stdout" | "stderr" | "system";
@@ -118,11 +120,38 @@ export interface PluginDeployJobOut {
   error?: string | null;
   result?: Record<string, unknown> | null;
   requires_inspection: boolean;
+  operation_key?: string | null;
+  attempt_count?: number | null;
+  max_attempts?: number | null;
+  next_attempt_at?: string | null;
+  waiting_for?: string[];
+  blocker_code?: string | null;
+  recovery_stage?: string | null;
+}
+
+export interface RunnerObservedContainerOut {
+  installation_id: string;
+  container_id?: string | null;
+  image_id?: string | null;
+  running: boolean;
+  status: string;
+  exit_code?: number | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  recorded_host_boot_id?: string | null;
+  current_host_boot_id?: string | null;
+  host_boot_changed?: boolean;
+  driver_version?: string | null;
+  has_live_pids?: boolean | null;
 }
 
 export interface PluginDeployerNodeOut {
   deployment: string;
+  node_id?: string | null;
   runner_id: string;
+  runner_session_id?: string | null;
+  host_boot_id?: string | null;
+  observed_containers?: RunnerObservedContainerOut[];
   endpoint_host?: string | null;
   hostname?: string | null;
   host_os?: string | null;
@@ -678,4 +707,58 @@ export const adminPluginDeploymentsApi = {
       `/admin/plugin-deployments/nodes/${encodeURIComponent(deployment)}/onboard`,
       {},
     ),
+  getLegacyTakeoverPreflight: (installationId: string) =>
+    apiClient.get<LegacyHostRebootPreflightOut>(
+      `/admin/plugin-deployments/installations/${encodeURIComponent(installationId)}/legacy-takeover-preflight`,
+    ),
+  triggerLegacyHostRebootTakeover: (installationId: string, body: LegacyHostRebootTakeoverIn) =>
+    apiClient.silentPost<PluginDeployJobOut>(
+      `/admin/plugin-deployments/installations/${encodeURIComponent(installationId)}/legacy-host-reboot-takeover`,
+      body,
+    ),
 };
+
+export interface LegacyTakeoverCheckItemOut {
+  key: string;
+  label: string;
+  passed: boolean;
+  message: string;
+}
+
+export interface LegacyHostRebootPreflightOut {
+  installation_id: string;
+  expected_revision: number;
+  expected_intent_revision: number;
+  status: string;
+  desired_state: string;
+  execution_mode: string;
+  owner_node_id?: string | null;
+  deployment?: string | null;
+  runner_id?: string | null;
+  current_host_boot_id?: string | null;
+  kernel_boot_time?: string | null;
+  container_id?: string | null;
+  image_id?: string | null;
+  container_running?: boolean | null;
+  container_status?: string | null;
+  exit_code?: number | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  recorded_host_boot_id?: string | null;
+  has_live_pids?: boolean | null;
+  host_port?: number | null;
+  host_port_free?: boolean | null;
+  eligible: boolean;
+  checks: LegacyTakeoverCheckItemOut[];
+  blocking_reasons: string[];
+}
+
+export interface LegacyHostRebootTakeoverIn {
+  expected_revision: number;
+  expected_intent_revision: number;
+  container_id: string;
+  owner_node_id: string;
+  current_host_boot_id: string;
+  deployment: string;
+  reason?: string;
+}

@@ -21,6 +21,7 @@ import {
   PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
   resolveDeployerNodes,
   type PluginDeployerNodeOut,
+  type PluginDeployerStatusOut,
   type PluginDeployJobOut,
   type PluginSshTargetOut,
   type SshManageOperation,
@@ -129,6 +130,7 @@ import {
   mergePersonalPluginPreferences,
   normalizeInstalledPlugins,
   pluginMarketUrlCodec,
+  resolveInferenceRecoveryPresentation,
   selectPersonalPluginPreferences,
   usePluginMarketActor,
   type BackendExtensionPoint,
@@ -1650,6 +1652,7 @@ export function PluginMarketPage({
       gpuResources: mlGpuResourcesData,
       overview: mlOverviewData,
       diagnostics,
+      deployerStatus: deployerStatusQ.data ?? null,
       loading: mlRuntimeLoading,
       onRefresh: () => {
         void refetchMlTopology();
@@ -1666,6 +1669,7 @@ export function PluginMarketPage({
     mlBackendsData,
     mlGpuResourcesData,
     mlOverviewData,
+    deployerStatusQ.data,
     mlRuntimeLoading,
     refetchMlTopology,
     refetchMlBackends,
@@ -3409,6 +3413,7 @@ export function PluginMarketPage({
                         <GovernanceTableRow
                           key={entry.uid}
                           entry={entry}
+                          deployerStatus={deployerStatusQ.data ?? null}
                           sshTarget={sshTargetMap.get(entry.primaryId)?.target ?? null}
                           runnerOwnsContainer={
                             (entry.extensionPoint === "inference" &&
@@ -3592,6 +3597,13 @@ export function PluginMarketPage({
 
       <GovernanceInstanceDetailModal
         entry={pendingInference ? null : governanceDetailEntry}
+        deployerStatus={deployerStatusQ.data ?? null}
+        onViewContainerLogs={(targetEntry) => {
+          void handleManagedContainerAction(targetEntry, "logs_inference_container");
+        }}
+        onRefreshDeployerStatus={() => {
+          void queryClient.invalidateQueries({ queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY });
+        }}
         pendingInference={pendingInference}
         open={!!(governanceDetailEntry || pendingInference)}
         onClose={() => patchUrl({ detail: "" })}
@@ -3876,6 +3888,7 @@ export function PluginMarketPage({
 
 function GovernanceTableRow({
   entry,
+  deployerStatus,
   sshTarget,
   runnerOwnsContainer,
   onOpenDetail,
@@ -3886,6 +3899,7 @@ function GovernanceTableRow({
   onQuiesce,
 }: {
   entry: InstalledPluginEntry;
+  deployerStatus?: PluginDeployerStatusOut | null;
   sshTarget: PluginSshTargetOut | null;
   runnerOwnsContainer: boolean;
   onOpenDetail: () => void;
@@ -3967,6 +3981,11 @@ function GovernanceTableRow({
   const needsTrainerQualify =
     entry.extensionPoint === "trainer" && entry.rawStatus === "registered";
 
+  const recovery =
+    entry.extensionPoint === "inference" && entry.runtimeKind === "container"
+      ? resolveInferenceRecoveryPresentation(entry.raw, deployerStatus)
+      : null;
+
   const cliCommand = isInferenceContainer ? `yoao plugins status ${entry.primaryId}` : null;
 
   return (
@@ -4020,12 +4039,25 @@ function GovernanceTableRow({
       </TableCell>
 
       <TableCell>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant={statusMeta.variant} dot={statusMeta.dot}>
-            {statusMeta.label}
-          </Badge>
-          {entry.attentionBadge && (
-            <Badge variant={entry.attentionBadge.variant}>{entry.attentionBadge.label}</Badge>
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={statusMeta.variant} dot={statusMeta.dot}>
+              {statusMeta.label}
+            </Badge>
+            {recovery && (
+              <Badge variant={recovery.desiredState === "running" ? "accent" : "outline"}>
+                {recovery.desiredLabel}
+              </Badge>
+            )}
+            {recovery?.recoveryLabel && (
+              <Badge variant={recovery.recoveryVariant}>{recovery.recoveryLabel}</Badge>
+            )}
+            {entry.attentionBadge && (
+              <Badge variant={entry.attentionBadge.variant}>{entry.attentionBadge.label}</Badge>
+            )}
+          </div>
+          {recovery?.recoveryDetail && (
+            <span className="text-xs text-muted-foreground">{recovery.recoveryDetail}</span>
           )}
         </div>
       </TableCell>

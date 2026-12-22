@@ -210,6 +210,12 @@
         "path": "/internal/inference/gpu/v1/admin/quiesce-installation",
         "request": "GPUInstallationControlRequest (container_id ^[0-9a-f]{64}$ XOR typed process_identity)",
         "reply": "GPUInstallationQuiesceReply (echoing matching container_id XOR typed process_identity)"
+      },
+      "offline_terminate_installation": {
+        "method": "POST",
+        "path": "/internal/inference/gpu/v1/admin/offline-terminate-installation",
+        "request": "GPUInstallationOfflineTerminateRequest (termination_kind host_reboot | legacy_host_reboot_takeover)",
+        "reply": "GPUInstallationOfflineTerminateReply (unloaded=false, offline_terminated=true)"
       }
     }
   },

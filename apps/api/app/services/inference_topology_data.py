@@ -80,6 +80,28 @@ _AUTHORIZE_PLUGIN_ROUTING_REPLACEMENT = text(
     "CAST(:id AS uuid),CAST(:revision AS integer),CAST(:control_id AS uuid),"
     "CAST(:endpoint AS text),CAST(:container_id AS text),CAST(:boot_id AS text))"
 )
+_REGISTER_PLUGIN_DEPLOY_NODE = text(
+    f"SELECT {_SCHEMA}.register_plugin_deploy_node("
+    "CAST(:node_id AS uuid),CAST(:deployment AS text),CAST(:token_sha256 AS text),"
+    "CAST(:hostname AS text),CAST(:endpoint_host AS text))"
+)
+_AUTHENTICATE_PLUGIN_DEPLOY_NODE = text(
+    f"SELECT {_SCHEMA}.authenticate_plugin_deploy_node(CAST(:token_sha256 AS text))"
+)
+_REVOKE_PLUGIN_DEPLOY_NODE = text(
+    f"SELECT {_SCHEMA}.revoke_plugin_deploy_node(CAST(:node_id AS uuid))"
+)
+_GET_PLUGIN_DEPLOY_NODE = text(
+    f"SELECT {_SCHEMA}.get_plugin_deploy_node(CAST(:node_id AS uuid))"
+)
+_GET_PLUGIN_DEPLOY_NODE_BY_DEPLOYMENT = text(
+    f"SELECT {_SCHEMA}.get_plugin_deploy_node_by_deployment(CAST(:deployment AS text))"
+)
+_LIST_PLUGIN_DEPLOY_NODES = text(f"SELECT {_SCHEMA}.list_plugin_deploy_nodes()")
+_RECONCILE_OFFLINE_HOST_REBOOT_SCOPES = text(
+    "SELECT yoao_inference_routing_v1.reconcile_offline_host_reboot_scopes("
+    "CAST(:registry_id AS uuid),CAST(:old_boot_id AS text),CAST(:termination_kind AS text))"
+)
 _REGISTRY_URL_OWNER = text(f"SELECT {_SCHEMA}.registry_url_owner(CAST(:url AS text))")
 _REGISTRY_CATALOG = text(f"SELECT {_SCHEMA}.registry_catalog()")
 _REGISTRY_NAMES = text(
@@ -581,6 +603,84 @@ class InferenceTopologyData:
     async def list_plugin_installations(self) -> list[PluginInstallationResponse]:
         rows = _array(await self._plugin_scalar(_LIST_PLUGINS))
         return [PluginInstallationResponse.model_validate(row) for row in rows]
+
+    async def register_plugin_deploy_node(
+        self,
+        *,
+        node_id: UUID,
+        deployment: str,
+        token_sha256: str,
+        hostname: str | None = None,
+        endpoint_host: str | None = None,
+    ) -> Mapping[str, Any]:
+        row = await self._plugin_scalar(
+            _REGISTER_PLUGIN_DEPLOY_NODE,
+            {
+                "node_id": node_id,
+                "deployment": deployment,
+                "token_sha256": token_sha256,
+                "hostname": hostname,
+                "endpoint_host": endpoint_host,
+            },
+        )
+        result = _object(row)
+        if result is None:
+            raise RuntimeError("register_plugin_deploy_node returned null")
+        return result
+
+    async def authenticate_plugin_deploy_node(
+        self, token_sha256: str
+    ) -> Mapping[str, Any] | None:
+        return _object(
+            await self._plugin_scalar(
+                _AUTHENTICATE_PLUGIN_DEPLOY_NODE, {"token_sha256": token_sha256}
+            )
+        )
+
+    async def revoke_plugin_deploy_node(
+        self, node_id: UUID
+    ) -> Mapping[str, Any] | None:
+        return _object(
+            await self._plugin_scalar(_REVOKE_PLUGIN_DEPLOY_NODE, {"node_id": node_id})
+        )
+
+    async def get_plugin_deploy_node(self, node_id: UUID) -> Mapping[str, Any] | None:
+        return _object(
+            await self._plugin_scalar(_GET_PLUGIN_DEPLOY_NODE, {"node_id": node_id})
+        )
+
+    async def get_plugin_deploy_node_by_deployment(
+        self, deployment: str
+    ) -> Mapping[str, Any] | None:
+        return _object(
+            await self._plugin_scalar(
+                _GET_PLUGIN_DEPLOY_NODE_BY_DEPLOYMENT, {"deployment": deployment}
+            )
+        )
+
+    async def list_plugin_deploy_nodes(self) -> list[Mapping[str, Any]]:
+        rows = _array(await self._plugin_scalar(_LIST_PLUGIN_DEPLOY_NODES))
+        return [dict(item) for item in rows if isinstance(item, Mapping)]
+
+    async def reconcile_offline_host_reboot_scopes(
+        self,
+        registry_id: UUID,
+        *,
+        old_boot_id: str,
+        termination_kind: str,
+    ) -> Mapping[str, Any]:
+        row = await self._plugin_scalar(
+            _RECONCILE_OFFLINE_HOST_REBOOT_SCOPES,
+            {
+                "registry_id": registry_id,
+                "old_boot_id": old_boot_id,
+                "termination_kind": termination_kind,
+            },
+        )
+        result = _object(row)
+        if result is None:
+            raise RuntimeError("reconcile_offline_host_reboot_scopes returned null")
+        return result
 
     async def get_plugin_installation_evidence(
         self, installation_id: UUID

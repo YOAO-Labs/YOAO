@@ -40,6 +40,12 @@
 
 ### Added
 
+- 本机 GPU 推理插件跨宿主机重启无人值守恢复与三态治理（前向 Alembic 迁移 `bo0573`，详见 [ADR-0180](docs/adr/0180-installable-inference-plugins.md)）：
+  - **节点独立身份与期望状态治理**：为部署节点新增独立配对凭据（`/api/v1/admin/plugin-deployments/nodes/{pair,revoke}`）、安装级 `desired_state`（`running` / `stopped`）与单调递增 `intent_revision`（`POST /api/v1/admin/ml-integrations/plugins/installations/{id}/desired-state`），以及本地收据与控制面的 `host_boot_id` 采集；管理员手动停止的实例在宿主机重启后保持 `stopped` 不再拉起。
+  - **跨宿主机重启离线终止证明与路由收口**：GPU 仲裁器与路由层新增 `host_reboot` 与 `legacy_host_reboot_takeover` 离线终止证明路径，强制越过 `token_expiry_high_water` 令牌高水位围栏，定向结清目标后端旧代次 Redis 残留租约而不影响同卡其他后端，并安全收口旧 `boot_id` 下的 `uncertain` / 过期 `reserved` / SAM3 `tracker` 作用域。
+  - **驱动升级自动重验与池快照还原**：SDK 支持从已退出容器归档旧身份、原位重建候选并按恢复前快照精确还原服务池 `pool.enabled` 与成员 `member.traffic_state`；宿主机 NVIDIA 驱动版本变化时对同镜像自动重跑 `qualify`，未变化时不启动额外核验容器。
+  - **安装级非阻塞并发恢复、三态界面与存量一次性接管**：部署队列将恢复互斥细化至 `(installation_id, gpu_resource_id, host_port)`，支持有界指数退避（5 秒至 5 分钟、15 分钟最多 5 次，等待依赖不扣减次数）与崩溃幂等续办，单实例阻塞或退避不影响同节点其他 GPU 实例及只读日志查看；插件管理页新增期望状态、实际运行态与恢复阶段三态展示，并为缺少历史 `host_boot_id` 的存量离线容器提供只读预检与 `super_admin` 一次性受审计接管入口。
+
 - 主开发环境存储配置保护与故障恢复工具链（`scripts/ops/development-restart.py`、`scripts/ops/primary_dev_storage_guard.py`、`scripts/ops/primary_dev_db_probe.py` 与 `infra/systemd/` 模板）：
   - 在 `apps/api/app/services/storage_identity.py` 提取不依赖 `app.config.settings` 的纯内置存储位置校验（由 `original_sources.py`、`managed_s3_target.py` 与只读数据库探针共用），并在 `docker-compose.yml` 的 `x-celery-env` 补齐 `MINIO_USE_SSL` 与 `ML_BACKEND_STORAGE_HOST` 透传（保持 `celery-worker-jobs-recovery` 隔离）。
   - 扩展主检出维护入口支持全量只读存储漂移诊断（`--check` / `--json`，同时核对数据库权威身份、systemd drop-in、叶子进程 `/proc/<pid>/environ`、Compose 展开与运行容器实况）、普通更新漂移拦截、显式非密钥配置代次修复与安全回退（`--repair-storage-config` / `--rollback-storage-config`）、冷启动 `Linger`/`FreeBind=yes`/基础容器自启与两步通道就绪校验（`--install-host-guard` / `--ensure-channels`），以及基于受限 `0600` 只读 API Key 的存量原图、Web `/minio` 代理与 Worker 容器内读通性验收（`--verify-stock-data`）和无密钥维护回执。

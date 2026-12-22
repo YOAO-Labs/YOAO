@@ -25,6 +25,7 @@ from yoao_inference_contract.gpu import (
     GPU_ADMIN_COLLECT_PATH,
     GPU_ADMIN_DIAGNOSTICS_PATH,
     GPU_ADMIN_INSTALLATION_ACTIVATE_PATH,
+    GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH,
     GPU_ADMIN_INSTALLATION_QUIESCE_PATH,
     GPU_ADMIN_OBSERVE_PATH,
     GPU_ADMIN_PROBE_PATH,
@@ -45,6 +46,8 @@ from yoao_inference_contract.gpu import (
     GPUDispatchSettleRequest,
     GPUInstallationActivationReply,
     GPUInstallationControlRequest,
+    GPUInstallationOfflineTerminateReply,
+    GPUInstallationOfflineTerminateRequest,
     GPUInstallationQuiesceReply,
     GPULedgerResetReply,
     GPULedgerResetRequest,
@@ -208,6 +211,28 @@ class GPUAuthorityHTTPClient:
             raise GPUArbiterDispatchError(
                 GPUArbiterErrorCode.UNAVAILABLE,
                 message="GPU authority returned mismatched installation proof",
+            )
+        return reply
+
+    async def offline_terminate_installation(
+        self, request: GPUInstallationOfflineTerminateRequest
+    ) -> GPUInstallationOfflineTerminateReply:
+        response = await self._post(
+            GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH,
+            request.model_dump(mode="json"),
+        )
+        reply = self._decode_success(response, GPUInstallationOfflineTerminateReply)
+        self._validate_installation_reply(request, reply)
+        if (
+            reply.operation_id != request.operation_id
+            or reply.container_id != request.container_id
+            or reply.termination_kind != request.termination_kind
+            or reply.unloaded is not False
+            or reply.offline_terminated is not True
+        ):
+            raise GPUArbiterDispatchError(
+                GPUArbiterErrorCode.UNAVAILABLE,
+                message="GPU authority returned mismatched offline termination proof",
             )
         return reply
 

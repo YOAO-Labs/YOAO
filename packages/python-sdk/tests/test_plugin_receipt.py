@@ -41,3 +41,40 @@ def test_receipt_refuses_unsafe_permissions_and_symlinks(tmp_path):
     store.path.symlink_to(target)
     with store.locked(), pytest.raises(SDKError):
         store.load()
+
+
+def test_receipt_preserves_host_boot_id_and_legacy_without_boot_id(tmp_path):
+    store = ReceiptStore(tmp_path / "inst-boot")
+    boot_id = "11111111-2222-3333-4444-555555555555"
+    with store.locked(create=True):
+        store.save(
+            {
+                "installation_id": "inst-1",
+                "phase": "active",
+                "launch": {"container_id": "a" * 64, "host_boot_id": boot_id},
+                "started_at": "2026-12-22T00:00:00Z",
+                "host_boot_id": boot_id,
+            }
+        )
+    with ReceiptStore(store.directory).locked() as reopened:
+        loaded = reopened.load()
+        assert loaded is not None
+        assert loaded["phase"] == "active"
+        assert loaded["host_boot_id"] == boot_id
+        assert loaded["launch"]["host_boot_id"] == boot_id
+
+    legacy_store = ReceiptStore(tmp_path / "inst-legacy")
+    with legacy_store.locked(create=True):
+        legacy_store.save(
+            {
+                "installation_id": "inst-legacy",
+                "phase": "active",
+                "launch": {"container_id": "b" * 64},
+                "started_at": "2026-12-20T00:00:00Z",
+            }
+        )
+    with ReceiptStore(legacy_store.directory).locked() as reopened_legacy:
+        loaded_legacy = reopened_legacy.load()
+        assert loaded_legacy is not None
+        assert loaded_legacy["phase"] == "active"
+        assert "host_boot_id" not in loaded_legacy

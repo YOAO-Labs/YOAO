@@ -32,6 +32,7 @@ DeployAction = Literal[
     "start_inference_container",
     "stop_inference_container",
     "retire_inference_container",
+    "recover_inference_container",
     "logs_inference_container",
     "onboard_trainer_container",
     "build_plugin_image",
@@ -53,12 +54,29 @@ DeployPhase = Literal[
     "activating",
     "stopping",
     "retiring",
+    "recovering",
     "complete",
 ]
 
 LogStream = Literal["stdout", "stderr", "system"]
 
 DEPLOY_ACTIONS = frozenset(get_args(DeployAction))
+
+INSTALLATION_SCOPED_ACTIONS: frozenset[str] = frozenset(
+    {
+        "recover_inference_container",
+        "start_inference_container",
+        "stop_inference_container",
+        "retire_inference_container",
+        "logs_inference_container",
+        "prepare_inference_weights",
+    }
+)
+
+RECOVERY_BACKOFF_INITIAL_SECONDS = 5
+RECOVERY_BACKOFF_MAX_SECONDS = 300
+RECOVERY_WINDOW_SECONDS = 900
+RECOVERY_MAX_ATTEMPTS_IN_WINDOW = 5
 
 DEPLOY_PHASES: frozenset[str] = frozenset(
     {
@@ -73,6 +91,7 @@ DEPLOY_PHASES: frozenset[str] = frozenset(
         "activating",
         "stopping",
         "retiring",
+        "recovering",
         "complete",
     }
 )
@@ -518,6 +537,17 @@ def build_request_summary(
         keys = ("channel_id", "expected_revision")
     elif action == "logs_inference_container":
         keys = ("installation_id", "expected_revision", "tail")
+    elif action == "recover_inference_container":
+        keys = (
+            "installation_id",
+            "expected_revision",
+            "expected_intent_revision",
+            "previous_host_boot_id",
+            "current_host_boot_id",
+            "termination_kind",
+            "gpu_resource_id",
+            "host_port",
+        )
     else:
         keys = ("installation_id", "expected_revision")
     summary = {k: payload[k] for k in keys if k in payload}
@@ -702,11 +732,138 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
     for target_entry in ssh_targets:
         owned.append(target_entry["installation_id"])
 
+    raw_node_id = hb.get("node_id")
+    node_id_str: str | None = None
+    if raw_node_id is not None:
+        try:
+            node_id_str = str(uuid.UUID(str(raw_node_id)))
+        except ValueError:
+            return None
+
+    raw_session_id = hb.get("runner_session_id")
+    runner_session_id: str | None = None
+    if raw_session_id is not None:
+        if (
+            not isinstance(raw_session_id, str)
+            or not raw_session_id.strip()
+            or len(raw_session_id) > 128
+        ):
+            return None
+        runner_session_id = raw_session_id.strip()
+    else:
+        runner_session_id = runner_id.strip()
+
+    raw_boot_id = hb.get("host_boot_id")
+    host_boot_id_str: str | None = None
+    if raw_boot_id is not None:
+        try:
+            host_boot_id_str = str(uuid.UUID(str(raw_boot_id)))
+        except ValueError:
+            return None
+
+    raw_kbt = hb.get("kernel_boot_time")
+    kernel_boot_time_str: str | None = None
+    if isinstance(raw_kbt, str) and raw_kbt.strip():
+        try:
+            datetime.fromisoformat(raw_kbt.strip().replace("Z", "+00:00"))
+            kernel_boot_time_str = raw_kbt.strip()[:64]
+        except ValueError:
+            return None
+
+    observed_containers: list[dict[str, Any]] = []
+    raw_obs = hb.get("observed_containers")
+    if isinstance(raw_obs, list):
+        for entry in raw_obs[:64]:
+            if not isinstance(entry, Mapping):
+                continue
+            try:
+                inst_uuid = str(uuid.UUID(str(entry.get("installation_id"))))
+            except ValueError:
+                continue
+            cid = entry.get("container_id")
+            if cid is not None and (
+                not isinstance(cid, str) or not re.fullmatch(r"^[0-9a-f]{64}$", cid)
+            ):
+                continue
+            img = entry.get("image_id")
+            if img is not None and (
+                not isinstance(img, str)
+                or not re.fullmatch(r"^sha256:[0-9a-f]{64}$", img)
+            ):
+                continue
+            rec_boot = entry.get("recorded_host_boot_id")
+            rec_boot_str: str | None = None
+            if rec_boot is not None:
+                try:
+                    rec_boot_str = str(uuid.UUID(str(rec_boot)))
+                except ValueError:
+                    continue
+            cur_boot = entry.get("current_host_boot_id")
+            cur_boot_str: str | None = None
+            if cur_boot is not None:
+                try:
+                    cur_boot_str = str(uuid.UUID(str(cur_boot)))
+                except ValueError:
+                    continue
+            status_val = entry.get("status")
+            if (
+                not isinstance(status_val, str)
+                or not status_val.strip()
+                or len(status_val) > 32
+            ):
+                continue
+            exit_code = entry.get("exit_code")
+            if exit_code is not None and (
+                isinstance(exit_code, bool) or not isinstance(exit_code, int)
+            ):
+                continue
+            observed_containers.append(
+                {
+                    "installation_id": inst_uuid,
+                    "container_id": cid,
+                    "image_id": img,
+                    "running": bool(entry.get("running", False)),
+                    "status": status_val.strip(),
+                    "exit_code": exit_code,
+                    "started_at": (
+                        str(entry["started_at"]).strip()[:64]
+                        if isinstance(entry.get("started_at"), str)
+                        and entry["started_at"].strip()
+                        else None
+                    ),
+                    "finished_at": (
+                        str(entry["finished_at"]).strip()[:64]
+                        if isinstance(entry.get("finished_at"), str)
+                        and entry["finished_at"].strip()
+                        else None
+                    ),
+                    "recorded_host_boot_id": rec_boot_str,
+                    "current_host_boot_id": cur_boot_str,
+                    "host_boot_changed": bool(entry.get("host_boot_changed", False)),
+                    "driver_version": (
+                        str(entry["driver_version"]).strip()[:64]
+                        if isinstance(entry.get("driver_version"), str)
+                        and entry["driver_version"].strip()
+                        else None
+                    ),
+                    "has_live_pids": (
+                        entry["has_live_pids"]
+                        if isinstance(entry.get("has_live_pids"), bool)
+                        else None
+                    ),
+                }
+            )
+
     return {
         "timestamp": float(timestamp),
         "deployment": deployment,
         **_platform_facts(hb),
+        "node_id": node_id_str,
         "runner_id": runner_id.strip(),
+        "runner_session_id": runner_session_id,
+        "host_boot_id": host_boot_id_str,
+        "kernel_boot_time": kernel_boot_time_str,
+        "observed_containers": observed_containers,
         "endpoint_host": endpoint_host,
         "hostname": hostname,
         "transport": transport,
@@ -815,6 +972,136 @@ def _cutover_pending(job: Mapping[str, Any]) -> bool:
         and isinstance(result, Mapping)
         and result.get("outcome") in {"switching_routing", "cutover_uncertain"}
     )
+
+
+def compute_recovery_backoff_seconds(attempts_in_window: int) -> int:
+    """Compute bounded exponential backoff (5s initial, 300s cap)."""
+    exp = max(0, int(attempts_in_window) - 1)
+    return min(
+        RECOVERY_BACKOFF_INITIAL_SECONDS * (2**exp), RECOVERY_BACKOFF_MAX_SECONDS
+    )
+
+
+def _extract_lock_scope(action: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    raw_inst = payload.get("installation_id")
+    inst_id = (
+        str(raw_inst).strip()
+        if raw_inst is not None and str(raw_inst).strip()
+        else None
+    )
+    raw_gpu = payload.get("gpu_resource_id")
+    gpu_id = (
+        str(raw_gpu).strip() if isinstance(raw_gpu, str) and raw_gpu.strip() else None
+    )
+    raw_port = payload.get("host_port")
+    host_port = (
+        int(raw_port)
+        if isinstance(raw_port, int)
+        and not isinstance(raw_port, bool)
+        and 1 <= raw_port <= 65535
+        else None
+    )
+    if action in INSTALLATION_SCOPED_ACTIONS and inst_id is not None:
+        scope: dict[str, Any] = {"installation_id": inst_id}
+        if gpu_id is not None:
+            scope["gpu_resource_id"] = gpu_id
+        if host_port is not None:
+            scope["host_port"] = host_port
+        return scope
+    scope = {"node_wide": True}
+    if inst_id is not None:
+        scope["installation_id"] = inst_id
+    if gpu_id is not None:
+        scope["gpu_resource_id"] = gpu_id
+    if host_port is not None:
+        scope["host_port"] = host_port
+    return scope
+
+
+def _job_lock_scope(job: Mapping[str, Any]) -> dict[str, Any]:
+    explicit = job.get("lock_scope")
+    if isinstance(explicit, Mapping) and explicit:
+        return dict(explicit)
+    return _extract_lock_scope(str(job.get("action") or ""), job.get("payload") or {})
+
+
+def _lock_scopes_conflict(
+    existing_job: Mapping[str, Any],
+    incoming_action: str,
+    incoming_payload: Mapping[str, Any],
+    *,
+    for_claim: bool = False,
+) -> bool:
+    """Fine-grained conflict check: isolate independent installations by installation_id / GPU / port."""
+    existing_action = str(existing_job.get("action") or "")
+    existing_scope = _job_lock_scope(existing_job)
+    incoming_scope = _extract_lock_scope(incoming_action, incoming_payload)
+
+    if incoming_action == "logs_inference_container":
+        if existing_scope.get("node_wide"):
+            return True
+        if existing_action != "logs_inference_container":
+            return False
+        return existing_job.get(
+            "status"
+        ) not in TERMINAL_STATUSES and existing_scope.get(
+            "installation_id"
+        ) == incoming_scope.get("installation_id")
+    if existing_action == "logs_inference_container":
+        return False
+
+    existing_node_wide = bool(existing_scope.get("node_wide"))
+    incoming_node_wide = bool(incoming_scope.get("node_wide"))
+    if existing_node_wide or incoming_node_wide:
+        if (
+            not existing_node_wide
+            and existing_action == "recover_inference_container"
+            and existing_job.get("status") != "running"
+        ):
+            same_gpu = (
+                existing_scope.get("gpu_resource_id") is not None
+                and incoming_scope.get("gpu_resource_id") is not None
+                and existing_scope.get("gpu_resource_id")
+                == incoming_scope.get("gpu_resource_id")
+            )
+            same_port = (
+                existing_scope.get("host_port") is not None
+                and incoming_scope.get("host_port") is not None
+                and existing_scope.get("host_port") == incoming_scope.get("host_port")
+            )
+            return same_gpu or same_port
+        return True
+
+    if existing_scope.get("installation_id") is not None and existing_scope.get(
+        "installation_id"
+    ) == incoming_scope.get("installation_id"):
+        return True
+    if (
+        existing_scope.get("gpu_resource_id") is not None
+        and incoming_scope.get("gpu_resource_id") is not None
+        and existing_scope.get("gpu_resource_id")
+        == incoming_scope.get("gpu_resource_id")
+    ):
+        return True
+    if (
+        existing_scope.get("host_port") is not None
+        and incoming_scope.get("host_port") is not None
+        and existing_scope.get("host_port") == incoming_scope.get("host_port")
+    ):
+        return True
+    return False
+
+
+def _is_next_attempt_ready(job: Mapping[str, Any], now: float | None = None) -> bool:
+    raw = job.get("next_attempt_at")
+    if not isinstance(raw, str) or not raw.strip():
+        return True
+    try:
+        target = datetime.fromisoformat(raw).timestamp()
+    except ValueError:
+        return True
+    ref = time.time() if now is None else now
+    return ref >= target
 
 
 def _record_result(
@@ -1150,6 +1437,45 @@ class PluginDeployJobStore:
                     if recover and job["status"] not in TERMINAL_STATUSES:
                         running = job["status"] == "running"
                         payload = job["payload"]
+                        if job["action"] == "recover_inference_container":
+                            live_boot_id = validated.get("host_boot_id")
+                            if (
+                                isinstance(live_boot_id, str)
+                                and live_boot_id
+                                and isinstance(payload, dict)
+                            ):
+                                if (
+                                    payload.get("termination_kind")
+                                    == "legacy_host_reboot_takeover"
+                                    and payload.get("current_host_boot_id")
+                                    and payload.get("current_host_boot_id")
+                                    != live_boot_id
+                                ):
+                                    job["blocker_code"] = "host_boot_id_changed"
+                                    job["requires_inspection"] = False
+                                    self._record_event_unlocked(
+                                        job,
+                                        "recovering",
+                                        "宿主机在存量接管审批后再次重启，已自动取消旧接管任务，请重新预检审批。",
+                                        status="failed",
+                                        kind="error",
+                                        uncertain=False,
+                                    )
+                                    continue
+                                payload["current_host_boot_id"] = live_boot_id
+                            job["runner_id"] = validated["runner_id"]
+                            job["next_attempt_at"] = None
+                            job["recovery_stage"] = "resuming_after_crash"
+                            job["requires_inspection"] = False
+                            self._record_event_unlocked(
+                                job,
+                                "recovering",
+                                "部署节点重启后自动续办异常恢复任务（幂等对账已有候选）。",
+                                status="queued",
+                                kind="info",
+                                uncertain=False,
+                            )
+                            continue
                         uncertain = (
                             running
                             and job["action"] != "prepare_inference_weights"
@@ -1184,7 +1510,7 @@ class PluginDeployJobStore:
         return validated
 
     def claim_next_job(
-        self, *, deployment: str, runner_id: str
+        self, *, deployment: str, runner_id: str, now: float | None = None
     ) -> dict[str, Any] | None:
         if not _DEPLOYMENT_NAME_RE.fullmatch(deployment):
             raise DeployerValidationError("无效的部署节点标识")
@@ -1192,29 +1518,61 @@ class PluginDeployJobStore:
             hb = self.heartbeat(deployment)
             if hb is None or hb["runner_id"] != runner_id:
                 raise DeployerTargetChanged()
+            ref_now = time.time() if now is None else now
             node_jobs = [j for j in self.jobs() if j["deployment"] == deployment]
-            if any(j["status"] == "running" for j in node_jobs):
+            running_jobs = [j for j in node_jobs if j["status"] == "running"]
+            if any(_job_lock_scope(j).get("node_wide") for j in running_jobs):
                 return None
             locked = [j for j in node_jobs if j.get("requires_inspection")]
-            queued = [
-                j
-                for j in node_jobs
-                if j["status"] == "queued"
-                and j.get("submitted")
-                and j["runner_id"] == runner_id
-                and (
-                    (not locked and not j["payload"].get("pending_start_job_id"))
-                    or (
-                        len(locked) == 1
-                        and j["action"] == "manage_inference_ssh"
-                        and _matches_pending_start(j["payload"], locked[0])
-                    )
-                )
+            node_wide_locked = [
+                j for j in locked if _job_lock_scope(j).get("node_wide")
             ]
+
+            def _can_claim(candidate: Mapping[str, Any]) -> bool:
+                if candidate["status"] != "queued" or not candidate.get("submitted"):
+                    return False
+                if candidate["runner_id"] != runner_id:
+                    return False
+                if not _is_next_attempt_ready(candidate, ref_now):
+                    return False
+                if node_wide_locked:
+                    return (
+                        len(locked) == 1
+                        and candidate["action"] == "manage_inference_ssh"
+                        and _matches_pending_start(candidate["payload"], locked[0])
+                    )
+                if candidate["payload"].get("pending_start_job_id"):
+                    return (
+                        len(locked) == 1
+                        and candidate["action"] == "manage_inference_ssh"
+                        and _matches_pending_start(candidate["payload"], locked[0])
+                    )
+                for active_job in running_jobs:
+                    if _lock_scopes_conflict(
+                        active_job,
+                        candidate["action"],
+                        candidate["payload"],
+                        for_claim=True,
+                    ):
+                        return False
+                for locked_job in locked:
+                    if _lock_scopes_conflict(
+                        locked_job,
+                        candidate["action"],
+                        candidate["payload"],
+                        for_claim=True,
+                    ):
+                        return False
+                return True
+
+            queued = [j for j in node_jobs if _can_claim(j)]
             if not queued:
                 return None
             queued.sort(key=lambda j: j["created_at"])
             chosen = queued[0]
+            if chosen["action"] == "recover_inference_container":
+                chosen["next_attempt_at"] = None
+                chosen["waiting_for"] = []
             transient_secrets: dict[str, str] | None = None
             if chosen.get(
                 "action"
@@ -1334,6 +1692,13 @@ class PluginDeployJobStore:
         error: str | None = None,
         uncertain: bool = False,
         log_lines: Sequence[Mapping[str, Any]] = (),
+        requeue: bool = False,
+        consume_attempt: bool = False,
+        delay_seconds: int | None = None,
+        waiting_for: Sequence[str] | None = None,
+        blocker_code: str | None = None,
+        recovery_stage: str | None = None,
+        now: float | None = None,
     ) -> dict[str, Any]:
         normalized = str(uuid.UUID(job_id))
         with self.lock():
@@ -1346,8 +1711,76 @@ class PluginDeployJobStore:
 
             next_phase: DeployPhase = phase or job["phase"]
             next_status = status or job["status"]
-            if next_status == "queued":
+            ref_now = time.time() if now is None else now
+            if recovery_stage is not None:
+                job["recovery_stage"] = recovery_stage
+            if waiting_for is not None:
+                job["waiting_for"] = [
+                    str(x).strip() for x in waiting_for if str(x).strip()
+                ]
+            if blocker_code is not None:
+                job["blocker_code"] = blocker_code
+
+            if requeue and job["action"] == "recover_inference_container":
+                if consume_attempt:
+                    prev_ts = [
+                        float(t)
+                        for t in (job.get("attempt_timestamps") or [])
+                        if isinstance(t, (int, float))
+                        and (ref_now - float(t)) <= RECOVERY_WINDOW_SECONDS
+                    ]
+                    prev_ts.append(ref_now)
+                    job["attempt_timestamps"] = prev_ts
+                    job["attempt_count"] = len(prev_ts)
+                    job["max_attempts"] = RECOVERY_MAX_ATTEMPTS_IN_WINDOW
+                    if len(prev_ts) >= RECOVERY_MAX_ATTEMPTS_IN_WINDOW:
+                        next_status = "failed"
+                        uncertain = True
+                        job["next_attempt_at"] = None
+                        job["waiting_for"] = []
+                        job["blocker_code"] = blocker_code or "max_attempts_exceeded"
+                        job["recovery_stage"] = "requires_inspection"
+                        if not message:
+                            message = (
+                                f"15 分钟内自动恢复已达最大重试次数（{RECOVERY_MAX_ATTEMPTS_IN_WINDOW} 次），"
+                                "已转入人工核查（不影响同节点其他 GPU 实例）。"
+                            )
+                        kind = "error"
+                    else:
+                        backoff_s = (
+                            max(
+                                1, min(int(delay_seconds), RECOVERY_BACKOFF_MAX_SECONDS)
+                            )
+                            if delay_seconds is not None
+                            else compute_recovery_backoff_seconds(len(prev_ts))
+                        )
+                        next_status = "queued"
+                        uncertain = False
+                        job["next_attempt_at"] = datetime.fromtimestamp(
+                            ref_now + backoff_s, tz=UTC
+                        ).isoformat()
+                        job["waiting_for"] = []
+                        job["recovery_stage"] = recovery_stage or "backing_off"
+                else:
+                    wait_s = (
+                        max(1, min(int(delay_seconds), RECOVERY_BACKOFF_MAX_SECONDS))
+                        if delay_seconds is not None
+                        else RECOVERY_BACKOFF_INITIAL_SECONDS
+                    )
+                    next_status = "queued"
+                    uncertain = False
+                    job["next_attempt_at"] = datetime.fromtimestamp(
+                        ref_now + wait_s, tz=UTC
+                    ).isoformat()
+                    job["recovery_stage"] = recovery_stage or "waiting_dependencies"
+            elif next_status == "queued":
                 next_status = "running"
+
+            if next_status == "succeeded":
+                job["next_attempt_at"] = None
+                job["waiting_for"] = []
+                if job["action"] == "recover_inference_container":
+                    job["recovery_stage"] = recovery_stage or "complete"
 
             if message:
                 return self._record_event_unlocked(
@@ -1399,12 +1832,30 @@ class PluginDeployJobStore:
             online = _is_heartbeat_fresh(hb, now)
             node_jobs = [j for j in jobs if j["deployment"] == deployment]
             uncertain = next(
+                (
+                    j
+                    for j in node_jobs
+                    if j.get("requires_inspection")
+                    and j["action"] != "recover_inference_container"
+                ),
+                None,
+            )
+            any_node_uncertain = next(
                 (j for j in node_jobs if j.get("requires_inspection")), None
             )
             active = next(
-                (j for j in node_jobs if j["status"] not in TERMINAL_STATUSES), None
+                (
+                    j
+                    for j in node_jobs
+                    if j["status"] not in TERMINAL_STATUSES
+                    and (
+                        j["action"] != "recover_inference_container"
+                        or j["status"] == "running"
+                    )
+                ),
+                None,
             )
-            if not online and uncertain is None and active is None:
+            if not online and any_node_uncertain is None and active is None:
                 continue
             node_modes = list(hb.get("execution_modes") or [])
             node_reason: str | None = None
@@ -1428,7 +1879,12 @@ class PluginDeployJobStore:
             node_views.append(
                 {
                     "deployment": hb["deployment"],
+                    "node_id": hb.get("node_id"),
                     "runner_id": hb["runner_id"],
+                    "runner_session_id": hb.get("runner_session_id"),
+                    "host_boot_id": hb.get("host_boot_id"),
+                    "kernel_boot_time": hb.get("kernel_boot_time"),
+                    "observed_containers": list(hb.get("observed_containers") or []),
                     "endpoint_host": hb.get("endpoint_host"),
                     "hostname": hb.get("hostname"),
                     "transport": hb.get("transport", "local"),
@@ -1878,6 +2334,7 @@ class PluginDeployJobStore:
             "start_inference_container",
             "stop_inference_container",
             "retire_inference_container",
+            "recover_inference_container",
             "logs_inference_container",
             "prepare_inference_weights",
         }:
@@ -2117,17 +2574,40 @@ class PluginDeployJobStore:
                 pending_id = target.get("pending_start_job_id")
                 if pending_id:
                     stored_payload["pending_start_job_id"] = pending_id
+            if action in {"stop_inference_container", "retire_inference_container"}:
+                target_inst = str(stored_payload.get("installation_id") or "").strip()
+                if target_inst:
+                    for existing in self.jobs():
+                        if (
+                            existing["deployment"] == hb["deployment"]
+                            and existing["action"] == "recover_inference_container"
+                            and existing["status"] == "queued"
+                            and str(existing["payload"].get("installation_id") or "")
+                            == target_inst
+                        ):
+                            existing["next_attempt_at"] = None
+                            existing["waiting_for"] = []
+                            existing["blocker_code"] = "desired_stopped"
+                            existing["recovery_stage"] = "cancelled"
+                            self._record_event_unlocked(
+                                existing,
+                                existing["phase"],
+                                "管理员已下发停止/退役指令，已取消排队的自动恢复任务。",
+                                status="failed",
+                                kind="info",
+                                uncertain=False,
+                            )
             for existing in self.jobs():
                 if existing["deployment"] != hb["deployment"]:
                     continue
                 if existing["status"] not in TERMINAL_STATUSES:
-                    raise DeployerConflict(existing["id"])
-                if existing.get("requires_inspection"):
-                    if not pending_id or not _matches_pending_start(
-                        stored_payload, existing
-                    ):
+                    if _lock_scopes_conflict(existing, action, stored_payload):
                         raise DeployerConflict(existing["id"])
-                    pending_id = None
+                if existing.get("requires_inspection"):
+                    if pending_id and _matches_pending_start(stored_payload, existing):
+                        pending_id = None
+                    elif _lock_scopes_conflict(existing, action, stored_payload):
+                        raise DeployerConflict(existing["id"])
             if pending_id:
                 raise DeployerValidationError(
                     "未找到该实例待核查的启动作业，请刷新节点状态"
@@ -2176,6 +2656,7 @@ class PluginDeployJobStore:
                 "requested_by_role": requested_by_role,
                 "payload": stored_payload,
                 "request_summary": build_request_summary(action, stored_payload),
+                "lock_scope": _extract_lock_scope(action, stored_payload),
                 "events": [],
                 "logs": [],
                 "error": None,
@@ -2185,6 +2666,139 @@ class PluginDeployJobStore:
             }
             self.write(f"{job['id']}.json", job)
             return job
+
+    def enqueue_recovery_job(
+        self,
+        *,
+        deployment: str,
+        runner_id: str,
+        installation_id: str,
+        previous_host_boot_id: str | None,
+        current_host_boot_id: str | None,
+        intent_revision: int,
+        expected_revision: int,
+        termination_kind: Literal[
+            "host_reboot", "legacy_host_reboot_takeover"
+        ] = "host_reboot",
+        gpu_resource_id: str | None = None,
+        host_port: int | None = None,
+        requested_by_id: str = "system:auto-recovery",
+        requested_by_role: str = "super_admin",
+        extra_payload: Mapping[str, Any] | None = None,
+        raise_on_conflict: bool = False,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Idempotently enqueue an installation-scoped recovery job without blocking other GPUs/ports."""
+        inst_str = str(uuid.UUID(str(installation_id)))
+        op_key = f"{inst_str}:{previous_host_boot_id or termination_kind}:{int(intent_revision)}"
+        payload: dict[str, Any] = {
+            "installation_id": inst_str,
+            "expected_revision": int(expected_revision),
+            "expected_intent_revision": int(intent_revision),
+            "previous_host_boot_id": previous_host_boot_id,
+            "current_host_boot_id": current_host_boot_id,
+            "termination_kind": termination_kind,
+            "operation_key": op_key,
+            **({"gpu_resource_id": gpu_resource_id} if gpu_resource_id else {}),
+            **({"host_port": int(host_port)} if host_port is not None else {}),
+            **(dict(extra_payload) if extra_payload else {}),
+        }
+        with self.lock():
+            hb = self.heartbeat(deployment)
+            if hb is None or hb["runner_id"] != runner_id:
+                raise DeployerTargetChanged()
+            self._validate_against_heartbeat("recover_inference_container", payload, hb)
+            for existing in self.jobs():
+                if existing["deployment"] != deployment:
+                    continue
+                if existing.get("operation_key") == op_key and (
+                    existing["status"] not in TERMINAL_STATUSES
+                    or existing.get("requires_inspection")
+                    or existing["status"] == "succeeded"
+                ):
+                    return existing, False
+                if (
+                    existing["status"] not in TERMINAL_STATUSES
+                    or existing.get("requires_inspection")
+                ) and _lock_scopes_conflict(
+                    existing, "recover_inference_container", payload
+                ):
+                    if raise_on_conflict:
+                        raise DeployerConflict(existing["id"])
+                    return existing, False
+            now_iso = utc_now_iso()
+            job = {
+                "id": str(uuid.uuid4()),
+                "action": "recover_inference_container",
+                "status": "queued",
+                "phase": "queued",
+                "created_at": now_iso,
+                "updated_at": now_iso,
+                "deployment": hb["deployment"],
+                "runner_id": hb["runner_id"],
+                "endpoint_host": hb.get("endpoint_host"),
+                "requested_by_id": requested_by_id,
+                "requested_by_role": requested_by_role,
+                "payload": payload,
+                "request_summary": build_request_summary(
+                    "recover_inference_container", payload
+                ),
+                "lock_scope": _extract_lock_scope(
+                    "recover_inference_container", payload
+                ),
+                "operation_key": op_key,
+                "attempt_count": 0,
+                "max_attempts": RECOVERY_MAX_ATTEMPTS_IN_WINDOW,
+                "attempt_timestamps": [],
+                "next_attempt_at": None,
+                "waiting_for": [],
+                "blocker_code": None,
+                "recovery_stage": "queued",
+                "events": [
+                    {
+                        "at": now_iso,
+                        "phase": "queued",
+                        "message": "检测到宿主机重启后实例离线，已创建幂等自动恢复任务。",
+                        "kind": "info",
+                    }
+                ],
+                "logs": [],
+                "error": None,
+                "result": None,
+                "requires_inspection": False,
+                "submitted": True,
+            }
+            self.write(f"{job['id']}.json", job)
+            return job, True
+
+    def cancel_queued_recovery_for_installation(
+        self,
+        installation_id: str,
+        *,
+        reason: str = "期望状态已变更为 stopped，已取消排队的自动恢复任务。",
+    ) -> list[str]:
+        inst_str = str(uuid.UUID(str(installation_id)))
+        cancelled: list[str] = []
+        with self.lock():
+            for job in self.jobs():
+                if (
+                    job["action"] == "recover_inference_container"
+                    and job["status"] == "queued"
+                    and str(job["payload"].get("installation_id") or "") == inst_str
+                ):
+                    job["next_attempt_at"] = None
+                    job["waiting_for"] = []
+                    job["blocker_code"] = "desired_stopped"
+                    job["recovery_stage"] = "cancelled"
+                    self._record_event_unlocked(
+                        job,
+                        job["phase"],
+                        reason,
+                        status="failed",
+                        kind="info",
+                        uncertain=False,
+                    )
+                    cancelled.append(job["id"])
+        return cancelled
 
     def publish(
         self, job_id: str, *, channel: Mapping[str, Any] | None = None
@@ -2456,4 +3070,10 @@ def sanitize_job_for_project_admin(job: Mapping[str, Any]) -> dict[str, Any]:
         "error": job.get("error"),
         "result": safe_result,
         "requires_inspection": bool(job.get("requires_inspection", False)),
+        "attempt_count": job.get("attempt_count"),
+        "max_attempts": job.get("max_attempts"),
+        "next_attempt_at": job.get("next_attempt_at"),
+        "waiting_for": list(job.get("waiting_for") or []),
+        "blocker_code": job.get("blocker_code"),
+        "recovery_stage": job.get("recovery_stage"),
     }

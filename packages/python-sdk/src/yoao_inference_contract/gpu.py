@@ -36,6 +36,9 @@ GPU_ADMIN_INSTALLATION_ACTIVATE_PATH = (
 GPU_ADMIN_INSTALLATION_QUIESCE_PATH = (
     "/internal/inference/gpu/v1/admin/quiesce-installation"
 )
+GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH = (
+    "/internal/inference/gpu/v1/admin/offline-terminate-installation"
+)
 GPU_AUTHORITY_NATIVE_FUNCTIONS = (
     "yoao_inference_gpu_v1.gpu_authority_policy()",
     "yoao_inference_gpu_v1.gpu_authority_step(text,text)",
@@ -76,6 +79,7 @@ GPU_AUTHORITY_NATIVE_ACTIONS = (
     "shadow_snapshot",
     "resource_runtime_observation",
     "installation_terminal",
+    "installation_offline_terminal",
     "installation_control",
 )
 
@@ -148,6 +152,7 @@ GPUAuthorityAction = Literal[
     "shadow_snapshot",
     "resource_runtime_observation",
     "installation_terminal",
+    "installation_offline_terminal",
     "installation_control",
 ]
 
@@ -323,6 +328,69 @@ class GPUInstallationQuiesceReply(GPUInstallationActivationReply):
         if (self.container_id is None) == (self.process_identity is None):
             raise ValueError("Specify exactly one of container_id or process_identity")
         return self
+
+
+GPUOfflineTerminationKind = Literal["host_reboot", "legacy_host_reboot_takeover"]
+GPUTerminationKind = Literal["live_drain", "host_reboot", "legacy_host_reboot_takeover"]
+
+
+class GPUInstallationOfflineTerminateRequest(_GPUModel):
+    protocol: Literal["aap-inference-gpu-admin/v1"] = GPU_ADMIN_HTTP_PROTOCOL
+    registry_id: UUID
+    resource_id: str = Field(min_length=1, max_length=256)
+    endpoint: str = Field(min_length=1, max_length=2048)
+    boot_id: str = Field(min_length=1, max_length=128)
+    operation_id: UUID
+    container_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    pool_ids: list[str] = Field(min_length=1, max_length=128)
+    termination_kind: GPUOfflineTerminationKind
+    owner_node_id: UUID
+    previous_host_boot_id: UUID | None = None
+    current_host_boot_id: UUID
+    container_running: Literal[False] = False
+    container_finished_at: str | None = Field(default=None, max_length=64)
+    takeover_job_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _validate_offline_proof(self) -> GPUInstallationOfflineTerminateRequest:
+        if any(
+            not pool or len(pool) > 128 or pool.strip() != pool
+            for pool in self.pool_ids
+        ):
+            raise ValueError("invalid GPU installation pool IDs")
+        if self.pool_ids != sorted(set(self.pool_ids)):
+            raise ValueError("GPU installation pool IDs must be unique and ordered")
+        if self.termination_kind == "host_reboot":
+            if self.previous_host_boot_id is None:
+                raise ValueError("host_reboot requires previous_host_boot_id")
+            if self.previous_host_boot_id == self.current_host_boot_id:
+                raise ValueError(
+                    "host_reboot requires current_host_boot_id != previous_host_boot_id"
+                )
+            if self.takeover_job_id is not None:
+                raise ValueError("host_reboot must not set takeover_job_id")
+        else:
+            if self.previous_host_boot_id is not None:
+                raise ValueError(
+                    "legacy_host_reboot_takeover must not set previous_host_boot_id"
+                )
+            if self.takeover_job_id is None:
+                raise ValueError("legacy_host_reboot_takeover requires takeover_job_id")
+        return self
+
+    def to_native_request_dict(self) -> dict[str, Any]:
+        payload = self.model_dump(mode="json", exclude={"protocol"})
+        payload["pool_ids"] = sorted(payload["pool_ids"])
+        return payload
+
+
+class GPUInstallationOfflineTerminateReply(GPUInstallationActivationReply):
+    generation: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    operation_id: UUID
+    container_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    termination_kind: GPUOfflineTerminationKind
+    unloaded: Literal[False] = False
+    offline_terminated: Literal[True] = True
 
 
 class GPUActivateMembershipsRequest(_GPUModel):
@@ -596,6 +664,7 @@ __all__ = [
     "GPU_ADMIN_DIAGNOSTICS_PATH",
     "GPU_ADMIN_HTTP_PROTOCOL",
     "GPU_ADMIN_INSTALLATION_ACTIVATE_PATH",
+    "GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH",
     "GPU_ADMIN_INSTALLATION_QUIESCE_PATH",
     "GPU_ADMIN_OBSERVE_PATH",
     "GPU_ADMIN_PROBE_PATH",
@@ -627,7 +696,11 @@ __all__ = [
     "GPUDispatchSettleRequest",
     "GPUInstallationActivationReply",
     "GPUInstallationControlRequest",
+    "GPUInstallationOfflineTerminateReply",
+    "GPUInstallationOfflineTerminateRequest",
     "GPUInstallationQuiesceReply",
+    "GPUOfflineTerminationKind",
+    "GPUTerminationKind",
     "GPULedgerResetReply",
     "GPULedgerResetRequest",
     "GPUProcessLaunchIdentity",

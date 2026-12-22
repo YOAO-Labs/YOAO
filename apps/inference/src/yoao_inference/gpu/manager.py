@@ -20,7 +20,10 @@ from yoao_inference.gpu.endpoint_source import (
     OwnedBackendEndpointSource,
 )
 from yoao_inference.gpu.installation_activation import activate_gpu_installation
-from yoao_inference.gpu.installation_quiescence import quiesce_gpu_installation
+from yoao_inference.gpu.installation_quiescence import (
+    offline_terminate_gpu_installation,
+    quiesce_gpu_installation,
+)
 from yoao_inference.gpu.control_preparation import GPUReadinessDemoter
 from yoao_inference.gpu.contracts import (
     GPUArbiterDispatchError,
@@ -75,6 +78,8 @@ from yoao_inference_contract.routing import RoutingUnavailable
 from yoao_inference_contract.gpu import (
     GPUAuthorityUnavailable,
     GPUInstallationControlRequest,
+    GPUInstallationOfflineTerminateReply,
+    GPUInstallationOfflineTerminateRequest,
     GPUInstallationQuiesceReply,
     GPUInstallationActivationReply,
     GPUActivateMembershipResult,
@@ -337,6 +342,17 @@ class GPUAuthorityManager:
             signer_factory=self._signer_factory,
             endpoint_source=self._endpoint_source,
             backend_transport=self._backend_transport,
+            readiness_demoter=self._readiness_demoter,
+            clock=self._clock,
+        )
+
+    async def offline_terminate_installation(
+        self, request: GPUInstallationOfflineTerminateRequest
+    ) -> GPUInstallationOfflineTerminateReply:
+        return await offline_terminate_gpu_installation(
+            request,
+            data=self._data,
+            store_factory=self._store_factory,
             readiness_demoter=self._readiness_demoter,
             clock=self._clock,
         )

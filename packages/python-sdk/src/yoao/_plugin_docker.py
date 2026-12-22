@@ -14,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import re
+import socket
 import time
 
 import httpx
@@ -210,6 +211,25 @@ class ContainerConfig:
         return hashlib.sha256(
             json.dumps(fields, separators=(",", ":")).encode()
         ).hexdigest()
+
+
+def read_host_boot_id() -> str | None:
+    """Read Linux kernel /proc/sys/kernel/random/boot_id when available."""
+    boot_id_path = Path("/proc/sys/kernel/random/boot_id")
+    if not boot_id_path.is_file():
+        return None
+    try:
+        raw = boot_id_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    try:
+        from uuid import UUID
+
+        return str(UUID(raw))
+    except ValueError:
+        return None
 
 
 def _validate_mount_path(path: Path, label: str) -> None:
@@ -745,6 +765,15 @@ class Docker:
         config.validate()
         return self._inspect(config) is not None
 
+    def inspect_state(self, config: ContainerConfig) -> ContainerInspection | None:
+        """Read-only inspection of the owned container's current Docker state."""
+        config.validate()
+        info = self.runtime.inspect_container(name=config.name)
+        if info is None:
+            return None
+        self._verify_owned_inspection(config, info)
+        return info
+
     def stop_and_remove(
         self, config: ContainerConfig, proven_id: str, started_at: str | None
     ) -> None:
@@ -759,3 +788,49 @@ class Docker:
                 "Container process identity differs from the quiescence proof"
             )
         self.runtime.stop_and_remove(proven_id, expected_started_at=started_at)
+
+    def verify_exited_and_remove(
+        self, config: ContainerConfig, expected_container_id: str
+    ) -> dict[str, object]:
+        """Verify an owned container is not running, snapshot its inspect state, and remove it."""
+        config.validate()
+        info = self.runtime.inspect_container(name=config.name)
+        if info is None:
+            info = self.runtime.inspect_container(container_id=expected_container_id)
+        if info is None:
+            return {
+                "container_id": expected_container_id,
+                "missing": True,
+                "running": False,
+            }
+        self._verify_owned_inspection(config, info)
+        if info.container_id != expected_container_id:
+            raise SDKError("Container ID differs from the offline termination proof")
+        if info.state.running:
+            raise SDKError("Container is still running; refusing offline takeover")
+        snapshot: dict[str, object] = {
+            "container_id": info.container_id,
+            "image_id": info.image_id,
+            "running": False,
+            "exit_code": info.state.exit_code,
+            "started_at": info.state.started_at,
+            "finished_at": info.state.finished_at,
+            "dead": info.state.dead,
+            "paused": info.state.paused,
+        }
+        self.runtime.stop_and_remove(
+            info.container_id, expected_started_at=info.state.started_at
+        )
+        return snapshot
+
+    @staticmethod
+    def assert_host_port_free(host_port: int) -> None:
+        """Verify the target host port can be bound before creating a replacement candidate."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("127.0.0.1", host_port))
+            except OSError as exc:
+                raise SDKError(
+                    f"Host port {host_port} is already in use; refusing offline candidate creation"
+                ) from exc

@@ -7,7 +7,7 @@ import type {
   GPUArbiterResourceItem,
   MLIntegrationsOverview,
 } from "@/api/adminMlIntegrations";
-import type { PluginDeployJobOut } from "@/api/adminPluginDeployments";
+import type { PluginDeployerStatusOut, PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import type { ManageablePluginInstanceOut } from "@/api/plugins";
 import MarkdownView from "@/components/markdown/MarkdownView";
 import { Spinner } from "@/components/shadcn/ui/spinner";
@@ -364,6 +364,7 @@ export interface PluginInferenceRuntimeContext {
   gpuResources: readonly GPUArbiterResourceItem[] | null;
   overview: MLIntegrationsOverview | null;
   diagnostics: readonly Diagnostic[];
+  deployerStatus?: PluginDeployerStatusOut | null;
   loading: boolean;
   onRefresh: () => void;
 }
@@ -1407,6 +1408,7 @@ export function PluginDetailView({
                       gpuResources={inferenceRuntimeContext.gpuResources}
                       overview={inferenceRuntimeContext.overview}
                       diagnostics={inferenceRuntimeContext.diagnostics}
+                      deployerStatus={inferenceRuntimeContext.deployerStatus ?? null}
                       loading={inferenceRuntimeContext.loading}
                       onRefresh={inferenceRuntimeContext.onRefresh}
                     />

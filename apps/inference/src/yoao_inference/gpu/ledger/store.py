@@ -1700,6 +1700,32 @@ class GPUArbiterStore:
             probe_started_at_ms=probe_started_at_ms,
         )
 
+    async def conclude_offline_installation_leases(
+        self,
+        resource_id: str,
+        *,
+        backend_id: str,
+        membership_epoch: int,
+        generation: str,
+        owner_id: str,
+        ledger_incarnation: str,
+        ledger_revision: int,
+        cutoff_ms: int,
+    ) -> GPUInstallationDrainResult:
+        """Conclude expired leases (including reservation lease) of one offline backend."""
+        return await self._installation_drain_operation(
+            "conclude_offline",
+            resource_id,
+            backend_id=backend_id,
+            membership_epoch=membership_epoch,
+            source_generation=None,
+            generation=generation,
+            owner_id=owner_id,
+            expected_incarnation=ledger_incarnation,
+            expected_revision=ledger_revision,
+            probe_started_at_ms=cutoff_ms,
+        )
+
     async def finish_installation_drain(
         self,
         resource_id: str,
@@ -1745,7 +1771,7 @@ class GPUArbiterStore:
 
     async def _installation_drain_operation(
         self,
-        action: Literal["begin", "conclude", "finish", "release"],
+        action: Literal["begin", "conclude", "conclude_offline", "finish", "release"],
         resource_id: str,
         *,
         backend_id: str,

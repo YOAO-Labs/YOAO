@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 875,
+  "operation_count": 881,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -4694,6 +4694,55 @@
       "reason": "not-implemented"
     },
     {
+      "name": "GET /api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-takeover-preflight",
+      "method": "GET",
+      "path": "/api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-takeover-preflight",
+      "operation_id": "get_legacy_host_reboot_takeover_preflight_api_v1_admin_plugin_deployments_installations__installation_id__legacy_takeover_preflight_get",
+      "summary": "Get Legacy Host Reboot Takeover Preflight",
+      "description": "Read-only preflight check for legacy offline container installations lacking host_boot_id.",
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegacyHostRebootPreflightOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "GET /api/v1/admin/plugin-deployments/jobs/{job_id}",
       "method": "GET",
       "path": "/api/v1/admin/plugin-deployments/jobs/{job_id}",
@@ -4735,6 +4784,38 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/plugin-deployments/nodes",
+      "method": "GET",
+      "path": "/api/v1/admin/plugin-deployments/nodes",
+      "operation_id": "list_plugin_deployer_nodes_api_v1_admin_plugin_deployments_nodes_get",
+      "summary": "List Plugin Deployer Nodes",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response List Plugin Deployer Nodes Api V1 Admin Plugin Deployments Nodes Get",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PluginDeployNodeRecordOut"
+                }
               }
             }
           }
@@ -35737,6 +35818,66 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/desired-state",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/desired-state",
+      "operation_id": "set_desired_state_api_v1_admin_ml_integrations_plugins_installations__installation_id__desired_state_post",
+      "summary": "Set Desired State",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "plugins.set_desired_state"
+      ],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallationResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginDesiredStateRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/disable",
       "method": "POST",
       "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/disable",
@@ -35790,7 +35931,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/PluginInstallationCommand"
+              "$ref": "#/components/schemas/PluginDisableRequest"
             }
           }
         }
@@ -36905,6 +37046,65 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-host-reboot-takeover",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-host-reboot-takeover",
+      "operation_id": "trigger_legacy_host_reboot_takeover_api_v1_admin_plugin_deployments_installations__installation_id__legacy_host_reboot_takeover_post",
+      "summary": "Trigger Legacy Host Reboot Takeover",
+      "description": "One-shot super_admin audited takeover for legacy offline GPU plugin containers.",
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "202": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/LegacyHostRebootTakeoverIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/plugin-deployments/jobs",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/jobs",
@@ -37050,6 +37250,54 @@
       "reason": "not-implemented"
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/nodes/pair",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/nodes/pair",
+      "operation_id": "pair_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes_pair_post",
+      "summary": "Pair Plugin Deployer Node",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployNodePairOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginDeployNodePairIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/nodes/{deployment}/check",
@@ -37128,6 +37376,55 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NodeOnboardOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/nodes/{node_id}/revoke",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/nodes/{node_id}/revoke",
+      "operation_id": "revoke_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__node_id__revoke_post",
+      "summary": "Revoke Plugin Deployer Node",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployNodeRecordOut"
               }
             }
           }
@@ -72510,12 +72807,19 @@
           "annotation": "int",
           "required": true,
           "default": null
+        },
+        {
+          "name": "desired_state",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
         }
       ],
       "return_type": "PluginInstallationResponse",
       "python_only": false,
       "constructed_models": [
-        "PluginInstallationCommand"
+        "PluginDisableRequest"
       ],
       "direct_api_operations": [
         "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/disable"
@@ -72651,6 +72955,13 @@
           "annotation": "PluginProcessExit | None",
           "required": false,
           "default": null
+        },
+        {
+          "name": "offline_termination",
+          "kind": "keyword_only",
+          "annotation": "PluginOfflineContainerTermination | None",
+          "required": false,
+          "default": null
         }
       ],
       "return_type": "PluginQuiesceResponse",
@@ -72760,6 +73071,55 @@
       ],
       "api_operations": [
         "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets"
+      ],
+      "calls": [],
+      "external_http": false
+    },
+    {
+      "name": "plugins.set_desired_state",
+      "module": "yoao.plugins",
+      "class": "PluginInstallations",
+      "method": "set_desired_state",
+      "parameters": [
+        {
+          "name": "installation_id",
+          "kind": "positional_or_keyword",
+          "annotation": "str | UUID",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "expected_revision",
+          "kind": "positional_or_keyword",
+          "annotation": "int",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "desired_state",
+          "kind": "positional_or_keyword",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "expected_intent_revision",
+          "kind": "keyword_only",
+          "annotation": "int | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "PluginInstallationResponse",
+      "python_only": false,
+      "constructed_models": [
+        "PluginDesiredStateRequest"
+      ],
+      "direct_api_operations": [
+        "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/desired-state"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/desired-state"
       ],
       "calls": [],
       "external_http": false

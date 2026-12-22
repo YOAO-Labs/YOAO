@@ -318,9 +318,43 @@ def verify_plugin_deployer_preflight(
             else "Plugin deployer runner must run as a non-root host user (euid=0 rejected)",
         )
 
+    node_cred_file = env_map.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE", "").strip()
     direct_token = env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
     token_file = env_map.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", "").strip()
-    if direct_token and token_file:
+    if node_cred_file:
+        perm_err = check_secret_file_permissions(Path(node_cred_file))
+        if perm_err:
+            record("deployer_token", False, perm_err)
+        else:
+            try:
+                raw_cred = json.loads(Path(node_cred_file).read_text(encoding="utf-8"))
+                if not isinstance(raw_cred, dict):
+                    raise ValueError("node credential must be a JSON object")
+                cred_node_id = str(raw_cred.get("node_id") or "").strip()
+                cred_deployment = str(raw_cred.get("deployment") or "").strip()
+                cred_token = str(raw_cred.get("token") or "").strip()
+                import uuid as _uuid
+
+                _uuid.UUID(cred_node_id)
+                if not cred_deployment:
+                    raise ValueError("node credential missing deployment")
+                expected_dep = env_map.get(
+                    "PLUGIN_DEPLOYER_DEPLOYMENT_NAME", ""
+                ).strip()
+                if expected_dep and cred_deployment != expected_dep:
+                    raise ValueError(
+                        f"node credential deployment ({cred_deployment}) does not match {expected_dep}"
+                    )
+                if len(cred_token) < 16:
+                    raise ValueError("node credential token is too short or empty")
+                record(
+                    "deployer_token",
+                    True,
+                    f"node_credential={node_cred_file}",
+                )
+            except (OSError, ValueError, TypeError) as exc:
+                record("deployer_token", False, f"invalid node credential: {exc}")
+    elif direct_token and token_file:
         record(
             "deployer_token",
             False,
@@ -351,7 +385,7 @@ def verify_plugin_deployer_preflight(
         record(
             "deployer_token",
             False,
-            "Neither PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE nor PLUGIN_DEPLOYER_RUNNER_TOKEN is configured",
+            "Neither PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE, PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE, nor PLUGIN_DEPLOYER_RUNNER_TOKEN is configured",
         )
 
     raw_state_root = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()

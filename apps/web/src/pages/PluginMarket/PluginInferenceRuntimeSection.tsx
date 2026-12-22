@@ -6,6 +6,7 @@ import type {
   GPUArbiterResourceItem,
   MLIntegrationsOverview,
 } from "@/api/adminMlIntegrations";
+import type { PluginDeployerStatusOut } from "@/api/adminPluginDeployments";
 import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -38,7 +39,10 @@ import {
   useResumePoolMember,
 } from "../ModelMarket/useGlobalRegistry";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
-import type { InstalledPluginEntry } from "./pluginMarketTypes";
+import {
+  resolveInferenceRecoveryPresentation,
+  type InstalledPluginEntry,
+} from "./pluginMarketTypes";
 
 export interface PluginInferenceRuntimeSectionProps {
   pluginName: string;
@@ -48,6 +52,7 @@ export interface PluginInferenceRuntimeSectionProps {
   gpuResources: readonly GPUArbiterResourceItem[] | null;
   overview: MLIntegrationsOverview | null;
   diagnostics: readonly Diagnostic[];
+  deployerStatus?: PluginDeployerStatusOut | null;
   loading: boolean;
   onRefresh: () => void;
 }
@@ -101,6 +106,7 @@ export function PluginInferenceRuntimeSection({
   gpuResources,
   overview,
   diagnostics,
+  deployerStatus,
   loading,
   onRefresh,
 }: PluginInferenceRuntimeSectionProps): ReactNode {
@@ -374,6 +380,10 @@ export function PluginInferenceRuntimeSection({
                   ? "请求卸载驻留模型并释放显存"
                   : `暂不可卸载：${unloadGate.reasons.join("；")}`;
             const displayLabel = backend?.name ?? entry.displayName;
+            const recovery =
+              entry.extensionPoint === "inference" && entry.runtimeKind === "container"
+                ? resolveInferenceRecoveryPresentation(entry.raw, deployerStatus)
+                : null;
 
             return (
               <div key={entry.uid} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
@@ -381,6 +391,16 @@ export function PluginInferenceRuntimeSection({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium text-foreground">{displayLabel}</span>
                     <RuntimeStatusBadge axis="health" value={healthAxis} />
+                    {recovery && (
+                      <>
+                        <Badge variant={recovery.desiredState === "running" ? "accent" : "outline"}>
+                          {recovery.desiredLabel}
+                        </Badge>
+                        {recovery.recoveryLabel && (
+                          <Badge variant={recovery.recoveryVariant}>{recovery.recoveryLabel}</Badge>
+                        )}
+                      </>
+                    )}
                     {member && (
                       <>
                         <RuntimeStatusBadge axis="routing" value={member.routing} />

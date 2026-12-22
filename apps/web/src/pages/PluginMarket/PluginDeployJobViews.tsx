@@ -36,7 +36,11 @@ import { cn } from "@/lib/utils";
 
 import { DeploymentProcessDeck } from "./DeploymentProcessDeck";
 import { installsWithoutWeights } from "./inferenceWeights";
-import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
+import {
+  formatRecoveryBlockerLabel,
+  formatRecoveryDependencyLabel,
+  type ExternalPluginSourceTier,
+} from "./pluginMarketTypes";
 
 export interface InferenceContainerDeployPrefill {
   catalogId?: string;
@@ -131,6 +135,7 @@ const PHASE_LABELS: Record<string, string> = {
   activating: "启动与健康检查",
   stopping: "排空停止中",
   retiring: "退役清理中",
+  recovering: "异常恢复中",
   complete: "已完成",
 };
 
@@ -852,6 +857,29 @@ export function DeployJobProgressPanel({
       </div>
 
       <DeploymentProcessDeck job={activeJob} />
+
+      {activeJob?.action === "recover_inference_container" && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-y border-border py-2 text-xs">
+          <span className="font-sans tabular-nums text-foreground">
+            尝试次数：{activeJob.attempt_count ?? 0} / {activeJob.max_attempts ?? 5}
+          </span>
+          {activeJob.next_attempt_at && (
+            <span className="font-sans tabular-nums text-muted-foreground">
+              下次重试：{formatLocalClock(activeJob.next_attempt_at)}
+            </span>
+          )}
+          {activeJob.waiting_for && activeJob.waiting_for.length > 0 && (
+            <span className="text-muted-foreground">
+              等待依赖：{activeJob.waiting_for.map(formatRecoveryDependencyLabel).join("、")}
+            </span>
+          )}
+          {activeJob.blocker_code && (
+            <span className="text-status-danger">
+              阻塞原因：{formatRecoveryBlockerLabel(activeJob.blocker_code)}
+            </span>
+          )}
+        </div>
+      )}
 
       {activeJob?.requires_inspection && (
         <div
