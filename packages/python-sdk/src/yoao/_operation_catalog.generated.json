@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 876,
+  "operation_count": 879,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -1291,6 +1291,65 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PluginDeployJobDeleteOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}",
+      "method": "DELETE",
+      "path": "/api/v1/admin/plugins/custom-catalog/{catalog_id}",
+      "operation_id": "delete_custom_plugin_catalog_entry_api_v1_admin_plugins_custom_catalog__catalog_id__delete",
+      "summary": "Delete Custom Plugin Catalog Entry",
+      "description": "Delete a platform-shared custom catalog entry without uninstalling runtime instances.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "catalog_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Catalog Id",
+            "type": "string"
+          }
+        },
+        {
+          "name": "expected_revision",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "title": "Expected Revision",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomPluginCatalogEntryOut"
               }
             }
           }
@@ -14078,6 +14137,38 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/PublicPluginCatalogStatusItem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/plugins/custom-catalog",
+      "method": "GET",
+      "path": "/api/v1/plugins/custom-catalog",
+      "operation_id": "list_custom_plugin_catalog_api_v1_plugins_custom_catalog_get",
+      "summary": "List Custom Plugin Catalog",
+      "description": "Return platform-shared third-party custom plugin catalog entries.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response List Custom Plugin Catalog Api V1 Plugins Custom Catalog Get",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CustomPluginCatalogEntryOut"
                 }
               }
             }
@@ -37704,6 +37795,54 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PluginUpdateApplyIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugins/custom-catalog",
+      "method": "POST",
+      "path": "/api/v1/admin/plugins/custom-catalog",
+      "operation_id": "upsert_custom_plugin_catalog_entry_api_v1_admin_plugins_custom_catalog_post",
+      "summary": "Upsert Custom Plugin Catalog Entry",
+      "description": "Create or revision-checked update a platform-shared third-party catalog entry.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomPluginCatalogMutationResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CustomPluginCatalogUpsertRequest"
             }
           }
         }

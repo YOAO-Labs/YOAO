@@ -22,6 +22,7 @@ export { INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY };
 
 export const PLUGIN_CATALOG_STATUS_QUERY_KEY = ["plugins", "catalog-status"] as const;
 export const PLUGIN_REMOTE_CATALOG_QUERY_KEY = ["plugins", "remote-catalog"] as const;
+export const PLUGIN_CUSTOM_CATALOG_QUERY_KEY = ["plugins", "custom-catalog"] as const;
 export const MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY = ["plugins", "instances"] as const;
 export const CUSTOM_URL_PLUGINS_QUERY_KEY = (userId: string | null) =>
   ["plugins", "custom-url-installed", userId] as const;
@@ -329,6 +330,13 @@ export type StaticCatalogPluginManifest =
       customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
+      isPlatformCustomCatalog?: boolean;
+      customCatalogRevision?: number;
+      customCatalogSourceType?: "url" | "manual";
+      customManifestPluginId?: string;
+      customRuntimeFormatId?: string;
+      hasValidManifest?: boolean;
+      installEligible?: boolean;
       remoteSourceUrl?: string;
       remoteCommitSha?: string;
       remoteSyncedAt?: string;
@@ -354,6 +362,13 @@ export type StaticCatalogPluginManifest =
       customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
+      isPlatformCustomCatalog?: boolean;
+      customCatalogRevision?: number;
+      customCatalogSourceType?: "url" | "manual";
+      customManifestPluginId?: string;
+      customRuntimeFormatId?: string;
+      hasValidManifest?: boolean;
+      installEligible?: boolean;
       remoteSourceUrl?: string;
       remoteCommitSha?: string;
       remoteSyncedAt?: string;
@@ -379,6 +394,13 @@ export type StaticCatalogPluginManifest =
       customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
+      isPlatformCustomCatalog?: boolean;
+      customCatalogRevision?: number;
+      customCatalogSourceType?: "url" | "manual";
+      customManifestPluginId?: string;
+      customRuntimeFormatId?: string;
+      hasValidManifest?: boolean;
+      installEligible?: boolean;
       remoteSourceUrl?: string;
       remoteCommitSha?: string;
       remoteSyncedAt?: string;

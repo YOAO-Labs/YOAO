@@ -750,6 +750,11 @@ export function resolveCatalogPluginInspection(
         ? "direct"
         : "container";
 
+  const isManualCustom =
+    item.category !== "ui_theme" &&
+    item.category !== "workbench_preset" &&
+    Boolean(item.isPlatformCustomCatalog) &&
+    item.customCatalogSourceType === "manual";
   const formatId = isBuiltinFormat
     ? (item.backendBinding.matchPluginIds[0] ?? item.catalogId)
     : item.catalogId;
@@ -758,14 +763,18 @@ export function resolveCatalogPluginInspection(
     : `yoao-labs/${item.catalogId}`;
   const sourceUrl = isBuiltinFormat
     ? `builtin://format-adapter/${formatId}`
-    : (item.remoteSourceUrl ??
-      item.installedFromUrl ??
-      `https://github.com/${repoSlug}@v${item.version}`);
+    : isManualCustom
+      ? (item.homepage ?? `manual://${item.catalogId}`)
+      : (item.remoteSourceUrl ??
+        item.installedFromUrl ??
+        `https://github.com/${repoSlug}@v${item.version}`);
   const normalizedSource = isBuiltinFormat
     ? `builtin:format_adapter/${formatId}@v${item.version}`
-    : item.remoteSourceUrl
-      ? deriveNormalizedSource(item.remoteSourceUrl, item.version)
-      : `github:${repoSlug}@v${item.version}`;
+    : isManualCustom
+      ? `manual:${item.catalogId}@v${item.version}`
+      : item.remoteSourceUrl
+        ? deriveNormalizedSource(item.remoteSourceUrl, item.version)
+        : `github:${repoSlug}@v${item.version}`;
   const contentHash =
     item.customContentHash ??
     deterministicHash(`${item.catalogId}:${item.version}:${item.publisher}`);

@@ -8,7 +8,11 @@ import {
 } from "react";
 
 import type { CustomThemePluginPreference } from "@/api/auth";
-import { pluginsApi, type PluginUrlInspectResponse } from "@/api/plugins";
+import {
+  pluginsApi,
+  type CustomPluginCatalogUpsertRequest,
+  type PluginUrlInspectResponse,
+} from "@/api/plugins";
 import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
@@ -35,7 +39,7 @@ export interface UrlPluginInstallModalProps {
   isSuperAdmin: boolean;
   onClose: () => void;
   onInstallPersonalTheme: (pref: CustomThemePluginPreference) => void;
-  onAddCatalogPlugin: (manifest: StaticCatalogPluginManifest) => void;
+  onAddCatalogPlugin: (request: CustomPluginCatalogUpsertRequest) => Promise<void> | void;
 }
 
 type AddCatalogMode = "url" | "manual";
@@ -155,6 +159,7 @@ export function UrlPluginInstallModal({
   const [mode, setMode] = useState<AddCatalogMode>("url");
   const [urlInput, setUrlInput] = useState("");
   const [inspecting, setInspecting] = useState(false);
+  const [submittingCatalog, setSubmittingCatalog] = useState(false);
   const [outcome, setOutcome] = useState<PluginUrlInspectResponse | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
 
@@ -280,7 +285,7 @@ export function UrlPluginInstallModal({
     void runInspection(urlInput);
   };
 
-  const handleManualAdd = () => {
+  const handleManualAdd = async () => {
     setManualError(null);
     const pluginId = manualPluginId.trim();
     const displayName = manualDisplayName.trim();
@@ -304,46 +309,55 @@ export function UrlPluginInstallModal({
       }
     }
 
-    const catalogItem: StaticCatalogPluginManifest = {
-      catalogId: pluginId,
-      category: manualCategory,
-      scopeTier: manualCategory === "notification_channel" ? "personal" : "project",
-      displayName,
+    const request: CustomPluginCatalogUpsertRequest = {
+      source_type: "manual",
+      catalog_id: pluginId,
+      extension_point: manualCategory,
+      display_name: displayName,
       version: manualVersion.trim() || "1.0.0",
       publisher: manualPublisher.trim() || "团队自建",
       license: manualLicense.trim() || "Proprietary",
-      sourceTier: "third_party",
       summary:
         manualSummary.trim() ||
         `手动录入的 ${displayName} 插件目录条目，可在详情页完成部署与启停。`,
+      homepage: manualHomepage.trim() || null,
+      artifact: manualArtifact.trim() || null,
       capabilities: capabilities.length > 0 ? capabilities : [manualCategory],
-      homepage: manualHomepage.trim() || undefined,
-      installedFromUrl: manualHomepage.trim() || `manual://${pluginId}`,
-      customRawManifestJson: manualRawManifest.trim() || undefined,
-      defaultArtifact: manualArtifact.trim() || undefined,
-      backendBinding: {
-        extensionPoint: manualCategory,
-        matchPluginIds: [pluginId],
-        supportsWebDirectRegistration: manualCategory !== "trainer",
-        projectActionLabel:
-          manualCategory === "inference"
-            ? "前往服务池与项目绑定"
-            : manualCategory === "trainer"
-              ? "前往训练队列"
-              : manualCategory === "format_adapter"
-                ? "前往数据集中心"
-                : undefined,
-        projectActionHref:
-          manualCategory === "inference"
-            ? "/model-market?tab=registry&registry_view=projects"
-            : manualCategory === "trainer"
-              ? "/training"
-              : manualCategory === "format_adapter"
-                ? "/datasets"
-                : undefined,
-      },
+      raw_manifest_json: manualRawManifest.trim() || null,
     };
-    onAddCatalogPlugin(catalogItem);
+    setSubmittingCatalog(true);
+    try {
+      await onAddCatalogPlugin(request);
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : "添加到平台目录失败，请检查表单后重试");
+    } finally {
+      setSubmittingCatalog(false);
+    }
+  };
+
+  const handleUrlCatalogAdd = async () => {
+    if (
+      !outcome ||
+      !outcome.ok ||
+      !outcome.manifest ||
+      outcome.manifest.extension_point === "theme"
+    ) {
+      return;
+    }
+    setRequestError(null);
+    setSubmittingCatalog(true);
+    try {
+      await onAddCatalogPlugin({
+        source_type: "url",
+        source_url: outcome.source_url,
+        catalog_id: outcome.manifest.plugin_id,
+        extension_point: outcome.manifest.extension_point,
+      });
+    } catch (err) {
+      setRequestError(err instanceof Error ? err.message : "添加到平台目录失败，请稍后重试");
+    } finally {
+      setSubmittingCatalog(false);
+    }
   };
 
   const hasUrlError = Boolean(requestError) || (outcome !== null && !outcome.ok);
@@ -353,10 +367,18 @@ export function UrlPluginInstallModal({
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs text-muted-foreground">
-        仅将插件添加到市场目录，不直接启动服务或容器；真实部署与开关请在插件详情页操作。
+        {!isSuperAdmin && mode === "url" && urlCatalogManifest
+          ? "后端扩展目录仅限超级管理员发布，当前为只读预览。"
+          : "仅将插件添加到市场目录，不直接启动服务或容器；真实部署与开关请在插件详情页操作。"}
       </span>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={onClose}
+          disabled={submittingCatalog}
+        >
           取消
         </Button>
         {mode === "url" && themePref && (
@@ -364,27 +386,35 @@ export function UrlPluginInstallModal({
             type="button"
             size="sm"
             variant="primary"
+            disabled={submittingCatalog}
             onClick={() => onInstallPersonalTheme(themePref)}
           >
             <Icon name="plus" size={13} />
             添加到目录并查看详情
           </Button>
         )}
-        {mode === "url" && urlCatalogManifest && (
+        {mode === "url" && urlCatalogManifest && isSuperAdmin && (
           <Button
             type="button"
             size="sm"
             variant="primary"
-            onClick={() => onAddCatalogPlugin(urlCatalogManifest)}
+            disabled={submittingCatalog}
+            onClick={() => void handleUrlCatalogAdd()}
           >
-            <Icon name="plus" size={13} />
-            添加到插件目录
+            {submittingCatalog ? <Spinner className="size-3.5" /> : <Icon name="plus" size={13} />}
+            {submittingCatalog ? "发布中…" : "添加到插件目录"}
           </Button>
         )}
-        {mode === "manual" && (
-          <Button type="button" size="sm" variant="primary" onClick={handleManualAdd}>
-            <Icon name="plus" size={13} />
-            添加到插件目录
+        {mode === "manual" && isSuperAdmin && (
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={submittingCatalog}
+            onClick={() => void handleManualAdd()}
+          >
+            {submittingCatalog ? <Spinner className="size-3.5" /> : <Icon name="plus" size={13} />}
+            {submittingCatalog ? "发布中…" : "添加到插件目录"}
           </Button>
         )}
       </div>

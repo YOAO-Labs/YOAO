@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 import httpx
 from pydantic import BaseModel, Field
@@ -84,6 +84,36 @@ _GITHUB_SHORTHAND_RE = re.compile(
 )
 _NUMERIC_HOST_RE = re.compile(
     r"^(?:[0-9]+|0[xX][0-9a-fA-F]+)(?:\.(?:[0-9]+|0[xX][0-9a-fA-F]+)){0,3}$"
+)
+_SENSITIVE_QUERY_KEYS = frozenset(
+    {
+        "token",
+        "access_token",
+        "auth",
+        "secret",
+        "password",
+        "passwd",
+        "pwd",
+        "key",
+        "api_key",
+        "apikey",
+        "signature",
+        "sig",
+        "x-amz-signature",
+        "x-amz-credential",
+        "x-amz-security-token",
+        "private_token",
+        "glpat",
+        "ghp",
+        "bearer",
+        "authorization",
+        "jwt",
+        "session",
+        "cookie",
+        "credential",
+        "credentials",
+        "client_secret",
+    }
 )
 _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
 
@@ -287,6 +317,11 @@ class PluginUrlInspectResponse(BaseModel):
     approval_fingerprint: str | None = None
     execution_summary: str | None = None
     grants: list[str] = Field(default_factory=list)
+    can_install: bool = False
+    install_ineligible_reason: str | None = None
+    required_permissions: list[str] = Field(default_factory=list)
+    artifact_identity: str | None = None
+    runtime_format_id: str | None = None
     files: list[DetectedPluginFileOut] = Field(default_factory=list)
     manifest: InspectedManifestSummaryOut | None = None
     raw_manifest_json: str | None = None
@@ -325,6 +360,41 @@ def is_forbidden_public_host(hostname: str) -> bool:
             return True
         return False
     return not ip.is_global
+
+
+def _has_sensitive_query_params(query: str) -> bool:
+    if not query:
+        return False
+    for raw_key, _ in parse_qsl(query, keep_blank_values=True):
+        key = raw_key.strip().lower()
+        if key in _SENSITIVE_QUERY_KEYS or any(
+            key.endswith(f"_{suffix}") or key.startswith(f"{suffix}_")
+            for suffix in ("token", "secret", "password", "key", "sig", "auth")
+        ):
+            return True
+    return False
+
+
+def validate_public_https_url(raw_url: str, *, field_name: str = "url") -> str:
+    if not isinstance(raw_url, str) or len(raw_url) > 255:
+        raise ValueError(f"{field_name} must be a string <= 255 characters")
+    cleaned = raw_url.strip()
+    if _CREDENTIAL_URL_RE.match(cleaned):
+        raise ValueError("url_credentials_refused")
+    parsed = urlparse(cleaned)
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("url_credentials_refused")
+    if parsed.fragment:
+        raise ValueError("url_fragment_refused")
+    if _has_sensitive_query_params(parsed.query):
+        raise ValueError("url_sensitive_query_refused")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or is_forbidden_public_host(parsed.hostname)
+    ):
+        raise ValueError(f"{field_name} must be a public https:// URL")
+    return cleaned
 
 
 def validate_safe_relative_path(raw: str) -> str:
@@ -431,15 +501,7 @@ def validate_extension_manifest_v1(
 
     homepage = parsed.get("homepage")
     if homepage is not None:
-        if not isinstance(homepage, str) or len(homepage) > 255:
-            raise ValueError("homepage must be a string <= 255 characters")
-        hp = urlparse(homepage)
-        if (
-            hp.scheme != "https"
-            or not hp.hostname
-            or is_forbidden_public_host(hp.hostname)
-        ):
-            raise ValueError("homepage must be a public https:// URL")
+        homepage = validate_public_https_url(homepage, field_name="homepage")
 
     protocol_version = parsed.get("protocol_version")
     allowed_protocols = _PROTOCOLS_BY_POINT[point]
@@ -618,6 +680,10 @@ def resolve_source_layout(
         raise ValueError("invalid_source_url")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("url_credentials_refused")
+    if parsed.fragment:
+        raise ValueError("url_fragment_refused")
+    if _has_sensitive_query_params(parsed.query):
+        raise ValueError("url_sensitive_query_refused")
 
     host_lower = parsed.hostname.lower().rstrip(".")
     is_allowlisted = _host_in_allowlist(host_lower, allowlisted_hosts)
@@ -740,6 +806,24 @@ async def inspect_plugin_url(
                 title="已拒绝携带内嵌凭据的 URL",
                 message="检测到链接包含明文用户名或访问令牌。为防止密钥进入日志或注册表，平台严禁在 URL 中内嵌凭据。",
                 recovery_hint="请改用公开 Release / Tag 链接，或由宿主机凭据助手托管私有仓库认证。",
+                source_url=raw_url,
+            )
+        if code == "url_sensitive_query_refused":
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code=code,
+                title="已拒绝携带敏感查询参数的 URL",
+                message="检测到链接查询参数包含令牌、密钥或签名字段，禁止写入插件目录或日志。",
+                recovery_hint="请移除查询参数中的认证或签名字段后重新检测。",
+                source_url=raw_url,
+            )
+        if code == "url_fragment_refused":
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code=code,
+                title="已拒绝携带片段标识（#）的 URL",
+                message="插件来源链接不允许携带 # 片段，请提供规范的仓库路径或 manifest.json 链接。",
+                recovery_hint="请移除链接末尾的 # 片段后重试。",
                 source_url=raw_url,
             )
         if code == "insecure_http_refused":
@@ -1077,6 +1161,30 @@ async def inspect_plugin_url(
         ]
         execution_summary = f"隔离服务扩展（execution: {execution}），须由超级管理员核验审批指纹后部署，普通成员可先预览 README 与 manifest.json。"
 
+    raw_fmt_id = (
+        manifest.extension.get("format_id")
+        if manifest.extension_point == "format_adapter"
+        and isinstance(manifest.extension, dict)
+        else None
+    )
+    runtime_format_id = (
+        raw_fmt_id.strip()
+        if isinstance(raw_fmt_id, str) and raw_fmt_id.strip()
+        else None
+    )
+    can_install = False
+    install_ineligible_reason: str | None = None
+    if is_data_only:
+        can_install = True
+    elif manifest.artifact:
+        can_install = True
+    elif manifest.extension_point == "format_adapter":
+        can_install = True
+    else:
+        install_ineligible_reason = (
+            "该清单未提供带 @sha256: 摘要锁定的受管容器制品，仅可作为目录信息展示。"
+        )
+
     return PluginUrlInspectResponse(
         ok=True,
         source_url=raw_url,
@@ -1088,6 +1196,11 @@ async def inspect_plugin_url(
         approval_fingerprint=None if is_data_only else f"ap1-{content_hash[:16]}",
         execution_summary=execution_summary,
         grants=grants,
+        can_install=can_install,
+        install_ineligible_reason=install_ineligible_reason,
+        required_permissions=list(grants),
+        artifact_identity=manifest.artifact,
+        runtime_format_id=runtime_format_id,
         files=files,
         manifest=manifest,
         raw_manifest_json=json.dumps(parsed_manifest, indent=2, ensure_ascii=False),

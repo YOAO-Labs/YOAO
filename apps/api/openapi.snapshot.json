@@ -12734,6 +12734,531 @@
         "title": "CursorSkip",
         "type": "object"
       },
+      "CustomPluginCatalogEntryOut": {
+        "properties": {
+          "artifact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "catalog_id": {
+            "title": "Catalog Id",
+            "type": "string"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Id"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "extension_point": {
+            "enum": [
+              "inference",
+              "trainer",
+              "format_adapter",
+              "notification_channel"
+            ],
+            "title": "Extension Point",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DetectedPluginFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "has_valid_manifest": {
+            "default": false,
+            "title": "Has Valid Manifest",
+            "type": "boolean"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "icon_data_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Data Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "install_eligible": {
+            "default": false,
+            "title": "Install Eligible",
+            "type": "boolean"
+          },
+          "install_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown"
+          },
+          "install_markdown_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown En"
+          },
+          "install_markdown_zh_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown Zh Cn"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "manifest_plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Plugin Id"
+          },
+          "match_plugin_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Match Plugin Ids",
+            "type": "array"
+          },
+          "normalized_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Source"
+          },
+          "pinned_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Ref"
+          },
+          "projected_manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projected Manifest"
+          },
+          "protocol_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Version"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "readme_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown"
+          },
+          "readme_markdown_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown En"
+          },
+          "readme_markdown_zh_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown Zh Cn"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "runtime_format_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Format Id"
+          },
+          "source_tier": {
+            "const": "third_party",
+            "default": "third_party",
+            "title": "Source Tier",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "url",
+              "manual"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By Id"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "catalog_id",
+          "extension_point",
+          "source_type",
+          "display_name",
+          "version",
+          "publisher",
+          "license",
+          "content_hash",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CustomPluginCatalogEntryOut",
+        "type": "object"
+      },
+      "CustomPluginCatalogMutationResponse": {
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/CustomPluginCatalogEntryOut"
+          },
+          "outcome": {
+            "enum": [
+              "created",
+              "updated",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "entry"
+        ],
+        "title": "CustomPluginCatalogMutationResponse",
+        "type": "object"
+      },
+      "CustomPluginCatalogUpsertRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact"
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capabilities"
+          },
+          "catalog_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "extension_point": {
+            "anyOf": [
+              {
+                "enum": [
+                  "inference",
+                  "trainer",
+                  "format_adapter",
+                  "notification_channel"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension Point"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "raw_manifest_json": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Manifest Json"
+          },
+          "source_type": {
+            "enum": [
+              "url",
+              "manual"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "source_type"
+        ],
+        "title": "CustomPluginCatalogUpsertRequest",
+        "type": "object"
+      },
       "CustomThemePluginPreference": {
         "additionalProperties": false,
         "description": "用户通过 URL 检出并安装的纯声明式主题插件（yoao-theme/v1）。",
@@ -46985,6 +47510,22 @@
             ],
             "title": "Approval Fingerprint"
           },
+          "artifact_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Identity"
+          },
+          "can_install": {
+            "default": false,
+            "title": "Can Install",
+            "type": "boolean"
+          },
           "content_hash": {
             "anyOf": [
               {
@@ -47059,6 +47600,17 @@
               }
             ],
             "title": "Icon Data Url"
+          },
+          "install_ineligible_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Ineligible Reason"
           },
           "install_markdown": {
             "anyOf": [
@@ -47199,6 +47751,24 @@
               }
             ],
             "title": "Recovery Hint"
+          },
+          "required_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Permissions",
+            "type": "array"
+          },
+          "runtime_format_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Format Id"
           },
           "source_url": {
             "title": "Source Url",
@@ -92946,6 +93516,112 @@
         ]
       }
     },
+    "/api/v1/admin/plugins/custom-catalog": {
+      "post": {
+        "description": "Create or revision-checked update a platform-shared third-party catalog entry.",
+        "operationId": "upsert_custom_plugin_catalog_entry_api_v1_admin_plugins_custom_catalog_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomPluginCatalogUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomPluginCatalogMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upsert Custom Plugin Catalog Entry",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/admin/plugins/custom-catalog/{catalog_id}": {
+      "delete": {
+        "description": "Delete a platform-shared custom catalog entry without uninstalling runtime instances.",
+        "operationId": "delete_custom_plugin_catalog_entry_api_v1_admin_plugins_custom_catalog__catalog_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "catalog_id",
+            "required": true,
+            "schema": {
+              "title": "Catalog Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_revision",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Expected Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomPluginCatalogEntryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Custom Plugin Catalog Entry",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/admin/preannotate-queue": {
       "get": {
         "operationId": "list_preannotate_queue_api_v1_admin_preannotate_queue_get",
@@ -110412,6 +111088,37 @@
           }
         ],
         "summary": "Sync Official Plugin Catalog Endpoint",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/custom-catalog": {
+      "get": {
+        "description": "Return platform-shared third-party custom plugin catalog entries.",
+        "operationId": "list_custom_plugin_catalog_api_v1_plugins_custom_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CustomPluginCatalogEntryOut"
+                  },
+                  "title": "Response List Custom Plugin Catalog Api V1 Plugins Custom Catalog Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Custom Plugin Catalog",
         "tags": [
           "plugins"
         ]

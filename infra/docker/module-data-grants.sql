@@ -5003,6 +5003,16 @@ ALTER FUNCTION yoao_settings_v1.read_smtp_test(uuid,uuid) OWNER TO :"settings_ow
 ALTER FUNCTION yoao_settings_v1.claim_smtp_test() OWNER TO :"settings_owner";
 ALTER FUNCTION yoao_settings_v1.finish_smtp_test(uuid,uuid,text,text,text,integer)
     OWNER TO :"settings_owner";
+ALTER TABLE yoao_settings_v1.custom_plugin_catalog_entries OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1._custom_catalog_projection(
+    yoao_settings_v1.custom_plugin_catalog_entries
+) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.list_custom_plugin_catalog_entries() OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.get_custom_plugin_catalog_entry(text) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.upsert_custom_plugin_catalog_entry(jsonb)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.delete_custom_plugin_catalog_entry(text,integer)
+    OWNER TO :"settings_owner";
 REVOKE CREATE ON SCHEMA yoao_settings_v1 FROM :"settings_owner";
 
 GRANT USAGE ON SCHEMA yoao_identity_v1 TO :"settings_owner", :"diagnostics_owner";
@@ -6837,6 +6847,7 @@ ALTER FUNCTION yoao_labeling_v1._notification_task_visible(uuid,text,uuid,uuid)
 ALTER FUNCTION yoao_labeling_v1.notification_target_visible_to_actor(uuid,text,uuid,uuid,uuid)
     OWNER TO :"labeling_owner";
 ALTER TABLE yoao_labeling_v1.format_adapter_plugins OWNER TO :"labeling_owner";
+ALTER TABLE yoao_labeling_v1.format_adapter_idempotency OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1._format_adapter_public_projection(
     yoao_labeling_v1.format_adapter_plugins
 ) OWNER TO :"labeling_owner";

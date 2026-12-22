@@ -70,6 +70,66 @@ describe("PluginMarketPage", () => {
     } as never);
     vi.spyOn(authApi, "updatePreferences").mockResolvedValue({} as never);
     vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue([]);
+    const customCatalogStore: Awaited<ReturnType<typeof pluginsApi.listCustomCatalog>> = [];
+    vi.spyOn(pluginsApi, "listCustomCatalog").mockImplementation(async () => [
+      ...customCatalogStore,
+    ]);
+    vi.spyOn(pluginsApi, "upsertCustomCatalog").mockImplementation(async (req) => {
+      const cid = req.catalog_id ?? "custom.plugin";
+      const existingIdx = customCatalogStore.findIndex((item) => item.catalog_id === cid);
+      const rev = existingIdx >= 0 ? customCatalogStore[existingIdx].revision + 1 : 1;
+      const entry = {
+        id: `entry-${cid}`,
+        catalog_id: cid,
+        extension_point: (req.extension_point ?? "format_adapter") as
+          | "inference"
+          | "trainer"
+          | "format_adapter"
+          | "notification_channel",
+        source_type: req.source_type,
+        source_url: req.source_type === "url" ? (req.source_url ?? null) : null,
+        normalized_source: req.source_type === "url" ? (req.source_url ?? null) : null,
+        pinned_ref: req.source_type === "url" ? "main" : null,
+        source_tier: "third_party" as const,
+        display_name: req.display_name ?? (cid === "acme.labelme" ? "Acme LabelMe" : cid),
+        version: req.version ?? "1.0.0",
+        publisher: req.publisher ?? "团队自建",
+        license: req.license ?? "MIT",
+        summary: req.summary ?? "",
+        homepage: req.homepage ?? null,
+        capabilities: req.capabilities ?? [req.extension_point ?? "format_adapter"],
+        match_plugin_ids: [cid],
+        manifest_plugin_id: req.source_type === "url" ? cid : null,
+        runtime_format_id: null,
+        protocol_version: null,
+        artifact: req.artifact ?? null,
+        icon_data_url: null,
+        readme_markdown: null,
+        readme_markdown_zh_cn: null,
+        readme_markdown_en: null,
+        install_markdown: null,
+        install_markdown_zh_cn: null,
+        install_markdown_en: null,
+        projected_manifest: null,
+        files: [],
+        content_hash: "a".repeat(64),
+        has_valid_manifest: req.source_type === "url" || Boolean(req.raw_manifest_json),
+        install_eligible: req.source_type === "url" || Boolean(req.artifact),
+        revision: rev,
+        created_by_id: null,
+        updated_by_id: null,
+        created_at: "2026-12-22T00:00:00Z",
+        updated_at: "2026-12-22T00:00:00Z",
+      };
+      if (existingIdx >= 0) customCatalogStore[existingIdx] = entry;
+      else customCatalogStore.unshift(entry);
+      return { outcome: existingIdx >= 0 ? "updated" : "created", entry };
+    });
+    vi.spyOn(pluginsApi, "deleteCustomCatalog").mockImplementation(async (cid) => {
+      const idx = customCatalogStore.findIndex((item) => item.catalog_id === cid);
+      const removed = idx >= 0 ? customCatalogStore.splice(idx, 1)[0] : customCatalogStore[0];
+      return removed;
+    });
     vi.spyOn(pluginsApi, "getRemoteCatalog").mockResolvedValue({
       source_repo: "YOAO-Labs/YOAO-Plugins",
       ref: "main",
@@ -1762,64 +1822,70 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByText(/LibreYOLO 远端新版说明/)).toBeInTheDocument();
   });
 
-  it("refreshes a custom URL plugin from its detail page via pluginsApi.inspectUrl", async () => {
-    window.localStorage.setItem(
-      "yoao:plugin-market:custom-catalog:v1",
-      JSON.stringify([
-        {
-          catalogId: "acme.labelme",
-          category: "format_adapter",
-          scopeTier: "project",
-          displayName: "Acme LabelMe",
-          version: "1.2.0",
-          publisher: "Acme",
-          license: "MIT",
-          sourceTier: "third_party",
-          summary: "旧版 LabelMe 适配器",
-          capabilities: ["import"],
-          homepage: "https://github.com/acme/labelme",
-          installedFromUrl: "https://github.com/acme/labelme",
-          backendBinding: {
-            extensionPoint: "format_adapter",
-            matchPluginIds: ["acme.labelme"],
-            supportsWebDirectRegistration: true,
-          },
-        },
-      ]),
-    );
+  it("refreshes a platform custom URL plugin from its detail page via admin upsert with expected_revision", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-super-admin-refresh",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
 
-    const inspectSpy = vi.spyOn(pluginsApi, "inspectUrl").mockResolvedValue({
-      ok: true,
+    let currentEntry = {
+      id: "entry-acme-1",
+      catalog_id: "acme.labelme",
+      extension_point: "format_adapter" as const,
+      source_type: "url" as const,
       source_url: "https://github.com/acme/labelme",
-      normalized_source: "github:acme/labelme@v1.3.0",
-      content_hash: "abcdef1234567890abcdef1234567890",
-      needs_approval: true,
-      grants: [],
-      files: [
-        {
-          path: "manifest.json",
-          role_label: "扩展主清单",
-          required: true,
-          status: "valid",
-          size_bytes: 320,
-          detail: "yoao-extension-manifest/v1",
-        },
-      ],
-      manifest: {
-        manifest_schema: "yoao-extension-manifest/v1",
-        plugin_id: "acme.labelme",
+      normalized_source: "github:acme/labelme@v1.2.0",
+      pinned_ref: "v1.2.0",
+      source_tier: "third_party" as const,
+      display_name: "Acme LabelMe",
+      version: "1.2.0",
+      publisher: "Acme",
+      license: "MIT",
+      summary: "旧版 LabelMe 适配器",
+      homepage: "https://github.com/acme/labelme",
+      capabilities: ["import"],
+      match_plugin_ids: ["acme-labelme", "acme.labelme"],
+      manifest_plugin_id: "acme.labelme",
+      runtime_format_id: "acme-labelme",
+      protocol_version: "yoao-format-adapter/v2",
+      artifact: null,
+      icon_data_url: null,
+      readme_markdown: "# Acme LabelMe v1.2",
+      readme_markdown_zh_cn: null,
+      readme_markdown_en: null,
+      install_markdown: null,
+      install_markdown_zh_cn: null,
+      install_markdown_en: null,
+      projected_manifest: { plugin_id: "acme.labelme", version: "1.2.0" },
+      files: [],
+      content_hash: "a".repeat(64),
+      has_valid_manifest: true,
+      install_eligible: true,
+      revision: 1,
+      created_by_id: "u-super-admin-refresh",
+      updated_by_id: "u-super-admin-refresh",
+      created_at: "2026-12-22T00:00:00Z",
+      updated_at: "2026-12-22T00:00:00Z",
+    };
+
+    vi.spyOn(pluginsApi, "listCustomCatalog").mockImplementation(async () => [currentEntry]);
+    const upsertSpy = vi.spyOn(pluginsApi, "upsertCustomCatalog").mockImplementation(async () => {
+      currentEntry = {
+        ...currentEntry,
         display_name: "Acme LabelMe Pro",
         version: "1.3.0",
-        extension_point: "format_adapter",
-        protocol_version: "yoao-format-adapter/v1",
         capabilities: ["import", "export"],
-        publisher: "Acme",
-        license: "MIT",
-        description: "升级后的 LabelMe 适配器",
-        homepage: "https://github.com/acme/labelme",
-      },
-      readme_markdown: "# Acme LabelMe Pro v1.3\n\n支持批量导出。",
-      raw_manifest_json: '{"plugin_id":"acme.labelme","version":"1.3.0"}',
+        readme_markdown: "# Acme LabelMe Pro v1.3\n\n支持批量导出。",
+        revision: 2,
+      };
+      return { outcome: "updated", entry: currentEntry };
     });
 
     renderMarket("/plugins?plugin=acme.labelme&pTab=readme");
@@ -1831,7 +1897,15 @@ describe("PluginMarketPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /远程更新信息/ }));
 
-    await waitFor(() => expect(inspectSpy).toHaveBeenCalledWith("https://github.com/acme/labelme"));
+    await waitFor(() =>
+      expect(upsertSpy).toHaveBeenCalledWith({
+        source_type: "url",
+        source_url: "https://github.com/acme/labelme",
+        catalog_id: "acme.labelme",
+        extension_point: "format_adapter",
+        expected_revision: 1,
+      }),
+    );
     expect(
       (await screen.findAllByRole("heading", { name: "Acme LabelMe Pro" })).length,
     ).toBeGreaterThan(0);
@@ -2255,67 +2329,126 @@ describe("PluginMarketPage", () => {
       },
     } as never);
 
-    window.localStorage.setItem(
-      "yoao:plugin-market:custom-catalog:v1",
-      JSON.stringify([
-        {
-          catalogId: "acme.labelme",
-          category: "format_adapter",
-          scopeTier: "project",
-          displayName: "Acme LabelMe",
-          version: "1.0.0",
-          publisher: "Acme",
-          license: "MIT",
-          sourceTier: "third_party",
-          summary: "旧版适配器",
-          capabilities: ["import"],
-          homepage: "https://example.com/labelme",
-          installedFromUrl: "https://example.com/labelme",
-          backendBinding: {
-            extensionPoint: "format_adapter",
-            matchPluginIds: ["acme.labelme"],
-            supportsWebDirectRegistration: true,
-          },
-        },
-        {
-          catalogId: "acme.broken",
-          category: "format_adapter",
-          scopeTier: "project",
-          displayName: "Broken Adapter",
-          version: "1.0.0",
-          publisher: "Acme",
-          license: "MIT",
-          sourceTier: "third_party",
-          summary: "无法连通的第三方适配器",
-          capabilities: ["import"],
-          homepage: "https://example.com/broken",
-          installedFromUrl: "https://example.com/broken",
-          backendBinding: {
-            extensionPoint: "format_adapter",
-            matchPluginIds: ["acme.broken"],
-            supportsWebDirectRegistration: true,
-          },
-        },
-        {
-          catalogId: "acme.manual",
-          category: "format_adapter",
-          scopeTier: "project",
-          displayName: "Manual Adapter",
-          version: "1.0.0",
-          publisher: "Acme",
-          license: "MIT",
-          sourceTier: "third_party",
-          summary: "手动录入不走远端刷新",
-          capabilities: ["import"],
-          installedFromUrl: "manual://acme.manual",
-          backendBinding: {
-            extensionPoint: "format_adapter",
-            matchPluginIds: ["acme.manual"],
-            supportsWebDirectRegistration: true,
-          },
-        },
-      ]),
-    );
+    let customEntries = [
+      {
+        id: "entry-1",
+        catalog_id: "acme.labelme",
+        extension_point: "format_adapter" as const,
+        source_type: "url" as const,
+        source_url: "https://example.com/labelme",
+        normalized_source: "https://example.com/labelme",
+        pinned_ref: "direct",
+        source_tier: "third_party" as const,
+        display_name: "Acme LabelMe",
+        version: "1.0.0",
+        publisher: "Acme",
+        license: "MIT",
+        summary: "旧版适配器",
+        homepage: "https://example.com/labelme",
+        capabilities: ["import"],
+        match_plugin_ids: ["acme.labelme"],
+        manifest_plugin_id: "acme.labelme",
+        runtime_format_id: null,
+        protocol_version: "yoao-format-adapter/v1",
+        artifact: null,
+        icon_data_url: null,
+        readme_markdown: null,
+        readme_markdown_zh_cn: null,
+        readme_markdown_en: null,
+        install_markdown: null,
+        install_markdown_zh_cn: null,
+        install_markdown_en: null,
+        projected_manifest: null,
+        files: [],
+        content_hash: "1".repeat(64),
+        has_valid_manifest: true,
+        install_eligible: true,
+        revision: 1,
+        created_by_id: null,
+        updated_by_id: null,
+        created_at: "2026-12-22T00:00:00Z",
+        updated_at: "2026-12-22T00:00:00Z",
+      },
+      {
+        id: "entry-2",
+        catalog_id: "acme.broken",
+        extension_point: "format_adapter" as const,
+        source_type: "url" as const,
+        source_url: "https://example.com/broken",
+        normalized_source: "https://example.com/broken",
+        pinned_ref: "direct",
+        source_tier: "third_party" as const,
+        display_name: "Broken Adapter",
+        version: "1.0.0",
+        publisher: "Acme",
+        license: "MIT",
+        summary: "无法连通的第三方适配器",
+        homepage: "https://example.com/broken",
+        capabilities: ["import"],
+        match_plugin_ids: ["acme.broken"],
+        manifest_plugin_id: "acme.broken",
+        runtime_format_id: null,
+        protocol_version: "yoao-format-adapter/v1",
+        artifact: null,
+        icon_data_url: null,
+        readme_markdown: null,
+        readme_markdown_zh_cn: null,
+        readme_markdown_en: null,
+        install_markdown: null,
+        install_markdown_zh_cn: null,
+        install_markdown_en: null,
+        projected_manifest: null,
+        files: [],
+        content_hash: "2".repeat(64),
+        has_valid_manifest: true,
+        install_eligible: true,
+        revision: 1,
+        created_by_id: null,
+        updated_by_id: null,
+        created_at: "2026-12-22T00:00:00Z",
+        updated_at: "2026-12-22T00:00:00Z",
+      },
+      {
+        id: "entry-3",
+        catalog_id: "acme.manual",
+        extension_point: "format_adapter" as const,
+        source_type: "manual" as const,
+        source_url: null,
+        normalized_source: null,
+        pinned_ref: null,
+        source_tier: "third_party" as const,
+        display_name: "Manual Adapter",
+        version: "1.0.0",
+        publisher: "Acme",
+        license: "MIT",
+        summary: "手动录入不走远端刷新",
+        homepage: null,
+        capabilities: ["import"],
+        match_plugin_ids: ["acme.manual"],
+        manifest_plugin_id: null,
+        runtime_format_id: null,
+        protocol_version: null,
+        artifact: null,
+        icon_data_url: null,
+        readme_markdown: null,
+        readme_markdown_zh_cn: null,
+        readme_markdown_en: null,
+        install_markdown: null,
+        install_markdown_zh_cn: null,
+        install_markdown_en: null,
+        projected_manifest: null,
+        files: [],
+        content_hash: "3".repeat(64),
+        has_valid_manifest: false,
+        install_eligible: false,
+        revision: 1,
+        created_by_id: null,
+        updated_by_id: null,
+        created_at: "2026-12-22T00:00:00Z",
+        updated_at: "2026-12-22T00:00:00Z",
+      },
+    ];
+    vi.spyOn(pluginsApi, "listCustomCatalog").mockImplementation(async () => customEntries);
 
     const warnSpy = vi.spyOn(toast, "warning");
     const syncSpy = vi.spyOn(pluginsApi, "syncRemoteCatalog").mockResolvedValue({
@@ -2366,34 +2499,24 @@ describe("PluginMarketPage", () => {
           },
         };
       }
-      if (sourceUrl === "https://example.com/labelme") {
-        return {
-          ok: true,
-          source_url: sourceUrl,
-          normalized_source: `${sourceUrl}/manifest.json`,
-          content_hash: "33333333333333333333333333333333",
-          needs_approval: true,
-          grants: [],
-          files: [],
-          manifest: {
-            manifest_schema: "yoao-extension-manifest/v1",
-            plugin_id: "acme.labelme",
+      throw new Error("unexpected inspectUrl");
+    });
+
+    const upsertSpy = vi
+      .spyOn(pluginsApi, "upsertCustomCatalog")
+      .mockImplementation(async (req) => {
+        if (req.source_url === "https://example.com/labelme") {
+          const updated = {
+            ...customEntries[0],
             display_name: "Acme LabelMe v2",
             version: "2.1.0",
-            extension_point: "format_adapter",
-            protocol_version: "yoao-format-adapter/v1",
-            capabilities: ["import", "export"],
-            publisher: "Acme",
-            license: "MIT",
-            description: "升级后的适配器",
-            homepage: sourceUrl,
-          },
-          readme_markdown: "# Acme LabelMe v2",
-          raw_manifest_json: '{"plugin_id":"acme.labelme","version":"2.1.0"}',
-        };
-      }
-      throw new Error("远端源连接超时");
-    });
+            revision: 2,
+          };
+          customEntries = [updated, customEntries[1], customEntries[2]];
+          return { outcome: "updated", entry: updated };
+        }
+        throw new Error("远端源连接超时");
+      });
 
     renderMarket("/plugins");
 
@@ -2403,11 +2526,23 @@ describe("PluginMarketPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /^更新$/ }));
 
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(inspectSpy).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(inspectSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(2));
     expect(inspectSpy).toHaveBeenCalledWith("https://example.com/sunset");
-    expect(inspectSpy).toHaveBeenCalledWith("https://example.com/labelme");
-    expect(inspectSpy).toHaveBeenCalledWith("https://example.com/broken");
-    expect(inspectSpy).not.toHaveBeenCalledWith("manual://acme.manual");
+    expect(upsertSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source_type: "url",
+        source_url: "https://example.com/labelme",
+        expected_revision: 1,
+      }),
+    );
+    expect(upsertSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source_type: "url",
+        source_url: "https://example.com/broken",
+        expected_revision: 1,
+      }),
+    );
 
     expect(await screen.findByText("YOAO-Plugins@def5678")).toBeInTheDocument();
     expect(await screen.findByText("Sunset 新版主题")).toBeInTheDocument();
@@ -4130,5 +4265,204 @@ describe("PluginMarketPage", () => {
         "/model-market?tab=registry&registry_view=projects",
       );
     }
+  });
+
+  it("hides legacy localStorage migration banner and never auto-uploads for non-super-admin", async () => {
+    window.localStorage.setItem(
+      "yoao:plugin-market:custom-catalog:v1",
+      JSON.stringify([
+        {
+          catalogId: "acme.legacy.fmt",
+          category: "format_adapter",
+          displayName: "Legacy Only Format",
+          installedFromUrl: "manual://acme.legacy.fmt",
+        },
+      ]),
+    );
+    const upsertSpy = vi.spyOn(pluginsApi, "upsertCustomCatalog").mockResolvedValue({} as never);
+
+    renderMarket("/plugins");
+
+    expect(await screen.findByText("插件目录")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "旧版浏览器目录迁移提示" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Legacy Only Format")).not.toBeInTheDocument();
+    expect(upsertSpy).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("yoao:plugin-market:custom-catalog:v1")).not.toBeNull();
+  });
+
+  it("lets super_admin preview and partially migrate legacy localStorage entries without losing unselected items", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-admin-mig",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+
+    window.localStorage.setItem(
+      "yoao:plugin-market:custom-catalog:v1",
+      JSON.stringify([
+        {
+          catalogId: "acme.mig.one",
+          category: "format_adapter",
+          displayName: "Migrate Item One",
+          installedFromUrl: "manual://acme.mig.one",
+        },
+        {
+          catalogId: "acme.mig.two",
+          category: "format_adapter",
+          displayName: "Migrate Item Two",
+          installedFromUrl: "https://github.com/acme/homepage-only",
+          homepage: "https://github.com/acme/homepage-only",
+        },
+      ]),
+    );
+
+    const published: Awaited<ReturnType<typeof pluginsApi.listCustomCatalog>> = [];
+    vi.spyOn(pluginsApi, "listCustomCatalog").mockImplementation(async () => [...published]);
+    const upsertSpy = vi
+      .spyOn(pluginsApi, "upsertCustomCatalog")
+      .mockImplementation(async (req) => {
+        const entry = {
+          id: `id-${req.catalog_id}`,
+          catalog_id: req.catalog_id ?? "acme.mig.one",
+          extension_point: (req.extension_point ?? "format_adapter") as "format_adapter",
+          source_type: req.source_type,
+          source_url: null,
+          normalized_source: null,
+          pinned_ref: null,
+          source_tier: "third_party" as const,
+          display_name: req.display_name ?? "Migrate Item One",
+          version: "1.0.0",
+          publisher: "团队自建",
+          license: "Proprietary",
+          summary: "",
+          homepage: req.homepage ?? null,
+          capabilities: ["format_adapter"],
+          match_plugin_ids: [req.catalog_id ?? "acme.mig.one"],
+          manifest_plugin_id: null,
+          runtime_format_id: null,
+          protocol_version: null,
+          artifact: null,
+          icon_data_url: null,
+          readme_markdown: null,
+          readme_markdown_zh_cn: null,
+          readme_markdown_en: null,
+          install_markdown: null,
+          install_markdown_zh_cn: null,
+          install_markdown_en: null,
+          projected_manifest: null,
+          files: [],
+          content_hash: "a".repeat(64),
+          has_valid_manifest: false,
+          install_eligible: false,
+          revision: 1,
+          created_by_id: "u-admin-mig",
+          updated_by_id: "u-admin-mig",
+          created_at: "2026-12-22T00:00:00Z",
+          updated_at: "2026-12-22T00:00:00Z",
+        };
+        published.push(entry);
+        return { outcome: "created", entry };
+      });
+
+    renderMarket("/plugins");
+
+    expect(
+      await screen.findByRole("region", { name: "旧版浏览器目录迁移提示" }),
+    ).toBeInTheDocument();
+    expect(upsertSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "预览并迁移旧目录记录" }));
+    const dialog = await screen.findByRole("dialog", { name: "迁移浏览器本地旧插件目录记录" });
+    expect(within(dialog).getByText("仅主页 · 无清单")).toBeInTheDocument();
+
+    const checkboxes = within(dialog).getAllByRole("checkbox");
+    expect(checkboxes).toHaveLength(2);
+    fireEvent.click(checkboxes[1]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /发布所选条目到平台目录（1）/ }));
+
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
+    expect(upsertSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source_type: "manual",
+        catalog_id: "acme.mig.one",
+      }),
+    );
+
+    const remainingRaw = window.localStorage.getItem("yoao:plugin-market:custom-catalog:v1");
+    expect(remainingRaw).not.toBeNull();
+    const remaining = JSON.parse(remainingRaw!);
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].catalogId).toBe("acme.mig.two");
+  });
+
+  it("matches platform custom format_adapter card to active catalog status when catalog_id differs from runtime_format_id", async () => {
+    vi.spyOn(pluginsApi, "listCustomCatalog").mockResolvedValue([
+      {
+        id: "entry-diff-1",
+        catalog_id: "acme.format.voc-custom",
+        extension_point: "format_adapter",
+        source_type: "url",
+        source_url: "https://github.com/acme/voc-custom",
+        normalized_source: "github:acme/voc-custom@main",
+        pinned_ref: "main",
+        source_tier: "third_party",
+        display_name: "ACME VOC Custom",
+        version: "1.0.0",
+        publisher: "ACME",
+        license: "MIT",
+        summary: "Custom VOC format",
+        homepage: "https://github.com/acme/voc-custom",
+        capabilities: ["import", "export"],
+        match_plugin_ids: ["acme-voc", "acme.format.voc-custom"],
+        manifest_plugin_id: "acme.format.voc-custom",
+        runtime_format_id: "acme-voc",
+        protocol_version: "yoao-format-adapter/v2",
+        artifact: null,
+        icon_data_url: null,
+        readme_markdown: "# ACME VOC",
+        readme_markdown_zh_cn: null,
+        readme_markdown_en: null,
+        install_markdown: null,
+        install_markdown_zh_cn: null,
+        install_markdown_en: null,
+        projected_manifest: null,
+        files: [],
+        content_hash: "d".repeat(64),
+        has_valid_manifest: true,
+        install_eligible: true,
+        revision: 1,
+        created_by_id: null,
+        updated_by_id: null,
+        created_at: "2026-12-22T00:00:00Z",
+        updated_at: "2026-12-22T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue([
+      {
+        extension_point: "format_adapter",
+        plugin_id: "acme-voc",
+        version: "1.0.0",
+        display_name: "ACME VOC Runtime",
+        description: null,
+        homepage: null,
+        source_tier: "third_party",
+        status: "active",
+        capabilities: ["import", "export"],
+        media_types: ["image"],
+      },
+    ]);
+
+    renderMarket("/plugins?view=enabled");
+
+    expect(await screen.findByText("ACME VOC Custom")).toBeInTheDocument();
   });
 });

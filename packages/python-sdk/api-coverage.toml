@@ -853,7 +853,10 @@ watched_tags = ["*"]
 "PUT /api/v1/settings/plugins/allowlists" = { status = "uncovered", reason = "not-implemented" }
 "DELETE /api/v1/settings/plugins/allowlists/{key}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/plugins/catalog" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/plugins/custom-catalog" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/plugins/catalog/sync" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugins/custom-catalog" = { status = "uncovered", reason = "not-implemented" }
+"DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/plugins/instances" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/plugins/instances/{extension_point}/{instance_id}/start" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/plugin-deployments/status" = { status = "uncovered", reason = "not-implemented" }

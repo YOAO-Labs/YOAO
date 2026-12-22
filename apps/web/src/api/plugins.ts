@@ -98,9 +98,83 @@ export interface RemotePluginCatalogSyncResponse extends RemotePluginCatalogResp
   unchanged_count: number;
 }
 
+export type CustomCatalogSourceType = "url" | "manual";
+
+export interface CustomPluginCatalogEntryOut {
+  id: string;
+  catalog_id: string;
+  extension_point: BackendPluginExtensionPoint;
+  source_type: CustomCatalogSourceType;
+  source_url: string | null;
+  normalized_source: string | null;
+  pinned_ref: string | null;
+  source_tier: "third_party";
+  display_name: string;
+  version: string;
+  publisher: string;
+  license: string;
+  summary: string;
+  homepage: string | null;
+  capabilities: string[];
+  match_plugin_ids: string[];
+  manifest_plugin_id: string | null;
+  runtime_format_id: string | null;
+  protocol_version: string | null;
+  artifact: string | null;
+  icon_data_url: string | null;
+  readme_markdown: string | null;
+  readme_markdown_zh_cn: string | null;
+  readme_markdown_en: string | null;
+  install_markdown: string | null;
+  install_markdown_zh_cn: string | null;
+  install_markdown_en: string | null;
+  projected_manifest: Record<string, unknown> | null;
+  files: DetectedPluginFileOut[];
+  content_hash: string;
+  has_valid_manifest: boolean;
+  install_eligible: boolean;
+  revision: number;
+  created_by_id: string | null;
+  updated_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomPluginCatalogUpsertRequest {
+  source_type: CustomCatalogSourceType;
+  source_url?: string | null;
+  catalog_id?: string | null;
+  extension_point?: BackendPluginExtensionPoint | null;
+  display_name?: string | null;
+  version?: string | null;
+  publisher?: string | null;
+  license?: string | null;
+  summary?: string | null;
+  homepage?: string | null;
+  artifact?: string | null;
+  capabilities?: string[] | null;
+  raw_manifest_json?: string | null;
+  expected_revision?: number | null;
+}
+
+export interface CustomPluginCatalogMutationResponse {
+  outcome: "created" | "updated" | "unchanged";
+  entry: CustomPluginCatalogEntryOut;
+}
+
 export const pluginsApi = {
   getCatalogStatus: () => apiClient.get<PublicPluginCatalogStatusItem[]>("/plugins/catalog-status"),
   getRemoteCatalog: () => apiClient.get<RemotePluginCatalogResponse>("/plugins/catalog"),
+  listCustomCatalog: () => apiClient.get<CustomPluginCatalogEntryOut[]>("/plugins/custom-catalog"),
+  upsertCustomCatalog: (payload: CustomPluginCatalogUpsertRequest) =>
+    apiClient.silentPost<CustomPluginCatalogMutationResponse>(
+      "/admin/plugins/custom-catalog",
+      payload,
+    ),
+  deleteCustomCatalog: (catalogId: string, expectedRevision: number) =>
+    apiClient.silentDelete<CustomPluginCatalogEntryOut>(
+      `/admin/plugins/custom-catalog/${encodeURIComponent(catalogId)}?expected_revision=${expectedRevision}`,
+    ),
   syncRemoteCatalog: (ref?: string) =>
     apiClient.silentPost<RemotePluginCatalogSyncResponse>(
       "/plugins/catalog/sync",

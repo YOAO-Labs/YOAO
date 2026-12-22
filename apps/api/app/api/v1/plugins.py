@@ -31,6 +31,10 @@ from app.modules.notifications.channel_store_postgres import (
     NotificationChannelStorePostgresData,
 )
 from app.services.audit import AuditAction, AuditService
+from app.services.custom_plugin_catalog import (
+    CustomPluginCatalogEntryOut,
+    CustomPluginCatalogStorePostgresData,
+)
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.mask_formats.catalog import registry as format_registry
@@ -1117,6 +1121,18 @@ async def get_official_plugin_catalog(
 ) -> RemotePluginCatalogResponse:
     """Return cached official remote plugin catalog snapshot."""
     return get_cached_official_plugin_catalog()
+
+
+@router.get(
+    "/custom-catalog",
+    response_model=list[CustomPluginCatalogEntryOut],
+)
+async def list_custom_plugin_catalog(
+    db: AsyncSession = Depends(get_db),
+    _user: IdentityActorFacts = Depends(get_current_user),
+) -> list[CustomPluginCatalogEntryOut]:
+    """Return platform-shared third-party custom plugin catalog entries."""
+    return await CustomPluginCatalogStorePostgresData(db).list_entries()
 
 
 @router.post(

@@ -706,7 +706,10 @@ export function PluginDetailView({
             >
               远程仓库已同步
             </Badge>
-          ) : item.installedFromUrl ? (
+          ) : (item.category !== "ui_theme" &&
+              item.category !== "workbench_preset" &&
+              item.isPlatformCustomCatalog) ||
+            item.installedFromUrl ? (
             <Badge variant="ai" dot>
               自定义目录插件
             </Badge>
@@ -758,17 +761,21 @@ export function PluginDetailView({
               />
             </div>
 
-            {item.installedFromUrl && onRemoveUrlPlugin && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => onRemoveUrlPlugin(item.catalogId)}
-              >
-                <Icon name="trash" size={13} />
-                从目录移除
-              </Button>
-            )}
+            {((item.category !== "ui_theme" &&
+              item.category !== "workbench_preset" &&
+              item.isPlatformCustomCatalog) ||
+              item.installedFromUrl) &&
+              onRemoveUrlPlugin && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onRemoveUrlPlugin(item.catalogId)}
+                >
+                  <Icon name="trash" size={13} />
+                  从目录移除
+                </Button>
+              )}
             {usageAction}
           </div>
         </div>

@@ -1,4 +1,5 @@
 import type {
+  CustomPluginCatalogEntryOut,
   DetectedPluginFileOut,
   RemoteCatalogPluginItemOut,
   RemotePluginCatalogResponse,
@@ -384,4 +385,85 @@ export function mergeRemoteAndStaticCatalog(
   }
 
   return merged;
+}
+
+export function customCatalogEntryToManifest(
+  entry: CustomPluginCatalogEntryOut,
+): StaticCatalogPluginManifest {
+  const categoryDefaults = DEFAULT_BACKEND_BINDING_META[entry.extension_point];
+  const remoteFiles = entry.files.length > 0 ? toDetectedPluginFiles(entry.files) : undefined;
+  const customReadmeLocales = buildLocalizedMarkdown({
+    zhCn: entry.readme_markdown_zh_cn,
+    en: entry.readme_markdown_en,
+    fallback: entry.readme_markdown,
+    fallbackLocale: inferFallbackDocLocale(entry.files, "README"),
+  });
+  const customInstallLocales = buildLocalizedMarkdown({
+    zhCn: entry.install_markdown_zh_cn,
+    en: entry.install_markdown_en,
+    fallback: entry.install_markdown,
+    fallbackLocale: inferFallbackDocLocale(entry.files, "INSTALL"),
+  });
+  const matchPluginIds = Array.from(
+    new Set(
+      [
+        ...(entry.runtime_format_id ? [entry.runtime_format_id] : []),
+        ...entry.match_plugin_ids,
+        ...(entry.manifest_plugin_id ? [entry.manifest_plugin_id] : []),
+        entry.catalog_id,
+      ].filter((id) => id.trim().length > 0),
+    ),
+  );
+  const projectedMediaTypes =
+    entry.projected_manifest &&
+    typeof entry.projected_manifest.extension === "object" &&
+    entry.projected_manifest.extension !== null &&
+    Array.isArray((entry.projected_manifest.extension as Record<string, unknown>).media_types)
+      ? ((entry.projected_manifest.extension as Record<string, unknown>).media_types as unknown[])
+          .map(String)
+          .filter(Boolean)
+      : undefined;
+
+  return {
+    catalogId: entry.catalog_id,
+    category: entry.extension_point,
+    scopeTier: entry.extension_point === "notification_channel" ? "personal" : "project",
+    displayName: entry.display_name,
+    version: entry.version,
+    publisher: entry.publisher,
+    license: entry.license,
+    sourceTier: "third_party",
+    summary: entry.summary,
+    capabilities: entry.capabilities,
+    homepage: entry.homepage ?? undefined,
+    brandIconSrc: entry.icon_data_url ?? undefined,
+    installedFromUrl: entry.source_url ?? undefined,
+    customReadmeMarkdown: entry.readme_markdown ?? undefined,
+    customReadmeLocales,
+    customInstallLocales,
+    customContentHash: entry.content_hash,
+    customRawManifestJson: entry.projected_manifest
+      ? JSON.stringify(entry.projected_manifest, null, 2)
+      : undefined,
+    isPlatformCustomCatalog: true,
+    customCatalogRevision: entry.revision,
+    customCatalogSourceType: entry.source_type,
+    customManifestPluginId: entry.manifest_plugin_id ?? undefined,
+    customRuntimeFormatId: entry.runtime_format_id ?? undefined,
+    hasValidManifest: entry.has_valid_manifest,
+    installEligible: entry.install_eligible,
+    remoteSourceUrl: entry.normalized_source ?? entry.source_url ?? undefined,
+    remoteFiles,
+    defaultArtifact: entry.artifact ?? undefined,
+    backendBinding: {
+      extensionPoint: entry.extension_point,
+      matchPluginIds,
+      supportsWebDirectRegistration: entry.extension_point !== "trainer",
+      mediaTypes: projectedMediaTypes,
+      cliInstallCommand: entry.artifact ? `yoao plugins install ${entry.artifact}` : undefined,
+      allowlistSettingHint: categoryDefaults.allowlistSettingHint,
+      projectActionLabel: categoryDefaults.projectActionLabel,
+      projectActionHref: categoryDefaults.projectActionHref,
+    },
+  };
 }

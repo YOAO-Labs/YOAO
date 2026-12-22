@@ -115,3 +115,26 @@
   - **Real Celery export** (`POST /api/v1/projects/{pid}/export?targets=lan-labelme-live`): `status=completed`, `export_render` delta = **1**, all `auth_headers == None`, ZIP downloaded & verified (`item_000.json`, `item_001.json`, `item_002.json`, etc.).
   - **Live reconnect & disconnect**: reconnecting retired adapter required `replace_existing` + `expected_installation_id` + `expected_revision` and minted fresh `installation_id`; retiring hid `lan-labelme-live` from project `/formats` while standalone service on `:18092` remained healthy (`GET /health -> 200`).
   - Design Gate screenshots inspected: `pr04a-connect-modal.png`, `pr04a-connect-identified.png`, `pr04a-connect-auth-required.png` (flat layout, semantic tokens, no nested cards).
+
+### 2026-12-22 — PR-05 平台自定义目录与旧记录迁移
+
+- **Alembic Migration (`bo0574` ← `bo0573`) & Runtime Grants**:
+  - Added `apps/api/alembic/sql/0574_custom_plugin_catalog.sql` and `apps/api/alembic/versions/0574_custom_plugin_catalog.py`; applied cleanly to both `yoao_wt_0afce056643c7cb2_test` and `yoao_wt_0afce056643c7cb2_dev`.
+  - Created `yoao_settings_v1.custom_plugin_catalog_entries` (`REVOKE ALL FROM PUBLIC`, `source_tier = 'third_party'` CHECK) and 4 `SECURITY DEFINER` routines (`list`, `get`, `upsert`, `delete` with `expected_revision` & idempotency).
+  - Updated `infra/docker/m2b-runtime-grants.sql`, `infra/docker/ordinary-runtime-verify.sql`, and `infra/docker/module-data-grants.sql` (`scripts/tests/test_grant_sql.py` 30/30 passed).
+  - Explicitly mounted `app.api.v1.admin_plugins` at `/api/v1/admin/plugins` in `apps/api/app/assembly/modules/platform.py` (verified exact paths `GET /api/v1/plugins/custom-catalog`, `POST /api/v1/admin/plugins/custom-catalog`, `DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}` with 0 duplicate `/plugins` prefix).
+- **Pre-change Baseline (`a5c5105e4`, `agent-browser` 2 sessions)**:
+  - Session A (`admin`) added manual entry `corp.format.legacy-demo` → written only to browser `localStorage["yoao:plugin-market:custom-catalog:v1"]` (`count=1`).
+  - Fresh blank Session B (`admin`) → `hasLegacyText=false`, `localStorageValue=null` (100% lost across browsers).
+- **Unit, Static & Contract Checks**:
+  - API (`yoao_wt_0afce056643c7cb2_test`): `pytest tests/test_custom_plugin_catalog.py tests/test_plugins_marketplace.py` → **42/42 passed** (RBAC 403 for pm/anno/viewer on writes, all-role read, idempotency, 409 revision conflict, official/builtin alias conflict, sensitive query/fragment/field rejection, theme rejection, manual info-only homepage isolation, official sync preservation, restricted LOGIN role direct-table-denied + functions-work).
+  - Web: `pnpm --filter web test src/pages/PluginMarket/PluginMarketPage.test.tsx src/pages/PluginMarket/UrlPluginInstallModal.test.tsx` → **51/51 passed**.
+  - `pnpm openapi:check` → **passed**; `pnpm codegen` → **passed**; `packages/python-sdk` `pytest tests/test_openapi_contract.py` → **15/15 passed**; `pnpm --filter web typecheck` → **0 errors**; `pnpm --filter web lint` → **0 errors**; `pytest scripts/tests/test_grant_sql.py` → **30/30 passed**.
+- **Live & Perf (`agent-browser` 2 isolated sessions on `dev:worktree` `:8100/:3100`)**:
+  - Legacy `localStorage` seeded with 3 entries (`acme.live.one`, `acme.live.two` homepage-only, `acme.live.conflict` pre-existing at rev 1).
+  - Non-super-admin (`anno`): `hasBanner=false`, `hasLegacyOne=false`, **0** auto-uploads, `lsLen=3` untouched, personal theme (`yoao.theme.github`) preserved across catalog operations.
+  - Super-admin (`admin`): saw migration strip, opened `LegacyCustomCatalogMigrationModal`, unchecked `acme.live.two`, published selected → `acme.live.one` published & removed from localStorage, `acme.live.conflict` reported 409 conflict with 「按修订 #1 覆盖重试」 button → retried & upgraded to rev 2 → only unselected `acme.live.two` remained in localStorage.
+  - Blank Session B (`pm`): `hasOne=true`, `hasConflictV2=true`, `hasTwo=false`, `hasBanner=false`, detail page read-only (`hasRemoveBtn=false`).
+  - Admin UI delete of `acme.live.one`: removed from API catalog while unselected localStorage entry & personal theme remained intact.
+  - Parallel network waterfall verified in API logs (`GET /plugins/catalog`, `GET /plugins/custom-catalog`, `GET /plugins/catalog-status` issued concurrently; **0** extra serial round-trips, **0** lost published items, **0** leaked unselected items, **0** sensitive fields stored).
+  - Design Gate screenshots inspected: `pr05-admin-banner.png`, `pr05-migration-modal.png`, `pr05-migration-conflict.png`, `pr05-custom-detail.png` (flat divided rows, semantic badges, zero nested cards; fixed manual custom entry normalizedSource so manual entries show `manual:<id>@v<ver>` instead of synthesized `github:yoao-labs/...`).

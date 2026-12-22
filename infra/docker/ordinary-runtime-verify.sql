@@ -307,6 +307,10 @@ BEGIN
         'yoao_labeling_v1.list_builtin_format_states()',
         'yoao_labeling_v1.get_builtin_format_state(text)',
         'yoao_labeling_v1.transition_builtin_format_state(jsonb)',
+        'yoao_settings_v1.list_custom_plugin_catalog_entries()',
+        'yoao_settings_v1.get_custom_plugin_catalog_entry(text)',
+        'yoao_settings_v1.upsert_custom_plugin_catalog_entry(jsonb)',
+        'yoao_settings_v1.delete_custom_plugin_catalog_entry(text,integer)',
         'public.prepare_image_export_scope(uuid,uuid,uuid,uuid,uuid[])',
         'public.image_export_scope_matches(uuid,uuid)'
     ] LOOP

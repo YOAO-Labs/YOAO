@@ -4,9 +4,11 @@ import type { PluginAssetApprovalState } from "@/api/adminInferencePlugins";
 import type { PluginDeployerStatusOut, PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import type { CustomThemePluginPreference } from "@/api/auth";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
+import type { CustomPluginCatalogEntryOut, CustomPluginCatalogUpsertRequest } from "@/api/plugins";
 import type { PluginSettingsResponse } from "@/api/pluginSettings";
 
 import type { SshManageTargetPrefill } from "./InferenceContainerDeployModal";
+import type { LegacyCustomCatalogCandidate } from "./legacyCustomCatalogMigration";
 import type { PluginDeployModalState } from "./PluginDeployJobViews";
 import type { GovernanceConfirmKind } from "./PluginMarketModals";
 import type {
@@ -16,13 +18,17 @@ import type {
   InstalledPluginEntry,
   NotificationChannelRegistrationPayload,
   PlatformRegisterPrefill,
-  StaticCatalogPluginManifest,
   TrainerRegistrationPayload,
   UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
 
 const UrlPluginInstallModal = lazy(() =>
   import("./UrlPluginInstallModal").then((m) => ({ default: m.UrlPluginInstallModal })),
+);
+const LegacyCustomCatalogMigrationModal = lazy(() =>
+  import("./LegacyCustomCatalogMigrationModal").then((m) => ({
+    default: m.LegacyCustomCatalogMigrationModal,
+  })),
 );
 const NotificationChannelBindModal = lazy(() =>
   import("./PluginMarketModals").then((m) => ({ default: m.NotificationChannelBindModal })),
@@ -76,7 +82,14 @@ export interface PluginMarketModalHostProps {
   installUrl: string;
   onCloseInstallUrl: () => void;
   onInstallPersonalTheme: (pref: CustomThemePluginPreference) => void;
-  onAddCatalogPlugin: (manifest: StaticCatalogPluginManifest) => void;
+  onAddCatalogPlugin: (request: CustomPluginCatalogUpsertRequest) => Promise<void>;
+
+  legacyMigrationOpen: boolean;
+  legacyCandidates: readonly LegacyCustomCatalogCandidate[];
+  existingCustomCatalog: readonly CustomPluginCatalogEntryOut[];
+  onCloseLegacyMigration: () => void;
+  onLegacyRemainingChanged: (remaining: LegacyCustomCatalogCandidate[]) => void;
+  onLegacyPublished: (count: number) => Promise<void> | void;
 
   bindChannelItem: UserNotificationChannelRecord | null;
   enablingRecommendedChannel: boolean;
@@ -162,6 +175,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
   } = props;
 
   const hasInstallModal = Boolean(installUrl);
+  const hasLegacyMigrationModal = isSuperAdmin && props.legacyMigrationOpen;
   const hasBindModal = bindChannelItem !== null;
   const hasRegisterModal = isSuperAdmin && Boolean(registerExtensionPoint);
   const hasDetailModal = Boolean(governanceDetailEntry || pendingInference);
@@ -171,6 +185,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
 
   if (
     !hasInstallModal &&
+    !hasLegacyMigrationModal &&
     !hasBindModal &&
     !hasRegisterModal &&
     !hasDetailModal &&
@@ -190,6 +205,17 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onClose={props.onCloseInstallUrl}
           onInstallPersonalTheme={props.onInstallPersonalTheme}
           onAddCatalogPlugin={props.onAddCatalogPlugin}
+        />
+      )}
+
+      {hasLegacyMigrationModal && (
+        <LegacyCustomCatalogMigrationModal
+          open
+          candidates={props.legacyCandidates}
+          existingCatalog={props.existingCustomCatalog}
+          onClose={props.onCloseLegacyMigration}
+          onRemainingChanged={props.onLegacyRemainingChanged}
+          onPublished={props.onLegacyPublished}
         />
       )}
 

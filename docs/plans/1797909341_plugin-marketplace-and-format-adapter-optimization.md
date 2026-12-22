@@ -1,6 +1,6 @@
 # 插件市场职责解耦与格式适配器即插即用实施计划
 
-> Status: 实施中（`PR-01`、`PR-02`、`PR-03`、`PR-04a`、`PR-04b` 已完成并提交；维护者已批准 `PR-01` 布局、`PR-02` 权限收回及首期 Phase 1 & 2 推进；当前进入 `PR-05`）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表执行隔离方案或实机验收已经全部完成。
+> Status: 实施中（`PR-01`、`PR-02`、`PR-03`、`PR-04a`、`PR-04b`、`PR-05` 已完成并提交；维护者已批准 `PR-01` 布局、`PR-02` 权限收回及首期 Phase 1 & 2 推进；当前进入跨仓前置与 `PR-06a`）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表执行隔离方案或实机验收已经全部完成。
 
 `/plugins` 只展示可选扩展。11 组内置格式默认可用，治理入口迁至 `/settings/system?tab=imports`。远端推理回程问题在实例详情处理，跨实例总览移至模型市场。官方外置与第三方 `format_adapter` 留在插件市场。**首期保留 HTTP 直连和容器安装，用户只需决定是安装插件，还是连接已有服务。** 运行方式由平台选择。
 
@@ -125,16 +125,16 @@ flowchart LR
 
 ## PR-05 平台自定义目录与旧记录迁移
 
-- [ ] **依赖与范围。** 依赖 `PR-03` 与 `PR-04a`。新增目录迁移和管理路由，在 [platform.py](../../apps/api/app/assembly/modules/platform.py) 明确挂载 `/admin/plugins`，避免被现有 `/plugins` 前缀重复拼接。调整 `api/v1/plugins.py`、[plugin_url_inspector.py](../../apps/api/app/services/plugin_url_inspector.py)、[plugin_catalog_sync.py](../../apps/api/app/services/plugin_catalog_sync.py) 的相关契约，Web 的 `api/plugins.ts`、`PluginMarketPage.tsx`、`UrlPluginInstallModal.tsx`、`PluginDetailView.tsx`、`pluginMarketTypes.ts`、`remoteCatalogMerge.ts` 及刷新调用方。
-- [ ] **读写分离。** 登录用户并行读取 `GET /api/v1/plugins/custom-catalog` 和官方目录。自定义项独立 DTO，服务端固定 `third_party`，不得写入官方缓存、同步差异或受信任部署候选。仅超管可通过 `POST /api/v1/admin/plugins/custom-catalog` 新增或按预期修订更新，通过 `DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}` 按修订删除。单卡刷新、批量刷新、删除和添加均执行同一授权，写入审计。删除目录项不卸载实例。个人 `ui_theme` 仅写本人的 `users.preferences`。
-- [ ] **数据边界。** `custom_plugin_catalog_entries` 保存目录 ID、扩展点、来源类型、可选规范来源、经允许字段投影的清单与显示信息、内容摘要、运行匹配 ID、操作者、修订号及时间。URL 来源沿用目录源名单和服务端预检，不继承格式端点的 LAN 豁免。拒绝含凭据、敏感查询参数或片段的来源，不保存整份预检响应、未筛选的扩展字典、原始密钥或部署令牌。手工条目单独校验，主页不视为清单；缺少有效清单时仅可作为目录信息，不代表获准部署。
-- [ ] **身份匹配。** 分离 `catalog_id`、`manifest.plugin_id` 和 `extension.format_id`，按扩展点及真实运行 ID 匹配 `/catalog-status` 和实例。保留官方、内置 ID 与别名优先权，冲突不得覆盖。验证 `yoao.format.labelme-json` 与 `labelme-json` 的对应关系。官方同步不得替换自定义查询结果。
-- [ ] **供安装复用的预览。** 将来源校验与目录写入分开。预览返回规范来源、制品身份、所需权限和是否具备安装条件，不授予执行权。`PR-06a` 从同一预览直接确认安装，自动保存对应的平台目录项；「仅添加到目录」不启动任何进程。旧条目迁移与目录刷新均不触发安装，不能把手工填写的主页推断为可信包源。
-- [ ] **旧记录处理。** 停止读写无账号归属的 `yoao:plugin-market:custom-catalog:v1` 作为当前目录。只有超管可打开本地迁移预览，逐项确认发布，绝不在登录时自动上传。区分 URL、`manual://`、只有主页及没有清单的旧条目。服务端重新校验；相同内容重复提交幂等，冲突不得覆盖已更新记录。只移除服务端确认成功且本地内容未变的条目；失败、未选、冲突和无法解析的记录保留并说明原因，全部处理后才删除旧键。普通账号不得展示或触发迁移。
-- [ ] **结果。** 超管添加的扩展可跨浏览器访问。个人主题、未确认的旧记录与平台目录互不混用，已登记格式的卡片显示正确运行状态。
-- [ ] **Unit。** 运行 `test_plugins_marketplace.py`，新增自定义目录存储与完整路由用例。覆盖所有写入口的角色拒绝、版本冲突、来源与清单脱敏、官方别名、不同格式 ID、同步后保留、重复迁移及部分失败。运行 `PluginMarketPage.test.tsx` 和新增 `UrlPluginInstallModal.test.tsx`。
-- [ ] **Live。** 用旧版真实添加 URL 与手工条目，再用同一浏览器升级。切换普通账号确认不展示，超管预览后仅选部分发布，制造一项冲突再重试。另一隔离会话验证已发布项、状态和只读权限。执行官方同步、单卡更新和删除，再核对未选记录与个人主题仍在。
-- [ ] **Perf。** 用相同目录清单对照旧版和新版的空白浏览器，检查网络瀑布、数据库投影及本地剩余条目。已发布项丢失、未确认项公开或误删、敏感字段落库、首屏新增串行请求轮次均须为 0。
+- [x] **依赖与范围。** 依赖 `PR-03` 与 `PR-04a`。新增目录迁移和管理路由，在 [platform.py](../../apps/api/app/assembly/modules/platform.py) 明确挂载 `/admin/plugins`，避免被现有 `/plugins` 前缀重复拼接。调整 `api/v1/plugins.py`、[plugin_url_inspector.py](../../apps/api/app/services/plugin_url_inspector.py)、[plugin_catalog_sync.py](../../apps/api/app/services/plugin_catalog_sync.py) 的相关契约，Web 的 `api/plugins.ts`、`PluginMarketPage.tsx`、`UrlPluginInstallModal.tsx`、`PluginDetailView.tsx`、`pluginMarketTypes.ts`、`remoteCatalogMerge.ts` 及刷新调用方。
+- [x] **读写分离。** 登录用户并行读取 `GET /api/v1/plugins/custom-catalog` 和官方目录。自定义项独立 DTO，服务端固定 `third_party`，不得写入官方缓存、同步差异或受信任部署候选。仅超管可通过 `POST /api/v1/admin/plugins/custom-catalog` 新增或按预期修订更新，通过 `DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}` 按修订删除。单卡刷新、批量刷新、删除和添加均执行同一授权，写入审计。删除目录项不卸载实例。个人 `ui_theme` 仅写本人的 `users.preferences`。
+- [x] **数据边界。** `custom_plugin_catalog_entries` 保存目录 ID、扩展点、来源类型、可选规范来源、经允许字段投影的清单与显示信息、内容摘要、运行匹配 ID、操作者、修订号及时间。URL 来源沿用目录源名单和服务端预检，不继承格式端点的 LAN 豁免。拒绝含凭据、敏感查询参数或片段的来源，不保存整份预检响应、未筛选的扩展字典、原始密钥或部署令牌。手工条目单独校验，主页不视为清单；缺少有效清单时仅可作为目录信息，不代表获准部署。
+- [x] **身份匹配。** 分离 `catalog_id`、`manifest.plugin_id` 和 `extension.format_id`，按扩展点及真实运行 ID 匹配 `/catalog-status` 和实例。保留官方、内置 ID 与别名优先权，冲突不得覆盖。验证 `yoao.format.labelme-json` 与 `labelme-json` 的对应关系。官方同步不得替换自定义查询结果。
+- [x] **供安装复用的预览。** 将来源校验与目录写入分开。预览返回规范来源、制品身份、所需权限和是否具备安装条件，不授予执行权。`PR-06a` 从同一预览直接确认安装，自动保存对应的平台目录项；「仅添加到目录」不启动任何进程。旧条目迁移与目录刷新均不触发安装，不能把手工填写的主页推断为可信包源。
+- [x] **旧记录处理。** 停止读写无账号归属的 `yoao:plugin-market:custom-catalog:v1` 作为当前目录。只有超管可打开本地迁移预览，逐项确认发布，绝不在登录时自动上传。区分 URL、`manual://`、只有主页及没有清单的旧条目。服务端重新校验；相同内容重复提交幂等，冲突不得覆盖已更新记录。只移除服务端确认成功且本地内容未变的条目；失败、未选、冲突和无法解析的记录保留并说明原因，全部处理后才删除旧键。普通账号不得展示或触发迁移。
+- [x] **结果。** 超管添加的扩展可跨浏览器访问。个人主题、未确认的旧记录与平台目录互不混用，已登记格式的卡片显示正确运行状态。
+- [x] **Unit。** 运行 `test_plugins_marketplace.py`，新增自定义目录存储与完整路由用例。覆盖所有写入口的角色拒绝、版本冲突、来源与清单脱敏、官方别名、不同格式 ID、同步后保留、重复迁移及部分失败。运行 `PluginMarketPage.test.tsx` 和新增 `UrlPluginInstallModal.test.tsx`。
+- [x] **Live。** 用旧版真实添加 URL 与手工条目，再用同一浏览器升级。切换普通账号确认不展示，超管预览后仅选部分发布，制造一项冲突再重试。另一隔离会话验证已发布项、状态和只读权限。执行官方同步、单卡更新和删除，再核对未选记录与个人主题仍在。
+- [x] **Perf。** 用相同目录清单对照旧版和新版的空白浏览器，检查网络瀑布、数据库投影及本地剩余条目。已发布项丢失、未确认项公开或误删、敏感字段落库、首屏新增串行请求轮次均须为 0。
 
 ## PR-06a SDK 样例与一键容器安装
 

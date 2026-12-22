@@ -411,8 +411,8 @@ export function FormatAdapterConnectModal({
             </Button>
           </div>
           <p id={`${urlId}-hint`} className={REGISTER_HINT_CLASS}>
-            支持直接填写 <span className="font-mono">IP:port</span>（自动补全{" "}
-            <span className="font-mono">http://</span>
+            支持直接填写 <span className="text-foreground">IP:port</span>（自动补全{" "}
+            <span className="text-foreground">http://</span>
             ）。局域网模式下私网与本机服务免令牌直连；严格模式须先配置令牌并在{" "}
             <Link
               to="/settings/system#plugin-egress-allowlists"

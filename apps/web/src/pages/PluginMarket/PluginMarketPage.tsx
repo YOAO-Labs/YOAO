@@ -38,6 +38,8 @@ import {
 } from "@/api/pluginSettings";
 import {
   pluginsApi,
+  type CustomPluginCatalogEntryOut,
+  type CustomPluginCatalogUpsertRequest,
   type ManageablePluginInstanceOut,
   type RemotePluginCatalogResponse,
   type RemotePluginCatalogSyncResponse,
@@ -55,6 +57,10 @@ import { userPreferencesQueryKey } from "@/pages/Workbench/state/useUserPreferen
 
 import { customPrefToCatalogItem } from "./ActiveThemePluginHost";
 import type { SshManageTargetPrefill } from "./InferenceContainerDeployModal";
+import {
+  readLegacyCustomCatalogCandidates,
+  type LegacyCustomCatalogCandidate,
+} from "./legacyCustomCatalogMigration";
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
 import { PluginCatalogView } from "./PluginCatalogView";
 import type { PluginContainerDeployTarget, PluginDeployModalState } from "./PluginDeployJobViews";
@@ -66,10 +72,10 @@ import {
   ADMIN_FORMAT_ADAPTERS_QUERY_KEY,
   ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
   ADMIN_TRAINER_PLUGINS_QUERY_KEY,
-  CUSTOM_URL_PLUGINS_QUERY_KEY,
   INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
   MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY,
   PLUGIN_CATALOG_STATUS_QUERY_KEY,
+  PLUGIN_CUSTOM_CATALOG_QUERY_KEY,
   PLUGIN_MARKET_URL_DEFAULTS,
   PLUGIN_REMOTE_CATALOG_QUERY_KEY,
   RECOMMENDED_EXTERNAL_NOTIFICATION_EVENTS,
@@ -94,8 +100,8 @@ import {
   type UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
 import type { TrackedStartJobBanner } from "./ProjectAdminInstancesTab";
-import { mergeRemoteAndStaticCatalog } from "./remoteCatalogMerge";
-import { toCatalogManifestFromUrl, toCustomThemePreference } from "./UrlPluginInstallModal";
+import { customCatalogEntryToManifest, mergeRemoteAndStaticCatalog } from "./remoteCatalogMerge";
+import { toCustomThemePreference } from "./UrlPluginInstallModal";
 
 const PluginDetailView = lazy(() =>
   import("./PluginDetailView").then((m) => ({ default: m.PluginDetailView })),
@@ -112,32 +118,18 @@ const DEFAULT_PERSONAL_PREFS: PersonalPluginPreferencesState = {
   installed_frontend_plugins: [],
 };
 
-const CUSTOM_CATALOG_STORAGE_KEY = "yoao:plugin-market:custom-catalog:v1";
-
-function loadStoredCustomCatalogPlugins(): StaticCatalogPluginManifest[] {
-  try {
-    const raw = window.localStorage.getItem(CUSTOM_CATALOG_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StaticCatalogPluginManifest[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveStoredCustomCatalogPlugins(items: StaticCatalogPluginManifest[]): void {
-  try {
-    window.localStorage.setItem(CUSTOM_CATALOG_STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    return;
-  }
-}
-
-type RefreshableThirdPartyTarget = {
-  store: "theme_pref" | "session_catalog";
-  item: StaticCatalogPluginManifest;
-  sourceUrl: string;
-};
+type RefreshableThirdPartyTarget =
+  | {
+      store: "theme_pref";
+      item: StaticCatalogPluginManifest;
+      sourceUrl: string;
+    }
+  | {
+      store: "platform_catalog";
+      item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>;
+      sourceUrl: string;
+      expectedRevision: number;
+    };
 
 type ThirdPartyRefreshOutcome =
   | {
@@ -150,7 +142,7 @@ type ThirdPartyRefreshOutcome =
       kind: "updated_catalog";
       oldId: string;
       displayName: string;
-      manifest: StaticCatalogPluginManifest;
+      entry: CustomPluginCatalogEntryOut;
     }
   | {
       kind: "failed";
@@ -167,6 +159,21 @@ async function inspectThirdPartyTarget(
   target: RefreshableThirdPartyTarget,
 ): Promise<ThirdPartyRefreshOutcome> {
   try {
+    if (target.store === "platform_catalog") {
+      const res = await pluginsApi.upsertCustomCatalog({
+        source_type: "url",
+        source_url: target.sourceUrl,
+        catalog_id: target.item.catalogId,
+        extension_point: target.item.category,
+        expected_revision: target.expectedRevision,
+      });
+      return {
+        kind: "updated_catalog",
+        oldId: target.item.catalogId,
+        displayName: res.entry.display_name,
+        entry: res.entry,
+      };
+    }
     const res = await pluginsApi.inspectUrl(target.sourceUrl);
     if (!res.ok || !res.manifest) {
       return {
@@ -175,35 +182,19 @@ async function inspectThirdPartyTarget(
         reason: res.message ?? res.title ?? "远程更新插件信息失败",
       };
     }
-    if (target.store === "theme_pref") {
-      const pref = toCustomThemePreference(res);
-      if (!pref) {
-        return {
-          kind: "failed",
-          displayName: target.item.displayName,
-          reason: "远端清单不再包含有效的声明式主题色板",
-        };
-      }
-      return {
-        kind: "updated_theme",
-        oldId: target.item.catalogId,
-        displayName: pref.display_name,
-        pref,
-      };
-    }
-    const manifest = toCatalogManifestFromUrl(res);
-    if (!manifest) {
+    const pref = toCustomThemePreference(res);
+    if (!pref) {
       return {
         kind: "failed",
         displayName: target.item.displayName,
-        reason: "远端清单类型与当前插件不兼容",
+        reason: "远端清单不再包含有效的声明式主题色板",
       };
     }
     return {
-      kind: "updated_catalog",
+      kind: "updated_theme",
       oldId: target.item.catalogId,
-      displayName: manifest.displayName,
-      manifest,
+      displayName: pref.display_name,
+      pref,
     };
   } catch (err) {
     return {
@@ -385,12 +376,23 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     staleTime: 5 * 60_000,
   });
 
-  const customUrlPluginsKey = CUSTOM_URL_PLUGINS_QUERY_KEY(actor.userId);
-  const customUrlPluginsQ = useQuery({
-    queryKey: customUrlPluginsKey,
-    queryFn: async (): Promise<StaticCatalogPluginManifest[]> => loadStoredCustomCatalogPlugins(),
+  const customCatalogQ = useQuery({
+    queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY,
+    queryFn: () => pluginsApi.listCustomCatalog(),
     staleTime: 60_000,
   });
+
+  const [legacyCandidates, setLegacyCandidates] = useState<LegacyCustomCatalogCandidate[]>(() =>
+    isSuperAdmin ? readLegacyCustomCatalogCandidates() : [],
+  );
+  const [legacyMigrationOpen, setLegacyMigrationOpen] = useState(false);
+
+  useEffect(() => {
+    setLegacyCandidates(isSuperAdmin ? readLegacyCustomCatalogCandidates() : []);
+    if (!isSuperAdmin) {
+      setLegacyMigrationOpen(false);
+    }
+  }, [isSuperAdmin]);
 
   const userChannelsKey = USER_NOTIFICATION_CHANNELS_QUERY_KEY(actor.userId);
   const userChannelsQ = useQuery({
@@ -443,7 +445,14 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     () => (personalPrefs.custom_url_plugins ?? []).map(customPrefToCatalogItem),
     [personalPrefs.custom_url_plugins],
   );
-  const sessionUrlPlugins = useMemo(() => customUrlPluginsQ.data ?? [], [customUrlPluginsQ.data]);
+  const platformCustomCatalogEntries = useMemo(
+    () => customCatalogQ.data ?? [],
+    [customCatalogQ.data],
+  );
+  const platformCustomCatalogItems = useMemo(
+    () => platformCustomCatalogEntries.map(customCatalogEntryToManifest),
+    [platformCustomCatalogEntries],
+  );
   const officialCatalogItems = useMemo(
     () => mergeRemoteAndStaticCatalog(remoteCatalogQ.data, OFFICIAL_PLUGIN_CATALOG),
     [remoteCatalogQ.data],
@@ -451,14 +460,19 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const allCatalogItems = useMemo(() => {
     const seen = new Set<string>();
     const combined: StaticCatalogPluginManifest[] = [];
-    for (const item of [...persistedUrlThemes, ...sessionUrlPlugins, ...officialCatalogItems]) {
-      if (!seen.has(item.catalogId)) {
-        seen.add(item.catalogId);
+    for (const item of [
+      ...officialCatalogItems,
+      ...persistedUrlThemes,
+      ...platformCustomCatalogItems,
+    ]) {
+      const normalizedId = item.catalogId.toLowerCase();
+      if (!seen.has(normalizedId)) {
+        seen.add(normalizedId);
         combined.push(item);
       }
     }
     return combined;
-  }, [persistedUrlThemes, sessionUrlPlugins, officialCatalogItems]);
+  }, [officialCatalogItems, persistedUrlThemes, platformCustomCatalogItems]);
 
   const selectedPluginItem = useMemo(
     () =>
@@ -743,14 +757,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     void persistPersonalPrefs(next, msg);
   };
 
-  const upsertCustomUrlPlugin = (manifest: StaticCatalogPluginManifest) => {
-    queryClient.setQueryData<StaticCatalogPluginManifest[]>(customUrlPluginsKey, (prev = []) => {
-      const next = [manifest, ...prev.filter((item) => item.catalogId !== manifest.catalogId)];
-      saveStoredCustomCatalogPlugins(next);
-      return next;
-    });
-  };
-
   const handleInstallUrlPersonalTheme = (pref: CustomThemePluginPreference) => {
     const existingCustom = personalPrefs.custom_url_plugins ?? [];
     const nextCustom = [pref, ...existingCustom.filter((c) => c.plugin_id !== pref.plugin_id)];
@@ -766,27 +772,61 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     );
   };
 
-  const handleAddCatalogPlugin = (manifest: StaticCatalogPluginManifest) => {
-    upsertCustomUrlPlugin(manifest);
-    const isFormat = manifest.category === "format_adapter";
+  const handleAddCatalogPlugin = async (request: CustomPluginCatalogUpsertRequest) => {
+    const res = await pluginsApi.upsertCustomCatalog(request);
+    await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
+    await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+    const entry = res.entry;
+    const isFormat = entry.extension_point === "format_adapter";
     patchUrl(
-      { installUrl: "", plugin: manifest.catalogId, pTab: isFormat ? "readme" : "setup" },
+      { installUrl: "", plugin: entry.catalog_id, pTab: isFormat ? "readme" : "setup" },
       { replace: false },
     );
-    const msg = isFormat
-      ? `已将格式插件「${manifest.displayName}」添加到目录，可直接点击「连接已有服务」接入`
-      : `已将插件「${manifest.displayName}」添加到目录，可在详情页「部署与启动」中完成部署`;
+    const msg =
+      res.outcome === "unchanged"
+        ? `平台目录已存在相同版本的「${entry.display_name}」`
+        : isFormat
+          ? `已将格式插件「${entry.display_name}」添加到平台目录，可直接点击「连接已有服务」接入`
+          : `已将插件「${entry.display_name}」添加到平台目录，可在详情页「部署与启动」中完成部署`;
     setPoliteNotice(msg);
     pushToast({ msg, kind: "success" });
   };
 
   const handleRemoveUrlPlugin = (catalogId: string) => {
     const target = allCatalogItems.find((item) => item.catalogId === catalogId);
-    queryClient.setQueryData<StaticCatalogPluginManifest[]>(customUrlPluginsKey, (prev = []) => {
-      const next = prev.filter((item) => item.catalogId !== catalogId);
-      saveStoredCustomCatalogPlugins(next);
-      return next;
-    });
+    if (
+      target &&
+      target.category !== "ui_theme" &&
+      target.category !== "workbench_preset" &&
+      target.isPlatformCustomCatalog
+    ) {
+      if (!isSuperAdmin) return;
+      void (async () => {
+        try {
+          await pluginsApi.deleteCustomCatalog(target.catalogId, target.customCatalogRevision ?? 1);
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
+          patchUrl({ plugin: "", pTab: "readme" });
+          const msg = `已从平台目录移除「${target.displayName}」（已运行的插件实例不受影响）`;
+          setPoliteNotice(msg);
+          pushToast({ msg, kind: "success" });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) {
+            await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
+            pushToast({
+              msg: "目录条目修订号已变更，已刷新最新目录，请重试。",
+              kind: "warning",
+            });
+            return;
+          }
+          pushToast({
+            msg: err instanceof Error ? err.message : "移除平台目录项失败，请稍后重试",
+            kind: "error",
+          });
+        }
+      })();
+      return;
+    }
+
     const nextCustom = (personalPrefs.custom_url_plugins ?? []).filter(
       (item) => item.plugin_id !== catalogId,
     );
@@ -799,7 +839,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       custom_url_plugins: nextCustom,
     };
     patchUrl({ plugin: "", pTab: "readme" });
-    void persistPersonalPrefs(next, `已移除 URL 插件「${target?.displayName ?? catalogId}」`);
+    void persistPersonalPrefs(next, `已移除个人主题「${target?.displayName ?? catalogId}」`);
   };
 
   const handleUpdateAllPlugins = async () => {
@@ -818,19 +858,26 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           thirdPartyTargets.push({ store: "theme_pref", item, sourceUrl: item.installedFromUrl });
         }
       }
-      for (const item of sessionUrlPlugins) {
-        if (
-          item.installedFromUrl &&
-          !item.installedFromUrl.startsWith("manual://") &&
-          !seenIds.has(item.catalogId)
-        ) {
-          seenIds.add(item.catalogId);
-          thirdPartyTargets.push({
-            store: "session_catalog",
-            item,
-            sourceUrl: item.installedFromUrl,
-          });
+      if (isSuperAdmin) {
+        for (const item of platformCustomCatalogItems) {
+          if (
+            item.category !== "ui_theme" &&
+            item.category !== "workbench_preset" &&
+            item.customCatalogSourceType === "url" &&
+            item.installedFromUrl &&
+            !seenIds.has(item.catalogId)
+          ) {
+            seenIds.add(item.catalogId);
+            thirdPartyTargets.push({
+              store: "platform_catalog",
+              item,
+              sourceUrl: item.installedFromUrl,
+              expectedRevision: item.customCatalogRevision ?? 1,
+            });
+          }
         }
+      } else {
+        void queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
       }
 
       const officialPromise: Promise<OfficialUpdateOutcome> = isManager
@@ -940,21 +987,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       }
 
       if (updatedCatalogs.length > 0) {
-        const replacedOldIds = new Set(updatedCatalogs.map((entry) => entry.oldId));
-        const newIds = new Set(updatedCatalogs.map((entry) => entry.manifest.catalogId));
-        queryClient.setQueryData<StaticCatalogPluginManifest[]>(
-          customUrlPluginsKey,
-          (prev = []) => {
-            const next = [
-              ...updatedCatalogs.map((entry) => entry.manifest),
-              ...prev.filter(
-                (entry) => !replacedOldIds.has(entry.catalogId) && !newIds.has(entry.catalogId),
-              ),
-            ];
-            saveStoredCustomCatalogPlugins(next);
-            return next;
-          },
-        );
+        await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
       }
 
       const thirdTotal = thirdPartyTargets.length;
@@ -1071,13 +1104,25 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
 
   const handleRefreshCustomUrlPlugin = async (item: StaticCatalogPluginManifest) => {
     if (!item.installedFromUrl || item.installedFromUrl.startsWith("manual://")) return;
+    if (item.category !== "ui_theme" && (!isSuperAdmin || item.category === "workbench_preset")) {
+      return;
+    }
     setRefreshingCustomPluginId(item.catalogId);
     try {
-      const outcome = await inspectThirdPartyTarget({
-        store: item.category === "ui_theme" ? "theme_pref" : "session_catalog",
-        item,
-        sourceUrl: item.installedFromUrl,
-      });
+      const outcome = await inspectThirdPartyTarget(
+        item.category === "ui_theme"
+          ? {
+              store: "theme_pref",
+              item,
+              sourceUrl: item.installedFromUrl,
+            }
+          : {
+              store: "platform_catalog",
+              item,
+              sourceUrl: item.installedFromUrl,
+              expectedRevision: item.customCatalogRevision ?? 1,
+            },
+      );
       if (outcome.kind === "failed") {
         pushToast({ msg: outcome.reason, kind: "error" });
         return;
@@ -1105,23 +1150,11 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         return;
       }
 
-      queryClient.setQueryData<StaticCatalogPluginManifest[]>(customUrlPluginsKey, (prev = []) => {
-        const next = [
-          outcome.manifest,
-          ...prev.filter(
-            (p) => p.catalogId !== item.catalogId && p.catalogId !== outcome.manifest.catalogId,
-          ),
-        ];
-        saveStoredCustomCatalogPlugins(next);
-        return next;
-      });
-      if (outcome.manifest.catalogId !== item.catalogId) {
-        patchUrl({ plugin: outcome.manifest.catalogId });
-      }
-      const hashSuffix = outcome.manifest.customContentHash
-        ? `（${outcome.manifest.customContentHash.slice(0, 12)}）`
+      await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
+      const hashSuffix = outcome.entry.content_hash
+        ? `（${outcome.entry.content_hash.slice(0, 12)}）`
         : "";
-      const msg = `已更新插件「${outcome.manifest.displayName}」至 v${outcome.manifest.version}${hashSuffix}`;
+      const msg = `已更新平台目录插件「${outcome.entry.display_name}」至 v${outcome.entry.version}${hashSuffix}`;
       setPoliteNotice(msg);
       pushToast({ msg, kind: "success" });
     } finally {
@@ -2668,17 +2701,32 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             onStartInstance={(inst) => void handleStartManageableInstance(inst)}
             onOpenRegister={openRegisterModal}
             onOpenDeploy={isSuperAdmin ? openDeployModal : undefined}
-            onRemoveUrlPlugin={handleRemoveUrlPlugin}
+            onRemoveUrlPlugin={
+              selectedPluginItem.category === "ui_theme" ||
+              (isSuperAdmin &&
+                selectedPluginItem.category !== "workbench_preset" &&
+                selectedPluginItem.isPlatformCustomCatalog)
+                ? handleRemoveUrlPlugin
+                : undefined
+            }
             onRefreshInferenceRuntime={refreshInferenceDetail}
             onRefreshRemotePlugin={
+              selectedPluginItem.category === "ui_theme" &&
               selectedPluginItem.installedFromUrl &&
               !selectedPluginItem.installedFromUrl.startsWith("manual://")
                 ? () => void handleRefreshCustomUrlPlugin(selectedPluginItem)
-                : !selectedPluginItem.installedFromUrl &&
-                    selectedPluginItem.sourceTier === "official" &&
-                    isManager
-                  ? () => void handleSyncRemoteCatalog()
-                  : undefined
+                : isSuperAdmin &&
+                    selectedPluginItem.category !== "ui_theme" &&
+                    selectedPluginItem.category !== "workbench_preset" &&
+                    selectedPluginItem.isPlatformCustomCatalog &&
+                    selectedPluginItem.customCatalogSourceType === "url" &&
+                    selectedPluginItem.installedFromUrl
+                  ? () => void handleRefreshCustomUrlPlugin(selectedPluginItem)
+                  : !selectedPluginItem.installedFromUrl &&
+                      selectedPluginItem.sourceTier === "official" &&
+                      isManager
+                    ? () => void handleSyncRemoteCatalog()
+                    : undefined
             }
             refreshingRemotePlugin={
               selectedPluginItem.installedFromUrl
@@ -2742,6 +2790,30 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               </div>
             }
           />
+
+          {isSuperAdmin && topView === "plugins" && legacyCandidates.length > 0 && (
+            <div
+              role="region"
+              aria-label="旧版浏览器目录迁移提示"
+              className="flex flex-wrap items-center justify-between gap-2 border-y border-status-warning bg-status-warning-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-warning"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <Icon name="warning" size={14} className="shrink-0" />
+                <span className="font-sans tabular-nums">
+                  检测到当前浏览器本地保留 {legacyCandidates.length}{" "}
+                  条旧版自定义目录记录（不再自动读取或上传）。
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                onClick={() => setLegacyMigrationOpen(true)}
+              >
+                预览并迁移旧目录记录
+              </Button>
+            </div>
+          )}
 
           {isManager && topView === "instances" ? (
             <Suspense
@@ -2886,6 +2958,18 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         onCloseInstallUrl={() => patchUrl({ installUrl: "" })}
         onInstallPersonalTheme={handleInstallUrlPersonalTheme}
         onAddCatalogPlugin={handleAddCatalogPlugin}
+        legacyMigrationOpen={legacyMigrationOpen}
+        legacyCandidates={legacyCandidates}
+        existingCustomCatalog={platformCustomCatalogEntries}
+        onCloseLegacyMigration={() => setLegacyMigrationOpen(false)}
+        onLegacyRemainingChanged={setLegacyCandidates}
+        onLegacyPublished={async (count) => {
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+          const msg = `已发布 ${count} 条旧目录记录到平台共享目录`;
+          setPoliteNotice(msg);
+          pushToast({ msg, kind: "success" });
+        }}
         bindChannelItem={bindChannelItem}
         enablingRecommendedChannel={enablingRecommendedChannel}
         onCloseBind={() => patchUrl({ bind: "" })}

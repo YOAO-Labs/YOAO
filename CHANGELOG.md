@@ -40,6 +40,9 @@
 
 ### Added
 
+- 平台共享自定义插件目录持久化与旧本地目录迁移（前向 Alembic 迁移 `bo0574`）：
+  - 新增 `GET /api/v1/plugins/custom-catalog`（全登录角色并行只读，固定 `third_party` 投影，不含凭据或敏感参数）、`POST /api/v1/admin/plugins/custom-catalog` 与 `DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}`（仅超管、显式挂载于 `/api/v1/admin/plugins`、支持 `expected_revision` 乐观并发、审计日志与官方/内置标识冲突拦截）；同步 `infra/docker/{m2b-runtime-grants,ordinary-runtime-verify,module-data-grants}.sql` 最小权限授权。
+  - 停止将无账号归属的 `localStorage`（`yoao:plugin-market:custom-catalog:v1`）作为当前插件目录，改为仅向超级管理员提供手动「预览并迁移旧目录记录」弹窗（支持部分勾选、冲突修订覆盖重试，仅清理服务端已确认且本地未变更的条目，不自动上传也不向普通角色展示）；区分 `catalog_id`、`manifest.plugin_id` 与 `extension.format_id`，确保自定义格式卡片准确匹配运行态状态且个人主题仍严格隔离于账号偏好。
 - 格式适配器局域网免认证接入、可选认证与安装身份冻结（前向 Alembic 迁移 `bo0573`）：
   - 新增 `POST /api/v1/admin/format-adapters/connect/inspect` 无状态地址识别接口，支持裸 `IP:port` 自动补 `http://` 探测 `yoao-format-adapter/v1` 与 `v2` 服务；「连接已有服务」在启用局域网双开关（`PLUGIN_SECURITY_PROFILE=lan` + `PLUGIN_LAN_POLICY_ENABLED=true`）且目标为私网/回环时支持仅填地址单步连接，无需预先配置 `FORMAT_ADAPTER_ENCRYPTION_KEY`。
   - 新增格式适配器专属回环白名单 `FORMAT_ADAPTER_LOOPBACK_HOST_ALLOWLIST`（并在「设置 → 插件安全」中支持独立读写与重置），严格档下独立区分回环与明文 HTTP 授权；接入 `host_guard` 拨号期全地址校验与容器回环排障提示。
