@@ -13,6 +13,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import time
 from typing import Any
 from uuid import UUID
@@ -662,7 +663,7 @@ def _can_reuse_existing_venv(
     venv_dir: Path,
     *,
     lockfile_sha256: str,
-    python_preference: str | None,
+    interpreter: str,
 ) -> bool:
     if not venv_dir.is_dir() or venv_dir.is_symlink():
         return False
@@ -678,36 +679,23 @@ def _can_reuse_existing_venv(
     except OSError:
         return False
 
-    normalized_pref = (
-        str(Path(python_preference).expanduser().resolve())
-        if python_preference and Path(python_preference).expanduser().is_absolute()
-        else (python_preference.strip() if python_preference else None)
-    )
     current_fp = _read_pyvenv_fingerprint(venv_dir)
     if current_fp["pyvenv_home"] and not Path(current_fp["pyvenv_home"]).is_dir():
         return False
 
     meta_path = venv_dir / _VENV_META_FILENAME
-    if meta_path.is_file() and not meta_path.is_symlink():
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-        if not isinstance(meta, dict):
-            return False
-        if meta.get("lockfile_sha256") != lockfile_sha256:
-            return False
-        if meta.get("python_preference") != normalized_pref:
-            return False
-        if meta.get("base_python") != current_fp["base_python"]:
-            return False
-        if meta.get("pyvenv_home") != current_fp["pyvenv_home"]:
-            return False
-        if meta.get("pyvenv_version") != current_fp["pyvenv_version"]:
-            return False
-        return True
-
-    return normalized_pref is None
+    if not meta_path.is_file() or meta_path.is_symlink():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return meta == {
+        "lockfile_sha256": lockfile_sha256,
+        "interpreter": interpreter,
+        "version": list(sys.version_info[:3]),
+        **current_fp,
+    }
 
 
 def ensure_isolated_venv(
@@ -717,15 +705,15 @@ def ensure_isolated_venv(
     lockfile_sha256: str,
     *,
     uv_bin: str | None = None,
-    python_preference: str | None = None,
     run_fn: Any = subprocess.run,
 ) -> tuple[Path, bool]:
     _check_non_root_runtime()
+    interpreter = str(Path(sys.executable).resolve())
     py_exe = venv_python_path(venv_dir)
     if _can_reuse_existing_venv(
         venv_dir,
         lockfile_sha256=lockfile_sha256,
-        python_preference=python_preference,
+        interpreter=interpreter,
     ):
         return py_exe, False
 
@@ -733,11 +721,6 @@ def ensure_isolated_venv(
     if not resolved_uv:
         raise UvPluginError("当前主机未安装 uv，无法创建独立 Python 虚拟环境")
 
-    normalized_pref = (
-        str(Path(python_preference).expanduser().resolve())
-        if python_preference and Path(python_preference).expanduser().is_absolute()
-        else (python_preference.strip() if python_preference else None)
-    )
     staging_dir = venv_dir.parent / f".{venv_dir.name}.staging-{os.getpid()}"
     if staging_dir.exists():
         shutil.rmtree(staging_dir, ignore_errors=True)
@@ -765,11 +748,16 @@ def ensure_isolated_venv(
     }
     clean_env["UV_PROJECT_ENVIRONMENT"] = str(staging_dir)
 
-    venv_cmd = [resolved_uv, "venv", "--no-project", "--relocatable"]
-    if normalized_pref:
-        clean_env["UV_PYTHON"] = normalized_pref
-        venv_cmd.extend(["--python", normalized_pref])
-    venv_cmd.append(str(staging_dir))
+    clean_env["UV_PYTHON"] = interpreter
+    venv_cmd = [
+        resolved_uv,
+        "venv",
+        "--no-project",
+        "--relocatable",
+        "--python",
+        interpreter,
+        str(staging_dir),
+    ]
 
     try:
         create_proc = run_fn(
@@ -830,7 +818,8 @@ def ensure_isolated_venv(
             json.dumps(
                 {
                     "lockfile_sha256": lockfile_sha256,
-                    "python_preference": normalized_pref,
+                    "interpreter": interpreter,
+                    "version": list(sys.version_info[:3]),
                     **fp,
                 },
                 sort_keys=True,

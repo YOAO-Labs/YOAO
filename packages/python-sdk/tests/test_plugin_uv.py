@@ -522,7 +522,6 @@ def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
         validated.lockfile_path,
         validated.lockfile_sha256,
         uv_bin="/usr/bin/uv",
-        python_preference="3.11",
         run_fn=fake_run,
     )
     assert rebuilt1 is True
@@ -534,23 +533,24 @@ def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
         validated.lockfile_path,
         validated.lockfile_sha256,
         uv_bin="/usr/bin/uv",
-        python_preference="3.11",
         run_fn=fake_run,
     )
     assert rebuilt2 is False
     assert len(uv_calls) == 2
 
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "new-runner-python"))
     _, rebuilt3 = ensure_isolated_venv(
         venv_dir,
         validated.package_dir,
         validated.lockfile_path,
         validated.lockfile_sha256,
         uv_bin="/usr/bin/uv",
-        python_preference="3.12",
         run_fn=fake_run,
     )
     assert rebuilt3 is True
     assert len(uv_calls) == 4
+    create = uv_calls[2]
+    assert create[create.index("--python") + 1] == sys.executable
 
 
 def test_p2b_stale_generation_guard_and_zero_orphan_descendant_reap(tmp_path):
