@@ -963,7 +963,6 @@ def verify_direct_endpoint_observation(
     healthy: bool,
     health: Any,
     setup: Any,
-    for_drain: bool = False,
     gpu_config: GPUAuthoritySettings | None = None,
 ) -> dict[str, Any]:
     """Validate live facts for an already-frozen D1 direct plugin installation."""
@@ -1030,13 +1029,12 @@ def verify_direct_endpoint_observation(
     ):
         raise PluginObservationRejected("asset_manifest_sha256 differs from manifest")
     validate_manifest_capabilities(manifest)
-    if not for_drain:
-        if not _model_capabilities_match(manifest, setup.get("models")):
-            raise PluginObservationRejected("model capabilities differ from manifest")
-        if not _pool_topology_matches(manifest, setup.get("pool_topology")):
-            raise PluginObservationRejected("pool topology differs from manifest")
-        if not _pool_topology_matches(manifest, health.get("pool_topology")):
-            raise PluginObservationRejected("live pool topology differs from manifest")
+    if not _model_capabilities_match(manifest, setup.get("models")):
+        raise PluginObservationRejected("model capabilities differ from manifest")
+    if not _pool_topology_matches(manifest, setup.get("pool_topology")):
+        raise PluginObservationRejected("pool topology differs from manifest")
+    if not _pool_topology_matches(manifest, health.get("pool_topology")):
+        raise PluginObservationRejected("live pool topology differs from manifest")
     try:
         residency = _parse_residency(health.get("residency"))
     except (TypeError, ValueError):
@@ -1400,8 +1398,6 @@ async def inspect_inference_address(
 async def observe_direct_plugin_endpoint(
     db,
     installation: PluginInstallationResponse,
-    *,
-    for_drain: bool = False,
 ) -> dict[str, Any]:
     registry = await InferenceTopologyData(db).registry_facts(installation.registry_id)
     if registry is None:
@@ -1420,7 +1416,6 @@ async def observe_direct_plugin_endpoint(
         healthy=healthy,
         health=health,
         setup=setup,
-        for_drain=for_drain,
     )
 
 

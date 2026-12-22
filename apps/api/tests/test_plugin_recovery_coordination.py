@@ -212,6 +212,8 @@ def test_backoff_and_installation_inspection_do_not_block_other_gpu_or_logs(tmp_
         deployment="gpu-host", runner_id="runner-pr4", now=base_now + 301
     )
     assert claimed_a2 is not None and claimed_a2["id"] == job_a["id"]
+    assert claimed_a2["next_attempt_at"] is None
+    assert claimed_a2["waiting_for"] == []
     blocked_a = store.append_progress(
         job_id=job_a["id"],
         deployment="gpu-host",

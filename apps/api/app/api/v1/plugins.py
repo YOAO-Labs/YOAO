@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_inference_contract.plugin import PluginInstallation
 
 from app.api.v1.admin_plugin_installations import (
     activate_direct_inference_installation,
@@ -184,15 +185,15 @@ async def _enqueue_inference_container_start(
     db: AsyncSession,
     actor: IdentityActorFacts,
     request: Request,
-    installation_id: UUID,
-    execution_mode: str,
-    expected_revision: int,
+    installation: PluginInstallation,
 ) -> PluginInstanceStartResponse:
     """Queue a controlled container restart/start job on the host plugin deployer runner."""
     try:
         from app.services.plugin_deploy_operations import (
             DeployerConflict,
+            DeployerTargetChanged,
             DeployerUnavailable,
+            DeployerValidationError,
             PluginDeployJobStore,
             launch_identity_snapshot,
             plugin_deploy_operations_directory,
@@ -216,7 +217,11 @@ async def _enqueue_inference_container_start(
                 "message": "宿主机插件部署器未在线或心跳已过期，请联系超级管理员检查宿主机状态。",
             },
         )
-    heartbeat = store.node_for_installation(str(installation_id))
+    installation_id = installation.installation_id
+    expected_revision = installation.revision
+    heartbeat = store.node_for_installation(
+        str(installation_id), owner_node_id=installation.owner_node_id
+    )
     if not heartbeat:
         raise HTTPException(
             status_code=503,
@@ -226,9 +231,8 @@ async def _enqueue_inference_container_start(
             },
         )
 
-    evidence = await InferenceTopologyData(db).get_plugin_installation_evidence(
-        installation_id
-    )
+    topology = InferenceTopologyData(db)
+    evidence = await topology.get_plugin_installation_evidence(installation_id)
     try:
         job = store.reserve(
             action="start_inference_container",
@@ -236,15 +240,16 @@ async def _enqueue_inference_container_start(
                 "installation_id": str(installation_id),
                 "expected_revision": expected_revision,
                 "expected_launch_identity": launch_identity_snapshot(
-                    execution_mode, evidence
+                    installation.execution_mode, evidence
                 ),
             },
             requested_by_id=str(actor.id),
             requested_by_role=actor.role,
             expected_deployment=heartbeat["deployment"],
             expected_runner_id=heartbeat["runner_id"],
+            expected_node_id=installation.owner_node_id,
         )
-    except DeployerUnavailable:
+    except (DeployerUnavailable, DeployerTargetChanged, DeployerValidationError):
         raise HTTPException(
             status_code=503,
             detail={
@@ -263,6 +268,12 @@ async def _enqueue_inference_container_start(
         ) from None
 
     try:
+        try:
+            await topology.set_plugin_run_intent(installation, "running")
+        except ValueError:
+            raise HTTPException(
+                status_code=409, detail={"error_code": "plugin_installation_conflict"}
+            ) from None
         await AuditService.log(
             db,
             actor=actor,
@@ -274,7 +285,7 @@ async def _enqueue_inference_container_start(
             detail={
                 "extension_point": "inference",
                 "instance_id": str(installation_id),
-                "execution_mode": "container",
+                "execution_mode": installation.execution_mode,
                 "actor_role": actor.role,
                 "from_status": "disabled",
                 "to_status": "queued",
@@ -888,9 +899,7 @@ async def start_manageable_plugin_instance(
             db=db,
             actor=actor,
             request=request,
-            installation_id=inst_uuid,
-            execution_mode=inst.execution_mode,
-            expected_revision=body.expected_revision,
+            installation=inst,
         )
         response.status_code = 202
         return queued

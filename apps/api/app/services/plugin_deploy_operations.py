@@ -1367,12 +1367,19 @@ class PluginDeployJobStore:
             return None
         return online[0]
 
-    def node_for_installation(self, installation_id: str) -> dict[str, Any] | None:
-        normalized = str(installation_id)
+    def node_for_installation(
+        self, installation_id: str, *, owner_node_id: uuid.UUID | None = None
+    ) -> dict[str, Any] | None:
+        owner = str(owner_node_id) if owner_node_id is not None else None
+        match = None
         for node in self.online_nodes():
-            if normalized in node["owned_installations"]:
-                return node
-        return None
+            if owner is not None and node["node_id"] != owner:
+                continue
+            if installation_id in node["owned_installations"]:
+                if match is not None:
+                    return None
+                match = node
+        return match
 
     def ssh_target_for_installation(
         self, installation_id: str
@@ -1540,6 +1547,9 @@ class PluginDeployJobStore:
                 return None
             queued.sort(key=lambda j: j["created_at"])
             chosen = queued[0]
+            if chosen["action"] == "recover_inference_container":
+                chosen["next_attempt_at"] = None
+                chosen["waiting_for"] = []
             updated = self._record_event_unlocked(
                 chosen,
                 "validating",
@@ -2175,7 +2185,9 @@ class PluginDeployJobStore:
                         f"目标远程实例不由部署节点 {hb['deployment']} 纳管，拒绝越权操作"
                     )
                 if (
-                    target["ssh_host"] != ssh_host
+                    target["remote_node_id"] != remote_node_id
+                    or target["ssh_host"] != ssh_host
+                    or target["ssh_username"] != ssh_user
                     or target["ssh_port"] != ssh_port
                     or target["runtime_mode"] != runtime_mode
                     or target["expected_host_key_fingerprint"] != fingerprint
@@ -2457,6 +2469,7 @@ class PluginDeployJobStore:
         requested_by_role: str,
         expected_deployment: str,
         expected_runner_id: str,
+        expected_node_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         if action not in DEPLOY_ACTIONS:
             raise DeployerValidationError(f"未知部署动作: {action}")
@@ -2468,7 +2481,14 @@ class PluginDeployJobStore:
                 (item for item in online if item["deployment"] == expected_deployment),
                 None,
             )
-            if hb is None or hb["runner_id"] != expected_runner_id:
+            if (
+                hb is None
+                or hb["runner_id"] != expected_runner_id
+                or (
+                    expected_node_id is not None
+                    and hb["node_id"] != str(expected_node_id)
+                )
+            ):
                 raise DeployerTargetChanged()
             self._validate_against_heartbeat(action, payload, hb)
             stored_payload = dict(payload)
@@ -2482,7 +2502,10 @@ class PluginDeployJobStore:
                 pending_id = target.get("pending_start_job_id")
                 if pending_id:
                     stored_payload["pending_start_job_id"] = pending_id
-            if action in {"stop_inference_container", "retire_inference_container"}:
+            if action in {"stop_inference_container", "retire_inference_container"} or (
+                action == "manage_inference_ssh"
+                and stored_payload.get("operation") in {"stop", "uninstall"}
+            ):
                 target_inst = str(stored_payload.get("installation_id") or "").strip()
                 if target_inst:
                     for existing in self.jobs():

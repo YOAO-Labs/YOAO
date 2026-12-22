@@ -1307,8 +1307,9 @@ async def onboard_plugin_deployer_node(
     )
 
 
-def _assert_runner_node_binding(
+async def _assert_runner_node_binding(
     request: Request,
+    db: AsyncSession,
     deployment: str,
     claimed_node_id: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
@@ -1339,6 +1340,18 @@ def _assert_runner_node_binding(
                 "message": "未持有节点独立凭据时不允许声明 node_id。",
             },
         )
+    if auth_ctx.auth_kind == "deployer_runner":
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        topology = InferenceTopologyData(db)
+        if await topology.get_plugin_deploy_node_by_deployment(deployment) is not None:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "plugin_deployer_node_credential_required",
+                    "message": "此部署节点已配对，请使用该节点的独立凭据。",
+                },
+            )
     return None
 
 
@@ -1916,9 +1929,12 @@ async def trigger_legacy_host_reboot_takeover(
 async def report_plugin_deployer_heartbeat(
     data: RunnerHeartbeatIn,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerHeartbeatOut:
-    bound_node_id = _assert_runner_node_binding(request, data.deployment, data.node_id)
+    bound_node_id = await _assert_runner_node_binding(
+        request, db, data.deployment, data.node_id
+    )
     store = get_plugin_deploy_store()
     try:
         recorded = store.record_node_heartbeat(
@@ -2003,62 +2019,52 @@ async def report_plugin_deployer_heartbeat(
 
     auto_recovery_enabled = _is_auto_recovery_enabled()
     enqueued_recovery_jobs: list[str] = []
-    offline_candidates = [
-        obs
-        for obs in data.observed_containers
-        if not obs.running
-        and obs.host_boot_changed
-        and obs.recorded_host_boot_id is not None
-        and obs.current_host_boot_id is not None
-    ]
-    if auto_recovery_enabled and offline_candidates and bound_node_id is not None:
-        from app.db.base import async_session
+    if auto_recovery_enabled and bound_node_id is not None and data.observed_containers:
         from app.services.inference_topology_data import InferenceTopologyData
 
-        async with async_session() as db:
+        remote_ids = {target.installation_id for target in data.ssh_targets}
+        offline = {
+            obs.installation_id: obs
+            for obs in data.observed_containers
+            if not obs.running
+            and obs.host_boot_changed
+            and obs.recorded_host_boot_id is not None
+            and obs.current_host_boot_id is not None
+            and obs.recorded_host_boot_id != obs.current_host_boot_id
+            and obs.current_host_boot_id == data.host_boot_id
+            and obs.installation_id not in remote_ids
+        }
+        if offline:
             topology = InferenceTopologyData(db)
-            try:
-                all_insts = await topology.list_plugin_installations()
-            except Exception:
-                all_insts = []
-            inst_by_id = {item.installation.installation_id: item for item in all_insts}
-            for obs in offline_candidates:
-                inst_resp = inst_by_id.get(obs.installation_id)
-                if inst_resp is None:
+            eligible = {
+                item.registry_id: item.installation
+                for item in await topology.list_plugin_installations()
+                if item.installation.installation_id in offline
+                and item.installation.execution_mode == "container"
+                and item.installation.desired_state == "running"
+                and item.installation.status in {"active", "disabled"}
+                and item.installation.owner_node_id == bound_node_id
+            }
+            registries = await topology.registry_catalog() if eligible else ()
+            for registry in registries:
+                inst = eligible.get(registry.id)
+                if inst is None:
                     continue
-                inst = inst_resp.installation
-                if (
-                    inst.execution_mode != "container"
-                    or inst.desired_state != "running"
-                    or inst.status not in {"active", "disabled"}
-                ):
-                    continue
-                if inst.owner_node_id != bound_node_id:
-                    continue
-                reg = await topology.registry_facts(obs.installation_id)
-                parsed_port = (
-                    urlparse(reg.url).port if reg is not None and reg.url else None
-                )
+                obs = offline[inst.installation_id]
                 try:
                     job, created = store.enqueue_recovery_job(
                         deployment=recorded["deployment"],
                         runner_id=recorded["runner_id"],
-                        installation_id=str(obs.installation_id),
+                        installation_id=str(inst.installation_id),
                         previous_host_boot_id=str(obs.recorded_host_boot_id),
                         current_host_boot_id=str(obs.current_host_boot_id),
                         intent_revision=inst.intent_revision,
                         expected_revision=inst.revision,
                         termination_kind="host_reboot",
                         gpu_resource_id=inst.resource.gpu_resource_id,
-                        host_port=parsed_port,
-                        raise_on_conflict=False,
+                        host_port=urlparse(registry.url).port,
                     )
-                except (
-                    DeployerTargetChanged,
-                    DeployerValidationError,
-                    OSError,
-                    ValueError,
-                ):
+                except (DeployerTargetChanged, DeployerValidationError, OSError):
                     continue
                 if created and job is not None:
                     enqueued_recovery_jobs.append(job["id"])
@@ -2079,9 +2085,10 @@ async def report_plugin_deployer_heartbeat(
 async def claim_plugin_deploy_job(
     data: RunnerClaimIn,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerClaimOut:
-    _assert_runner_node_binding(request, data.deployment)
+    await _assert_runner_node_binding(request, db, data.deployment)
     store = get_plugin_deploy_store()
     try:
         job = store.claim_next_job(
@@ -2112,9 +2119,10 @@ async def report_plugin_deploy_job_progress(
     job_id: uuid.UUID,
     data: RunnerProgressIn,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> PluginDeployJobOut:
-    _assert_runner_node_binding(request, data.deployment)
+    await _assert_runner_node_binding(request, db, data.deployment)
     store = get_plugin_deploy_store()
     try:
         updated = store.append_progress(
@@ -2157,9 +2165,10 @@ async def report_plugin_deploy_job_progress(
 async def list_runner_pending_inspection_jobs(
     deployment: str,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> dict[str, Any]:
-    _assert_runner_node_binding(request, deployment)
+    await _assert_runner_node_binding(request, db, deployment)
     store = get_plugin_deploy_store()
     try:
         pending = store.pending_inspection_jobs(deployment=deployment)
@@ -2200,9 +2209,10 @@ async def reconcile_runner_interrupted_job(
     job_id: uuid.UUID,
     data: RunnerReconcileIn,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> PluginDeployJobOut:
-    _assert_runner_node_binding(request, data.deployment)
+    await _assert_runner_node_binding(request, db, data.deployment)
     store = get_plugin_deploy_store()
     try:
         updated = store.reconcile_job(
@@ -3867,8 +3877,11 @@ async def apply_plugin_installation_update(
 @router.post("/runners/channel-state")
 async def report_runner_channel_state(
     data: channels.RunnerChannelState,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
     _actor: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> dict[str, Any]:
+    await _assert_runner_node_binding(request, db, data.deployment)
     return channels.report_channel(get_plugin_deploy_store(), data)
 
 
@@ -3878,6 +3891,7 @@ async def report_runner_channel_state(
 )
 async def fetch_runner_paired_node_credentials(
     data: RunnerPairedNodeCredentialIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerPairedNodeCredentialOut:
@@ -3886,6 +3900,7 @@ async def fetch_runner_paired_node_credentials(
         unwrap_paired_node_credential_for_runtime,
     )
 
+    await _assert_runner_node_binding(request, db, data.deployment)
     store = get_plugin_deploy_store()
     try:
         job = store.read(f"{data.job_id}.json")
@@ -3944,6 +3959,7 @@ async def fetch_runner_paired_node_credentials(
 @router.post("/runners/paired-node-fingerprint-mismatch")
 async def report_runner_paired_node_fingerprint_mismatch(
     data: RunnerFingerprintMismatchIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> dict[str, Any]:
@@ -3951,6 +3967,7 @@ async def report_runner_paired_node_fingerprint_mismatch(
         mark_remote_compute_node_fingerprint_mismatch,
     )
 
+    await _assert_runner_node_binding(request, db, data.deployment)
     store = get_plugin_deploy_store()
     try:
         job = store.read(f"{data.job_id}.json")
@@ -3980,6 +3997,7 @@ async def submit_plugin_deploy_job(
 ) -> PluginDeployJobOut:
     store = get_plugin_deploy_store()
     payload = data.extract_payload()
+    existing_inst = None
     if payload.get("weights") is not None:
         from app.services.inference_topology_data import InferenceTopologyData
 
@@ -4147,35 +4165,27 @@ async def submit_plugin_deploy_job(
                     )
                 payload["expected_launch_identity"] = {**supplied, **snapshot}
 
-    if (
+    if existing_inst is not None and (
         data.action == "retire_inference_container"
         or (
             data.action == "manage_inference_ssh"
             and payload.get("operation") == "uninstall"
         )
-    ) and (
-        isinstance(db, AsyncSession)
-        or asyncio.iscoroutinefunction(getattr(db, "execute", None))
     ):
         from app.services import learning_registry_usage
-        from app.services.inference_topology_data import InferenceTopologyData
 
-        target_inst_id = uuid.UUID(str(payload["installation_id"]))
-        topology = InferenceTopologyData(db)
-        existing_inst = await topology.get_plugin_installation(target_inst_id)
-        if existing_inst is not None:
-            usage = await learning_registry_usage.registry_usage(
-                db, existing_inst.registry_id
+        usage = await learning_registry_usage.registry_usage(
+            db, existing_inst.registry_id
+        )
+        if usage.active_releases or usage.frozen_executions:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_installation_in_use",
+                    "active_releases": usage.active_releases,
+                    "frozen_executions": usage.frozen_executions,
+                },
             )
-            if usage.active_releases or usage.frozen_executions:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error_code": "plugin_installation_in_use",
-                        "active_releases": usage.active_releases,
-                        "frozen_executions": usage.frozen_executions,
-                    },
-                )
     try:
         job = store.reserve(
             action=data.action,
@@ -4184,6 +4194,9 @@ async def submit_plugin_deploy_job(
             requested_by_role=admin.role,
             expected_deployment=data.expected_deployment,
             expected_runner_id=data.expected_runner_id,
+            expected_node_id=(
+                existing_inst.installation.owner_node_id if existing_inst else None
+            ),
         )
     except DeployerTargetChanged:
         raise HTTPException(
@@ -4220,6 +4233,23 @@ async def submit_plugin_deploy_job(
         ) from None
 
     try:
+        if existing_inst is not None and existing_inst.installation.status != "retired":
+            operation = payload.get("operation", data.action)
+            inst = existing_inst.installation
+            try:
+                if operation in {"restart", "start_inference_container"}:
+                    await topology.set_plugin_run_intent(inst, "running")
+                elif operation in {
+                    "stop",
+                    "uninstall",
+                    "stop_inference_container",
+                    "retire_inference_container",
+                }:
+                    await topology.set_plugin_run_intent(inst, "stopped")
+            except ValueError:
+                raise HTTPException(
+                    status_code=409, detail={"error_code": "plugin_revision_conflict"}
+                ) from None
         await AuditService.log(
             db,
             actor=admin,
