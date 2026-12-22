@@ -46,7 +46,7 @@ export const STATUS_BADGE_META: Record<
 };
 
 export const RUNTIME_KIND_LABELS: Record<
-  "direct" | "container" | "uv_venv" | "local_process" | "builtin_personal" | "builtin",
+  "direct" | "container" | "uv_venv" | "local_process" | "builtin_personal" | "builtin" | "stdio",
   string
 > = {
   direct: "HTTP 直连",
@@ -55,6 +55,7 @@ export const RUNTIME_KIND_LABELS: Record<
   local_process: "本地隔离进程",
   builtin_personal: "个人免部署",
   builtin: "进程内内置",
+  stdio: "受限子进程 (stdio)",
 };
 
 export function NotificationChannelBindModal({

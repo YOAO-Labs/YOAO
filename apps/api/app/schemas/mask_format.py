@@ -14,7 +14,7 @@ MaskFormatDirection = Literal["import", "export"]
 MaskFormatLossClass = Literal["lossless", "lossy", "unsupported"]
 FormatMediaType = Literal["image", "video", "lidar"]
 FormatSourceTier = Literal["builtin", "official", "third_party"]
-FormatRuntime = Literal["in_process", "remote"]
+FormatRuntime = Literal["in_process", "stdio"]
 FormatImportTarget = Literal["annotations", "predictions"]
 FormatImportHostPanel = Literal["prediction_default_image_size"]
 FormatHostPanel = Literal["video_frame_mode", "lidar_camera_role", "lidar_preflight"]
@@ -139,6 +139,7 @@ class MaskFormatPlan(BaseModel):
     manifest_version: str
     adapter_installation_id: str | None = None
     adapter_revision: int | None = None
+    adapter_artifact_sha256: str | None = None
     media_type: str
     loss_class: MaskFormatLossClass
     staged_object_key: str | None = None

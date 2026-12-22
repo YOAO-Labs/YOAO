@@ -11034,6 +11034,105 @@ class PluginDeployerRunner:
             self._data_channels.pop(key)
         return {field: target, "channel_epoch": epoch, "closed": closed}
 
+    def _run_format_adapter_stdio(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        payload = job.get("payload") or {}
+        if not self.docker_available:
+            raise DeployerRunnerError(
+                "当前部署节点未启用 Docker，无法隔离运行第三方格式插件。"
+            )
+        artifact_rel = str(payload.get("artifact_path") or "").strip()
+        expected_digest = str(payload.get("artifact_sha256") or "").strip()
+        entrypoint = payload.get("entrypoint")
+        input_dir = Path(str(payload.get("input_dir") or "")).resolve()
+        output_dir = Path(str(payload.get("output_dir") or "")).resolve()
+        stdin_path = Path(str(payload.get("stdin_path") or "")).resolve()
+        stdout_path = Path(str(payload.get("stdout_path") or "")).resolve()
+        timeout_seconds = int(payload.get("timeout_seconds") or 120)
+        if not isinstance(entrypoint, list) or not entrypoint:
+            raise DeployerRunnerError("格式插件入口命令无效。")
+        artifacts_root = (
+            Path(os.environ.get("FORMAT_ADAPTER_ARTIFACTS_DIR", "").strip())
+            if os.environ.get("FORMAT_ADAPTER_ARTIFACTS_DIR", "").strip()
+            else Path(self.operations_dir) / "format-adapter-artifacts"
+        ).resolve()
+        package_dir = (artifacts_root / PurePosixPath(artifact_rel)).resolve()
+        if artifacts_root not in package_dir.parents or not package_dir.is_dir():
+            raise DeployerRunnerError("格式插件制品路径非法或不存在。")
+        head = str(entrypoint[0]).lower()
+        runtime_image = (
+            os.environ.get("YOAO_FORMAT_STDIO_NODE_IMAGE", "node:22-alpine")
+            if head.startswith("node")
+            else os.environ.get("YOAO_FORMAT_STDIO_PYTHON_IMAGE", "python:3.12-slim")
+        )
+        container_name = f"yoao-fa-{uuid.uuid4().hex[:12]}"
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--name",
+            container_name,
+            "--network=none",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges:true",
+            "--pids-limit=64",
+            "--memory=512m",
+            "--cpus=1",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,size=64m",
+            "-v",
+            f"{package_dir}:/plugin:ro",
+            "-v",
+            f"{input_dir}:/work/input:ro",
+            "-v",
+            f"{output_dir}:/work/output:rw",
+            "-w",
+            "/plugin",
+            "-e",
+            "YOAO_FORMAT_PROTOCOL=yoao-format-adapter/stdio-v1",
+            "-e",
+            "YOAO_FORMAT_PACKAGE_DIR=/plugin",
+            "-e",
+            "YOAO_FORMAT_INPUT_DIR=/work/input",
+            "-e",
+            "YOAO_FORMAT_OUTPUT_DIR=/work/output",
+            runtime_image,
+            *[str(arg) for arg in entrypoint],
+        ]
+        reporter.event("preparing", f"启动无网只读格式插件隔离容器 {container_name}。")
+        with stdin_path.open("rb") as fin, stdout_path.open("wb") as fout:
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=fin,
+                    stdout=fout,
+                    stderr=subprocess.PIPE,
+                    timeout=timeout_seconds,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                subprocess.run(
+                    ["docker", "rm", "-f", container_name],
+                    capture_output=True,
+                    check=False,
+                )
+                raise DeployerRunnerError(
+                    f"第三方格式插件容器执行超时（>{timeout_seconds}s）。"
+                ) from None
+        if proc.returncode != 0:
+            err_tail = (proc.stderr or b"").decode("utf-8", errors="replace")[:400]
+            raise DeployerRunnerError(
+                f"第三方格式插件容器退出异常（exit={proc.returncode}）：{err_tail}"
+            )
+        return {
+            "container_name": container_name,
+            "artifact_sha256": expected_digest,
+            "exit_code": proc.returncode,
+        }
+
     def run_job(self, job: dict[str, Any]) -> dict[str, Any]:
         reporter = _JobProgressReporter(
             self.transport,
@@ -11065,6 +11164,8 @@ class PluginDeployerRunner:
                 result = self._logs_inference_container(job, reporter)
             elif action == "build_plugin_image":
                 result = self._build_plugin_image(job, reporter)
+            elif action == "run_format_adapter_stdio":
+                result = self._run_format_adapter_stdio(job, reporter)
             elif action == "deploy_notification_channel_container":
                 result = self._deploy_notification_channel_container(job, reporter)
             elif action == "start_notification_channel_container":

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import copy
 import hashlib
 import io
@@ -16,10 +15,8 @@ from types import SimpleNamespace
 from typing import Any
 from xml.etree import ElementTree
 
-import httpx
 import pytest
 
-from app.modules.labeling.format_adapter_security import FormatAdapterHttpClient
 from app.schemas.mask_format import FormatExportCapability, FormatImportCapability
 from app.services.exporting import packaging
 from app.services.exporting.export_host import SqlAlchemyExportHost, ZipExportSink
@@ -36,7 +33,11 @@ from app.services.mask_formats.contracts import (
     FormatDescriptor,
 )
 from app.services.mask_formats.image_export import MAX_RETAINED_IMAGE_MASK_RUNS
-from app.services.mask_formats.remote_adapter import RemoteFormatAdapter
+from app.services.mask_formats.stdio_adapter import StdioFormatAdapter
+from app.services.format_adapter_artifacts import (
+    commit_immutable_artifact,
+    compute_directory_source_digest,
+)
 from app.services.reference_keys import reference_key
 from app.utils.raster_mask_rle import build_rle_reference, encode_coco_rle
 
@@ -320,6 +321,9 @@ def _rich_snapshot(
                 "format_id": PLUGIN,
                 "adapter_version": "1.0.0",
                 "manifest_version": "1",
+                "installation_id": "11111111-1111-4111-8111-111111111111",
+                "revision": 1,
+                "artifact_sha256": f"sha256:{SHA}",
             }
         }
     return snap
@@ -361,46 +365,76 @@ def patched_rle_loader(monkeypatch):
 
 def _install_plugin(monkeypatch) -> list[dict[str, Any]]:
     requests: list[dict[str, Any]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        requests.append(body)
-        files = []
-        for task in body["tasks"]:
-            stem = task["file_path"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
-            doc = {"imagePath": task["file_path"], "shapes": task["annotations"]}
-            files.append(
-                {
-                    "path": f"{stem}.json",
-                    "content_base64": base64.b64encode(
-                        json.dumps(doc).encode("utf-8")
-                    ).decode("ascii"),
-                }
-            )
-        return httpx.Response(
-            200,
-            json={"protocol_version": "yoao-format-adapter/v1", "files": files},
+    pkg_root = tempfile.mkdtemp(prefix="yoao-img-exp-stdio-")
+    src_dir = os.path.join(pkg_root, "src")
+    artifacts_dir = os.path.join(pkg_root, "artifacts")
+    os.makedirs(src_dir, exist_ok=True)
+    os.makedirs(artifacts_dir, exist_ok=True)
+    with open(os.path.join(src_dir, "adapter.py"), "w", encoding="utf-8") as fh:
+        fh.write(
+            "import json, sys\n"
+            "meta = json.loads(sys.stdin.readline())\n"
+            "count = 0\n"
+            "for line in sys.stdin:\n"
+            "    if not line.strip(): continue\n"
+            "    frame = json.loads(line)\n"
+            "    if frame['type'] == 'end': break\n"
+            "    if frame['type'] == 'task':\n"
+            "        t = frame['task']\n"
+            "        stem = t['file_path'].rsplit('/', 1)[-1].rsplit('.', 1)[0]\n"
+            "        doc = {'imagePath': t['file_path'], 'shapes': t['annotations']}\n"
+            "        sys.stdout.write(json.dumps({'type':'file','path':f'{stem}.json','encoding':'utf-8','content':json.dumps(doc)}) + '\\n')\n"
+            "        count += 1\n"
+            "sys.stdout.write(json.dumps({'type':'end','summary':{'file_count':count}}) + '\\n')\n"
         )
+    from pathlib import Path
 
-    adapter = RemoteFormatAdapter(
+    digest = compute_directory_source_digest(Path(src_dir))
+    monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", artifacts_dir)
+    rel_path, _ = commit_immutable_artifact(
+        Path(src_dir),
+        installation_id="11111111-1111-4111-8111-111111111111",
+        expected_digest=digest,
+        base_dir=Path(artifacts_dir),
+    )
+
+    adapter = StdioFormatAdapter(
         FormatDescriptor(
             format_id=PLUGIN,
             label="LabelMe JSON",
             source_tier="official",
-            runtime="remote",
+            runtime="stdio",
             adapter_version="1.0.0",
             manifest_version="1",
             media_types=frozenset({"image"}),
             import_capability=FormatImportCapability(targets=["annotations"]),
             export_capability=FormatExportCapability(),
         ),
-        endpoint_url="http://labelme.test",
-        auth_token="plugin-token",
-        client=FormatAdapterHttpClient(
-            allow_insecure_http_hosts=["labelme.test"],
-            dns_resolver=lambda _host: ["93.184.216.34"],
-            transport=httpx.MockTransport(handler),
-        ),
+        source_tier="official",
+        installation_id="11111111-1111-4111-8111-111111111111",
+        installation_revision=1,
+        artifact_path=rel_path,
+        artifact_sha256=digest,
+        entrypoint=["python3", "adapter.py"],
+    )
+    from app.services.mask_formats import stdio_adapter as stdio_adapter_mod
+
+    orig_stdio_export = stdio_adapter_mod.run_stdio_render_export
+
+    async def tracked_stdio_export(**kwargs):
+        tasks_list = list(kwargs["tasks"])
+        requests.append(
+            {
+                "format_id": kwargs["format_id"],
+                "options": dict(kwargs["options"]),
+                "tasks": tasks_list,
+            }
+        )
+        kwargs["tasks"] = tasks_list
+        return await orig_stdio_export(**kwargs)
+
+    monkeypatch.setattr(
+        stdio_adapter_mod, "run_stdio_render_export", tracked_stdio_export
     )
 
     async def resolve(_db, format_id: str):
@@ -409,6 +443,10 @@ def _install_plugin(monkeypatch) -> list[dict[str, Any]]:
 
     monkeypatch.setattr(
         "app.services.mask_formats.dynamic_registry.resolve_format_adapter", resolve
+    )
+    monkeypatch.setattr(
+        "app.services.exporting.export_host.resolve_frozen_remote_adapter",
+        lambda _db, _rec: resolve(_db, PLUGIN),
     )
     return requests
 

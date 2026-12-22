@@ -1,23 +1,18 @@
+"""Stdio NDJSON format adapter executing immutable official/third-party packages."""
+
 from __future__ import annotations
 
-import base64
 import json
-import uuid
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+import uuid
 
 from app.modules.labeling.format_adapter_contract import (
-    FORMAT_ADAPTER_PROTOCOL_V1,
-    FORMAT_ADAPTER_PROTOCOL_V2,
-    FormatAdapterExportRenderRequest,
-    FormatAdapterImportParseRequest,
+    FORMAT_ADAPTER_PROTOCOL_STDIO_V1,
     FormatAdapterParsedItem,
-    MAX_IMPORT_PAYLOAD_BYTES,
     validate_option_values,
 )
-from app.modules.labeling.format_adapter_security import FormatAdapterHttpClient
-
 from app.schemas.mask_format import (
     FormatImportTarget,
     MaskFormatPlan,
@@ -30,7 +25,6 @@ from app.services.mask_formats.adapters import (
 from app.services.mask_formats.contracts import (
     AdapterExecutionIdentity,
     ExportArchiveSink,
-    ExportFileEntry,
     ExportMediaRef,
     ExportRenderContext,
     FormatDescriptor,
@@ -45,9 +39,13 @@ from app.services.mask_formats.contracts import (
     canonical_digest,
 )
 from app.services.mask_formats.planning import _code, _plan, _worst_loss
+from app.services.mask_formats.stdio_runner import (
+    run_stdio_parse_import,
+    run_stdio_render_export,
+)
 
 
-def _remote_item_identity(item: FormatAdapterParsedItem) -> str:
+def _stdio_item_identity(item: FormatAdapterParsedItem) -> str:
     return canonical_digest(item.model_dump(mode="json"))
 
 
@@ -92,27 +90,29 @@ def _build_native_payload_bytes(
     )
 
 
-class RemoteFormatAdapter:
+class StdioFormatAdapter:
     needs_dataset_items_cache: bool = False
 
     def __init__(
         self,
         descriptor: FormatDescriptor,
         *,
-        endpoint_url: str,
-        auth_token: str | None,
-        client: FormatAdapterHttpClient,
-        protocol_version: str = FORMAT_ADAPTER_PROTOCOL_V1,
-        installation_id: str | None = None,
-        installation_revision: int | None = None,
+        source_tier: Literal["official", "third_party"],
+        installation_id: str,
+        installation_revision: int,
+        artifact_path: str,
+        artifact_sha256: str,
+        entrypoint: list[str],
+        protocol_version: str = FORMAT_ADAPTER_PROTOCOL_STDIO_V1,
     ) -> None:
         self.descriptor = descriptor
-        self._endpoint_url = endpoint_url
-        self._auth_token = auth_token
-        self._client = client
-        self._protocol_version = protocol_version
+        self._source_tier = source_tier
         self._installation_id = installation_id
         self._installation_revision = installation_revision
+        self._artifact_path = artifact_path
+        self._artifact_sha256 = artifact_sha256
+        self._entrypoint = list(entrypoint)
+        self._protocol_version = protocol_version
 
     def execution_identity(self) -> AdapterExecutionIdentity:
         return AdapterExecutionIdentity(
@@ -120,9 +120,9 @@ class RemoteFormatAdapter:
             protocol_version=self._protocol_version,
             adapter_version=self.descriptor.adapter_version,
             manifest_version=self.descriptor.manifest_version,
-            endpoint_url=self._endpoint_url,
             installation_id=self._installation_id,
             installation_revision=self._installation_revision,
+            artifact_sha256=self._artifact_sha256,
         )
 
     def build_execution_parse_key(
@@ -144,9 +144,9 @@ class RemoteFormatAdapter:
             media_type=media_type,
             mapping_digest=mapping_digest,
             options_digest=options_digest,
-            endpoint_url=self._endpoint_url,
             installation_id=self._installation_id,
             installation_revision=self._installation_revision,
+            artifact_sha256=self._artifact_sha256,
         )
 
     async def prepare_import_execution(
@@ -182,15 +182,7 @@ class RemoteFormatAdapter:
         mapping: dict[str, Any],
         options: dict[str, Any],
     ) -> list[FormatAdapterParsedItem]:
-        if staged.size_bytes > MAX_IMPORT_PAYLOAD_BYTES:
-            raise ValueError("resource_budget_exceeded:max_external_import_bytes")
-        raw = Path(staged.local_path).read_bytes()
-        if len(raw) > MAX_IMPORT_PAYLOAD_BYTES:
-            raise ValueError("resource_budget_exceeded:max_external_import_bytes")
-        if (
-            self._protocol_version == FORMAT_ADAPTER_PROTOCOL_V2
-            and self.descriptor.import_capability is not None
-        ):
+        if self.descriptor.import_capability is not None:
             plugin_options = {
                 key: value for key, value in options.items() if key != "overwrite"
             }
@@ -200,19 +192,19 @@ class RemoteFormatAdapter:
             )
         else:
             wire_options = options
-        request = FormatAdapterImportParseRequest(
-            protocol_version=self._protocol_version,
+        return await run_stdio_parse_import(
+            source_tier=self._source_tier,
+            installation_id=self._installation_id,
+            artifact_path=self._artifact_path,
+            artifact_sha256=self._artifact_sha256,
+            entrypoint=self._entrypoint,
             format_id=self.descriptor.format_id,
             media_type=project.data_type or "image",
+            staged_local_path=Path(staged.local_path),
             staged_sha256=staged.sha256,
-            content_base64=base64.b64encode(raw).decode("ascii"),
             mapping=mapping,
             options=wire_options,
         )
-        response = await self._client.parse_import(
-            self._endpoint_url, self._auth_token, request
-        )
-        return response.items
 
     async def _resolve_task(
         self,
@@ -305,7 +297,7 @@ class RemoteFormatAdapter:
             )
             plan_items.append(
                 MaskFormatPlanItem(
-                    item_id=_remote_item_identity(item),
+                    item_id=_stdio_item_identity(item),
                     task_id=task.task_id if task is not None else None,
                     media_path=item.media_path,
                     source_index=index,
@@ -327,6 +319,7 @@ class RemoteFormatAdapter:
                 "manifest_version": self.descriptor.manifest_version,
                 "adapter_installation_id": self._installation_id,
                 "adapter_revision": self._installation_revision,
+                "adapter_artifact_sha256": self._artifact_sha256,
                 "media_type": media_type,
                 "staged_object_key": staged.object_key,
                 "staged_sha256": staged.sha256,
@@ -402,18 +395,19 @@ class RemoteFormatAdapter:
                 mapping=mapping,
                 options=options,
             )
-        if plan_item.source_index is None or plan_item.source_index >= len(
-            parsed_items
-        ):
-            raise ValueError("format_plan_source_index_conflict")
-        item = parsed_items[plan_item.source_index]
-        if _remote_item_identity(item) != plan_item.item_id:
-            raise ValueError("format_plan_item_digest_conflict")
+        source_index = (
+            plan_item.source_index if plan_item.source_index is not None else item_index
+        )
+        if source_index < 0 or source_index >= len(parsed_items):
+            raise ValueError("format_adapter_item_missing")
+        item = parsed_items[source_index]
+        if _stdio_item_identity(item) != plan_item.item_id:
+            raise ValueError("format_adapter_plan_drift")
         task = await self._resolve_task(
             host, media_type=media_type, media_path=item.media_path
         )
         if task is None or task.task_id != plan_item.task_id:
-            raise ValueError("format_plan_task_conflict")
+            raise ValueError("task_not_found")
         payload_bytes = _build_native_payload_bytes(
             format_id=self.descriptor.format_id,
             media_type=media_type,
@@ -425,13 +419,13 @@ class RemoteFormatAdapter:
             operator_user_id=operator_user_id,
             overwrite=bool(options.get("overwrite")),
         )
-        if result.errors or result.skipped:
-            raise ValueError("format_execute_diverged_from_preflight")
+        if result.errors:
+            raise ValueError(result.errors[0])
         return {
             "status": "committed",
             "task_id": str(task.task_id),
             "imported": result.imported,
-            "skipped": 0,
+            "skipped": result.skipped,
         }
 
     async def parse_import(
@@ -439,97 +433,14 @@ class RemoteFormatAdapter:
         host: FormatHostPort,
         *,
         project: FormatProjectContext,
-        staged: StagedObject,
-        options: Mapping[str, Any],
-        target: FormatImportTarget = "predictions",
+        target: FormatImportTarget,
+        payload: bytes,
+        mapping: Mapping[str, Any] | None = None,
+        options: Mapping[str, Any] | None = None,
     ) -> ParsedImportBatch:
-        del host, project, staged, options
-        raise ValueError(
-            f"format_import_target_unsupported:{self.descriptor.format_id}:{target}"
+        raise NotImplementedError(
+            "stdio format adapters only support staged annotation import"
         )
-
-    async def render_export(
-        self,
-        host: FormatExportHost,
-        context: ExportRenderContext,
-        sink: ExportArchiveSink,
-    ) -> None:
-        tasks: list[dict[str, Any]] = []
-        sent_task_ids: set[uuid.UUID] = set()
-        skipped = 0
-        is_v2 = self._protocol_version == FORMAT_ADAPTER_PROTOCOL_V2
-        async for chunk in host.iter_image_tasks():
-            for task in chunk:
-                sent_task_ids.add(task.task_id)
-                rows: list[dict[str, Any]] = []
-                for annotation in task.annotations:
-                    geometry = annotation.geometry or {}
-                    if (
-                        geometry.get("type") == "raster_mask"
-                        or annotation.has_mask_reference
-                    ):
-                        skipped += 1
-                        continue
-                    row: dict[str, Any] = {
-                        "class_name": annotation.class_name,
-                        "tool_unit_id": annotation.tool_unit_id or "bbox",
-                        "geometry": dict(geometry),
-                        "source_id": str(annotation.id),
-                    }
-                    if context.include_attributes:
-                        row["attributes"] = dict(annotation.attributes or {})
-                    rows.append(row)
-                task_payload: dict[str, Any] = {
-                    "file_path": task.file_path,
-                    "width": task.width,
-                    "height": task.height,
-                    "annotations": rows,
-                }
-                if is_v2:
-                    task_payload["task_id"] = str(task.task_id)
-                tasks.append(task_payload)
-        await host.check_cancel()
-        if (
-            self._protocol_version == FORMAT_ADAPTER_PROTOCOL_V2
-            and self.descriptor.export_capability is not None
-        ):
-            wire_options = validate_option_values(
-                self.descriptor.export_capability.options,
-                dict(context.options),
-            )
-        else:
-            wire_options = dict(context.options)
-        request = FormatAdapterExportRenderRequest(
-            protocol_version=self._protocol_version,
-            format_id=self.descriptor.format_id,
-            media_type=context.media_type,
-            options=wire_options,
-            classes=list(context.classes),
-            tasks=tasks,
-        )
-        response = await self._client.render_export(
-            self._endpoint_url, self._auth_token, request
-        )
-        media_layout = list(getattr(response, "media_layout", ()))
-        media_refs: list[ExportMediaRef] = []
-        for entry in media_layout:
-            task_uuid = uuid.UUID(entry.task_id)
-            if task_uuid not in sent_task_ids:
-                raise ValueError(f"unknown media_layout task_id: {entry.task_id}")
-            media_refs.append(ExportMediaRef(path=entry.path, task_id=task_uuid))
-        files = [(entry.path, entry.decoded_bytes()) for entry in response.files]
-        sink.validate_entries(
-            [*(path for path, _ in files), *(ref.path for ref in media_refs)]
-        )
-        for path, data in files:
-            sink.write_file(ExportFileEntry(path=path, content=data, label_count=1))
-        for ref in media_refs:
-            await host.check_cancel()
-            await host.copy_task_media(ref, sink)
-        meta: dict[str, Any] = {"skipped_mask_annotations": skipped}
-        if media_refs:
-            meta["embedded_media_files"] = len(media_refs)
-        sink.record_format_metadata(meta)
 
     async def preflight_export(
         self,
@@ -539,11 +450,179 @@ class RemoteFormatAdapter:
         scope: dict[str, Any],
         options: dict[str, Any],
     ) -> MaskFormatPlan:
-        return await LegacyPackagingAdapter(
-            self.descriptor, unsupported_geometry=frozenset({"raster_mask"})
-        ).preflight_export(
-            host,
-            project=project,
-            scope=scope,
-            options=options,
+        media_type = project.data_type or "image"
+        if media_type != "image" or self.descriptor.export_capability is None:
+            raise ValueError(
+                f"format adapter {self.descriptor.format_id} does not support {media_type} export"
+            )
+        export_schema = self.descriptor.export_capability.options
+        plugin_options = {
+            key: value
+            for key, value in options.items()
+            if key not in {"include_attributes", "video_frame_mode", "axis_frame"}
+        }
+        if export_schema:
+            validate_option_values(export_schema, plugin_options)
+        tasks = await host.list_image_tasks()
+        items = [
+            MaskFormatPlanItem(
+                item_id=str(task.task_id),
+                task_id=task.task_id,
+                media_path=task.file_path,
+                loss_class="lossless",
+                estimated_objects=0,
+                estimated_files=1,
+                estimated_bytes=1024,
+            )
+            for task in tasks
+        ]
+        return _plan(
+            {
+                "format_id": self.descriptor.format_id,
+                "direction": "export",
+                "adapter_version": self.descriptor.adapter_version,
+                "manifest_version": self.descriptor.manifest_version,
+                "adapter_installation_id": self._installation_id,
+                "adapter_revision": self._installation_revision,
+                "adapter_artifact_sha256": self._artifact_sha256,
+                "media_type": media_type,
+                "mapping_digest": canonical_digest({}),
+                "options_digest": canonical_digest(options),
+                "items": [item.model_dump(mode="json") for item in items],
+                "loss_class": "lossless",
+                "estimated_objects": 0,
+                "estimated_files": len(items),
+                "estimated_bytes": len(items) * 1024,
+                "losses": [],
+                "skips": [],
+                "warnings": [],
+            }
         )
+
+    async def render_export(
+        self,
+        host: FormatExportHost,
+        context: ExportRenderContext,
+        sink: ExportArchiveSink,
+    ) -> None:
+        if context.media_type != "image" or self.descriptor.export_capability is None:
+            raise ValueError(
+                f"format adapter {self.descriptor.format_id} does not support {context.media_type} export"
+            )
+        option_schema = self.descriptor.export_capability.options
+        validated_options = (
+            validate_option_values(option_schema, dict(context.options))
+            if option_schema
+            else {}
+        )
+        wire_tasks: list[dict[str, Any]] = []
+        valid_task_ids: set[str] = set()
+        skipped_mask_annotations = 0
+        async for batch in host.iter_image_tasks():
+            await host.check_cancel()
+            for task in batch:
+                task_id_str = str(task.task_id)
+                valid_task_ids.add(task_id_str)
+                wire_annotations: list[dict[str, Any]] = []
+                for ann in task.annotations:
+                    geom_type = str(ann.geometry.get("type") or "")
+                    if ann.has_mask_reference or geom_type == "raster_mask":
+                        skipped_mask_annotations += 1
+                        continue
+                    wire_annotations.append(
+                        {
+                            "id": str(ann.id),
+                            "class_name": ann.class_name,
+                            "tool_unit_id": ann.tool_unit_id,
+                            "geometry": dict(ann.geometry),
+                            "attributes": dict(ann.attributes)
+                            if context.include_attributes
+                            else {},
+                        }
+                    )
+                wire_tasks.append(
+                    {
+                        "task_id": task_id_str,
+                        "display_id": task.display_id,
+                        "file_path": task.file_path,
+                        "width": task.width,
+                        "height": task.height,
+                        "media_handle": None,
+                        "annotations": wire_annotations,
+                        "mask_objects": {},
+                    }
+                )
+
+        staged_output = await run_stdio_render_export(
+            source_tier=self._source_tier,
+            installation_id=self._installation_id,
+            artifact_path=self._artifact_path,
+            artifact_sha256=self._artifact_sha256,
+            entrypoint=self._entrypoint,
+            format_id=self.descriptor.format_id,
+            media_type="image",
+            options=validated_options,
+            tasks=wire_tasks,
+        )
+        try:
+            for media_entry in staged_output.media_refs:
+                if media_entry.task_id not in valid_task_ids:
+                    raise ValueError(
+                        f"unknown media_ref task_id: {media_entry.task_id}"
+                    )
+            sink.validate_entries(
+                [
+                    *(rel_path for rel_path, _ in staged_output.files),
+                    *(media_entry.path for media_entry in staged_output.media_refs),
+                ]
+            )
+            for rel_path, disk_file in staged_output.files:
+                file_size = disk_file.stat().st_size
+                with disk_file.open("rb") as fh:
+                    sink.write_stream(
+                        rel_path,
+                        fh,
+                        file_size,
+                        label_count=1,
+                    )
+            for media_entry in staged_output.media_refs:
+                await host.copy_task_media(
+                    ExportMediaRef(
+                        task_id=uuid.UUID(media_entry.task_id),
+                        path=media_entry.path,
+                    ),
+                    sink,
+                )
+            sink.record_format_metadata(
+                {
+                    "format_id": self.descriptor.format_id,
+                    "protocol_version": self._protocol_version,
+                    "adapter_version": self.descriptor.adapter_version,
+                    "manifest_version": self.descriptor.manifest_version,
+                    "installation_id": self._installation_id,
+                    "revision": self._installation_revision,
+                    "artifact_sha256": self._artifact_sha256,
+                    "skipped_mask_annotations": skipped_mask_annotations,
+                }
+            )
+        finally:
+            staged_output.cleanup()
+
+    def build_export_archive(
+        self,
+        *,
+        media_type: str,
+        project_name: str,
+        classes: list[str],
+        tasks_data: list[dict[str, Any]],
+        include_attributes: bool = True,
+        mask_objects_by_task: dict[str, dict[str, Any]] | None = None,
+        video_frame_mode: str = "keyframes",
+        axis_frame: str = "iso",
+    ) -> bytes:
+        raise NotImplementedError(
+            "stdio format adapters only support render_export via ExportArchiveSink"
+        )
+
+
+__all__ = ["StdioFormatAdapter", "LegacyPackagingAdapter"]

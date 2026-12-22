@@ -78,7 +78,6 @@ class YoaoHostSupervisorTests(unittest.TestCase):
         dirty_env = {
             "DATABASE_URL": "postgresql+asyncpg://app:pw@127.0.0.1/db",
             "MIGRATION_DATABASE_URL": "postgresql+asyncpg://owner:pw@127.0.0.1/db",
-            "FORMAT_ADAPTER_ENCRYPTION_KEY": "fmt-secret",
             "NOTIFICATION_CHANNEL_ENCRYPTION_KEY": "notif-secret",
             "INFERENCE_PLUGIN_ENCRYPTION_KEY": "inf-secret",
             "EXPORT_EXECUTION_DATABASE_URL": "postgresql://export:pw@127.0.0.1/db",
@@ -93,12 +92,11 @@ class YoaoHostSupervisorTests(unittest.TestCase):
         self.assertEqual(api_env["ALEMBIC_AUTO_UPGRADE"], "false")
 
         beat_env = build_service_env("celery-beat", dirty_env)
-        self.assertNotIn("FORMAT_ADAPTER_ENCRYPTION_KEY", beat_env)
         self.assertNotIn("NOTIFICATION_CHANNEL_ENCRYPTION_KEY", beat_env)
         self.assertNotIn("INFERENCE_PLUGIN_ENCRYPTION_KEY", beat_env)
 
         gpu_env = build_service_env("celery-worker-gpu", dirty_env)
-        self.assertNotIn("FORMAT_ADAPTER_ENCRYPTION_KEY", gpu_env)
+        self.assertNotIn("NOTIFICATION_CHANNEL_ENCRYPTION_KEY", gpu_env)
         self.assertNotIn("EXPORT_EXECUTION_DATABASE_URL", gpu_env)
         self.assertIn("INFERENCE_PLUGIN_ENCRYPTION_KEY", gpu_env)
 
@@ -407,8 +405,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "print(json.dumps({"
                 "'migration_database_url': s.migration_database_url, "
                 "'insights_refresh_database_url': s.insights_refresh_database_url, "
-                "'inference_plugin_encryption_key': s.inference_plugin_encryption_key, "
-                "'format_adapter_encryption_key': s.format_adapter_encryption_key"
+                "'inference_plugin_encryption_key': s.inference_plugin_encryption_key"
                 "}))"
             )
             dotenv_probe = _sub.run(
@@ -423,7 +420,6 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             self.assertFalse(loaded["migration_database_url"])
             self.assertFalse(loaded["insights_refresh_database_url"])
             self.assertFalse(loaded["inference_plugin_encryption_key"])
-            self.assertFalse(loaded["format_adapter_encryption_key"])
 
             unscoped_env = {
                 k: v for k, v in beat_env.items() if k != "YOAO_DISABLE_DOTENV"

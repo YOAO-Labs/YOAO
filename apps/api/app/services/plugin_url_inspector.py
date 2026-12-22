@@ -121,7 +121,7 @@ _PROTOCOLS_BY_POINT: dict[str, tuple[str, ...]] = {
     "inference": ("yoao-inference/v2",),
     "trainer": ("yoao-trainer/v1",),
     "notification_channel": ("yoao-notification-channel/v1",),
-    "format_adapter": ("yoao-format-adapter/v1", "yoao-format-adapter/v2"),
+    "format_adapter": ("yoao-format-adapter/stdio-v1",),
     "theme": ("yoao-theme/v1",),
 }
 
@@ -312,7 +312,9 @@ class PluginUrlInspectResponse(BaseModel):
     normalized_source: str | None = None
     pinned_ref: str | None = None
     content_hash: str | None = None
-    execution: Literal["data", "container", "direct", "local_process"] | None = None
+    execution: (
+        Literal["data", "container", "direct", "local_process", "stdio"] | None
+    ) = None
     needs_approval: bool = True
     approval_fingerprint: str | None = None
     execution_summary: str | None = None
@@ -1140,18 +1142,34 @@ async def inspect_plugin_url(
 
     content_hash = hasher.hexdigest()
     is_data_only = manifest.extension_point == "theme"
+    execution: Literal["data", "container", "direct", "local_process", "stdio"] = "data"
     if is_data_only:
-        execution: Literal["data", "container", "direct", "local_process"] = "data"
         grants = [
             "仅写入当前登录账号 ui.custom_url_plugins 与 active_theme_plugin 偏好，零脚本执行，零网络出站"
         ]
         execution_summary = "纯声明式数据扩展（yoao-theme/v1，execution: data），不运行任何脚本或进程，全角色免超管审批可直接安装启用。"
+    elif manifest.extension_point == "format_adapter":
+        execution = "stdio"
+        from app.services.mask_formats.stdio_runner import probe_isolation_environment
+
+        env_info = probe_isolation_environment()
+        grants = [
+            "按作业启动无网受限 stdio 子进程/沙箱（yoao-format-adapter/stdio-v1），仅访问本次输入输出",
+            f"第三方执行隔离环境：{env_info.third_party_backend}"
+            + (
+                ""
+                if env_info.third_party_available
+                else f"（当前不可用：{env_info.third_party_unavailable_reason}）"
+            ),
+            "目录收录不授予执行权；确认安装后将固化不可变只读制品",
+        ]
+        execution_summary = "无网 stdio 格式插件（yoao-format-adapter/stdio-v1），无需独立端口、密钥或容器常驻服务。"
     else:
         ext_mode = manifest.extension.get("execution_mode")
         execution = (
             "direct"
             if ext_mode == "direct"
-            or manifest.extension_point in ("format_adapter", "notification_channel")
+            or manifest.extension_point == "notification_channel"
             else "container"
         )
         grants = [

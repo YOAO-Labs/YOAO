@@ -213,10 +213,9 @@ async def test_inspect_url_backend_plugin_requires_superadmin_approval():
         "display_name": "LabelMe JSON",
         "publisher": "YOAO Official",
         "license": "MIT",
-        "protocol_version": "yoao-format-adapter/v1",
-        "entrypoint": ["node", "src/server.mjs"],
+        "protocol_version": "yoao-format-adapter/stdio-v1",
+        "entrypoint": ["node", "src/main.mjs"],
         "capabilities": ["import", "export"],
-        "resource": {"memory_mb": 128},
         "extension": {"format_id": "labelme-json"},
     }
 
@@ -232,7 +231,7 @@ async def test_inspect_url_backend_plugin_requires_superadmin_approval():
         fetcher=fake_fetch,
     )
     assert res.ok is True
-    assert res.execution == "direct"
+    assert res.execution == "stdio"
     assert res.needs_approval is True
     assert res.approval_fingerprint is not None
     assert res.approval_fingerprint.startswith("ap1-")
@@ -360,8 +359,8 @@ async def test_inspect_url_allows_intranet_host_when_allowlisted_but_hard_blocks
         "display_name": "Corp Format",
         "publisher": "Corp",
         "license": "MIT",
-        "protocol_version": "yoao-format-adapter/v1",
-        "entrypoint": ["node", "server.mjs"],
+        "protocol_version": "yoao-format-adapter/stdio-v1",
+        "entrypoint": ["node", "main.mjs"],
         "capabilities": ["import"],
         "extension": {"format_id": "corp-custom"},
     }
@@ -411,7 +410,7 @@ def test_normalize_plugin_allowlist_enforces_loopback_and_ssrf_rules():
 
     with pytest.raises(ValueError, match="回环"):
         normalize_plugin_allowlist(
-            "format_adapter_host_allowlist",
+            "notification_channel_host_allowlist",
             ["127.0.0.1"],
         )
 
@@ -591,12 +590,10 @@ async def test_project_admin_instances_and_start_rbac_and_gates(monkeypatch):
         description=None,
         homepage=None,
         source_tier="official",
-        mode="direct",
         status="disabled",
         revision=2,
         media_types=["image"],
         capabilities=["import", "export"],
-        endpoint_url="http://10.0.0.88:9100",
     )
     builtin_fmt_states: dict[str, SimpleNamespace] = {}
 
@@ -987,8 +984,8 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         "description": "LabelMe adapter",
         "publisher": "YOAO Official",
         "license": "MIT",
-        "protocol_version": "yoao-format-adapter/v1",
-        "entrypoint": ["node", "src/server.mjs"],
+        "protocol_version": "yoao-format-adapter/stdio-v1",
+        "entrypoint": ["node", "src/main.mjs"],
         "capabilities": ["import", "export"],
         "extension": {"format_id": "labelme-json"},
     }
@@ -1540,8 +1537,8 @@ async def test_sync_official_plugin_catalog_fetches_bilingual_docs_and_loads_leg
         "description": "Adapter without markdown files",
         "publisher": "YOAO Official",
         "license": "MIT",
-        "protocol_version": "yoao-format-adapter/v1",
-        "entrypoint": ["node", "server.mjs"],
+        "protocol_version": "yoao-format-adapter/stdio-v1",
+        "entrypoint": ["node", "src/main.mjs"],
         "capabilities": ["import"],
         "extension": {"format_id": "nodocs"},
     }

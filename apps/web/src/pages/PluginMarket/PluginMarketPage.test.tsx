@@ -171,7 +171,6 @@ describe("PluginMarketPage", () => {
         },
       ],
       readiness: {
-        format_adapter_encryption_key_configured: true,
         notification_channel_encryption_key_configured: true,
         training_enabled: true,
         training_heartbeat_timeout_seconds: 60,
@@ -727,13 +726,64 @@ describe("PluginMarketPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: /添加到插件目录/ }));
 
     expect(await screen.findByText("自定义目录插件")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: /连接已有服务/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /安装格式插件包/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("服务地址")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: /更多连接选项/ }));
-    const nameInput = within(dialog).getByLabelText(/显示名称/) as HTMLInputElement;
-    expect(nameInput.value).toBe("Acme LabelMe");
+    expect(within(dialog).getByText(/安装格式插件包 · Acme LabelMe/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/插件包归档链接/)).toHaveValue(
+      "https://github.com/acme/labelme",
+    );
     expect(within(dialog).queryByText("扩展点类型")).not.toBeInTheDocument();
+  });
+
+  it("enables official stdio format adapter in 1 click without opening a modal", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-admin",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+    const enableSpy = vi.spyOn(adminFormatAdaptersApi, "enableOfficial").mockResolvedValue({
+      id: "fa-labelme-1",
+      installation_id: "inst-labelme-1",
+      plugin_id: "yoao.format.labelme-json",
+      format_id: "labelme-json",
+      display_name: "LabelMe JSON",
+      description: "Official LabelMe JSON stdio adapter",
+      homepage: null,
+      source_tier: "official",
+      status: "active",
+      revision: 1,
+      protocol_version: "yoao-format-adapter/stdio-v1",
+      adapter_version: "3.0.0",
+      manifest_version: "1",
+      entrypoint: ["python3", "-m", "yoao_labelme"],
+      media_types: ["image"],
+      capabilities: ["import", "export"],
+      option_schema: {},
+      manifest: null,
+      required_by: [],
+      can_disable: true,
+      disable_blocker_reason: null,
+      created_at: "2026-12-22T00:00:00Z",
+      updated_at: "2026-12-22T00:00:00Z",
+      disabled_at: null,
+      retired_at: null,
+    });
+
+    renderMarket("/plugins?cat=format_adapter");
+
+    const oneClickBtn = await screen.findByRole("button", { name: "一键启用：LabelMe JSON" });
+    fireEvent.click(oneClickBtn);
+
+    await waitFor(() => {
+      expect(enableSpy).toHaveBeenCalledWith("yoao.format.labelme-json");
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows deployed instances tab for project_admin and starts vetted plugins without governance actions", async () => {
@@ -2944,7 +2994,6 @@ describe("PluginMarketPage", () => {
         },
       ],
       readiness: {
-        format_adapter_encryption_key_configured: true,
         notification_channel_encryption_key_configured: true,
         training_enabled: true,
         training_heartbeat_timeout_seconds: 60,

@@ -1,6 +1,6 @@
 # 插件市场职责解耦与格式适配器即插即用实施计划
 
-> Status: 实施中（`PR-01`、`PR-02`、`PR-03`、`PR-04a`、`PR-04b`、`PR-05` 已完成并提交；维护者已批准 `PR-01` 布局、`PR-02` 权限收回及首期 Phase 1 & 2 推进；当前进入跨仓前置与 `PR-06a`）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。本文不代表执行隔离方案或实机验收已经全部完成。
+> Status: 已暂停并由联合重构计划替代（`PR-01`、`PR-02`、`PR-03`、`PR-04a`、`PR-04b`、`PR-05` 已完成并提交，全部保留为基线；原 `PR-06a`、`PR-06b`、`PR-07` 已暂停并由 [插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md) 承接替代）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。待新计划评审收口后归档本文。
 
 `/plugins` 只展示可选扩展。11 组内置格式默认可用，治理入口迁至 `/settings/system?tab=imports`。远端推理回程问题在实例详情处理，跨实例总览移至模型市场。官方外置与第三方 `format_adapter` 留在插件市场。**首期保留 HTTP 直连和容器安装，用户只需决定是安装插件，还是连接已有服务。** 运行方式由平台选择。
 

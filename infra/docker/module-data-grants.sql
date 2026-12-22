@@ -6859,8 +6859,6 @@ ALTER FUNCTION yoao_labeling_v1.register_format_adapter_plugin(jsonb)
     OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.transition_format_adapter_plugin(jsonb)
     OWNER TO :"labeling_owner";
-ALTER FUNCTION yoao_labeling_v1.open_format_adapter_plugin_secret(text)
-    OWNER TO :"labeling_owner";
 REVOKE CREATE ON SCHEMA yoao_labeling_v1 FROM :"labeling_owner";
 
 GRANT USAGE, CREATE ON SCHEMA yoao_diagnostics_v1 TO :"diagnostics_owner";

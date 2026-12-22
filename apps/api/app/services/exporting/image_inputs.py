@@ -137,7 +137,7 @@ async def _format_adapters(db, targets):
         if descriptor is None or descriptor.export_capability is None:
             reject("image_export_format_adapter_unavailable")
         plugin = await store.get_plugin(format_id)
-        if plugin is None or plugin.status != "active":
+        if plugin is None or plugin.status != "active" or not plugin.artifact_sha256:
             reject("image_export_format_adapter_unavailable")
         result[format_id] = {
             "format_id": format_id,
@@ -145,6 +145,7 @@ async def _format_adapters(db, targets):
             "manifest_version": descriptor.manifest_version,
             "installation_id": str(plugin.installation_id or plugin.id),
             "revision": plugin.revision,
+            "artifact_sha256": plugin.artifact_sha256,
         }
     return result
 

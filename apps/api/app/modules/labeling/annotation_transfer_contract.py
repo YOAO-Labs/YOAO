@@ -368,6 +368,7 @@ class CreateMaskFormatImport(_Command):
     manifest_version: StrictStr
     adapter_installation_id: uuid.UUID | None = None
     adapter_revision: StrictInt | None = None
+    adapter_artifact_sha256: StrictStr | None = None
     staged_object_key: StrictStr
     staging_ref: dict[str, object]
     staged_sha256: StrictStr
@@ -652,6 +653,7 @@ class MaskFormatImportSnapshot(_ClosedModel):
     manifest_version: StrictStr
     adapter_installation_id: uuid.UUID | None = None
     adapter_revision: StrictInt | None = None
+    adapter_artifact_sha256: StrictStr | None = None
     staged_object_key: StrictStr
     staging_ref: dict[str, object] | None
     staged_sha256: StrictStr

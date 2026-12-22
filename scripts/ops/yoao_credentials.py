@@ -123,18 +123,6 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         description="Scoped bearer token for the authorized local plugin deployer runner; never shared with general workers or granted general super_admin access.",
     ),
     CredentialSpec(
-        spec_id="format_adapter_key",
-        capability="format",
-        kind="fernet",
-        primary_var="FORMAT_ADAPTER_ENCRYPTION_KEY",
-        file_var="FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
-        paired_file_vars=(),
-        filename="format_adapter_encryption_key",
-        consumers=("api", "celery-worker", "celery-worker-export"),
-        encryption_at_rest=True,
-        description="Fernet keyring for external format adapter Bearer tokens.",
-    ),
-    CredentialSpec(
         spec_id="inference_plugin_key",
         capability="inference",
         kind="fernet",

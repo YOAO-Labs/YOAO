@@ -9,7 +9,7 @@ import { PluginSecuritySettingsSection } from "./PluginSecuritySettingsSection";
 const MOCK_SETTINGS: PluginSettingsResponse = {
   version: "v1-abc",
   readiness: {
-    format_adapter_encryption_key_configured: true,
+    inference_plugin_encryption_key_configured: true,
     notification_channel_encryption_key_configured: false,
     training_enabled: true,
     training_heartbeat_timeout_seconds: 60,
@@ -30,11 +30,11 @@ const MOCK_SETTINGS: PluginSettingsResponse = {
       updated_by: "admin",
     },
     {
-      key: "format_adapter_loopback_host_allowlist",
-      group: "format_adapter",
-      label: "格式适配器本机回环白名单",
-      env_var: "FORMAT_ADAPTER_LOOPBACK_HOST_ALLOWLIST",
-      description: "仅本机调试直连格式适配器时显式放行",
+      key: "inference_plugin_loopback_host_allowlist",
+      group: "inference",
+      label: "直连推理本机回环白名单",
+      env_var: "INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST",
+      description: "仅本机调试直连推理服务时显式放行",
       entries: [],
       deployment_default: [],
       source: "deployment",
@@ -86,15 +86,17 @@ describe("PluginSecuritySettingsSection", () => {
 
     renderSection();
 
-    expect(await screen.findByText("格式适配器密钥 已配置")).toBeTruthy();
+    expect(await screen.findByText("推理插件密钥 已配置")).toBeTruthy();
     expect(screen.getByText("通知渠道密钥 未配置")).toBeTruthy();
+    expect(screen.queryByText(/格式适配器密钥/)).toBeNull();
+    expect(screen.queryByRole("radio", { name: "格式适配器" })).toBeNull();
     expect(screen.getByText("10.0.1.0/24")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("添加条目到直连推理私网主机白名单"), {
       target: { value: ".corp.local" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存覆盖" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "添加" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "保存覆盖" })[0]);
 
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith({
@@ -114,31 +116,30 @@ describe("PluginSecuritySettingsSection", () => {
     fireEvent.change(screen.getByLabelText("添加条目到直连推理私网主机白名单"), {
       target: { value: "127.0.0.1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "添加" })[0]);
 
     expect(await screen.findByText(/不允许放行回环地址/)).toBeTruthy();
     expect(updateSpy).not.toHaveBeenCalled();
   });
 
-  it("allows loopback entries in format_adapter_loopback_host_allowlist", async () => {
+  it("allows loopback entries in inference_plugin_loopback_host_allowlist", async () => {
     const updateSpy = vi
       .spyOn(pluginSettingsApi, "updateAllowlists")
       .mockResolvedValue(MOCK_SETTINGS);
     renderSection();
 
     await screen.findByText("10.0.1.0/24");
-    fireEvent.click(screen.getByRole("radio", { name: "格式适配器" }));
-    fireEvent.change(await screen.findByLabelText("添加条目到格式适配器本机回环白名单"), {
+    fireEvent.change(await screen.findByLabelText("添加条目到直连推理本机回环白名单"), {
       target: { value: "127.0.0.1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存覆盖" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "添加" })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: "保存覆盖" })[1]);
 
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith({
         expected_version: "v1-abc",
         allowlists: {
-          format_adapter_loopback_host_allowlist: ["127.0.0.1"],
+          inference_plugin_loopback_host_allowlist: ["127.0.0.1"],
         },
       });
     });

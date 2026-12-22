@@ -12,10 +12,7 @@ import {
 import { useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import {
-  adminFormatAdaptersApi,
-  type RegisterFormatAdapterRequest,
-} from "@/api/adminFormatAdapters";
+import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
 import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import {
   adminPluginDeploymentsApi,
@@ -223,12 +220,7 @@ function fetchTrainerRecords(): Promise<TrainerPluginRecord[]> {
 }
 
 function fetchFormatRecords(): Promise<FormatAdapterPluginRecord[]> {
-  return adminFormatAdaptersApi.list(true).then((items) =>
-    items.map((item) => ({
-      ...(item as unknown as FormatAdapterPluginRecord),
-      artifact: null,
-    })),
-  );
+  return adminFormatAdaptersApi.list(true);
 }
 
 function fetchChannelRecords(): Promise<NotificationChannelAdminRecord[]> {
@@ -333,9 +325,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     kind: GovernanceConfirmKind;
   } | null>(null);
   const [registerPrefill, setRegisterPrefill] = useState<PlatformRegisterPrefill | null>(null);
-  const [editingFormatEntry, setEditingFormatEntry] = useState<FormatAdapterPluginRecord | null>(
-    null,
-  );
+  const [enablingOfficialFormatId, setEnablingOfficialFormatId] = useState<string | null>(null);
   const [syncingRemoteCatalog, setSyncingRemoteCatalog] = useState(false);
   const [refreshingCustomPluginId, setRefreshingCustomPluginId] = useState<string | null>(null);
   const [enablingRecommendedChannel, setEnablingRecommendedChannel] = useState(false);
@@ -502,6 +492,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     isSuperAdmin &&
     (inGovernanceView ||
       url.detail.startsWith("format_adapter:") ||
+      url.register === "format_adapter" ||
       (inSetupTab && selectedPluginItem?.category === "format_adapter"));
 
   const needChannelAdmin =
@@ -521,9 +512,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
 
   const needPluginSettings =
     isSuperAdmin &&
-    (url.register === "notification_channel" ||
-      url.register === "format_adapter" ||
-      deployModalState.kind === "notification_channel");
+    (url.register === "notification_channel" || deployModalState.kind === "notification_channel");
 
   const manageableInstancesQ = useQuery({
     queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY,
@@ -786,7 +775,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       res.outcome === "unchanged"
         ? `平台目录已存在相同版本的「${entry.display_name}」`
         : isFormat
-          ? `已将格式插件「${entry.display_name}」添加到平台目录，可直接点击「连接已有服务」接入`
+          ? `已将格式插件「${entry.display_name}」添加到平台目录，可直接点击「安装格式插件包」完成安装`
           : `已将插件「${entry.display_name}」添加到平台目录，可在详情页「部署与启动」中完成部署`;
     setPoliteNotice(msg);
     pushToast({ msg, kind: "success" });
@@ -2236,7 +2225,11 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
 
       const matched = loadedEntries.filter(
         (e) =>
-          e.lifecycleGroup !== "retired" && item.backendBinding.matchPluginIds.includes(e.pluginId),
+          e.lifecycleGroup !== "retired" &&
+          (item.backendBinding.matchPluginIds.includes(e.pluginId) ||
+            (e.extensionPoint === "format_adapter" &&
+              Boolean(e.raw.plugin_id) &&
+              item.backendBinding.matchPluginIds.includes(e.raw.plugin_id!))),
       );
       const target =
         matched.find((e) => e.rawStatus === "active" || e.rawStatus === "enabled") ??
@@ -2380,6 +2373,67 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     });
   };
 
+  const invalidateFormatAdapterQueries = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY }),
+      queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey.includes("formats"),
+      }),
+    ]);
+  };
+
+  const handleEnableOfficialFormatAdapter = async (
+    item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
+  ) => {
+    if (!isSuperAdmin || enablingOfficialFormatId !== null) return;
+    setEnablingOfficialFormatId(item.catalogId);
+    try {
+      const backendMatch = resolveBackendMatch(item);
+      let saved: FormatAdapterPluginRecord;
+      if (
+        backendMatch &&
+        (backendMatch.status === "disabled" || backendMatch.status === "prepared")
+      ) {
+        const records =
+          formatAdminQ.data ??
+          (await queryClient.fetchQuery({
+            queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY,
+            queryFn: fetchFormatRecords,
+          })) ??
+          [];
+        const existing = records.find(
+          (record) =>
+            record.status !== "retired" &&
+            (item.backendBinding.matchPluginIds.includes(record.format_id) ||
+              (Boolean(record.plugin_id) &&
+                item.backendBinding.matchPluginIds.includes(record.plugin_id!))),
+        );
+        saved = existing
+          ? await adminFormatAdaptersApi.activate(
+              existing.format_id,
+              existing.revision,
+              existing.installation_id ?? undefined,
+            )
+          : await adminFormatAdaptersApi.enableOfficial(item.catalogId);
+      } else {
+        saved = await adminFormatAdaptersApi.enableOfficial(item.catalogId);
+      }
+      await invalidateFormatAdapterQueries();
+      const msg = `已启用格式插件「${saved.display_name || item.displayName}」`;
+      setPoliteNotice(msg);
+      pushToast({ msg, kind: "success" });
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "启用官方格式插件失败，请稍后重试",
+        kind: "error",
+      });
+    } finally {
+      setEnablingOfficialFormatId(null);
+    }
+  };
+
   const resolveMatchingAdminEntries = (
     item: StaticCatalogPluginManifest,
   ): InstalledPluginEntry[] => {
@@ -2389,7 +2443,10 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       (entry) =>
         entry.lifecycleGroup !== "retired" &&
         entry.extensionPoint === item.backendBinding.extensionPoint &&
-        item.backendBinding.matchPluginIds.includes(entry.pluginId),
+        (item.backendBinding.matchPluginIds.includes(entry.pluginId) ||
+          (entry.extensionPoint === "format_adapter" &&
+            Boolean(entry.raw.plugin_id) &&
+            item.backendBinding.matchPluginIds.includes(entry.raw.plugin_id!))),
     );
   };
 
@@ -2438,18 +2495,30 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       const targetEntry = activeEntry ?? entries[0] ?? null;
       if (!targetEntry) {
         if (!backendMatch) {
+          if (item.category === "format_adapter" && item.sourceTier === "official") {
+            const isEnabling = enablingOfficialFormatId === item.catalogId;
+            return {
+              checked: false,
+              disabled: enablingOfficialFormatId !== null,
+              label: isEnabling ? "启用中" : "未启用",
+              title: `一键启用：${item.displayName}`,
+              onToggle: (next) => {
+                if (next) void handleEnableOfficialFormatAdapter(item);
+              },
+            };
+          }
           return {
             checked: false,
             disabled: true,
             label: item.backendBinding.builtinPersonalChannel
               ? "未开通"
               : item.category === "format_adapter"
-                ? "未连接"
+                ? "未安装"
                 : "未部署",
             title: item.backendBinding.builtinPersonalChannel
               ? "尚未在当前数据库预置该内置通道，完成最新数据库迁移后即可一键开启"
               : item.category === "format_adapter"
-                ? "尚未连接该格式插件服务，请点击「连接已有服务」完成接入"
+                ? "尚未安装该格式插件包，请点击「安装格式插件包」上传或从链接安装"
                 : "尚未部署实例，请进入插件详情「部署与启动」完成部署",
             onToggle: () => {},
           };
@@ -2583,7 +2652,9 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           : item.backendBinding.builtinPersonalChannel
             ? "未开通"
             : item.category === "format_adapter"
-              ? "未连接"
+              ? item.sourceTier === "official"
+                ? "未启用"
+                : "未安装"
               : "未部署",
         title: match?.start_blocker_reason ?? "等待超级管理员部署与安全核验",
         onToggle: () => {},
@@ -2600,7 +2671,9 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           : item.backendBinding.builtinPersonalChannel
             ? "未开通"
             : item.category === "format_adapter"
-              ? "未连接"
+              ? item.sourceTier === "official"
+                ? "未启用"
+                : "未安装"
               : "未部署",
       title: "平台级插件开关由管理员控制",
       onToggle: () => {},
@@ -2700,6 +2773,12 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             onToggleAdminEntry={handleToggleAdminEntry}
             onStartInstance={(inst) => void handleStartManageableInstance(inst)}
             onOpenRegister={openRegisterModal}
+            onEnableOfficialFormatAdapter={
+              isSuperAdmin
+                ? (fmtItem) => void handleEnableOfficialFormatAdapter(fmtItem)
+                : undefined
+            }
+            enablingOfficialFormat={enablingOfficialFormatId === selectedPluginItem.catalogId}
             onOpenDeploy={isSuperAdmin ? openDeployModal : undefined}
             onRemoveUrlPlugin={
               selectedPluginItem.category === "ui_theme" ||
@@ -2747,7 +2826,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
                 title: "插件目录与实例",
                 items: [
                   "个人扩展（主题、快捷键预设、通知绑定）启用后仅对当前账号生效。",
-                  "外部格式插件支持直接连接已有服务；内置格式请在「系统设置 > 高级设置 > 数据导入与格式」管理。",
+                  "官方格式插件支持一键启用，第三方格式插件可上传或从链接安装；内置格式请在「系统设置 > 高级设置 > 数据导入与格式」管理。",
                 ],
               },
             ]}
@@ -2941,7 +3020,11 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               resolvePowerSwitch={resolveCatalogPowerSwitch}
               onOpenDetail={openPluginDetail}
               onOpenBind={(channelId) => patchUrl({ bind: channelId })}
-              onConnectFormatAdapter={(fmtItem) =>
+              onEnableOfficialFormatAdapter={(fmtItem) =>
+                void handleEnableOfficialFormatAdapter(fmtItem)
+              }
+              enablingOfficialFormatId={enablingOfficialFormatId}
+              onInstallFormatAdapter={(fmtItem) =>
                 fmtItem
                   ? openRegisterModal(buildRegisterPrefillFromCatalogItem(fmtItem))
                   : openRegisterModal("format_adapter")
@@ -2981,7 +3064,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         onEnableRecommendedChannelEvents={(id) => void handleEnableRecommendedChannelEvents(id)}
         registerExtensionPoint={url.register}
         registerPrefill={registerPrefill}
-        editingFormatEntry={editingFormatEntry}
+        existingFormatRecords={formatAdminQ.data ?? []}
         defaultProjectId={
           new URLSearchParams(search).get("project_id") ??
           new URLSearchParams(search).get("project")
@@ -2989,7 +3072,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         pluginSettings={pluginSettingsQ.data ?? null}
         onCloseRegister={() => {
           setRegisterPrefill(null);
-          setEditingFormatEntry(null);
           patchUrl({ register: "" });
         }}
         onInferenceConnected={(connected) => {
@@ -3005,37 +3087,11 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           setPoliteNotice(msg);
           pushToast({ msg, kind: "success" });
         }}
-        onSubmitFormatAdapter={async (created) => {
-          const payload: RegisterFormatAdapterRequest = {
-            endpoint_url: created.endpointUrl,
-            ...(created.authToken ? { auth_token: created.authToken } : {}),
-            mode: created.mode,
-            source_tier: created.sourceTier,
-            activate: created.activateImmediately,
-            ...(created.displayName ? { display_name: created.displayName } : {}),
-            ...(created.description ? { description: created.description } : {}),
-            ...(created.homepage ? { homepage: created.homepage } : {}),
-            ...(created.manifest ? { manifest: created.manifest } : {}),
-            ...(created.idempotencyKey ? { idempotency_key: created.idempotencyKey } : {}),
-            ...(created.replaceExisting
-              ? {
-                  replace_existing: true,
-                  expected_installation_id: created.expectedInstallationId,
-                  expected_revision: created.expectedRevision,
-                }
-              : {}),
-          };
-          const saved = await adminFormatAdaptersApi.register(payload);
-          await queryClient.invalidateQueries({ queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY });
-          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-          await queryClient.invalidateQueries({ queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY });
-          await queryClient.invalidateQueries({
-            predicate: (q) => q.queryKey.includes("formats"),
-          });
+        onFormatAdapterInstalled={async (saved) => {
+          await invalidateFormatAdapterQueries();
           setRegisterPrefill(null);
-          setEditingFormatEntry(null);
           patchUrl({ register: "" });
-          const msg = `${created.replaceExisting ? "已更新" : "已连接"}${EXTENSION_POINT_LABELS.format_adapter}插件「${saved.display_name || created.displayName || saved.format_id}」`;
+          const msg = `已安装${EXTENSION_POINT_LABELS.format_adapter}插件「${saved.display_name || saved.format_id}」`;
           setPoliteNotice(msg);
           pushToast({ msg, kind: "success" });
         }}
@@ -3171,14 +3227,9 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           await mutateEntryStatus(entry, "enable");
         }}
         onOpenBindChannel={(channelId) => patchUrl({ bind: channelId })}
-        onEditFormatConnection={(record) => {
-          setEditingFormatEntry(record);
-          setRegisterPrefill(null);
-          patchUrl({ detail: "", register: "format_adapter" });
-        }}
         onProbeEntry={(uid) => {
           const target = installedEntries.find((e) => e.uid === uid);
-          if (!target) return;
+          if (!target || target.extensionPoint === "format_adapter") return;
           setProbingUid(uid);
           void (async () => {
             try {
@@ -3189,12 +3240,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
                   res.healthy && res.matches_manifest
                     ? "实时探活通过：端点 /health 正常，/setup 声明与已冻结安装清单完全一致。"
                     : `探活发现异常或契约差异：${res.mismatch_reason || "请检查 /health 与 /setup 声明"}`;
-              } else if (target.extensionPoint === "format_adapter") {
-                const res = await adminFormatAdaptersApi.probe(target.primaryId);
-                message =
-                  res.healthy && res.setup_ok
-                    ? `实时探活通过：${res.protocol_version ?? "yoao-format-adapter/v1"} 响应正常。`
-                    : `探活异常：${res.detail ?? "端点未通过健康检查"}`;
               } else if (target.extensionPoint === "notification_channel") {
                 const res = await notificationChannelsApi.probeAdmin(target.primaryId);
                 message =

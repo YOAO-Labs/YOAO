@@ -38,6 +38,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 格式适配器插件统一为 `yoao-format-adapter/stdio-v1` 按作业子进程/沙箱协议，移除格式 HTTP 接入全链路（前向 Alembic 迁移 `bo0575`）：
+  - 官方 `LabelMe JSON` 格式适配器改为在「插件市场」一次点击启用并通过断网受限子进程按需运行，无需 Docker、长驻进程、监听端口、Bearer 令牌或系统加密密钥；大体积（> 32 MiB）导入导出改为流式 NDJSON 分块与受限媒体句柄传输，并继续冻结 `installation_id`、`revision` 与 `artifact_sha256` 制品摘要。
+  - 新增「安装格式插件包」弹窗，支持管理员通过本地归档上传或 URL 暂存预检并固化不可变第三方格式制品；第三方格式仅在可证明断网、只读包、限资源隔离环境（宿主机 `bwrap` 或在线宿主 Deployer Runner 临时容器）执行，隔离不可用时直接拒绝（`503 format_adapter_isolation_unavailable`），不退回裸进程。
+  - 删除格式 HTTP v1/v2 协议、`RemoteFormatAdapter`、`FormatAdapterConnectModal`、`FORMAT_ADAPTER_ENCRYPTION_KEY`、`FORMAT_ADAPTER_*_ALLOWLIST` 三项系统出站白名单及 `/api/v1/admin/format-adapters/{connect/inspect,probe}` 等旧 HTTP 管理接口；升级时自动停用旧 HTTP 记录并保留历史导入作业事实。
+
 ### Added
 
 - 平台共享自定义插件目录持久化与旧本地目录迁移（前向 Alembic 迁移 `bo0574`）：

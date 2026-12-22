@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import Any, cast
+from typing import Any, Literal, cast
 import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,23 +11,14 @@ from app.modules.labeling.format_adapter_contract import (
     BUILTIN_FORMAT_GROUPS,
     BuiltinFormatState,
     BuiltinFormatVariant,
-    FORMAT_ADAPTER_PROTOCOL_V2,
+    FORMAT_ADAPTER_PROTOCOL_STDIO_V1,
     FormatAdapterPluginRecord,
-    FormatAdapterPluginSecret,
     builtin_format_disable_blocker_reason,
-)
-from app.modules.labeling.format_adapter_security import (
-    FormatAdapterHostDenied,
-    FormatAdapterHttpClient,
-    decrypt_adapter_token,
-    endpoint_allows_unauthenticated_lan,
 )
 from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
 )
-
-from app.config import resolve_optional_secret, settings
 from app.schemas.mask_format import (
     FormatExportCapability,
     FormatImportCapability,
@@ -41,120 +32,48 @@ from app.services.mask_formats.contracts import (
     FormatDescriptor,
     MaskFormatAdapter,
 )
-from app.services.mask_formats.remote_adapter import RemoteFormatAdapter
-
-
-def format_adapter_encryption_key() -> str:
-    return resolve_optional_secret(
-        settings.format_adapter_encryption_key,
-        settings.format_adapter_encryption_key_file,
-        "FORMAT_ADAPTER_ENCRYPTION_KEY",
-    )
-
-
-def build_format_adapter_http_client(
-    *,
-    host_allowlist: Sequence[str] | None = None,
-    loopback_host_allowlist: Sequence[str] | None = None,
-    allow_insecure_http_hosts: Sequence[str] | None = None,
-    security_profile: str | None = None,
-) -> FormatAdapterHttpClient:
-    from app.services.plugin_egress_settings import (
-        get_effective_format_adapter_security_profile,
-    )
-
-    return FormatAdapterHttpClient(
-        host_allowlist=(
-            settings.format_adapter_host_allowlist
-            if host_allowlist is None
-            else host_allowlist
-        ),
-        loopback_host_allowlist=(
-            settings.format_adapter_loopback_host_allowlist
-            if loopback_host_allowlist is None
-            else loopback_host_allowlist
-        ),
-        allow_insecure_http_hosts=(
-            settings.format_adapter_allow_insecure_http_hosts
-            if allow_insecure_http_hosts is None
-            else allow_insecure_http_hosts
-        ),
-        security_profile=(
-            get_effective_format_adapter_security_profile()
-            if security_profile is None
-            else security_profile
-        ),
-    )
+from app.services.mask_formats.stdio_adapter import StdioFormatAdapter
 
 
 def descriptor_from_plugin(
-    plugin: FormatAdapterPluginRecord | FormatAdapterPluginSecret,
+    plugin: FormatAdapterPluginRecord,
     *,
     allow_export: bool = True,
 ) -> FormatDescriptor:
     caps = set(plugin.capabilities)
-    source_tier: FormatSourceTier = (
-        plugin.source_tier
-        if isinstance(plugin, FormatAdapterPluginRecord)
-        else "third_party"
-    )
-    description = (
-        plugin.description if isinstance(plugin, FormatAdapterPluginRecord) else None
-    )
+    source_tier: FormatSourceTier = plugin.source_tier
     media_types = frozenset(cast(Sequence[FormatMediaType], plugin.media_types))
-    if plugin.protocol_version == FORMAT_ADAPTER_PROTOCOL_V2:
-        import_spec = plugin.import_spec or {}
-        export_spec = plugin.export_spec or {}
-        group = None if plugin.group in BUILTIN_FORMAT_GROUPS else plugin.group
-        group_label = (plugin.group_label or plugin.group) if group else None
-        group_description = plugin.group_description if group else None
-        import_capability = (
-            FormatImportCapability(
-                targets=["annotations"],
-                accept=list(import_spec.get("accept") or []),
-                options=dict(import_spec.get("options") or {}),
-            )
-            if "import" in caps
-            else None
+    import_spec = plugin.import_spec or {}
+    export_spec = plugin.export_spec or {}
+    group = None if plugin.group in BUILTIN_FORMAT_GROUPS else plugin.group
+    group_label = (plugin.group_label or plugin.group) if group else None
+    group_description = plugin.group_description if group else None
+    import_capability = (
+        FormatImportCapability(
+            targets=["annotations"],
+            accept=list(import_spec.get("accept") or []),
+            options=dict(import_spec.get("options") or {}),
         )
-        export_capability = (
-            FormatExportCapability(
-                options=dict(export_spec.get("options") or {}),
-                includes_media=bool(export_spec.get("includes_media", False)),
-            )
-            if allow_export and "export" in caps
-            else None
+        if "import" in caps
+        else None
+    )
+    export_capability = (
+        FormatExportCapability(
+            options=dict(export_spec.get("options") or {}),
+            includes_media=bool(export_spec.get("includes_media", False)),
         )
-    else:
-        options = dict(plugin.option_schema or {})
-        group = None
-        group_label = None
-        group_description = None
-        import_capability = (
-            FormatImportCapability(
-                targets=["annotations"],
-                accept=[],
-                options=dict(options),
-            )
-            if "import" in caps
-            else None
-        )
-        export_capability = (
-            FormatExportCapability(
-                options=dict(options),
-            )
-            if allow_export and "export" in caps
-            else None
-        )
+        if allow_export and "export" in caps
+        else None
+    )
     return FormatDescriptor(
         format_id=plugin.format_id,
         label=plugin.display_name,
-        description=description,
+        description=plugin.description,
         group=group,
         group_label=group_label,
         group_description=group_description,
         source_tier=source_tier,
-        runtime="remote",
+        runtime="stdio",
         adapter_version=plugin.adapter_version,
         manifest_version=plugin.manifest_version,
         media_types=media_types,
@@ -260,10 +179,8 @@ def builtin_format_record(
         description=descriptor.group_description or descriptor.description,
         homepage=None,
         source_tier="builtin",
-        mode="builtin",
         status=state.status if state is not None else "active",
         revision=state.revision if state is not None else 1,
-        endpoint_url="",
         protocol_version="yoao-format-adapter/builtin",
         adapter_version=descriptor.adapter_version,
         manifest_version=descriptor.manifest_version,
@@ -393,7 +310,10 @@ async def list_format_descriptors(
     )
     plugin_descriptors: list[FormatDescriptor] = []
     for plugin in plugins:
-        if plugin.status != "active":
+        if (
+            plugin.status != "active"
+            or plugin.protocol_version != FORMAT_ADAPTER_PROTOCOL_STDIO_V1
+        ):
             continue
         if media_type is not None and media_type not in plugin.media_types:
             continue
@@ -424,7 +344,11 @@ async def is_active_export_plugin(
     media_type: str | None = None,
 ) -> bool:
     plugin = await FormatAdapterStorePostgresData(db).get_plugin(format_id)
-    if plugin is None or plugin.status != "active":
+    if (
+        plugin is None
+        or plugin.status != "active"
+        or plugin.protocol_version != FORMAT_ADAPTER_PROTOCOL_STDIO_V1
+    ):
         return False
     if "export" not in plugin.capabilities:
         return False
@@ -453,7 +377,11 @@ async def resolve_format_adapter(
 
     store = FormatAdapterStorePostgresData(db)
     plugin = await store.get_plugin(format_id)
-    if plugin is None or plugin.status != "active":
+    if (
+        plugin is None
+        or plugin.status != "active"
+        or plugin.protocol_version != FORMAT_ADAPTER_PROTOCOL_STDIO_V1
+    ):
         raise ValueError(f"unsupported format adapter: {format_id}")
     descriptor = descriptor_from_plugin(plugin)
     if target is not None and (
@@ -461,50 +389,20 @@ async def resolve_format_adapter(
         or target not in descriptor.import_capability.targets
     ):
         raise ValueError(f"format_import_target_unsupported:{format_id}:{target}")
+    if not plugin.artifact_path or not plugin.artifact_sha256 or not plugin.entrypoint:
+        raise ValueError(f"format adapter artifact metadata missing: {format_id}")
 
-    secret = await store.open_secret(format_id)
-    if secret is None or secret.status != "active":
-        raise ValueError(f"unsupported format adapter: {format_id}")
-    from app.services.plugin_egress_settings import get_format_adapter_egress_policy
-
-    (
-        host_allowlist,
-        loopback_allowlist,
-        insecure_hosts,
-        security_profile,
-    ) = await get_format_adapter_egress_policy(db)
-    if secret.auth_method == "none":
-        lan_exempt = endpoint_allows_unauthenticated_lan(
-            secret.endpoint_url,
-            host_allowlist=host_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            allow_insecure_http_hosts=insecure_hosts,
-            security_profile=security_profile,
-        )
-        if not lan_exempt:
-            raise FormatAdapterHostDenied(
-                "strict_mode_requires_auth: 当前处于严格安全模式或目标非局域网地址，原免令牌格式适配器已阻止调用，请重新配置访问令牌"
-            )
-        auth_token: str | None = None
-    else:
-        if not secret.auth_token_ciphertext:
-            raise ValueError(f"format adapter credentials unavailable: {format_id}")
-        auth_token = decrypt_adapter_token(
-            secret.auth_token_ciphertext,
-            format_adapter_encryption_key(),
-        )
-    installation_id = str(secret.installation_id or plugin.installation_id or plugin.id)
-    return RemoteFormatAdapter(
-        descriptor_from_plugin(secret),
-        endpoint_url=secret.endpoint_url,
-        auth_token=auth_token,
-        client=build_format_adapter_http_client(
-            host_allowlist=host_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            allow_insecure_http_hosts=insecure_hosts,
-            security_profile=security_profile,
-        ),
-        protocol_version=secret.protocol_version,
+    source_tier: Literal["official", "third_party"] = (
+        "official" if plugin.source_tier == "official" else "third_party"
+    )
+    installation_id = str(plugin.installation_id or plugin.id)
+    return StdioFormatAdapter(
+        descriptor,
+        source_tier=source_tier,
         installation_id=installation_id,
-        installation_revision=secret.revision,
+        installation_revision=plugin.revision,
+        artifact_path=plugin.artifact_path,
+        artifact_sha256=plugin.artifact_sha256,
+        entrypoint=plugin.entrypoint,
+        protocol_version=plugin.protocol_version,
     )

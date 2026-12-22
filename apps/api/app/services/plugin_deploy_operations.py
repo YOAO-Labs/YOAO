@@ -35,6 +35,7 @@ DeployAction = Literal[
     "logs_inference_container",
     "onboard_trainer_container",
     "build_plugin_image",
+    "run_format_adapter_stdio",
     "deploy_notification_channel_container",
     "start_notification_channel_container",
     "stop_notification_channel_container",
@@ -2079,6 +2080,26 @@ class PluginDeployJobStore:
             if f"notification_channel:{cid}" not in owned:
                 raise DeployerValidationError(
                     f"目标通知渠道容器 {cid!r} 不由部署节点 {hb['deployment']} 纳管"
+                )
+        elif action == "run_format_adapter_stdio":
+            if not hb.get("docker_available", False):
+                raise DeployerValidationError(
+                    f"目标部署节点 {hb['deployment']} 未启用容器执行能力，无法隔离运行第三方格式插件"
+                )
+            op_name = payload.get("operation")
+            if op_name not in {"parse_import", "render_export"}:
+                raise DeployerValidationError("无效的格式插件操作类型")
+            entrypoint = payload.get("entrypoint")
+            if (
+                not isinstance(entrypoint, list)
+                or not entrypoint
+                or not all(isinstance(part, str) and part for part in entrypoint)
+            ):
+                raise DeployerValidationError("无效的格式插件入口命令")
+            digest = str(payload.get("artifact_sha256") or "")
+            if not _DIGEST_ONLY_RE.fullmatch(digest):
+                raise DeployerValidationError(
+                    "格式插件制品摘要必须为 sha256:<64位十六进制>"
                 )
         else:
             raise DeployerValidationError(f"不支持的部署动作: {action}")

@@ -31,7 +31,7 @@ function CheckCard({
 }) {
   const description =
     option.description ??
-    (option.runtime === "remote" ? `格式插件 · ${option.adapter_version}` : "");
+    (option.runtime === "stdio" ? `格式插件 · ${option.adapter_version}` : "");
   return (
     <label
       className={cn(

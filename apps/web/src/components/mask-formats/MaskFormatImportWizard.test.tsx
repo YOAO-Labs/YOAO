@@ -37,7 +37,7 @@ function makeFormat(
     format_id: formatId,
     label,
     description: opts.description ?? null,
-    source_tier: opts.runtime === "remote" ? "official" : "builtin",
+    source_tier: opts.runtime === "stdio" ? "official" : "builtin",
     runtime: opts.runtime ?? "in_process",
     adapter_version: "1.0.0",
     manifest_version: "1",
@@ -74,7 +74,7 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
       }),
       makeFormat("labelme-json", "LabelMe JSON", {
         description: "LabelMe 2D JSON 格式插件。",
-        runtime: "remote",
+        runtime: "stdio",
         accept: [],
         options: {
           type: "object",
@@ -124,7 +124,7 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
       }),
       makeFormat("strict-import", "Strict Import", {
         description: "带必填选项的导入格式。",
-        runtime: "remote",
+        runtime: "stdio",
         accept: [".json"],
         options: {
           type: "object",
@@ -302,7 +302,7 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
     const user = userEvent.setup();
     listFormats.mockResolvedValueOnce([
       makeFormat("evil-plugin", "Evil Plugin", {
-        runtime: "remote",
+        runtime: "stdio",
         accept: [".json"],
         options: {
           type: "object",
@@ -384,7 +384,7 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
         group_label: "LabelMe",
         group_description: "LabelMe 格式族",
         source_tier: "official",
-        runtime: "remote",
+        runtime: "stdio",
         adapter_version: "2.0.0",
         manifest_version: "1",
         media_types: ["image"],

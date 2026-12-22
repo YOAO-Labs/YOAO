@@ -59,7 +59,7 @@ async def test_admin_lists_builtin_families_with_required_by_metadata(
         "yolo-frames-seg",
     }
     assert by_id["coco"]["media_types"] == ["image", "lidar", "video"]
-    assert row["mode"] == "builtin"
+    assert row["source_tier"] == "builtin"
     assert row["protocol_version"] == "yoao-format-adapter/builtin"
     assert row["status"] == "active"
     assert row["revision"] == 1
@@ -70,7 +70,7 @@ async def test_admin_lists_builtin_families_with_required_by_metadata(
 
     for fmt_id in ("mot", "coco", "indexed-png", "native_json"):
         row = by_id[fmt_id]
-        assert row["mode"] == "builtin"
+        assert row["source_tier"] == "builtin"
         assert row["required_by"] == []
         assert row["can_disable"] is True
         assert row["disable_blocker_reason"] is None
@@ -367,7 +367,7 @@ async def test_builtin_format_revision_conflict_unchanged_status_and_blocked_ops
         "/api/v1/admin/format-adapters/voc/probe",
         headers=headers,
     )
-    assert probe.status_code == 409
+    assert probe.status_code == 404
 
 
 @pytest.mark.asyncio

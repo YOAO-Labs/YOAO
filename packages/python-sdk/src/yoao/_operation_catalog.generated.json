@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 879,
+  "operation_count": 881,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -2965,9 +2965,6 @@
             "enum": [
               "inference_plugin_private_host_allowlist",
               "inference_plugin_loopback_host_allowlist",
-              "format_adapter_host_allowlist",
-              "format_adapter_loopback_host_allowlist",
-              "format_adapter_allow_insecure_http_hosts",
               "notification_channel_host_allowlist",
               "notification_channel_allow_insecure_http_hosts",
               "personal_notification_egress_host_allowlist",
@@ -3680,6 +3677,34 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/format-adapters/environment",
+      "method": "GET",
+      "path": "/api/v1/admin/format-adapters/environment",
+      "operation_id": "get_format_adapter_environment_api_v1_admin_format_adapters_environment_get",
+      "summary": "Get Format Adapter Environment",
+      "description": null,
+      "tags": [
+        "format-adapters"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormatAdapterEnvironmentOut"
               }
             }
           }
@@ -34886,11 +34911,11 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/format-adapters",
+      "name": "POST /api/v1/admin/format-adapters/bundles/install",
       "method": "POST",
-      "path": "/api/v1/admin/format-adapters",
-      "operation_id": "register_format_adapter_plugin_api_v1_admin_format_adapters_post",
-      "summary": "Register Format Adapter Plugin",
+      "path": "/api/v1/admin/format-adapters/bundles/install",
+      "operation_id": "install_staged_format_adapter_bundle_api_v1_admin_format_adapters_bundles_install_post",
+      "summary": "Install Staged Format Adapter Bundle",
       "description": null,
       "tags": [
         "format-adapters"
@@ -34927,18 +34952,18 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/RegisterFormatAdapterRequest"
+              "$ref": "#/components/schemas/InstallStagedFormatAdapterRequest"
             }
           }
         }
       }
     },
     {
-      "name": "POST /api/v1/admin/format-adapters/connect/inspect",
+      "name": "POST /api/v1/admin/format-adapters/bundles/stage-url",
       "method": "POST",
-      "path": "/api/v1/admin/format-adapters/connect/inspect",
-      "operation_id": "inspect_format_adapter_address_api_v1_admin_format_adapters_connect_inspect_post",
-      "summary": "Inspect Format Adapter Address",
+      "path": "/api/v1/admin/format-adapters/bundles/stage-url",
+      "operation_id": "stage_format_adapter_bundle_from_url_api_v1_admin_format_adapters_bundles_stage_url_post",
+      "summary": "Stage Format Adapter Bundle From Url",
       "description": null,
       "tags": [
         "format-adapters"
@@ -34953,7 +34978,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/InspectFormatAdapterResponse"
+                "$ref": "#/components/schemas/StagedFormatAdapterBundleOut"
               }
             }
           }
@@ -34975,11 +35000,107 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/InspectFormatAdapterRequest"
+              "$ref": "#/components/schemas/StageFormatAdapterUrlRequest"
             }
           }
         }
       }
+    },
+    {
+      "name": "POST /api/v1/admin/format-adapters/bundles/upload",
+      "method": "POST",
+      "path": "/api/v1/admin/format-adapters/bundles/upload",
+      "operation_id": "upload_format_adapter_bundle_api_v1_admin_format_adapters_bundles_upload_post",
+      "summary": "Upload Format Adapter Bundle",
+      "description": null,
+      "tags": [
+        "format-adapters"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagedFormatAdapterBundleOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/Body_upload_format_adapter_bundle_api_v1_admin_format_adapters_bundles_upload_post"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/format-adapters/official/{plugin_id}/enable",
+      "method": "POST",
+      "path": "/api/v1/admin/format-adapters/official/{plugin_id}/enable",
+      "operation_id": "enable_official_format_adapter_api_v1_admin_format_adapters_official__plugin_id__enable_post",
+      "summary": "Enable Official Format Adapter",
+      "description": null,
+      "tags": [
+        "format-adapters"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Plugin Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormatAdapterPluginRecord"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "POST /api/v1/admin/format-adapters/{format_id}/activate",
@@ -35096,54 +35217,6 @@
           }
         }
       }
-    },
-    {
-      "name": "POST /api/v1/admin/format-adapters/{format_id}/probe",
-      "method": "POST",
-      "path": "/api/v1/admin/format-adapters/{format_id}/probe",
-      "operation_id": "probe_format_adapter_plugin_api_v1_admin_format_adapters__format_id__probe_post",
-      "summary": "Probe Format Adapter Plugin",
-      "description": null,
-      "tags": [
-        "format-adapters"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "format_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Format Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FormatAdapterProbeResponse"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented"
     },
     {
       "name": "POST /api/v1/admin/format-adapters/{format_id}/retire",

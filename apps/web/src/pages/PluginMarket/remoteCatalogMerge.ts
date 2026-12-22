@@ -211,7 +211,6 @@ const DEFAULT_BACKEND_BINDING_META: Record<
     projectActionHref: "/training?tab=start",
   },
   format_adapter: {
-    allowlistSettingHint: "FORMAT_ADAPTER_HOST_ALLOWLIST",
     projectActionLabel: "前往数据集中心",
     projectActionHref: "/datasets",
   },

@@ -28,7 +28,7 @@ export interface ManageablePluginInstanceOut {
   description: string | null;
   homepage: string | null;
   source_tier: "builtin" | "official" | "third_party";
-  execution_mode: "direct" | "container" | "uv_venv" | "local_process" | "builtin";
+  execution_mode: "direct" | "container" | "uv_venv" | "local_process" | "builtin" | "stdio";
   status: "prepared" | "registered" | "qualified" | "active" | "enabled" | "disabled";
   revision: number;
   capabilities: string[];

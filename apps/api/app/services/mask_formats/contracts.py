@@ -170,9 +170,9 @@ class AdapterExecutionIdentity:
     protocol_version: str
     adapter_version: str
     manifest_version: str
-    endpoint_url: str | None = None
     installation_id: str | None = None
     installation_revision: int | None = None
+    artifact_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -186,9 +186,9 @@ class ImportExecutionParseKey:
     media_type: str
     mapping_digest: str
     options_digest: str
-    endpoint_url: str | None = None
     installation_id: str | None = None
     installation_revision: int | None = None
+    artifact_sha256: str | None = None
 
 
 @dataclass(frozen=True)

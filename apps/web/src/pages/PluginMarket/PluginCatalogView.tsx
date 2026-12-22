@@ -142,7 +142,11 @@ export interface PluginCatalogViewProps {
   resolvePowerSwitch: (item: StaticCatalogPluginManifest) => PluginPowerSwitchState;
   onOpenDetail: (catalogId: string, tab?: PluginDetailTab) => void;
   onOpenBind: (channelId: string) => void;
-  onConnectFormatAdapter: (
+  onEnableOfficialFormatAdapter: (
+    item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
+  ) => void;
+  enablingOfficialFormatId: string | null;
+  onInstallFormatAdapter: (
     item?: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
   ) => void;
   safeReturnTo?: string | null;
@@ -178,7 +182,9 @@ export function PluginCatalogView({
   resolvePowerSwitch,
   onOpenDetail,
   onOpenBind,
-  onConnectFormatAdapter,
+  onEnableOfficialFormatAdapter,
+  enablingOfficialFormatId,
+  onInstallFormatAdapter,
   safeReturnTo,
 }: PluginCatalogViewProps): ReactNode {
   const hasCatalogFilters = cat !== "all" || tier !== "all" || q.trim().length > 0;
@@ -232,7 +238,9 @@ export function PluginCatalogView({
         userChannel={userChannel ?? null}
         onOpenDetail={(tab) => onOpenDetail(item.catalogId, tab)}
         onOpenBind={onOpenBind}
-        onConnectFormatAdapter={(fmtItem) => onConnectFormatAdapter(fmtItem)}
+        onEnableOfficialFormatAdapter={(fmtItem) => onEnableOfficialFormatAdapter(fmtItem)}
+        enablingOfficialFormat={enablingOfficialFormatId === item.catalogId}
+        onInstallFormatAdapter={(fmtItem) => onInstallFormatAdapter(fmtItem)}
       />
     );
   };
@@ -283,7 +291,7 @@ export function PluginCatalogView({
     <div className="flex flex-col gap-3">
       {safeReturnTo && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs text-muted-foreground">
-          <span>完成格式插件连接或查看后，可直接返回刚才的项目页面。</span>
+          <span>完成格式插件启用或安装后，可直接返回刚才的项目页面。</span>
           <Link
             to={safeReturnTo}
             className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2 hover:text-primary"
@@ -334,10 +342,10 @@ export function PluginCatalogView({
               type="button"
               size="sm"
               variant="default"
-              onClick={() => onConnectFormatAdapter()}
+              onClick={() => onInstallFormatAdapter()}
             >
-              <Icon name="link" size={12} />
-              连接已有服务
+              <Icon name="upload" size={12} />
+              安装格式插件包
             </Button>
           )}
           <SearchInput
@@ -472,10 +480,10 @@ export function PluginCatalogView({
                 type="button"
                 size="sm"
                 variant="primary"
-                onClick={() => onConnectFormatAdapter()}
+                onClick={() => onInstallFormatAdapter()}
               >
-                <Icon name="link" size={12} />
-                连接已有服务
+                <Icon name="upload" size={12} />
+                安装格式插件包
               </Button>
             )}
             <Button type="button" size="sm" variant="default" onClick={onClearFilters}>
@@ -512,10 +520,10 @@ export function PluginCatalogView({
                       type="button"
                       size="xs"
                       variant="default"
-                      onClick={() => onConnectFormatAdapter()}
+                      onClick={() => onInstallFormatAdapter()}
                     >
-                      <Icon name="link" size={12} />
-                      连接已有服务
+                      <Icon name="upload" size={12} />
+                      安装格式插件包
                     </Button>
                   )}
                 </div>
@@ -528,7 +536,7 @@ export function PluginCatalogView({
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs text-muted-foreground">
-                  <span>当前筛选条件下暂无外部格式插件，可直接连接已运行的格式适配器服务。</span>
+                  <span>当前筛选条件下暂无外部格式插件，可直接上传或从链接安装格式插件包。</span>
                 </div>
               )}
             </section>

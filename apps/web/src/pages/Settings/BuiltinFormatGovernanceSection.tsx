@@ -33,7 +33,7 @@ import {
 } from "@/pages/PluginMarket/pluginMarketTypes";
 
 export function isBuiltinFormatRecord(record: FormatAdapterPluginRecord): boolean {
-  return record.source_tier === "builtin" || record.mode === "builtin";
+  return record.source_tier === "builtin";
 }
 
 export function matchesBuiltinFormatRecord(

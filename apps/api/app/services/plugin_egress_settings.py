@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.services.mask_formats.dynamic_registry import format_adapter_encryption_key
 from app.services.notification_channel_delivery import channel_encryption_key
 from app.services.system_settings_service import (
     PLUGIN_ALLOWLIST_KEYS,
@@ -47,27 +46,6 @@ PLUGIN_ALLOWLIST_SPECS: tuple[PluginAllowlistMeta, ...] = (
         label="直连推理本机回环白名单",
         env_var="INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST",
         description="仅本机裸机 venv/conda 直连调试时显式放行（如 127.0.0.1、::1、localhost）。",
-    ),
-    PluginAllowlistMeta(
-        key="format_adapter_host_allowlist",
-        group="format_adapter",
-        label="格式适配器私网主机白名单",
-        env_var="FORMAT_ADAPTER_HOST_ALLOWLIST",
-        description="放行外部格式适配器所在私网域名、IP 或 CIDR；留空仅允许公网 HTTPS。",
-    ),
-    PluginAllowlistMeta(
-        key="format_adapter_loopback_host_allowlist",
-        group="format_adapter",
-        label="格式适配器本机回环白名单",
-        env_var="FORMAT_ADAPTER_LOOPBACK_HOST_ALLOWLIST",
-        description="仅本机调试直连格式适配器时显式放行（如 127.0.0.1、::1、localhost）；不自动放行明文 HTTP。",
-    ),
-    PluginAllowlistMeta(
-        key="format_adapter_allow_insecure_http_hosts",
-        group="format_adapter",
-        label="格式适配器明文 HTTP 主机",
-        env_var="FORMAT_ADAPTER_ALLOW_INSECURE_HTTP_HOSTS",
-        description="仅对可信内网/容器网主机放行 http://；留空强制 HTTPS。",
     ),
     PluginAllowlistMeta(
         key="notification_channel_host_allowlist",
@@ -204,11 +182,7 @@ def normalize_plugin_allowlist(key: str, entries: Sequence[str]) -> list[str]:
         raise ValueError(f"不支持的插件白名单键: {key}")
     if len(entries) > _MAX_ALLOWLIST_ENTRIES:
         raise ValueError(f"白名单最多允许 {_MAX_ALLOWLIST_ENTRIES} 条")
-    allow_loopback = key in {
-        "inference_plugin_loopback_host_allowlist",
-        "format_adapter_loopback_host_allowlist",
-        "format_adapter_allow_insecure_http_hosts",
-    }
+    allow_loopback = key == "inference_plugin_loopback_host_allowlist"
     public_only = key == "personal_notification_egress_host_allowlist"
     normalized: list[str] = []
     seen: set[str] = set()
@@ -248,34 +222,6 @@ async def get_inference_plugin_allowlists(
         db, "inference_plugin_loopback_host_allowlist"
     )
     return private_hosts, loopback_hosts
-
-
-async def get_format_adapter_allowlists(
-    db: AsyncSession,
-) -> tuple[list[str], list[str]]:
-    hosts = await get_effective_plugin_allowlist(db, "format_adapter_host_allowlist")
-    insecure = await get_effective_plugin_allowlist(
-        db, "format_adapter_allow_insecure_http_hosts"
-    )
-    return hosts, insecure
-
-
-async def get_format_adapter_egress_policy(
-    db: AsyncSession,
-) -> tuple[list[str], list[str], list[str], str]:
-    hosts = await get_effective_plugin_allowlist(db, "format_adapter_host_allowlist")
-    loopback = await get_effective_plugin_allowlist(
-        db, "format_adapter_loopback_host_allowlist"
-    )
-    insecure = await get_effective_plugin_allowlist(
-        db, "format_adapter_allow_insecure_http_hosts"
-    )
-    profile = get_effective_format_adapter_security_profile()
-    return hosts, loopback, insecure, profile
-
-
-def get_effective_format_adapter_security_profile() -> str:
-    return get_effective_inference_security_profile()
 
 
 async def get_notification_channel_allowlists(
@@ -328,9 +274,6 @@ def read_plugin_runtime_readiness() -> dict[str, object]:
         )
 
     return {
-        "format_adapter_encryption_key_configured": _has_key(
-            format_adapter_encryption_key
-        ),
         "notification_channel_encryption_key_configured": _has_key(
             channel_encryption_key
         ),
@@ -338,7 +281,6 @@ def read_plugin_runtime_readiness() -> dict[str, object]:
         "plugin_security_profile": str(settings.plugin_security_profile),
         "plugin_lan_policy_enabled": bool(settings.plugin_lan_policy_enabled),
         "effective_inference_security_profile": get_effective_inference_security_profile(),
-        "effective_format_adapter_security_profile": get_effective_format_adapter_security_profile(),
         "plugin_security_profile_source": "deployment",
         "training_enabled": bool(settings.training_enabled),
         "training_heartbeat_timeout_seconds": int(

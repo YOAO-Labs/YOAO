@@ -25,12 +25,7 @@ from app.db.models.annotation import Annotation
 from app.db.models.task import Task
 from app.modules.assets_catalog.axis_convention import AxisFrame
 from app.modules.assets_catalog.spatial_contract import SpatialItem
-from app.modules.labeling.format_adapter_security import (
-    FormatAdapterCryptoError,
-    FormatAdapterHostDenied,
-    FormatAdapterHttpError,
-    FormatAdapterKeyNotConfigured,
-)
+from app.services.mask_formats.stdio_runner import StdioFormatAdapterError
 from app.services import raster_mask_storage, storage_access
 from app.services.content_snapshot import MAX_BYTES, ContentError
 from app.services.exporting.service import (
@@ -54,11 +49,7 @@ from app.services.raster_mask_references import collect_mask_references
 from app.services.reference_keys import is_reference
 from app.services.storage import require_unowned_legacy_original, storage_service
 
-_REMOTE_UNAVAILABLE = (
-    FormatAdapterCryptoError,
-    FormatAdapterHostDenied,
-    FormatAdapterKeyNotConfigured,
-)
+_STDIO_UNAVAILABLE = (StdioFormatAdapterError,)
 
 
 def _parents(path: str) -> set[str]:
@@ -517,16 +508,19 @@ async def resolve_frozen_remote_adapter(
 
     expected_installation_id = record.get("installation_id")
     expected_revision = record.get("revision")
+    expected_artifact_sha256 = record.get("artifact_sha256")
     if (
         not isinstance(expected_installation_id, str)
         or not expected_installation_id
         or type(expected_revision) is not int
         or expected_revision < 1
+        or not isinstance(expected_artifact_sha256, str)
+        or not expected_artifact_sha256
     ):
         raise ContentError("image_export_format_adapter_installation_missing")
     try:
         adapter = await resolve_format_adapter(db, record["format_id"])
-    except (ValueError, *_REMOTE_UNAVAILABLE):
+    except (ValueError, *_STDIO_UNAVAILABLE):
         raise ContentError("image_export_format_adapter_unavailable") from None
     descriptor = adapter.descriptor
     if "image" not in descriptor.media_types or descriptor.export_capability is None:
@@ -543,6 +537,7 @@ async def resolve_frozen_remote_adapter(
         identity is None
         or identity.installation_id != expected_installation_id
         or identity.installation_revision != expected_revision
+        or identity.artifact_sha256 != expected_artifact_sha256
     ):
         raise ContentError("image_export_format_adapter_changed")
     return adapter
@@ -592,18 +587,25 @@ async def run_export_adapter(
     context: ExportRenderContext,
     sink: ExportArchiveSink,
 ) -> None:
-    """Invoke an adapter's render_export with boundary error translation for remote plugins."""
-    if adapter.descriptor.runtime != "remote":
+    """Invoke an adapter's render_export with boundary error translation for stdio plugins."""
+    if adapter.descriptor.runtime != "stdio":
         await adapter.render_export(host, context, sink)
         return
     try:
         await adapter.render_export(host, context, sink)
     except ContentError:
         raise
-    except _REMOTE_UNAVAILABLE:
-        raise ContentError("image_export_format_adapter_unavailable") from None
-    except FormatAdapterHttpError:
-        raise ContentError("image_export_format_adapter_failed", 502) from None
+    except StdioFormatAdapterError as exc:
+        if exc.error_code == "format_adapter_isolation_unavailable":
+            raise ContentError("format_adapter_isolation_unavailable", 503) from None
+        if exc.error_code in {
+            "format_adapter_budget_exceeded",
+            "resource_budget_exceeded:max_external_import_bytes",
+        }:
+            raise ContentError(exc.error_code, 422) from None
+        raise ContentError(
+            "image_export_format_adapter_failed", exc.status_code
+        ) from None
     except ValueError as exc:
         if str(exc).startswith("resource_budget_exceeded:"):
             raise ContentError(str(exc), 422) from None

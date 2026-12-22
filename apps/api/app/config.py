@@ -246,9 +246,6 @@ class Settings(BaseSettings):
         "notification_channel_host_allowlist",
         "notification_channel_allow_insecure_http_hosts",
         "personal_notification_egress_host_allowlist",
-        "format_adapter_host_allowlist",
-        "format_adapter_loopback_host_allowlist",
-        "format_adapter_allow_insecure_http_hosts",
         "inference_plugin_private_host_allowlist",
         "inference_plugin_loopback_host_allowlist",
         "plugin_catalog_source_host_allowlist",
@@ -346,15 +343,10 @@ class Settings(BaseSettings):
         default=5, ge=1, le=60
     )
     notification_channel_sweep_interval_seconds: int = Field(default=10, ge=2, le=300)
-    format_adapter_encryption_key: str = Field(default="", repr=False)
-    format_adapter_encryption_key_file: str = ""
     inference_plugin_encryption_key: str = Field(default="", repr=False)
     inference_plugin_encryption_key_file: str = ""
     plugin_security_profile: Literal["strict", "lan"] = "strict"
     plugin_lan_policy_enabled: bool = False
-    format_adapter_host_allowlist: Annotated[list[str], NoDecode] = []
-    format_adapter_loopback_host_allowlist: Annotated[list[str], NoDecode] = []
-    format_adapter_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
     inference_plugin_private_host_allowlist: Annotated[list[str], NoDecode] = []
     inference_plugin_loopback_host_allowlist: Annotated[list[str], NoDecode] = []
     plugin_catalog_source_host_allowlist: Annotated[list[str], NoDecode] = []

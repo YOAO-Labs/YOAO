@@ -1930,11 +1930,10 @@ async def test_multi_file_prediction_import_purges_once_and_handles_invalid_file
 
 
 @pytest.mark.asyncio
-async def test_active_remote_plugin_rejected_with_422_without_encryption_key(
+async def test_active_stdio_plugin_rejected_with_422_for_predictions(
     db_session: AsyncSession,
     httpx_client,
     super_admin,
-    monkeypatch,
 ) -> None:
     user, token = super_admin
     headers = {"Authorization": f"Bearer {token}"}
@@ -1943,32 +1942,29 @@ async def test_active_remote_plugin_rejected_with_422_without_encryption_key(
         user.id,
         file_paths=["ds/plugin.jpg"],
     )
-    plugin_id = f"remote-pred-reject-{uuid.uuid4().hex[:6]}"
+    plugin_id = f"stdio-pred-reject-{uuid.uuid4().hex[:6]}"
     await FormatAdapterStorePostgresData(db_session).register_plugin(
         {
+            "plugin_id": f"acme.{plugin_id}",
             "format_id": plugin_id,
-            "display_name": "Remote Plugin",
-            "description": "Annotations-only remote adapter",
+            "display_name": "Stdio Plugin",
+            "description": "Annotations-only stdio adapter",
             "homepage": None,
             "source_tier": "third_party",
-            "mode": "direct",
             "status": "active",
-            "endpoint_url": f"http://{plugin_id}.test",
-            "auth_token_ciphertext": "invalid-ciphertext",
-            "auth_token_sha256": "a" * 64,
-            "protocol_version": "yoao-format-adapter/v1",
+            "protocol_version": "yoao-format-adapter/stdio-v1",
             "adapter_version": "1.0.0",
             "manifest_version": "1",
             "media_types": ["image"],
             "capabilities": ["import", "export"],
             "option_schema": {},
-            "manifest": None,
+            "entrypoint": ["python3", "adapter.py"],
+            "artifact_sha256": f"sha256:{'a' * 64}",
+            "artifact_path": f"{uuid.uuid4()}/{'a' * 64}",
+            "manifest": {"manifest_schema": "yoao-extension-manifest/v1"},
         }
     )
     await db_session.flush()
-
-    monkeypatch.setattr(settings, "format_adapter_encryption_key", "")
-    monkeypatch.setattr(settings, "format_adapter_encryption_key_file", "")
 
     with pytest.raises(ValueError, match="format_import_target_unsupported"):
         await resolve_format_adapter(db_session, plugin_id, target="predictions")

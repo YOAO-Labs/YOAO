@@ -115,14 +115,6 @@ def _build_runtime_baseline() -> list[RuntimeBaselineItem]:
         ),
         RuntimeBaselineItem(
             group="security",
-            key="format_adapter_encryption_key_configured",
-            env_var="FORMAT_ADAPTER_ENCRYPTION_KEY",
-            label="格式适配器加密密钥",
-            value=bool(readiness["format_adapter_encryption_key_configured"]),
-            description="用于加密外部格式适配器认证令牌，仅展示是否已配置。",
-        ),
-        RuntimeBaselineItem(
-            group="security",
             key="notification_channel_encryption_key_configured",
             env_var="NOTIFICATION_CHANNEL_ENCRYPTION_KEY",
             label="通知渠道加密密钥",
@@ -693,9 +685,6 @@ async def test_smtp(
 PluginAllowlistKey = Literal[
     "inference_plugin_private_host_allowlist",
     "inference_plugin_loopback_host_allowlist",
-    "format_adapter_host_allowlist",
-    "format_adapter_loopback_host_allowlist",
-    "format_adapter_allow_insecure_http_hosts",
     "notification_channel_host_allowlist",
     "notification_channel_allow_insecure_http_hosts",
     "personal_notification_egress_host_allowlist",
@@ -705,7 +694,7 @@ PluginAllowlistKey = Literal[
 
 class PluginAllowlistItemOut(BaseModel):
     key: PluginAllowlistKey
-    group: Literal["inference", "format_adapter", "notification_channel", "catalog"]
+    group: Literal["inference", "notification_channel", "catalog"]
     label: str
     env_var: str
     description: str
@@ -717,13 +706,11 @@ class PluginAllowlistItemOut(BaseModel):
 
 
 class PluginRuntimeReadinessOut(BaseModel):
-    format_adapter_encryption_key_configured: bool
     notification_channel_encryption_key_configured: bool
     inference_plugin_encryption_key_configured: bool = False
     plugin_security_profile: Literal["strict", "lan"] = "strict"
     plugin_lan_policy_enabled: bool = False
     effective_inference_security_profile: Literal["strict", "lan"] = "strict"
-    effective_format_adapter_security_profile: Literal["strict", "lan"] = "strict"
     plugin_security_profile_source: Literal["deployment"] = "deployment"
     training_enabled: bool
     training_heartbeat_timeout_seconds: int

@@ -128,10 +128,11 @@ async function request<T>(
   }
   const metrics = token && token === owner.token ? getTabMetrics() : null;
   const startedAt = metrics ? performance.now() : 0;
+  const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
@@ -228,6 +229,8 @@ export const apiClient = {
       { method: "POST", body: JSON.stringify(body ?? {}), ...extra },
       { silent: true },
     ),
+  silentPostForm: <T>(path: string, body: FormData, extra?: RequestInit) =>
+    request<T>(path, { method: "POST", body, ...extra }, { silent: true }),
   postBlob: (path: string, body?: unknown, extra?: RequestInit) =>
     request<Blob>(
       path,

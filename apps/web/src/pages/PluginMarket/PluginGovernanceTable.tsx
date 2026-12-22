@@ -59,6 +59,7 @@ const TIER_FILTER_OPTIONS: FilterComboboxOption[] = [
 
 const MODE_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部运行方式" },
+  { value: "stdio", label: "受限子进程 (stdio)" },
   { value: "builtin_personal", label: "个人免部署" },
   { value: "direct", label: "HTTP 直连" },
   { value: "container", label: "受管容器" },
@@ -330,7 +331,7 @@ export function PluginGovernanceTable({
           <Icon name="puzzle" size={24} className="text-muted-foreground" />
           <div className="text-sm font-medium text-foreground">尚无已登记的平台级插件实例</div>
           <p className="m-0 max-w-md text-xs text-muted-foreground">
-            可在「插件目录」连接已有格式服务、接入或部署其他平台扩展，或点击顶部「添加插件到目录」导入第三方清单。
+            可在「插件目录」一键启用官方格式插件、安装第三方格式插件包或部署其他平台扩展，也可点击顶部「添加插件到目录」导入第三方清单。
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2">
             <Button type="button" size="sm" variant="primary" onClick={onOpenCatalog}>
@@ -614,7 +615,11 @@ function GovernanceTableRow({
                 <Icon name="more" size={14} />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={onOpenDetail}>查看清单与只读探活</DropdownMenuItem>
+                <DropdownMenuItem onClick={onOpenDetail}>
+                  {entry.extensionPoint === "format_adapter"
+                    ? "查看详情与契约"
+                    : "查看清单与只读探活"}
+                </DropdownMenuItem>
                 {isInferenceContainer && runnerOwnsContainer && sshTarget ? (
                   <>
                     <DropdownMenuItem onClick={() => onSshManageAction("logs")}>
@@ -709,7 +714,7 @@ function GovernanceTableRow({
                     className="text-status-danger"
                     onClick={() => onRequestConfirm("retire")}
                   >
-                    永久退役并清除凭据
+                    {entry.extensionPoint === "format_adapter" ? "永久退役" : "永久退役并清除凭据"}
                   </DropdownMenuItem>
                 ) : null}
               </DropdownMenuContent>

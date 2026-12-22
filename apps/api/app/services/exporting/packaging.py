@@ -612,20 +612,20 @@ async def build_export_zip(
         builtin_targets = [
             target
             for target in targets
-            if resolved_adapters[target].descriptor.runtime != "remote"
+            if resolved_adapters[target].descriptor.runtime != "stdio"
         ]
         ordered_targets = [
             *builtin_targets,
             *(
                 target
                 for target in targets
-                if resolved_adapters[target].descriptor.runtime == "remote"
+                if resolved_adapters[target].descriptor.runtime == "stdio"
             ),
         ]
         yolo_media_targets = [
             target
             for target in targets
-            if resolved_adapters[target].descriptor.runtime != "remote"
+            if resolved_adapters[target].descriptor.runtime != "stdio"
             and (
                 resolved_adapters[target].descriptor.group == "yolo"
                 or resolved_adapters[target].descriptor.format_id == "yolo"
@@ -820,10 +820,10 @@ async def build_export_zip(
                     adapter_metadata: dict[str, dict[str, Any]] = {}
                     for target in ordered_targets:
                         adapter = resolved_adapters[target]
-                        is_remote = adapter.descriptor.runtime == "remote"
+                        is_external = adapter.descriptor.runtime == "stdio"
                         target_options = (
                             dict(per_target.get(target) or {})
-                            if is_remote
+                            if is_external
                             else {
                                 **legacy_top_level,
                                 **dict(per_target.get(target) or {}),
@@ -840,17 +840,17 @@ async def build_export_zip(
                                     else []
                                 ),
                             ]
-                            if is_remote
+                            if is_external
                             else ()
                         )
                         sink = ZipExportSink(
                             zf,
                             target=target,
                             multi_target=multi,
-                            strict_collision=is_remote,
+                            strict_collision=is_external,
                             reserved_zip_members=reserved_zip_members,
                             deferred_media_paths=(
-                                deferred_media_paths if is_remote else ()
+                                deferred_media_paths if is_external else ()
                             ),
                         )
                         context = ExportRenderContext(
@@ -866,7 +866,7 @@ async def build_export_zip(
                         )
                         await run_export_adapter(adapter, export_host, context, sink)
                         file_count += sink.file_count
-                        if is_remote:
+                        if is_external:
                             adapter_metadata[target] = {
                                 **image_media.format_adapters[target],
                                 **sink.format_metadata,

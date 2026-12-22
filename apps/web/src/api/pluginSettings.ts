@@ -3,19 +3,12 @@ import { apiClient } from "./client";
 export type PluginAllowlistKey =
   | "inference_plugin_private_host_allowlist"
   | "inference_plugin_loopback_host_allowlist"
-  | "format_adapter_host_allowlist"
-  | "format_adapter_loopback_host_allowlist"
-  | "format_adapter_allow_insecure_http_hosts"
   | "notification_channel_host_allowlist"
   | "notification_channel_allow_insecure_http_hosts"
   | "personal_notification_egress_host_allowlist"
   | "plugin_catalog_source_host_allowlist";
 
-export type PluginAllowlistGroup =
-  | "inference"
-  | "format_adapter"
-  | "notification_channel"
-  | "catalog";
+export type PluginAllowlistGroup = "inference" | "notification_channel" | "catalog";
 
 export interface PluginAllowlistItem {
   key: PluginAllowlistKey;
@@ -31,13 +24,11 @@ export interface PluginAllowlistItem {
 }
 
 export interface PluginRuntimeReadiness {
-  format_adapter_encryption_key_configured: boolean;
   notification_channel_encryption_key_configured: boolean;
   inference_plugin_encryption_key_configured?: boolean;
   plugin_security_profile?: "strict" | "lan";
   plugin_lan_policy_enabled?: boolean;
   effective_inference_security_profile?: "strict" | "lan";
-  effective_format_adapter_security_profile?: "strict" | "lan";
   plugin_security_profile_source?: "deployment";
   training_enabled: boolean;
   training_heartbeat_timeout_seconds: number;

@@ -395,6 +395,10 @@ export interface PluginDetailViewProps {
   onToggleAdminEntry?: (entry: InstalledPluginEntry, nextChecked: boolean) => void;
   onStartInstance?: (instance: ManageablePluginInstanceOut) => void;
   onOpenRegister: (prefill: PlatformRegisterPrefill) => void;
+  onEnableOfficialFormatAdapter?: (
+    item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
+  ) => void;
+  enablingOfficialFormat?: boolean;
   onOpenDeploy?: (target: PluginContainerDeployTarget) => void;
   onRemoveUrlPlugin?: (catalogId: string) => void;
   onRefreshInferenceRuntime?: () => void;
@@ -439,6 +443,8 @@ export function PluginDetailView({
   onToggleAdminEntry,
   onStartInstance,
   onOpenRegister,
+  onEnableOfficialFormatAdapter,
+  enablingOfficialFormat = false,
   onOpenDeploy,
   onRemoveUrlPlugin,
   onRefreshInferenceRuntime,
@@ -610,7 +616,27 @@ export function PluginDetailView({
       );
     } else if (isSuperAdmin && !isBuiltinFormat && effectiveActiveTab !== "setup") {
       if (item.category === "format_adapter") {
-        usageAction = backendMatch ? (
+        usageAction = backendActive ? (
+          <Button type="button" size="sm" variant="default" onClick={() => onTabChange("setup")}>
+            <Icon name="slidersHorizontal" size={13} />
+            管理
+          </Button>
+        ) : item.sourceTier === "official" && onEnableOfficialFormatAdapter ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={enablingOfficialFormat}
+            onClick={() => onEnableOfficialFormatAdapter(item)}
+          >
+            {enablingOfficialFormat ? (
+              <Spinner className="size-3.5" />
+            ) : (
+              <Icon name="play" size={13} />
+            )}
+            {enablingOfficialFormat ? "启用中…" : "一键启用"}
+          </Button>
+        ) : backendMatch ? (
           <Button type="button" size="sm" variant="default" onClick={() => onTabChange("setup")}>
             <Icon name="slidersHorizontal" size={13} />
             管理
@@ -622,8 +648,8 @@ export function PluginDetailView({
             variant="primary"
             onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
           >
-            <Icon name="link" size={13} />
-            连接已有服务
+            <Icon name="upload" size={13} />
+            安装格式插件包
           </Button>
         );
       } else {
@@ -1211,7 +1237,9 @@ export function PluginDetailView({
                           ? "正在同步平台内置格式状态，请稍后刷新查看。"
                           : isBuiltinPersonalNotif
                             ? `当前平台尚未预置「${item.displayName}」的内置通道记录。请先对当前数据库执行最新迁移，之后即可在此一键开启，无需部署容器。`
-                            : `当前尚未部署「${item.displayName}」的平台实例。请在下方选择容器部署或端点接入方式完成首次部署。`}
+                            : item.category === "format_adapter"
+                              ? `当前尚未启用或安装「${item.displayName}」。官方格式插件支持一键启用，第三方格式插件请在下方安装插件包。`
+                              : `当前尚未部署「${item.displayName}」的平台实例。请在下方选择容器部署或端点接入方式完成首次部署。`}
                       </p>
                     ) : (
                       <Table containerClassName={listStyles.surface}>
@@ -1427,7 +1455,7 @@ export function PluginDetailView({
                               ? "进程内内置格式运行时说明"
                               : `部署或接入新实例（${EXTENSION_POINT_LABELS[item.backendBinding.extensionPoint]}）`}
                         </h2>
-                        {!isBuiltinFormat && (
+                        {!isBuiltinFormat && item.category !== "format_adapter" && (
                           <InfoHint
                             kind="help"
                             label="查看部署与接入说明"
@@ -1435,7 +1463,7 @@ export function PluginDetailView({
                           />
                         )}
                       </div>
-                      {!isBuiltinFormat && (
+                      {!isBuiltinFormat && item.category !== "format_adapter" && (
                         <Link
                           to="/settings/system#plugin-egress-allowlists"
                           className="text-xs text-foreground underline underline-offset-2"
@@ -1577,15 +1605,41 @@ export function PluginDetailView({
                       )}
 
                       {item.category === "format_adapter" && !isBuiltinFormat && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="primary"
-                          onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
-                        >
-                          <Icon name="link" size={13} />
-                          连接已有服务
-                        </Button>
+                        <>
+                          {item.sourceTier === "official" &&
+                            !backendActive &&
+                            onEnableOfficialFormatAdapter && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                disabled={enablingOfficialFormat}
+                                onClick={() => onEnableOfficialFormatAdapter(item)}
+                              >
+                                {enablingOfficialFormat ? (
+                                  <Spinner className="size-3.5" />
+                                ) : (
+                                  <Icon name="play" size={13} />
+                                )}
+                                {enablingOfficialFormat ? "启用中…" : "一键启用"}
+                              </Button>
+                            )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={
+                              item.sourceTier === "official" && !backendActive
+                                ? "default"
+                                : "primary"
+                            }
+                            onClick={() =>
+                              onOpenRegister(buildRegisterPrefillFromCatalogItem(item))
+                            }
+                          >
+                            <Icon name="upload" size={13} />
+                            安装格式插件包
+                          </Button>
+                        </>
                       )}
 
                       {item.category === "notification_channel" && isBuiltinPersonalNotif && (

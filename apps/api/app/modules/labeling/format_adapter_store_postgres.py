@@ -1,4 +1,4 @@
-"""PostgreSQL owner adapter for external format adapter plugins."""
+"""PostgreSQL owner adapter for external stdio format adapter plugins."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.labeling.format_adapter_contract import (
     BuiltinFormatState,
     FormatAdapterPluginRecord,
-    FormatAdapterPluginSecret,
     format_adapter_public_projection_from_row,
 )
 
@@ -32,6 +31,10 @@ def _translate_db_error(exc: DBAPIError) -> FormatAdapterStoreError:
         return FormatAdapterStoreError("format_adapter_already_exists", status_code=409)
     if sqlstate == "P0002" or "format_adapter_not_found" in message:
         return FormatAdapterStoreError("format_adapter_not_found", status_code=404)
+    if "unsupported_format_adapter_protocol" in message:
+        return FormatAdapterStoreError(
+            "unsupported_format_adapter_protocol", status_code=422
+        )
     if "format_adapter_idempotency_conflict" in message:
         return FormatAdapterStoreError(
             "format_adapter_idempotency_conflict", status_code=409
@@ -40,8 +43,6 @@ def _translate_db_error(exc: DBAPIError) -> FormatAdapterStoreError:
         return FormatAdapterStoreError(
             "format_adapter_replace_requires_fence", status_code=409
         )
-    if "format_adapter_owner_mismatch" in message:
-        return FormatAdapterStoreError("format_adapter_owner_mismatch", status_code=409)
     if "format_adapter_installation_conflict" in message:
         return FormatAdapterStoreError(
             "format_adapter_installation_conflict", status_code=409
@@ -121,17 +122,6 @@ class FormatAdapterStorePostgresData:
             raise _translate_db_error(exc) from exc
         assert isinstance(raw, dict)
         return format_adapter_public_projection_from_row(raw)
-
-    async def open_secret(self, format_id: str) -> FormatAdapterPluginSecret | None:
-        raw = await self._db.scalar(
-            text(
-                "SELECT yoao_labeling_v1.open_format_adapter_plugin_secret(:format_id)"
-            ),
-            {"format_id": format_id},
-        )
-        if not isinstance(raw, dict):
-            return None
-        return FormatAdapterPluginSecret.model_validate(raw)
 
     async def list_builtin_states(self) -> list[BuiltinFormatState]:
         raw = await self._db.scalar(

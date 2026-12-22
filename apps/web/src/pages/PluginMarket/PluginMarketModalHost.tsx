@@ -14,7 +14,6 @@ import type { GovernanceConfirmKind } from "./PluginMarketModals";
 import type {
   BackendExtensionPoint,
   FormatAdapterPluginRecord,
-  FormatAdapterRegistrationPayload,
   InstalledPluginEntry,
   NotificationChannelRegistrationPayload,
   PlatformRegisterPrefill,
@@ -47,8 +46,8 @@ const ConnectInferenceServiceModal = lazy(() =>
 const TrainerRegisterModal = lazy(() =>
   import("./TrainerRegisterModal").then((m) => ({ default: m.TrainerRegisterModal })),
 );
-const FormatAdapterConnectModal = lazy(() =>
-  import("./FormatAdapterConnectModal").then((m) => ({ default: m.FormatAdapterConnectModal })),
+const FormatAdapterInstallModal = lazy(() =>
+  import("./FormatAdapterInstallModal").then((m) => ({ default: m.FormatAdapterInstallModal })),
 );
 const NotificationChannelConnectModal = lazy(() =>
   import("./NotificationChannelConnectModal").then((m) => ({
@@ -107,13 +106,13 @@ export interface PluginMarketModalHostProps {
 
   registerExtensionPoint: "" | BackendExtensionPoint;
   registerPrefill: PlatformRegisterPrefill | null;
-  editingFormatEntry?: FormatAdapterPluginRecord | null;
+  existingFormatRecords?: readonly FormatAdapterPluginRecord[];
   defaultProjectId: string | null;
   pluginSettings: PluginSettingsResponse | null;
   onCloseRegister: () => void;
   onInferenceConnected: (connected: { name: string }) => void;
   onSubmitTrainer: (payload: TrainerRegistrationPayload) => Promise<void>;
-  onSubmitFormatAdapter: (payload: FormatAdapterRegistrationPayload) => Promise<void>;
+  onFormatAdapterInstalled: (record: FormatAdapterPluginRecord) => Promise<void>;
   onSubmitNotificationChannel: (payload: NotificationChannelRegistrationPayload) => Promise<void>;
   onAllowlistNotificationHost: (host: string, allowInsecureHttp: boolean) => Promise<void>;
 
@@ -139,7 +138,6 @@ export interface PluginMarketModalHostProps {
   ) => Promise<void>;
   onEnableEntry: (entry: InstalledPluginEntry) => Promise<void>;
   onOpenBindChannel: (channelId: string) => void;
-  onEditFormatConnection?: (record: FormatAdapterPluginRecord) => void;
   onProbeEntry: (uid: string) => void;
 
   confirmState: { entry: InstalledPluginEntry; kind: GovernanceConfirmKind } | null;
@@ -256,16 +254,16 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
       )}
 
       {isSuperAdmin && registerExtensionPoint === "format_adapter" && (
-        <FormatAdapterConnectModal
+        <FormatAdapterInstallModal
           open
           prefill={
             props.registerPrefill?.extensionPoint === "format_adapter"
               ? props.registerPrefill
               : null
           }
-          editingEntry={props.editingFormatEntry ?? null}
+          existingRecords={props.existingFormatRecords ?? []}
           onClose={props.onCloseRegister}
-          onSubmit={props.onSubmitFormatAdapter}
+          onInstalled={props.onFormatAdapterInstalled}
         />
       )}
 
@@ -298,7 +296,6 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onUpdateChannel={props.onUpdateChannel}
           onEnableEntry={props.onEnableEntry}
           onOpenBindChannel={props.onOpenBindChannel}
-          onEditFormatConnection={props.onEditFormatConnection}
           onProbe={props.onProbeEntry}
           probing={props.probingUid === governanceDetailEntry?.uid}
           probeMessage={props.probeMessage}

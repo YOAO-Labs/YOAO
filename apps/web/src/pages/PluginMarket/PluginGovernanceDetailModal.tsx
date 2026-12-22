@@ -33,6 +33,7 @@ import { InferenceWeightsSection } from "./InferenceWeightsSection";
 import { formatAssetBytes, selectionKeyString } from "./inferenceWeights";
 import { canonicalJsonSha256, inspectTrainerQualificationReport } from "./pluginCanonicalHash";
 import {
+  extractFormatAdapterSpecDetails,
   formatSourceTierBadgeLabel,
   type BackendExtensionPoint,
   type ExternalPluginSourceTier,
@@ -69,7 +70,7 @@ const STATUS_BADGE_META: Record<
 };
 
 const RUNTIME_KIND_LABELS: Record<
-  "direct" | "container" | "uv_venv" | "local_process" | "builtin_personal" | "builtin",
+  "direct" | "container" | "uv_venv" | "local_process" | "builtin_personal" | "builtin" | "stdio",
   string
 > = {
   direct: "HTTP 直连",
@@ -78,6 +79,7 @@ const RUNTIME_KIND_LABELS: Record<
   local_process: "本地隔离进程",
   builtin_personal: "个人免部署",
   builtin: "进程内内置",
+  stdio: "受限子进程 (stdio)",
 };
 
 function DetailField({ label, value }: { label: string; value: ReactNode }): ReactNode {
@@ -112,9 +114,6 @@ export interface GovernanceInstanceDetailModalProps {
   ) => Promise<void> | void;
   onEnableEntry?: (entry: InstalledPluginEntry) => Promise<void> | void;
   onOpenBindChannel?: (channelId: string) => void;
-  onEditFormatConnection?: (
-    record: Extract<InstalledPluginEntry, { extensionPoint: "format_adapter" }>["raw"],
-  ) => void;
   onProbe: (uid: string) => void;
   probing: boolean;
   probeMessage: string | null;
@@ -132,7 +131,6 @@ export function GovernanceInstanceDetailModal({
   onUpdateChannel,
   onEnableEntry,
   onOpenBindChannel,
-  onEditFormatConnection,
   onProbe,
   probing,
   probeMessage,
@@ -507,7 +505,10 @@ export function GovernanceInstanceDetailModal({
   const isInferenceContainer =
     entry.extensionPoint === "inference" && entry.runtimeKind === "container";
   const supportsProbe =
-    entry.extensionPoint !== "trainer" && entry.runtimeKind !== "builtin" && !isRetired;
+    entry.extensionPoint !== "trainer" &&
+    entry.extensionPoint !== "format_adapter" &&
+    entry.runtimeKind !== "builtin" &&
+    !isRetired;
 
   const hasVerifiedTrainerEvidence = matchingSucceededTrial || storedTrainerEvidence.valid;
   const canWrite =
@@ -741,7 +742,7 @@ export function GovernanceInstanceDetailModal({
               }
             />
             <DetailField label="发布方与许可" value={`${entry.publisher} · ${entry.license}`} />
-            {entry.artifact && (
+            {entry.artifact && entry.extensionPoint !== "format_adapter" && (
               <div className="col-span-2 max-sm:col-span-1">
                 <DetailField
                   label="不可变 OCI 制品摘要"
@@ -1105,112 +1106,136 @@ export function GovernanceInstanceDetailModal({
           </section>
         )}
 
-        {entry.extensionPoint === "format_adapter" && (
-          <section className="flex flex-col gap-2.5 border-t border-border pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="m-0 text-sm font-semibold text-foreground">
-                {entry.runtimeKind === "builtin"
-                  ? "进程内内置格式能力与选项 Schema"
-                  : "连接信息与动态导入导出选项"}
-              </h3>
-              {entry.runtimeKind !== "builtin" && onEditFormatConnection && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="default"
-                  onClick={() => onEditFormatConnection(entry.raw)}
-                >
-                  <Icon name="link" size={12} />
-                  {isRetired ? "重新连接服务" : "修改连接"}
-                </Button>
-              )}
-            </div>
-            {entry.runtimeKind !== "builtin" && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span>
-                  认证方式：
-                  <span className="text-foreground">
-                    {entry.raw.auth_method === "none" ? "局域网免令牌" : "Bearer Token"}
-                  </span>
-                </span>
-                {entry.raw.installation_id && (
-                  <span>
-                    安装身份：
-                    <span className="font-mono text-foreground">{entry.raw.installation_id}</span>
-                  </span>
+        {entry.extensionPoint === "format_adapter" &&
+          (() => {
+            const specDetails = extractFormatAdapterSpecDetails(entry.raw);
+            const isBuiltin = entry.runtimeKind === "builtin";
+            const executionTierLabel =
+              entry.raw.source_tier === "official" ? "官方受限子进程" : "第三方隔离执行";
+            return (
+              <section className="flex flex-col gap-2.5 border-t border-border pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="m-0 text-sm font-semibold text-foreground">
+                    {isBuiltin
+                      ? "进程内内置格式能力与选项 Schema"
+                      : "stdio 协议运行时与动态导入导出选项"}
+                  </h3>
+                </div>
+                {!isBuiltin && (
+                  <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2.5 max-sm:grid-cols-1">
+                    <DetailField label="执行隔离层级" value={executionTierLabel} />
+                    <DetailField
+                      label="线协议版本"
+                      value={
+                        <span className="font-mono text-xs">{entry.raw.protocol_version}</span>
+                      }
+                    />
+                    <DetailField
+                      label="执行入口 (entrypoint)"
+                      value={
+                        <span className="break-all font-mono text-xs">
+                          {entry.raw.entrypoint?.length ? entry.raw.entrypoint.join(" ") : "—"}
+                        </span>
+                      }
+                    />
+                    <DetailField
+                      label="安装身份 (installation_id)"
+                      value={
+                        <span className="break-all font-mono text-xs">
+                          {entry.raw.installation_id ?? "—"}
+                        </span>
+                      }
+                    />
+                    {entry.raw.artifact_sha256 && (
+                      <div className="col-span-2 max-sm:col-span-1">
+                        <DetailField
+                          label="制品 SHA-256 (artifact_sha256)"
+                          value={
+                            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                              <span className="break-all font-mono text-xs">
+                                {entry.raw.artifact_sha256}
+                              </span>
+                              <CopyValueButton
+                                value={entry.raw.artifact_sha256}
+                                kind="hash"
+                                label="复制制品 SHA-256"
+                              />
+                            </span>
+                          }
+                        />
+                      </div>
+                    )}
+                  </dl>
                 )}
-              </div>
-            )}
-            <p className="m-0 text-xs text-muted-foreground">
-              {entry.runtimeKind === "builtin"
-                ? "随平台进程内加载，无需外部容器部署或共享凭据。启用后自动出现在对应项目模态的导入、预测与导出列表中；停用后隐藏，已落库历史标注保持完整可读。"
-                : "启用后自动注入项目导入向导与图片项目导出弹窗；修改连接将重新核验端点并生成新安装身份；断开仅撤销平台登记与凭据，不停止外部服务。"}
-            </p>
-            {entry.requiredBy.length > 0 && (
-              <div
-                role="status"
-                className="flex flex-col gap-1 border-l-2 border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution"
-              >
-                <span className="font-medium">
-                  {entry.disableBlockerReason ?? "平台能力依赖此格式，不可停用"}
-                </span>
-                <span className="text-muted-foreground">
-                  声明依赖方：
-                  <span className="font-mono text-foreground">{entry.requiredBy.join(", ")}</span>
-                </span>
-              </div>
-            )}
-            {entry.raw.mode === "builtin" && (
-              <BuiltinFormatVariants variants={entry.raw.variants} />
-            )}
-            <div className="flex flex-wrap gap-1.5">
-              {entry.raw.mode === "builtin" ? (
-                <FormatMediaBadges mediaTypes={entry.raw.media_types} />
-              ) : (
-                entry.raw.media_types.map((media) => (
-                  <Badge key={media} variant="default">
-                    <span className="font-mono">{media}</span>
-                  </Badge>
-                ))
-              )}
-              {entry.raw.group && (
-                <Badge variant="default">分组: {entry.raw.group_label ?? entry.raw.group}</Badge>
-              )}
-              {entry.raw.import_spec != null || entry.raw.export_spec != null ? (
-                <>
-                  {(entry.raw.import_spec?.accept?.length ?? 0) > 0 && (
-                    <Badge variant="outline">
-                      导入文件:{" "}
-                      <span className="font-mono">{entry.raw.import_spec?.accept?.join(", ")}</span>
+                <p className="m-0 text-xs text-muted-foreground">
+                  {isBuiltin
+                    ? "随平台进程内加载，无需外部容器部署或共享凭据。启用后自动出现在对应项目模态的导入、预测与导出列表中；停用后隐藏，已落库历史标注保持完整可读。"
+                    : "通过 yoao-format-adapter/stdio-v1 断网受限子进程或沙箱按需执行，无需 Docker 容器或独立 HTTP 端口；启用后自动注入项目导入向导与导出弹窗。"}
+                </p>
+                {entry.requiredBy.length > 0 && (
+                  <div
+                    role="status"
+                    className="flex flex-col gap-1 border-l-2 border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution"
+                  >
+                    <span className="font-medium">
+                      {entry.disableBlockerReason ?? "平台能力依赖此格式，不可停用"}
+                    </span>
+                    <span className="text-muted-foreground">
+                      声明依赖方：
+                      <span className="font-mono text-foreground">
+                        {entry.requiredBy.join(", ")}
+                      </span>
+                    </span>
+                  </div>
+                )}
+                {isBuiltin && <BuiltinFormatVariants variants={entry.raw.variants} />}
+                <div className="flex flex-wrap gap-1.5">
+                  {isBuiltin ? (
+                    <FormatMediaBadges mediaTypes={entry.raw.media_types} />
+                  ) : (
+                    entry.raw.media_types.map((media) => (
+                      <Badge key={media} variant="default">
+                        <span className="font-mono">{media}</span>
+                      </Badge>
+                    ))
+                  )}
+                  {entry.raw.group && (
+                    <Badge variant="default">
+                      分组: {entry.raw.group_label ?? entry.raw.group}
                     </Badge>
                   )}
-                  {Object.entries(entry.raw.import_spec?.options?.properties ?? {}).map(
-                    ([propKey, spec]) => (
-                      <Badge key={`import:${propKey}`} variant="outline">
-                        导入: <span className="font-mono">{propKey}</span> ·{" "}
-                        {spec.title ?? spec.type}
+                  {entry.raw.import_spec != null || entry.raw.export_spec != null ? (
+                    <>
+                      {specDetails.importAccept.length > 0 && (
+                        <Badge variant="outline">
+                          导入文件:{" "}
+                          <span className="font-mono">{specDetails.importAccept.join(", ")}</span>
+                        </Badge>
+                      )}
+                      {Object.entries(specDetails.importOptions).map(([propKey, spec]) => (
+                        <Badge key={`import:${propKey}`} variant="outline">
+                          导入: <span className="font-mono">{propKey}</span> ·{" "}
+                          {spec.title ?? spec.type}
+                        </Badge>
+                      ))}
+                      {Object.entries(specDetails.exportOptions).map(([propKey, spec]) => (
+                        <Badge key={`export:${propKey}`} variant="outline">
+                          导出: <span className="font-mono">{propKey}</span> ·{" "}
+                          {spec.title ?? spec.type}
+                        </Badge>
+                      ))}
+                    </>
+                  ) : (
+                    Object.entries(specDetails.fallbackOptions).map(([propKey, spec]) => (
+                      <Badge key={propKey} variant="outline">
+                        <span className="font-mono">{propKey}</span> · {spec.title ?? spec.type}
                       </Badge>
-                    ),
+                    ))
                   )}
-                  {Object.entries(entry.raw.export_spec?.options?.properties ?? {}).map(
-                    ([propKey, spec]) => (
-                      <Badge key={`export:${propKey}`} variant="outline">
-                        导出: <span className="font-mono">{propKey}</span> ·{" "}
-                        {spec.title ?? spec.type}
-                      </Badge>
-                    ),
-                  )}
-                </>
-              ) : (
-                Object.entries(entry.raw.option_schema.properties ?? {}).map(([propKey, spec]) => (
-                  <Badge key={propKey} variant="outline">
-                    <span className="font-mono">{propKey}</span> · {spec.title ?? spec.type}
-                  </Badge>
-                ))
-              )}
-            </div>
-          </section>
-        )}
+                </div>
+              </section>
+            );
+          })()}
 
         {entry.extensionPoint === "notification_channel" && !isRetired && (
           <section className="flex flex-col gap-3 border-t border-border pt-4">

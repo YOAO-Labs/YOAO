@@ -403,24 +403,6 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         "inference_plugin_loopback_host_allowlist",
         effect="直连推理插件本机回环白名单；仅本机裸机调试或本地验收显式放行。",
     ),
-    "format_adapter_host_allowlist": SettingSpec(
-        "format_adapter_host_allowlist",
-        "json",
-        "format_adapter_host_allowlist",
-        effect="格式适配器插件私网主机出网白名单；留空仅允许公网 HTTPS。",
-    ),
-    "format_adapter_loopback_host_allowlist": SettingSpec(
-        "format_adapter_loopback_host_allowlist",
-        "json",
-        "format_adapter_loopback_host_allowlist",
-        effect="格式适配器本机回环主机白名单（如 127.0.0.1、::1、localhost）；仅批准回环目标，不自动放行明文 HTTP。",
-    ),
-    "format_adapter_allow_insecure_http_hosts": SettingSpec(
-        "format_adapter_allow_insecure_http_hosts",
-        "json",
-        "format_adapter_allow_insecure_http_hosts",
-        effect="格式适配器允许明文 HTTP 的私网/容器主机列表；留空强制 HTTPS。",
-    ),
     "notification_channel_host_allowlist": SettingSpec(
         "notification_channel_host_allowlist",
         "json",
@@ -450,9 +432,6 @@ SETTING_SPECS: dict[str, SettingSpec] = {
 PLUGIN_ALLOWLIST_KEYS: tuple[str, ...] = (
     "inference_plugin_private_host_allowlist",
     "inference_plugin_loopback_host_allowlist",
-    "format_adapter_host_allowlist",
-    "format_adapter_loopback_host_allowlist",
-    "format_adapter_allow_insecure_http_hosts",
     "notification_channel_host_allowlist",
     "notification_channel_allow_insecure_http_hosts",
     "personal_notification_egress_host_allowlist",

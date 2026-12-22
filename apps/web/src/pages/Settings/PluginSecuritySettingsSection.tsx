@@ -32,7 +32,6 @@ import { useToastStore } from "@/components/ui/Toast";
 
 const GROUP_LABELS: Record<PluginAllowlistGroup, string> = {
   inference: "推理插件",
-  format_adapter: "格式适配器",
   notification_channel: "通知渠道",
   catalog: "URL 插件源",
 };
@@ -57,7 +56,7 @@ function validateHostEntry(raw: string, allowLoopback: boolean): string | null {
       lower === "127.0.0.1" ||
       lower === "::1")
   ) {
-    return "该白名单不允许放行回环地址（仅推理或格式适配器本机回环白名单允许）";
+    return "该白名单不允许放行回环地址（仅推理本机回环白名单允许）";
   }
   return null;
 }
@@ -85,10 +84,7 @@ function AllowlistEditorBlock({
 }): ReactNode {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
-  const allowLoopback =
-    item.key === "inference_plugin_loopback_host_allowlist" ||
-    item.key === "format_adapter_loopback_host_allowlist" ||
-    item.key === "format_adapter_allow_insecure_http_hosts";
+  const allowLoopback = item.key === "inference_plugin_loopback_host_allowlist";
 
   const [entries, setEntries] = useState<string[]>(item.entries);
   const [draft, setDraft] = useState("");
@@ -372,7 +368,7 @@ export function PluginSecuritySettingsSection({
                 <InfoHint
                   kind="help"
                   label="查看插件白名单适用范围"
-                  content="覆盖推理插件、格式适配器、通知渠道及第三方插件源 URL 预检的私网与明文 HTTP 放行规则，并检查凭据加密密钥状态。"
+                  content="覆盖推理插件、通知渠道及第三方插件源 URL 预检的私网与明文 HTTP 放行规则，并检查凭据加密密钥状态。"
                 />
               </div>
               <p className="m-0 max-w-prose text-xs text-muted-foreground">
@@ -440,17 +436,6 @@ export function PluginSecuritySettingsSection({
                   </Badge>
                   <Badge
                     variant={
-                      data.readiness.format_adapter_encryption_key_configured
-                        ? "success"
-                        : "warning"
-                    }
-                    dot
-                  >
-                    格式适配器密钥{" "}
-                    {data.readiness.format_adapter_encryption_key_configured ? "已配置" : "未配置"}
-                  </Badge>
-                  <Badge
-                    variant={
                       data.readiness.notification_channel_encryption_key_configured
                         ? "success"
                         : "warning"
@@ -480,7 +465,7 @@ export function PluginSecuritySettingsSection({
                 {data.readiness.effective_inference_security_profile === "lan" ? (
                   <p className="m-0 text-xs text-muted-foreground">
                     局域网模式已生效：超管连接私网和本机 HTTP
-                    推理服务与格式适配器免配白名单且免令牌，仍硬拒绝云元数据、链路本地地址与重定向绕过；通知、个人
+                    推理服务免配白名单且免令牌，仍硬拒绝云元数据、链路本地地址与重定向绕过；通知、个人
                     Webhook 与目录源不随之放宽。
                   </p>
                 ) : data.readiness.plugin_security_profile === "lan" ? (
@@ -491,12 +476,10 @@ export function PluginSecuritySettingsSection({
                     <span className="font-mono">PLUGIN_LAN_POLICY_ENABLED=true</span> 并重启服务。
                   </p>
                 ) : null}
-                {(!data.readiness.format_adapter_encryption_key_configured ||
-                  !data.readiness.notification_channel_encryption_key_configured) && (
+                {!data.readiness.notification_channel_encryption_key_configured && (
                   <p className="m-0 text-xs text-status-caution">
                     未配置独立 Fernet
-                    加密密钥的扩展点在注册写入时会失败关闭（503），请在部署环境配置{" "}
-                    <span className="font-mono">FORMAT_ADAPTER_ENCRYPTION_KEY</span> /{" "}
+                    加密密钥的通知渠道在注册写入时会失败关闭（503），请在部署环境配置{" "}
                     <span className="font-mono">NOTIFICATION_CHANNEL_ENCRYPTION_KEY</span>。
                   </p>
                 )}

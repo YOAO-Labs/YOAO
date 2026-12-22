@@ -58,7 +58,6 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
         "celery-worker-cpu",
     ),
     "NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL": ("celery-worker",),
-    "FORMAT_ADAPTER_ENCRYPTION_KEY": ("api", "celery-worker", "celery-worker-export"),
     "NOTIFICATION_CHANNEL_ENCRYPTION_KEY": ("api", "celery-worker"),
     "NOTIFICATION_PUBLICATION_TOKEN": ("api", "celery-worker", "celery-worker-export"),
     "NOTIFICATION_PUBLISH_API_TOKEN": ("api", "celery-worker", "celery-worker-export"),

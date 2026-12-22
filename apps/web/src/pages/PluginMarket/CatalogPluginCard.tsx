@@ -7,6 +7,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/shadcn/ui/popover";
+import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Switch } from "@/components/shadcn/ui/switch";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -104,7 +105,9 @@ export function CatalogPluginCard({
   userChannel,
   onOpenDetail,
   onOpenBind,
-  onConnectFormatAdapter,
+  onEnableOfficialFormatAdapter,
+  enablingOfficialFormat = false,
+  onInstallFormatAdapter,
 }: {
   item: StaticCatalogPluginManifest;
   categoryLabel: string;
@@ -117,7 +120,11 @@ export function CatalogPluginCard({
   userChannel: UserNotificationChannelRecord | null;
   onOpenDetail: (tab?: PluginDetailTab) => void;
   onOpenBind: (channelId: string) => void;
-  onConnectFormatAdapter?: (
+  onEnableOfficialFormatAdapter?: (
+    item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
+  ) => void;
+  enablingOfficialFormat?: boolean;
+  onInstallFormatAdapter?: (
     item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
   ) => void;
 }): ReactNode {
@@ -177,7 +184,7 @@ export function CatalogPluginCard({
     if (backendActive) {
       statusBadge = (
         <Badge variant="success" dot>
-          可用
+          已启用
         </Badge>
       );
     } else if (backendMatch) {
@@ -188,7 +195,9 @@ export function CatalogPluginCard({
         </Badge>
       );
     } else {
-      statusBadge = <Badge variant="default">未连接</Badge>;
+      statusBadge = (
+        <Badge variant="default">{item.sourceTier === "official" ? "未启用" : "未安装"}</Badge>
+      );
     }
   } else if (backendMatch) {
     const meta = STATUS_BADGE_META[backendMatch.status];
@@ -214,7 +223,7 @@ export function CatalogPluginCard({
   let usageAction: ReactNode = null;
   if (isFormatAdapter) {
     if (isSuperAdmin) {
-      if (backendMatch) {
+      if (backendActive) {
         usageAction = (
           <Button
             type="button"
@@ -226,16 +235,46 @@ export function CatalogPluginCard({
             管理
           </Button>
         );
-      } else if (onConnectFormatAdapter) {
+      } else if (item.sourceTier === "official" && onEnableOfficialFormatAdapter) {
         usageAction = (
           <Button
             type="button"
             size="xs"
             variant="primary"
-            aria-label={`连接已有服务：${item.displayName}`}
-            onClick={() => onConnectFormatAdapter(item)}
+            disabled={enablingOfficialFormat}
+            aria-label={`一键启用：${item.displayName}`}
+            onClick={() => onEnableOfficialFormatAdapter(item)}
           >
-            连接已有服务
+            {enablingOfficialFormat ? (
+              <Spinner className="size-3" />
+            ) : (
+              <Icon name="play" size={12} />
+            )}
+            {enablingOfficialFormat ? "启用中…" : "一键启用"}
+          </Button>
+        );
+      } else if (backendMatch) {
+        usageAction = (
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            aria-label={`管理：${item.displayName}`}
+            onClick={() => onOpenDetail("setup")}
+          >
+            管理
+          </Button>
+        );
+      } else if (onInstallFormatAdapter) {
+        usageAction = (
+          <Button
+            type="button"
+            size="xs"
+            variant="primary"
+            aria-label={`安装格式插件包：${item.displayName}`}
+            onClick={() => onInstallFormatAdapter(item)}
+          >
+            安装格式插件包
           </Button>
         );
       }

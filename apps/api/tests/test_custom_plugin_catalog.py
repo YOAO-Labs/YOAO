@@ -43,7 +43,7 @@ def _fake_inspect_ok(
     if extra_extension:
         ext.update(extra_extension)
     protocol = {
-        "format_adapter": "yoao-format-adapter/v2",
+        "format_adapter": "yoao-format-adapter/stdio-v1",
         "inference": "yoao-inference/v2",
         "trainer": "yoao-trainer/v1",
         "notification_channel": "yoao-notification-channel/v1",

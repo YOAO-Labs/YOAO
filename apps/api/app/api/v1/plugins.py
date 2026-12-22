@@ -109,7 +109,7 @@ class ManageablePluginInstanceOut(BaseModel):
     homepage: str | None = None
     source_tier: Literal["builtin", "official", "third_party"] = "third_party"
     execution_mode: Literal[
-        "direct", "container", "uv_venv", "local_process", "builtin"
+        "direct", "container", "uv_venv", "local_process", "builtin", "stdio"
     ]
     status: Literal[
         "prepared",
@@ -660,9 +660,7 @@ async def list_manageable_plugin_instances(
                     description=adapter.description,
                     homepage=adapter.homepage,
                     source_tier=adapter.source_tier,
-                    execution_mode="container"
-                    if adapter.mode == "managed"
-                    else "direct",
+                    execution_mode="stdio",
                     status=adapter.status,
                     revision=adapter.revision,
                     capabilities=list(adapter.capabilities),

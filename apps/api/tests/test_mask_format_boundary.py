@@ -37,7 +37,7 @@ PURE_MODULES = (
     "png_contract.py",
     "video_adapters.py",
     "catalog.py",
-    "remote_adapter.py",
+    "stdio_adapter.py",
 )
 
 FORBIDDEN_IMPORT_PREFIXES = (

@@ -4,17 +4,14 @@ from __future__ import annotations
 
 import uuid
 
-from cryptography.fernet import Fernet
 import pytest
 from pydantic import ValidationError
 
-from app.config import settings
 from app.modules.labeling.format_adapter_contract import (
     BUILTIN_FORMAT_IDS,
     validate_option_schema,
     validate_option_values,
 )
-from app.modules.labeling.format_adapter_security import encrypt_adapter_token
 from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStorePostgresData,
 )
@@ -308,40 +305,48 @@ async def _register_plugin(
     media_types: list[str] | None = None,
     capabilities: list[str] | None = None,
     option_schema: dict | None = None,
-    auth_token_ciphertext: str = "ciphertext",
 ):
+    import_spec = (
+        {"accept": [], "options": option_schema or {}}
+        if "import" in (capabilities or ["import", "export"])
+        else None
+    )
+    export_spec = (
+        {"options": option_schema or {}, "includes_media": False}
+        if "export" in (capabilities or ["import", "export"])
+        else None
+    )
     await FormatAdapterStorePostgresData(db).register_plugin(
         {
+            "plugin_id": f"test.format.{format_id}",
             "format_id": format_id,
             "display_name": display_name,
             "description": description,
             "homepage": None,
             "source_tier": source_tier,
-            "mode": "direct",
             "status": status,
-            "endpoint_url": f"http://{format_id}.test",
-            "auth_token_ciphertext": auth_token_ciphertext,
-            "auth_token_sha256": SHA,
-            "protocol_version": "yoao-format-adapter/v1",
+            "protocol_version": "yoao-format-adapter/stdio-v1",
             "adapter_version": "1.2.0",
             "manifest_version": "1",
             "media_types": media_types or ["image"],
             "capabilities": capabilities or ["import", "export"],
             "option_schema": option_schema or {},
-            "manifest": None,
+            "import_spec": import_spec,
+            "export_spec": export_spec,
+            "entrypoint": ["python3", "adapter.py"],
+            "artifact_sha256": f"sha256:{SHA}",
+            "artifact_path": f"{uuid.uuid4()}/{SHA}",
+            "manifest": {"manifest_schema": "yoao-extension-manifest/v1"},
         }
     )
 
 
 @pytest.mark.asyncio
 async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
-    db_session, super_admin, httpx_client, monkeypatch
+    db_session, super_admin, httpx_client
 ):
     user, token = super_admin
     headers = {"Authorization": f"Bearer {token}"}
-    encryption_key = Fernet.generate_key().decode("ascii")
-    monkeypatch.setattr(settings, "format_adapter_encryption_key", encryption_key)
-    ciphertext = encrypt_adapter_token("secret-token", encryption_key)
 
     image_project = await create_project(db_session, owner_id=user.id)
     video_project = await create_project(db_session, owner_id=user.id)
@@ -381,7 +386,6 @@ async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
         media_types=["image", "video"],
         capabilities=["import", "export"],
         option_schema=plugin_schema,
-        auth_token_ciphertext=ciphertext,
     )
     await _register_plugin(
         db_session,
@@ -395,7 +399,6 @@ async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
         display_name="Lidar Dual Plugin",
         media_types=["lidar"],
         capabilities=["import", "export"],
-        auth_token_ciphertext=ciphertext,
     )
     await _register_plugin(
         db_session,
@@ -403,7 +406,6 @@ async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
         display_name="Video Export Only Plugin",
         media_types=["video"],
         capabilities=["export"],
-        auth_token_ciphertext=ciphertext,
     )
 
     legacy = await httpx_client.get(
@@ -435,7 +437,7 @@ async def test_formats_endpoint_filtering_plugins_and_legacy_removal(
     ]
     labelme = next(row for row in rows if row["format_id"] == "labelme-json")
     assert labelme["source_tier"] == "official"
-    assert labelme["runtime"] == "remote"
+    assert labelme["runtime"] == "stdio"
     assert labelme["description"] == "LabelMe 2D JSON format"
     assert labelme["import_capability"] == {
         "targets": ["annotations"],

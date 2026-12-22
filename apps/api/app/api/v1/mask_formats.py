@@ -40,10 +40,6 @@ from app.schemas.mask_format import (
 from app.services import storage_access
 from app.services.audit import AuditAction, AuditService
 from app.services.jobs_dispatch import publish_prepared_dispatch
-from app.modules.labeling.format_adapter_security import (
-    FormatAdapterCryptoError,
-    FormatAdapterKeyNotConfigured,
-)
 from app.services.mask_formats.contracts import canonical_digest
 from app.services.mask_formats.dynamic_registry import (
     list_format_descriptors,
@@ -186,15 +182,13 @@ async def preflight_mask_format_export(
     for format_id in unique_targets:
         try:
             adapter = await resolve_format_adapter(db, format_id)
-        except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         descriptor = adapter.descriptor
         if (
             descriptor.export_capability is None
             or media_type not in descriptor.media_types
-            or (descriptor.runtime == "remote" and media_type != "image")
+            or (descriptor.runtime == "stdio" and media_type != "image")
         ):
             raise HTTPException(
                 status_code=422,

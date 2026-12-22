@@ -98,6 +98,7 @@ async def run_mask_format_import(
                 else None
             )
             expected_installation_revision = batch.adapter_revision
+            expected_artifact_sha256 = batch.adapter_artifact_sha256
             mapping_digest = batch.mapping_digest
             options_digest = batch.options_digest
             plan_digest = batch.plan_digest
@@ -113,10 +114,11 @@ async def run_mask_format_import(
             if hasattr(adapter, "execution_identity")
             else None
         )
-        if adapter.descriptor.runtime == "remote":
+        if adapter.descriptor.runtime == "stdio":
             if (
                 expected_installation_id is None
                 or expected_installation_revision is None
+                or not expected_artifact_sha256
             ):
                 raise RuntimeError("format_adapter_installation_missing")
             if (
@@ -125,6 +127,8 @@ async def run_mask_format_import(
                 != expected_installation_id
                 or initial_execution_identity.installation_revision
                 != expected_installation_revision
+                or initial_execution_identity.artifact_sha256
+                != expected_artifact_sha256
             ):
                 raise RuntimeError("format_adapter_installation_changed")
 
@@ -217,12 +221,14 @@ async def run_mask_format_import(
                             if hasattr(adapter, "execution_identity")
                             else None
                         )
-                        if adapter.descriptor.runtime == "remote" and (
+                        if adapter.descriptor.runtime == "stdio" and (
                             current_identity is None
                             or current_identity.installation_id
                             != expected_installation_id
                             or current_identity.installation_revision
                             != expected_installation_revision
+                            or current_identity.artifact_sha256
+                            != expected_artifact_sha256
                         ):
                             raise _BatchExecutionAbort(
                                 "format_adapter_installation_changed"

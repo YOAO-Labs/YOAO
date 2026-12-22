@@ -746,9 +746,11 @@ export function resolveCatalogPluginInspection(
     ? "data"
     : isBuiltinFormat
       ? "builtin"
-      : item.category === "format_adapter" || item.category === "notification_channel"
-        ? "direct"
-        : "container";
+      : item.category === "format_adapter"
+        ? "stdio"
+        : item.category === "notification_channel"
+          ? "direct"
+          : "container";
 
   const isManualCustom =
     item.category !== "ui_theme" &&
@@ -860,23 +862,32 @@ ${
               sizeBytes: 760,
               detail: "平台进程内统一 FormatDescriptor 注册表声明，零外部网络出站",
             }
-          : execution === "container"
+          : execution === "stdio"
             ? {
-                path: "assets.lock.json",
-                roleLabel: "受控模型资产锁",
+                path: "schema/stdio-contract.json",
+                roleLabel: "stdio 流式协议契约",
                 required: true,
                 status: "valid",
-                sizeBytes: 2460,
-                detail: "已锁定预训练权重 SHA-256 摘要与允许拉取的内部源清单",
+                sizeBytes: 1480,
+                detail: "符合 yoao-format-adapter/stdio-v1 断网受限子进程协议，零外部网络出站",
               }
-            : {
-                path: "schema/endpoint-contract.json",
-                roleLabel: "窄协议端点契约",
-                required: true,
-                status: "valid",
-                sizeBytes: 1820,
-                detail: "符合纯值对象 HTTP 契约，不携带数据库 Session 或平台高权限凭据",
-              };
+            : execution === "container"
+              ? {
+                  path: "assets.lock.json",
+                  roleLabel: "受控模型资产锁",
+                  required: true,
+                  status: "valid",
+                  sizeBytes: 2460,
+                  detail: "已锁定预训练权重 SHA-256 摘要与允许拉取的内部源清单",
+                }
+              : {
+                  path: "schema/endpoint-contract.json",
+                  roleLabel: "窄协议端点契约",
+                  required: true,
+                  status: "valid",
+                  sizeBytes: 1820,
+                  detail: "符合纯值对象 HTTP 契约，不携带数据库 Session 或平台高权限凭据",
+                };
 
   const manifestObj = isFrontendData
     ? {
@@ -1026,16 +1037,21 @@ ${
           "在平台 API 与导出 Worker 进程内执行纯格式解析与渲染，无需外部容器或网络出站",
           "不持有独立访问令牌，通过平台内置格式治理状态表统一控制启用与停用",
         ]
-      : execution === "container"
+      : execution === "stdio"
         ? [
-            "需拉取固定 @sha256 OCI 容器镜像并在受控宿主机隔离运行",
-            "需挂载声明的计算资源配额与审批通过的只读模型权重卷",
-            "不授予平台数据库直接连接或长期用户鉴权 Token",
+            "按 yoao-format-adapter/stdio-v1 在受限子进程或沙箱内按需启动，无需部署容器或长期守护进程",
+            "禁止外部网络出站，不持有数据库 Session 或访问令牌凭据",
           ]
-        : [
-            "需向管理员白名单放行的独立服务端点发起受限窄协议 HTTP 调用",
-            "共享 Bearer Token 由所属领域独立 Fernet 密钥加密托管",
-          ];
+        : execution === "container"
+          ? [
+              "需拉取固定 @sha256 OCI 容器镜像并在受控宿主机隔离运行",
+              "需挂载声明的计算资源配额与审批通过的只读模型权重卷",
+              "不授予平台数据库直接连接或长期用户鉴权 Token",
+            ]
+          : [
+              "需向管理员白名单放行的独立服务端点发起受限窄协议 HTTP 调用",
+              "共享 Bearer Token 由所属领域独立 Fernet 密钥加密托管",
+            ];
 
   return {
     sourceUrl,
@@ -1051,7 +1067,9 @@ ${
       ? "纯声明数据扩展（execution: data），不运行任何脚本或进程，全角色免超管审批可直接启用。"
       : isBuiltinFormat
         ? "平台进程内内置格式适配器（execution: builtin），零部署即开即用；超级管理员可按需停用未受平台能力依赖的格式。"
-        : `隔离服务扩展（execution: ${execution}），涉及受管进程或网络端点，须由超级管理员核验审批指纹后部署。`,
+        : execution === "stdio"
+          ? "受限子进程格式插件（execution: stdio，yoao-format-adapter/stdio-v1），零 Docker 运行；官方格式可一键启用，第三方包须经管理员校验安装。"
+          : `隔离服务扩展（execution: ${execution}），涉及受管进程或网络端点，须由超级管理员核验审批指纹后部署。`,
     grants,
     files,
     rawManifestJson,

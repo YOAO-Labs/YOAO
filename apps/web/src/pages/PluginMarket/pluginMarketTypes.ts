@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 
+import type { FormatAdapterPluginRecord as ApiFormatAdapterPluginRecord } from "@/api/adminFormatAdapters";
 import {
   INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
   resolveInferencePluginSummary,
@@ -59,7 +60,8 @@ export type PluginRuntimeKind =
   | "uv_venv"
   | "local_process"
   | "builtin_personal"
-  | "builtin";
+  | "builtin"
+  | "stdio";
 
 export type NormalizedLifecycleGroup = "active" | "pending_gate" | "disabled" | "retired";
 
@@ -135,42 +137,40 @@ export interface FormatAdapterOptionSchema {
   properties?: Readonly<Record<string, FormatAdapterOptionProperty>>;
 }
 
-export interface FormatAdapterPluginRecord {
-  id: string;
-  installation_id?: string | null;
-  format_id: string;
-  display_name: string;
-  description: string | null;
-  homepage: string | null;
-  source_tier: PluginSourceTier;
-  mode: "direct" | "managed" | "builtin";
-  auth_method?: "none" | "token";
-  status: "prepared" | "active" | "disabled" | "retired";
-  revision: number;
-  endpoint_url: string;
-  protocol_version: string;
-  adapter_version: string;
-  manifest_version: string;
-  media_types: readonly ("image" | "video" | "lidar")[];
-  capabilities: readonly ("import" | "export")[];
-  variants?: readonly BuiltinFormatVariant[];
-  option_schema: FormatAdapterOptionSchema;
-  group?: string | null;
-  group_label?: string | null;
-  group_description?: string | null;
-  import_spec?: {
-    accept?: readonly string[];
-    options?: FormatAdapterOptionSchema;
-  } | null;
-  export_spec?: {
-    options?: FormatAdapterOptionSchema;
-    includes_media?: boolean;
-  } | null;
-  artifact: string | null;
-  required_by?: readonly string[];
-  can_disable?: boolean;
-  disable_blocker_reason?: string | null;
-  updated_at: string;
+export type FormatAdapterPluginRecord = ApiFormatAdapterPluginRecord;
+
+function readOptionPropertyRecord(
+  container: Record<string, unknown> | null | undefined,
+): Record<string, FormatAdapterOptionProperty> {
+  if (!container) return {};
+  const maybeOptions =
+    "options" in container &&
+    container.options &&
+    typeof container.options === "object" &&
+    !Array.isArray(container.options)
+      ? (container.options as Record<string, unknown>)
+      : container;
+  const props = maybeOptions.properties;
+  if (!props || typeof props !== "object" || Array.isArray(props)) {
+    return {};
+  }
+  return props as Record<string, FormatAdapterOptionProperty>;
+}
+
+export function extractFormatAdapterSpecDetails(record: FormatAdapterPluginRecord): {
+  importAccept: string[];
+  importOptions: Record<string, FormatAdapterOptionProperty>;
+  exportOptions: Record<string, FormatAdapterOptionProperty>;
+  fallbackOptions: Record<string, FormatAdapterOptionProperty>;
+} {
+  const rawAccept = record.import_spec?.accept;
+  const importAccept = Array.isArray(rawAccept) ? rawAccept.map(String).filter(Boolean) : [];
+  return {
+    importAccept,
+    importOptions: readOptionPropertyRecord(record.import_spec),
+    exportOptions: readOptionPropertyRecord(record.export_spec),
+    fallbackOptions: readOptionPropertyRecord(record.option_schema),
+  };
 }
 
 export interface NotificationAddressProperty {
@@ -423,7 +423,13 @@ export type StaticCatalogPluginManifest =
       };
     };
 
-export type PluginExecutionProfile = "data" | "container" | "direct" | "local_process" | "builtin";
+export type PluginExecutionProfile =
+  | "data"
+  | "container"
+  | "direct"
+  | "local_process"
+  | "builtin"
+  | "stdio";
 
 export const BUILTIN_MEDIA_TYPE_LABELS: Readonly<Record<string, string>> = {
   image: "图像",
@@ -608,22 +614,6 @@ export type PlatformPluginRegistrationPayload =
       request: RegisterTrainerPluginRequest;
     }
   | {
-      extensionPoint: "format_adapter";
-      displayName?: string;
-      endpointUrl: string;
-      authToken?: string;
-      mode: "direct" | "managed";
-      sourceTier: ExternalPluginSourceTier;
-      activateImmediately: boolean;
-      description?: string;
-      homepage?: string;
-      manifest?: Record<string, unknown>;
-      idempotencyKey?: string;
-      replaceExisting?: boolean;
-      expectedInstallationId?: string;
-      expectedRevision?: number;
-    }
-  | {
       extensionPoint: "notification_channel";
       displayName: string;
       endpointUrl: string;
@@ -643,11 +633,6 @@ export type DirectInferenceRegistrationPayload = Extract<
 export type TrainerRegistrationPayload = Extract<
   PlatformPluginRegistrationPayload,
   { extensionPoint: "trainer" }
->;
-
-export type FormatAdapterRegistrationPayload = Extract<
-  PlatformPluginRegistrationPayload,
-  { extensionPoint: "format_adapter" }
 >;
 
 export type NotificationChannelRegistrationPayload = Extract<
@@ -768,18 +753,20 @@ export function normalizeInstalledPlugins(input: {
   }
 
   for (const fmt of input.formats) {
-    if (fmt.source_tier === "builtin" || fmt.mode === "builtin") {
+    if (fmt.source_tier === "builtin") {
       continue;
     }
     const capText = fmt.capabilities.map((cap) => (cap === "import" ? "导入" : "导出")).join("/");
     const requiredBy = fmt.required_by ?? [];
     const canDisable = fmt.can_disable ?? requiredBy.length === 0;
     const disableBlockerReason = fmt.disable_blocker_reason ?? null;
+    const specDetails = extractFormatAdapterSpecDetails(fmt);
     const optionCount =
       fmt.import_spec || fmt.export_spec
-        ? Object.keys(fmt.import_spec?.options?.properties ?? {}).length +
-          Object.keys(fmt.export_spec?.options?.properties ?? {}).length
-        : Object.keys(fmt.option_schema.properties ?? {}).length;
+        ? Object.keys(specDetails.importOptions).length +
+          Object.keys(specDetails.exportOptions).length
+        : Object.keys(specDetails.fallbackOptions).length;
+    const sourceTier: PluginSourceTier = fmt.source_tier ?? "third_party";
     entries.push({
       uid: `format_adapter:${fmt.format_id}`,
       extensionPoint: "format_adapter",
@@ -787,18 +774,18 @@ export function normalizeInstalledPlugins(input: {
       pluginId: fmt.format_id,
       version: fmt.adapter_version,
       displayName: fmt.display_name,
-      description: fmt.description,
-      homepage: fmt.homepage,
-      publisher: fmt.source_tier === "official" ? "YOAO Labs" : "第三方团队",
+      description: fmt.description ?? null,
+      homepage: fmt.homepage ?? null,
+      publisher: sourceTier === "official" ? "YOAO Labs" : "第三方团队",
       license: "Apache-2.0",
-      sourceTier: fmt.source_tier,
-      runtimeKind: fmt.mode === "managed" ? "container" : "direct",
+      sourceTier,
+      runtimeKind: "stdio",
       rawStatus: fmt.status,
       lifecycleGroup: toLifecycleGroup(fmt.status),
       revision: fmt.revision,
       protocolVersion: fmt.protocol_version,
       capabilities: fmt.capabilities,
-      artifact: fmt.artifact,
+      artifact: fmt.artifact_sha256 ?? null,
       gateSummary: `${fmt.media_types.join("/")} · ${capText} · ${optionCount} 项配置参数`,
       needsAttention: false,
       attentionBadge: null,
@@ -915,7 +902,8 @@ export type RuntimeModeFilter =
   | "direct"
   | "container"
   | "local_process"
-  | "builtin_personal";
+  | "builtin_personal"
+  | "stdio";
 export type LifecycleGroupFilter = "all" | "active" | "pending_gate" | "disabled";
 
 export interface PluginMarketUrlState {
@@ -986,6 +974,7 @@ const VALID_MODES: readonly RuntimeModeFilter[] = [
   "container",
   "local_process",
   "builtin_personal",
+  "stdio",
 ];
 const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
   "all",

@@ -68,10 +68,8 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
       description: "图像、逐帧和多相机标注。",
       homepage: null,
       source_tier: "builtin",
-      mode: "builtin",
       status: "active",
       revision: 1,
-      endpoint_url: "",
       protocol_version: "yoao-format-adapter/builtin",
       adapter_version: "1.0.0",
       manifest_version: "1",
@@ -94,10 +92,8 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
       description: "图像与视频目标检测、分割。",
       homepage: null,
       source_tier: "builtin",
-      mode: "builtin",
       status: "active",
       revision: 1,
-      endpoint_url: "",
       protocol_version: "yoao-format-adapter/builtin",
       adapter_version: "1.0.0",
       manifest_version: "1",
@@ -170,6 +166,7 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
     } as never);
     vi.spyOn(authApi, "updatePreferences").mockResolvedValue({} as never);
     vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue(makeBuiltinCatalogStatuses());
+    vi.spyOn(pluginsApi, "listCustomCatalog").mockResolvedValue([]);
     vi.spyOn(pluginsApi, "getRemoteCatalog").mockResolvedValue({
       source_repo: "YOAO-Labs/YOAO-Plugins",
       ref: "main",
@@ -185,7 +182,6 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
       version: "v1",
       allowlists: [],
       readiness: {
-        format_adapter_encryption_key_configured: true,
         notification_channel_encryption_key_configured: true,
         training_enabled: true,
         training_heartbeat_timeout_seconds: 60,
@@ -269,18 +265,20 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
       ...makeBuiltinAdminRecords(),
       {
         id: "00000000-0000-5000-8000-000000000099",
+        installation_id: "inst-labelme-01",
+        plugin_id: "yoao.format.labelme-json",
         format_id: "labelme-json",
         display_name: "LabelMe JSON",
-        description: "LabelMe v2 adapter",
+        description: "LabelMe stdio adapter",
         homepage: "https://example.com/labelme",
         source_tier: "official",
-        mode: "direct",
         status: "active",
         revision: 1,
-        endpoint_url: "http://labelme.test",
-        protocol_version: "yoao-format-adapter/v2",
-        adapter_version: "2.0.0",
+        protocol_version: "yoao-format-adapter/stdio-v1",
+        adapter_version: "3.0.0",
         manifest_version: "1",
+        entrypoint: ["python3", "-m", "yoao_labelme"],
+        artifact_sha256: "e".repeat(64),
         media_types: ["image"],
         capabilities: ["import", "export"],
         option_schema: {},
@@ -336,6 +334,12 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
 
     fireEvent.click(screen.getByRole("button", { name: "详情：LabelMe JSON" }));
     const modal = await screen.findByRole("dialog");
+    expect(within(modal).getByText("官方受限子进程")).toBeInTheDocument();
+    expect(within(modal).getByText("python3 -m yoao_labelme")).toBeInTheDocument();
+    expect(within(modal).getByText("inst-labelme-01")).toBeInTheDocument();
+    expect(within(modal).getByText("e".repeat(64))).toBeInTheDocument();
+    expect(within(modal).queryByRole("button", { name: /只读探活/ })).not.toBeInTheDocument();
+    expect(within(modal).queryByRole("button", { name: /修改连接/ })).not.toBeInTheDocument();
     expect(within(modal).getByText("分组: LabelMe")).toBeInTheDocument();
     expect(within(modal).getByText(".json")).toBeInTheDocument();
     expect(within(modal).getByText(/ignore_unsupported_shapes/)).toBeInTheDocument();
@@ -388,7 +392,7 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
         description: "LabelMe 外部适配器",
         homepage: null,
         source_tier: "official",
-        execution_mode: "direct",
+        execution_mode: "stdio",
         status: "disabled",
         revision: 4,
         capabilities: ["import", "export"],
@@ -429,18 +433,18 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
       ...makeBuiltinAdminRecords(),
       {
         id: "00000000-0000-5000-8000-000000000098",
+        installation_id: "inst-min-01",
         format_id: "labelme-minimal",
         display_name: "LabelMe Minimal",
-        description: "Minimal v2 adapter",
+        description: "Minimal stdio adapter",
         homepage: null,
         source_tier: "third_party",
-        mode: "direct",
         status: "active",
         revision: 1,
-        endpoint_url: "http://labelme-min.test",
-        protocol_version: "yoao-format-adapter/v2",
-        adapter_version: "2.0.0",
+        protocol_version: "yoao-format-adapter/stdio-v1",
+        adapter_version: "3.0.0",
         manifest_version: "1",
+        entrypoint: ["node", "index.mjs"],
         media_types: ["image"],
         capabilities: ["export"],
         option_schema: {},

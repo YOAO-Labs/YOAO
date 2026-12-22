@@ -60,7 +60,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(first["ok"], first["errors"])
         self.assertEqual(first["manual_internal_keys_required"], 0)
         self.assertEqual(first["unexpected_rotations"], 0)
-        self.assertIn("format_adapter_key", first["created"])
+        self.assertNotIn("format_adapter_key", first["created"])
         self.assertIn("notification_channel_key", first["created"])
         self.assertIn("connector_encryption_key", first["created"])
         self.assertIn("gpu_lifecycle_signing_keys", first["created"])
@@ -84,7 +84,6 @@ class YoaoCredentialsInitTests(unittest.TestCase):
 
         secret_values: dict[str, str] = {}
         for var in (
-            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
             "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
             "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE",
             "NOTIFICATION_PUBLICATION_TOKEN_FILE",
@@ -159,32 +158,32 @@ class YoaoCredentialsInitTests(unittest.TestCase):
 
         existing_key = Fernet.generate_key().decode("ascii")
         self.env_file.write_text(
-            f"FORMAT_ADAPTER_ENCRYPTION_KEY={existing_key}\n",
+            f"NOTIFICATION_CHANNEL_ENCRYPTION_KEY={existing_key}\n",
             encoding="utf-8",
         )
         res = initialize_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         self.assertTrue(res["ok"], res["errors"])
-        self.assertIn("format_adapter_key", res["preserved"])
+        self.assertIn("notification_channel_key", res["preserved"])
         env_map = parse_env_file(self.env_file)
-        self.assertEqual(env_map["FORMAT_ADAPTER_ENCRYPTION_KEY"], existing_key)
-        self.assertFalse(env_map.get("FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"))
+        self.assertEqual(env_map["NOTIFICATION_CHANNEL_ENCRYPTION_KEY"], existing_key)
+        self.assertFalse(env_map.get("NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE"))
 
         conflict_file = self.secrets_dir / "conflict_key"
         conflict_file.write_text(existing_key + "\n", encoding="utf-8")
         conflict_file.chmod(0o600)
         self.env_file.write_text(
-            f"FORMAT_ADAPTER_ENCRYPTION_KEY={existing_key}\n"
-            f"FORMAT_ADAPTER_ENCRYPTION_KEY_FILE={conflict_file}\n",
+            f"NOTIFICATION_CHANNEL_ENCRYPTION_KEY={existing_key}\n"
+            f"NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE={conflict_file}\n",
             encoding="utf-8",
         )
         check = check_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         self.assertFalse(check["ok"])
         self.assertTrue(any("Mutual exclusion" in err for err in check["errors"]))
@@ -192,7 +191,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             initialize_credentials(
                 env_file=self.env_file,
                 secrets_dir=self.secrets_dir,
-                capabilities=("core", "format"),
+                capabilities=("core", "notifications"),
             )
 
     def test_existing_data_missing_key_and_overly_permissive_mode_fail_closed(
@@ -205,7 +204,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             initialize_credentials(
                 env_file=self.env_file,
                 secrets_dir=self.secrets_dir,
-                capabilities=("core", "format"),
+                capabilities=("core", "notifications"),
                 existing_data=True,
             )
         self.assertIn("Restore", str(ctx.exception))
@@ -213,36 +212,31 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         initialize_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         os.chmod(self.secrets_dir, 0o755)
         check_dir = check_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         self.assertFalse(check_dir["ok"])
         self.assertTrue(any("chmod 700" in err for err in check_dir["errors"]))
 
         os.chmod(self.secrets_dir, 0o700)
         key_file = Path(
-            parse_env_file(self.env_file)["FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"]
+            parse_env_file(self.env_file)["NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE"]
         )
         os.chmod(key_file, 0o644)
         check_file = check_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         self.assertFalse(check_file["ok"])
         self.assertTrue(any("chmod 600" in err for err in check_file["errors"]))
 
     def test_backup_restore_and_two_phase_rotation_with_real_consumers(self) -> None:
-        from app.modules.labeling.format_adapter_security import (
-            decrypt_adapter_token,
-            encrypt_adapter_token,
-            reencrypt_adapter_token,
-        )
         from app.modules.notifications.channel_crypto import (
             decrypt_channel_token,
             encrypt_channel_token,
@@ -259,19 +253,16 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         initialize_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format", "notifications", "connectors", "gpu"),
+            capabilities=("core", "notifications", "connectors", "gpu"),
         )
         env_map = parse_env_file(self.env_file)
-        fmt_path = Path(env_map["FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"])
         notif_path = Path(env_map["NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE"])
         conn_path = Path(env_map["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"])
         gpu_path = Path(env_map["GPU_LIFECYCLE_SIGNING_KEYS_FILE"])
 
-        old_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
         old_notif_key = notif_path.read_text(encoding="utf-8").strip()
         old_conn_key = conn_path.read_text(encoding="utf-8").strip()
 
-        fmt_ct = encrypt_adapter_token("fmt-bearer-secret-1234567890", old_fmt_key)
         notif_ct = encrypt_channel_token(
             "notif-bearer-secret-1234567890", old_notif_key
         )
@@ -283,33 +274,6 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             secrets_dir=self.secrets_dir,
             backup_dir=backup_dir,
         )
-
-        stage_fmt = rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="format_adapter_key",
-            phase="stage",
-        )
-        self.assertEqual(stage_fmt["active_key_count"], 2)
-        staged_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
-        self.assertEqual(
-            decrypt_adapter_token(fmt_ct, staged_fmt_key),
-            "fmt-bearer-secret-1234567890",
-        )
-        fmt_ct_new = reencrypt_adapter_token(fmt_ct, staged_fmt_key)
-        rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="format_adapter_key",
-            phase="finalize",
-        )
-        final_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
-        self.assertEqual(
-            decrypt_adapter_token(fmt_ct_new, final_fmt_key),
-            "fmt-bearer-secret-1234567890",
-        )
-        with self.assertRaises(Exception):
-            decrypt_adapter_token(fmt_ct, final_fmt_key)
 
         rotate_credential(
             env_file=self.env_file,
@@ -405,10 +369,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             secrets_dir=self.secrets_dir,
             backup_dir=backup_dir,
         )
-        self.assertEqual(fmt_path.read_text(encoding="utf-8").strip(), old_fmt_key)
-        self.assertEqual(
-            decrypt_adapter_token(fmt_ct, old_fmt_key), "fmt-bearer-secret-1234567890"
-        )
+        self.assertEqual(notif_path.read_text(encoding="utf-8").strip(), old_notif_key)
 
     def test_grants_plan_and_cli_entrypoint(self) -> None:
         plan = grants_plan(capabilities=("core", "jobs", "gpu"))

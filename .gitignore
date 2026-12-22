@@ -35,7 +35,9 @@ test-results/
 docs-site/
 
 data/duckdb/
+data/plugin-deployer/
 apps/api/data/duckdb/
+data/plugin-deployer/
 /data/onnxtools-models/
 /data/rapidocr-models/
 
