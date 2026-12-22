@@ -1274,6 +1274,69 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertIn("plugin-deployer-runner.py", " ".join(deployer_cmd.argv))
         self.assertIn("http://127.0.0.1:18210", deployer_cmd.argv)
 
+    def test_install_paired_node_identity_preserves_role_key_and_fails_closed(self):
+        from uuid import uuid4
+
+        from yoao_host import verify_plugin_deployer_preflight
+
+        node = {"node_id": str(uuid4()), "deployment": "gpu-host", "token": "n" * 48}
+        source = self.root / "paired.json"
+        source.write_text(json.dumps(node))
+        source.chmod(0o600)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(OPS_DIR / "yoao-init.py"),
+                "init",
+                "--mode",
+                "bare-metal",
+                "--env-file",
+                str(self.env_file),
+                "--secrets-dir",
+                str(self.root / "data" / "secrets"),
+                "--node-credential-file",
+                str(source),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertNotIn(node["token"], proc.stdout + proc.stderr)
+        source.unlink()
+        env = parse_env_file(self.env_file)
+        self.assertEqual(env["PLUGIN_DEPLOYER_DEPLOYMENT_NAME"], node["deployment"])
+        installed = Path(env["PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"])
+        runner = json.loads(proc.stdout)["host_runner"]
+        cap = Path(runner["deployer_cap_file"])
+        for key in ("preflight_argv", "exec_argv"):
+            argv = runner[key]
+            self.assertEqual(
+                argv[argv.index("--node-credential-file") + 1], str(installed)
+            )
+            self.assertEqual(
+                argv[argv.index("--deployment-name") + 1], node["deployment"]
+            )
+        self.assertEqual(installed.parent, cap.parent)
+        self.assertEqual(json.loads(installed.read_text()), node)
+        self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o600)
+        self.assertTrue(cap.read_text().startswith("yoao_cap_deployer_runner_"))
+
+        def preflight():
+            return verify_plugin_deployer_preflight(
+                env_map=env,
+                require_non_root=False,
+                require_docker=False,
+                port_checker=lambda *_: True,
+                which_fn=lambda name: f"/usr/bin/{name}",
+            )
+
+        self.assertTrue(preflight()["ok"])
+        installed.unlink()
+        self.assertIn("deployer_token", preflight()["failed_components"])
+        del env["PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"]
+        self.assertTrue(preflight()["ok"])
+
     def test_p2a_init_renders_non_root_runner_units_and_compose_vs_bare_metal_defaults(
         self,
     ) -> None:

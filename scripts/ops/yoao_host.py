@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import fcntl
 import json
 import os
@@ -259,6 +259,7 @@ def _needs_private_mounts(cfg: RuntimeConfig, env: Mapping[str, str]) -> bool:
             "YOAO_MASTER_KEY",
             "YOAO_MASTER_KEY_FILE",
             "YOAO_DEPLOYER_CAP_FILE",
+            "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE",
             "DOCKER_HOST",
         )
     ):
@@ -370,8 +371,9 @@ def service_argv(
             socket = Path(docker_host.removeprefix("unix://"))
             if socket.is_socket() and not socket.resolve().is_relative_to("/run"):
                 hidden.add(socket)
-        if selected := base_env.get("YOAO_DEPLOYER_CAP_FILE", "").strip():
-            hidden.add(Path(selected))
+        for key in ("YOAO_DEPLOYER_CAP_FILE", "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"):
+            if selected := base_env.get(key, "").strip():
+                hidden.add(Path(command.cwd) / selected)
 
     if selected := base_env.get("YOAO_MASTER_KEY_FILE", "").strip():
         hidden.add(Path(command.cwd) / selected)
@@ -416,6 +418,36 @@ def _parse_allowed_ports(raw: str) -> list[int]:
     if not ports:
         raise ValueError("At least one allowed host port must be configured")
     return sorted(ports)
+
+
+@dataclass(frozen=True)
+class PairedDeployerNode:
+    node_id: str
+    deployment: str
+    token: str = field(repr=False)
+
+
+def read_paired_deployer_node(
+    path: Path, *, deployment: str | None = None
+) -> PairedDeployerNode:
+    path = path.expanduser().absolute()
+    if error := check_secret_file_permissions(path):
+        raise ValueError(error)
+    if path.stat().st_uid != os.geteuid():
+        raise ValueError("Node credential must be owned by the current user")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("Node credential must be a JSON object")
+    node_id = str(uuid.UUID(str(raw.get("node_id") or "")))
+    name = raw.get("deployment")
+    token = raw.get("token")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name):
+        raise ValueError("Invalid node credential deployment")
+    if deployment and name != deployment:
+        raise ValueError("Node credential does not match the configured deployment")
+    if not isinstance(token, str) or len(token.strip()) < 32:
+        raise ValueError("Node credential token is too short or empty")
+    return PairedDeployerNode(node_id, name, token.strip())
 
 
 def verify_plugin_deployer_preflight(
@@ -471,20 +503,25 @@ def verify_plugin_deployer_preflight(
             else "Plugin deployer runner must run as a non-root host user (euid=0 rejected)",
         )
 
-    cap_file = deployer_cap_path(env_map, runtime_config)
-    if cap_file is None:
-        record("deployer_token", False, "No deployer capability configured")
-    elif perm_err := check_secret_file_permissions(cap_file):
-        record("deployer_token", False, perm_err)
-    else:
-        val = cap_file.read_text(encoding="utf-8").strip()
-        record(
-            "deployer_token",
-            len(val) >= 16,
-            f"file={cap_file}"
-            if len(val) >= 16
-            else f"deployer capability too short or empty: {cap_file}",
-        )
+    node_file = env_map.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE", "").strip()
+    try:
+        if node_file:
+            read_paired_deployer_node(
+                Path(node_file),
+                deployment=env_map.get("PLUGIN_DEPLOYER_DEPLOYMENT_NAME", "local"),
+            )
+            record("deployer_token", True, f"node_credential={node_file}")
+        else:
+            cap_file = deployer_cap_path(env_map, runtime_config)
+            if cap_file is None:
+                raise ValueError("No deployer capability configured")
+            if perm_err := check_secret_file_permissions(cap_file):
+                raise ValueError(perm_err)
+            if len(cap_file.read_text(encoding="utf-8").strip()) < 16:
+                raise ValueError(f"Deployer capability too short or empty: {cap_file}")
+            record("deployer_token", True, f"file={cap_file}")
+    except (OSError, ValueError) as exc:
+        record("deployer_token", False, str(exc))
 
     raw_state_root = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
     if raw_state_root:
@@ -1061,6 +1098,7 @@ def check_host_environment(
     if (
         verify_docker
         or deployer_enabled
+        or preflight_env.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE", "").strip()
         or (cap_file is not None and cap_file.is_file())
     ):
         deployer_preflight = verify_plugin_deployer_preflight(

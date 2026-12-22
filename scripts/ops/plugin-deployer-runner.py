@@ -3,7 +3,7 @@
 
 Supports two transports:
 - ``http``: Remote HTTP mode (for any LAN/remote host such as 172.26.1.17). Talks only to the
-  YOAO Platform API using a super_admin API key; requires no shared filesystem and no apps/api import.
+  YOAO Platform API using a deployer capability or a paired node identity.
 - ``local``: Local 0700 file-queue mode on the API host (backward compatible with existing setups).
 """
 
@@ -2470,16 +2470,21 @@ class PluginDeployerRunner:
         return False
 
     def _observe_owned_containers(
-        self, current_host_boot_id: str | None
+        self, current_host_boot_id: str | None, owned: Mapping[str, Path]
     ) -> list[dict[str, Any]]:
         if self._container_observer is not None:
             return list(self._container_observer())[:64]
-        if self.runtime is None:
+        if not owned:
             return []
+        inspect_container = getattr(self._runtime(), "inspect_container", None)
+        if inspect_container is None:
+            return []
+        from yoao.errors import SDKError
+
         observations: list[dict[str, Any]] = []
-        for inst_id, inst_dir in sorted(self.discover_owned_installations().items())[
-            :64
-        ]:
+        for inst_id, inst_dir in sorted(owned.items()):
+            if len(observations) == 64:
+                break
             receipt_path = inst_dir / "receipt.json"
             if not receipt_path.is_file():
                 continue
@@ -2487,7 +2492,11 @@ class PluginDeployerRunner:
                 receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if not isinstance(receipt, dict):
+            if (
+                not isinstance(receipt, dict)
+                or receipt.get("delivery_mode") == "ssh"
+                or receipt.get("execution_mode") == "uv_venv"
+            ):
                 continue
             launch = receipt.get("launch")
             if not isinstance(launch, dict) or not isinstance(
@@ -2503,9 +2512,9 @@ class PluginDeployerRunner:
                     recorded_boot_str = None
             container_id = launch["container_id"]
             try:
-                info = self.runtime.inspect_container(container_id=container_id)
-            except Exception:
-                info = None
+                info = inspect_container(container_id=container_id)
+            except (SDKError, OSError):
+                continue
             if info is None:
                 observations.append(
                     {
@@ -2562,7 +2571,7 @@ class PluginDeployerRunner:
         return observations
 
     def _heartbeat_payload(self) -> dict[str, Any]:
-        owned = sorted(self.discover_owned_installations().keys())
+        owned = self.discover_owned_installations()
         ssh_targets = self.discover_owned_ssh_targets()
         docker_ok, uv_ok, execution_modes = self._detect_execution_capabilities()
         insecure_registries = (
@@ -2578,7 +2587,7 @@ class PluginDeployerRunner:
         self._refresh_available_gpus()
         host_boot_id = self._current_host_boot_id()
         observed_containers = (
-            self._observe_owned_containers(host_boot_id)
+            self._observe_owned_containers(host_boot_id, owned)
             if (docker_ok or self._container_observer is not None)
             else []
         )
@@ -2602,7 +2611,7 @@ class PluginDeployerRunner:
             "allowed_ports": list(self.allowed_ports),
             "occupied_ports": self._current_occupied_ports(),
             "available_gpus": list(self.available_gpus),
-            "owned_installations": owned,
+            "owned_installations": sorted(owned),
             "ssh_targets": ssh_targets,
             "supports_data_channels": bool(self.api_token),
             "docker_insecure_registries": insecure_registries,
@@ -11782,49 +11791,6 @@ def _read_private_token(token_file: Path) -> str:
     return token
 
 
-def _load_node_credential(path: str | Path) -> dict[str, str]:
-    cred_path = Path(path).expanduser().absolute()
-    st = cred_path.lstat()
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        raise ValueError(
-            f"Node credential file must be a regular non-symlink file: {cred_path}"
-        )
-    if st.st_uid != os.geteuid() or (st.st_mode & 0o077):
-        raise ValueError(
-            f"Node credential file must have 0600 permissions owned by current user: {cred_path}"
-        )
-    raw = json.loads(cred_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError("Invalid node credential file format")
-    node_id = str(uuid.UUID(str(raw.get("node_id") or "")))
-    deployment = str(raw.get("deployment") or "").strip()
-    token = str(raw.get("token") or "").strip()
-    if not _DEPLOYMENT_RE.fullmatch(deployment) or len(token) < 32:
-        raise ValueError("Node credential file missing valid deployment or token")
-    return {"node_id": node_id, "deployment": deployment, "token": token}
-
-
-def _save_node_credential(
-    path: str | Path, *, node_id: str, deployment: str, token: str
-) -> Path:
-    cred_path = Path(path).expanduser().absolute()
-    _safe_private_dir(cred_path.parent)
-    payload = json.dumps(
-        {
-            "node_id": str(uuid.UUID(str(node_id))),
-            "deployment": deployment.strip(),
-            "token": token.strip(),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    from yoao._plugin_receipt import atomic_write_private
-
-    atomic_write_private(cred_path, payload + "\n", prefix=".node-cred-")
-    os.chmod(cred_path, 0o600)
-    return cred_path
-
-
 def _build_api_client(api_url: str, token: str) -> Any:
     from yoao import Client
 
@@ -11849,12 +11815,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--token-file",
         type=Path,
-        default=deployer_cap_path(os.environ, runtime_cfg),
         help="0600 file containing scoped derived plugin deployer capability token",
     )
     parser.add_argument(
         "--node-credential-file",
-        default=os.environ.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"),
+        type=Path,
+        default=os.environ.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE", "").strip()
+        or None,
         help="0600 JSON file containing persistent per-node identity {node_id, deployment, token}",
     )
     parser.add_argument(
@@ -11965,7 +11932,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
-    from yoao_host import verify_plugin_deployer_preflight
+    from yoao_host import read_paired_deployer_node, verify_plugin_deployer_preflight
+
+    if args.node_credential_file and args.token_file:
+        parser.error("--token-file cannot override a configured node credential")
 
     if args.allowed_build_roots is not None:
         raw_build_roots = args.allowed_build_roots
@@ -11977,14 +11947,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         raw_build_roots = str(default_pkg_dir)
 
-    resolved_token_file = args.token_file
+    credential_file = (
+        args.node_credential_file
+        or args.token_file
+        or deployer_cap_path(os.environ, runtime_cfg)
+    )
     preflight_env: dict[str, str] = {
+        "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": args.deployment_name,
         "PLUGIN_DEPLOYER_STATE_ROOT": str(args.state_root),
         "PLUGIN_DEPLOYER_DOCKER_NETWORK": str(args.docker_network),
         "PLUGIN_DEPLOYER_ALLOWED_PORTS": str(args.allowed_ports),
     }
-    if resolved_token_file is not None:
-        preflight_env["YOAO_DEPLOYER_CAP_FILE"] = str(resolved_token_file)
+    if credential_file is not None:
+        credential_file = credential_file.expanduser().absolute()
+        selector = (
+            "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"
+            if args.node_credential_file is not None
+            else "YOAO_DEPLOYER_CAP_FILE"
+        )
+        preflight_env[selector] = str(credential_file)
     if raw_build_roots.strip():
         preflight_env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = raw_build_roots.strip()
     env_allow_no_docker = os.environ.get(
@@ -12031,13 +12012,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     gpu_slots = list(gpu_prober())
 
+    node_id = None
+    if args.node_credential_file is not None:
+        node = read_paired_deployer_node(
+            credential_file, deployment=args.deployment_name
+        )
+        node_id = node.node_id
+        token = node.token
+    else:
+        token = _read_private_token(credential_file)
+
     keyring_path = args.gpu_verify_keyring_file or os.environ.get(
         "GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"
     )
     if not keyring_path:
         for candidate in (
-            resolved_token_file.parent / "gpu_lifecycle_verify_public_keys.json",
-            resolved_token_file.parent.parent.parent
+            credential_file.parent / "gpu_lifecycle_verify_public_keys.json",
+            credential_file.parent.parent.parent
             / "secrets"
             / "gpu_lifecycle_verify_public_keys.json",
             *(
@@ -12050,7 +12041,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 keyring_path = str(candidate)
                 break
     keyring = _load_json_file(keyring_path) or {}
-    token = _read_private_token(resolved_token_file)
     client = _build_api_client(args.api_url, token)
 
     use_http = args.transport == "http" or (

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
+from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
@@ -28,12 +29,14 @@ from yoao_credentials import (  # noqa: E402
     resolve_offline_master_key,
     restore_credentials,
     rotate_credential,
+    write_env_file_atomic,
 )
 from yoao_inference_contract.master_key import (  # noqa: E402
     MasterKeyError,
     MasterKeyMismatchError,
     compute_master_key_fingerprint,
     derive_fernet_key,
+    write_derived_credential_file,
 )
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfigError,
@@ -92,8 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init_p.add_argument(
         "--node-credential-file",
-        default=None,
-        help="Optional 0600 JSON file containing persistent per-node deployer identity {node_id, deployment, token}",
+        type=Path,
+        help="Install a private JSON identity issued by the deployment node pairing API",
     )
 
     check_p = sub.add_parser(
@@ -710,6 +713,21 @@ def main(argv: list[str] | None = None) -> int:
         )
         secrets_dir = getattr(args, "secrets_dir", None)
         if args.command == "init":
+            configured = parse_env_file(env_file)
+            node_file = configured.get(
+                "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE", ""
+            ).strip()
+            paired_node = None
+            if args.node_credential_file is not None:
+                from yoao_host import read_paired_deployer_node
+
+                try:
+                    paired_node = read_paired_deployer_node(
+                        args.node_credential_file,
+                        deployment=configured.get("PLUGIN_DEPLOYER_DEPLOYMENT_NAME"),
+                    )
+                except ValueError as exc:
+                    raise CredentialInitError(str(exc)) from None
             result = initialize_credentials(
                 env_file=env_file,
                 secrets_dir=secrets_dir,
@@ -726,6 +744,32 @@ def main(argv: list[str] | None = None) -> int:
             host_runner = result.get("host_runner")
             runner_blockers: list[str] = []
             if isinstance(host_runner, dict):
+                if paired_node is not None and not args.dry_run and result["ok"]:
+                    cap = Path(host_runner["deployer_cap_file"])
+                    installed = write_derived_credential_file(
+                        cap.with_name("node-credential.json"),
+                        json.dumps(asdict(paired_node)),
+                        owner_uid=cap.stat().st_uid,
+                    )
+                    node_file = str(installed)
+                    write_env_file_atomic(
+                        env_file,
+                        {
+                            "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": paired_node.deployment,
+                            "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE": node_file,
+                        },
+                    )
+                    host_runner["deployment_name"] = paired_node.deployment
+                if node_file:
+                    node_args = [
+                        "--deployment-name",
+                        host_runner["deployment_name"],
+                        "--node-credential-file",
+                        node_file,
+                    ]
+                    for key in ("preflight_argv", "exec_argv"):
+                        if key in host_runner:
+                            host_runner[key].extend(node_args)
                 host_runner.setdefault(
                     "config_ready", bool(host_runner.get("user_unit_path"))
                 )
