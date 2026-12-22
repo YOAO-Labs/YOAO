@@ -269,10 +269,18 @@ class _FakeDocker:
             "started_at": "2026-12-22T03:00:00Z",
         }
 
-    def stop_and_remove(self, config: ContainerConfig, container_id: str) -> None:
+    def stop_and_remove(
+        self, config: ContainerConfig, proven_id: str, started_at: str | None
+    ) -> None:
+        if not started_at:
+            raise SDKError(
+                "Container process identity differs from the quiescence proof"
+            )
         if getattr(self, "fail_stop_and_remove", False):
             raise SDKError("Docker daemon unreachable during cleanup")
-        self.removed_ids.append(container_id)
+        self.removed_ids.append(proven_id)
+        self.stop_and_remove_calls = getattr(self, "stop_and_remove_calls", [])
+        self.stop_and_remove_calls.append((proven_id, started_at))
 
 
 def _seed_deployment(
@@ -529,6 +537,59 @@ def test_offline_takeover_reconciles_committed_quiescence_after_lost_response(
     assert activated.installation.status == "active"
     assert len(plugins_api.quiesce_calls) == 2
     assert plugins_api.quiesce_calls[1][0] == initial_rev + 1
+
+
+def test_fake_docker_matches_production_docker_signatures():
+    import inspect
+    from yoao._plugin_docker import Docker
+
+    for method_name in (
+        "stop_and_remove",
+        "verify_exited_and_remove",
+        "inspect_state",
+        "create_candidate",
+        "start_candidate",
+        "wait_ready",
+        "verify_running",
+    ):
+        real_params = list(inspect.signature(getattr(Docker, method_name)).parameters)
+        fake_params = list(
+            inspect.signature(getattr(_FakeDocker, method_name)).parameters
+        )
+        assert len(fake_params) == len(real_params), (
+            f"{method_name}: fake={fake_params} != real={real_params}"
+        )
+
+
+def test_offline_takeover_cancellation_cleans_up_candidate_with_started_at(
+    tmp_path, monkeypatch
+):
+    dep, plugins_api, docker, proof, state_dir = _seed_deployment(
+        tmp_path, monkeypatch, old_driver="560.35.03", new_driver="560.35.03"
+    )
+
+    def _activate_desired_stopped(installation_id, request):
+        plugins_api.current = PluginInstallationResponse(
+            registry_id=plugins_api.current.registry_id,
+            installation=plugins_api.current.installation.model_copy(
+                update={"desired_state": "stopped"}
+            ),
+        )
+        raise SDKError("plugin_installation_conflict: desired_state is not running")
+
+    plugins_api.activate = _activate_desired_stopped
+
+    with pytest.raises(SDKError, match="candidate cleaned up"):
+        dep.recover_offline(
+            offline_termination=proof, current_driver_version="560.35.03"
+        )
+
+    assert docker.stop_and_remove_calls == [
+        (docker.new_container_id, "2026-12-22T03:00:00Z")
+    ]
+    saved = json.loads((state_dir / "receipt.json").read_text(encoding="utf-8"))
+    assert "restart_candidate" not in saved
+    assert "requires_inspection" not in saved
 
 
 def test_offline_takeover_retains_candidate_journal_when_cancellation_cleanup_fails(

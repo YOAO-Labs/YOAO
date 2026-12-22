@@ -45,13 +45,14 @@ def _heartbeat(
     runner_id: str = "runner-pr4",
     owned: list[str],
     recover: bool = False,
+    host_boot_id: str | None = None,
 ):
     return store.record_node_heartbeat(
         {
             "deployment": deployment,
             "runner_id": runner_id,
             "runner_session_id": runner_id,
-            "host_boot_id": str(uuid4()),
+            "host_boot_id": host_boot_id or str(uuid4()),
             "allowed_image_hosts": ["ghcr.io"],
             "docker_network": "yoao-plugins",
             "allowed_ports": [18100, 18101, 18102],
@@ -70,6 +71,60 @@ def _heartbeat(
         },
         recover=recover,
     )
+
+
+def _write_production_receipt(
+    state_root: Path,
+    *,
+    inst_id: str,
+    container_id: str,
+    prev_boot: str | None,
+    gpu_uuid: str | None = None,
+    gpu_resource_id: str | None = None,
+) -> Path:
+    import json
+
+    inst_dir = state_root / inst_id
+    inst_dir.mkdir(parents=True, exist_ok=True)
+    resource: dict[str, object] = (
+        {
+            "logical_device": "cuda:0",
+            "gpu_resource_id": gpu_resource_id or "gpu-0",
+            "physical_gpu_uuid": gpu_uuid,
+        }
+        if gpu_uuid
+        else {"logical_device": "cpu"}
+    )
+    launch: dict[str, object] = {
+        "installation_id": inst_id,
+        "registry_id": inst_id,
+        "artifact": "ghcr.io/yoao/yolo@sha256:" + "a" * 64,
+        "image_id": "sha256:" + "1" * 64,
+        "container_id": container_id,
+        "resource": resource,
+    }
+    if prev_boot is not None:
+        launch["host_boot_id"] = prev_boot
+    receipt: dict[str, object] = {
+        "installation_id": inst_id,
+        "execution_mode": "container",
+        "config": {
+            "gpu_resource_id": gpu_resource_id if gpu_uuid else None,
+            "physical_gpu_uuid": gpu_uuid,
+            "network": "yoao-plugins",
+            "host_port": 18100,
+            "container_port": 8000,
+            "cpus": 2.0,
+        },
+        "launch": launch,
+    }
+    if prev_boot is not None:
+        receipt["host_boot_id"] = prev_boot
+    receipt_path = inst_dir / "receipt.json"
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    receipt_path.chmod(0o600)
+    inst_dir.chmod(0o700)
+    return receipt_path
 
 
 def test_backoff_and_installation_inspection_do_not_block_other_gpu_or_logs(tmp_path):
@@ -313,13 +368,16 @@ def test_backoff_bounds_dependency_waits_do_not_consume_budget_and_5th_failure_h
 def test_crash_resume_requeues_recovery_and_concurrent_stop_cancels_backoff(tmp_path):
     store = PluginDeployJobStore(tmp_path / "queue")
     inst_a = str(uuid4())
-    _heartbeat(store, owned=[inst_a])
+    boot_a = str(uuid4())
+    boot_b = str(uuid4())
+    boot_c = str(uuid4())
+    _heartbeat(store, owned=[inst_a], host_boot_id=boot_b)
     job, _ = store.enqueue_recovery_job(
         deployment="gpu-host",
         runner_id="runner-pr4",
         installation_id=inst_a,
-        previous_host_boot_id=str(uuid4()),
-        current_host_boot_id=str(uuid4()),
+        previous_host_boot_id=boot_a,
+        current_host_boot_id=boot_b,
         intent_revision=1,
         expected_revision=2,
         gpu_resource_id="gpu-0",
@@ -329,29 +387,20 @@ def test_crash_resume_requeues_recovery_and_concurrent_stop_cancels_backoff(tmp_
     claimed = store.claim_next_job(deployment="gpu-host", runner_id="runner-pr4")
     assert claimed is not None and claimed["status"] == "running"
 
-    _heartbeat(store, owned=[inst_a], recover=True)
-    reloaded = store.read(f"{job['id']}.json")
-    assert reloaded["status"] == "queued"
-    assert reloaded["requires_inspection"] is False
-    assert reloaded["recovery_stage"] == "resuming_after_crash"
-
     runner_session_2 = "runner-pr4-restarted"
-    store.record_node_heartbeat(
-        {
-            "deployment": "gpu-host",
-            "runner_id": runner_session_2,
-            "endpoint_host": "127.0.0.1",
-            "allowed_image_hosts": ["ghcr.io"],
-            "docker_network": "yoao-plugins",
-            "allowed_ports": [18100, 18101],
-            "available_gpus": [{"gpu_resource_id": "gpu-0"}],
-            "owned_installations": [inst_a],
-            "docker_available": True,
-        },
+    _heartbeat(
+        store,
+        runner_id=runner_session_2,
+        owned=[inst_a],
         recover=True,
+        host_boot_id=boot_c,
     )
     rebound = store.read(f"{job['id']}.json")
+    assert rebound["status"] == "queued"
+    assert rebound["requires_inspection"] is False
+    assert rebound["recovery_stage"] == "resuming_after_crash"
     assert rebound["runner_id"] == runner_session_2
+    assert rebound["payload"]["current_host_boot_id"] == boot_c
     claimed_after_restart = store.claim_next_job(
         deployment="gpu-host", runner_id=runner_session_2, now=time.time()
     )
@@ -386,117 +435,9 @@ def test_crash_resume_requeues_recovery_and_concurrent_stop_cancels_backoff(tmp_
     assert cancelled_recovery["requires_inspection"] is False
 
 
-def test_runner_executes_recovery_and_handles_token_horizon_and_concurrent_stop(
+def test_runner_refreshes_gpus_uses_live_boot_id_and_handles_token_horizon_response(
     tmp_path,
 ):
-    runner_mod = _load_runner_module()
-    store = PluginDeployJobStore(tmp_path / "queue")
-    state_root = tmp_path / "state"
-    inst_id = str(uuid4())
-    prev_boot = str(uuid4())
-    cur_boot = str(uuid4())
-    inst_dir = state_root / inst_id
-    inst_dir.mkdir(parents=True)
-    receipt_path = inst_dir / "receipt.json"
-    receipt_path.write_text(
-        __import__("json").dumps(
-            {
-                "installation_id": inst_id,
-                "host_boot_id": prev_boot,
-                "execution_mode": "container",
-                "launch": {
-                    "installation_id": inst_id,
-                    "registry_id": inst_id,
-                    "artifact": "ghcr.io/yoao/yolo@sha256:" + "a" * 64,
-                    "image_id": "sha256:" + "1" * 64,
-                    "container_id": "2" * 64,
-                    "host_boot_id": prev_boot,
-                },
-                "resource": {
-                    "logical_device": "cuda:0",
-                    "gpu_resource_id": "gpu-0",
-                    "physical_gpu_uuid": "GPU-11111111-1111-1111-1111-111111111111",
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    receipt_path.chmod(0o600)
-    inst_dir.chmod(0o700)
-
-    calls = {"count": 0}
-
-    class _FakeDeployment:
-        def recover_offline(self, **kwargs):
-            calls["count"] += 1
-            if calls["count"] == 1:
-                raise RuntimeError("gpu_offline_token_horizon_pending: wait_seconds=5")
-            return SimpleNamespace(
-                installation=SimpleNamespace(
-                    installation_id=inst_id,
-                    status="active",
-                    revision=3,
-                )
-            )
-
-    runner = runner_mod.PluginDeployerRunner(
-        deployment="gpu-host",
-        store=store,
-        state_root=state_root,
-        allowed_image_hosts=["ghcr.io"],
-        docker_network="yoao-plugins",
-        allowed_ports=[18100],
-        available_gpus=[
-            {
-                "gpu_resource_id": "gpu-0",
-                "physical_gpu_uuid": "GPU-11111111-1111-1111-1111-111111111111",
-            }
-        ],
-        api_url="http://127.0.0.1:8000",
-        api_client=MagicMock(),
-        deployment_factory=lambda _dir: _FakeDeployment(),
-        docker_prober=lambda: True,
-        uv_prober=lambda: False,
-        driver_version_prober=lambda: "550.54.15",
-        host_boot_id_provider=lambda: cur_boot,
-        container_observer=lambda: [],
-    )
-    runner.write_heartbeat()
-    job, created = store.enqueue_recovery_job(
-        deployment="gpu-host",
-        runner_id=runner.runner_id,
-        installation_id=inst_id,
-        previous_host_boot_id=prev_boot,
-        current_host_boot_id=cur_boot,
-        intent_revision=1,
-        expected_revision=2,
-        gpu_resource_id="gpu-0",
-        host_port=18100,
-    )
-    assert created and job is not None
-
-    ran1 = runner.poll_once()
-    assert ran1 is not None
-    assert ran1["status"] == "queued"
-    assert ran1["attempt_count"] == 0
-    assert ran1["waiting_for"] == ["token_expiry_high_water"]
-
-    raw = store.read(f"{job['id']}.json")
-    raw["next_attempt_at"] = None
-    store.write(f"{job['id']}.json", raw)
-
-    ran2 = runner.poll_once()
-    assert ran2 is not None
-    assert ran2["status"] == "succeeded"
-    assert ran2["result"]["outcome"] == "recovered"
-    assert ran2["result"]["host_boot_id"] == cur_boot
-    assert calls["count"] == 2
-
-
-def test_runner_refreshes_gpus_accepts_paired_node_proof_and_token_horizon_response(
-    tmp_path,
-):
-    import json
     from yoao.errors import APIStatusError
 
     runner_mod = _load_runner_module()
@@ -504,37 +445,18 @@ def test_runner_refreshes_gpus_accepts_paired_node_proof_and_token_horizon_respo
     state_root = tmp_path / "state"
     inst_id = str(uuid4())
     node_id = str(uuid4())
-    prev_boot = str(uuid4())
-    cur_boot = str(uuid4())
+    boot_a = str(uuid4())
+    boot_b = str(uuid4())
+    boot_c = str(uuid4())
     gpu_uuid = "GPU-22222222-2222-2222-2222-222222222222"
-    inst_dir = state_root / inst_id
-    inst_dir.mkdir(parents=True)
-    receipt_path = inst_dir / "receipt.json"
-    receipt_path.write_text(
-        json.dumps(
-            {
-                "installation_id": inst_id,
-                "host_boot_id": prev_boot,
-                "execution_mode": "container",
-                "launch": {
-                    "installation_id": inst_id,
-                    "registry_id": inst_id,
-                    "artifact": "ghcr.io/yoao/yolo@sha256:" + "a" * 64,
-                    "image_id": "sha256:" + "1" * 64,
-                    "container_id": "3" * 64,
-                    "host_boot_id": prev_boot,
-                },
-                "resource": {
-                    "logical_device": "cuda:0",
-                    "gpu_resource_id": "gpu-0",
-                    "physical_gpu_uuid": gpu_uuid,
-                },
-            }
-        ),
-        encoding="utf-8",
+    _write_production_receipt(
+        state_root,
+        inst_id=inst_id,
+        container_id="3" * 64,
+        prev_boot=boot_a,
+        gpu_uuid=gpu_uuid,
+        gpu_resource_id="gpu-0",
     )
-    receipt_path.chmod(0o600)
-    inst_dir.chmod(0o700)
 
     gpu_state = {"ready": False}
     recover_calls = {"count": 0, "proofs": []}
@@ -579,7 +501,7 @@ def test_runner_refreshes_gpus_accepts_paired_node_proof_and_token_horizon_respo
         docker_prober=lambda: True,
         uv_prober=lambda: False,
         driver_version_prober=lambda: "550.54.15",
-        host_boot_id_provider=lambda: cur_boot,
+        host_boot_id_provider=lambda: boot_c,
         container_observer=lambda: [],
     )
     runner.write_heartbeat()
@@ -587,8 +509,8 @@ def test_runner_refreshes_gpus_accepts_paired_node_proof_and_token_horizon_respo
         deployment="gpu-host",
         runner_id=runner.runner_id,
         installation_id=inst_id,
-        previous_host_boot_id=prev_boot,
-        current_host_boot_id=cur_boot,
+        previous_host_boot_id=boot_a,
+        current_host_boot_id=boot_b,
         intent_revision=1,
         expected_revision=2,
         gpu_resource_id="gpu-0",
@@ -615,6 +537,7 @@ def test_runner_refreshes_gpus_accepts_paired_node_proof_and_token_horizon_respo
     assert wait_horizon["waiting_for"] == ["token_expiry_high_water"]
     assert recover_calls["count"] == 1
     assert recover_calls["proofs"][0].termination_kind == "host_reboot"
+    assert str(recover_calls["proofs"][0].current_host_boot_id) == boot_c
 
     raw = store.read(f"{job['id']}.json")
     raw["next_attempt_at"] = None
@@ -624,12 +547,13 @@ def test_runner_refreshes_gpus_accepts_paired_node_proof_and_token_horizon_respo
     assert succeeded is not None
     assert succeeded["status"] == "succeeded"
     assert succeeded["result"]["outcome"] == "recovered"
+    assert succeeded["result"]["host_boot_id"] == boot_c
     assert recover_calls["count"] == 2
 
 
-def test_runner_legacy_takeover_builds_valid_wire_proof_with_legacy_evidence(tmp_path):
-    import json
-
+def test_runner_legacy_takeover_builds_valid_wire_proof_and_blocks_post_approval_reboot(
+    tmp_path,
+):
     runner_mod = _load_runner_module()
     store = PluginDeployJobStore(tmp_path / "queue")
     state_root = tmp_path / "state"
@@ -638,29 +562,15 @@ def test_runner_legacy_takeover_builds_valid_wire_proof_with_legacy_evidence(tmp
     cur_boot = str(uuid4())
     takeover_job_id = str(uuid4())
     cid = "4" * 64
-    inst_dir = state_root / inst_id
-    inst_dir.mkdir(parents=True)
-    receipt_path = inst_dir / "receipt.json"
-    receipt_path.write_text(
-        json.dumps(
-            {
-                "installation_id": inst_id,
-                "execution_mode": "container",
-                "launch": {
-                    "installation_id": inst_id,
-                    "registry_id": inst_id,
-                    "artifact": "ghcr.io/yoao/yolo@sha256:" + "a" * 64,
-                    "image_id": "sha256:" + "1" * 64,
-                    "container_id": cid,
-                },
-            }
-        ),
-        encoding="utf-8",
+    _write_production_receipt(
+        state_root,
+        inst_id=inst_id,
+        container_id=cid,
+        prev_boot=None,
     )
-    receipt_path.chmod(0o600)
-    inst_dir.chmod(0o700)
 
     captured_proofs = []
+    live_boot = {"id": cur_boot}
 
     class _FakeDeployment:
         def recover_offline(self, **kwargs):
@@ -688,7 +598,7 @@ def test_runner_legacy_takeover_builds_valid_wire_proof_with_legacy_evidence(tmp
         docker_prober=lambda: True,
         uv_prober=lambda: False,
         driver_version_prober=lambda: "550.54.15",
-        host_boot_id_provider=lambda: cur_boot,
+        host_boot_id_provider=lambda: live_boot["id"],
         kernel_boot_time_provider=lambda: "2026-12-22T02:00:00Z",
         container_observer=lambda: [],
     )
@@ -719,6 +629,32 @@ def test_runner_legacy_takeover_builds_valid_wire_proof_with_legacy_evidence(tmp
     assert len(captured_proofs) == 1
     assert captured_proofs[0].termination_kind == "legacy_host_reboot_takeover"
     assert str(captured_proofs[0].takeover_job_id) == takeover_job_id
+
+    live_boot["id"] = str(uuid4())
+    stale_job, created_stale = store.enqueue_recovery_job(
+        deployment="gpu-host",
+        runner_id=runner.runner_id,
+        installation_id=inst_id,
+        previous_host_boot_id=None,
+        current_host_boot_id=cur_boot,
+        intent_revision=2,
+        expected_revision=3,
+        termination_kind="legacy_host_reboot_takeover",
+        extra_payload={
+            "container_id": cid,
+            "takeover_job_id": str(uuid4()),
+            "legacy_evidence": {
+                "kernel_boot_time": "2026-12-22T02:00:00Z",
+                "container_started_at": "2026-12-21T10:00:00Z",
+            },
+        },
+    )
+    assert created_stale and stale_job is not None
+    blocked = runner.poll_once()
+    assert blocked is not None
+    assert blocked["status"] == "failed"
+    assert blocked["blocker_code"] == "host_boot_id_changed"
+    assert len(captured_proofs) == 1
 
 
 def test_preflight_accepts_node_credential_file_without_legacy_token(tmp_path):

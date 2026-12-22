@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
 from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.config import settings
@@ -313,8 +312,9 @@ async def test_desired_state_intent_revision_and_host_boot_id_persistence(
         )
 
 
-async def test_heartbeat_payload_size_and_latency_bound_for_32_instances(
+async def test_heartbeat_payload_size_and_constant_query_bound_for_32_instances(
     httpx_client: httpx.AsyncClient,
+    test_engine: AsyncEngine,
     super_admin,
     monkeypatch,
     tmp_path,
@@ -372,37 +372,23 @@ async def test_heartbeat_payload_size_and_latency_bound_for_32_instances(
     raw_bytes = len(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     assert raw_bytes < 64 * 1024, f"Heartbeat payload {raw_bytes} bytes exceeded 64 KiB"
 
-    baseline_payload = {**payload, "owned_installations": [], "observed_containers": []}
-    for body in (baseline_payload, payload):
-        r = await httpx_client.post(
-            "/api/v1/admin/plugin-deployments/runners/heartbeat",
-            headers=node_headers,
-            json=body,
-        )
-        assert r.status_code == 200
+    queries: list[str] = []
 
-    t0 = time.perf_counter()
-    for _ in range(5):
-        r = await httpx_client.post(
-            "/api/v1/admin/plugin-deployments/runners/heartbeat",
-            headers=node_headers,
-            json=baseline_payload,
-        )
-        assert r.status_code == 200
-    base_ms = (time.perf_counter() - t0) * 1000.0 / 5.0
+    def _on_execute(_conn, _cursor, statement, _params, _ctx, _executemany):
+        queries.append(statement)
 
-    t1 = time.perf_counter()
-    for _ in range(5):
+    event.listen(test_engine.sync_engine, "before_cursor_execute", _on_execute)
+    try:
         r = await httpx_client.post(
             "/api/v1/admin/plugin-deployments/runners/heartbeat",
             headers=node_headers,
             json=payload,
         )
-        assert r.status_code == 200
-    full_ms = (time.perf_counter() - t1) * 1000.0 / 5.0
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", _on_execute)
 
-    delta_ms = full_ms - base_ms
-    assert delta_ms < 15.0, (
-        f"Heartbeat 32-instance overhead {delta_ms:.2f}ms exceeded 15ms "
-        f"(base={base_ms:.2f}ms, full={full_ms:.2f}ms)"
+    assert r.status_code == 200
+    assert r.json()["enqueued_recovery_jobs"] == []
+    assert len(queries) <= 4, (
+        f"Expected O(1) SQL queries for 32 instances, got {len(queries)}"
     )

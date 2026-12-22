@@ -5652,15 +5652,21 @@ class PluginDeployerRunner:
                 recovery_stage="waiting_dependencies",
             )
 
-        res_binding = (
-            receipt.get("resource")
-            if isinstance(receipt.get("resource"), Mapping)
+        config_obj = (
+            receipt.get("config") if isinstance(receipt.get("config"), Mapping) else {}
+        )
+        launch_obj = (
+            receipt.get("launch") if isinstance(receipt.get("launch"), Mapping) else {}
+        )
+        launch_res = (
+            launch_obj.get("resource")
+            if isinstance(launch_obj.get("resource"), Mapping)
             else {}
         )
         required_gpu_uuid = (
-            res_binding.get("physical_gpu_uuid")
-            if isinstance(res_binding, Mapping)
-            else None
+            config_obj.get("physical_gpu_uuid")
+            or launch_res.get("physical_gpu_uuid")
+            or None
         )
         if required_gpu_uuid:
             self._refresh_available_gpus()
@@ -5678,11 +5684,8 @@ class PluginDeployerRunner:
                     recovery_stage="waiting_dependencies",
                 )
 
-        current_host_boot_id = (
-            str(payload.get("current_host_boot_id") or "").strip()
-            or self._current_host_boot_id()
-        )
-        if not current_host_boot_id:
+        live_host_boot_id = (self._current_host_boot_id() or "").strip()
+        if not live_host_boot_id:
             raise _RecoveryDeferError(
                 "无法读取当前宿主机 /proc/sys/kernel/random/boot_id，稍后重试。",
                 consume_attempt=False,
@@ -5690,6 +5693,17 @@ class PluginDeployerRunner:
                 waiting_for=["host_boot_id"],
                 recovery_stage="waiting_dependencies",
             )
+        payload_boot_id = str(payload.get("current_host_boot_id") or "").strip()
+        if (
+            termination_kind == "legacy_host_reboot_takeover"
+            and payload_boot_id
+            and payload_boot_id != live_host_boot_id
+        ):
+            raise _RecoveryBlockedError(
+                "宿主机在存量接管审批后再次发生重启，已拒绝沿用旧审批，请重新执行预检并审批。",
+                blocker_code="host_boot_id_changed",
+            )
+        current_host_boot_id = live_host_boot_id
 
         launch = (
             receipt.get("launch")

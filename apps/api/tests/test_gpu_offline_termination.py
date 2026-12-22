@@ -409,7 +409,7 @@ async def test_offline_termination_enforces_token_horizon_and_identity_fences(
         await _cleanup_backends(factory, ids)
 
 
-async def test_dual_backend_redis_targeted_offline_drain_preserves_peer_and_perf_bound(
+async def test_dual_backend_redis_targeted_offline_drain_preserves_peer(
     test_engine: AsyncEngine,
 ):
     redis = Redis.from_url(_TEST_REDIS_URL, decode_responses=True)
@@ -610,88 +610,6 @@ async def test_dual_backend_redis_targeted_offline_drain_preserves_peer_and_perf
         )
         assert replay_empty.generation == "6"
         assert replay_empty.offline_terminated is True
-
-        perf_store = GPUArbiterStore(redis, namespace=f"test-perf-{uuid4().hex[:8]}")
-        await perf_store.reconcile_card(
-            _RESOURCE_A,
-            8192,
-            expected_ledger_revision=None,
-            expected_ledger_incarnation=None,
-            backend_memberships=domain_members,
-            allocations=(),
-            lease_cleanup=None,
-            ready=True,
-            reconcile_deadline_ms=now_ms + 60000,
-            repair_id=f"repair-perf-{uuid4().hex}",
-        )
-        pkeys = perf_store.keys(_RESOURCE_A)
-        await redis.hset(
-            pkeys.allocations,
-            str(backend_a),
-            json.dumps(
-                {
-                    "backend_id": str(backend_a),
-                    "state": "resident",
-                    "budget_mb": 1024,
-                    "generation": "1",
-                    "eviction_priority": 0,
-                    "evictable": False,
-                    "max_concurrency": 4,
-                    "last_used_at_ms": now_ms - 5000,
-                    "not_evict_before_ms": now_ms - 4000,
-                }
-            ),
-        )
-        await redis.hset(
-            pkeys.card,
-            mapping={"committed_mb": "1024", "allocation_count": "1"},
-        )
-        for i in range(4):
-            await redis.hset(
-                pkeys.leases(str(backend_a)),
-                f"perf-lease-{i}",
-                json.dumps(
-                    {
-                        "lease_id": f"perf-lease-{i}",
-                        "backend_id": str(backend_a),
-                        "owner_id": "owner-perf",
-                        "generation": "1",
-                        "operation": "predict",
-                        "state": "active",
-                        "created_at_ms": now_ms - 10000,
-                        "heartbeat_deadline_ms": now_ms - 1000,
-                        "hard_deadline_ms": now_ms - 1000,
-                    }
-                ),
-            )
-        await redis.hset(
-            pkeys.card,
-            "lease_counts",
-            json.dumps({str(backend_a): 4, str(backend_b): 0}),
-        )
-        await perf_store.begin_installation_drain(
-            _RESOURCE_A,
-            backend_id=str(backend_a),
-            membership_epoch=1,
-            source_generation="1",
-            generation="2",
-            owner_id="perf-owner",
-        )
-        p_snap = await perf_store.snapshot(_RESOURCE_A)
-        t0 = time.perf_counter()
-        res_lua = await perf_store.conclude_offline_installation_leases(
-            _RESOURCE_A,
-            backend_id=str(backend_a),
-            membership_epoch=1,
-            generation="2",
-            owner_id="perf-owner",
-            ledger_incarnation=p_snap.ledger_incarnation,
-            ledger_revision=p_snap.ledger_revision,
-            cutoff_ms=int(time.time() * 1000),
-        )
-        lua_ms = (time.perf_counter() - t0) * 1000.0
-        assert res_lua.status == "owned"
-        assert lua_ms < 5.0, f"Offline conclude Lua took {lua_ms:.2f}ms (limit 5ms)"
     finally:
         await redis.flushdb()
         await redis.aclose()

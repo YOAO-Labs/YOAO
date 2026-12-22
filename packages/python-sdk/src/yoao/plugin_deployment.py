@@ -1561,7 +1561,15 @@ class LocalPluginDeployment:
                 if candidate and candidate.get("container_id"):
                     cand_cfg = self._candidate_container(receipt, result, candidate)
                     try:
-                        self.docker.stop_and_remove(cand_cfg, candidate["container_id"])
+                        cand_started_at = candidate.get("started_at")
+                        if cand_started_at:
+                            self.docker.stop_and_remove(
+                                cand_cfg, candidate["container_id"], cand_started_at
+                            )
+                        else:
+                            self.docker.verify_exited_and_remove(
+                                cand_cfg, candidate["container_id"]
+                            )
                     except Exception as cleanup_exc:
                         receipt["requires_inspection"] = True
                         self.store.save(receipt)
@@ -1755,7 +1763,9 @@ class LocalPluginDeployment:
                         is_desired_stopped = False
                 if is_desired_stopped:
                     try:
-                        self.docker.stop_and_remove(container, inspected["id"])
+                        self.docker.stop_and_remove(
+                            container, inspected["id"], inspected["started_at"]
+                        )
                     except Exception as cleanup_exc:
                         receipt["requires_inspection"] = True
                         self.store.save(receipt)

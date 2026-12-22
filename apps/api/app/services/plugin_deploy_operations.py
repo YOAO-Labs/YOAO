@@ -1438,6 +1438,31 @@ class PluginDeployJobStore:
                         running = job["status"] == "running"
                         payload = job["payload"]
                         if job["action"] == "recover_inference_container":
+                            live_boot_id = validated.get("host_boot_id")
+                            if (
+                                isinstance(live_boot_id, str)
+                                and live_boot_id
+                                and isinstance(payload, dict)
+                            ):
+                                if (
+                                    payload.get("termination_kind")
+                                    == "legacy_host_reboot_takeover"
+                                    and payload.get("current_host_boot_id")
+                                    and payload.get("current_host_boot_id")
+                                    != live_boot_id
+                                ):
+                                    job["blocker_code"] = "host_boot_id_changed"
+                                    job["requires_inspection"] = False
+                                    self._record_event_unlocked(
+                                        job,
+                                        "recovering",
+                                        "宿主机在存量接管审批后再次重启，已自动取消旧接管任务，请重新预检审批。",
+                                        status="failed",
+                                        kind="error",
+                                        uncertain=False,
+                                    )
+                                    continue
+                                payload["current_host_boot_id"] = live_boot_id
                             job["runner_id"] = validated["runner_id"]
                             job["next_attempt_at"] = None
                             job["recovery_stage"] = "resuming_after_crash"
