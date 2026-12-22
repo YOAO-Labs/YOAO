@@ -362,7 +362,7 @@ async def test_inspect_same_service_with_and_without_auth_and_public_health_auth
 
 
 @pytest.mark.asyncio
-async def test_w2_database_bo0577_allowlists_wiped_and_tokenless_direct_plugin_allowed(
+async def test_w2_database_allowlists_wiped_and_tokenless_direct_plugin_allowed(
     db_session,
 ):
     from sqlalchemy import text

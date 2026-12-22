@@ -987,7 +987,7 @@ async def _async_val(val):
 
 
 @pytest.mark.asyncio
-async def test_postgres_bo0576_builtin_org_and_personal_routines_and_idempotency(
+async def test_postgres_builtin_org_and_personal_routines_and_idempotency(
     db_session, super_admin
 ):
     from sqlalchemy import text

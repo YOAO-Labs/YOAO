@@ -39,7 +39,7 @@ flowchart TD
 ## 执行与证据
 
 - 每项按编号记录「复现入口、改动提交、Unit、Live、对照、结论」。先用基线暴露具体失败，再验证修复和拒绝路径。只在该项所有适用环境都通过后勾选。跨波次分别记录本机、团队和远端结果；缺设备、无授权、外部发布不可用、跳过、空结果均记为未验证。后续变更影响原证据时重开对应项。
-- 每个变更使用独立工作树、隔离服务和已核实的一次性 PostgreSQL。保留 `bo0574` 至 `bo0580` 历史与冻结 SQL；如需迁移，从合入时实际单头向前追加，核对 `down_revision`、新库、升级、在途数据、受限角色和授权。禁止修改历史、跳迁移、手工补权或产生多头。
+- 每个变更使用独立工作树、隔离服务和已核实的一次性 PostgreSQL。保留上游 `bo0573` 及更早历史；本分支未发布的插件变更合并为一个前向文件 `0574_plugin_marketplace_unification.py`。核对单头、新库、从 `dev` 升级、在途数据、受限角色和授权。禁止改写上游迁移、跳迁移或手工补权。
 - **本机验收与发行验收分开。** 本机使用从固定源码构建、记录依赖锁和摘要的真实候选制品，不等待外部发布。项目派发按实际安装方式分别验收；API 选本地包不代表用户已从市场安装。发行验收必须从正式来源空缓存拉取，核验下载内容与实际加载版本。重新构建或摘要变化须重验受影响路径。
 - Live 使用实际安装包、生产镜像、真实 API、Inference、队列和执行进程。按挂载刷新所有受影响的 Celery Worker、Runner 和执行器，核对实际进程身份、加载版本与任务落点。Web 使用新命名 `agent-browser` 会话操作真实控件，检查请求、控制台、刷新和独立回读。W1a、W1b、W2、W3a、W3b、W4 涉及交互的变更合入前提交临时截图供维护者审阅。
 - 先在变更前主线记录同机、同输入、同角色、同冷暖状态的等价流程，再测候选。点击从已打开的市场或来源项目起算，分列输入、跳页、命令行、后台请求、首个可用结果耗时和失败恢复。失败路径不能当作更快的基线。每节的对照条款均为拒收条件。
@@ -92,7 +92,7 @@ flowchart TD
 - [ ] **范围。** 依赖 W2-K、W2-D。修改 Web `PluginMarket`、`ModelMarket`、工作台 `AIInspectorPanel`、项目设置和创建向导，以及[项目连接](../../apps/api/app/api/v1/admin_ml_integrations.py)、[推理拓扑](../../apps/api/app/services/inference_topology_data.py)、安装作业、实际派发和结果提交。复用现有项目授权和作业机制，不建第二套注册表。
 - [ ] **市场与连接。** 卡片打开右侧抽屉，只留「概览」「配置」。主操作置顶，技术摘要、修订和文件折叠。删角色徽章、门禁计数、多层弹窗和 `yoao:plugin-market:custom-catalog:v1` 读写、迁移接口与 UI，不上传或抹除本地数据。保留搜索、筛选、深链、返回、Escape、焦点恢复和跨浏览器平台目录。合并 `GlobalBackendFormModal` 与 `ConnectInferenceServiceModal`。粘贴地址后探测 `/health` 和 `/setup`，按结构化结果展开凭据框，错误原地纠正。工作台缺省态直达同一入口并保留来源项目。无管理权成员只看已有服务或联系管理员的提示。
 - [ ] **P0-01 官方安装预检与提交使用同一目标。** 清除 `admin_plugin_deployments.py` 中读取已删除 `data.ssh` 的路径。按本机 Runner 或已配对的 `remote_node_id` 解析目标，预检和实际安装使用同一目标、设备、不可变制品与端口策略。单目标自动选，多目标只选一次。自动匹配 CPU/GPU、解析摘要与空闲端口，不展示「解析 @sha256」、仓库名单、底层密钥或常驻高级参数。无可用目标或设备不兼容时说明原因且不创建作业。分别验收本机安装与 W4 配对机安装，远端未过不得整项勾选。
-- [ ] **P0-04 个人版可见即能派发。** 修复 `ml_backend.py` 中 `ProjectAssociationFacts` 缺失的时间字段和 `admin_preannotate.py` 对不存在的 `ProjectBackendFact` 的引用，统一使用真实 `ProjectBackendFacts`。同时修复 `0279_inference_routing.sql` 对应的数据库准入、预留、执行前复核和提交判定，不能只改 Python 列表或 `bo0578` 结果锁。已获准、活跃、兼容且未被明确禁用的服务对个人版新旧项目按需可用，合法无绑定派发不得再落到 `pool_not_enabled`。不批量写绑定，不用回环地址判断个人身份。团队未授权仍拒绝。列表、试跑、工作台、批量预标注和已发布模型回流遵守同一规则；安装不等于发布。
+- [ ] **P0-04 个人版可见即能派发。** 修复 `ml_backend.py` 中 `ProjectAssociationFacts` 缺失的时间字段和 `admin_preannotate.py` 对不存在的 `ProjectBackendFact` 的引用，统一使用真实 `ProjectBackendFacts`。同时修复 `0279_inference_routing.sql` 对应的数据库准入、预留、执行前复核和提交判定，不能只改 Python 列表或 结果锁。已获准、活跃、兼容且未被明确禁用的服务对个人版新旧项目按需可用，合法无绑定派发不得再落到 `pool_not_enabled`。不批量写绑定，不用回环地址判断个人身份。团队未授权仍拒绝。列表、试跑、工作台、批量预标注和已发布模型回流遵守同一规则；安装不等于发布。
 - [ ] **P1-10 冻结团队项目授权范围。** `InferenceContainerDeployModal.tsx` 提交时展示并确认范围，服务端把项目 ID、发起者和目标安装身份随作业持久化，不靠 `sessionStorage` 恢复。项目入口预选来源项目；市场只列可管理的兼容项目，不默认全选，新项目不继承。安装权与项目管理权分开。启用前按实际安装的清单复核权限、兼容性、显式禁用和目标身份。只重试失败项，不重装、不扩大范围，逐项显示结果。未完成启用不能报项目可用。
 - [ ] **P1-09 移除可跨进程恢复。** `plugin_removal.py` 使用已有作业预留、发布和查询接口，删除不存在的 `enqueue_job`、`get_job` 调用和只靠进程内异步任务推进的路径。按安装身份定位实际所有者，不取第一个 Runner。一次确认后持久化停派状态并返回可查的 `202` 作业，重复请求复用该作业。处理入队中断、API 或 Runner 重启、迟到回执和结果不明。
   - 受管实例「卸载」等待真实在途任务终态，按实际能力判断 `terminal_drain_supported`，不写死不可排空。核对启动身份、引用和资源释放后才完成。超时保持可核对，不改投冻结任务。外部服务「断开」不停止对端进程，目录项「删除」不卸载实例。通知只有停用和退订。
@@ -124,7 +124,7 @@ flowchart TD
 
 - [ ] **范围。** 依赖 W2-K、W2-D。修改 `TrainerRegisterModal`、`TrainerContainerOnboardModal`、`TrainingNodeSetupPanel`、[训练器接口](../../apps/api/app/api/v1/admin_trainer_plugins.py)、`services/trainer_plugins.py`、`_trainer_trial.py`、[训练执行器](../../apps/training-executor/training_executor/)、安装模板与数据库领取契约。保留 `yoao-trainer/v1`，不用第二套试训协议。
 - [ ] **P1-11 官方试训、正式训练和预览使用同一获准制品。** 从网页新建节点开始，宿主自动提供 `TRAINING_LOCAL_PLUGIN_ROOTS`、`YOAO_DATA_DIR` 和必要运行环境。在线执行器发现授权目录，使用制品自己的 `.venv` 与已核验入口。不要让用户改环境变量。官方训练器选定目标后自动 `describe` 和试训；自定义镜像或本地包只需定位制品与必要授权。
-  - 为 LibreYOLO 必需权重和 Ultralytics 默认预训练路径提供受控来源与摘要。缺权重时预检提示获取，不隐式联网、不悄悄改为从零训练。统一 `bo0579` 对应的 `approved_local_plugins[].approved_artifact` 与 `plugin_runner.py` 读取结构。正式领取和预览都按真实心跳核对节点、制品、资格和租约。试训通过不自动开始正式训练。
+  - 为 LibreYOLO 必需权重和 Ultralytics 默认预训练路径提供受控来源与摘要。缺权重时预检提示获取，不隐式联网、不悄悄改为从零训练。统一 `approved_local_plugins[].approved_artifact` 与 `plugin_runner.py` 读取结构。正式领取和预览都按真实心跳核对节点、制品、资格和租约。试训通过不自动开始正式训练。
 - [ ] **P1-12 换包即失去旧资格。** `admin_trainer_plugins.py` 的重试必须重新读取实际清单、依赖锁、完整目录 `package_digest` 和 `describe`。同名同版本换包、入口或依赖变化不得继承旧能力、批准或回执。新核验完成前禁止正式训练与预览，迟到的旧试训不能恢复资格。相同制品的重复请求去重。撤销和心跳过期阻止新领取，在途任务按原租约恢复或结束。
 - [ ] **删除手工登记。** 清除 `TRAINING_LOCAL_PLUGINS_FILE`、`TRAINING_LOCAL_PLUGINS_JSON`、`local-plugins.json`、手粘 `TrainerCapabilitiesV1`、上传报告和重启执行器流程。路径或单个清单哈希不授予执行权。
 - [ ] **Unit。** 覆盖权重缺失、环境过滤、真实心跳载荷、跨节点拒绝、租约分域、试训失败、未改清单但程序被替换、重复审批、撤销与迟到回执。

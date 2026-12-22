@@ -16,7 +16,7 @@
 - **内置组织通道**（`mode = 'builtin_org'`）：内置飞书私信（`feishu_dm`）、钉钉企业通知（`dingtalk_dm`）与企业微信应用通知（`wecom_dm`）三种官方出站驱动，零容器、零入站端口。超级管理员在插件市场只填写供应商必需凭据（飞书 `App ID` + `App Secret`；钉钉 `AppKey` + `AppSecret` + `RobotCode`；企微 `CorpID` + `AgentId` + `Secret`），平台静态加密保存并按供应商协议换取访问令牌。成员在同页绑定个人 `open_id` / `user_id` / `userid`、试发验证并确认事件订阅。
 - **内置个人免部署通道**（`mode = 'builtin_personal'`）：保留全部 8 种内置个人出站驱动（`feishu_webhook`、`dingtalk_webhook`、`wecom_webhook`、`wxpusher`、`serverchan`、`bark`、`slack_webhook`、`generic_webhook`），初始状态为 `disabled`，由超级管理员一键开启，不支持永久退役。
 - 彻底移除 `yoao-notification-channel/v1` 协议、`managed` / `direct` 服务模式、`POST /api/v1/admin/notification-channels` 与 `/retire` 接口、`YOAO_CHANNEL_AUTH_TOKEN`、`deploy/start/stop/retire_notification_channel_container` 部署作业、通知服务两项出站白名单（`NOTIFICATION_CHANNEL_HOST_ALLOWLIST`、`NOTIFICATION_CHANNEL_ALLOW_INSECURE_HTTP_HOSTS`）、`NotificationChannelConnectModal`、`NotificationChannelDeployModal` 以及外部插件仓库中的通知容器镜像与构建流程。
-- 存量升级（前向迁移 `bo0576`）结清旧 `direct/managed` 通道待发队列，保留既有成员绑定、事件订阅与历史投递记录；原有官方组织通道转为 `builtin_org` 并标记 `needs_reauth = true` 等待重新授权，不复用旧入站令牌、不重复投递；宿主机 Runner 提供 `reclaim_legacy_notification_containers()` 核实归属后回收平台所有的旧容器与密钥挂载。
+- 存量升级（前向迁移 `bo0574`）结清旧 `direct/managed` 通道待发队列，保留既有成员绑定、事件订阅与历史投递记录；原有官方组织通道转为 `builtin_org` 并标记 `needs_reauth = true` 等待重新授权，不复用旧入站令牌、不重复投递；宿主机 Runner 提供 `reclaim_legacy_notification_containers()` 核实归属后回收平台所有的旧容器与密钥挂载。
 
 ### 2. 统一公网 HTTPS 出站安全边界与隔离契约
 

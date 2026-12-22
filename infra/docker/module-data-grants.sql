@@ -2264,6 +2264,8 @@ ALTER FUNCTION yoao_inference_routing_v1.routing_policy()
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_routing_v1.routing_step(text, text)
     OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_routing_v1.reconcile_offline_host_reboot_scopes(uuid,text,text)
+    OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_routing_v1._routing_step_0279(text, text)
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_routing_v1.scope_retirement_step(text, text)
@@ -6919,6 +6921,8 @@ GRANT USAGE, CREATE ON SCHEMA yoao_inference_topology_v1 TO :"inference_owner";
 ALTER FUNCTION yoao_inference_topology_v1.migrate_plugin_project_pool_bindings(uuid,uuid)
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_topology_v1.has_encrypted_plugin_credentials()
+    OWNER TO :"inference_owner";
+ALTER TABLE yoao_inference_topology_v1.plugin_deploy_nodes
     OWNER TO :"inference_owner";
 ALTER TABLE yoao_inference_topology_v1.remote_compute_nodes
     OWNER TO :"inference_owner";

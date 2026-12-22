@@ -428,6 +428,7 @@ GRANT EXECUTE ON FUNCTION
     TO :"application_role";
 
 GRANT EXECUTE ON FUNCTION
+    yoao_inference_routing_v1.reconcile_offline_host_reboot_scopes(uuid,text,text),
     yoao_inference_routing_v1.model_dispatch_step(text),
     yoao_inference_routing_v1.prediction_scope_reserve(text),
     yoao_inference_routing_v1.prediction_test_scope_reserve(text),
@@ -461,6 +462,12 @@ GRANT EXECUTE ON FUNCTION
     yoao_inference_topology_v1.patch_pool(uuid,text),
     yoao_inference_topology_v1.patch_registry_auth_cas(uuid,text,text,bigint),
     yoao_inference_topology_v1.plugin_asset_approval(uuid),
+    yoao_inference_topology_v1.register_plugin_deploy_node(uuid,text,text,text,text),
+    yoao_inference_topology_v1.authenticate_plugin_deploy_node(text),
+    yoao_inference_topology_v1.revoke_plugin_deploy_node(uuid),
+    yoao_inference_topology_v1.get_plugin_deploy_node(uuid),
+    yoao_inference_topology_v1.get_plugin_deploy_node_by_deployment(text),
+    yoao_inference_topology_v1.list_plugin_deploy_nodes(),
     yoao_inference_topology_v1.plugin_installation(uuid),
     yoao_inference_topology_v1.plugin_installation_evidence(uuid),
     yoao_inference_topology_v1.plugin_installations(),
